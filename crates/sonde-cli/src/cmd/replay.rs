@@ -138,7 +138,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
         match run.removed_versions {
             0 => String::new(),
             n => format!(
-                " and {} (the bucket keeps them)",
+                " and the {} a versioned bucket keeps",
                 output::count(n, "version or delete marker")
                     .replace("version or delete markers", "versions and delete markers")
             ),
@@ -496,6 +496,23 @@ pub(super) fn relies_lines(
         }
         out.push(line);
     }
+    // the verdict in a line: how much of it holds here, and the first that does not
+    let broken: Vec<&probes::relies::Relied> = relied
+        .iter()
+        .filter(|r| matches!(r.verdict, Verdict::Fail | Verdict::Differs))
+        .collect();
+    out.push(match broken.first() {
+        None => format!("All of it holds on {endpoint}."),
+        Some(first) => format!(
+            "{} of {} {} not hold on {endpoint}, first {} ({} ×{}): the program's requests that rely on it would be answered otherwise.",
+            broken.len(),
+            relied.len(),
+            if broken.len() == 1 { "does" } else { "do" },
+            first.on.probe,
+            first.on.kind,
+            first.on.requests,
+        ),
+    });
     out
 }
 
@@ -585,6 +602,16 @@ fn print_comparison(c: &sonde_analysis::replay::Comparison, color: bool) {
             ));
         }
         println!("{line}");
+    }
+    if c.differ() > 0 {
+        println!(
+            "{}",
+            paint(
+                "  each is this store's answer to a request the program sent, where the recording got another: what a program here would get instead",
+                "2",
+                color
+            )
+        );
     }
     for (why, n) in &c.unmatched {
         let line = if why == "not replayed" {

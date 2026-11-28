@@ -243,6 +243,30 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
                     println!("Lifecycle: {}", r.lifecycle.message);
                 }
             }
+            // the next step, as commands: each a dry run first (D-343)
+            if format != &Format::Json {
+                let target = format!(
+                    "-e {ep} -b {}{}",
+                    t.bucket,
+                    if t.prefix.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" -p {}", t.prefix)
+                    }
+                );
+                if r.stale_uploads > 0 {
+                    println!(
+                        "next: `sonde bucket abort-uploads {target} --older-than-days {}` lists what it would abort, then `--yes` aborts it",
+                        r.threshold_days
+                    );
+                }
+                if r.lifecycle.status != mpu::LifecycleStatus::Covered {
+                    println!(
+                        "next: `sonde bucket lifecycle {target} --days {}` shows the rule it would add, then `--yes` adds it",
+                        r.threshold_days
+                    );
+                }
+            }
             Ok(
                 if r.stale_uploads > 0 || r.lifecycle.status != mpu::LifecycleStatus::Covered {
                     4

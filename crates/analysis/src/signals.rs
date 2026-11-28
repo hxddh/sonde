@@ -313,6 +313,11 @@ pub fn gave_up(records: &[Record]) -> Vec<bool> {
     failed
 }
 
+/// How many times a request was sent again after a failure ([`retry_links`]).
+pub fn retries(records: &[Record]) -> u64 {
+    retry_links(records).len() as u64
+}
+
 /// Each retry, as (the failure, the record that sent it again), by index:
 /// the same request sent again after a failure that asks for it.
 ///

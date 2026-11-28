@@ -2,6 +2,47 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [34.3.0] - 2026-11-28
+
+Each command that ends at what it found now says what to do next, CI says what a run went through to pass, and
+production known only by its logs has its loop. No command or flag is new; nothing stable is removed or redefined.
+
+### Added
+
+- **What a run went through to pass, in CI**: `check`'s text, the pull request's comment and its annotations say
+  how often requests were retried and how many the store throttled (503 SlowDown, 429), against the baseline's. A
+  run point (`check -f json`) has `retries` and `throttled`.
+- **The pull request's comment names each finding past `[check.findings]`**: which, where its requests came from,
+  and what to do (fix it, or give it its count or `expect` it), as the annotation on its line says.
+- **A `next:` line where a command ended at what it found**: `endpoints test` (on a failure what to look at, on a
+  success how to hold the store to S3 or to your program), the probes (replay a run of your program there), `bucket
+  uploads` (the dry runs of `abort-uploads` and `lifecycle`), replay (how much of what the program relies on holds,
+  and what a difference means). A shared page's diagnosis says how to see the change work and how to `expect` it.
+
+### Changed
+
+- **`check --init` of a file imported is refused** (64), saying the loop: `sonde import s3://BUCKET/PREFIX` makes
+  each pass a run of program `logs of …` that `check` holds. It wrote a sonde.toml no later run was held to.
+- Maven's cache in CI is restored from the last one when a pom changes, so a new SDK is fetched alone.
+
+### Fixed
+
+- **`import s3://` knows the logs' times are to the second**, as an import of the file does: no waiting made up, and
+  a write read back is said as not known whether it was conditional; `check --init` counts it instead of holding it as
+  a fault no log can clear.
+- CloudTrail's user agent is read without its brackets (`from boto3 1.34`, not `[boto3 1.34`); replay's cleanup no
+  longer says it removed what "the bucket keeps"; two probes that need a bucket of their own say they never run.
+
+### 中文
+
+- 新增：CI 会说明运行为了通过经历了什么：`check` 的文本、PR 评论和注解中给出请求重试次数和被存储限流的请求数（503 SlowDown、429），并与基线对比。`check -f json` 的运行点增加 `retries` 和 `throttled`。
+- 新增：PR 评论会逐条列出超出 `[check.findings]` 的发现：是哪一条、请求来自哪行代码，以及怎么处理（修复它，或登记它的数量，或用 `expect` 视为预期），与代码行上的注解一致。
+- 新增：命令在给出结果后会补一行 `next:` 说明下一步：`endpoints test`（失败时该检查什么，成功时如何用 S3 行为或你的程序来检验这个存储）、探测（在该存储上回放你的程序的运行）、`bucket uploads`（`abort-uploads` 和 `lifecycle` 的试运行命令）、回放（程序依赖的行为有多少成立，以及差异意味着什么）。分享页上的诊断会说明如何验证修改生效，以及如何用 `expect` 保留。
+- 变更：对导入的文件执行 `check --init` 会被拒绝（64），并说明正确的循环：用 `sonde import s3://BUCKET/PREFIX` 导入，每次导入都是程序 `logs of …` 的一次运行，`check` 会据此判断。此前它会写出一个不会作用于之后任何运行的 sonde.toml。
+- 变更：CI 中 Maven 缓存在 pom 变化时会从上一份恢复，新 SDK 只需单独下载。
+- 修复：`import s3://` 现在知道日志时间只精确到秒，与导入文件时一致：不再凭空算出等待时间，读后写回的发现会说明无法判断是否带条件；`check --init` 会把它记为数量，而不是当作日志永远无法消除的故障。
+- 修复：读取 CloudTrail 的用户代理时去掉方括号（显示 `from boto3 1.34`，而不是 `[boto3 1.34`）；回放的清理说明不再自相矛盾；两个需要独立桶的探测会说明它们永远不会运行。
+
 ## [34.2.0] - 2026-11-28
 
 What the app's charts read of a run is in `show -f json`, retries are counted as the SDK numbered them, and each

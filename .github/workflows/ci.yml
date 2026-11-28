@@ -116,7 +116,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: tools/fix-check/go/go.mod, cache-dependency-path: tools/fix-check/go/go.sum }
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with: { distribution: temurin, java-version: "17", cache: maven, cache-dependency-path: tools/fix-check/java/pom.xml }
+        with: { distribution: temurin, java-version: "17" }
+      # Maven's repository, and the one before when a pom changed: a new SDK
+      # is fetched alone, not every plugin again from a Central that answers
+      # a burst with 429 (D-395)
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-fixes-${{ hashFiles('tools/fix-check/java/pom.xml') }}
+          restore-keys: maven-fixes-
       - name: The SDKs the fixes are compiled against (the test itself reaches no network)
         # a registry that stalls is given up on and asked again, and says why:
         # Maven waited 5½ minutes on Central and printed only its last error
@@ -301,7 +309,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: tools/sdk-smoke/go/go.mod, cache-dependency-path: tools/sdk-smoke/go/go.sum }
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with: { distribution: temurin, java-version: "17", cache: maven }
+        with: { distribution: temurin, java-version: "17" }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-smoke-${{ hashFiles('tools/sdk-smoke/java/pom.xml') }}
+          restore-keys: maven-smoke-
       - run: pip install -r .github/requirements.txt
       - name: Start RustFS
         run: |

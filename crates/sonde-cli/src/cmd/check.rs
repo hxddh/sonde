@@ -201,6 +201,10 @@ fn init_project(
         sonde_analysis::program::program_key(header.command.as_deref()),
     ) {
         text.extend([
+            format!(
+                "# The program this file is for: its name, and what its command runs ({}).",
+                header.command.as_deref().unwrap_or_default()
+            ),
             "[program]".to_string(),
             format!(
                 "name = {}",
@@ -277,6 +281,17 @@ fn init_project(
     );
     for (_, text) in &wrong {
         eprintln!("  not known, a fault to fix (the check fails until it is): {text}");
+    }
+    // production's logs: the loop is the next import, not a run
+    if let Some(src) = command.strip_prefix(sonde_analysis::program::LOGS_OF) {
+        let store = match header.endpoint.as_str() {
+            "" => String::new(),
+            e => format!(" -e {e}"),
+        };
+        eprintln!(
+            "After a change has shipped: `sonde import {src}{store}` reads what arrived since, then `sonde check` holds it to this file."
+        );
+        return Ok(0);
     }
     eprintln!("  no trials: `sonde run --trial` tries the program under faults");
     let run_line = format!("          run: {command}");
@@ -631,6 +646,15 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         return Ok(64);
     }
     if a.init {
+        // a file imported is no program's run: no next file is held to
+        // what is written from it (the logs where they are delivered are)
+        if sonde_analysis::program::key_of(&header).is_none() {
+            eprintln!(
+                "this run is no program's ({}): a sonde.toml made of it would hold no later run. To check production each day, import its logs where they are delivered (`sonde import s3://BUCKET/PREFIX -e E`): each import is a run of program `logs of s3://…`, and `check --init` on one holds the next",
+                header.command.as_deref().unwrap_or("no command")
+            );
+            return Ok(64);
+        }
         return init_project(a, &run.0, &run.2, &header);
     }
     if a.set_baseline {
@@ -986,6 +1010,11 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         if let Some(t) = sonde_analysis::program::loose_line(&c.loose) {
             println!("::notice title=sonde check::{}", gh_escape(&t));
         }
+        // what it went through to pass
+        if let Some(t) = sonde_analysis::program::retried_line(&run.0, base.as_ref().map(|b| &b.0))
+        {
+            println!("::notice title=sonde check::{}", gh_escape(&t));
+        }
         for f in run.2.iter().take(10) {
             // what the project keeps on purpose is said with why, never warned of
             let level = if f.level == "warn" && f.expected.is_none() {
@@ -1029,6 +1058,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                     no_baseline: no_baseline.as_deref(),
                     report_url: report_url.as_deref(),
                     failed: failed.map(|code| (code, run.0.refused.as_deref())),
+                    points: Some((&run.0, base.as_ref().map(|b| &b.0))),
                 }
             )
         );
@@ -1108,6 +1138,9 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     }
     if let Some(t) = sonde_analysis::program::loose_line(&c.loose) {
         println!("{} {t}", paint("·", "2", color));
+    }
+    if let Some(t) = sonde_analysis::program::retried_line(&run.0, base.as_ref().map(|b| &b.0)) {
+        println!("{}", paint(&t, "2", color));
     }
     for e in &c.expected {
         println!(
