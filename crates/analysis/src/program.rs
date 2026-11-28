@@ -520,6 +520,13 @@ pub struct RunPoint {
     /// an attempt retried until it succeeded is none): what `max-errors`
     /// holds a run to ([`crate::signals::gave_up`]).
     pub errors: usize,
+    /// Times a request was sent again after a failure
+    /// ([`crate::signals::retries`]), and the requests the store throttled
+    /// (503 SlowDown, 429): what a run that passed went through to pass.
+    #[serde(default)]
+    pub retries: u64,
+    #[serde(default)]
+    pub throttled: usize,
     pub warnings: usize,
     pub findings: usize,
     /// How long 95% of its requests took at most (0 when unknown).
@@ -551,6 +558,11 @@ pub fn run_point(
             .into_iter()
             .filter(|&g| g)
             .count(),
+        retries: crate::signals::retries(records),
+        throttled: records
+            .iter()
+            .filter(|r| crate::profile::throttled(r))
+            .count(),
         warnings: findings.iter().filter(|o| o.level == "warn").count(),
         findings: findings.len(),
         refused: records
@@ -572,6 +584,8 @@ pub struct RunFigures {
     prices: crate::profile::RequestPrices,
     requests: usize,
     errors: usize,
+    retries: u64,
+    throttled: usize,
     /// Failures a retry is owed for, by the request's name: when each was
     /// answered (µs). Counted in `errors` until their retry comes.
     owed: std::collections::HashMap<String, i64>,
@@ -590,6 +604,8 @@ impl RunFigures {
             prices,
             requests: 0,
             errors: 0,
+            retries: 0,
+            throttled: 0,
             owed: Default::default(),
             cost: 0.0,
             bytes_out: 0,
@@ -615,7 +631,11 @@ impl RunFigures {
             self.owed.remove(&name);
             if start - told <= crate::signals::RETRY_WINDOW_US {
                 self.errors -= 1;
+                self.retries += 1;
             }
+        }
+        if crate::profile::throttled(r) {
+            self.throttled += 1;
         }
         if crate::summary::is_failure(r) {
             self.errors += 1;
@@ -664,6 +684,8 @@ impl RunFigures {
             currency: self.prices.currency.clone(),
             bytes_out: self.bytes_out,
             errors: self.errors,
+            retries: self.retries,
+            throttled: self.throttled,
             warnings: 0,
             findings: 0,
             refused: None,
@@ -904,7 +926,8 @@ pub const CORRECTNESS: &[&str] = &["obs.rmw", "trial"];
 
 /// What `check --init` writes as known (`[check.findings]`): each of the
 /// run's findings with its count, but a fault in what the program does
-/// ([`CORRECTNESS`]), said apart (identity, text): never known, so the
+/// ([`CORRECTNESS`]) the run shows as one (not a log's note), said apart
+/// (identity, text): never known, so the
 /// check fails until it is fixed.
 pub fn known_of(
     findings: &[Observation],
@@ -916,7 +939,10 @@ pub fn known_of(
     let mut wrong = Vec::new();
     for o in findings {
         let id = crate::profile::finding_identity(o);
-        if CORRECTNESS.contains(&crate::profile::kind_of(&id)) {
+        // (a log's read written back is a note: whether it was conditional
+        // the log does not say, so it is counted, not held as a fault)
+        let noted = o.phrases.first().is_some_and(|p| p.key == "obs.rmw.log");
+        if CORRECTNESS.contains(&crate::profile::kind_of(&id)) && !noted {
             wrong.push((id, o.text.clone()));
         } else {
             known.insert(id, crate::fixloop::count_of(o));
@@ -1510,6 +1536,44 @@ pub struct Comment<'a> {
     /// The program's exit status, when it is not 0, and why when the
     /// policy refused a request ([`RunPoint::refused`]).
     pub failed: Option<(i32, Option<&'a str>)>,
+    /// The run's figures, and its baseline's: what it went through to
+    /// pass (retries, throttled requests) is said from them.
+    pub points: Option<(&'a RunPoint, Option<&'a RunPoint>)>,
+}
+
+/// What a run went through to pass, in a line, when it went through any or
+/// its baseline did: `retried 3 → 15 times, throttled 0 → 12 (503
+/// SlowDown, 429)`. None when neither retried nor was throttled.
+pub fn retried_line(run: &RunPoint, base: Option<&RunPoint>) -> Option<String> {
+    let any = |p: &RunPoint| p.retries > 0 || p.throttled > 0;
+    if !any(run) && !base.is_some_and(any) {
+        return None;
+    }
+    let pair = |a: Option<u64>, b: u64| match a {
+        Some(a) if a != b => format!("{a} → {b}"),
+        _ => b.to_string(),
+    };
+    Some(format!(
+        "retried {} time{}, throttled {} (503 SlowDown, 429)",
+        pair(base.map(|p| p.retries), run.retries),
+        if run.retries == 1 { "" } else { "s" },
+        pair(base.map(|p| p.throttled as u64), run.throttled as u64),
+    ))
+}
+
+/// A finding the project's `[check.findings]` does not know, or knows with
+/// less of it, as a comment's line: which, and what to do (as CI's
+/// annotation on its line says it). `place` is where its requests came from.
+fn gated_md(g: &Gated, place: &str) -> String {
+    let what = match g.known {
+        Some(n) => format!("grew {n} → {}", g.count),
+        None => "new".into(),
+    };
+    let entry = format!("{:?} = {}", g.identity, g.count).replace('`', "'");
+    format!(
+        "{what}: {}{place}. Fix it (`sonde show` has the change and the line), or, kept on purpose, give it its count in `[check.findings]` (`{entry}`) or `expect` it",
+        md_text(&g.text)
+    )
 }
 
 /// Waiting moves this much from one identical run to the next: a change
@@ -1617,6 +1681,17 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
         }
         out
     };
+    // each finding past what sonde.toml knows: which, where, what to do
+    if !c.findings.is_empty() {
+        md.push_str("\n**Findings past `[check.findings]`**\n\n");
+        for g in &c.findings {
+            md.push_str(&format!("- {}\n", gated_md(g, &place(&g.text))));
+        }
+    }
+    // what a run went through to pass: retries and throttles, against its baseline
+    if let Some(line) = m.points.and_then(|(run, base)| retried_line(run, base)) {
+        md.push_str(&format!("\n{}\n", md_text(&line)));
+    }
     if let Some(ch) = m.change {
         let row = |what: &str| {
             c.verdicts
@@ -1931,6 +2006,14 @@ mod tests {
         let (known, wrong) = known_of(&[ob[0].clone(), rmw]);
         assert_eq!(known.keys().collect::<Vec<_>>(), ["obs.hot|b/hot"]);
         assert_eq!(wrong[0].0, "obs.rmw|lake");
+        // a log's: whether the write was conditional it does not say (a
+        // note), so it is counted, never a check that can only fail
+        let mut noted = ob[0].clone();
+        noted.identity = "obs.rmw|lake".into();
+        noted.phrases = vec![crate::phrase::p("obs.rmw.log", &[])];
+        let (known, wrong) = known_of(&[noted]);
+        assert_eq!(known.keys().collect::<Vec<_>>(), ["obs.rmw|lake"]);
+        assert!(wrong.is_empty());
     }
 
     /// 28.0's `check` held a run to figures alone. `[check.findings]` holds
@@ -2087,6 +2170,8 @@ mod tests {
             currency: "USD".into(),
             bytes_out: 0,
             errors: 0,
+            retries: 0,
+            throttled: 0,
             warnings: 0,
             findings: 0,
             p95_ms: 0.0,
@@ -2111,6 +2196,8 @@ mod tests {
             currency: "USD".into(),
             bytes_out: 0,
             errors: 0,
+            retries: 0,
+            throttled: 0,
             warnings: 0,
             findings: 0,
             p95_ms: 0.0,
@@ -2843,6 +2930,44 @@ mod command_tests {
             } else {
                 r#"python 'my script.py' 'it'\''s'"#
             }
+        );
+    }
+
+    /// What a run went through to pass is said from its figures and its
+    /// baseline's, and only when either retried or was throttled.
+    #[test]
+    fn a_run_says_what_it_went_through_to_pass() {
+        let pt = |retries: u64, throttled: usize| RunPoint {
+            path: String::new(),
+            created: String::new(),
+            requests: 10,
+            waiting_ms: 1.0,
+            wall_ms: 1.0,
+            cost: 0.0,
+            currency: "USD".into(),
+            bytes_out: 0,
+            errors: 0,
+            retries,
+            throttled,
+            warnings: 0,
+            findings: 0,
+            p95_ms: 0.0,
+            refused: None,
+        };
+        assert_eq!(retried_line(&pt(0, 0), None), None);
+        assert_eq!(retried_line(&pt(0, 0), Some(&pt(0, 0))), None);
+        assert_eq!(
+            retried_line(&pt(15, 12), Some(&pt(3, 0))).unwrap(),
+            "retried 3 → 15 times, throttled 0 → 12 (503 SlowDown, 429)"
+        );
+        assert_eq!(
+            retried_line(&pt(1, 1), None).unwrap(),
+            "retried 1 time, throttled 1 (503 SlowDown, 429)"
+        );
+        // a baseline that retried, a run that no longer does: said too
+        assert_eq!(
+            retried_line(&pt(0, 0), Some(&pt(4, 4))).unwrap(),
+            "retried 4 → 0 times, throttled 4 → 0 (503 SlowDown, 429)"
         );
     }
 }

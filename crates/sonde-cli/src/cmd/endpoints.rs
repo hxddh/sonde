@@ -190,6 +190,20 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
                     if let Some(e) = &r.error {
                         println!("  error: {e}");
                     }
+                    // what to do next: what to look at, or what to test it with
+                    if r.ok {
+                        println!(
+                            "next: `sonde endpoints test {ep} --probes BUCKET` holds it to S3's behaviour in a scratch bucket; `sonde replay RUN -e {ep}` shows how it answers your program"
+                        );
+                    } else {
+                        let url = s
+                            .endpoint_config(&ep)
+                            .map(|e| e.url.clone())
+                            .unwrap_or_default();
+                        println!(
+                            "next: check the URL ({url}) and its port, `--path-style` for a store that is not AWS (`sonde endpoints add {ep} URL --path-style --replace`), and the credentials it names; then test it again"
+                        );
+                    }
                 }
             }
             Ok(if r.ok { 0 } else { 70 })
@@ -283,6 +297,12 @@ async fn probe(s: &Arc<Sonde>, ep: &str, bucket: &str, format: Format) -> anyhow
                 run.results.len(),
                 counts.join(", ")
             );
+            // what a failed guarantee means for a program: its own traffic, replayed
+            if run.count(Verdict::Fail) + run.count(Verdict::Differs) > 0 {
+                println!(
+                    "next: `sonde replay RUN -e {ep}` replays a run of your program here: which of these it relies on, and how this store answers it"
+                );
+            }
         }
     }
     Ok(probes::report::exit_code(std::slice::from_ref(&run)))

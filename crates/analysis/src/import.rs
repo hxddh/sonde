@@ -725,6 +725,11 @@ fn trail_events(
             .or_else(|| who["principalId"].as_str())
             .map(String::from);
         if let Some(ua) = e["userAgent"].as_str().filter(|v| !v.is_empty()) {
+            // CloudTrail writes an SDK's as `[aws-cli/2.15 …]`: the header is within
+            let ua = ua
+                .strip_prefix('[')
+                .and_then(|u| u.strip_suffix(']'))
+                .unwrap_or(ua);
             r.lists_mut()
                 .request_headers
                 .push(reqlog::Header::new("user-agent", ua));
@@ -1120,7 +1125,7 @@ mod tests {
             s.records[0]
                 .request_headers()
                 .iter()
-                .any(|h| h.name == "user-agent" && h.value == "[aws-cli/2.15]")
+                .any(|h| h.name == "user-agent" && h.value == "aws-cli/2.15")
         );
         assert_eq!(s.records[1].request_bytes, Some(10));
 

@@ -252,6 +252,14 @@
         "errors": {
           "type": "integer"
         },
+        "retries": {
+          "type": "integer",
+          "description": "Times a request was sent again after a failure (by the SDK's attempt header where it sent one, else the same request again): what the run went through to pass."
+        },
+        "throttled": {
+          "type": "integer",
+          "description": "Requests the store throttled (503 SlowDown, 429)."
+        },
         "warnings": {
           "type": "integer"
         },

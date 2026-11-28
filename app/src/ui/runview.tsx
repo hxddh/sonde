@@ -393,6 +393,13 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
         <StoreFixButton o={o()} onStore={props.onStore} />
         <ExpectButton o={o()} onExpect={props.onExpect} />
       </View>
+      {/* where nothing can be pressed (a shared page): how to see the change work, and how to keep it on purpose */}
+      <If when={!props.onApply && !props.onExpect}>
+        <View testID="fix-next" class="gap-1">
+          <If when={props.view.header.command}>{(c) => <Text class={TEXT.note}>{t("fix.nextRun", { command: c() })}</Text>}</If>
+          <If when={o().identity}>{(id) => <Text class={TEXT.note}>{t("fix.nextExpect", { identity: id() })}</Text>}</If>
+        </View>
+      </If>
     </View>
   );
 }

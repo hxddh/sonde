@@ -4489,6 +4489,29 @@ fn a_grown_finding_is_annotated_on_its_line_with_what_to_do() {
     assert!(line.starts_with("::error file="), "{line}");
     assert!(line.contains(",line="), "{line}");
     assert!(line.contains("grew ") && line.contains("Fix it"), "{line}");
+    // the pull request's comment names it too, where it is and what to do
+    let md = sonde(
+        t.path(),
+        &[
+            "check",
+            &first,
+            "--config",
+            cfg.to_str().unwrap(),
+            "-f",
+            "markdown",
+        ],
+    );
+    let md = stdout(&md);
+    let item = md
+        .lines()
+        .skip_while(|l| !l.contains("Findings past `[check.findings]`"))
+        .find(|l| l.starts_with("- grew "))
+        .unwrap_or_else(|| panic!("{md}"));
+    assert!(
+        item.contains(" — `") && item.contains("`expect` it"),
+        "{item}"
+    );
+    assert!(item.contains("in `[check.findings]` (`\""), "{item}");
 }
 
 /// `show` of a run in a folder sonde keeps nothing in (a file someone sent)
@@ -4524,4 +4547,47 @@ fn show_of_a_file_from_elsewhere_leaves_nothing_beside_it() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(beside, vec!["theirs.sonde".to_string()]);
+}
+
+/// A file of logs imported is no program's run: `check --init` on it is
+/// refused and says where the loop is (an import of the logs where they are
+/// delivered), not written as a sonde.toml no later run would be held to.
+#[test]
+fn check_init_of_a_file_import_points_to_the_logs_loop() {
+    let t = tempfile::tempdir().unwrap();
+    let log = concat!(
+        "79a5 lake [06/Feb/2026:00:00:38 +0000] 192.0.2.3 - 3E57 REST.GET.OBJECT t/a \"GET /lake/t/a HTTP/1.1\" 200 - 4096 4096 12 10 \"-\" \"boto3/1.34\" - x SigV4 ECDHE AuthHeader lake.s3.amazonaws.com TLSv1.3 - -\n",
+        "79a5 lake [06/Feb/2026:00:00:39 +0000] 192.0.2.3 - 3E58 REST.GET.OBJECT t/b \"GET /lake/t/b HTTP/1.1\" 200 - 4096 4096 12 10 \"-\" \"boto3/1.34\" - x SigV4 ECDHE AuthHeader lake.s3.amazonaws.com TLSv1.3 - -\n",
+    );
+    let file = t.path().join("access.log");
+    std::fs::write(&file, log).unwrap();
+    let out = t.path().join("prod.sonde");
+    let o = sonde(
+        t.path(),
+        &[
+            "import",
+            file.to_str().unwrap(),
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let cfg = t.path().join("sonde.toml");
+    let init = sonde(
+        t.path(),
+        &[
+            "check",
+            out.to_str().unwrap(),
+            "--init",
+            "--config",
+            cfg.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(init.status.code(), Some(64), "{}", stderr(&init));
+    assert!(
+        stderr(&init).contains("sonde import s3://BUCKET/PREFIX"),
+        "{}",
+        stderr(&init)
+    );
+    assert!(!cfg.exists());
 }

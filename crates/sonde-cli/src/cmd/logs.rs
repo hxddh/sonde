@@ -170,6 +170,10 @@ pub(super) async fn import_logs(
         keys.clear();
     }
     let mut records = Vec::new();
+    // whether a file's times were to the second (an access log's,
+    // CloudTrail's): its requests were spread over their second, and the run
+    // says so, as an import of the file does
+    let mut whole_seconds = false;
     // of the files asked for: how many answered, how many did not
     let (mut downloaded, mut unread, mut logs) = (0usize, 0usize, 0usize);
     for (k, size, at) in &keys {
@@ -199,6 +203,7 @@ pub(super) async fn import_logs(
                     if i.malformed == 1 { "" } else { "s" }
                 );
             }
+            whole_seconds |= i.run.header.whole_seconds;
             records.extend(i.run.records);
         }
         mark.read(k, *at);
@@ -257,6 +262,9 @@ pub(super) async fn import_logs(
     }
     let mut header = RunHeader::new(&ep, "", "", Some(key.clone()));
     header.created = chrono::Utc::now();
+    // (a file of one request is not spread, and reads whole all the same)
+    header.whole_seconds =
+        whole_seconds || records.iter().all(|r| r.time.timestamp_subsec_nanos() == 0);
     let path = sonde_analysis::run::fresh_path(
         &dir,
         &format!(
@@ -318,6 +326,9 @@ mod tests {
             run.header.command.as_deref(),
             Some("logs of s3://demo/logs/")
         );
+        // its times were to the second, as an import of the file says
+        // (before 34.3 no: waiting made up, and If-Match read as absent)
+        assert!(run.header.whole_seconds);
         // a second pass has nothing new: no second run
         assert_eq!(import(&s, "demo", "s3://demo/logs/").await, 0);
         let count = || {
