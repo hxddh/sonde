@@ -107,26 +107,41 @@ impl DirSource {
 }
 
 /// The files under `dir`, as keys under `base`. A link is followed, as a
-/// table's folder may link to another disk, but no folder is walked twice
-/// (`seen`, by where it is): a link to a folder above it (`a -> .`) would walk
-/// it again forty deep, two of them 2^40 times. A file is listed with the
+/// table's folder may link to another disk, but never into a folder it is
+/// already inside (`above`, by where each is): a link to a folder above it
+/// (`a -> .`) would walk it again forty deep, two of them 2^40 times. Two
+/// links to one folder elsewhere are each listed. A file is listed with the
 /// size of what it is, as reading it reads that.
 fn walk(
     dir: &std::path::Path,
     base: &std::path::Path,
-    seen: &mut std::collections::HashSet<PathBuf>,
+    above: &mut Vec<PathBuf>,
     out: &mut Vec<ObjectMeta>,
 ) {
-    if !dir.canonicalize().is_ok_and(|d| seen.insert(d)) {
+    let Ok(here) = dir.canonicalize() else {
+        return;
+    };
+    if above.contains(&here) {
         return;
     }
+    above.push(here);
+    walk_in(dir, base, above, out);
+    above.pop();
+}
+
+fn walk_in(
+    dir: &std::path::Path,
+    base: &std::path::Path,
+    above: &mut Vec<PathBuf>,
+    out: &mut Vec<ObjectMeta>,
+) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
     for e in rd.flatten() {
         let p = e.path();
         if p.is_dir() {
-            walk(&p, base, seen, out);
+            walk(&p, base, above, out);
         } else if let Ok(m) = std::fs::metadata(&p) {
             let key = p
                 .strip_prefix(base)
@@ -182,7 +197,7 @@ mod tests {
     use super::*;
 
     /// A link to a folder above walks it once (34.4.0: `f`, `a/f`, `a/a/f`,
-    /// … forty deep); a link to a folder elsewhere is walked.
+    /// … forty deep); links to a folder elsewhere are each walked.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_link_loop_is_walked_once() {
@@ -196,6 +211,7 @@ mod tests {
         std::fs::create_dir(&other).unwrap();
         std::fs::write(other.join("d"), b"dd").unwrap();
         std::os::unix::fs::symlink(&other, root.join("data")).unwrap();
+        std::os::unix::fs::symlink(&other, root.join("old")).unwrap();
         let keys: Vec<(String, u64)> = DirSource::new(&root)
             .list("")
             .await
@@ -204,7 +220,14 @@ mod tests {
             .into_iter()
             .map(|o| (o.key, o.size))
             .collect();
-        assert_eq!(keys, vec![("data/d".to_string(), 2), ("f".to_string(), 1)]);
+        assert_eq!(
+            keys,
+            vec![
+                ("data/d".to_string(), 2),
+                ("f".to_string(), 1),
+                ("old/d".to_string(), 2)
+            ]
+        );
     }
 
     #[test]

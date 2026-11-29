@@ -2415,8 +2415,16 @@ impl Runs {
             // the run's findings as its plan ranks them: what each was
             // predicted to save is said beside what it saved
             let (s, a) = analysis_of(&path)?;
+            // kept where `show` and `check` keep them: the runs folder for a
+            // run it lists (one written with `-o` too), else its own folder
+            let dir = sonde().paths().runs();
+            let history = if listed_run(&dir, &path).is_ok() {
+                dir
+            } else {
+                sonde_analysis::fixloop::folder_of(Path::new(&path))
+            };
             Ok(to_json(a.since_last(
-                &sonde_analysis::fixloop::folder_of(Path::new(&path)),
+                &history,
                 Path::new(&path),
                 &s.header,
                 &s.records,
@@ -2502,7 +2510,8 @@ impl Runs {
         .map_err(err_msg)?
     }
 
-    /// The program a run ran, over its runs (the newest 30, oldest first),
+    /// The program a run ran, over its runs up to it (30 at most, oldest
+    /// first, as `check` reckons them: [`sonde_analysis::program::runs_upto`]),
     /// its baseline run, and this run checked against it (10% to grow, no new
     /// warning): `{ program, runs, baseline, check }`; `null` for a replay or a
     /// recording without a command.

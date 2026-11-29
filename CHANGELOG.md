@@ -16,15 +16,15 @@ A hardening release: what was documented now holds where it did not. No field, f
   the table's location only at a `/`, and its figures no longer overflow.
 - **An unsigned aws-chunked control document sent with HTTP's chunked transfer** is held to its framing before any
   policy reads it, and the record keeps the document, not its framing.
-- **A secret in an argument with a space in it** (`--password="my secret"`) is hidden whole in lists, notifications
-  and a shared page's command; `share --redact` no longer names a trial's clean run by its file; a URL's password
-  is redacted from every record; an `Authorization` with a comma after its scheme and a `/>` in a quoted XML
-  attribute no longer keep a secret.
+- **A secret in an argument quoted whole** (`'--password=my secret'`, as a run's command quotes one with a space)
+  is hidden whole in lists, notifications and a shared page's command; `share --redact` no longer names a trial's
+  clean run by its file; a URL's password is redacted from every record; an `Authorization` with a comma after its
+  scheme and a `/>` in a quoted XML attribute no longer keep a secret.
 - **A run written elsewhere with `-o`** can be tried under faults in the app (its trials beside it, as
   `run --trial -o` keeps them) and is one of its program's runs in the History, which is reckoned as `check`
   reckons it.
-- `show x.sonde` on a fresh runner no longer writes an index beside the file; `check` reads a `-o` run's kept
-  findings where `show` keeps them.
+- `show x.sonde` on a fresh runner no longer writes an index beside the file; `check` and the app read and keep a
+  `-o` run's findings where `show` keeps them.
 - The action's Baseline step reads the `config` input's sonde.toml, and a `run` that starts with `FOO=1` sets the
   variable instead of running `FOO=1`; replay maps a copy's `x-amz-copy-source-if-none-match`.
 
@@ -33,9 +33,9 @@ A hardening release: what was documented now holds where it did not. No field, f
 - 修复：桶中的表或清单再也无法把自己膨胀成几个 GB：Snappy 块声明的长度不得超过 Snappy 能产生的上限，表的数据块按顺序且只读一次，表的条目和 SlateDB 清单的偏移量都以文件大小为界，`layout --dir` 对链接回自身的目录只遍历一次。真实的表远在这些界限之内。
 - 修复：Iceberg 的清单列表或清单读取失败时，不再把任何数据文件判为孤儿；路径只在 `/` 处才映射到表的位置之下；各项数字不再溢出。
 - 修复：通过 HTTP 分块传输发送的未签名 aws-chunked 控制文档，在任何策略读取之前就按其分帧校验，记录中保存的是文档本身而不是分帧。
-- 修复：含空格参数中的密钥（`--password="my secret"`）在列表、通知和分享页的命令中整体隐藏；`share --redact` 不再用文件名指出试验对应的原始运行；所有记录都会去掉 URL 中的密码；方案名后紧跟逗号的 `Authorization`，以及 XML 带引号属性中的 `/>`，不再漏出密钥。
+- 修复：整体加引号的参数中的密钥（`'--password=my secret'`，运行的命令会这样给含空格的参数加引号）在列表、通知和分享页的命令中整体隐藏；`share --redact` 不再用文件名指出试验对应的原始运行；所有记录都会去掉 URL 中的密码；方案名后紧跟逗号的 `Authorization`，以及 XML 带引号属性中的 `/>`，不再漏出密钥。
 - 修复：用 `-o` 写到别处的运行可以在应用中进行故障试验（试验结果放在它旁边，与 `run --trial -o` 一致），并作为其程序的一次运行出现在历史中，历史的计算方式与 `check` 一致。
-- 修复：在全新的运行器上执行 `show x.sonde` 不再在文件旁写入索引；`check` 从 `show` 保存的位置读取 `-o` 运行已登记的发现。
+- 修复：在全新的运行器上执行 `show x.sonde` 不再在文件旁写入索引；`check` 和应用都在 `show` 保存的位置读取和登记 `-o` 运行的发现。
 - 修复：Action 的 Baseline 步骤读取 `config` 输入指定的 sonde.toml；以 `FOO=1` 开头的 `run` 会设置变量，而不是把 `FOO=1` 当作程序运行；回放会映射复制操作的 `x-amz-copy-source-if-none-match`。
 
 ## [34.4.0] - 2026-11-29

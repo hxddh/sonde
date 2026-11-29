@@ -155,7 +155,14 @@ pub fn redact_query_value(name: &str, value: &str) -> String {
 /// A URL without the password of its authority (`https://me:pw@host/…`
 /// is `https://me@host/…`), as "Copy as curl" writes it.
 fn without_password(raw: &str) -> std::borrow::Cow<'_, str> {
-    if let Some(i) = raw.find("://") {
+    // the authority of a URL that starts with its scheme only (`s3://…` in
+    // a query value is a value)
+    if let Some(i) = raw.find("://")
+        && i > 0
+        && raw[..i]
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.'))
+    {
         let rest = &raw[i + 3..];
         let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
         if let Some((info, _)) = rest[..end].rsplit_once('@')
@@ -412,7 +419,12 @@ mod tests {
             "https://me@lake.s3.amazonaws.com/k?prefix=a"
         );
         assert_eq!(redact_url("https://me:hunter2@h/k"), "https://me@h/k");
-        for kept in ["https://h/a@b", "https://me@h/k", "/bucket/a:b@c"] {
+        for kept in [
+            "https://h/a@b",
+            "https://me@h/k",
+            "/bucket/a:b@c",
+            "/b/k?prefix=s3://u:p@h",
+        ] {
             assert_eq!(redact_url(kept), kept);
         }
     }

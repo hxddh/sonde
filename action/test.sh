@@ -259,6 +259,8 @@ is "a plain command is run itself, its words as typed" "$(sed -n '/^--$/,$p' "$t
 # a variable set for the command is bash's to set (run itself, FOO=1 would be the program); one later is a word
 SONDE_RUN="FOO=1 python3 etl.py" step record >/dev/null
 is "a variable set before the command: run by bash" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "bash|-c|FOO=1 python3 etl.py"
+SONDE_RUN="1brc --rows 5" step record >/dev/null
+is "a program whose name starts with a digit: run itself" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "1brc|--rows|5"
 SONDE_RUN="spark-submit --conf a=b job.py" step record >/dev/null
 is "an = in a later word: still run itself" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "spark-submit|--conf|a=b|job.py"
 # inputs' words split as a shell splits them, quotes kept, nothing run or expanded
