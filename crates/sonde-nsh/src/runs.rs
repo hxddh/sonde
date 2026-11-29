@@ -1763,22 +1763,29 @@ async fn try_under(
     Ok(json!({ "path": path, "trials": trials, "cancelled": false }))
 }
 
-/// How the folder `dir`'s index names the run at `path` as a baseline: a
-/// run of the folder by its file name ([`own_run_in`]), one written
-/// elsewhere (`-o`) that the folder lists by its whole path; any other
-/// file is none.
-fn baseline_name(dir: &Path, path: &str) -> Result<String, String> {
+/// The run at `path` as the folder `dir` lists it: one of its own (its
+/// file in `dir`, and its file name) or one written elsewhere (`-o`) that
+/// the folder lists by its whole path (that path, as listed); any other file
+/// is none, with [`own_run_in`]'s refusal.
+fn listed_run(dir: &Path, path: &str) -> Result<(PathBuf, String), String> {
     match own_run_in(dir, path) {
-        Ok(name) => Ok(name),
+        Ok(name) => Ok((dir.join(&name), name)),
         Err(e) => {
             let at = Path::new(path).canonicalize().map_err(|_| e.clone())?;
             sonde_analysis::index::elsewhere(dir)
                 .into_iter()
                 .find(|p| p.canonicalize().ok().as_ref() == Some(&at))
-                .map(|p| p.to_string_lossy().into_owned())
+                .map(|p| (at, p.to_string_lossy().into_owned()))
                 .ok_or(e)
         }
     }
+}
+
+/// How the folder `dir`'s index names the run at `path` as a baseline
+/// ([`listed_run`]): a run of the folder by its file name, one written
+/// elsewhere by its whole path.
+fn baseline_name(dir: &Path, path: &str) -> Result<String, String> {
+    listed_run(dir, path).map(|(_, name)| name)
 }
 
 /// [`Runs::import_path`]'s work, on the thread it is called on.
@@ -1818,16 +1825,8 @@ impl Runs {
         let mut out: Vec<(String, JsonValue)> = Vec::new();
         let titles = titles();
         // its own runs, and those written elsewhere with `-o` (an agent's)
-        let own = std::fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| (e.path(), false));
-        let elsewhere = sonde_analysis::index::elsewhere(&dir)
-            .into_iter()
-            .map(|p| (p, true));
         {
-            for (p, elsewhere) in own.chain(elsewhere) {
+            for (p, elsewhere) in sonde_analysis::index::runs(&dir) {
                 if p.extension().and_then(|x| x.to_str()) != Some("sonde") {
                     continue;
                 }
@@ -2226,8 +2225,13 @@ impl Runs {
         confirmed: JsonValue,
         #[args(event)] output: Callback<JsonValue>,
     ) -> Result<JsonValue, String> {
-        // a run of the runs directory: its trials are kept beside it
-        let (file, of) = own_run(&path)?;
+        // a run the runs directory lists, its own or one written elsewhere
+        // with `-o`: its trials are kept beside it, as `run --trial -o` keeps them
+        let (file, _) = listed_run(&sonde().paths().runs(), &path)?;
+        let of = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let clean = open_run(&path)?;
         let plan = sonde_analysis::trial_plan::of(&clean).map_err(err_msg)?;
         let chosen = plan.named(&scenarios).map_err(err_msg)?;
@@ -2411,8 +2415,16 @@ impl Runs {
             // the run's findings as its plan ranks them: what each was
             // predicted to save is said beside what it saved
             let (s, a) = analysis_of(&path)?;
+            // kept where `show` and `check` keep them: the runs folder for a
+            // run it lists (one written with `-o` too), else its own folder
+            let dir = sonde().paths().runs();
+            let history = if listed_run(&dir, &path).is_ok() {
+                dir
+            } else {
+                sonde_analysis::fixloop::folder_of(Path::new(&path))
+            };
             Ok(to_json(a.since_last(
-                &sonde_analysis::fixloop::folder_of(Path::new(&path)),
+                &history,
                 Path::new(&path),
                 &s.header,
                 &s.records,
@@ -2433,13 +2445,8 @@ impl Runs {
                 Default::default();
             // each program's command as its newest run wrote it
             let mut commands = Newest::default();
-            for p in std::fs::read_dir(&dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("sonde"))
-            {
+            // its own runs and those written elsewhere with `-o`, as listed
+            for (p, _) in sonde_analysis::index::runs(&dir) {
                 if let Some(h) = header_of(&p)
                     && let Some(k) = sonde_analysis::program::key_of(&h)
                 {
@@ -2503,7 +2510,8 @@ impl Runs {
         .map_err(err_msg)?
     }
 
-    /// The program a run ran, over its runs (the newest 30, oldest first),
+    /// The program a run ran, over its runs up to it (30 at most, oldest
+    /// first, as `check` reckons them: [`sonde_analysis::program::runs_upto`]),
     /// its baseline run, and this run checked against it (10% to grow, no new
     /// warning): `{ program, runs, baseline, check }`; `null` for a replay or a
     /// recording without a command.
@@ -2515,29 +2523,17 @@ impl Runs {
                 return Ok(JsonValue::Null);
             };
             let dir = sonde().paths().runs();
-            let mut runs: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("sonde"))
-                .filter_map(|p| {
-                    let h = header_of(&p)?;
-                    (sonde_analysis::program::key_of(&h).as_deref() == Some(key.as_str()))
-                        .then(|| (h.created.to_rfc3339(), p))
-                })
-                .collect();
-            runs.sort();
+            // the program's runs up to this one, written here or elsewhere
+            // with `-o`, as `check` reckons them: this run's history
+            let created = header.as_ref().map(|h| h.created).unwrap_or_default();
+            let runs = sonde_analysis::program::runs_upto(&dir, &key, Path::new(&path), created);
             // each run with the commit its code was at
             let dated: Vec<(
                 sonde_analysis::program::RunPoint,
                 Option<sonde_analysis::run::GitStamp>,
             )> = runs
                 .into_iter()
-                .rev()
-                .take(30)
-                .rev()
-                .filter_map(|(_, p)| Some((run_point(&p)?, header_of(&p).and_then(|h| h.git))))
+                .filter_map(|p| Some((run_point(&p)?, header_of(&p).and_then(|h| h.git))))
                 .collect();
             let commits: Vec<_> = dated.iter().map(|(_, g)| g.clone()).collect();
             let runs: Vec<_> = dated.iter().map(|(r, _)| r.clone()).collect();
@@ -3966,6 +3962,53 @@ mod tests {
         assert_eq!(Path::new(&name), o.canonicalize().unwrap());
         // what the history reads back: the folder joined with it is it
         assert_eq!(dir.join(&name), o.canonicalize().unwrap());
+    }
+
+    /// A run written elsewhere with `-o` that the folder lists is one of its
+    /// runs to try under faults, as `run --trial -o` tries it: its trials go
+    /// beside it; and it is one of its program's runs in the history, as
+    /// `check` reckons them (34.4.0: "… is not one of sonde's runs", and a
+    /// history without it).
+    #[test]
+    fn a_listed_run_written_elsewhere_is_tried_and_in_its_history() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join("runs");
+        let (recorded, trial, _) = run_and_trial(&dir, "python job.py", None);
+        let out = tempfile::tempdir().unwrap();
+        let o = out.path().join("agent.sonde");
+        std::fs::copy(&recorded, &o).unwrap();
+        let o_str = o.to_string_lossy().into_owned();
+        assert!(listed_run(&dir, &o_str).is_err());
+        sonde_analysis::index::note_elsewhere(&dir, &o);
+        let (file, _) = listed_run(&dir, &o_str).unwrap();
+        assert_eq!(file, o.canonicalize().unwrap());
+        assert_eq!(
+            sonde_analysis::trial::folder_for(&file),
+            out.path().canonicalize().unwrap().join("trials")
+        );
+        // its own runs by their name; a trial's run is still none
+        let (own, name) = listed_run(&dir, &recorded).unwrap();
+        assert_eq!(
+            (own, name.as_str()),
+            (dir.join(&name), "20260101-000000-job.sonde")
+        );
+        assert!(
+            listed_run(&dir, &trial)
+                .unwrap_err()
+                .contains("a trial goes with")
+        );
+        // the program's runs, the one written elsewhere among them, it last
+        let h = sonde_analysis::run::read_header(&o).unwrap();
+        let key = sonde_analysis::program::key_of(&h).unwrap();
+        let runs = sonde_analysis::program::runs_upto(&dir, &key, &o, h.created);
+        assert_eq!(runs, vec![PathBuf::from(&recorded), o.clone()]);
+        assert_eq!(
+            sonde_analysis::index::runs(&dir)
+                .into_iter()
+                .filter(|(_, elsewhere)| *elsewhere)
+                .count(),
+            1
+        );
     }
 
     /// A run this sonde recorded with `-o`, opened from where it is (a

@@ -199,6 +199,9 @@ fn redact_with(s: &mut RunFile, r: &Redactor) {
     s.header.region = String::new();
     s.header.cwd = None;
     s.header.ca_file = None;
+    // a trial's clean run by its file's name: the user's words (a name given
+    // with `-o`), as the compared run's file is never named
+    s.header.trial_of = None;
     // the commit says which change; a branch's name may say whose
     if let Some(g) = &mut s.header.git {
         g.branch = None;
@@ -334,6 +337,22 @@ mod tests {
             Some("<Error><Code>NoSuchKey</Code></Error>")
         );
         assert_eq!(s.header.command.as_deref(), Some("run"));
+    }
+
+    /// A trial names its clean run by that file's name, the user's words
+    /// (`-o acct-123456789012-alice.sonde`): a redacted page does not.
+    #[test]
+    fn a_redacted_trial_does_not_name_its_clean_runs_file() {
+        let mut s = run();
+        s.header.scenario = Some("slowdown".into());
+        s.header.trial_of = Some("acct-123456789012-alice.sonde".into());
+        redact(&mut s);
+        let page =
+            serde_json::to_string(&crate::share::run_json(&s, &RequestPrices::default())).unwrap();
+        for held in ["acct-", "123456789012", "alice"] {
+            assert!(!page.contains(held), "{held}: {page}");
+        }
+        assert!(page.contains("slowdown"));
     }
 
     #[test]

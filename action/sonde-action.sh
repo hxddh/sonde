@@ -150,7 +150,11 @@ run_to() {
   split_words "${SONDE_RUN_ARGS:-}" || fail "run-args: a quote is not closed: ${SONDE_RUN_ARGS:-}"
   args=(${WORDS[@]+"${WORDS[@]}"})
   [ -z "${SONDE_NAME:-}" ] || args+=(--name "$SONDE_NAME")
-  case "$SONDE_RUN" in
+  # a variable set for the command (`FOO=1 python3 etl.py`) is bash's to set,
+  # as `cd …` is: run itself, `FOO=1` would be the program
+  local shell="$SONDE_RUN"
+  [[ $SONDE_RUN =~ ^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*= ]] && shell="cd $SONDE_RUN"
+  case "$shell" in
     *[\;\&\|\<\>\(\)\$\`]* | *$'\n'* | cd\ *) cmd=(bash -c "$SONDE_RUN") ;;
     *)
       split_words "$SONDE_RUN" || fail "run: a quote is not closed: $SONDE_RUN"

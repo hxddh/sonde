@@ -705,7 +705,9 @@ impl Record {
             {
                 self.clone().redacted() == *self
             }
-            Some(x) => !x.url.contains('?') || redact_url(&x.url) == x.url,
+            Some(x) => {
+                (!x.url.contains('?') && !x.url.contains('@')) || redact_url(&x.url) == x.url
+            }
         }
     }
 

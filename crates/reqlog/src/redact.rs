@@ -90,10 +90,16 @@ pub fn query_value_is_redacted(name: &str, value: &str) -> bool {
 /// signature and most of the key id. Unknown schemes are masked whole.
 /// Redacting what it made changes nothing: each part keeps its own mask.
 pub fn redact_authorization(value: &str) -> String {
-    // (the scheme ends at any white space: a tab is a separator too)
+    // (the scheme ends at any white space, a tab too, or at a comma: the
+    // proxy admits `AWS4-HMAC-SHA256,Signature=…`, so it is read so here)
     let Some((scheme, rest)) = value
-        .split_once(|c: char| c.is_ascii_whitespace())
-        .map(|(s, r)| (s, r.trim_start_matches(|c: char| c.is_ascii_whitespace())))
+        .split_once(|c: char| c.is_ascii_whitespace() || c == ',')
+        .map(|(s, r)| {
+            (
+                s,
+                r.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ','),
+            )
+        })
     else {
         return MASK.to_string();
     };
@@ -146,8 +152,32 @@ pub fn redact_query_value(name: &str, value: &str) -> String {
     value.to_string()
 }
 
-/// Redacts the query of a URL, keeping its shape.
+/// A URL without the password of its authority (`https://me:pw@host/…`
+/// is `https://me@host/…`), as "Copy as curl" writes it.
+fn without_password(raw: &str) -> std::borrow::Cow<'_, str> {
+    // the authority of a URL that starts with its scheme only (`s3://…` in
+    // a query value is a value)
+    if let Some(i) = raw.find("://")
+        && i > 0
+        && raw[..i]
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.'))
+    {
+        let rest = &raw[i + 3..];
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        if let Some((info, _)) = rest[..end].rsplit_once('@')
+            && let Some((user, _)) = info.split_once(':')
+        {
+            return format!("{}{user}{}", &raw[..i + 3], &rest[info.len()..]).into();
+        }
+    }
+    raw.into()
+}
+
+/// Redacts the query of a URL, keeping its shape, and the password of its
+/// authority.
 pub fn redact_url(raw: &str) -> String {
+    let raw = &*without_password(raw);
     let Some((base, query)) = raw.split_once('?') else {
         return raw.to_string();
     };
@@ -307,8 +337,29 @@ fn open_tag<'a>(text: &'a str, tag: &str) -> Option<(usize, &'a str, usize)> {
         match b.get(after) {
             Some(b'>') => return Some((i, name, n + 2)),
             Some(c) if c.is_ascii_whitespace() => {
-                let close = text[after..].find('>')? + after;
-                if b[close - 1] == b'/' {
+                // the tag ends at the first `>` outside a quoted value: a
+                // `/>` inside one (`note="a/>b"`) neither ends it nor makes
+                // it empty; a quote left open is read up to the first `>`,
+                // as an element that holds content (masked, not passed over)
+                let mut quote = None;
+                let unquoted = b[after..].iter().position(|&c| match quote {
+                    Some(q) => {
+                        if c == q {
+                            quote = None;
+                        }
+                        false
+                    }
+                    None if c == b'"' || c == b'\'' => {
+                        quote = Some(c);
+                        false
+                    }
+                    None => c == b'>',
+                });
+                let close = match unquoted {
+                    Some(k) => after + k,
+                    None => text[after..].find('>')? + after,
+                };
+                if unquoted.is_some() && b[close - 1] == b'/' {
                     continue;
                 }
                 return Some((i, name, close + 1 - i));
@@ -322,6 +373,61 @@ fn open_tag<'a>(text: &'a str, tag: &str) -> Option<(usize, &'a str, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The proxy admits a comma right after the scheme: the signature and
+    /// the key id after it are masked as after a space.
+    #[test]
+    fn an_authorization_with_a_comma_after_its_scheme_keeps_no_signature() {
+        let sig = "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41";
+        for value in [
+            format!(
+                "AWS4-HMAC-SHA256,Signature={sig}, Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host"
+            ),
+            format!(
+                "AWS4-HMAC-SHA256,Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host, Signature={sig}"
+            ),
+        ] {
+            let r = redact_header("Authorization", &value);
+            assert!(
+                !r.contains(sig) && !r.contains("AKIAIOSFODNN7EXAMPLE"),
+                "{r}"
+            );
+            assert_eq!(redact_header("Authorization", &r), r);
+        }
+    }
+
+    /// A `/>` in a quoted attribute value is not the end of the tag.
+    #[test]
+    fn a_quoted_end_in_an_attribute_does_not_end_the_tag() {
+        let body = r#"<SessionToken note="a/>b">FQoGsecret</SessionToken><SecretAccessKey a='x/>'>wJalrXUtnFEMI</SecretAccessKey>"#;
+        let r = redact_text(body);
+        assert!(
+            !r.contains("FQoGsecret") && !r.contains("wJalrXUtnFEMI"),
+            "{r}"
+        );
+        assert_eq!(redact_text(&r), r);
+        for benign in ["<SessionToken/>", "<SessionToken a=\"b\"/>x"] {
+            assert_eq!(redact_text(benign), benign);
+        }
+    }
+
+    /// A URL's password is dropped, its user and the rest kept.
+    #[test]
+    fn a_urls_password_is_dropped() {
+        assert_eq!(
+            redact_url("https://me:hunter2@lake.s3.amazonaws.com/k?prefix=a"),
+            "https://me@lake.s3.amazonaws.com/k?prefix=a"
+        );
+        assert_eq!(redact_url("https://me:hunter2@h/k"), "https://me@h/k");
+        for kept in [
+            "https://h/a@b",
+            "https://me@h/k",
+            "/bucket/a:b@c",
+            "/b/k?prefix=s3://u:p@h",
+        ] {
+            assert_eq!(redact_url(kept), kept);
+        }
+    }
 
     const AUTH: &str = "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41";
 

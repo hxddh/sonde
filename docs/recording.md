@@ -271,8 +271,9 @@ Re-enacted (a run holds no object data):
   listing found more. Reads of existing data then find it, and nothing differs falsely.
 - Payloads: deterministic bytes of the recorded length. Control documents (DeleteObjects, tagging, …): as recorded,
   keys moved under the prefix, with the `Content-MD5` of what is sent.
-- Upload ids, part ETags, ETags in `If-Match`/`If-None-Match` and continuation tokens map to the replay endpoint's;
-  `CompleteMultipartUpload` is rebuilt from the replayed parts.
+- Upload ids, part ETags, ETags in `If-Match`/`If-None-Match` (a copy's source's too) and continuation tokens map to
+  the replay endpoint's, as the answers' headers carried them; `CompleteMultipartUpload` is rebuilt from the replayed
+  parts.
 - Every key and listing prefix under `replay-<time>/` (or `--prefix`). Creating or deleting a bucket, bucket-level
   changes (lifecycle, policy) and requests naming a version id or a version or upload page marker are left out,
   and the plan says so.

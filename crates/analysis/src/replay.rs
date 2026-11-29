@@ -681,7 +681,14 @@ impl State {
                 continue;
             }
             let n = h.name.to_ascii_lowercase();
-            let v = if n == "if-match" || n == "if-none-match" || n == "x-amz-copy-source-if-match"
+            // each condition on an ETag, the copy's source's both ways too
+            let v = if [
+                "if-match",
+                "if-none-match",
+                "x-amz-copy-source-if-match",
+                "x-amz-copy-source-if-none-match",
+            ]
+            .contains(&n.as_str())
             {
                 self.map_etags(&h.value)
             } else if n == "x-amz-copy-source" {
@@ -1712,6 +1719,45 @@ mod tests {
                 .compute(sent.as_bytes())
                 .as_str()]
         );
+    }
+
+    /// Every ETag condition carries the replay's ETag: a copy's
+    /// `x-amz-copy-source-if-none-match` too (34.4.0 sent the original's,
+    /// so a copy answered 412 there was 200 here).
+    #[test]
+    fn a_copy_conditioned_on_its_sources_etag_carries_the_replays() {
+        let mut r = Record {
+            method: "PUT".into(),
+            kind: "CopyObject".into(),
+            bucket: Some("b".into()),
+            key: Some("dst".into()),
+            status: Some(412),
+            ..Default::default()
+        };
+        r.lists_mut().request_headers = vec![
+            reqlog::Header::new("x-amz-copy-source", "/b/src"),
+            reqlog::Header::new("x-amz-copy-source-if-none-match", "\"o\""),
+            reqlog::Header::new("x-amz-copy-source-if-match", "\"o\""),
+        ];
+        let opts = ReplayOptions {
+            prefix: "p/".into(),
+            buckets: vec![],
+        };
+        let mut state = State::default();
+        state.etags.insert("\"o\"".into(), "\"n\"".into());
+        let req = state.build(&r, &opts).unwrap();
+        for name in [
+            "x-amz-copy-source-if-none-match",
+            "x-amz-copy-source-if-match",
+        ] {
+            let v: Vec<&str> = req
+                .headers
+                .iter()
+                .filter(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+                .collect();
+            assert_eq!(v, ["\"n\""], "{name}");
+        }
     }
 
     #[test]

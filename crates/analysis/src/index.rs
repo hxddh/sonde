@@ -338,6 +338,21 @@ pub fn elsewhere(runs: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The runs the folder `runs` lists: the `.sonde` files in it, then those
+/// written elsewhere with `-o` that it lists ([`elsewhere`]), each with
+/// whether it is one of those. What every list of a folder's runs reads.
+pub fn runs(runs: &Path) -> Vec<(PathBuf, bool)> {
+    let own = std::fs::read_dir(runs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("sonde"))
+        .map(|p| (p, false));
+    own.chain(elsewhere(runs).into_iter().map(|p| (p, true)))
+        .collect()
+}
+
 /// Lets go of the runs written elsewhere that are no longer there.
 pub fn forget_gone_elsewhere(runs: &Path) {
     let _ = update(runs, |now| {

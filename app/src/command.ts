@@ -118,8 +118,10 @@ function runsCode(value: string): boolean {
  * names a secret (`--password=…`), and both inside a quoted command given
  * to a shell (`sh -c 'KEY=… python x.py'`). A value the shell runs
  * something to make (`TOKEN="$(curl … | sh)"`) is kept whole: hiding it
- * would hide a command. */
-function scrubWord(word: string): string {
+ * would hide a command. Any other quoted word is one argument, its value
+ * to the closing quote (`'--password=my secret'` is `'--password=…'`);
+ * `command` says the word follows a shell's `-c`. */
+function scrubWord(word: string, command = false): string {
   const eq = word.indexOf("=");
   if (eq > 0 && !runsCode(word.slice(eq + 1))) {
     const name = word.slice(0, eq);
@@ -127,7 +129,14 @@ function scrubWord(word: string): string {
     if (name.startsWith("-") && /secret|password|passwd|token|key|credential/i.test(name)) return `${name}=…`;
   }
   for (const q of ["'", '"']) {
-    if (word.length >= 2 && word.startsWith(q) && word.endsWith(q) && word.includes("=")) return `${q}${scrubCommand(word.slice(1, -1))}${q}`;
+    if (word.length >= 2 && word.startsWith(q) && word.endsWith(q) && word.includes("=")) {
+      const inner = word.slice(1, -1);
+      const at = inner.indexOf("=");
+      const name = inner.slice(0, at);
+      const secret = ASSIGNMENT.test(inner) || (name.startsWith("-") && /secret|password|passwd|token|key|credential/i.test(name));
+      if (!command && at > 0 && secret && !runsCode(inner.slice(at + 1))) return `${q}${name}=…${q}`;
+      return `${q}${scrubCommand(inner)}${q}`;
+    }
   }
   return word;
 }
@@ -154,6 +163,8 @@ export function commandLine(command: string): string {
 export function scrubCommand(command: string): string {
   let out = "";
   let i = 0;
+  // the word after a shell's `-c` (`-lc`) is a command of its own
+  let afterC = false;
   const text = exactText(command.trim());
   while (i < text.length) {
     // a word starts here: an assignment's value runs to the word's end, quotes included
@@ -173,7 +184,9 @@ export function scrubCommand(command: string): string {
       else if (/\s/.test(c) || ";|&".includes(c)) break;
       j++;
     }
-    out += scrubWord(text.slice(i, j));
+    const word = text.slice(i, j);
+    out += scrubWord(word, afterC);
+    afterC = /^-[^-]*c$/.test(word);
     i = j;
   }
   return out;

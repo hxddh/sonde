@@ -386,9 +386,12 @@ pub fn scrub_command(command: &str) -> String {
 /// an option that names a secret (`--token …`).
 fn scrub_words(words: Vec<String>) -> Vec<String> {
     let mut after_secret = false;
+    // the word after a shell's `-c` (`-lc`, `-ec`) is a command of its own
+    let mut after_c = false;
     words
         .into_iter()
         .map(|w| {
+            let command = std::mem::take(&mut after_c);
             let hide = std::mem::take(&mut after_secret)
                 && !w.starts_with('-')
                 && ![";", "|", "||", "&", "&&"].contains(&w.as_str());
@@ -396,7 +399,9 @@ fn scrub_words(words: Vec<String>) -> Vec<String> {
                 return "…".to_string();
             }
             after_secret = !w.contains('=') && names_secret(&w);
-            scrub_word(&w)
+            after_c =
+                w.len() >= 2 && w.starts_with('-') && !w.starts_with("--") && w.ends_with('c');
+            scrub_word(&w, command)
         })
         .collect()
 }
@@ -415,8 +420,11 @@ fn names_secret(option: &str) -> bool {
 
 /// A word with any secret in it hidden: a variable's value, an option that
 /// names a secret (`--password=…`), a URL's password (`https://me:…@host`),
-/// and these inside a quoted command (`sh -c 'KEY=… python x.py'`).
-fn scrub_word(w: &str) -> String {
+/// and these inside a quoted command (`sh -c 'KEY=… python x.py'`). Any
+/// other quoted word is one argument, its value to the closing quote
+/// (`'--password=my secret'`, as a run's command quotes an argument with a
+/// space in it, is `'--password=…'`).
+fn scrub_word(w: &str, command: bool) -> String {
     if let Some((name, _)) = w.split_once('=')
         && (is_assignment(w) || names_secret(name))
     {
@@ -425,6 +433,12 @@ fn scrub_word(w: &str) -> String {
     for q in ['\'', '"'] {
         if w.len() >= 2 && w.starts_with(q) && w.ends_with(q) {
             let inner = &w[1..w.len() - 1];
+            if !command
+                && let Some((name, _)) = inner.split_once('=')
+                && (is_assignment(inner) || names_secret(name))
+            {
+                return format!("{q}{name}=…{q}");
+            }
             let scrubbed = scrub_command(inner);
             if scrubbed != shell_words(inner).join(" ") {
                 return format!("{q}{scrubbed}{q}");
@@ -477,6 +491,36 @@ pub fn shell_join(args: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The runs of the program `key` that the runs folder `dir` lists (its own
+/// and those written elsewhere with `-o`), up to and with the run at `upto`
+/// (made at `created`): oldest first, 30 at most, `upto` last wherever its
+/// file is. The runs a program's history is reckoned over, by `check` and the
+/// app alike.
+pub fn runs_upto(
+    dir: &std::path::Path,
+    key: &str,
+    upto: &std::path::Path,
+    created: chrono::DateTime<chrono::Utc>,
+) -> Vec<std::path::PathBuf> {
+    let at = upto.canonicalize().ok();
+    let mut found: Vec<(chrono::DateTime<chrono::Utc>, std::path::PathBuf)> =
+        crate::index::runs(dir)
+            .into_iter()
+            .filter_map(|(p, _)| {
+                let h = crate::run::read_header(&p)?;
+                (key_of(&h).as_deref() == Some(key)
+                    && h.created <= created
+                    && p.canonicalize().ok() != at)
+                    .then_some((h.created, p))
+            })
+            .collect();
+    found.sort();
+    let from = found.len().saturating_sub(29);
+    let mut runs: Vec<_> = found.drain(from..).map(|(_, p)| p).collect();
+    runs.push(upto.to_path_buf());
+    runs
 }
 
 /// Each program's baseline run, by its file name, as the folder's index
@@ -2978,6 +3022,38 @@ mod command_tests {
         assert_eq!(
             scrub_command("sh -c 'etl --token abc s3://b/k'"),
             "sh -c 'etl --token … s3://b/k'"
+        );
+        // an argument with a space in it is quoted whole by a run's command
+        // (shell_join): its value is hidden to the closing quote; a quoted
+        // command given to a shell is still read as a command
+        assert_eq!(
+            scrub_command("app '--password=my secret' -v"),
+            "app '--password=…' -v"
+        );
+        assert_eq!(scrub_command("env 'TOKEN=a b' cmd"), "env 'TOKEN=…' cmd");
+        assert_eq!(
+            scrub_command(r#"app "--api-key=a b""#),
+            r#"app "--api-key=…""#
+        );
+        assert_eq!(
+            scrub_command(&shell_join(&["app".into(), "--password=my secret".into()])),
+            if cfg!(windows) {
+                r#"app "--password=…""#
+            } else {
+                "app '--password=…'"
+            }
+        );
+        assert_eq!(
+            scrub_command("sh -c 'TOKEN=a python x.py'"),
+            "sh -c 'TOKEN=… python x.py'"
+        );
+        assert_eq!(
+            scrub_command("bash -lc 'etl --token abc'"),
+            "bash -lc 'etl --token …'"
+        );
+        assert_eq!(
+            scrub_command("python 'my script.py' '--where=a b'"),
+            "python 'my script.py' '--where=a b'"
         );
         assert_eq!(
             command_change(Some("etl --token abc"), Some("etl --token xyz")),

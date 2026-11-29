@@ -233,6 +233,11 @@ test("a command keeps its secrets out and its Windows paths whole; sonde's own r
   expect(scrubCommand("AWS_SECRET_ACCESS_KEY=abc python x.py")).toBe("AWS_SECRET_ACCESS_KEY=… python x.py");
   expect(scrubCommand("tool --password=hunter2 --region=eu")).toBe("tool --password=… --region=eu");
   expect(scrubCommand("sh -c 'TOKEN=abc python x.py'")).toBe("sh -c 'TOKEN=… python x.py'");
+  // an argument quoted whole (as a run's command quotes one with a space): its value hidden to the quote
+  expect(scrubCommand("app '--password=my secret' -v")).toBe("app '--password=…' -v");
+  expect(scrubCommand("env 'TOKEN=a b' cmd")).toBe("env 'TOKEN=…' cmd");
+  expect(scrubCommand("bash -lc 'TOKEN=a python x.py'")).toBe("bash -lc 'TOKEN=… python x.py'");
+  expect(scrubCommand("python 'my script.py' '--where=a b'")).toBe("python 'my script.py' '--where=a b'");
   expect(programOf("C:\\Python\\python.exe C:\\work\\etl.py")).not.toBeNull();
   expect(scrubCommand("C:\\Python\\python.exe C:\\work\\etl.py")).toBe("C:\\Python\\python.exe C:\\work\\etl.py");
   expect(ranCommand("python x.py")).toBe(true);

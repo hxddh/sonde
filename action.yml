@@ -94,6 +94,7 @@ runs:
         SONDE_RUN_ARGS: ${{ inputs.run-args }}
         SONDE_NAME: ${{ inputs.name }}
         SONDE_SETUP: ${{ inputs.setup }}
+        SONDE_CONFIG: ${{ inputs.config }}
         GH_TOKEN: ${{ inputs.github-token }}
       run: bash "$GITHUB_ACTION_PATH/action/sonde-action.sh" baseline
 

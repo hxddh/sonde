@@ -153,6 +153,7 @@ is "it says why" "$(grep -c 'not one this sonde reads' "$t/said")" 1
 FAKE_FAILED_RUNS="33" FAKE_RUNS="11 22" FAKE_HAS=33 step baseline >"$t/said"
 is "a failed run's artifact is not the baseline" "$(output baseline)" auto
 is "only runs that succeeded are asked for" "$(grep -c -- '--status success' "$t/gh.log")" "$(grep -c '^gh run list' "$t/gh.log")"
+is "the Baseline step reads the config input's sonde.toml, as Check does" "$(awk '/^    - name: Baseline/ { on = 1; next } /^    - name:/ { on = 0 } on && /SONDE_CONFIG: \$\{\{ inputs.config \}\}/ { print 1 }' "$here/../action.yml")" 1
 is "the run is kept as a baseline only when the program succeeded" "$(awk '/^    - name: Keep the run/ { on = 1; next } /^    - name:/ { on = 0 } on && /if: steps.record.outputs.exit == .0./ { print 1 }' "$here/../action.yml")" 1
 FAKE_RUNS="11" step baseline >"$t/said"
 is "none kept: auto (no baseline yet, which a first run passes)" "$(output baseline)" auto
@@ -255,6 +256,13 @@ is "run's flags and the name before --" "$(grep -c -e '^--policy$' -e '^allow$' 
 # a plain command is run itself, so sonde sets up what it knows (a container's network, a JVM engine's endpoint)
 SONDE_RUN="docker run --rm 'amazon/aws-cli' s3 ls" step record >/dev/null
 is "a plain command is run itself, its words as typed" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "docker|run|--rm|amazon/aws-cli|s3|ls"
+# a variable set for the command is bash's to set (run itself, FOO=1 would be the program); one later is a word
+SONDE_RUN="FOO=1 python3 etl.py" step record >/dev/null
+is "a variable set before the command: run by bash" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "bash|-c|FOO=1 python3 etl.py"
+SONDE_RUN="1brc --rows 5" step record >/dev/null
+is "a program whose name starts with a digit: run itself" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "1brc|--rows|5"
+SONDE_RUN="spark-submit --conf a=b job.py" step record >/dev/null
+is "an = in a later word: still run itself" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "spark-submit|--conf|a=b|job.py"
 # inputs' words split as a shell splits them, quotes kept, nothing run or expanded
 # shellcheck disable=SC2016 # (never expanded: that is the test)
 {

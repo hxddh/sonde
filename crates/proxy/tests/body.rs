@@ -558,3 +558,84 @@ async fn a_control_document_framed_unsigned_is_read_as_the_document_it_holds() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_control_document_framed_unsigned_sent_http_chunked_is_held_as_one_sent_with_a_length() {
+    bounded(async {
+        let store = MiniS3::start(true).await;
+        let target = S3Client::new(
+            ClientConfig::new("target", &store.url, "eu-west-1").unwrap(),
+            Arc::new(StaticProvider(Some(Credentials::new(
+                "AKID", "secret", None,
+            )))),
+            RequestLog::default(),
+        )
+        .unwrap();
+        let log = RequestLog::default();
+        let proxy = Proxy::start(
+            target,
+            log.clone(),
+            ProxyConfig {
+                policy: sonde_proxy::Policy::NoDelete,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        // the run makes `tmp/made` (a create: proof it is the run's)
+        let extra = [
+            ("content-length", "1".to_string()),
+            ("if-none-match", "*".to_string()),
+        ];
+        let mut req =
+            head(&proxy, "PUT", "/data/tmp/made", "UNSIGNED-PAYLOAD", &extra).into_bytes();
+        req.push(b'x');
+        let answer = exchange(&proxy, &req, Then::Waits).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        let doc = "<Delete><Object><Key>tmp/made</Key></Object></Delete>";
+        // sent with HTTP's own chunked transfer, no length: the aws-chunked
+        // body inside it is read as one sent with a length is (34.4.0 kept
+        // the framing on the record and sent framing that did not read on)
+        let batch_said = |body: Vec<u8>, said: bool| {
+            let mut extra = vec![
+                ("content-encoding", "aws-chunked".to_string()),
+                ("x-amz-trailer", "x-amz-checksum-crc32".to_string()),
+                ("transfer-encoding", "chunked".to_string()),
+            ];
+            if said {
+                extra.push(("x-amz-decoded-content-length", doc.len().to_string()));
+            }
+            let mut req =
+                head(&proxy, "POST", "/data?delete", UNSIGNED_TRAILER, &extra).into_bytes();
+            req.extend(format!("{:x}\r\n", body.len()).into_bytes());
+            req.extend(body);
+            req.extend(b"\r\n0\r\n\r\n");
+            req
+        };
+        let batch = |body: Vec<u8>| batch_said(body, true);
+        let framed_doc = framed(doc.as_bytes(), UNSIGNED_TRAILER, true);
+        let answer = exchange(&proxy, &batch(framed_doc.clone()), Then::Waits).await;
+        assert!(!answer.contains("sonde refused"), "{answer}");
+        assert_eq!(store.sent("POST").len(), 1, "sent on");
+        let r = log
+            .snapshot()
+            .into_iter()
+            .find(|r| r.kind == "DeleteObjects")
+            .unwrap();
+        assert_eq!(r.rare().request_body.as_deref(), Some(doc));
+        // longer than its framing: refused, and not sent
+        let mut more = framed_doc;
+        more.extend(b"<Object><Key>old</Key></Object>");
+        let answer = exchange(&proxy, &batch(more), Then::Waits).await;
+        // (refused before it is sent, as framing or as a document that does not read)
+        assert!(answer.starts_with("HTTP/1.1 4"), "{answer}");
+        assert_eq!(store.sent("POST").len(), 1);
+        // framing that does not read, with no payload length said: refused
+        let mut broken = framed(doc.as_bytes(), UNSIGNED_TRAILER, true);
+        broken.truncate(broken.len() / 2);
+        let answer = exchange(&proxy, &batch_said(broken, false), Then::Waits).await;
+        assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+        assert_eq!(store.sent("POST").len(), 1);
+    })
+    .await;
+}

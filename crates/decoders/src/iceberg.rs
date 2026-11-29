@@ -160,25 +160,31 @@ impl Totals {
         for f in files {
             if f.vector.is_some() {
                 t.vectors += 1;
-                t.deleted += f.records.max(0);
+                t.deleted = t.deleted.saturating_add(f.records.max(0));
                 // the Puffin file itself, once
                 if !shared.insert(&f.path) {
                     continue;
                 }
             }
+            // a file's own figures, never below none, summed short of i64's
+            // end (an Avro file says what it likes)
             t.files += 1;
-            t.bytes += f.bytes;
+            t.bytes = t.bytes.saturating_add(f.bytes.max(0));
             if f.content == 0 {
                 t.data_files += 1;
-                t.records += f.records;
+                t.records = t.records.saturating_add(f.records.max(0));
             } else {
                 t.delete_files += 1;
                 if f.content == 1 && f.vector.is_none() {
-                    positions += f.records.max(0);
+                    positions = f.records.max(0).saturating_add(positions);
                 }
             }
         }
-        t.records = (t.records - t.deleted - positions).max(0);
+        t.records = t
+            .records
+            .saturating_sub(t.deleted)
+            .saturating_sub(positions)
+            .max(0);
         t
     }
 }
@@ -226,7 +232,12 @@ pub struct PathMap {
 impl PathMap {
     pub fn key(&self, path: &str) -> String {
         let loc = self.location.trim_end_matches('/');
-        if let Some(rest) = path.strip_prefix(loc) {
+        // under the location only at a `/` (`…/t2` is not under `…/t`), and
+        // only a location there is (none is under every path)
+        if let Some(rest) = path.strip_prefix(loc)
+            && !loc.is_empty()
+            && (rest.is_empty() || rest.starts_with('/'))
+        {
             return format!("{}{}", self.root, rest.trim_start_matches('/'));
         }
         // s3://bucket/key → key
@@ -335,7 +346,9 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
     let props = &meta["properties"];
     let prop_i64 = |k: &str, d: i64| props[k].as_str().and_then(|s| s.parse().ok()).unwrap_or(d);
     let max_age_ms = prop_i64("history.expire.max-snapshot-age-ms", 432_000_000);
-    let min_keep = prop_i64("history.expire.min-snapshots-to-keep", 1) as usize;
+    // (Iceberg keeps at least one; a negative age is none)
+    let max_age_ms = max_age_ms.max(0);
+    let min_keep = prop_i64("history.expire.min-snapshots-to-keep", 1).max(1) as usize;
     let refs: BTreeMap<String, i64> = meta["refs"]
         .as_object()
         .map(|o| {
@@ -348,6 +361,8 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
     // snapshots and their files
     let mut manifest_cache: HashMap<String, Vec<(i64, DataFile)>> = HashMap::new();
     let mut snaps: Vec<SnapshotInfo> = vec![];
+    // a manifest list or manifest that did not read: no orphan is claimed then
+    let mut unread = false;
     for s in meta["snapshots"].as_array().cloned().unwrap_or_default() {
         let mut info = SnapshotInfo {
             id: s["snapshot-id"].as_i64().unwrap_or_default(),
@@ -371,6 +386,7 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
         let list_bytes = match src.get(&list_key, None).await {
             Ok(b) => b,
             Err(e) => {
+                unread = true;
                 l.issues.push(issue(
                     Severity::Error,
                     ph!(
@@ -387,6 +403,7 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
         let entries = match avro_records(&list_bytes) {
             Ok(e) => e,
             Err(e) => {
+                unread = true;
                 l.issues
                     .push(issue(Severity::Error, raw(format!("{list_key}: {e}"))));
                 snaps.push(info);
@@ -412,15 +429,21 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
                                 files.push((status, data_file(df)));
                             }
                         }
-                        Err(e) => l.issues.push(issue(
-                            Severity::Error,
-                            ph!("iceberg.manifest.bad", key = key, error = e),
-                        )),
+                        Err(e) => {
+                            unread = true;
+                            l.issues.push(issue(
+                                Severity::Error,
+                                ph!("iceberg.manifest.bad", key = key, error = e),
+                            ))
+                        }
                     },
-                    Err(e) => l.issues.push(issue(
-                        Severity::Error,
-                        ph!("iceberg.manifest.missing", key = key, error = e),
-                    )),
+                    Err(e) => {
+                        unread = true;
+                        l.issues.push(issue(
+                            Severity::Error,
+                            ph!("iceberg.manifest.missing", key = key, error = e),
+                        ))
+                    }
                 }
                 manifest_cache.insert(path.clone(), files);
             }
@@ -460,7 +483,9 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
         .collect();
     let orphans: Vec<&&ObjectMeta> = data_objs
         .iter()
-        .filter(|o| !cut && !referenced.contains(&o.key))
+        // a list or manifest that did not read references files no one
+        // knows: none is called an orphan then (its advice removes them)
+        .filter(|o| !cut && !unread && !referenced.contains(&o.key))
         .collect();
     // a set: every referenced file against every object is quadratic
     let present: std::collections::HashSet<&str> = objects.iter().map(|o| o.key.as_str()).collect();
@@ -540,7 +565,12 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
                 "iceberg.expirable",
                 n = expirable.len(),
                 days = max_age_ms / 86_400_000,
-                size = human_bytes(reclaimable.values().sum::<i64>().max(0) as u64),
+                size = human_bytes(
+                    reclaimable
+                        .values()
+                        .fold(0i64, |a, b| a.saturating_add((*b).max(0)))
+                        as u64
+                ),
                 files = reclaimable.len()
             ),
         ));
@@ -841,6 +871,66 @@ mod tests {
             "warehouse/db/t/data/a.parquet"
         );
         assert_eq!(m.key("s3://other/x/y"), "x/y");
+    }
+
+    /// A path is under the location only at a `/`, and an empty location
+    /// is under nothing (34.4.0: `t/s3://b/…`, `…/t/2/…`).
+    #[test]
+    fn a_path_maps_under_the_location_only_at_a_slash() {
+        let m = PathMap {
+            location: "s3://wh/db/t".into(),
+            root: "warehouse/db/t/".into(),
+        };
+        assert_eq!(
+            m.key("s3://wh/db/t2/data/a.parquet"),
+            "db/t2/data/a.parquet"
+        );
+        assert_eq!(m.key("s3://wh/db/t"), "warehouse/db/t/");
+        let m = PathMap {
+            location: "".into(),
+            root: "t/".into(),
+        };
+        assert_eq!(m.key("s3://b/t/data/a.parquet"), "t/data/a.parquet");
+    }
+
+    /// Figures an Avro file says past i64 are summed to its end, not past it.
+    #[test]
+    fn totals_past_i64_saturate() {
+        let mut a = file("a", 0, i64::MAX, false);
+        a.bytes = i64::MAX;
+        let t = Totals::of(&[a, file("b", 0, 1, false)]);
+        assert_eq!((t.bytes, t.records), (i64::MAX, i64::MAX));
+        let neg = Totals::of(&[file("c", 0, -5, false)]);
+        assert_eq!(neg.records, 0);
+    }
+
+    /// A manifest list that does not read references files no one knows:
+    /// no data file is called an orphan to remove then.
+    #[tokio::test]
+    async fn no_orphan_is_claimed_past_a_list_that_did_not_read() {
+        let mut s = crate::source::MemSource::default();
+        s.put(
+            "t/metadata/v1.metadata.json",
+            r#"{"format-version": 2, "location": "s3://b/t", "current-snapshot-id": 1,
+                "properties": {"history.expire.min-snapshots-to-keep": "-1"},
+                "snapshots": [{"snapshot-id": 1, "timestamp-ms": 1,
+                               "manifest-list": "s3://b/t/metadata/snap-1.avro"}]}"#,
+            None,
+        );
+        s.put("t/data/a.parquet", vec![0u8; 10], None);
+        let l = analyze(&s, "t/").await.unwrap();
+        let orphans = l
+            .facts
+            .iter()
+            .find(|f| f.label == "Orphan data files")
+            .unwrap();
+        assert!(orphans.value.starts_with("0 "), "{}", orphans.value);
+        assert!(
+            !l.facts
+                .iter()
+                .any(|f| f.value.contains("18446744073709551615")),
+            "a negative min-snapshots-to-keep is not read as huge"
+        );
     }
 
     #[tokio::test]

@@ -11,7 +11,7 @@ destructive actions are gated, and a recorded program is limited by a policy.
   are obtained ("profile prod", "instance role (IMDSv2)"), never a key. The endpoint form cannot submit a key
   (`credentials: "keep"` keeps static keys without reading them).
 - Every request record is redacted when created (`reqlog::redact`): signatures, tokens, SSE-C keys, presign
-  parameters, secrets echoed in error bodies ([credentials](credentials.md#redaction)), before anything stores or
+  parameters, a URL's password, secrets echoed in error bodies ([credentials](credentials.md#redaction)), before anything stores or
   shows it: runs, HAR/JSON exports, probe reports and fixtures hold only redacted records. A run's file redacts
   again what it is given to write, so an imported HAR or log is held to the same; a mask in a value (`…`,
   `«redacted»`) is no proof it was redacted, only redacting it again changing nothing is. "Copy as curl" has no
