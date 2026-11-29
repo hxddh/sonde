@@ -193,14 +193,14 @@ export function retriedLine(run: RunPoint | undefined, base: RunPoint | null | u
   return [t("history.retried", { retries: pair(base ? (base.retries ?? 0) : undefined, run.retries ?? 0), throttled: pair(base ? (base.throttled ?? 0) : undefined, run.throttled ?? 0) })];
 }
 
-function Verdicts(props: { h: ProgramHistory }) {
+function Verdicts(props: { h: ProgramHistory; path: string }) {
   const c = () => props.h.check!;
   const open = signal(false);
   const failed = () => c().verdicts.filter((v) => !v.ok);
   // each figure in its own unit: times as times, cost as cost, the rest counted
   const value = (what: string, v: number) => (what === "waiting" || what === "p95" ? duration(v) : what === "cost" ? cost(v, props.h.runs[0]?.currency ?? "USD") : what === "transfer" ? bytes(v) : count(Math.round(v)));
   // what went past, figure by figure, then the warnings that are new, then what it went through to pass
-  const lines = () => [...failed().map((v) => `${t(`verdict.${v.what}` as never)}: ${value(v.what, v.value)} > ${value(v.what, v.limit)}`), ...c().newWarnings.map((w, i) => say(c().newWarningPhrases?.[i], w)), ...retriedLine(props.h.runs[props.h.runs.length - 1], props.h.baselinePoint)].join("\n");
+  const lines = () => [...failed().map((v) => `${t(`verdict.${v.what}` as never)}: ${value(v.what, v.value)} > ${value(v.what, v.limit)}`), ...c().newWarnings.map((w, i) => say(c().newWarningPhrases?.[i], w)), ...retriedLine(props.h.runs.find((r) => r.path === props.path), props.h.baselinePoint)].join("\n");
   return (
     <>
       <Notice testID="history-check" tone={c().passed ? "info" : "warn"} icon={c().passed ? "circle-check" : undefined} title={c().empty ? t("history.nothingReached") : c().passed ? t("history.passed") : t("history.failed")} text={lines()}>
@@ -421,7 +421,7 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
               <Button small variant="outline" icon={isBase() ? "x" : "check"} label={isBase() ? t("history.clearBaseline") : t("history.makeBaseline")} tip={isBase() ? t("history.isBaseline") : undefined} onPress={toggle} testID="history-baseline" />
             </PageHeader>
             <If when={x().check}>
-              <Verdicts h={x()} />
+              <Verdicts h={x()} path={props.path} />
             </If>
             <If when={(x().trials?.length ?? 0) > 0 || liveTrial()?.path === props.path}>
               <Trials trials={x().trials ?? []} path={props.path} onOpen={props.onOpen} onTrials={props.onTrials} />

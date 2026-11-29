@@ -21,9 +21,10 @@ nothing stable is removed or redefined.
 
 - **`check --init` of a command with a line break** wrote a sonde.toml `check` could not read; **of a run of no
   command** (a proxy left listening) it was refused as a file imported.
-- **Retries linked across calls**: a failure retried by a higher attempt, or resent with the same number, was not
-  linked when the attempts skipped a number, and an attempt number at its largest could overflow. Within one call
-  each failure links to the next attempt not yet linked; different calls never do.
+- **Retries the SDK numbered**: a retry was found only under the next number, so one that skipped a number was
+  missed, one attempt could be the retry of two failures, and a number at its largest could overflow. Within one
+  call each failure links to the next attempt under a number no lower, each attempt to one failure; different calls
+  never link.
 - **Errors against the baseline** in the comment counted every failed attempt, a 503 retried into a 200 too; they
   are the requests given up on, as `max-errors` counts.
 - A finding's entry in the comment is written as `sonde.toml` reads it (quotes and control characters escaped).
@@ -38,7 +39,7 @@ nothing stable is removed or redefined.
 - 新增：应用中测试端点后会说明下一步，与 `endpoints test` 一致。
 - 新增：`show -f json` 的 `verify` 会保留试验的 `--same-place` 和 `--fault`，`run --trial` 的"改完后"一行也包含它：命令会按原样重新录制试验。
 - 修复：对含换行的命令执行 `check --init` 会写出 `check` 无法读取的 sonde.toml；对没有命令的运行（一直监听的代理）会被当作导入的文件拒绝。
-- 修复：重试关联：同一调用中更高次数的重试或以相同次数重发的失败，在次数跳号时没有被关联，次数达到上限时可能溢出。现在同一调用中，每次失败关联到下一个尚未关联的尝试；不同调用之间从不关联。
+- 修复：SDK 编号的重试：此前只在下一个编号中寻找重试，次数跳号时会漏掉，一次尝试可能被算作两次失败的重试，编号达到上限时可能溢出。现在同一调用中，每次失败关联到编号不更低的下一次尝试，每次尝试只对应一次失败；不同调用之间从不关联。
 - 修复：评论中"与基线对比"的错误数此前计入每次失败的尝试（包括重试后成功的 503）；现在是最终放弃的请求数，与 `max-errors` 一致。
 - 修复：评论中发现的条目按 sonde.toml 的读法写出（引号和控制字符会转义）。
 - 修复：应用此前对回放或导入的运行提供"复制为预期"（`check` 不会据此判断），却对 `logs of …` 运行隐藏它（`check` 会据此判断）；修复后的下一步说明与 `show` 一致。

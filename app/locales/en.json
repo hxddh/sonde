@@ -478,7 +478,7 @@
  "history.passed": "Within the baseline: requests, waiting and cost inside its limits, no new warning",
  "history.failed": "Past the baseline",
  "history.nothingReached": "Nothing reached sonde: the run recorded no request",
- "history.retried": "Retried %{retries} times; %{throttled} throttled by the store (503 SlowDown, 429)",
+ "history.retried": "Retries: %{retries}; throttled by the store: %{throttled} (503 SlowDown, 429)",
  "trial.title": "Under faults",
  "scenario.slowdown": "The store asks to slow down",
  "scenario.error": "The store fails",
