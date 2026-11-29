@@ -203,7 +203,15 @@ fn init_project(
         text.extend([
             format!(
                 "# The program this file is for: its name, and what its command runs ({}).",
-                header.command.as_deref().unwrap_or_default()
+                // (on one line: a command's line break would end the comment, and
+                // what follows it would be read as TOML)
+                header
+                    .command
+                    .as_deref()
+                    .unwrap_or_default()
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect::<String>()
             ),
             "[program]".to_string(),
             format!(
@@ -648,7 +656,8 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     if a.init {
         // a file imported is no program's run: no next file is held to
         // what is written from it (the logs where they are delivered are)
-        if sonde_analysis::program::key_of(&header).is_none() {
+        // (a run of no command, a proxy left listening, is the program `proxy`'s)
+        if header.command.is_some() && sonde_analysis::program::key_of(&header).is_none() {
             eprintln!(
                 "this run is no program's ({}): a sonde.toml made of it would hold no later run. To check production each day, import its logs where they are delivered (`sonde import s3://BUCKET/PREFIX -e E`): each import is a run of program `logs of s3://…`, and `check --init` on one holds the next",
                 header.command.as_deref().unwrap_or("no command")

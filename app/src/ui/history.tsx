@@ -11,7 +11,7 @@ import { running } from "../run";
 import { liveTrial, stopTrial, trialNow, trying } from "./trial";
 import { api } from "../native";
 import { copy, report, runsChanged, runsTick } from "../store";
-import type { CodeChange, GitStamp, ProgramHistory, Trial } from "../types";
+import type { CodeChange, GitStamp, ProgramHistory, RunPoint, Trial } from "../types";
 import { Icon } from "./icon";
 import { ModalBody, Actions, Await, Badge, Button, Card, CONTROL, Disclosure, Empty, ICON, ListRow, Modal, Muted, Notice, PageHeader, POPUP, POPUP_MOTION, Section, SimpleTable, Title, textual, SIZES, TEXT } from "./kit";
 import { cost, RunTrend } from "./plots";
@@ -138,7 +138,7 @@ function VerdictLine(props: { row: VerdictRow; first: boolean; testID: string; h
 /** The run under faults, on its History: a row per scenario, its verdict at its end; a press opens a trial's own
  * run (a row whose run is gone only says what it found), where what broke is a finding with its fix. A trial under way fills them as it goes, with how far
  * it is and its Stop; else "Run trials again" asks the plan again. */
-function Trials(props: { trials: Trial[]; onOpen?: (path: string) => void; path: string; onTrials?: () => void }) {
+function Trials(props: { trials: Trial[]; onOpen?: (path: string) => void; path: string; onTrials?: (only?: string[]) => void }) {
   // this run's trial while it runs, and once it ended until the kept verdicts are read
   const live = () => {
     const l = liveTrial();
@@ -164,7 +164,7 @@ function Trials(props: { trials: Trial[]; onOpen?: (path: string) => void; path:
           when={going()}
           else={
             <If when={props.onTrials}>
-              <Button small variant="outline" icon="flask-conical" label={t("trial.runAgain")} disabled={trying() || !!running()} onPress={() => props.onTrials?.()} testID="trial-again" />
+              <Button small variant="outline" icon="flask-conical" label={t("trial.runAgain")} disabled={trying() || !!running()} onPress={() => props.onTrials?.(notSurvived(props.trials))} testID="trial-again" />
             </If>
           }
         >
@@ -184,17 +184,26 @@ function Trials(props: { trials: Trial[]; onOpen?: (path: string) => void; path:
   );
 }
 
+/** What a run went through to pass, against its baseline's, as `sonde check` says it: none when neither retried nor
+ * was throttled. */
+export function retriedLine(run: RunPoint | undefined, base: RunPoint | null | undefined): string[] {
+  const any = (p?: RunPoint | null) => !!p && ((p.retries ?? 0) > 0 || (p.throttled ?? 0) > 0);
+  if (!run || (!any(run) && !any(base))) return [];
+  const pair = (a: number | undefined, b: number) => (a !== undefined && a !== b ? `${count(a)} → ${count(b)}` : count(b));
+  return [t("history.retried", { retries: pair(base ? (base.retries ?? 0) : undefined, run.retries ?? 0), throttled: pair(base ? (base.throttled ?? 0) : undefined, run.throttled ?? 0) })];
+}
+
 function Verdicts(props: { h: ProgramHistory }) {
   const c = () => props.h.check!;
   const open = signal(false);
   const failed = () => c().verdicts.filter((v) => !v.ok);
   // each figure in its own unit: times as times, cost as cost, the rest counted
   const value = (what: string, v: number) => (what === "waiting" || what === "p95" ? duration(v) : what === "cost" ? cost(v, props.h.runs[0]?.currency ?? "USD") : what === "transfer" ? bytes(v) : count(Math.round(v)));
-  // what went past, figure by figure, then the warnings that are new
-  const lines = () => [...failed().map((v) => `${t(`verdict.${v.what}` as never)}: ${value(v.what, v.value)} > ${value(v.what, v.limit)}`), ...c().newWarnings.map((w, i) => say(c().newWarningPhrases?.[i], w))].join("\n");
+  // what went past, figure by figure, then the warnings that are new, then what it went through to pass
+  const lines = () => [...failed().map((v) => `${t(`verdict.${v.what}` as never)}: ${value(v.what, v.value)} > ${value(v.what, v.limit)}`), ...c().newWarnings.map((w, i) => say(c().newWarningPhrases?.[i], w)), ...retriedLine(props.h.runs[props.h.runs.length - 1], props.h.baselinePoint)].join("\n");
   return (
     <>
-      <Notice testID="history-check" tone={c().passed ? "info" : "warn"} icon={c().passed ? "circle-check" : undefined} title={c().passed ? t("history.passed") : t("history.failed")} text={lines()}>
+      <Notice testID="history-check" tone={c().passed ? "info" : "warn"} icon={c().passed ? "circle-check" : undefined} title={c().empty ? t("history.nothingReached") : c().passed ? t("history.passed") : t("history.failed")} text={lines()}>
         {/* what CI would comment on the pull request, read here first */}
         <If when={props.h.markdown}>
           <Button small variant="outline" icon="scroll-text" label={t("history.commentOpen")} onPress={() => open.set(true)} testID="history-comment" />
@@ -307,7 +316,14 @@ function CodeChangeDialog(props: { before: string; after: string; onClose: () =>
 }
 
 /** The Runs pane of a run: its program over its runs. */
-export function HistoryPane(props: { path: string; onOpen?: (path: string) => void; /** "Run trials again": the trial's plan */ onTrials?: () => void }) {
+/** The scenarios a trial did not survive (broke or degraded): what "Run trials again" ticks, as `sonde run`'s
+ * `after a change` names them; none: every scenario. */
+export function notSurvived(trials: Trial[]): string[] | undefined {
+  const names = trials.filter((x) => x.standing === "broke" || x.standing === "degraded").map((x) => x.scenario);
+  return names.length ? names : undefined;
+}
+
+export function HistoryPane(props: { path: string; onOpen?: (path: string) => void; /** "Run trials again": the trial's plan, the scenarios to tick at first */ onTrials?: (only?: string[]) => void }) {
   // the program's own budget, where its project gives one
   const budget = () => {
     try {

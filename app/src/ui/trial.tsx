@@ -85,6 +85,8 @@ export function TrialDialog(props: {
   onClose: () => void;
   /** the trial started: the run's History follows it */
   onStarted?: () => void;
+  /** the scenarios ticked at first (what the last trial did not survive, tried again); none: every one */
+  only?: string[];
 }) {
   // what would run, or why nothing can: read once, as the dialog opens
   const plan = resource(
@@ -105,8 +107,9 @@ export function TrialDialog(props: {
     const x = plan();
     return x && "refused" in x ? x.refused : null;
   };
-  // every scenario is on until one is taken off
-  const off = signal<string[]>([]);
+  // every scenario is on until one is taken off (or, asked for some, only those, until one is ticked)
+  const taken = signal<string[] | null>(null);
+  const off = () => taken() ?? (props.only?.length ? (the()?.scenarios ?? []).map((s) => s.name).filter((n) => !props.only!.includes(n)) : []);
   const chosen = () => (the()?.scenarios ?? []).filter((s) => !off().includes(s.name));
   // how hard the two that fail a request's first attempt press: its first n attempts, 1 to the
   // most the plan allows (5, as `--fault slowdown:N` takes)
@@ -163,7 +166,7 @@ export function TrialDialog(props: {
                   <Row stack first={i() === 0}>
                     <View class="flex-row items-center gap-2">
                       <View class="min-w-0 flex-1">
-                        <Check testID={`trial-scenario-${s().name}`} label={scenarioLabel(s().name)} checked={!off().includes(s().name)} onChange={(on) => off.set(on ? off().filter((n) => n !== s().name) : [...off(), s().name])} />
+                        <Check testID={`trial-scenario-${s().name}`} label={scenarioLabel(s().name)} checked={!off().includes(s().name)} onChange={(on) => taken.set(on ? off().filter((n) => n !== s().name) : [...off(), s().name])} />
                       </View>
                       <Text class={`shrink-0 ${TEXT.codeQuiet}`}>{asked(s())}</Text>
                     </View>

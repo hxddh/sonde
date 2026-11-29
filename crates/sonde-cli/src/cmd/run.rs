@@ -570,7 +570,8 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             .map(|a| format!("{a} "))
             .unwrap_or_default();
         eprintln!(
-            "after a change: sonde run {store}{} -- {}",
+            "after a change: sonde run {store}{}{} -- {}",
+            if a.same_place { "--same-place " } else { "" },
             again.join(" "),
             sonde_analysis::program::shell_join(&a.command)
         );

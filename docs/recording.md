@@ -201,7 +201,7 @@ sonde import browser.har     # a HAR; gzip read directly
 sonde import s3://logs/s3/  # where a store writes its logs: what arrived since the last import
 ```
 
-Each becomes a run, read like a recording; the app opens them too (Open, or drop the file).
+Each becomes a run, read like a recording; the app opens them too (Open, or drop the file). Only `import s3://` makes a program (`logs of …`) that `check` holds to a baseline across imports; a file is a run of its own.
 
 - Access-log lines that are not a program's request (lifecycle expiry, a batch delete's objects) and unreadable lines
   are skipped and counted.

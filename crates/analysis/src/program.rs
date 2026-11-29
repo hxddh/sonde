@@ -578,7 +578,9 @@ pub fn run_point(
 /// The same figures as [`run_point`] of the same records, but for a
 /// failure's retry, which is known here as it arrives: the next request of
 /// the failure's name once it was answered, within a minute (without the
-/// rule that tells a program's poll from an SDK's retries).
+/// rule that tells a program's poll from an SDK's retries, nor the SDK's
+/// attempt numbers: what a budget holds a run to while it runs; the run's
+/// own figures, reckoned when it ends, are [`run_point`]'s).
 #[derive(Debug, Clone)]
 pub struct RunFigures {
     prices: crate::profile::RequestPrices,
@@ -1569,9 +1571,20 @@ fn gated_md(g: &Gated, place: &str) -> String {
         Some(n) => format!("grew {n} → {}", g.count),
         None => "new".into(),
     };
-    let entry = format!("{:?} = {}", g.identity, g.count).replace('`', "'");
+    // the entry as TOML reads it (a JSON string is a TOML basic string); in a
+    // code span only when no backtick would end it early
+    let entry = format!(
+        "{} = {}",
+        serde_json::to_string(&g.identity).unwrap_or_default(),
+        g.count
+    );
+    let entry = if entry.contains('`') {
+        md_text(&entry)
+    } else {
+        format!("`{entry}`")
+    };
     format!(
-        "{what}: {}{place}. Fix it (`sonde show` has the change and the line), or, kept on purpose, give it its count in `[check.findings]` (`{entry}`) or `expect` it",
+        "{what}: {}{place}. Fix it (`sonde show` has the change and the line), or, kept on purpose, give it its count in `[check.findings]` ({entry}) or `expect` it",
         md_text(&g.text)
     )
 }
@@ -1703,7 +1716,12 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
             ("requests", ch.requests.0 as f64, ch.requests.1 as f64),
             ("waiting", ch.waiting_ms.0, ch.waiting_ms.1),
             ("cost", ch.cost.0, ch.cost.1),
-            ("errors", ch.errors.0 as f64, ch.errors.1 as f64),
+            // the requests given up on, as the row holds them (D-386): not
+            // every failed attempt, which a retried 503 is too
+            match m.points {
+                Some((run, Some(base))) => ("errors", base.errors as f64, run.errors as f64),
+                _ => ("errors", ch.errors.0 as f64, ch.errors.1 as f64),
+            },
         ] {
             let past = row(what).is_some_and(|v| !v.ok);
             let changed = if what == "waiting" {
@@ -1994,6 +2012,48 @@ mod tests {
         assert_eq!(gated(&run(13), &k(12)).len(), 1);
         assert_eq!(loose(&run(12), &k(13)).len(), 1);
         assert!(gated(&run(12), &k(12)).is_empty() && loose(&run(12), &k(12)).is_empty());
+    }
+
+    /// Against the baseline, "errors" is the requests given up on, as the
+    /// row that holds them: three 503s each retried until they succeeded are
+    /// no "errors 0 → 3" beside a row that says 0 (34.3 read every attempt).
+    #[test]
+    fn errors_against_the_baseline_are_the_ones_given_up_on() {
+        let base: Vec<Record> = (1..=10).map(|i| rec(i, &format!("k{i}"))).collect();
+        let mut after = base.clone();
+        for (n, k) in ["k1", "k2", "k3"].into_iter().enumerate() {
+            let mut failed = rec(100 + n as u64, k);
+            failed.status = Some(503);
+            failed.time = base[0].time - chrono::Duration::milliseconds(50 - n as i64 * 10);
+            after.push(failed);
+        }
+        let ((pb, prb, ob), (pa, pra, oa)) = (point(&base), point(&after));
+        assert_eq!((pb.errors, pa.errors), (0, 0), "retried, not given up on");
+        assert_eq!(pa.retries, 3);
+        let c = check(
+            (&pa, &after, &pra, &oa),
+            Some((&pb, &base, &prb, &ob)),
+            &Budget {
+                tolerance: Some(0.1),
+                ..Default::default()
+            },
+        );
+        let ch = crate::profile::compare_runs(
+            &crate::profile::Run::of(&base, prb.clone(), ob.to_vec()),
+            &crate::profile::Run::of(&after, pra.clone(), oa.to_vec()),
+        );
+        let md = check_comment(
+            &c,
+            &Comment {
+                currency: "USD",
+                findings: &oa,
+                change: Some(&ch),
+                points: Some((&pa, Some(&pb))),
+                ..Default::default()
+            },
+        );
+        assert!(!md.contains("errors 0 → 3"), "{md}");
+        assert!(md.contains("retried 0 → 3 times"), "{md}");
     }
 
     /// 29.0's eval: `check --init` wrote a read written back

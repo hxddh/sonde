@@ -396,12 +396,26 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
       {/* where nothing can be pressed (a shared page): how to see the change work, and how to keep it on purpose */}
       <If when={!props.onApply && !props.onExpect}>
         <View testID="fix-next" class="gap-1">
-          <If when={props.view.header.command}>{(c) => <Text class={TEXT.note}>{t("fix.nextRun", { command: c() })}</Text>}</If>
-          <If when={o().identity}>{(id) => <Text class={TEXT.note}>{t("fix.nextExpect", { identity: id() })}</Text>}</If>
+          <Each of={sharedNext(props.view.header.command, o().identity)}>{(line) => <Text class={TEXT.note}>{line()}</Text>}</Each>
         </View>
       </If>
     </View>
   );
+}
+
+/** A shared page's next step for a finding, where nothing can be pressed: recording the program again, and keeping it
+ * on purpose, its identity as TOML reads it (quoted and escaped: a JSON string is a TOML string). Recording again is a
+ * program's run's (an import, a replay or a pass of logs was recorded by no command); keeping a finding, a run a
+ * sonde.toml can hold ([`heldByCheck`]). */
+export function sharedNext(command: string | null | undefined, identity: string | null | undefined): string[] {
+  return [...(ranCommand(command) ? [t("fix.nextRun", { command: command!.trim() })] : []), ...(identity && heldByCheck(command) ? [t("fix.nextExpect", { identity: JSON.stringify(identity) })] : [])];
+}
+
+/** Whether a run is one a sonde.toml can hold, its `expect` included: a program's, or a pass of logs (`logs of …`,
+ * whose next pass `check` holds); not a file imported or a replay. */
+export function heldByCheck(command: string | null | undefined): boolean {
+  const c = command?.trim();
+  return !!c && !c.startsWith("imported from ") && !c.startsWith("replay of ");
 }
 
 /** Where each diagnosis begins, by its number in the plan: for the shape. */

@@ -99,6 +99,8 @@ Outputs: `passed` (`true`/`false`), `file` (the run's), `report-url`, `comment-u
 | Since | Over the baseline for several runs (needs the runs, so local history; not in a fresh runner). |
 | `> ⚠️ no baseline yet` | A baseline asked for and none found. |
 | Failed rows | Budget rows that failed; never a row that passed. Without a baseline, its failed rows too. |
+| Findings past `[check.findings]` | Each finding `[check.findings]` holds the run to, with where it was sent and the line to set. |
+| `retried N times, throttled M` | When the run retried or was throttled (503 SlowDown, 429), against its baseline's when there is one. |
 | Against the baseline | Requests, cost and errors that changed, waiting that moved past 10% and 50 ms; a figure over the baseline in bold with its limit. Kinds of request that changed. |
 | New findings, Gone | Against the baseline, as `sonde show --since` says them (one under its threshold in the baseline is not new, one under it in the run is not gone); new first, with the code line that sent them. Not when either run failed. |
 | Warnings now | A finding the baseline had as a note, a warning in this run (a baseline always holds the run to no new warning). |

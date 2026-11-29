@@ -29,7 +29,7 @@ import { rememberedSize } from "../ui/sizes";
 import { linesOf, OperationDetail, OperationsTable, OutputTable, RecordingNote, RunHeader, RunList } from "../ui/runparts";
 import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, operationsText, runMeta, storeFixOf } from "../ui/runview";
 import { episodeTitle } from "../phrases";
-import { programOf, ranCommand } from "../ui/runview";
+import { heldByCheck, programOf, ranCommand } from "../ui/runview";
 import { HistoryPane, scenarioLabel } from "../ui/history";
 import { TrialDialog, trialsKept } from "../ui/trial";
 import { ConfirmRunDialog } from "../ui/external";
@@ -79,6 +79,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const compareWith = signal<string | null>(null);
   const replaying = signal(false);
   const tryingFaults = signal(false);
+  // the scenarios the trial dialog ticks at first (History's "Run trials again": what did not survive); none: every one
+  const trialOnly = signal<string[] | undefined>(undefined);
   // a run from elsewhere, asked to run again: its command and folder, asked about before anything starts
   const askAgain = signal<Confirmed | null>(null);
   // Group by: each operation, or the operations split by a dimension
@@ -379,7 +381,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     const tryable = ranCommand(view()?.header.command) && !view()?.trial;
     return [
       // the same command under faults is asked first what will run (a trial is no run of its own)
-      ...(tryable ? [{ id: "run-try", label: t("trial.try"), icon: "flask-conical" as const, disabled: !!running(), run: () => tryingFaults.set(true) }] : []),
+      ...(tryable ? [{ id: "run-try", label: t("trial.try"), icon: "flask-conical" as const, disabled: !!running(), run: () => batch(() => { trialOnly.set(undefined); tryingFaults.set(true); }) }] : []),
       ...(isAvailable ? [{ id: "compare-open", label: t("compare.open"), icon: "git-compare-arrows" as const, run: (anchor?: ViewRef) => compareMenu(anchor) }] : []),
       // the same requests on another store: will it work there? (one level, in ⋯ and the palette)
       { id: "run-another", label: t("compare.another"), icon: "repeat-2" as const, disabled: !!running(), run: () => replaying.set(true) },
@@ -522,7 +524,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       diagnosis={d()}
       state={fixState(d())}
       onStore={openStoreFix}
-      onExpect={(o) => copy(`expect = { ${JSON.stringify(o.identity)} = ${JSON.stringify(t("expect.reason"))} }`, t("expect.copied"))}
+      // (a run a sonde.toml can hold: a file imported or a replay is held to no expect)
+      onExpect={heldByCheck(view()!.header.command) ? (o) => copy(`expect = { ${JSON.stringify(o.identity)} = ${JSON.stringify(t("expect.reason"))} }`, t("expect.copied")) : undefined}
       onOpenCode={(place) => api.runs.openCode(props.path, place).catch(report)}
       // the demo's job: its fix applied to its code, and run again
       onApply={isDemoJob(view()) ? () => void applyDemoFix() : undefined}
@@ -536,7 +539,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   );
   const body = (v: () => RunView) => {
     if (pane() === "time") return <TimePane view={v()} groupBy={groupBy() === "none" ? null : (groupBy() as Exclude<GroupBy, "none">)} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} />;
-    if (pane() === "runs" && !v().trial) return <HistoryPane path={props.path} onOpen={open} onTrials={() => tryingFaults.set(true)} />;
+    if (pane() === "runs" && !v().trial) return <HistoryPane path={props.path} onOpen={open} onTrials={(only) => batch(() => { trialOnly.set(only); tryingFaults.set(true); })} />;
     // a program that ended having sent nothing: how to point it at sonde
     if (!live() && v().operationsTotal === 0 && lastRun()?.path === props.path) return <NoRequests />;
     // Output: the program's output (its terminal, while it runs) beside the operations, each lighting up the other
@@ -755,7 +758,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       </If>
       <If when={tryingFaults()}>
         {/* started, the run's History follows it */}
-        <TrialDialog path={props.path} onClose={() => tryingFaults.set(false)} onStarted={() => pane.set("runs")} />
+        <TrialDialog path={props.path} only={trialOnly()} onClose={() => tryingFaults.set(false)} onStarted={() => pane.set("runs")} />
       </If>
       <ReplayDialog
         path={props.path}
