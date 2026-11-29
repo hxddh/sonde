@@ -1757,7 +1757,17 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
         } else {
             1 << 20
         };
-        match whole(None, body.take(), limit, idle).await {
+        // the document read once, here, however it came (a length or HTTP
+        // chunked): an unsigned aws-chunked one is held to its framing and to
+        // the payload it said it had now, before any policy reads it
+        let read = whole(None, body.take(), limit, idle).await.and_then(|raw| {
+            if unsigned_chunks {
+                let d = chunked::decode(&raw).map_err(BodyError::framing)?;
+                BodyError::length(declared, d.payload.len() as u64)?;
+            }
+            Ok(raw)
+        });
+        match read {
             Ok(raw) => {
                 // the document itself, not its transfer framing
                 // (kept now: a request sonde answers itself has it too)
@@ -1991,41 +2001,12 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
                 content_sha.clone()
             };
             match length {
-                // a control document (DeleteObjects, a lifecycle rule): small,
-                // kept on the record so the request can be replayed
-                Some(n) if n <= 1 << 20 && reqlog::is_control_operation(&operation) => {
-                    let read = whole(early.take(), body.take(), 1 << 20, idle)
-                        .await
-                        .and_then(|raw| {
-                            // unsigned aws-chunked: the payload it said it
-                            // had, which is the document (sent as it came)
-                            let doc = match unsigned_chunks.then(|| chunked::decode(&raw)) {
-                                Some(Ok(d)) => {
-                                    BodyError::length(declared, d.payload.len() as u64)?;
-                                    Some(d.payload)
-                                }
-                                Some(Err(e)) if declared.is_some() => {
-                                    return Err(BodyError::framing(e));
-                                }
-                                _ => None,
-                            };
-                            Ok((raw, doc))
-                        });
-                    match read {
-                        Ok((raw, doc)) => {
-                            record.rare_mut().request_body = Some(
-                                String::from_utf8_lossy(doc.as_deref().unwrap_or(&raw))
-                                    .into_owned(),
-                            );
-                            (hash, moved.body(raw), Some(n))
-                        }
-                        Err(e) => {
-                            let msg = e.message();
-                            record.rare_mut().transport_error = Some(msg.clone());
-                            held.push(record);
-                            return Ok(xml_error(400, e.code, &msg));
-                        }
-                    }
+                // a control document (DeleteObjects, a lifecycle rule), read
+                // whole above and kept on the record: sent as it came
+                _ if early.is_some() => {
+                    let raw = early.take().expect("read whole above");
+                    let n = raw.len() as u64;
+                    (hash, moved.body(raw), Some(n))
                 }
                 Some(n) => {
                     // as sent; an unsigned aws-chunked body's payload is
@@ -2056,12 +2037,19 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
                             return Ok(xml_error(400, e.code, &msg));
                         }
                     };
-                    let n = raw.len() as u64;
-                    // a control document sent chunked is kept too, for replay
-                    if reqlog::is_control_operation(&operation) {
-                        record.rare_mut().request_body =
-                            Some(String::from_utf8_lossy(&raw).into_owned());
+                    // an unsigned aws-chunked body, whole in hand: held to its
+                    // framing and its payload as one sent with a length is
+                    if unsigned_chunks
+                        && let Err(e) = chunked::decode(&raw)
+                            .map_err(BodyError::framing)
+                            .and_then(|d| BodyError::length(declared, d.payload.len() as u64))
+                    {
+                        let msg = e.message();
+                        record.rare_mut().transport_error = Some(msg.clone());
+                        held.push(record);
+                        return Ok(xml_error(400, e.code, &msg));
                     }
+                    let n = raw.len() as u64;
                     (hash, moved.body(raw), Some(n))
                 }
             }

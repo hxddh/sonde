@@ -66,17 +66,43 @@ fn block(file: &[u8], h: Handle) -> Result<Vec<u8>, SstError> {
         .ok_or_else(|| SstError("block trailer missing".into()))?;
     match kind {
         0 => Ok(data.to_vec()),
-        1 => snap::raw::Decoder::new()
-            .decompress_vec(data)
-            .map_err(|e| SstError(format!("snappy: {e}"))),
+        1 => {
+            // Snappy makes at most ~21 bytes of each (a 3-byte copy of 64):
+            // a longer length said in its header is a corrupt block, refused
+            // before it is reserved
+            let n =
+                snap::raw::decompress_len(data).map_err(|e| SstError(format!("snappy: {e}")))?;
+            if n > data.len().saturating_mul(SNAPPY_MOST) {
+                return Err(SstError(format!(
+                    "snappy: {n} bytes said in a block of {}",
+                    data.len()
+                )));
+            }
+            snap::raw::Decoder::new()
+                .decompress_vec(data)
+                .map_err(|e| SstError(format!("snappy: {e}")))
+        }
         k => Err(SstError(format!(
             "block compression {k} is not supported (none and snappy are)"
         ))),
     }
 }
 
-/// Entries of one block: (key, value).
-fn entries(b: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, SstError> {
+/// How many times its size Snappy can make of a block, with room (its
+/// most is ~21.3: a 3-byte copy of 64 bytes).
+const SNAPPY_MOST: usize = 32;
+
+/// The bytes of keys and values a table of `len` bytes may make: 64 times
+/// its size, and at least 256 MiB. Each entry's key is whole, its shared
+/// prefix copied: a block of short entries sharing one long key would make
+/// a square of it (a 1 MiB block, tens of GB). Real tables restart sharing
+/// every 16 entries and make a few times their size.
+fn budget(len: usize) -> usize {
+    len.saturating_mul(64).max(256 << 20)
+}
+
+/// Entries of one block: (key, value), their bytes taken from `left`.
+fn entries(b: &[u8], left: &mut usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>, SstError> {
     if b.len() < 4 {
         return Err(SstError("block too short".into()));
     }
@@ -106,6 +132,9 @@ fn entries(b: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, SstError> {
             .ok_or_else(|| SstError("value past the block".into()))?
             .to_vec();
         pos += vlen;
+        *left = left
+            .checked_sub(key.len() + v.len())
+            .ok_or_else(|| SstError("entries past what the table can hold".into()))?;
         out.push((key.clone(), v));
     }
     Ok(out)
@@ -128,10 +157,21 @@ pub fn read_all(file: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, SstError> {
     let _meta = handle(footer, &mut pos)?;
     let index = handle(footer, &mut pos)?;
     let mut out = vec![];
-    for (_, v) in entries(&block(file, index)?)? {
+    let mut left = budget(file.len());
+    // data blocks in the order the file holds them, none twice: an index
+    // naming one block again (or one inside another) would read it again
+    let mut next = 0u64;
+    for (_, v) in entries(&block(file, index)?, &mut left)? {
         let mut p = 0;
         let h = handle(&v, &mut p)?;
-        for (k, val) in entries(&block(file, h)?)? {
+        if h.offset < next {
+            return Err(SstError(format!(
+                "block {} named out of order or again",
+                h.offset
+            )));
+        }
+        next = h.offset.saturating_add(h.size);
+        for (k, val) in entries(&block(file, h)?, &mut left)? {
             let user = if k.len() >= 8 {
                 k[..k.len() - 8].to_vec()
             } else {
@@ -233,12 +273,98 @@ mod tests {
         let mut entry = vec![0x00];
         entry.extend_from_slice(&huge);
         entry.extend_from_slice(&[0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
-        assert!(entries(&entry).is_err());
+        let mut left = usize::MAX;
+        assert!(entries(&entry, &mut left).is_err());
         let h = Handle {
             offset: 1,
             size: u64::MAX,
         };
         assert!(block(&[0u8; 16], h).is_err());
+    }
+
+    fn enc(mut v: u64, b: &mut Vec<u8>) {
+        while v >= 0x80 {
+            b.push(v as u8 | 0x80);
+            v >>= 7;
+        }
+        b.push(v as u8);
+    }
+
+    /// A Snappy header saying 4 GiB in a block of 7 bytes is refused before
+    /// anything is reserved (34.4.0 reserved it).
+    #[test]
+    fn a_snappy_length_the_block_cannot_hold_is_refused_unreserved() {
+        let mut file = vec![0xff, 0xff, 0xff, 0xff, 0x0f, 0x00, b'x'];
+        let size = file.len() as u64;
+        file.extend_from_slice(&[1, 0, 0, 0, 0]);
+        let e = block(&file, Handle { offset: 0, size }).unwrap_err();
+        assert!(e.0.contains("said in a block"), "{e}");
+    }
+
+    /// A LevelDB table whose index names its one data block `k` times.
+    fn aliased(k: usize, value: usize) -> Vec<u8> {
+        let mut f = vec![];
+        enc(0, &mut f);
+        enc(9, &mut f);
+        enc(value as u64, &mut f);
+        f.extend_from_slice(b"k\0\0\0\0\0\0\0\0");
+        f.resize(f.len() + value, b'v');
+        f.extend_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0]);
+        let data = f.len() as u64;
+        f.extend_from_slice(&[0; 5]);
+        let index_at = f.len() as u64;
+        let mut h = vec![];
+        enc(0, &mut h);
+        enc(data, &mut h);
+        for _ in 0..k {
+            enc(0, &mut f);
+            enc(1, &mut f);
+            enc(h.len() as u64, &mut f);
+            f.push(b'k');
+            f.extend_from_slice(&h);
+        }
+        f.extend_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0]);
+        let index_len = f.len() as u64 - index_at;
+        f.extend_from_slice(&[0; 5]);
+        let mut footer = vec![];
+        for v in [0, 0, index_at, index_len] {
+            enc(v, &mut footer);
+        }
+        footer.resize(40, 0);
+        f.extend_from_slice(&footer);
+        f.extend_from_slice(&LEVELDB_MAGIC.to_le_bytes());
+        f
+    }
+
+    /// Each data block is read once: an index naming one again is refused
+    /// (34.4.0 read it 10,000 times, ~40 MB from ~84 KB); named once, it reads.
+    #[test]
+    fn an_index_naming_one_block_again_is_refused() {
+        assert_eq!(read_all(&aliased(1, 4_000)).unwrap().len(), 1);
+        let e = read_all(&aliased(10_000, 4_000)).unwrap_err();
+        assert!(e.0.contains("out of order or again"), "{e}");
+    }
+
+    /// Short entries sharing one long key make no square of it.
+    #[test]
+    fn a_shared_prefix_does_not_multiply_a_block() {
+        let l = 32u64 << 10;
+        let mut b = vec![];
+        enc(0, &mut b);
+        enc(l, &mut b);
+        enc(0, &mut b);
+        b.resize(b.len() + l as usize, b'k');
+        for _ in 0..8192 {
+            enc(l, &mut b);
+            enc(0, &mut b);
+            enc(0, &mut b);
+        }
+        b.extend_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0]);
+        let mut left = budget(b.len()) / 4;
+        assert!(entries(&b, &mut left).is_err());
+        // within what a table may make, read as it is
+        let mut plenty = usize::MAX;
+        assert_eq!(entries(&b, &mut plenty).unwrap().len(), 8193);
     }
 
     #[test]

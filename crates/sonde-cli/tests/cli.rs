@@ -4549,6 +4549,39 @@ fn show_of_a_file_from_elsewhere_leaves_nothing_beside_it() {
     assert_eq!(beside, vec!["theirs.sonde".to_string()]);
 }
 
+/// A file named bare (`show theirs.sonde`, from its folder) by a sonde with
+/// no runs folder yet (a fresh CI runner) is from elsewhere too: nothing is
+/// written beside it (34.4.0 read its empty folder as the runs folder).
+#[test]
+fn show_of_a_bare_file_name_with_no_runs_folder_leaves_nothing_beside_it() {
+    let made = tempfile::tempdir().unwrap();
+    let name = demo_run(made.path());
+    let t = tempfile::tempdir().unwrap();
+    let sent = t.path().join("sent");
+    std::fs::create_dir_all(&sent).unwrap();
+    std::fs::copy(
+        made.path()
+            .join("data")
+            .join("runs")
+            .join(format!("{name}.sonde")),
+        sent.join("theirs.sonde"),
+    )
+    .unwrap();
+    for args in [&["-f", "json"][..], &[]] {
+        let s = sonde_in(
+            t.path(),
+            &sent,
+            &[&["show", "theirs.sonde"][..], args].concat(),
+        );
+        assert_eq!(s.status.code(), Some(0), "{}", stderr(&s));
+    }
+    let beside: Vec<String> = std::fs::read_dir(&sent)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(beside, vec!["theirs.sonde".to_string()]);
+}
+
 /// A file of logs imported is no program's run: `check --init` on it is
 /// refused and says where the loop is (an import of the logs where they are
 /// delivered), not written as a sonde.toml no later run would be held to.

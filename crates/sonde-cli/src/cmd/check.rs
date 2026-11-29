@@ -342,31 +342,16 @@ fn program_runs(
     sonde_analysis::program::RunPoint,
     Option<sonde_analysis::run::GitStamp>,
 )> {
-    let dir = s.paths().runs();
     let (upto, upto_header, upto_point) = upto;
-    let upto_created = upto_header.created;
-    let mut found: Vec<(chrono::DateTime<chrono::Utc>, PathBuf)> = std::fs::read_dir(&dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("sonde"))
-        .filter_map(|p| {
-            let h = sonde_analysis::run::read_header(&p)?;
-            (sonde_analysis::program::key_of(&h).as_deref() == Some(key)
-                && h.created <= upto_created)
-                .then_some((h.created, p))
-        })
-        .collect();
-    found.sort();
-    // the run checked is the newest, wherever its file is
-    found.retain(|(_, p)| p.canonicalize().ok() != upto.canonicalize().ok());
-    let from = found.len().saturating_sub(29);
+    let mut found =
+        sonde_analysis::program::runs_upto(&s.paths().runs(), key, upto, upto_header.created);
+    // the run checked is the newest, wherever its file is: its own point
+    found.pop();
     // an earlier run's figures are kept in its folder's index once
     // reckoned: thirty runs are thirty entries, not thirty runs read whole
-    let mut runs: Vec<_> = found[from..]
+    let mut runs: Vec<_> = found
         .iter()
-        .filter_map(|(_, p)| {
+        .filter_map(|p| {
             let endpoint = sonde_analysis::run::read_header(p)?.endpoint;
             let (counted, figures) =
                 sonde_analysis::summary::figures(p, &request_prices_for(s, &endpoint))?;
@@ -787,9 +772,10 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     if failed.is_some() || c.empty {
         c.loose.clear();
     }
-    // a known finding gone reads as its program kept it
+    // a known finding gone reads as its program kept it: kept where `show`
+    // keeps it (the runs folder for a run written with `-o` and listed there)
     if let Some(kept) = program.as_ref().and_then(|p| {
-        sonde_analysis::fixloop::read(&sonde_analysis::fixloop::folder_of(&file)).remove(p)
+        sonde_analysis::fixloop::read(&super::fixloop::history_of(s, &file)).remove(p)
     }) {
         sonde_analysis::program::kept_texts(&mut c.loose, &kept.findings);
     }

@@ -384,8 +384,8 @@ constants): every constant a chart is drawn with is exported from `system.tsx` a
   writes zero alone. A second quantity has its tick at the far edge (in
   flight on the timeline, the share done on the histogram). Latencies on a log scale are drawn as logs, the
   ticks saying times.
-- **A budget on its chart**: `sonde.toml`'s `max-p95`, `max-errors` (as a share of the run) and `max-waiting`
-  (over the runs) are dashed lines with a chip ("budget 50 ms"); the sentence says how far the run is.
+- **A budget on its chart**: `sonde.toml`'s `max-errors` (as a share of the run) and `max-waiting` (over the runs) are
+  dashed lines with a chip ("budget 2 s"); the sentence says how far the run is.
 - **Out and kept**: a chart's title row holds only its title: no export button (its data is `sonde show -f json`'s); the
   stretch chosen goes into a `sonde://` link and a shared page's `#range=` (D-123: still two presses).
 - **A whole legend**: every colour and every line a chart draws is named under it — the timeline's stack, its

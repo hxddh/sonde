@@ -237,8 +237,12 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
     };
     // a run in a folder sonde keeps no index in (a file sent, fixtures) is
     // only read: no cache or history is left beside it
-    let in_runs =
-        file.parent().and_then(|d| d.canonicalize().ok()) == s.paths().runs().canonicalize().ok();
+    // (both folders as they are: a bare `x.sonde` has an empty parent, and a
+    // runs folder not made yet is no folder a file is in)
+    let here = std::path::absolute(&file)
+        .ok()
+        .and_then(|f| f.parent().and_then(|d| d.canonicalize().ok()));
+    let in_runs = here.is_some() && here == s.paths().runs().canonicalize().ok();
     if !in_runs {
         sonde_analysis::index::leave_alone(&file);
     }

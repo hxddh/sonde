@@ -128,7 +128,8 @@ pub fn decode_manifest(bytes: &[u8]) -> Result<Manifest, ManifestError> {
     if !KNOWN_MANIFEST_VERSIONS.contains(&version) {
         return Err(ManifestError::UnknownVersion(version));
     }
-    let root = Buf(&bytes[2..]).root()?;
+    let left = crate::fb::budget(bytes.len());
+    let root = Buf(&bytes[2..], &left).root()?;
     let checkpoints_at = if version == 1 { 11 } else { 12 };
     let checkpoints = root
         .tables(checkpoints_at)?
@@ -718,6 +719,65 @@ fn wal_gaps(ids: impl Iterator<Item = u64>) -> Vec<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A V2 manifest whose runs (10) are `r` offsets to one SortedRun whose
+    /// ssts are `s` offsets to one view.
+    fn shared_manifest(r: usize, s: usize) -> Vec<u8> {
+        let mut b = vec![0u8; 64];
+        let p32 = |b: &mut Vec<u8>, at: usize, v: usize| {
+            b[at..at + 4].copy_from_slice(&(v as u32).to_le_bytes())
+        };
+        let p16 =
+            |b: &mut Vec<u8>, at: usize, v: u16| b[at..at + 2].copy_from_slice(&v.to_le_bytes());
+        p32(&mut b, 0, 32);
+        p16(&mut b, 4, 26);
+        p16(&mut b, 6, 8);
+        p16(&mut b, 28, 4); // root vtable: id 10 at +4
+        for vt in [40, 48] {
+            p16(&mut b, vt, 8);
+            p16(&mut b, vt + 2, 8);
+            p16(&mut b, vt + 6, 4); // id 1 at +4
+        }
+        p16(&mut b, 56, 4);
+        p16(&mut b, 58, 4); // ULID: no fields
+        p32(&mut b, 32, 28);
+        p32(&mut b, 36, 64 - 36);
+        let (v1, run) = (64, 68 + 4 * r);
+        let v2 = run + 8;
+        let view = v2 + 4 + 4 * s;
+        let ulid = view + 8;
+        b.resize(ulid + 4, 0);
+        p32(&mut b, v1, r);
+        for i in 0..r {
+            let e = v1 + 4 + 4 * i;
+            p32(&mut b, e, run - e);
+        }
+        p32(&mut b, run, run - 40);
+        p32(&mut b, run + 4, v2 - run - 4);
+        p32(&mut b, v2, s);
+        for j in 0..s {
+            let e = v2 + 4 + 4 * j;
+            p32(&mut b, e, view - e);
+        }
+        p32(&mut b, view, view - 48);
+        p32(&mut b, view + 4, ulid - view - 4);
+        p32(&mut b, ulid, ulid - 56);
+        let mut m = vec![0, 2];
+        m.extend(b);
+        m
+    }
+
+    /// Offsets that name one table again do not multiply a manifest: 1.4
+    /// KiB of them read as 27,556 SSTs in 34.4.0; a few of them still read.
+    #[test]
+    fn shared_offsets_do_not_multiply_a_manifest() {
+        assert!(decode_manifest(&shared_manifest(166, 166)).is_err());
+        let few = decode_manifest(&shared_manifest(2, 3)).unwrap();
+        assert_eq!(
+            few.sorted_runs.iter().map(|r| r.ssts.len()).sum::<usize>(),
+            6
+        );
+    }
 
     #[test]
     fn wal_gaps_are_found_without_walking_the_id_range() {

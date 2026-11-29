@@ -65,7 +65,7 @@ fn slice(b: &Bytes, range: Option<(u64, u64)>) -> Bytes {
         None => b.clone(),
         Some((s, e)) => {
             let s = (s as usize).min(b.len());
-            let e = ((e as usize) + 1).min(b.len());
+            let e = (e as usize).saturating_add(1).min(b.len());
             b.slice(s..e.max(s))
         }
     }
@@ -106,15 +106,28 @@ impl DirSource {
     }
 }
 
-fn walk(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<ObjectMeta>) {
+/// The files under `dir`, as keys under `base`. A link is followed, as a
+/// table's folder may link to another disk, but no folder is walked twice
+/// (`seen`, by where it is): a link to a folder above it (`a -> .`) would walk
+/// it again forty deep, two of them 2^40 times. A file is listed with the
+/// size of what it is, as reading it reads that.
+fn walk(
+    dir: &std::path::Path,
+    base: &std::path::Path,
+    seen: &mut std::collections::HashSet<PathBuf>,
+    out: &mut Vec<ObjectMeta>,
+) {
+    if !dir.canonicalize().is_ok_and(|d| seen.insert(d)) {
+        return;
+    }
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
     for e in rd.flatten() {
         let p = e.path();
         if p.is_dir() {
-            walk(&p, base, out);
-        } else if let Ok(m) = e.metadata() {
+            walk(&p, base, seen, out);
+        } else if let Ok(m) = std::fs::metadata(&p) {
             let key = p
                 .strip_prefix(base)
                 .unwrap_or(&p)
@@ -149,7 +162,7 @@ fn inside(key: &str) -> bool {
 impl Source for DirSource {
     async fn list(&self, prefix: &str) -> Result<Listing, SourceError> {
         let mut out = vec![];
-        walk(&self.root, &self.root, &mut out);
+        walk(&self.root, &self.root, &mut Default::default(), &mut out);
         out.retain(|o| o.key.starts_with(prefix));
         out.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(out.into())
@@ -167,6 +180,38 @@ impl Source for DirSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A link to a folder above walks it once (34.4.0: `f`, `a/f`, `a/a/f`,
+    /// … forty deep); a link to a folder elsewhere is walked.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_loop_is_walked_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("t");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("f"), b"f").unwrap();
+        std::os::unix::fs::symlink(".", root.join("a")).unwrap();
+        std::os::unix::fs::symlink(&root, root.join("b")).unwrap();
+        let other = dir.path().join("disk");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("d"), b"dd").unwrap();
+        std::os::unix::fs::symlink(&other, root.join("data")).unwrap();
+        let keys: Vec<(String, u64)> = DirSource::new(&root)
+            .list("")
+            .await
+            .unwrap()
+            .objects
+            .into_iter()
+            .map(|o| (o.key, o.size))
+            .collect();
+        assert_eq!(keys, vec![("data/d".to_string(), 2), ("f".to_string(), 1)]);
+    }
+
+    #[test]
+    fn a_range_to_the_end_of_any_address_is_the_rest() {
+        let b = Bytes::from_static(b"abc");
+        assert_eq!(slice(&b, Some((1, u64::MAX))), Bytes::from_static(b"bc"));
+    }
 
     #[tokio::test]
     async fn a_folder_gives_nothing_outside_it() {

@@ -266,10 +266,11 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
                             .map(|r| index_record(&r.payload))
                             .collect();
                         let n_entries = match (idx.first(), idx.last()) {
-                            (Some(a), Some(b)) => span(a.1, b.2),
+                            // a last entry before the first (a corrupt index) is none
+                            (Some(a), Some(b)) => span(a.1, b.2).max(0),
                             _ => 0,
                         };
-                        entries_total = entries_total.saturating_add(n_entries.max(0));
+                        entries_total = entries_total.saturating_add(n_entries);
                         if idx.len() as i32 != ft.total_blocks {
                             l.issues.push(issue(
                                 Severity::Warning,
@@ -375,7 +376,8 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
                 }
             }
             let n = match (first_e, last_e) {
-                (Some(a), Some(b)) => span(a, b),
+                // a last entry before the first (a corrupt header) is none
+                (Some(a), Some(b)) => span(a, b).max(0),
                 _ => 0,
             };
             entries_total = entries_total.saturating_add(n);
@@ -492,6 +494,19 @@ mod tests {
             l.issues
         );
         assert_eq!(span(i64::MIN, i64::MAX), i64::MAX);
+    }
+
+    /// An active segment whose block says its last entry is before its
+    /// first counts none (34.4.0: "-9").
+    #[tokio::test]
+    async fn an_active_segment_whose_last_entry_is_before_its_first_counts_none() {
+        let mut src = crate::MemSource::default();
+        let mut bh = vec![0u8; 28];
+        bh[4..12].copy_from_slice(&10i64.to_le_bytes());
+        src.put("w/1/0/0.blk", rec(BLOCK_HEADER, &bh), None);
+        let l = analyze(&src, "w/").await.unwrap();
+        let entries = l.facts.iter().find(|f| f.label == "Entries").unwrap();
+        assert_eq!(entries.value, "0");
     }
 
     #[test]
