@@ -2578,8 +2578,17 @@ impl Runs {
                         Some((&bp, &bs.records, &bpr, &bob)),
                         &budget,
                     );
-                    // the same check as a pull request's comment
-                    let md = sonde_analysis::program::check_markdown(&c, &rp.currency, None, &rob);
+                    // the same check as a pull request's comment, with what the run
+                    // went through to pass against its baseline (as `check` writes it)
+                    let md = sonde_analysis::program::check_comment(
+                        &c,
+                        &sonde_analysis::program::Comment {
+                            currency: &rp.currency,
+                            findings: &rob,
+                            points: Some((&rp, Some(&bp))),
+                            ..Default::default()
+                        },
+                    );
                     // the new warnings as phrases too, each the run's finding it reads as, so the
                     // app says them in its language (empty: said as they read)
                     let phrases: Vec<_> = c

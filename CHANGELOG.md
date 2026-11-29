@@ -2,6 +2,49 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [34.4.0] - 2026-11-29
+
+The app says what the command line says, and what 34.3.0 added holds where it did not. No command or flag is new;
+nothing stable is removed or redefined.
+
+### Added
+
+- **The app's history says what CI says**: how often the latest run retried and how many requests the store
+  throttled, against the baseline's; a run of no request is titled "nothing reached sonde"; the history's preview of
+  the pull request's comment has the findings past `[check.findings]` and the retried line, as `check` writes them.
+- **Trials from the history start with the ones that did not survive**, the rest left unticked.
+- **A tested endpoint says what to do next** in the app, as `endpoints test` does.
+- `show -f json`'s `verify` keeps a trial's `--same-place` with its `--fault`s, and `run --trial`'s "after a change"
+  line has it too: the command records the trial again as it was run.
+
+### Fixed
+
+- **`check --init` of a command with a line break** wrote a sonde.toml `check` could not read; **of a run of no
+  command** (a proxy left listening) it was refused as a file imported.
+- **Retries the SDK numbered**: a retry was found only under the next number, so one that skipped a number was
+  missed, one attempt could be the retry of two failures, and a number at its largest could overflow. Within one
+  call each failure links to the next attempt under a number no lower, each attempt to one failure; different calls
+  never link.
+- **Errors against the baseline** in the comment counted every failed attempt, a 503 retried into a 200 too; they
+  are the requests given up on, as `max-errors` counts.
+- A finding's entry in the comment is written as `sonde.toml` reads it (quotes and control characters escaped).
+- The app offered "Copy as expected" for a replay or an import, which `check` holds to nothing, and hid it for
+  `logs of …` runs, which it holds; its next step after a fix says the same as `show`.
+- README says how many probes run (50 of 52; two need a bucket of their own).
+
+### 中文
+
+- 新增：应用的历史与 CI 说法一致：显示最近一次运行的重试次数和被存储限流的请求数，并与基线对比；没有录到任何请求的运行标题为"没有请求到达 sonde"；历史中 PR 评论的预览包含超出 `[check.findings]` 的发现和重试行，与 `check` 写出的一致。
+- 新增：从历史发起试验时，默认只选中未通过的试验，其余不勾选。
+- 新增：应用中测试端点后会说明下一步，与 `endpoints test` 一致。
+- 新增：`show -f json` 的 `verify` 会保留试验的 `--same-place` 和 `--fault`，`run --trial` 的"改完后"一行也包含它：命令会按原样重新录制试验。
+- 修复：对含换行的命令执行 `check --init` 会写出 `check` 无法读取的 sonde.toml；对没有命令的运行（一直监听的代理）会被当作导入的文件拒绝。
+- 修复：SDK 编号的重试：此前只在下一个编号中寻找重试，次数跳号时会漏掉，一次尝试可能被算作两次失败的重试，编号达到上限时可能溢出。现在同一调用中，每次失败关联到编号不更低的下一次尝试，每次尝试只对应一次失败；不同调用之间从不关联。
+- 修复：评论中"与基线对比"的错误数此前计入每次失败的尝试（包括重试后成功的 503）；现在是最终放弃的请求数，与 `max-errors` 一致。
+- 修复：评论中发现的条目按 sonde.toml 的读法写出（引号和控制字符会转义）。
+- 修复：应用此前对回放或导入的运行提供"复制为预期"（`check` 不会据此判断），却对 `logs of …` 运行隐藏它（`check` 会据此判断）；修复后的下一步说明与 `show` 一致。
+- 修复：README 说明实际运行的探测数量（52 个中运行 50 个；两个需要独立的桶）。
+
 ## [34.3.0] - 2026-11-28
 
 Each command that ends at what it found now says what to do next, CI says what a run went through to pass, and

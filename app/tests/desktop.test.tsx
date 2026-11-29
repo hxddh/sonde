@@ -682,6 +682,23 @@ test("a figure and a count beside it use the region's marks alike (English in Ge
   expect(rate(4.25)).toBe(`4${d}3`);
 });
 
+test("a shared page's next step: run again only for a program's run, and an identity quoted as TOML reads it", async () => {
+  const { sharedNext } = await import("../src/ui/runview");
+  // a program's run: record it again, and how to keep a finding
+  const own = sharedNext("python3 etl.py", "obs.hot|b/k");
+  expect(own.length).toBe(2);
+  expect(own[0].includes("sonde run -- python3 etl.py")).toBe(true);
+  expect(own[1].includes('expect = { "obs.hot|b/k" = ')).toBe(true);
+  // a file imported, a replay: recorded by no command, held to no expect (34.3 said "sonde run -- imported from …")
+  for (const c of ["imported from S3 server access log", "replay of x.sonde", null]) expect(sharedNext(c, "obs.hot|b/k").length).toBe(0);
+  // a pass of logs: no run again, but its next pass is checked, so a finding may be expected
+  const logs = sharedNext("logs of s3://b/logs/", "obs.hot|b/k");
+  expect(logs.length).toBe(1);
+  expect(logs[0].includes("expect = {")).toBe(true);
+  // an identity with a quote or a control character stays one TOML string
+  expect(sharedNext("etl", 'obs.hot|b/"k\u001b')[1].includes('"obs.hot|b/\\"k\\u001b"')).toBe(true);
+});
+
 test("one function writes a duration, and a scenario has words", async () => {
   const format = await import("../src/format");
   expect(format.duration(0.42)).toBe(nb("0.4 ms"));

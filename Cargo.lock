@@ -685,7 +685,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "decoders"
-version = "34.3.0"
+version = "34.4.0"
 dependencies = [
  "apache-avro",
  "async-trait",
@@ -1410,9 +1410,9 @@ checksum = "2f0fb0570afe1fed943c5c3d4102d5358592d8625fda6a0007fdbe65a92fba96"
 
 [[package]]
 name = "ipnet"
-version = "2.12.2"
+version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
+checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "is_terminal_polyfill"
@@ -1895,7 +1895,7 @@ dependencies = [
 
 [[package]]
 name = "probes"
-version = "34.3.0"
+version = "34.4.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2055,7 +2055,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reqlog"
-version = "34.3.0"
+version = "34.4.0"
 dependencies = [
  "chrono",
  "parking_lot",
@@ -2311,7 +2311,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s3raw"
-version = "34.3.0"
+version = "34.4.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2637,7 +2637,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-analysis"
-version = "34.3.0"
+version = "34.4.0"
 dependencies = [
  "base64",
  "bytes",
@@ -2668,7 +2668,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-cli"
-version = "34.3.0"
+version = "34.4.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2701,7 +2701,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-core"
-version = "34.3.0"
+version = "34.4.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2732,14 +2732,14 @@ dependencies = [
 
 [[package]]
 name = "sonde-fmt"
-version = "34.3.0"
+version = "34.4.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "sonde-nsh"
-version = "34.3.0"
+version = "34.4.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2763,7 +2763,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-proxy"
-version = "34.3.0"
+version = "34.4.0"
 dependencies = [
  "base64",
  "bytes",

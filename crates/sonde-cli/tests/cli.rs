@@ -4591,3 +4591,64 @@ fn check_init_of_a_file_import_points_to_the_logs_loop() {
     );
     assert!(!cfg.exists());
 }
+
+/// `check --init` writes a file `check` reads, whatever the command holds:
+/// a line break in it stays inside the comment that names it (34.3 let the
+/// rest of the command out as TOML). A run of no command (a proxy left
+/// listening, the program `proxy`) is no import: its file is written.
+#[test]
+fn check_init_of_a_command_with_a_line_break_or_of_no_command_writes_a_file_check_reads() {
+    let t = tempfile::tempdir().unwrap();
+    let a = t.path().join("a");
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::write(
+        a.join("get.sh"),
+        "curl -s -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3 --user \"$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY\" \"$AWS_ENDPOINT_URL/demo/reports/2026-q1.csv\"\n",
+    )
+    .unwrap();
+    let r = sonde_in(
+        t.path(),
+        &a,
+        &["run", "--demo", "--", "sh", "-c", "sh get.sh\nx=1"],
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    let init = sonde_in(t.path(), &a, &["check", "--init"]);
+    assert_eq!(init.status.code(), Some(0), "{}", stderr(&init));
+    let ck = sonde_in(t.path(), &a, &["check"]);
+    assert_eq!(ck.status.code(), Some(0), "{}{}", stdout(&ck), stderr(&ck));
+    // the same run with no command: a proxy's
+    let runs = t.path().join("data").join("runs");
+    let file = std::fs::read_dir(&runs)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|x| x == "sonde"))
+        .unwrap();
+    let text = sonde_analysis::run::RunFile::open(&file).unwrap();
+    let mut header = text.header.clone();
+    header.command = None;
+    header.name = None;
+    let proxy = t.path().join("proxy.sonde");
+    sonde_analysis::import::save(
+        &sonde_analysis::run::RunFile {
+            header,
+            records: text.records.clone(),
+            logs: Vec::new(),
+            afresh: false,
+        },
+        &proxy,
+    )
+    .unwrap();
+    let cfg = t.path().join("proxy.toml");
+    let init = sonde(
+        t.path(),
+        &[
+            "check",
+            proxy.to_str().unwrap(),
+            "--init",
+            "--config",
+            cfg.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(init.status.code(), Some(0), "{}", stderr(&init));
+    assert!(cfg.is_file());
+}

@@ -371,9 +371,15 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                     .collect();
                 field(&mut w, "findings", json!(findings))?;
             }
+            // a trial whose runs write where the clean run wrote ran with
+            // --same-place: tried again, it needs it again
+            let faults = faults_to_retry(&trials);
+            let same_place = !faults.is_empty()
+                && run.header.endpoint != "demo"
+                && sonde_analysis::trial_plan::of(&run).is_ok_and(|p| p.shares_place);
             w.field(
                 "verify",
-                &verify_command(s, &file, &run.header, &faults_to_retry(&trials)),
+                &verify_command(s, &file, &run.header, &faults, same_place),
             )?;
             let moved = a.all || a.since.is_some();
             field(&mut w, "since", since_json(since.as_ref(), moved))?;
@@ -743,6 +749,7 @@ fn verify_command(
     path: &Path,
     header: &sonde_analysis::run::RunHeader,
     faults: &[String],
+    same_place: bool,
 ) -> Option<String> {
     let command = header.command.as_deref()?;
     // the tour's runs: the tour again
@@ -773,6 +780,9 @@ fn verify_command(
         ));
     }
     // what its trial did not survive, tried again with the run
+    if same_place {
+        args.push("--same-place".into());
+    }
     for f in faults {
         args.push(format!(
             "--fault {}",

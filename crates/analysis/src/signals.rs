@@ -401,9 +401,10 @@ pub(crate) fn attempt_of(r: &Record) -> Option<(&str, u32)> {
 
 /// [`retry_links`] among the requests of one name (`group`, by index).
 /// Attempts the SDK numbered ([`attempt_of`]) are linked by that: a retry
-/// is the next attempt of the same call, and two calls are never one's
-/// retry (a program polling with its SDK is not read as backing off). The
-/// rest are linked by their times.
+/// is the next attempt of the same call under a number no lower (one sent
+/// again under the same number too), each the retry of one failure at most, and
+/// two calls are never one's retry (a program polling with its SDK is not
+/// read as backing off). Requests no SDK numbered are linked by their times.
 fn link_retries(records: &[Record], group: &mut [usize], out: &mut Vec<(usize, usize)>) {
     if !group
         .iter()
@@ -411,26 +412,43 @@ fn link_retries(records: &[Record], group: &mut [usize], out: &mut Vec<(usize, u
     {
         return;
     }
-    let (said, rest): (Vec<usize>, Vec<usize>) = group
-        .iter()
-        .partition(|&&i| attempt_of(&records[i]).is_some());
-    if !said.is_empty() {
-        let by: std::collections::HashMap<(&str, u32), usize> = said
-            .iter()
-            .filter_map(|&i| attempt_of(&records[i]).map(|a| (a, i)))
-            .collect();
-        for &i in &said {
-            if let Some((call, n)) = attempt_of(&records[i])
-                && crate::episode::retryable(&records[i])
-                && let Some(&next) = by.get(&(call, n + 1))
-            {
-                out.push((i, next));
+    // the SDK's own numbering first: a failure's retry is the next attempt
+    // of its call, under a number no lower (an SDK that sends again under the
+    // same number, that one), each attempt the retry of one failure at most;
+    // two calls are never one's retry. Bucketed by call, so a key failed on
+    // by thousands of calls is read once.
+    let mut calls: std::collections::HashMap<&str, Vec<(usize, u32)>> =
+        std::collections::HashMap::new();
+    for &i in group.iter() {
+        if let Some((call, n)) = attempt_of(&records[i]) {
+            calls.entry(call).or_default().push((i, n));
+        }
+    }
+    for attempts in calls.values_mut() {
+        attempts.sort_by_key(|&(i, _)| (start_us(&records[i]), records[i].id));
+        let mut taken = vec![false; attempts.len()];
+        for at in 0..attempts.len() {
+            let (failure, n) = attempts[at];
+            if !crate::episode::retryable(&records[failure]) {
+                continue;
+            }
+            let told = end_us(&records[failure]);
+            let next = (at + 1..attempts.len()).find(|&k| {
+                !taken[k] && attempts[k].1 >= n && start_us(&records[attempts[k].0]) >= told
+            });
+            if let Some(k) = next {
+                out.push((failure, attempts[k].0));
+                taken[k] = true;
             }
         }
-        let mut rest = rest;
-        return link_by_time(records, &mut rest, out);
     }
-    link_by_time(records, group, out)
+    // requests no SDK numbered are read by their times
+    let mut rest: Vec<usize> = group
+        .iter()
+        .copied()
+        .filter(|&i| attempt_of(&records[i]).is_none())
+        .collect();
+    link_by_time(records, &mut rest, out)
 }
 
 /// [`link_retries`] by the requests' times, for attempts no SDK numbered.
@@ -1500,6 +1518,22 @@ mod tests {
         assert_eq!(gave_up(&lost), vec![false, true]);
         // requests no SDK numbered, beside them, read by their times
         assert_eq!(retries(&[get(1, 0, "k", 503), get(2, 100, "k", 200)]), 1);
+        // one attempt is the retry of one failure: a failure sent twice under
+        // one number, then its next, is two retries, none given up (34.3
+        // linked the next to both)
+        let twice = [
+            attempt(1, 0, 503, "a", 1),
+            attempt(2, 1_000, 503, "a", 1),
+            attempt(3, 2_000, 200, "a", 2),
+        ];
+        assert_eq!(retries(&twice), 2);
+        assert!(gave_up(&twice).iter().all(|g| !g));
+        // an SDK that sends again under the same number: still its retry
+        let same = [attempt(1, 0, 503, "a", 1), attempt(2, 1_000, 200, "a", 1)];
+        assert_eq!(retries(&same), 1);
+        assert!(gave_up(&same).iter().all(|g| !g));
+        // the largest number an attempt can say is read, not added to
+        assert_eq!(retries(&[attempt(1, 0, 503, "a", u32::MAX)]), 0);
         assert_eq!(attempt_of(&get(1, 0, "k", 200)), None);
     }
 

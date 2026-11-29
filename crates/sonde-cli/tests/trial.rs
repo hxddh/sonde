@@ -1722,6 +1722,12 @@ async fn a_listing_that_does_not_show_a_write_yet_is_listed_again_or_broke() {
         "{}",
         o.stderr
     );
+    // its runs wrote where the clean run wrote (--same-place): asked again (34.4)
+    assert!(
+        o.stderr.contains("--same-place --fault stale-list"),
+        "{}",
+        o.stderr
+    );
     // and the run's `verify` tries it again too
     let v = b
         .run(
@@ -1736,7 +1742,10 @@ async fn a_listing_that_does_not_show_a_write_yet_is_listed_again_or_broke() {
         .await;
     let doc: serde_json::Value = serde_json::from_str(&v.stdout).unwrap();
     let verify = doc["verify"].as_str().unwrap_or_default();
-    assert!(verify.contains("--fault stale-list --"), "{verify}");
+    assert!(
+        verify.contains("--same-place --fault stale-list --"),
+        "{verify}"
+    );
     // its run says which keys were left out
     let shown = b
         .run(

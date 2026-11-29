@@ -711,6 +711,10 @@ export interface RunPoint {
   cost: number;
   currency: string;
   errors: number;
+  /** Times a request was sent again after a failure, and the requests the store throttled (503 SlowDown, 429): what
+   * the run went through to pass. Absent in figures kept before 34.3. */
+  retries?: number;
+  throttled?: number;
   warnings: number;
   findings: number;
   /** How long 95% of its requests took at most (0 when unknown). */
@@ -834,7 +838,7 @@ export interface ProgramHistory {
   baseline: string | null;
   baselinePoint?: RunPoint | null;
   limits?: BaselineLimits | null;
-  check: { passed: boolean; verdicts: BudgetVerdict[]; newWarnings: string[]; /** each of `newWarnings` as its finding's phrases (empty: said as it reads) */ newWarningPhrases?: Phrase[][]; expected?: { identity: string; text: string; expected: string }[] } | null;
+  check: { passed: boolean; /** the run recorded no request: nothing reached sonde (it fails, whatever it is held to) */ empty?: boolean; verdicts: BudgetVerdict[]; newWarnings: string[]; /** each of `newWarnings` as its finding's phrases (empty: said as it reads) */ newWarningPhrases?: Phrase[][]; expected?: { identity: string; text: string; expected: string }[] } | null;
   /** The check as a pull request's comment (`sonde check -f markdown`). */
   markdown?: string | null;
 }
