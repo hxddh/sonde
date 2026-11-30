@@ -834,7 +834,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         }
         if no_baseline.is_none() && !waived {
             eprintln!(
-                "nothing to check: give a budget (--max-requests, --max-waiting, --max-errors, --max-transfer, or sonde.toml's [check]) or a --baseline, or try the program (`sonde run --trial`)"
+                "nothing to check: give a budget (--max-requests, --max-waiting, --max-errors, --max-transfer, or sonde.toml's [check]) or a --baseline, or try the program (`sonde run --trial`); `sonde check --init` writes a sonde.toml this run passes"
             );
             return Ok(64);
         }

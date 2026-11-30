@@ -191,7 +191,15 @@ fn the_demo_records_a_run_that_every_command_reads() {
     ] {
         assert!(out.contains(said), "no {said:?} in {out}");
     }
-    let last = out.lines().last().unwrap();
+    // the tour's last word is the user's own program
+    assert!(
+        out.lines()
+            .last()
+            .unwrap()
+            .starts_with("next: `sonde run -- <command>`"),
+        "{out}"
+    );
+    let last = out.lines().rev().nth(1).unwrap();
     // its own requests saved, and the time its plan said it saves
     assert!(
         last.starts_with("  ✓ fixed") && last.contains(" fewer requests (predicted "),

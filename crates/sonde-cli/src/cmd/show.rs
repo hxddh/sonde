@@ -475,6 +475,21 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                     println!("{}", super::run::trial_line(t, color));
                 }
             }
+            // what closes the loop, as `-f json`'s `verify` says it
+            if !analysis.diagnoses.is_empty()
+                && let Some(v) = verify_command(s, &file, &run.header, &[], false)
+            {
+                println!(
+                    "{}",
+                    paint(
+                        &format!(
+                            "next: after a change, `{v}` records it again: sonde says what changed and what it saved"
+                        ),
+                        "2",
+                        color
+                    )
+                );
+            }
         }
     }
     Ok(0)
