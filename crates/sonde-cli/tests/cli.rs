@@ -2729,6 +2729,29 @@ fn an_endpoint_id_taken_is_refused_and_test_says_how_to_name_one() {
         "{}",
         stderr(&o)
     );
+    // removed as the app removes one (34.4.1's CLI could not): one left,
+    // and nothing to name
+    let o = sonde(t.path(), &["endpoints", "remove", "b"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let o = sonde(t.path(), &["endpoints", "remove", "b"]);
+    assert_eq!(o.status.code(), Some(64));
+    let listed = stdout(&sonde(t.path(), &["endpoints", "list", "-f", "json"]));
+    let ids: Vec<String> = serde_json::from_str::<serde_json::Value>(&listed)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["a"]);
+    // nothing answers there: the next step says the address, not the keys
+    let o = sonde(t.path(), &["endpoints", "test"]);
+    assert_eq!(o.status.code(), Some(70), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("next: nothing answered at http://127.0.0.1:9"),
+        "{}",
+        stdout(&o)
+    );
 }
 
 /// `sonde` run from the folder `cwd`, its data and settings in `dirs`.

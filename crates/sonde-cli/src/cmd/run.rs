@@ -980,6 +980,32 @@ async fn run_once(
             None if run.records.is_empty() => eprintln!("{}", no_requests(&a.command)),
             None => {}
         }
+        // the store refused the keys sonde signed with (not the program's:
+        // sonde signs each request again), said where the program says only
+        // "the key you provided"
+        let refused_keys = analysis.summary.error_codes.iter().any(|(c, _)| {
+            [
+                "InvalidAccessKeyId",
+                "SignatureDoesNotMatch",
+                "ExpiredToken",
+                "InvalidToken",
+            ]
+            .iter()
+            .any(|k| c.ends_with(k))
+        });
+        if refused_keys && run.header.endpoint != "demo" {
+            let ep = &run.header.endpoint;
+            eprintln!(
+                "{}",
+                paint(
+                    &format!(
+                        "the store refused the keys sonde signed with for `{ep}` (sonde signs each request again with the endpoint's): `sonde endpoints test {ep}` says whose they are"
+                    ),
+                    "33",
+                    color
+                )
+            );
+        }
     }
     // finished: compressed to a tenth or less, still a .sonde file
     let file = started.path.clone();
