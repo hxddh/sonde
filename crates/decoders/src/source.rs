@@ -159,7 +159,16 @@ fn walk_in(
             if !walk(&p, base, above, left, out) {
                 return false;
             }
-        } else if let Ok(m) = std::fs::metadata(&p) {
+        } else {
+            // what cannot be told a file or a folder (past the system's
+            // links in a path: macOS stops at 32, a `/var` in each link's
+            // target among them) is left unwalked; a link to nothing is
+            // nothing
+            let m = match std::fs::metadata(&p) {
+                Ok(m) => m,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return false,
+            };
             *left -= 1;
             let key = p
                 .strip_prefix(base)
@@ -287,6 +296,32 @@ mod tests {
             .unwrap();
         assert!(l.cut);
         assert!(l.objects.len() <= DIR_MOST);
+    }
+
+    /// A chain of links deeper than the system resolves in a path (Linux
+    /// 40, macOS fewer) is walked as far as it reads, and said cut: what
+    /// lies past it is not read (34.5.0's first cut on macOS read it as a
+    /// whole listing).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn links_deeper_than_the_system_resolves_cut_the_listing() {
+        let dir = tempfile::tempdir().unwrap();
+        let depth = 60;
+        for d in 0..depth {
+            let here = dir.path().join(format!("d{d}"));
+            std::fs::create_dir(&here).unwrap();
+            std::fs::write(here.join("f"), b"f").unwrap();
+        }
+        for d in 0..depth - 1 {
+            let next = dir.path().join(format!("d{}", d + 1));
+            std::os::unix::fs::symlink(&next, dir.path().join(format!("d{d}")).join("a")).unwrap();
+        }
+        let l = DirSource::new(dir.path().join("d0"))
+            .list("")
+            .await
+            .unwrap();
+        assert!(l.cut, "{} objects", l.objects.len());
+        assert!(l.objects.len() < depth, "{}", l.objects.len());
     }
 
     #[test]
