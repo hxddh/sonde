@@ -970,11 +970,26 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 gh_escape(&format!("{said} {}: {}", t.scenario, t.line()))
             );
         }
-        for w in &c.new_warnings {
-            println!(
-                "::warning title=sonde: new since the baseline::{}",
-                gh_escape(w)
-            );
+        // each finding once, at its most: one sonde.toml does not know is an
+        // error below; a warning new since the baseline is that warning, on
+        // its line, and not again among the run's findings
+        let gated = |text: &str| c.findings.iter().any(|g| g.text == text);
+        for w in c.new_warnings.iter().filter(|w| !gated(w)) {
+            let title = "sonde: new since the baseline";
+            match run
+                .2
+                .iter()
+                .find(|o| &o.text == w)
+                .and_then(|o| o.callers.first())
+                .and_then(|c| code_place(&c.place))
+            {
+                Some((file, line)) => println!(
+                    "::warning file={},line={line},title={title}::{}",
+                    gh_property(&repo_path(header.cwd.as_deref(), &file)),
+                    gh_escape(w)
+                ),
+                None => println!("::warning title={title}::{}", gh_escape(w)),
+            }
         }
         // each on the line of code that sent it, when the run names one, and
         // with what to do: fix it, or keep it on purpose
@@ -1013,7 +1028,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         if let Some(t) = sonde_analysis::program::bytes_line(&run.0, base.as_ref().map(|b| &b.0)) {
             println!("::notice title=sonde check::{}", gh_escape(&t));
         }
-        for f in run.2.iter().take(10) {
+        for f in run
+            .2
+            .iter()
+            .filter(|f| !gated(&f.text) && !c.new_warnings.contains(&f.text))
+            .take(10)
+        {
             // what the project keeps on purpose is said with why, never warned of
             let level = if f.level == "warn" && f.expected.is_none() {
                 "warning"
@@ -1128,7 +1148,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             println!("{}", paint(&format!("    at {}", c.place), "2", color));
         }
     }
-    for w in &c.new_warnings {
+    // each finding once: one sonde.toml does not know is said as that
+    for w in c
+        .new_warnings
+        .iter()
+        .filter(|w| !c.findings.iter().any(|g| &g.text == *w))
+    {
         println!("{} {w}", paint("!", "33", color));
     }
     for g in &c.findings {

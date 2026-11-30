@@ -1744,6 +1744,9 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
         ));
     }
     let kept = |text: &str| c.expected.iter().any(|e| e.text == text);
+    // listed under "Findings past `[check.findings]`" (each finding once,
+    // where it is said most)
+    let gated = |text: &str| c.findings.iter().any(|g| g.text == text);
     // where a finding's requests came from, and its engine's setting to change
     let place = |text: &str| {
         let f = m.findings.iter().find(|f| f.text == text);
@@ -1857,7 +1860,7 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
             .appeared
             .iter()
             .map(|f| f.text.as_str())
-            .filter(|t| !kept(t))
+            .filter(|t| !kept(t) && !gated(t))
             .collect();
         if !new.is_empty() {
             md.push_str("\n**New findings**\n\n");
@@ -1869,7 +1872,7 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
         let grown: Vec<&String> = c
             .new_warnings
             .iter()
-            .filter(|w| !new.contains(&w.as_str()))
+            .filter(|w| !new.contains(&w.as_str()) && !gated(w))
             .collect();
         if !grown.is_empty() {
             md.push_str("\n**Warnings now**\n\n");
@@ -1883,9 +1886,9 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
                 md.push_str(&format!("- {}\n", md_text(&f.text)));
             }
         }
-    } else if !c.new_warnings.is_empty() {
+    } else if c.new_warnings.iter().any(|w| !gated(w)) {
         md.push_str("\n**New since the baseline**\n\n");
-        for w in &c.new_warnings {
+        for w in c.new_warnings.iter().filter(|w| !gated(w)) {
             md.push_str(&format!("- {}{}\n", md_text(w), place(w)));
         }
     }
@@ -2917,6 +2920,33 @@ mod tests {
         );
         assert!(!md.contains("**New findings**"), "{md}");
         assert!(md.contains("**Warnings now**\n\n- 20 objects"), "{md}");
+        // one sonde.toml does not know is said there alone, not again as a
+        // warning now (34.4.1 said it twice)
+        let past = Check {
+            findings: vec![Gated {
+                identity: "obs.headget|".into(),
+                text: "20 objects were checked with HEAD".into(),
+                count: 20,
+                known: None,
+            }],
+            ..grown.clone()
+        };
+        let md = check_comment(
+            &past,
+            &Comment {
+                currency: "USD",
+                findings: &oa,
+                change: Some(&same),
+                ..Default::default()
+            },
+        );
+        assert!(md.contains("**Findings past `[check.findings]`**"), "{md}");
+        assert!(!md.contains("**Warnings now**"), "{md}");
+        assert_eq!(
+            md.matches("20 objects were checked with HEAD").count(),
+            1,
+            "{md}"
+        );
         // a program that failed is said first, with why
         let mut refused = rec(1, "k");
         refused.method = "DELETE".into();
