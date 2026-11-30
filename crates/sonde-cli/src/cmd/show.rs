@@ -471,8 +471,9 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             );
             if !trials.is_empty() {
                 println!("\nUnder faults:");
+                let width = trials.iter().map(|t| t.asked().len()).max().unwrap_or(0);
                 for t in &trials {
-                    println!("{}", super::run::trial_line(t, color));
+                    println!("{}", super::run::trial_line(t, color, width));
                 }
             }
             // what closes the loop, as `-f json`'s `verify` says it

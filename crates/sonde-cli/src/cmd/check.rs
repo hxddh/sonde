@@ -841,9 +841,15 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     }
     // which program this is, and what it goes by: a baseline is a program's
     let named = match (&program, header.name.as_deref().map(str::trim)) {
-        (Some(p), Some(n)) if !n.is_empty() => format!("program {p} (its name)"),
+        (Some(p), Some(n)) if !n.is_empty() => format!("program `{p}` (its name)"),
         (Some(p), _) => format!("program `{p}` (what its command runs)"),
-        (None, _) => "no program (the run has no command)".to_string(),
+        // one word for each run that is no program's
+        (None, _) => match header.command.as_deref().map(str::trim) {
+            Some(c) if c.starts_with("imported from ") => "no program (a file imported)",
+            Some(c) if c.starts_with("replay of ") => "no program (a replay)",
+            _ => "no program (the run has no command)",
+        }
+        .to_string(),
     };
     // past the baseline: since which run, and the commits around it
     let since = match (&base, &program) {

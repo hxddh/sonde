@@ -484,6 +484,13 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         }
     );
     let mut interrupted = None;
+    // one column for every scenario's name, however long ("slow-first-byte"),
+    // with room for a strength (":3")
+    let width = scenarios
+        .iter()
+        .map(|s| s.name.len() + 3)
+        .max()
+        .unwrap_or(0);
     for scenario in scenarios {
         let under = Under {
             path: trying.path(&scenario),
@@ -508,7 +515,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         );
         // the command's own time: what a delay costs is not all in requests
         (t.wall_ms, t.clean_wall_ms) = (ran.wall_ms, clean.wall_ms);
-        eprintln!("{}", trial_line(t, color));
+        eprintln!("{}", trial_line(t, color, width));
     }
     let (trials, unkept) = trying.finish()?;
     if let Some(e) = unkept {
@@ -571,7 +578,12 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             .unwrap_or_default();
         eprintln!(
             "after a change: sonde run {store}{}{} -- {}",
-            if a.same_place { "--same-place " } else { "" },
+            // (the demo store is not asked where a trial writes: no flag for it)
+            if a.same_place && !a.demo {
+                "--same-place "
+            } else {
+                ""
+            },
             again.join(" "),
             sonde_analysis::program::shell_join(&a.command)
         );
@@ -613,7 +625,9 @@ fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
 }
 
 /// A trial's line: its standing, the scenario, what happened.
-pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool) -> String {
+/// A trial's row: its standing, what was asked (in a column `width` wide
+/// at least, so rows of long names stay aligned), and what happened.
+pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool, width: usize) -> String {
     use sonde_analysis::trial::Standing;
     let code = match t.standing {
         Standing::Survived => "32",
@@ -623,10 +637,11 @@ pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool) -> String {
         Standing::Refused => "33",
     };
     format!(
-        "  {}  {:<14} {}",
+        "  {}  {:<w$} {}",
         paint(&format!("{:<8}", t.standing.label()), code, color),
         t.asked(),
-        t.line()
+        t.line(),
+        w = width.max(14)
     )
 }
 

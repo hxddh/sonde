@@ -2990,7 +2990,7 @@ fn check_alone_takes_this_programs_newest_run_never_anothers() {
     let ck = sonde_in(t.path(), &c, &["check", "--max-requests", "100"]);
     assert_eq!(ck.status.code(), Some(0), "{}", stderr(&ck));
     assert!(
-        stderr(&ck).contains("the newest run of program \"fetch\" ([program] name in sonde.toml)"),
+        stderr(&ck).contains("the newest run of program `fetch` ([program] name in sonde.toml)"),
         "{}",
         stderr(&ck)
     );
@@ -3002,7 +3002,7 @@ fn check_alone_takes_this_programs_newest_run_never_anothers() {
     let ck = sonde_in(t.path(), &c, &["check", "--max-requests", "100"]);
     assert_eq!(ck.status.code(), Some(64));
     assert!(
-        stderr(&ck).contains("no run of program \"etl\""),
+        stderr(&ck).contains("no run of program `etl`"),
         "{}",
         stderr(&ck)
     );
@@ -4469,7 +4469,7 @@ fn check_init_holds_its_own_program_and_a_failed_run_tightens_nothing() {
     let ck = sonde_in(t.path(), &a, &["check"]);
     assert_eq!(ck.status.code(), Some(0), "{}{}", stdout(&ck), stderr(&ck));
     assert!(
-        stderr(&ck).contains("program \"get\" ([program] name"),
+        stderr(&ck).contains("program `get` ([program] name"),
         "{}",
         stderr(&ck)
     );

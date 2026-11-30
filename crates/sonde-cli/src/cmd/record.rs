@@ -908,10 +908,10 @@ pub fn which_run(s: &Sonde, name: Option<&str>) -> anyhow::Result<(PathBuf, Stri
     match (name, named, local, any) {
         (Some(n), Some((_, p, _)), ..) => Ok((
             p,
-            format!("the newest run of program \"{n}\" ([program] name in sonde.toml)"),
+            format!("the newest run of program `{n}` ([program] name in sonde.toml)"),
         )),
         (Some(n), None, ..) => Err(super::usage(format!(
-            "no run of program \"{n}\" ([program] name in sonde.toml) in {}: record one with `sonde run -- <command>`, or name the run",
+            "no run of program `{n}` ([program] name in sonde.toml) in {}: record one with `sonde run -- <command>`, or name the run",
             dir.display()
         ))),
         (None, _, Some((_, p, key)), _) => Ok((
