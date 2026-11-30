@@ -608,8 +608,48 @@ struct Shared {
 
 const MIB: usize = 1 << 20;
 
+/// The most a control document sent with its length is read whole for:
+/// a batch of 1,000 deletes of keys near S3's 1,024 bytes, escaped, is
+/// over 1 MiB (refused under no-delete, its keys unread, in 34.4.1).
+const CONTROL_MAX: usize = 4 << 20;
+
 /// What a body about to be buffered takes from the budget: its declared
 /// size (at most `max_buffer`), or `max_buffer` when it declares none.
+/// The key a RenameObject's `x-amz-rename-source` names in `bucket`
+/// (`/bucket/key`, or the key alone: a rename stays in its bucket).
+fn rename_source(value: &str, bucket: Option<&str>) -> Option<String> {
+    if value.is_empty() {
+        return None;
+    }
+    let src = percent_encoding::percent_decode_str(value)
+        .decode_utf8_lossy()
+        .into_owned();
+    let src = src.strip_prefix('/').unwrap_or(&src);
+    let key = match (src.split_once('/'), bucket) {
+        (Some((b, k)), Some(bucket)) if b == bucket => k,
+        _ => src,
+    };
+    Some(key.to_string())
+}
+
+/// The most of a body read whole that is read, and taken from the
+/// buffering budget: its length on the wire when one is said; else the
+/// payload it said it has, with room for its aws-chunked framing (a few
+/// dozen bytes a chunk of 8 KiB or more); else the most one body may take.
+/// What a body says of itself sizes no read past it: one that says 1 byte
+/// and sends 1 GiB is cut where its share ends.
+fn reserve(cfg: &ProxyConfig, length: Option<u64>, declared: Option<u64>) -> usize {
+    let at_most = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+    match (length, declared) {
+        (Some(n), _) => at_most(n),
+        (None, Some(d)) => at_most(d)
+            .saturating_add(at_most(d) / 16)
+            .saturating_add(64 << 10),
+        (None, None) => cfg.max_buffer,
+    }
+    .min(cfg.max_buffer)
+}
+
 fn buffer_share(cfg: &ProxyConfig, declared: Option<u64>) -> u32 {
     let bytes = declared.map_or(cfg.max_buffer, |n| (n as usize).min(cfg.max_buffer));
     let total = (cfg.max_buffered_total / MIB).max(1);
@@ -684,13 +724,20 @@ impl Proxy {
                 let alive = alive.clone();
                 let acceptor = acceptor.clone();
                 tokio::spawn(async move {
-                    // a TLS connection opens with a handshake record (22)
+                    // a TLS connection opens with a handshake record (22),
+                    // and is through it in a while: a peer that opens one and
+                    // says nothing holds no descriptor for good
                     let mut first = [0u8; 1];
                     let handshake = acceptor.is_some()
-                        && matches!(stream.peek(&mut first).await, Ok(1) if first[0] == 0x16);
+                        && matches!(
+                            tokio::time::timeout(HANDSHAKE, stream.peek(&mut first)).await,
+                            Ok(Ok(1)) if first[0] == 0x16
+                        );
                     match acceptor.filter(|_| handshake) {
                         Some(a) => {
-                            if let Ok(tls) = a.accept(stream).await {
+                            if let Ok(Ok(tls)) =
+                                tokio::time::timeout(HANDSHAKE, a.accept(stream)).await
+                            {
                                 serve(shared, tls, stopping).await;
                             }
                         }
@@ -873,12 +920,30 @@ pub fn raise_open_files() {
 
 /// Serves one connection until it closes, or until the proxy stops: then
 /// the request it is on is answered and recorded first.
+/// How long a connection may take to say it is TLS and get through its
+/// handshake.
+const HANDSHAKE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long a request's head may take to come, from another machine.
+const HEADER_READ: std::time::Duration = std::time::Duration::from_secs(30);
+
 async fn serve<I>(shared: Arc<Shared>, io: I, mut stopping: tokio::sync::watch::Receiver<bool>)
 where
     I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
+    let remote = shared.cfg.allow_remote;
     let svc = service_fn(move |req| handle(shared.clone(), req));
-    let conn = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(io), svc);
+    let mut builder = hyper::server::conn::http1::Builder::new();
+    // taking other machines' requests (`--allow-remote`), a request's head
+    // comes in a while or its connection is closed: a peer that opens many
+    // and sends nothing does not take every descriptor (the program's own
+    // pooled connections, on loopback, are left as they are)
+    if remote {
+        builder
+            .timer(hyper_util::rt::TokioTimer::new())
+            .header_read_timeout(HEADER_READ);
+    }
+    let conn = builder.serve_connection(TokioIo::new(io), svc);
     tokio::pin!(conn);
     tokio::select! {
         _ = conn.as_mut() => {}
@@ -1731,11 +1796,12 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
         .flatten();
     // a body read whole waits its turn in the buffering budget, held until
     // the request is answered
+    let reserved = reserve(&shared.cfg, length, declared);
     let _budget = if (streaming_sig && streamed.is_none()) || (has_body && length.is_none()) {
         shared
             .buffered
             .clone()
-            .acquire_many_owned(buffer_share(&shared.cfg, declared.or(length)))
+            .acquire_many_owned(buffer_share(&shared.cfg, Some(reserved as u64)))
             .await
             .ok()
     } else {
@@ -1750,12 +1816,12 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
     let mut body_hash: Option<String> = None;
     if has_body
         && reqlog::is_control_operation(&operation)
-        && (streaming_sig || length.is_none_or(|n| n <= 1 << 20))
+        && (streaming_sig || length.is_none_or(|n| n <= CONTROL_MAX as u64))
     {
         let limit = if streaming_sig || length.is_none() {
-            shared.cfg.max_buffer
+            reserved
         } else {
-            1 << 20
+            CONTROL_MAX
         };
         // the document read once, here, however it came (a length or HTTP
         // chunked): an unsigned aws-chunked one is held to its framing and to
@@ -1822,14 +1888,35 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
         let msg = format!("sonde refused {operation}: the proxy runs in {mode} mode");
         return Ok(refuse(&shared, record, msg));
     }
-    // a trial's run kept to its own place writes nowhere else
-    if let Some(word) = shared.cfg.made.strays(
-        &method,
-        &operation,
-        bucket.as_deref(),
-        key.as_deref(),
-        record.rare().request_body.as_deref(),
-    ) {
+    // a trial's run kept to its own place writes nowhere else: a rename
+    // takes its source's key away too, so its source stays there as well
+    let source = (operation == "RenameObject")
+        .then(|| {
+            rename_source(
+                &header_value(&parts.headers, "x-amz-rename-source"),
+                bucket.as_deref(),
+            )
+        })
+        .flatten();
+    if let Some(word) = shared
+        .cfg
+        .made
+        .strays(
+            &method,
+            &operation,
+            bucket.as_deref(),
+            key.as_deref(),
+            record.rare().request_body.as_deref(),
+        )
+        .or_else(|| {
+            source.as_deref().and_then(|k| {
+                shared
+                    .cfg
+                    .made
+                    .strays(&method, &operation, bucket.as_deref(), Some(k), None)
+            })
+        })
+    {
         let msg = format!(
             "sonde refused {operation}: this run of the trial writes only where its name ({word}) is, and this is elsewhere (--same-place lifts that)"
         );
@@ -1930,11 +2017,7 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
             // a body that says it carries nothing is framing alone: a few
             // lines, read whole and held to them before the store has any
             let empty = declared == Some(0);
-            let limit = if empty {
-                EMPTY_FRAMING_MAX
-            } else {
-                shared.cfg.max_buffer
-            };
+            let limit = if empty { EMPTY_FRAMING_MAX } else { reserved };
             let read = whole(early.take(), body.take(), limit, idle)
                 .await
                 .map_err(|e| {
@@ -2027,7 +2110,7 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
                 }
                 None => {
                     // chunked transfer without a length: S3 wants one
-                    let read = whole(early.take(), body.take(), shared.cfg.max_buffer, idle).await;
+                    let read = whole(early.take(), body.take(), reserved, idle).await;
                     let raw = match read {
                         Ok(raw) => raw,
                         Err(e) => {
@@ -3555,6 +3638,36 @@ mod budget_tests {
             ..ProxyConfig::default()
         };
         assert_eq!(buffer_share(&small, None), 100);
+    }
+
+    /// A rename's source in its bucket, as `/bucket/key` or the key alone.
+    #[test]
+    fn a_renames_source_is_its_key_in_its_bucket() {
+        assert_eq!(
+            rename_source("/b/etl/x", Some("b")).as_deref(),
+            Some("etl/x")
+        );
+        assert_eq!(rename_source("etl/x", Some("b")).as_deref(), Some("etl/x"));
+        assert_eq!(rename_source("/b/a%20b", Some("b")).as_deref(), Some("a b"));
+        assert_eq!(rename_source("", Some("b")), None);
+    }
+
+    /// A body read whole is read no further than its share: by its length
+    /// on the wire, else by what it said its payload is with room for its
+    /// framing, never past the most (34.4.1 took 1 MiB of the budget for a
+    /// body that said 1 byte, and read up to 1 GiB of it).
+    #[test]
+    fn a_body_is_read_no_further_than_its_share() {
+        let cfg = ProxyConfig::default();
+        assert_eq!(reserve(&cfg, Some(300), Some(1)), 300);
+        assert_eq!(reserve(&cfg, None, Some(1)), 1 + (64 << 10));
+        assert_eq!(reserve(&cfg, None, Some(16 << 20)), (17 << 20) + (64 << 10));
+        assert_eq!(reserve(&cfg, None, None), cfg.max_buffer);
+        assert_eq!(reserve(&cfg, Some(u64::MAX), None), cfg.max_buffer);
+        assert_eq!(
+            buffer_share(&cfg, Some(reserve(&cfg, None, Some(1)) as u64)),
+            1
+        );
     }
 
     #[cfg(target_os = "linux")]

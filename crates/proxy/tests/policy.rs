@@ -496,6 +496,21 @@ async fn a_run_kept_to_its_place_writes_nowhere_else() {
     assert_eq!(store.sent("PUT").len(), sent);
     let own = app.send_raw(put("etl-slowdown/x", "2")).await.unwrap();
     assert_eq!(own.status, 200);
+    // a rename into its place takes a key from elsewhere away: refused, as
+    // a delete there is (34.4.1 checked the new key alone)
+    let rename = |from: &str| {
+        S3Request::new("RenameObject", http::Method::PUT)
+            .bucket("data")
+            .key("etl-slowdown/y")
+            .query("renameObject", "")
+            .header("x-amz-rename-source", from)
+    };
+    let away = app.send_raw(rename("/data/etl/x")).await.unwrap();
+    assert_eq!(away.status, 403, "{}", away.text());
+    assert!(away.text().contains("slowdown"), "{}", away.text());
+    assert_eq!(body_of(&store, "etl/x").as_deref(), Some("1"));
+    let within = app.send_raw(rename("/data/etl-slowdown/x")).await.unwrap();
+    assert_ne!(within.status, 403, "{}", within.text());
     let rec = &log.list(&reqlog::Filter::default(), 10);
     assert!(rec.iter().any(sonde_proxy::refused_by_policy));
 }
