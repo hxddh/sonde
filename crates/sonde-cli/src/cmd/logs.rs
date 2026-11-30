@@ -82,6 +82,10 @@ impl LogsMark {
     }
 }
 
+/// The most text one log file is read into: an access log or a CloudTrail
+/// file is a few MiB at most (CloudTrail delivers every 5 minutes).
+const LOG_TEXT_MOST: u64 = 256 << 20;
+
 /// What a first import of a prefix reads: the logs written in the last day,
 /// not its whole history.
 const FIRST_IMPORT: chrono::Duration = chrono::Duration::hours(24);
@@ -192,8 +196,21 @@ pub(super) async fn import_logs(
             }
         };
         downloaded += 1;
-        let text = sonde_analysis::import::text_of(&r.body)
-            .unwrap_or_else(|_| String::from_utf8_lossy(&r.body).into_owned());
+        // a log file's text, a few MiB: a gzip that holds more is no log
+        // file (one of a few KiB may say it holds GiB), and is passed over
+        // for good, not read again next time
+        let text = if r.body.starts_with(&[0x1f, 0x8b]) {
+            match sonde_analysis::import::gunzip(&r.body, LOG_TEXT_MOST) {
+                Ok(t) => String::from_utf8_lossy(&t).into_owned(),
+                Err(e) => {
+                    eprintln!("{bang} {k}: gzip: {e}");
+                    mark.read(k, *at);
+                    continue;
+                }
+            }
+        } else {
+            String::from_utf8_lossy(&r.body).into_owned()
+        };
         if let Ok(i) = sonde_analysis::import::import_counted(&text, k) {
             logs += 1;
             if i.malformed > 0 {

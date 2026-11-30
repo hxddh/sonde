@@ -66,6 +66,11 @@ enum EndpointAction {
         #[arg(long)]
         replace: bool,
     },
+    /// Removes a configured endpoint (its runs are kept).
+    Remove {
+        /// The endpoint's id.
+        id: String,
+    },
 }
 
 pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<i32> {
@@ -122,6 +127,23 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
                 }
             }
         }
+        EndpointAction::Remove { id } => {
+            if s.endpoint_config(id).is_none() {
+                return Err(super::usage(format!(
+                    "no endpoint {id:?}: `sonde endpoints list` shows the configured ones"
+                )));
+            }
+            match s.remove_endpoint(id) {
+                Ok(()) => {
+                    eprintln!("removed {id}: its runs are kept");
+                    Ok(0)
+                }
+                Err(e) => {
+                    eprintln!("sonde: {e}");
+                    Ok(64)
+                }
+            }
+        }
         EndpointAction::List { .. } => {
             let e = s.endpoints();
             match format {
@@ -150,11 +172,11 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
             probes: Some(bucket),
             ..
         } => {
-            let ep = to_test(s, endpoint.as_deref())?;
+            let ep = to_test(s, endpoint.as_deref()).await?;
             probe(s, &ep, bucket, format).await
         }
         EndpointAction::Test { endpoint, .. } => {
-            let ep = to_test(s, endpoint.as_deref())?;
+            let ep = to_test(s, endpoint.as_deref()).await?;
             let r = s.test_endpoint(&ep).await;
             match format {
                 Format::Json => output::print_json(&r),
@@ -190,19 +212,32 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
                     if let Some(e) = &r.error {
                         println!("  error: {e}");
                     }
-                    // what to do next: what to look at, or what to test it with
+                    // what to do next: record a program through it, or what
+                    // to look at, by what failed
                     if r.ok {
                         println!(
-                            "next: `sonde endpoints test {ep} --probes BUCKET` holds it to S3's behaviour in a scratch bucket; `sonde replay RUN -e {ep}` shows how it answers your program"
+                            "next: `sonde run -e {ep} -- <command>` records your program through it; `sonde endpoints test {ep} --probes BUCKET` holds it to S3's behaviour in a scratch bucket"
                         );
                     } else {
                         let url = s
                             .endpoint_config(&ep)
                             .map(|e| e.url.clone())
                             .unwrap_or_default();
-                        println!(
-                            "next: check the URL ({url}) and its port, `--path-style` for a store that is not AWS (`sonde endpoints add {ep} URL --path-style --replace`), and the credentials it names; then test it again"
-                        );
+                        let creds = r.credentials_source.as_deref().unwrap_or("its credentials");
+                        let next = match r.error.as_ref() {
+                            // no answer at all: the address
+                            Some(e) if e.status.is_none() => format!(
+                                "next: nothing answered at {url}: check the URL and its port, and that the store is running; then test it again"
+                            ),
+                            // an answer that refuses the keys
+                            Some(e) if refuses_keys(e) => format!(
+                                "next: the store refused the keys sonde signed with ({creds}): check them, or name others (`sonde endpoints add {ep} URL --profile NAME --replace`); then test it again"
+                            ),
+                            _ => format!(
+                                "next: check the URL ({url}), and `--path-style` for a store that is not AWS (`sonde endpoints add {ep} URL --path-style --replace`); then test it again"
+                            ),
+                        };
+                        println!("{next}");
                     }
                 }
             }
@@ -211,10 +246,30 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
     }
 }
 
-/// The endpoint `endpoints test` tests: the one named, or the only one.
-/// Otherwise a usage error that says how to name one here.
-fn to_test(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
+/// Whether a store's answer refuses the keys a request was signed with.
+fn refuses_keys(e: &s3raw::S3Error) -> bool {
+    matches!(e.status, Some(401 | 403))
+        || e.code.as_deref().is_some_and(|c| {
+            [
+                "InvalidAccessKeyId",
+                "SignatureDoesNotMatch",
+                "AccessDenied",
+                "ExpiredToken",
+                "InvalidToken",
+            ]
+            .contains(&c)
+        })
+}
+
+/// The endpoint `endpoints test` tests: the one named, or the only one;
+/// with none configured, the one `run` records through (the AWS default
+/// credentials and region, as `aws`). Otherwise a usage error that says how
+/// to name one here.
+async fn to_test(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
     let all = s.endpoints();
+    if all.is_empty() && given.is_none_or(|g| g == super::AWS_DEFAULT) {
+        return super::endpoint_to_record(s, None).await;
+    }
     let ids = || {
         all.iter()
             .map(|e| e.id.as_str())

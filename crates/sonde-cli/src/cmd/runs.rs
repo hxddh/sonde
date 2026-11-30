@@ -569,5 +569,20 @@ pub async fn import(s: &Arc<Sonde>, a: &ImportArgs) -> anyhow::Result<i32> {
             output::count(imported.other_services, "event")
         );
     }
-    super::record::summary_on_stderr(s, &path)
+    let code = super::record::summary_on_stderr(s, &path)?;
+    // a store's logs: where it delivers them, each pass is a run `check`
+    // holds to the last (a file is a run of its own)
+    let shown = sonde_analysis::program::shell_join(&[path.to_string_lossy().into_owned()]);
+    eprintln!(
+        "{}",
+        match source {
+            sonde_analysis::import::Source::Har => format!(
+                "next: `sonde show {shown} --by prefix` says where its requests went and what they cost"
+            ),
+            _ => format!(
+                "next: `sonde show {shown} --by prefix` says where its requests went; `sonde import s3://BUCKET/PREFIX` where the store delivers its logs makes each pass a run `check` holds to the last"
+            ),
+        }
+    );
+    Ok(code)
 }

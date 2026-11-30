@@ -484,6 +484,13 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         }
     );
     let mut interrupted = None;
+    // one column for every scenario's name, however long ("slow-first-byte"),
+    // with room for a strength (":3")
+    let width = scenarios
+        .iter()
+        .map(|s| s.name.len() + 3)
+        .max()
+        .unwrap_or(0);
     for scenario in scenarios {
         let under = Under {
             path: trying.path(&scenario),
@@ -508,7 +515,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         );
         // the command's own time: what a delay costs is not all in requests
         (t.wall_ms, t.clean_wall_ms) = (ran.wall_ms, clean.wall_ms);
-        eprintln!("{}", trial_line(t, color));
+        eprintln!("{}", trial_line(t, color, width));
     }
     let (trials, unkept) = trying.finish()?;
     if let Some(e) = unkept {
@@ -571,7 +578,12 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             .unwrap_or_default();
         eprintln!(
             "after a change: sonde run {store}{}{} -- {}",
-            if a.same_place { "--same-place " } else { "" },
+            // (the demo store is not asked where a trial writes: no flag for it)
+            if a.same_place && !a.demo {
+                "--same-place "
+            } else {
+                ""
+            },
             again.join(" "),
             sonde_analysis::program::shell_join(&a.command)
         );
@@ -613,7 +625,9 @@ fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
 }
 
 /// A trial's line: its standing, the scenario, what happened.
-pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool) -> String {
+/// A trial's row: its standing, what was asked (in a column `width` wide
+/// at least, so rows of long names stay aligned), and what happened.
+pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool, width: usize) -> String {
     use sonde_analysis::trial::Standing;
     let code = match t.standing {
         Standing::Survived => "32",
@@ -623,10 +637,11 @@ pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool) -> String {
         Standing::Refused => "33",
     };
     format!(
-        "  {}  {:<14} {}",
+        "  {}  {:<w$} {}",
         paint(&format!("{:<8}", t.standing.label()), code, color),
         t.asked(),
-        t.line()
+        t.line(),
+        w = width.max(14)
     )
 }
 
@@ -931,6 +946,13 @@ async fn run_once(
             &mut analysis.observations,
             &super::check::expect_of(&run.header),
         );
+        // what is kept on purpose is acted on last: an agent applying
+        // `diagnoses[0]` does not undo it
+        sonde_analysis::program::expected_last(&mut analysis.diagnoses, &analysis.observations);
+        // written with `-o`: the command that records it again beside it
+        let again = target
+            .as_ref()
+            .and_then(|_| super::show::verify_command(s, &started.path, &run.header, &[], false));
         // against the program's run before: what the change did. A trial's
         // clean run of another command is compared with none
         let apart = ctx.trying && sonde_analysis::fixloop::tried_apart(&started.path, &run.header);
@@ -954,6 +976,7 @@ async fn run_once(
             } else {
                 Says::Changes
             },
+            again.as_deref(),
         );
         if apart && !ctx.trying {
             eprintln!(
@@ -971,6 +994,32 @@ async fn run_once(
             Some(why) => eprintln!("{}", paint(&why, "33", color)),
             None if run.records.is_empty() => eprintln!("{}", no_requests(&a.command)),
             None => {}
+        }
+        // the store refused the keys sonde signed with (not the program's:
+        // sonde signs each request again), said where the program says only
+        // "the key you provided"
+        let refused_keys = analysis.summary.error_codes.iter().any(|(c, _)| {
+            [
+                "InvalidAccessKeyId",
+                "SignatureDoesNotMatch",
+                "ExpiredToken",
+                "InvalidToken",
+            ]
+            .iter()
+            .any(|k| c.ends_with(k))
+        });
+        if refused_keys && run.header.endpoint != "demo" {
+            let ep = &run.header.endpoint;
+            eprintln!(
+                "{}",
+                paint(
+                    &format!(
+                        "the store refused the keys sonde signed with for `{ep}` (sonde signs each request again with the endpoint's): `sonde endpoints test {ep}` says whose they are"
+                    ),
+                    "33",
+                    color
+                )
+            );
         }
     }
     // finished: compressed to a tenth or less, still a .sonde file

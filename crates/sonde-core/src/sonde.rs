@@ -311,9 +311,27 @@ impl Sonde {
             per_1000_lists: l,
             per_gib_out,
             egress: e.and_then(|e| e.egress),
-            per_gib_month: p.per_gib_month(Some("STANDARD")),
+            per_gib_month: self.storage_price_for(endpoint, Some("STANDARD")),
             currency: p.currency,
         }
+    }
+
+    /// What a GB stored a month in storage `class` costs on `endpoint`:
+    /// the vendor's own for its plain storage ([`crate::vendor::Vendor::storage_price`]),
+    /// while the settings' are S3 Standard's; else the settings'. A run's
+    /// leftovers, a bucket's use and its unfinished uploads are priced so.
+    pub fn storage_price_for(&self, endpoint: &str, class: Option<&str>) -> f64 {
+        let p = self.settings().prices;
+        let standard = crate::config::Prices::default();
+        let plain = class.is_none_or(|c| c.eq_ignore_ascii_case("STANDARD"));
+        self.endpoint_config(endpoint)
+            .and_then(|e| e.vendor.storage_price())
+            .filter(|_| {
+                plain
+                    && p.per_gib_month(Some("STANDARD")) == standard.per_gib_month(Some("STANDARD"))
+                    && p.currency == standard.currency
+            })
+            .unwrap_or_else(|| p.per_gib_month(class))
     }
 
     pub fn endpoint_config(&self, id: &str) -> Option<EndpointConfig> {
@@ -792,6 +810,9 @@ mod tests {
         assert_eq!((r2.per_gib_out, r2.per_1000_reads), (0.0, 0.00036));
         assert_eq!((aws.per_gib_out, aws.egress), (0.09, None));
         assert_eq!(aws.per_gib_month, 0.023);
+        // what a run leaves stored, at the vendor's price (34.4.1: S3's on R2)
+        assert_eq!(r2.per_gib_month, 0.015);
+        assert_eq!(gcs.per_gib_month, 0.023);
         // a price of one's own wins over the vendor's
         let mut st = s.settings();
         st.prices.per_gib_out = 0.05;

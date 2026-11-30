@@ -152,12 +152,13 @@ struct Totals {
 }
 
 impl Totals {
-    fn of(files: &[DataFile]) -> Totals {
+    fn of<F: std::borrow::Borrow<DataFile>>(files: &[F]) -> Totals {
         let mut t = Totals::default();
         let mut shared: BTreeSet<&str> = BTreeSet::new();
         // rows position delete files (v2) delete
         let mut positions = 0;
         for f in files {
+            let f = f.borrow();
             if f.vector.is_some() {
                 t.vectors += 1;
                 t.deleted = t.deleted.saturating_add(f.records.max(0));
@@ -196,7 +197,10 @@ pub struct SnapshotInfo {
     pub time: Option<DateTime<Utc>>,
     pub operation: String,
     pub manifest_list: Option<String>,
-    pub files: Vec<DataFile>,
+    /// Its live files, each shared with every snapshot whose manifests
+    /// list it (a table committed each minute keeps thousands of
+    /// snapshots of the same files: one copy of each, not one a snapshot).
+    pub files: Vec<std::sync::Arc<DataFile>>,
     pub manifests: usize,
 }
 
@@ -359,7 +363,7 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
         .unwrap_or_default();
 
     // snapshots and their files
-    let mut manifest_cache: HashMap<String, Vec<(i64, DataFile)>> = HashMap::new();
+    let mut manifest_cache: HashMap<String, Vec<(i64, std::sync::Arc<DataFile>)>> = HashMap::new();
     let mut snaps: Vec<SnapshotInfo> = vec![];
     // a manifest list or manifest that did not read: no orphan is claimed then
     let mut unread = false;
@@ -411,10 +415,15 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
             }
         };
         info.manifests = entries.len();
+        // a manifest is the snapshot's once, however often its list names it
+        let mut listed: std::collections::HashSet<String> = Default::default();
         for m in &entries {
             let Some(path) = as_str(field(m, "manifest_path")) else {
                 continue;
             };
+            if !listed.insert(path.clone()) {
+                continue;
+            }
             if !manifest_cache.contains_key(&path) {
                 let key = map.key(&path);
                 let mut files = vec![];
@@ -426,7 +435,7 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
                                 let Some(df) = field(&r, "data_file") else {
                                     continue;
                                 };
-                                files.push((status, data_file(df)));
+                                files.push((status, std::sync::Arc::new(data_file(df))));
                             }
                         }
                         Err(e) => {

@@ -710,6 +710,8 @@ export interface RunPoint {
   wallMs: number;
   cost: number;
   currency: string;
+  /** The bytes the store sent (absent in figures kept before 34.2). */
+  bytesOut?: number;
   errors: number;
   /** Times a request was sent again after a failure, and the requests the store throttled (503 SlowDown, 429): what
    * the run went through to pass. Absent in figures kept before 34.3. */
@@ -736,8 +738,11 @@ export interface RunCost {
 
 /** What a project's `sonde.toml` `[check]` allows its program, drawn on the charts it is about (null: not given). */
 export interface ProjectBudget {
+  maxRequests?: number | null;
   maxErrors: number | null;
   maxWaitingMs: number | null;
+  /** The bytes the store may send (`max-transfer`). */
+  maxTransferBytes?: number | null;
 }
 
 export interface BudgetVerdict {

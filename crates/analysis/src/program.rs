@@ -693,7 +693,7 @@ impl RunFigures {
         if crate::profile::reached_store(r) {
             self.bytes_out += crate::profile::out_bytes(r);
         }
-        self.latencies.push(r.latency_ms.max(0.0));
+        self.latencies.push(crate::signals::took_ms(r));
         self.span = Some(match self.span {
             Some((s, e)) => (s.min(start), e.max(end)),
             None => (start, end),
@@ -761,6 +761,13 @@ pub struct Budget {
     /// row holds its waiting, to a budget or to a baseline.
     #[serde(skip)]
     pub untimed: bool,
+}
+
+/// A finding made of a run's times alone: requests one after another that
+/// at once would have taken less (`obs.serial`). Not held of a run whose
+/// times are not meaningful ([`Budget::untimed`]).
+pub fn by_time_alone(o: &Observation) -> bool {
+    o.kind == "obs.serial"
 }
 
 /// One line of a check.
@@ -1042,6 +1049,18 @@ pub fn mark_expected(
     }
 }
 
+/// The diagnoses whose findings the project keeps on purpose (each marked
+/// [`mark_expected`]) after the others, each side in its order: the first
+/// diagnosis is the first to act on.
+pub fn expected_last(diagnoses: &mut [crate::fixes::Diagnosis], findings: &[Observation]) {
+    diagnoses.sort_by_key(|d| {
+        !d.findings.is_empty()
+            && d.findings
+                .iter()
+                .all(|&i| findings.get(i).is_some_and(|o| o.expected.is_some()))
+    });
+}
+
 /// Whether an entry of `[check.findings]` or `expect` names the finding of
 /// identity `id`: as written, or made by the rules of now
 /// ([`expected_identity`]); or, of a finding about its buckets, with a
@@ -1239,8 +1258,24 @@ pub fn check(
     }
     let mut findings = Vec::new();
     let mut loose_ones = Vec::new();
+    // a demo run's times are not meaningful: a finding made of its times
+    // alone is not held either (a slower runner would find it)
+    let timed_only: Vec<Observation>;
+    let held_findings: &[Observation] = if budget.untimed {
+        timed_only = run
+            .3
+            .iter()
+            .filter(|o| !by_time_alone(o))
+            .cloned()
+            .collect();
+        &timed_only
+    } else {
+        run.3
+    };
     if let Some(known) = &budget.known {
-        findings = gated(run.3, known);
+        findings = gated(held_findings, known);
+        // what is gone is read of every finding: one not held (a demo run's
+        // by its times) is still there, and not to be taken out
         loose_ones = loose(run.3, known);
         limit("findings", findings.len() as f64, 0.0, "budget");
     }
@@ -1287,8 +1322,7 @@ pub fn check(
                         .iter()
                         .any(|w| crate::profile::same_finding(w, id))
             };
-            new_warnings = run
-                .3
+            new_warnings = held_findings
                 .iter()
                 .filter(|o| {
                     o.level == "warn"
@@ -1607,6 +1641,23 @@ pub fn retried_line(run: &RunPoint, base: Option<&RunPoint>) -> Option<String> {
     ))
 }
 
+/// What the run read from the store against its baseline, when it moved by
+/// more than a tenth and a MiB: `read 12.0 MiB → 48.0 MiB from the store`.
+/// Said, not held: a change that reads whole objects instead of ranges
+/// shows, and `max-transfer` is the budget that fails a run for it.
+pub fn bytes_line(run: &RunPoint, base: Option<&RunPoint>) -> Option<String> {
+    let base = base?;
+    let (a, b) = (base.bytes_out, run.bytes_out);
+    let moved = a.abs_diff(b);
+    (moved > (1 << 20) && moved as f64 > a as f64 / 10.0).then(|| {
+        format!(
+            "read {} → {} from the store",
+            sonde_fmt::bytes(a),
+            sonde_fmt::bytes(b)
+        )
+    })
+}
+
 /// A finding the project's `[check.findings]` does not know, or knows with
 /// less of it, as a comment's line: which, and what to do (as CI's
 /// annotation on its line says it). `place` is where its requests came from.
@@ -1715,6 +1766,9 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
         ));
     }
     let kept = |text: &str| c.expected.iter().any(|e| e.text == text);
+    // listed under "Findings past `[check.findings]`" (each finding once,
+    // where it is said most)
+    let gated = |text: &str| c.findings.iter().any(|g| g.text == text);
     // where a finding's requests came from, and its engine's setting to change
     let place = |text: &str| {
         let f = m.findings.iter().find(|f| f.text == text);
@@ -1747,6 +1801,10 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
     }
     // what a run went through to pass: retries and throttles, against its baseline
     if let Some(line) = m.points.and_then(|(run, base)| retried_line(run, base)) {
+        md.push_str(&format!("\n{}\n", md_text(&line)));
+    }
+    // what it read, against its baseline: said, not held
+    if let Some(line) = m.points.and_then(|(run, base)| bytes_line(run, base)) {
         md.push_str(&format!("\n{}\n", md_text(&line)));
     }
     if let Some(ch) = m.change {
@@ -1824,7 +1882,7 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
             .appeared
             .iter()
             .map(|f| f.text.as_str())
-            .filter(|t| !kept(t))
+            .filter(|t| !kept(t) && !gated(t))
             .collect();
         if !new.is_empty() {
             md.push_str("\n**New findings**\n\n");
@@ -1836,7 +1894,7 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
         let grown: Vec<&String> = c
             .new_warnings
             .iter()
-            .filter(|w| !new.contains(&w.as_str()))
+            .filter(|w| !new.contains(&w.as_str()) && !gated(w))
             .collect();
         if !grown.is_empty() {
             md.push_str("\n**Warnings now**\n\n");
@@ -1850,9 +1908,9 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
                 md.push_str(&format!("- {}\n", md_text(&f.text)));
             }
         }
-    } else if !c.new_warnings.is_empty() {
+    } else if c.new_warnings.iter().any(|w| !gated(w)) {
         md.push_str("\n**New since the baseline**\n\n");
-        for w in &c.new_warnings {
+        for w in c.new_warnings.iter().filter(|w| !gated(w)) {
             md.push_str(&format!("- {}{}\n", md_text(w), place(w)));
         }
     }
@@ -2455,6 +2513,56 @@ mod tests {
         assert!(demo.verdicts.iter().all(|v| v.what != "waiting"));
     }
 
+    /// A demo run's finding made of its times alone (requests one after
+    /// another) is held neither to `[check.findings]` nor as a new warning:
+    /// a slower runner would find it (34.4.1 failed such a check).
+    #[test]
+    fn a_demo_runs_finding_by_its_times_alone_is_not_held() {
+        let hot: Vec<Record> = (1..=11).map(|i| rec(i, "hot")).collect();
+        let (p, pr, o) = point(&hot);
+        let mut serial = o.iter().find(|o| o.text.contains("hot")).unwrap().clone();
+        serial.kind = "obs.serial".into();
+        serial.identity = "obs.serial|".into();
+        serial.level = "warn";
+        serial.text = "11 requests ran one after another".into();
+        let found = [serial];
+        let held = |untimed: bool| {
+            check(
+                (&p, &hot, &pr, &found),
+                Some((&p, &hot, &pr, &[])),
+                &Budget {
+                    known: Some(std::collections::BTreeMap::new()),
+                    tolerance: Some(0.1),
+                    untimed,
+                    ..Default::default()
+                },
+            )
+        };
+        let timed = held(false);
+        assert_eq!(timed.findings.len(), 1);
+        assert_eq!(timed.new_warnings.len(), 1);
+        let demo = held(true);
+        assert!(
+            demo.findings.is_empty() && demo.new_warnings.is_empty(),
+            "{demo:#?}"
+        );
+        assert!(demo.passed, "{demo:#?}");
+        // known, and not held: not said to be gone either
+        let kept = check(
+            (&p, &hot, &pr, &found),
+            None,
+            &Budget {
+                known: Some(std::collections::BTreeMap::from([(
+                    "obs.serial|".to_string(),
+                    11,
+                )])),
+                untimed: true,
+                ..Default::default()
+            },
+        );
+        assert!(kept.loose.is_empty(), "{kept:#?}");
+    }
+
     #[test]
     fn a_run_file_is_named_by_its_program_not_its_interpreter() {
         // 20.0 named every Python run `…-python3.sonde`
@@ -2884,6 +2992,33 @@ mod tests {
         );
         assert!(!md.contains("**New findings**"), "{md}");
         assert!(md.contains("**Warnings now**\n\n- 20 objects"), "{md}");
+        // one sonde.toml does not know is said there alone, not again as a
+        // warning now (34.4.1 said it twice)
+        let past = Check {
+            findings: vec![Gated {
+                identity: "obs.headget|".into(),
+                text: "20 objects were checked with HEAD".into(),
+                count: 20,
+                known: None,
+            }],
+            ..grown.clone()
+        };
+        let md = check_comment(
+            &past,
+            &Comment {
+                currency: "USD",
+                findings: &oa,
+                change: Some(&same),
+                ..Default::default()
+            },
+        );
+        assert!(md.contains("**Findings past `[check.findings]`**"), "{md}");
+        assert!(!md.contains("**Warnings now**"), "{md}");
+        assert_eq!(
+            md.matches("20 objects were checked with HEAD").count(),
+            1,
+            "{md}"
+        );
         // a program that failed is said first, with why
         let mut refused = rec(1, "k");
         refused.method = "DELETE".into();
@@ -3071,6 +3206,38 @@ mod command_tests {
 
     /// What a run went through to pass is said from its figures and its
     /// baseline's, and only when either retried or was throttled.
+    /// What a run read is said against its baseline when it moved by more
+    /// than a tenth and a MiB, and never held.
+    #[test]
+    fn bytes_read_are_said_against_the_baseline_when_they_moved() {
+        let at = |bytes: u64| RunPoint {
+            path: String::new(),
+            created: String::new(),
+            requests: 10,
+            waiting_ms: 1.0,
+            wall_ms: 1.0,
+            cost: 0.0,
+            currency: "USD".into(),
+            bytes_out: bytes,
+            errors: 0,
+            retries: 0,
+            throttled: 0,
+            warnings: 0,
+            findings: 0,
+            p95_ms: 0.0,
+            refused: None,
+        };
+        assert_eq!(bytes_line(&at(48 << 20), None), None);
+        assert_eq!(bytes_line(&at(12 << 20), Some(&at(12 << 20))), None);
+        // under a MiB, or under a tenth: not said
+        assert_eq!(bytes_line(&at(2 << 19), Some(&at(1 << 19))), None);
+        assert_eq!(bytes_line(&at(105 << 20), Some(&at(100 << 20))), None);
+        assert_eq!(
+            bytes_line(&at(48 << 20), Some(&at(12 << 20))).unwrap(),
+            "read 12.0 MiB → 48.0 MiB from the store"
+        );
+    }
+
     #[test]
     fn a_run_says_what_it_went_through_to_pass() {
         let pt = |retries: u64, throttled: usize| RunPoint {

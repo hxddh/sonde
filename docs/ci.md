@@ -34,7 +34,8 @@ the run is held to its budget alone. This repository tests it against stand-ins 
 (`action-live.yml`) after each release and daily, against a real baseline, a merge-base and a real comment.
 
 No store, no secrets: `run-args: --demo` runs the program against the built-in store, so the check holds its
-requests and findings; its times are not meaningful, so no check holds a demo run's waiting.
+requests and findings; its times are not meaningful, so no check holds a demo run's waiting, nor the finding made of
+its times alone (requests one after another).
 
 To start, `sonde check RUN --init` writes a `sonde.toml` from a run, its findings known by count
 (`[check.findings]`, but a fault such as a read written back, which fails until fixed): a pull request that adds a
@@ -55,7 +56,7 @@ step with the run's own command and store.
 | Input | Default | |
 |---|---|---|
 | `run` | (required) | The command, as typed; with shell syntax it is run by bash (`bash -c`). A folder goes in `working-directory`, not `cd x &&`: the annotations' file paths are taken from where the command starts. |
-| `run-args` | | `sonde run` flags: `--url`, `--region`, `--path-style`, `--policy no-delete`, `--demo`. Words as a shell splits them (`'…'`, `"…"`, `\`), nothing run or expanded (`$VAR`, `$(…)` are text). |
+| `run-args` | | `sonde run` flags: `--url`, `--region`, `--path-style`, `--policy no-delete`, `--demo`, `--trial` (the check fails a trial that broke; the program's exit stays its clean run's). Words as a shell splits them (`'…'`, `"…"`, `\`), nothing run or expanded (`$VAR`, `$(…)` are text). |
 | `name` | | The program's name (else `[program] name` in `sonde.toml` for the program it `runs`, else what the command runs). |
 | `check-args` | | `sonde check` flags: `--tolerance 5`, `--max-requests N`. Words as `run-args`'. |
 | `config` | found upward | `sonde.toml`. |
@@ -99,8 +100,9 @@ Outputs: `passed` (`true`/`false`), `file` (the run's), `report-url`, `comment-u
 | Since | Over the baseline for several runs (needs the runs, so local history; not in a fresh runner). |
 | `> ⚠️ no baseline yet` | A baseline asked for and none found. |
 | Failed rows | Budget rows that failed; never a row that passed. Without a baseline, its failed rows too. |
-| Findings past `[check.findings]` | Each finding `[check.findings]` holds the run to, with where it was sent and the line to set. |
+| Findings past `[check.findings]` | Each finding `[check.findings]` holds the run to, with where it was sent and the line to set; said here alone, not again as new or as a warning now (each finding once, where it is said most). |
 | `retried N times, throttled M` | When the run retried or was throttled (503 SlowDown, 429), against its baseline's when there is one. |
+| `read A → B from the store` | What the run read moved past a tenth and a MiB against its baseline's: said, not held (`max-transfer` holds it). |
 | Against the baseline | Requests, cost and errors that changed, waiting that moved past 10% and 50 ms; a figure over the baseline in bold with its limit. Kinds of request that changed. |
 | New findings, Gone | Against the baseline, as `sonde show --since` says them (one under its threshold in the baseline is not new, one under it in the run is not gone); new first, with the code line that sent them. Not when either run failed. |
 | Warnings now | A finding the baseline had as a note, a warning in this run (a baseline always holds the run to no new warning). |

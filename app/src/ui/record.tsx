@@ -99,7 +99,9 @@ export function RecordView(props: { record: RequestRecord; onBack?: () => void; 
       ...(r().firstByteMs != null ? [[t("requests.firstByte"), duration(r().firstByteMs!)] as [string, string]] : []),
       ...(r().requester ? [[t("requests.requester"), r().requester!] as [string, string]] : []),
       [t("requests.size"), transfer(r().requestBytes, r().responseBytes)],
-      [t("requests.retries"), count(r().retries)],
+      // (sonde's own client counts its retries; a program's request is one
+      // attempt, its retries other records: no "0" said of it)
+      ...(r().retries > 0 ? [[t("requests.retries"), count(r().retries)] as [string, string]] : []),
       ["x-amz-request-id", r().requestId ?? "—"],
       ["x-amz-id-2", r().hostId ?? "—"],
       [t("requests.region"), r().region ?? "—"],

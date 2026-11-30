@@ -80,6 +80,9 @@ pub struct Row {
     pub cost_share: f64,
     /// Of them, slow requests (the run's slowest tenth).
     pub slow: usize,
+    /// The bytes they sent and read: which prefix or caller moves the data.
+    pub bytes_up: u64,
+    pub bytes_down: u64,
 }
 
 /// A run split by one dimension.
@@ -192,7 +195,7 @@ pub use sonde_proxy::callers::sdk_of;
 /// The requests at or over the run's p90: the slowest tenth (none with
 /// fewer than [`FEW_SLOW`] of them, or no times).
 fn slow_ms(records: &[Record]) -> f64 {
-    let mut lat: Vec<f64> = records.iter().map(|r| r.latency_ms.max(0.0)).collect();
+    let mut lat: Vec<f64> = records.iter().map(crate::signals::took_ms).collect();
     lat.sort_by(f64::total_cmp);
     let at = percentile(&lat, 0.9);
     let n = lat.iter().filter(|l| **l >= at).count();
@@ -213,7 +216,7 @@ pub fn split(records: &[Record], by: Dimension, prices: &RequestPrices) -> Split
         by_key.entry(k.as_str()).or_default().push(r);
     }
     let mut ranked: Vec<(&str, Vec<&Record>)> = by_key.into_iter().collect();
-    let took = |rs: &[&Record]| rs.iter().map(|r| r.latency_ms.max(0.0)).sum::<f64>();
+    let took = |rs: &[&Record]| rs.iter().map(|r| crate::signals::took_ms(r)).sum::<f64>();
     ranked.sort_by(|a, b| {
         took(&b.1)
             .total_cmp(&took(&a.1))
@@ -238,7 +241,7 @@ pub fn split(records: &[Record], by: Dimension, prices: &RequestPrices) -> Split
     let mut rows: Vec<Row> = groups
         .iter()
         .map(|((other, key), rs)| {
-            let mut lat: Vec<f64> = rs.iter().map(|r| r.latency_ms.max(0.0)).collect();
+            let mut lat: Vec<f64> = rs.iter().map(|r| crate::signals::took_ms(r)).collect();
             lat.sort_by(f64::total_cmp);
             let errors = rs.iter().filter(|r| r.is_error() && !is_miss(r)).count();
             let w = waited.get(&(*other, key.clone())).copied().unwrap_or(0.0);
@@ -261,6 +264,14 @@ pub fn split(records: &[Record], by: Dimension, prices: &RequestPrices) -> Split
                     0.0
                 },
                 slow: rs.iter().filter(|r| is_slow(r)).count(),
+                bytes_up: rs
+                    .iter()
+                    .map(|r| r.request_bytes.get().unwrap_or(0))
+                    .fold(0u64, u64::saturating_add),
+                bytes_down: rs
+                    .iter()
+                    .map(|r| r.response_bytes.get().unwrap_or(0))
+                    .fold(0u64, u64::saturating_add),
             }
         })
         .collect();

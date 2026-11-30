@@ -524,6 +524,7 @@ pub(super) fn print_summary(
         false,
         None,
         Says::Plan,
+        None,
     );
 }
 
@@ -558,6 +559,7 @@ pub(super) fn print_summary_of(
     all: bool,
     since: Option<(&sonde_analysis::fixloop::SinceLast, bool)>,
     says: Says,
+    again: Option<&str>,
 ) {
     // `sonde show` answers on stdout; run keeps stdout for the program's own output
     let say = |line: String| {
@@ -617,9 +619,22 @@ pub(super) fn print_summary_of(
         ));
     }
     if s.errors > 0 {
+        // every failed attempt, and how many the program gave up on (what
+        // `check`'s `max-errors` counts): 50 503s retried into 200s are 50
+        // errors, none given up
+        let gave_up = a.signals.errors.gave_up;
+        let of = match gave_up {
+            0 => " (all retried)".to_string(),
+            n if (n as u64) < s.errors => format!(" ({} given up)", output::grouped(n as u64)),
+            _ => String::new(),
+        };
         head.push_str(&format!(
             " · {}",
-            paint(&output::count(s.errors as usize, "error"), "33", color)
+            paint(
+                &format!("{}{of}", output::count(s.errors as usize, "error")),
+                "33",
+                color
+            )
         ));
     }
     if s.misses > 0 {
@@ -722,11 +737,15 @@ pub(super) fn print_summary_of(
     say(paint(&format!("run: {}", path.display()), "2", color).to_string());
     // a program's first run with a plan: the step that closes the loop
     if says == Says::Changes && !stdout && !a.diagnoses.is_empty() {
-        say(paint(
-            "next: make the change above, then run the same command again: sonde says what it fixed and what it saved",
-            "2",
-            color,
-        ));
+        // a run written with `-o`: the command that writes the next file
+        // beside it (the same command would find this one there)
+        let next = match again {
+            Some(cmd) => format!(
+                "next: make the change above, then run `{cmd}`: sonde says what it fixed and what it saved"
+            ),
+            None => "next: make the change above, then run the same command again: sonde says what it fixed and what it saved".to_string(),
+        };
+        say(paint(&next, "2", color));
     }
 }
 
@@ -889,10 +908,10 @@ pub fn which_run(s: &Sonde, name: Option<&str>) -> anyhow::Result<(PathBuf, Stri
     match (name, named, local, any) {
         (Some(n), Some((_, p, _)), ..) => Ok((
             p,
-            format!("the newest run of program \"{n}\" ([program] name in sonde.toml)"),
+            format!("the newest run of program `{n}` ([program] name in sonde.toml)"),
         )),
         (Some(n), None, ..) => Err(super::usage(format!(
-            "no run of program \"{n}\" ([program] name in sonde.toml) in {}: record one with `sonde run -- <command>`, or name the run",
+            "no run of program `{n}` ([program] name in sonde.toml) in {}: record one with `sonde run -- <command>`, or name the run",
             dir.display()
         ))),
         (None, _, Some((_, p, key)), _) => Ok((

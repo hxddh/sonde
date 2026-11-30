@@ -116,33 +116,60 @@ fn walk(
     dir: &std::path::Path,
     base: &std::path::Path,
     above: &mut Vec<PathBuf>,
+    left: &mut usize,
     out: &mut Vec<ObjectMeta>,
-) {
+) -> bool {
+    // folders and files a listing walks at most ([`DIR_MOST`]): links two
+    // to a folder, each to the next, would walk it 2^depth times. False
+    // when something was left unwalked for it.
+    if *left == 0 {
+        return false;
+    }
+    *left -= 1;
+    // a folder that cannot be read (too deep in links, not ours to read)
+    // is left unwalked: the listing is cut, and claims nothing past it
     let Ok(here) = dir.canonicalize() else {
-        return;
+        return false;
     };
     if above.contains(&here) {
-        return;
+        return true;
     }
     above.push(here);
-    walk_in(dir, base, above, out);
+    let whole = walk_in(dir, base, above, left, out);
     above.pop();
+    whole
 }
 
 fn walk_in(
     dir: &std::path::Path,
     base: &std::path::Path,
     above: &mut Vec<PathBuf>,
+    left: &mut usize,
     out: &mut Vec<ObjectMeta>,
-) {
+) -> bool {
     let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
+        return false;
     };
     for e in rd.flatten() {
+        if *left == 0 {
+            return false;
+        }
         let p = e.path();
         if p.is_dir() {
-            walk(&p, base, above, out);
-        } else if let Ok(m) = std::fs::metadata(&p) {
+            if !walk(&p, base, above, left, out) {
+                return false;
+            }
+        } else {
+            // what cannot be told a file or a folder (past the system's
+            // links in a path: macOS stops at 32, a `/var` in each link's
+            // target among them) is left unwalked; a link to nothing is
+            // nothing
+            let m = match std::fs::metadata(&p) {
+                Ok(m) => m,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return false,
+            };
+            *left -= 1;
             let key = p
                 .strip_prefix(base)
                 .unwrap_or(&p)
@@ -157,7 +184,13 @@ fn walk_in(
             });
         }
     }
+    true
 }
+
+/// The most folders and objects a folder's listing walks, as a bucket's
+/// listing holds at most (sonde-core's `DEFAULT_MAX_OBJECTS`): past it the
+/// listing is cut.
+const DIR_MOST: usize = 200_000;
 
 /// Whether `key` names a file under the folder: relative, with no `..`, no
 /// root and no drive (`/etc/passwd` or `C:/x` would leave it).
@@ -177,10 +210,18 @@ fn inside(key: &str) -> bool {
 impl Source for DirSource {
     async fn list(&self, prefix: &str) -> Result<Listing, SourceError> {
         let mut out = vec![];
-        walk(&self.root, &self.root, &mut Default::default(), &mut out);
+        let mut left = DIR_MOST;
+        // cut only when something was left unwalked
+        let cut = !walk(
+            &self.root,
+            &self.root,
+            &mut Default::default(),
+            &mut left,
+            &mut out,
+        );
         out.retain(|o| o.key.starts_with(prefix));
         out.sort_by(|a, b| a.key.cmp(&b.key));
-        Ok(out.into())
+        Ok(Listing { objects: out, cut })
     }
     async fn get(&self, key: &str, range: Option<(u64, u64)>) -> Result<Bytes, SourceError> {
         if !inside(key) {
@@ -228,6 +269,59 @@ mod tests {
                 ("old/d".to_string(), 2)
             ]
         );
+    }
+
+    /// Folders that link twice to the next, each elsewhere, are walked no
+    /// further than a listing may hold, and the listing says it was cut
+    /// (34.4.1 walked them 2^depth times).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn links_that_double_at_each_folder_are_walked_to_a_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let depth = 40;
+        for d in 0..depth {
+            let here = dir.path().join(format!("d{d}"));
+            std::fs::create_dir(&here).unwrap();
+            std::fs::write(here.join("f"), b"f").unwrap();
+        }
+        for d in 0..depth - 1 {
+            let next = dir.path().join(format!("d{}", d + 1));
+            let here = dir.path().join(format!("d{d}"));
+            std::os::unix::fs::symlink(&next, here.join("a")).unwrap();
+            std::os::unix::fs::symlink(&next, here.join("b")).unwrap();
+        }
+        let l = DirSource::new(dir.path().join("d0"))
+            .list("")
+            .await
+            .unwrap();
+        assert!(l.cut);
+        assert!(l.objects.len() <= DIR_MOST);
+    }
+
+    /// A chain of links deeper than the system resolves in a path (Linux
+    /// 40, macOS fewer) is walked as far as it reads, and said cut: what
+    /// lies past it is not read (34.5.0's first cut on macOS read it as a
+    /// whole listing).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn links_deeper_than_the_system_resolves_cut_the_listing() {
+        let dir = tempfile::tempdir().unwrap();
+        let depth = 60;
+        for d in 0..depth {
+            let here = dir.path().join(format!("d{d}"));
+            std::fs::create_dir(&here).unwrap();
+            std::fs::write(here.join("f"), b"f").unwrap();
+        }
+        for d in 0..depth - 1 {
+            let next = dir.path().join(format!("d{}", d + 1));
+            std::os::unix::fs::symlink(&next, dir.path().join(format!("d{d}")).join("a")).unwrap();
+        }
+        let l = DirSource::new(dir.path().join("d0"))
+            .list("")
+            .await
+            .unwrap();
+        assert!(l.cut, "{} objects", l.objects.len());
+        assert!(l.objects.len() < depth, "{}", l.objects.len());
     }
 
     #[test]

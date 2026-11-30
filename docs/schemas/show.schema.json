@@ -387,7 +387,16 @@
           "type": "integer"
         },
         "errors": {
-          "type": "integer"
+          "type": "integer",
+          "description": "Every failed attempt (a 503 retried into a 200 is one)."
+        },
+        "throttled": {
+          "type": "integer",
+          "description": "Of the attempts, the ones the store throttled (503 SlowDown, 429)."
+        },
+        "gaveUp": {
+          "type": "integer",
+          "description": "The failures no retry followed: what check's max-errors counts, by kind."
         },
         "waitingMs": {
           "type": "number",

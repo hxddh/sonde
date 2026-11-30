@@ -868,32 +868,58 @@ fn keep_import(
     } else {
         stem
     };
-    if let Some(p) = sonde_analysis::index::of(dir)
-        .folder
-        .imports
-        .get(digest)
-        .map(|n| dir.join(n))
-        .filter(|p| p.is_file())
-    {
-        return Ok(p.to_string_lossy().into_owned());
-    }
     let path = sonde_analysis::run::fresh_path(dir, &stem);
     let kept = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mark = |to: Option<String>| {
-        sonde_analysis::index::update(dir, |_| {
-            (
+    // the content's run, looked up and marked under the folder's lock: two
+    // imports of one file at once keep one copy, and no mark is written
+    // over (a copy whose mark was lost would read as recorded here)
+    let before = sonde_analysis::index::update(dir, |now| {
+        match now
+            .folder
+            .imports
+            .get(digest)
+            .map(|n| dir.join(n))
+            .filter(|p| p.is_file() && *p != path)
+        {
+            Some(p) => (vec![], Some(p)),
+            None => (
                 vec![(
                     digest.to_string(),
-                    sonde_analysis::index::Change::Import(to),
+                    sonde_analysis::index::Change::Import(Some(kept.clone())),
                 )],
+                None,
+            ),
+        }
+    })
+    .map_err(|e| {
+        sonde_analysis::run::unreserve(&path);
+        err_msg(format!("{name}: not opened: {e}"))
+    })?;
+    if let Some(p) = before {
+        sonde_analysis::run::unreserve(&path);
+        return Ok(p.to_string_lossy().into_owned());
+    }
+    // let go of this copy's mark only while it is this copy's (another
+    // import of the content may have marked its own since)
+    let mark = |to: Option<String>| {
+        sonde_analysis::index::update(dir, |now| {
+            let ours = now.folder.imports.get(digest) == Some(&kept);
+            (
+                if ours {
+                    vec![(
+                        digest.to_string(),
+                        sonde_analysis::index::Change::Import(to),
+                    )]
+                } else {
+                    vec![]
+                },
                 (),
             )
         })
     };
-    mark(Some(kept)).map_err(|e| err_msg(format!("{name}: not opened: {e}")))?;
     if let Err(e) = write(&path, &stem) {
         let _ = std::fs::remove_file(&path);
         let _ = mark(None);
@@ -1010,11 +1036,25 @@ fn with_trial_findings(
 /// ([`sonde_analysis::project`]): what the app draws on a chart as a line —
 /// `max-waiting` in ms, `max-errors` a count. None without a file (or one
 /// that does not read), or without either.
-pub(crate) fn project_budget(dir: &Path) -> Option<(Option<u64>, Option<f64>)> {
+pub(crate) fn project_budget(dir: &Path) -> Option<Budget> {
     let check = sonde_analysis::project::of(dir).ok()??.file.check;
-    let waiting = check.max_waiting_ms().ok()?;
-    let errors = check.max_errors.map(|n| n as u64);
-    (waiting.is_some() || errors.is_some()).then_some((errors, waiting))
+    let b = Budget {
+        requests: check.max_requests.map(|n| n as u64),
+        errors: check.max_errors.map(|n| n as u64),
+        waiting_ms: check.max_waiting_ms().ok()?,
+        transfer: check.max_transfer_bytes().ok()?,
+    };
+    (b != Budget::default()).then_some(b)
+}
+
+/// What a project's `[check]` allows its program, as its charts draw it.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Budget {
+    requests: Option<u64>,
+    errors: Option<u64>,
+    waiting_ms: Option<f64>,
+    /// The bytes the store sent (`max-transfer`).
+    transfer: Option<u64>,
 }
 
 /// A trial's progress as the app hears it: `{ scenario, state }`, with the
@@ -2157,9 +2197,12 @@ impl Runs {
             return JsonValue::Null;
         };
         match project_budget(&dir) {
-            Some((errors, waiting)) => {
-                json!({ "maxErrors": errors, "maxWaitingMs": waiting })
-            }
+            Some(b) => json!({
+                "maxRequests": b.requests,
+                "maxErrors": b.errors,
+                "maxWaitingMs": b.waiting_ms,
+                "maxTransferBytes": b.transfer,
+            }),
             None => JsonValue::Null,
         }
     }
@@ -4011,6 +4054,45 @@ mod tests {
         );
     }
 
+    /// One file imported twice at once is kept once: the content's run is
+    /// looked up and marked under the folder's lock, so neither copy loses
+    /// its mark and reads as a run recorded here (34.4.1 kept two copies,
+    /// the first unmarked: its command started without being asked).
+    #[test]
+    fn one_file_imported_twice_at_once_is_kept_once_and_as_an_import() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join("runs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let go = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let both: Vec<String> = (0..2)
+            .map(|_| {
+                let (dir, go) = (dir.clone(), go.clone());
+                std::thread::spawn(move || {
+                    go.wait();
+                    keep_import(&dir, "theirs.sonde", "d1", |path, _| {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        std::fs::write(path, "{}\n").map_err(err_msg)
+                    })
+                    .unwrap()
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        assert_eq!(both[0], both[1], "one copy");
+        let runs: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "sonde"))
+            .collect();
+        assert_eq!(runs.len(), 1);
+        assert!(!sonde_analysis::index::recorded_in(
+            &dir,
+            Path::new(&both[0])
+        ));
+    }
+
     /// A run this sonde recorded with `-o`, opened from where it is (a
     /// drop, `sonde show --app`), opens there as the list opens it: not as
     /// an import's copy, from elsewhere and listed twice. Once another file
@@ -4242,20 +4324,29 @@ mod tests {
         let inner = project.path().join("jobs");
         std::fs::create_dir_all(&inner).unwrap();
         std::fs::create_dir_all(project.path().join(".git")).unwrap();
-        // none without a file, or without the three
+        // none without a file, or without a budget
         assert_eq!(super::project_budget(&inner), None);
         std::fs::write(
             project.path().join("sonde.toml"),
-            "[check]\nmax-requests = 9\n",
+            "[check]\ntolerance = 5\n",
         )
         .unwrap();
         assert_eq!(super::project_budget(&inner), None);
+        // each of the four, drawn on its chart (34.4.1 drew two)
         std::fs::write(
             project.path().join("sonde.toml"),
-            "[check]\nmax-errors = 3\nmax-waiting = \"2s\"\n",
+            "[check]\nmax-requests = 9\nmax-errors = 3\nmax-waiting = \"2s\"\nmax-transfer = \"1MiB\"\n",
         )
         .unwrap();
-        assert_eq!(super::project_budget(&inner), Some((Some(3), Some(2000.0))));
+        assert_eq!(
+            super::project_budget(&inner),
+            Some(super::Budget {
+                requests: Some(9),
+                errors: Some(3),
+                waiting_ms: Some(2000.0),
+                transfer: Some(1 << 20),
+            })
+        );
     }
 
     #[test]

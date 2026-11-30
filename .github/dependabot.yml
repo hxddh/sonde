@@ -49,6 +49,10 @@ updates:
     directory: "/tests/integration"
     schedule: { interval: monthly }
     groups: { stores: { patterns: ["*"] } }
+  # MinIO's builder image (its source is pinned in the Dockerfile itself)
+  - package-ecosystem: docker
+    directory: "/tests/integration/minio"
+    schedule: { interval: monthly }
   - package-ecosystem: pip
     directory: "/.github"
     schedule: { interval: monthly }

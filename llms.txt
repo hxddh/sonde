@@ -5,7 +5,8 @@
 > app and a GitHub Action.
 
 For a coding agent: `sonde run -o r.sonde -- <command>`, then `sonde show r.sonde -f json`; apply `diagnoses[0].fix`
-at `diagnoses[0].at[].file:line`, run the same command again, and read `since.findings[].state`.
+at `diagnoses[0].at[].file:line`, run `verify` (the command it gives, writing `r-2.sonde`), and read
+`since.findings[].state`.
 
 ## Docs
 

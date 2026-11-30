@@ -191,7 +191,15 @@ fn the_demo_records_a_run_that_every_command_reads() {
     ] {
         assert!(out.contains(said), "no {said:?} in {out}");
     }
-    let last = out.lines().last().unwrap();
+    // the tour's last word is the user's own program
+    assert!(
+        out.lines()
+            .last()
+            .unwrap()
+            .starts_with("next: `sonde run -- <command>`"),
+        "{out}"
+    );
+    let last = out.lines().rev().nth(1).unwrap();
     // its own requests saved, and the time its plan said it saves
     assert!(
         last.starts_with("  ✓ fixed") && last.contains(" fewer requests (predicted "),
@@ -1265,6 +1273,15 @@ fn a_run_recorded_with_o_has_its_lines_read_while_it_is_the_file_it_wrote() {
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    // its next step names the command that writes the next file beside
+    // it: the same command again would find this one there (refused, 64)
+    let next = stderr(&o)
+        .lines()
+        .find(|l| l.starts_with("next: make the change above"))
+        .unwrap_or_default()
+        .to_string();
+    assert!(next.contains("then run `sonde run --demo"), "{next}");
+    assert!(next.contains("before-2.sonde"), "{next}");
     let code = |file: &Path| -> Option<String> {
         let j: serde_json::Value = serde_json::from_str(&stdout(&sonde(
             t.path(),
@@ -2563,6 +2580,12 @@ fn an_expected_finding_says_why_in_every_output() {
         .collect();
     assert_eq!(expected.len(), 1, "{}", shown["diagnoses"]);
     assert_eq!(expected[0].as_object().unwrap().len(), 1, "{expected:?}");
+    // the diagnosis kept on purpose is the last to act on, not the first
+    // (an agent applies `diagnoses[0]`)
+    let diagnoses = shown["diagnoses"].as_array().unwrap();
+    assert!(diagnoses.len() > 1, "{}", shown["diagnoses"]);
+    assert!(diagnoses[0].get("expected").is_none(), "{}", diagnoses[0]);
+    assert!(diagnoses.last().unwrap().get("expected").is_some());
     assert_eq!(expected[0]["obs.serial|"], why);
     assert!(here(&["show", file]).contains(&format!("expected: {why}")));
     let checked: serde_json::Value =
@@ -2713,6 +2736,29 @@ fn an_endpoint_id_taken_is_refused_and_test_says_how_to_name_one() {
         stderr(&o).contains("the configured ones are a, b"),
         "{}",
         stderr(&o)
+    );
+    // removed as the app removes one (34.4.1's CLI could not): one left,
+    // and nothing to name
+    let o = sonde(t.path(), &["endpoints", "remove", "b"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let o = sonde(t.path(), &["endpoints", "remove", "b"]);
+    assert_eq!(o.status.code(), Some(64));
+    let listed = stdout(&sonde(t.path(), &["endpoints", "list", "-f", "json"]));
+    let ids: Vec<String> = serde_json::from_str::<serde_json::Value>(&listed)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["a"]);
+    // nothing answers there: the next step says the address, not the keys
+    let o = sonde(t.path(), &["endpoints", "test"]);
+    assert_eq!(o.status.code(), Some(70), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("next: nothing answered at http://127.0.0.1:9"),
+        "{}",
+        stdout(&o)
     );
 }
 
@@ -2944,7 +2990,7 @@ fn check_alone_takes_this_programs_newest_run_never_anothers() {
     let ck = sonde_in(t.path(), &c, &["check", "--max-requests", "100"]);
     assert_eq!(ck.status.code(), Some(0), "{}", stderr(&ck));
     assert!(
-        stderr(&ck).contains("the newest run of program \"fetch\" ([program] name in sonde.toml)"),
+        stderr(&ck).contains("the newest run of program `fetch` ([program] name in sonde.toml)"),
         "{}",
         stderr(&ck)
     );
@@ -2956,7 +3002,7 @@ fn check_alone_takes_this_programs_newest_run_never_anothers() {
     let ck = sonde_in(t.path(), &c, &["check", "--max-requests", "100"]);
     assert_eq!(ck.status.code(), Some(64));
     assert!(
-        stderr(&ck).contains("no run of program \"etl\""),
+        stderr(&ck).contains("no run of program `etl`"),
         "{}",
         stderr(&ck)
     );
@@ -4423,7 +4469,7 @@ fn check_init_holds_its_own_program_and_a_failed_run_tightens_nothing() {
     let ck = sonde_in(t.path(), &a, &["check"]);
     assert_eq!(ck.status.code(), Some(0), "{}{}", stdout(&ck), stderr(&ck));
     assert!(
-        stderr(&ck).contains("program \"get\" ([program] name"),
+        stderr(&ck).contains("program `get` ([program] name"),
         "{}",
         stderr(&ck)
     );

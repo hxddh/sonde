@@ -1287,7 +1287,7 @@ async fn a_named_program_keeps_its_baseline_when_its_arguments_change() {
     let c = b.run(None, &["check", "--baseline", "auto"]).await;
     assert_eq!(c.code, Some(0), "{}{}", c.stdout, c.stderr);
     assert!(
-        c.stdout.contains("program nightly (its name)"),
+        c.stdout.contains("program `nightly` (its name)"),
         "{}",
         c.stdout
     );
@@ -1306,7 +1306,7 @@ async fn a_named_program_keeps_its_baseline_when_its_arguments_change() {
         .run(None, &["check", "o.sonde", "--max-requests", "5"])
         .await;
     assert!(
-        c.stdout.contains("program other (its name)"),
+        c.stdout.contains("program `other` (its name)"),
         "{}",
         c.stdout
     );

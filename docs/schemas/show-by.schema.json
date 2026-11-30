@@ -140,6 +140,14 @@
         },
         "slow": {
           "type": "integer"
+        },
+        "bytesUp": {
+          "type": "integer",
+          "description": "The bytes the row's requests sent."
+        },
+        "bytesDown": {
+          "type": "integer",
+          "description": "The bytes they read."
         }
       },
       "required": [

@@ -400,6 +400,11 @@ fn avro(schema: &str, rows: Vec<apache_avro::types::Value>) -> Vec<u8> {
 /// `second`, its offset and size), statistics files listed by the table
 /// metadata (one beside the data), and a Puffin file nothing names.
 fn iceberg_v3(second: (i64, i64)) -> decoders::MemSource {
+    iceberg_v3_listed(second, 1)
+}
+
+/// [`iceberg_v3`] whose manifest list names its data manifest `times` times.
+fn iceberg_v3_listed(second: (i64, i64), times: usize) -> decoders::MemSource {
     use apache_avro::types::Value as V;
     const LIST: &str = r#"{"type":"record","name":"manifest_file","fields":[
         {"name":"manifest_path","type":"string"},
@@ -520,7 +525,13 @@ fn iceberg_v3(second: (i64, i64)) -> decoders::MemSource {
     s.put("wh/t/metadata/v1.metadata.json", metadata.to_string(), None);
     s.put(
         "wh/t/metadata/snap-1.avro",
-        avro(LIST, vec![listed("m0.avro", 0), listed("m1.avro", 1)]),
+        avro(
+            LIST,
+            std::iter::repeat_with(|| listed("m0.avro", 0))
+                .take(times)
+                .chain([listed("m1.avro", 1)])
+                .collect(),
+        ),
         None,
     );
     s.put(
@@ -556,6 +567,18 @@ fn iceberg_v3(second: (i64, i64)) -> decoders::MemSource {
     s.put("wh/t/data/stats-1.puffin", vec![0u8; 64], None);
     s.put("wh/t/data/stray.puffin", vec![0u8; 30], None);
     s
+}
+
+/// A manifest list that names one manifest again and again is that
+/// manifest once: its files are not counted (nor held) once a naming
+/// (34.4.1: 2,000 live files of 2).
+#[tokio::test]
+async fn a_manifest_named_again_by_its_list_is_read_once() {
+    let src = iceberg_v3_listed((44, 60), 1000);
+    let l = analyze(&src, Format::Iceberg, "wh/t/").await.unwrap();
+    let fact = |n: &str| l.facts.iter().find(|f| f.label == n).unwrap().value.clone();
+    assert_eq!(fact("Live data files"), "2");
+    assert_eq!(fact("Live records"), "140");
 }
 
 /// Iceberg v3: deletion vectors are blobs of one Puffin file (one file, its

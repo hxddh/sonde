@@ -57,6 +57,7 @@ pub async fn tour(s: &Arc<Sonde>, out: Option<PathBuf>, force: bool) -> anyhow::
         false,
         None,
         Says::Plan,
+        None,
     );
     // taken in as `sonde run` takes a run: its plan's savings are what the
     // fixed job is said against
@@ -77,6 +78,9 @@ pub async fn tour(s: &Arc<Sonde>, out: Option<PathBuf>, force: bool) -> anyhow::
             println!("{line}");
         }
     }
+    println!(
+        "next: `sonde run -- <command>` records your own program the same way (with no endpoint configured, through the AWS default credentials; `sonde run --demo -- <command>` on this store)"
+    );
     Ok(0)
 }
 

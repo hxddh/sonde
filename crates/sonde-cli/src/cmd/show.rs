@@ -266,6 +266,9 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
         &mut analysis.observations,
         &super::check::expect_of(&run.header),
     );
+    // what is kept on purpose is acted on last: an agent applying
+    // `diagnoses[0]` does not undo it
+    sonde_analysis::program::expected_last(&mut analysis.diagnoses, &analysis.observations);
     if let Some(by) = a.by {
         let split = sonde_analysis::split::split(all, by, &prices);
         match a.format {
@@ -464,12 +467,29 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 a.all,
                 since.as_ref().map(|s| (s, a.since.is_some())),
                 Says::Plan,
+                None,
             );
             if !trials.is_empty() {
                 println!("\nUnder faults:");
+                let width = trials.iter().map(|t| t.asked().len()).max().unwrap_or(0);
                 for t in &trials {
-                    println!("{}", super::run::trial_line(t, color));
+                    println!("{}", super::run::trial_line(t, color, width));
                 }
+            }
+            // what closes the loop, as `-f json`'s `verify` says it
+            if !analysis.diagnoses.is_empty()
+                && let Some(v) = verify_command(s, &file, &run.header, &[], false)
+            {
+                println!(
+                    "{}",
+                    paint(
+                        &format!(
+                            "next: after a change, `{v}` records it again: sonde says what changed and what it saved"
+                        ),
+                        "2",
+                        color
+                    )
+                );
             }
         }
     }
@@ -524,6 +544,9 @@ pub fn summary_on_stderr(s: &Arc<Sonde>, file: &Path) -> anyhow::Result<i32> {
         &mut analysis.observations,
         &super::check::expect_of(&run.header),
     );
+    // what is kept on purpose is acted on last: an agent applying
+    // `diagnoses[0]` does not undo it
+    sonde_analysis::program::expected_last(&mut analysis.diagnoses, &analysis.observations);
     let since = super::fixloop::since_last(s, file, &run.header, &run.records, &analysis);
     print_summary_of(
         &analysis,
@@ -534,6 +557,7 @@ pub fn summary_on_stderr(s: &Arc<Sonde>, file: &Path) -> anyhow::Result<i32> {
         false,
         since.as_ref().map(|s| (s, false)),
         Says::Plan,
+        None,
     );
     Ok(0)
 }
@@ -748,7 +772,7 @@ fn faults_to_retry(trials: &[sonde_analysis::trial::Trial]) -> Vec<String> {
         .collect()
 }
 
-fn verify_command(
+pub(super) fn verify_command(
     s: &Sonde,
     path: &Path,
     header: &sonde_analysis::run::RunHeader,

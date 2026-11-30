@@ -193,6 +193,15 @@ export function retriedLine(run: RunPoint | undefined, base: RunPoint | null | u
   return [t("history.retried", { retries: pair(base ? (base.retries ?? 0) : undefined, run.retries ?? 0), throttled: pair(base ? (base.throttled ?? 0) : undefined, run.throttled ?? 0) })];
 }
 
+/** What a run read from the store against its baseline, as `sonde check` says it: when it moved by more than a tenth
+ * and a MiB. Said, not held (`max-transfer` holds it). */
+export function bytesLine(run: RunPoint | undefined, base: RunPoint | null | undefined): string[] {
+  if (!run || !base) return [];
+  const [a, b] = [base.bytesOut ?? 0, run.bytesOut ?? 0];
+  const moved = Math.abs(b - a);
+  return moved > 1 << 20 && moved > a / 10 ? [t("history.bytesRead", { a: bytes(a), b: bytes(b) })] : [];
+}
+
 function Verdicts(props: { h: ProgramHistory; path: string }) {
   const c = () => props.h.check!;
   const open = signal(false);
@@ -200,7 +209,7 @@ function Verdicts(props: { h: ProgramHistory; path: string }) {
   // each figure in its own unit: times as times, cost as cost, the rest counted
   const value = (what: string, v: number) => (what === "waiting" || what === "p95" ? duration(v) : what === "cost" ? cost(v, props.h.runs[0]?.currency ?? "USD") : what === "transfer" ? bytes(v) : count(Math.round(v)));
   // what went past, figure by figure, then the warnings that are new, then what it went through to pass
-  const lines = () => [...failed().map((v) => `${t(`verdict.${v.what}` as never)}: ${value(v.what, v.value)} > ${value(v.what, v.limit)}`), ...c().newWarnings.map((w, i) => say(c().newWarningPhrases?.[i], w)), ...retriedLine(props.h.runs.find((r) => r.path === props.path), props.h.baselinePoint)].join("\n");
+  const lines = () => [...failed().map((v) => `${t(`verdict.${v.what}` as never)}: ${value(v.what, v.value)} > ${value(v.what, v.limit)}`), ...c().newWarnings.map((w, i) => say(c().newWarningPhrases?.[i], w)), ...retriedLine(props.h.runs.find((r) => r.path === props.path), props.h.baselinePoint), ...bytesLine(props.h.runs.find((r) => r.path === props.path), props.h.baselinePoint)].join("\n");
   return (
     <>
       <Notice testID="history-check" tone={c().passed ? "info" : "warn"} icon={c().passed ? "circle-check" : undefined} title={c().empty ? t("history.nothingReached") : c().passed ? t("history.passed") : t("history.failed")} text={lines()}>
@@ -436,12 +445,16 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
               >
                 <View class="flex-row flex-wrap gap-3">
                   {/* each named as a tile is (a capital, the thing counted); the cost's unit in its sentence, so its figure is short */}
-                  <RunTrend history={shown(x())} measure="requests" title={t("trend.requests")} format={n} onOpen={props.onOpen} />
+                  <RunTrend history={shown(x())} measure="requests" title={t("trend.requests")} format={n} onOpen={props.onOpen} budget={budget()?.maxRequests} />
                   {/* the project's own limit on the waiting (sonde.toml's max-waiting), as a line */}
                   <RunTrend history={shown(x())} measure="waitingMs" title={t("trend.waiting")} format={duration} onOpen={props.onOpen} budget={budget()?.maxWaitingMs} />
                   <RunTrend history={shown(x())} measure="cost" title={t("trend.cost")} unit={costs(x()).unit} format={(v) => costColumn([v, ...shown(x()).runs.map((r) => r.cost)], currencyOf(x())).figures[0]} onOpen={props.onOpen} />
                   <RunTrend history={shown(x())} measure="errors" title={t("trend.errors")} format={n} onOpen={props.onOpen} budget={budget()?.maxErrors} />
                   <RunTrend history={shown(x())} measure="p95Ms" title={t("trend.p95")} format={duration} onOpen={props.onOpen} />
+                  {/* what the store sent, where a run read any: what egress and max-transfer are about */}
+                  <If when={shown(x()).runs.some((r) => (r.bytesOut ?? 0) > 0)}>
+                    <RunTrend history={shown(x())} measure="bytesOut" title={t("trend.bytesOut")} format={bytes} onOpen={props.onOpen} budget={budget()?.maxTransferBytes} />
+                  </If>
                   <RunTrend history={shown(x())} measure="warnings" title={t("trend.warnings")} format={n} onOpen={props.onOpen} />
                 </View>
               </If>
