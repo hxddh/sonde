@@ -195,7 +195,7 @@ pub use sonde_proxy::callers::sdk_of;
 /// The requests at or over the run's p90: the slowest tenth (none with
 /// fewer than [`FEW_SLOW`] of them, or no times).
 fn slow_ms(records: &[Record]) -> f64 {
-    let mut lat: Vec<f64> = records.iter().map(|r| crate::signals::took_ms(r)).collect();
+    let mut lat: Vec<f64> = records.iter().map(crate::signals::took_ms).collect();
     lat.sort_by(f64::total_cmp);
     let at = percentile(&lat, 0.9);
     let n = lat.iter().filter(|l| **l >= at).count();

@@ -1765,7 +1765,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         })
         .collect();
 
-    let sum_ms: f64 = records.iter().map(|r| crate::signals::took_ms(r)).sum();
+    let sum_ms: f64 = records.iter().map(crate::signals::took_ms).sum();
     // the distribution, every request in it (not a sample)
     // (the slices' latencies are every request's)
     let mut all = took;
