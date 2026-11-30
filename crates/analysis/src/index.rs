@@ -180,9 +180,10 @@ fn parse(bytes: &[u8]) -> (Index, usize) {
     let mut index = Index::default();
     let mut lines = 0;
     for l in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-        lines += 1;
-        // a torn or unknown line is passed over: what it said is counted again
+        // a torn or unknown line is passed over: what it said is counted
+        // again (and, unknown, kept by a compaction: not counted to one)
         if let Ok(Line { name, change }) = serde_json::from_slice(l) {
+            lines += 1;
             apply(&mut index, &name, change);
         }
     }
@@ -349,8 +350,17 @@ pub fn runs(runs: &Path) -> Vec<(PathBuf, bool)> {
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("sonde"))
         .map(|p| (p, false));
-    own.chain(elsewhere(runs).into_iter().map(|p| (p, true)))
-        .collect()
+    // each run once, a `.sonde` file (a run written with `-o out.json`, or a
+    // listed path that is now the runs folder's own, is not listed again)
+    let mut seen = std::collections::HashSet::new();
+    own.chain(
+        elsewhere(runs)
+            .into_iter()
+            .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("sonde"))
+            .map(|p| (p, true)),
+    )
+    .filter(|(p, _)| seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone())))
+    .collect()
 }
 
 /// Lets go of the runs written elsewhere that are no longer there.
@@ -379,6 +389,16 @@ pub fn get(run: &Path) -> Entry {
     place(run)
         .and_then(|(dir, name)| of(&dir).runs.get(&name).cloned())
         .unwrap_or_default()
+}
+
+/// Whether `file` ends in the middle of a line.
+fn ends_open(file: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(file) else {
+        return false;
+    };
+    let mut last = [0u8; 1];
+    f.seek(SeekFrom::End(-1)).is_ok() && f.read_exact(&mut last).is_ok() && last[0] != b'\n'
 }
 
 /// Holds the folder's `.index.lock` until dropped; `None` where it cannot
@@ -448,7 +468,7 @@ pub fn update<T>(
         // what would change is worked out, and nothing is written
         return Ok(f(&of(dir)).1);
     }
-    let _held = lock(dir);
+    let held = lock(dir);
     let file = dir.join(FILE);
     // read as it is before the change: the change is then applied to it, not read again
     let now = of(dir);
@@ -458,6 +478,12 @@ pub fn update<T>(
         return Ok(out);
     }
     let mut lines = Vec::new();
+    // a line a write left torn (a full disk, a crash) is ended first: the
+    // change after it is a line of its own, not glued to it and lost
+    if ends_open(&file) {
+        lines.push(b'\n');
+    }
+    let changes_written = changes.len();
     for (name, change) in &changes {
         let l = serde_json::to_vec(&Line {
             name: name.clone(),
@@ -486,10 +512,12 @@ pub fn update<T>(
             }
             r.stamp = after;
             r.present = true;
-            r.lines += lines.iter().filter(|b| **b == b'\n').count();
+            r.lines += changes_written;
             // mostly stale lines: written again, one line a thing kept
             let things = kept(&r.index);
-            if r.lines > 64 && r.lines > 4 * things {
+            // (only under the lock: another process's line written between
+            // the read and the rename would be lost)
+            if held.is_some() && r.lines > 64 && r.lines > 4 * things {
                 let index = r.index.clone();
                 drop(read);
                 compact(dir, &index);
@@ -593,6 +621,18 @@ fn kept(index: &Index) -> usize {
 fn compact(dir: &Path, index: &Index) {
     let file = dir.join(FILE);
     let mut out = Vec::new();
+    // a line of a change this version does not know (a newer sonde's) is
+    // kept as it was: only a torn line, no JSON at all, is let go
+    if let Ok(now) = std::fs::read(&file) {
+        for l in now.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            if serde_json::from_slice::<Line>(l).is_err()
+                && serde_json::from_slice::<serde::de::IgnoredAny>(l).is_ok()
+            {
+                out.extend_from_slice(l);
+                out.push(b'\n');
+            }
+        }
+    }
     for (name, change) in lines_of(index) {
         if let Ok(l) = serde_json::to_vec(&Line {
             name: name.to_string(),
@@ -619,6 +659,67 @@ mod tests {
             "bytesUp": 0, "bytesDown": 0, "shape": []
         }))
         .unwrap()
+    }
+
+    /// A folder's runs are its `.sonde` files and those it lists from
+    /// elsewhere, each once: a file written with `-o out.json` is no run
+    /// of the list (34.4.1 counted it in a program's history).
+    #[test]
+    fn a_folders_runs_are_sonde_files_each_once() {
+        let data = tempfile::tempdir().unwrap();
+        let runs_dir = data.path().join("runs");
+        std::fs::create_dir_all(&runs_dir).unwrap();
+        std::fs::write(runs_dir.join("a.sonde"), "{}").unwrap();
+        std::fs::write(runs_dir.join("notes.txt"), "x").unwrap();
+        let out = data.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        for name in ["b.sonde", "c.json"] {
+            std::fs::write(out.join(name), "{}").unwrap();
+            note_elsewhere(&runs_dir, &out.join(name));
+        }
+        note_elsewhere(&runs_dir, &out.join("b.sonde"));
+        let mut names: Vec<(String, bool)> = runs(&runs_dir)
+            .into_iter()
+            .map(|(p, e)| (p.file_name().unwrap().to_string_lossy().into_owned(), e))
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec![
+                ("a.sonde".to_string(), false),
+                ("b.sonde".to_string(), true)
+            ]
+        );
+    }
+
+    /// A line a write left torn is ended before the next change, which is
+    /// then read (34.4.1 glued it to the torn line: both lost); a line of a
+    /// change this version does not know is kept by a compaction.
+    #[test]
+    fn a_torn_line_loses_no_later_change_and_an_unknown_one_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.sonde");
+        set(&a, Change::Exit(1));
+        let file = dir.path().join(FILE);
+        let unknown = r#"{"name":"x","change":{"future":1}}"#;
+        let mut f = reqlog::private::options().append(true).open(&file).unwrap();
+        f.write_all(format!("{unknown}\n").as_bytes()).unwrap();
+        f.write_all(br#"{"name":"a.sonde","cha"#).unwrap();
+        drop(f);
+        READ.lock().clear();
+        set(&a, Change::Exit(2));
+        READ.lock().clear();
+        assert_eq!(get(&a).exit, Some(2));
+        // many changes: compacted, the unknown line kept, the torn one gone
+        for n in 0..300 {
+            set(&a, Change::Exit(n));
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.lines().count() < 100, "compacted");
+        assert!(text.contains(unknown), "{text}");
+        assert!(!text.contains(r#""cha"#) || text.contains(r#""change""#));
+        READ.lock().clear();
+        assert_eq!(get(&a).exit, Some(299));
     }
 
     #[test]
