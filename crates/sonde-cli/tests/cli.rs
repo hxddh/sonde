@@ -3259,7 +3259,12 @@ fn run_o_refuses_a_file_there_and_two_runs_at_once_keep_their_own() {
             stderr(&o)
         );
         // and the name beside it that keeps both (34.5.0 named --force alone)
-        assert!(stderr(&o).contains("mine-2.txt keeps it"), "{}", stderr(&o));
+        // (quoted where the shell would need it: a Windows path)
+        let said = stderr(&o);
+        assert!(
+            said.contains("mine-2.txt keeps it") || said.contains("mine-2.txt\" keeps it"),
+            "{said}"
+        );
         assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine", "{args:?}");
         let forced = [args.clone(), vec!["--force"]].concat();
         let o = sonde(t.path(), &forced);
