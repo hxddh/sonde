@@ -625,8 +625,8 @@ pub(super) fn print_summary_of(
         let gave_up = a.signals.errors.gave_up;
         let of = match gave_up {
             0 => " (all retried)".to_string(),
-            n if (n as u64) < s.errors => format!(" ({} given up)", output::grouped(n as u64)),
-            _ => String::new(),
+            // every one of them, too: the count `max-errors` holds
+            n => format!(" ({} given up)", output::grouped(n as u64)),
         };
         head.push_str(&format!(
             " · {}",
@@ -735,6 +735,27 @@ pub(super) fn print_summary_of(
         }
     }
     say(paint(&format!("run: {}", path.display()), "2", color).to_string());
+    // a fix made, and nothing yet to keep it: the step that holds it in CI
+    if let Some((since, _)) = since
+        && says == Says::Changes
+        && !stdout
+        && header.endpoint != "demo"
+        && since
+            .findings
+            .iter()
+            .any(|f| f.state == sonde_analysis::fixloop::State::Fixed)
+        && header
+            .cwd
+            .as_deref()
+            .and_then(|d| sonde_analysis::code::local_dir(Path::new(d)))
+            .is_some_and(|d| sonde_analysis::project::find(&d).is_none())
+    {
+        say(paint(
+            "next: `sonde check --init` writes a sonde.toml this run passes: CI then fails a run that brings what was fixed back",
+            "2",
+            color,
+        ));
+    }
     // a program's first run with a plan: the step that closes the loop
     if says == Says::Changes && !stdout && !a.diagnoses.is_empty() {
         // a run written with `-o`: the command that writes the next file
@@ -765,8 +786,18 @@ fn say_refused(s: &sonde_analysis::summary::Summary, color: bool, say: &dyn Fn(S
 /// every command that writes a file it is given (`run`, `import`, `share`).
 pub(super) fn refuse_existing(out: &Path, force: bool) -> anyhow::Result<()> {
     if !force && out.symlink_metadata().is_ok() {
+        // (the file there is often the run a new one is to be compared
+        // with: a name beside it keeps both)
+        let free = super::show::free_beside(out)
+            .map(|p| {
+                format!(
+                    "; -o {} keeps it",
+                    sonde_analysis::program::shell_join(&[p.to_string_lossy().into_owned()])
+                )
+            })
+            .unwrap_or_default();
         return Err(super::usage(format!(
-            "-o {}: the file is there; --force writes over it",
+            "-o {}: the file is there; --force writes over it{free}",
             out.display()
         )));
     }

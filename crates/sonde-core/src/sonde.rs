@@ -318,16 +318,17 @@ impl Sonde {
 
     /// What a GB stored a month in storage `class` costs on `endpoint`:
     /// the vendor's own for its plain storage ([`crate::vendor::Vendor::storage_price`]),
-    /// while the settings' are S3 Standard's; else the settings'. A run's
-    /// leftovers, a bucket's use and its unfinished uploads are priced so.
+    /// and a self-hosted store's (none) for every class, while the
+    /// settings' are S3 Standard's; else the settings'. A run's leftovers,
+    /// a bucket's use and its unfinished uploads are priced so.
     pub fn storage_price_for(&self, endpoint: &str, class: Option<&str>) -> f64 {
         let p = self.settings().prices;
         let standard = crate::config::Prices::default();
         let plain = class.is_none_or(|c| c.eq_ignore_ascii_case("STANDARD"));
         self.endpoint_config(endpoint)
             .and_then(|e| e.vendor.storage_price())
-            .filter(|_| {
-                plain
+            .filter(|&v| {
+                (plain || v == 0.0)
                     && p.per_gib_month(Some("STANDARD")) == standard.per_gib_month(Some("STANDARD"))
                     && p.currency == standard.currency
             })
@@ -813,6 +814,16 @@ mod tests {
         // what a run leaves stored, at the vendor's price (34.4.1: S3's on R2)
         assert_eq!(r2.per_gib_month, 0.015);
         assert_eq!(gcs.per_gib_month, 0.023);
+        // a self-hosted store bills nothing stored, in any class (34.5.0
+        // priced MinIO's GLACIER at S3's); a vendor's other classes are S3's
+        s.upsert_endpoint(ep("minio")).unwrap();
+        for class in [None, Some("STANDARD"), Some("GLACIER"), Some("STANDARD_IA")] {
+            assert_eq!(s.storage_price_for("minio", class), 0.0, "{class:?}");
+        }
+        assert_eq!(
+            s.storage_price_for("r2", Some("GLACIER")),
+            crate::config::Prices::default().per_gib_month(Some("GLACIER"))
+        );
         // a price of one's own wins over the vendor's
         let mut st = s.settings();
         st.prices.per_gib_out = 0.05;

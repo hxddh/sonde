@@ -63,7 +63,7 @@ impl Check {
             max_transfer: self.max_transfer_bytes()?,
             tolerance: None,
             known: self.known(),
-            untimed: false,
+            ..Default::default()
         })
     }
 
@@ -274,6 +274,43 @@ pub fn read(path: &Path) -> Result<Project, String> {
 /// The project `from` is in: its `sonde.toml`, or none.
 pub fn of(from: &Path) -> Result<Option<Project>, String> {
     find(from).map(|f| read(&f)).transpose()
+}
+
+/// Whether a run is the project's (`sonde.toml` at `toml`): of its program
+/// by name when it names one, else recorded in the project's folder or
+/// below it. Another program's run is never held to the project's `[check]`.
+pub fn holds(h: &crate::run::RunHeader, toml: &Path, name: Option<&str>) -> bool {
+    match name {
+        Some(n) => crate::program::key_of(h).as_deref() == Some(n),
+        None => {
+            let root = toml.parent().map(|d| d.canonicalize().unwrap_or(d.into()));
+            let cwd = h
+                .cwd
+                .as_deref()
+                .and_then(|d| crate::code::local_dir(Path::new(d)));
+            let cwd = cwd.map(|c| c.canonicalize().unwrap_or(c));
+            matches!((root, cwd), (Some(r), Some(c)) if c.starts_with(&r))
+        }
+    }
+}
+
+/// The project a run is of: the `sonde.toml` of the folder it ran in (else
+/// of `here`), when the run is that project's ([`holds`]). One that cannot
+/// be read is none here: `run` and `check` say what is wrong with it.
+pub fn of_run(h: &crate::run::RunHeader, here: Option<PathBuf>) -> Option<Project> {
+    let from = h
+        .cwd
+        .as_deref()
+        .and_then(|d| crate::code::local_dir(Path::new(d)))
+        .or(here)?;
+    let p = of(&from).ok()??;
+    let name = p
+        .file
+        .program
+        .name
+        .as_deref()
+        .filter(|n| !n.trim().is_empty());
+    holds(h, p.path.as_deref()?, name).then_some(p)
 }
 
 /// "250ms", "2s", "1.5 s", or ms as a number.

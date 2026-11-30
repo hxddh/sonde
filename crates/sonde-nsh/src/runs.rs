@@ -2584,6 +2584,15 @@ impl Runs {
                 .get(&key)
                 .map(|name| dir.join(name))
                 .filter(|p| p.is_file());
+            // the project's [check], as `sonde check` reads it for this run
+            let project = header
+                .as_ref()
+                .and_then(|h| sonde_analysis::project::of_run(h, None))
+                .map(|p| p.file.check)
+                .unwrap_or_default();
+            let tolerance = project
+                .tolerance
+                .map_or(sonde_analysis::program::DEFAULT_TOLERANCE, |t| t / 100.0);
             let check = match &base {
                 Some(b) if b.to_string_lossy() != path => {
                     let read = |p: &str| -> Result<_, String> {
@@ -2606,12 +2615,17 @@ impl Runs {
                         );
                         Ok((pt, s, pr, ob))
                     };
-                    let (rp, rs, rpr, rob) = read(&path)?;
+                    let (rp, rs, rpr, mut rob) = read(&path)?;
                     let (bp, bs, bpr, bob) = read(&b.to_string_lossy())?;
+                    // held as `sonde check` holds it: its project's [check]
+                    // (its budget, its known findings, what it keeps on
+                    // purpose, its tolerance), and a demo run's times not
+                    sonde_analysis::program::mark_expected(&mut rob, &project.expect);
                     let budget = sonde_analysis::program::Budget {
-                        tolerance: Some(0.1),
-                        ..Default::default()
-                    };
+                        tolerance: Some(tolerance),
+                        ..project.budget().unwrap_or_default()
+                    }
+                    .timed_by(&rs.header, Some(&bs.header));
                     let c = sonde_analysis::program::check(
                         (&rp, &rs.records, &rpr, &rob),
                         Some((&bp, &bs.records, &bpr, &bob)),
@@ -2653,20 +2667,13 @@ impl Runs {
             // the baseline's own figures, though it be older than the runs shown,
             // and what a run may grow to before `sonde check` fails it
             let base_point = base.as_ref().and_then(|b| run_point(b));
-            let limits = base_point.as_ref().map(|b| {
-                sonde_analysis::program::baseline_limits(
-                    b,
-                    sonde_analysis::program::DEFAULT_TOLERANCE,
-                )
-            });
+            let limits = base_point
+                .as_ref()
+                .map(|b| sonde_analysis::program::baseline_limits(b, tolerance));
             // where it went past the baseline, and the commits on either side
-            let since = base_point.as_ref().and_then(|b| {
-                sonde_analysis::program::since(
-                    &dated,
-                    b,
-                    sonde_analysis::program::DEFAULT_TOLERANCE,
-                )
-            });
+            let since = base_point
+                .as_ref()
+                .and_then(|b| sonde_analysis::program::since(&dated, b, tolerance));
             Ok(json!({
                 "program": key,
                 // the key the runs are grouped by, and this run's command whole

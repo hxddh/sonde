@@ -576,8 +576,9 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             .and_then(|h| super::record::store_args(&h))
             .map(|a| format!("{a} "))
             .unwrap_or_default();
-        eprintln!(
-            "after a change: sonde run {store}{}{} -- {}",
+        // as every command says its next step (`next: …`)
+        let command = format!(
+            "sonde run {store}{}{} -- {}",
             // (the demo store is not asked where a trial writes: no flag for it)
             if a.same_place && !a.demo {
                 "--same-place "
@@ -586,6 +587,14 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             },
             again.join(" "),
             sonde_analysis::program::shell_join(&a.command)
+        );
+        eprintln!(
+            "{}",
+            paint(
+                &format!("next: after a change, `{command}` tries what did not survive again"),
+                "2",
+                color
+            )
         );
     }
     Ok(if broke > 0 { 1 } else { 0 })

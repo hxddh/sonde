@@ -295,7 +295,7 @@ to date by `run`, `show` and the app when they read the program's newest run. `r
 
 A run's cost is its requests and its bytes out at its endpoint's prices: the vendor's list prices (AWS, GCS, OSS,
 R2, B2, Wasabi, Tigris; a store of one's own is free) unless `[settings.prices]` says others ([configuration](configuration.md#configtoml)).
-A request answered 5xx is not billed (S3 bills none: a 503 SlowDown retried into a 200 is one request).
+A request answered 5xx is not billed, nor are its bytes (S3 bills none: a 503 SlowDown retried into a 200 is one request).
 Bytes out are billed as egress only when read from outside the store's region, which sonde cannot see: unless the
 endpoint says (`egress = true` or `false`), they are said and not counted (`read 12 GiB ≈ 1.08 USD egress if read
 from outside the region`). Apart, what the run wrote and left stored costs a month (`left 2.0 GiB stored ≈ 0.05 USD a
