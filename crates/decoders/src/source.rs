@@ -126,8 +126,10 @@ fn walk(
         return false;
     }
     *left -= 1;
+    // a folder that cannot be read (too deep in links, not ours to read)
+    // is left unwalked: the listing is cut, and claims nothing past it
     let Ok(here) = dir.canonicalize() else {
-        return true;
+        return false;
     };
     if above.contains(&here) {
         return true;
@@ -146,7 +148,7 @@ fn walk_in(
     out: &mut Vec<ObjectMeta>,
 ) -> bool {
     let Ok(rd) = std::fs::read_dir(dir) else {
-        return true;
+        return false;
     };
     for e in rd.flatten() {
         if *left == 0 {
