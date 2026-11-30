@@ -1042,6 +1042,18 @@ pub fn mark_expected(
     }
 }
 
+/// The diagnoses whose findings the project keeps on purpose (each marked
+/// [`mark_expected`]) after the others, each side in its order: the first
+/// diagnosis is the first to act on.
+pub fn expected_last(diagnoses: &mut [crate::fixes::Diagnosis], findings: &[Observation]) {
+    diagnoses.sort_by_key(|d| {
+        !d.findings.is_empty()
+            && d.findings
+                .iter()
+                .all(|&i| findings.get(i).is_some_and(|o| o.expected.is_some()))
+    });
+}
+
 /// Whether an entry of `[check.findings]` or `expect` names the finding of
 /// identity `id`: as written, or made by the rules of now
 /// ([`expected_identity`]); or, of a finding about its buckets, with a

@@ -931,6 +931,13 @@ async fn run_once(
             &mut analysis.observations,
             &super::check::expect_of(&run.header),
         );
+        // what is kept on purpose is acted on last: an agent applying
+        // `diagnoses[0]` does not undo it
+        sonde_analysis::program::expected_last(&mut analysis.diagnoses, &analysis.observations);
+        // written with `-o`: the command that records it again beside it
+        let again = target
+            .as_ref()
+            .and_then(|_| super::show::verify_command(s, &started.path, &run.header, &[], false));
         // against the program's run before: what the change did. A trial's
         // clean run of another command is compared with none
         let apart = ctx.trying && sonde_analysis::fixloop::tried_apart(&started.path, &run.header);
@@ -954,6 +961,7 @@ async fn run_once(
             } else {
                 Says::Changes
             },
+            again.as_deref(),
         );
         if apart && !ctx.trying {
             eprintln!(

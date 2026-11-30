@@ -1265,6 +1265,15 @@ fn a_run_recorded_with_o_has_its_lines_read_while_it_is_the_file_it_wrote() {
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    // its next step names the command that writes the next file beside
+    // it: the same command again would find this one there (refused, 64)
+    let next = stderr(&o)
+        .lines()
+        .find(|l| l.starts_with("next: make the change above"))
+        .unwrap_or_default()
+        .to_string();
+    assert!(next.contains("then run `sonde run --demo"), "{next}");
+    assert!(next.contains("before-2.sonde"), "{next}");
     let code = |file: &Path| -> Option<String> {
         let j: serde_json::Value = serde_json::from_str(&stdout(&sonde(
             t.path(),
@@ -2563,6 +2572,12 @@ fn an_expected_finding_says_why_in_every_output() {
         .collect();
     assert_eq!(expected.len(), 1, "{}", shown["diagnoses"]);
     assert_eq!(expected[0].as_object().unwrap().len(), 1, "{expected:?}");
+    // the diagnosis kept on purpose is the last to act on, not the first
+    // (an agent applies `diagnoses[0]`)
+    let diagnoses = shown["diagnoses"].as_array().unwrap();
+    assert!(diagnoses.len() > 1, "{}", shown["diagnoses"]);
+    assert!(diagnoses[0].get("expected").is_none(), "{}", diagnoses[0]);
+    assert!(diagnoses.last().unwrap().get("expected").is_some());
     assert_eq!(expected[0]["obs.serial|"], why);
     assert!(here(&["show", file]).contains(&format!("expected: {why}")));
     let checked: serde_json::Value =

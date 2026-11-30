@@ -524,6 +524,7 @@ pub(super) fn print_summary(
         false,
         None,
         Says::Plan,
+        None,
     );
 }
 
@@ -558,6 +559,7 @@ pub(super) fn print_summary_of(
     all: bool,
     since: Option<(&sonde_analysis::fixloop::SinceLast, bool)>,
     says: Says,
+    again: Option<&str>,
 ) {
     // `sonde show` answers on stdout; run keeps stdout for the program's own output
     let say = |line: String| {
@@ -735,11 +737,15 @@ pub(super) fn print_summary_of(
     say(paint(&format!("run: {}", path.display()), "2", color).to_string());
     // a program's first run with a plan: the step that closes the loop
     if says == Says::Changes && !stdout && !a.diagnoses.is_empty() {
-        say(paint(
-            "next: make the change above, then run the same command again: sonde says what it fixed and what it saved",
-            "2",
-            color,
-        ));
+        // a run written with `-o`: the command that writes the next file
+        // beside it (the same command would find this one there)
+        let next = match again {
+            Some(cmd) => format!(
+                "next: make the change above, then run `{cmd}`: sonde says what it fixed and what it saved"
+            ),
+            None => "next: make the change above, then run the same command again: sonde says what it fixed and what it saved".to_string(),
+        };
+        say(paint(&next, "2", color));
     }
 }
 
