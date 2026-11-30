@@ -182,8 +182,13 @@ record() {
   [ -n "${SONDE_RUN:-}" ] || fail "the run input is empty"
   local file="$work/run.sonde" status=0
   run_to "$file" || status=$?
-  out exit "$status"
   [ -f "$file" ] || fail "sonde run wrote no run (exit $status)"
+  # with --trial, 1 is a trial that broke (`check` fails the run for it), not
+  # the program's: trials run only after a clean run that exited 0
+  if [ "$status" = 1 ] && sonde show "$file" -f json 2>/dev/null | grep -q '"standing"'; then
+    status=0
+  fi
+  out exit "$status"
   out file "$file"
 }
 

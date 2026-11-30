@@ -42,7 +42,7 @@ case "$1" in
     exit "${FAKE_RUN_EXIT:-0}" ;;
   check) printf '%s\n' "${SONDE_REPORT_URL:-}" >"$FAKE/sonde.report-url"
     echo "### sonde: within budget ✅"; exit "${FAKE_CHECK:-0}" ;;
-  show) exit "${FAKE_SHOW:-0}" ;;
+  show) [ -z "${FAKE_SHOW_OUT:-}" ] || printf '%s\n' "$FAKE_SHOW_OUT"; exit "${FAKE_SHOW:-0}" ;;
   share) while [ $# -gt 0 ]; do [ "$1" = -o ] && echo page >"$2"; shift; done ;;
 esac
 EOF
@@ -253,6 +253,11 @@ is "record writes a run" "$(output file)" "$t/runner/sonde/run.sonde"
 is "in the runner's data folder" "$(cat "$t/sonde.data")" ""
 is "the command as typed, run by bash" "$(tail -n 3 "$t/sonde.run" | paste -sd'|')" "bash|-c|python3 -c 'print(1)'"
 is "run's flags and the name before --" "$(grep -c -e '^--policy$' -e '^allow$' -e '^etl$' "$t/sonde.run")" 3
+# --trial: 1 is a trial that broke (trials run only after a clean exit 0), which check judges; the program's is 0
+SONDE_RUN="python3 etl.py" SONDE_RUN_ARGS="--trial" FAKE_RUN_EXIT=1 FAKE_SHOW_OUT='{"trials":[{"scenario":"slowdown","standing":"broke"}]}' step record >/dev/null
+is "a trial that broke is not the program's exit" "$(output exit)" 0
+SONDE_RUN="python3 etl.py" SONDE_RUN_ARGS="--trial" FAKE_RUN_EXIT=1 FAKE_SHOW_OUT='{"trials":[]}' step record >/dev/null
+is "a clean run that exited 1 is the program's" "$(output exit)" 1
 # a plain command is run itself, so sonde sets up what it knows (a container's network, a JVM engine's endpoint)
 SONDE_RUN="docker run --rm 'amazon/aws-cli' s3 ls" step record >/dev/null
 is "a plain command is run itself, its words as typed" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "docker|run|--rm|amazon/aws-cli|s3|ls"

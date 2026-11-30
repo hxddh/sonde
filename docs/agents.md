@@ -9,8 +9,8 @@ worked. Two commands, no prompts, JSON on stdout.
 sonde run -o before.sonde -- python3 etl.py      # record (add --demo for the built-in store, no account)
 sonde show before.sonde -f json                  # read: diagnoses[0] is the change to make
 # apply diagnoses[0].fix (its setting, or its code) at diagnoses[0].at[].file:line
-sonde run -o after.sonde -- python3 etl.py       # the same command, recorded again (`verify` gives it)
-sonde show after.sonde -f json                   # since.findings[].state: did it work?
+sonde run -o before-2.sonde -- python3 etl.py    # recorded again: run `verify`, which writes beside it
+sonde show before-2.sonde -f json               # since.findings[].state: did it work?
 ```
 
 `run` leaves stdout to the program and prints its summary on stderr; read `show -f json`, not text (text may change
@@ -35,6 +35,10 @@ From `show -f json` ([schema](schemas/show.schema.json)):
 | `since.change.commandChanged`, `workloadChanged` | The command changed, or the workload grew or shrank ([cli.md](cli.md)): what moved is not counted as a fix. Check the job did the same work. |
 | `since.change.left` | There only when the run leaves other objects in the store than the run before: `fewer`, `more`, `absent` (of a kind it no longer writes at all) and one `key`. After a fix that only changes how the program reads, its presence means the fix changed what the program writes: look before keeping it. It says which objects stand, not what is in them. |
 | `trials[]` | Verdicts under faults (`sonde run --trial -- …`): `standing` is `survived`, `degraded`, `broke`, `untested` or `refused` ([trials](trials.md)). What did not survive is a diagnosis (kind `trial`): why, the request and `at[]`, and the `fix` for the SDK. |
+
+A failed `sonde check` (exit 1) says what to act on in `check -f json` ([schema](schemas/check.schema.json)):
+`check.findings[].identity`, each joined to a diagnosis of `show -f json` by `diagnoses[].identities`; a diagnosis
+kept on purpose (`expected`) comes after the others.
 
 Times are to a tenth of a millisecond, other figures to six significant digits.
 
