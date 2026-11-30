@@ -2,6 +2,61 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [34.5.0] - 2026-11-30
+
+The figures right, the loops closed where they broke, and the readers bounded. Nothing stable is removed or redefined.
+
+### Added
+
+- **Where errors come from**: `show -f json`'s `byKind[]` has `throttled` and `gaveUp` (what `max-errors` counts, by
+  kind), and `show --by -f json`'s rows their bytes sent and read. `show`'s head line says how many errors were
+  retried or given up on.
+- **Bytes read, against the baseline**: `check`'s text, comment and annotations and the app's History say it when it
+  moved past a tenth and a MiB; said, not held (`max-transfer` holds it).
+- **The app's History draws all four budgets** (requests and bytes out too) and a bytes-out trend; its failures
+  count throttling.
+- **`sonde endpoints remove ID`**, as the app removes one. With none configured, `endpoints test` tests what `run`
+  records through; its next step follows what failed. A run whose keys the store refused says they are sonde's.
+- **Next steps where a loop stopped**: a run written with `-o` names `verify` (the same command found its file
+  there); `show`, `check` with nothing to hold, an import and the tour say what follows.
+
+### Changed
+
+- **A 5xx is not billed** (S3 bills none), and what a run leaves stored, a bucket's use and its unfinished uploads
+  are priced at the vendor's storage price (R2, B2, Wasabi, Tigris; none on a store of one's own).
+- A diagnosis the project keeps on purpose (`expect`) comes after the others; `check` says each finding once; a demo
+  run's finding made of its times alone is not held.
+- The Rust fixes are checked against object_store 0.14; the SDKs and stores CI runs on are current.
+
+### Fixed
+
+- **Two imports of one file at once** in the app could leave a copy that read as recorded here, its command started
+  unasked.
+- **The proxy** read a body past what it said it held, waited without end on a silent remote peer or TLS handshake,
+  refused a large batch of deletes it could not read, and let a trial's rename take a key from outside its place.
+- **Metadata readers**: an Iceberg table with thousands of snapshots, a folder linked twice at each level, a lakeFS
+  repository of millions of entries and a log file that inflates past its size could exhaust memory.
+- **The index** lost a change after a torn line, and could drop lines compacted without its lock or written by a
+  newer sonde; a run written with `-o out.json` was counted as a run.
+- The action read a broken trial as the program's failure; the app said "Retries 0" of a program's request and
+  "Not met" for `untested`; `show`'s and `check`'s times, words and trial rows are the same everywhere.
+
+### 中文
+
+- 新增：`show -f json` 的 `byKind[]` 增加 `throttled` 和 `gaveUp`（按操作类型统计的、`max-errors` 所计的放弃数），`show --by -f json` 的每行增加收发字节数；`show` 首行说明错误中有多少重试成功、多少最终放弃。
+- 新增：读出字节与基线相比变化超过一成且超过 1 MiB 时，`check` 的文本、评论、注解以及应用的历史都会说明；只说明，不卡 CI（`max-transfer` 负责卡）。
+- 新增：应用历史画出全部四条预算线（含请求数和传出字节）及传出字节趋势；失败统计计入限流。
+- 新增：`sonde endpoints remove ID`，与应用一致。未配置端点时，`endpoints test` 测试 `run` 实际使用的默认凭据；下一步建议随失败类型而定；存储拒绝签名密钥时，运行会说明那是 sonde 的密钥。
+- 新增：闭环断开处补上下一步：用 `-o` 写出的运行给出 `verify`（原命令会因文件已存在而被拒）；`show`、无可检查内容的 `check`、导入和导览都会说明接下来做什么。
+- 变更：5xx 不再计费（S3 不收）；运行留下的存储、桶占用和未完成上传按厂商的存储单价计（R2、B2、Wasabi、Tigris；自建存储为 0）。
+- 变更：项目标为预期的诊断排在最后；`check` 每条发现只报一次；demo 运行中只靠耗时判断的发现不再卡 CI。
+- 变更：Rust 修复代码改用 object_store 0.14 校验；CI 使用的 SDK 和存储均已更新。
+- 修复：应用中同时导入同一文件两次，可能留下一份被当作本机录制的副本，其命令会不经确认而执行。
+- 修复：代理会读入超出请求体自报长度的内容，对静默的远端连接或 TLS 握手无限等待，拒绝无法读取的大批量删除，并允许试验通过改名拿走其位置之外的对象。
+- 修复：元数据读取：快照数以千计的 Iceberg 表、每层两次链接的目录、数百万条目的 lakeFS 仓库，以及解压后远超原大小的日志文件，都可能耗尽内存。
+- 修复：索引在出现半行后会丢失下一条改动，在无锁或旧版本压缩时可能丢掉其他行；用 `-o out.json` 写出的文件会被当作运行。
+- 修复：Action 把试验失败误当成程序失败；应用对程序请求显示"重试 0"，并把 `untested` 显示为"Not met"；`show` 和 `check` 的时间、用词和试验表在各处一致。
+
 ## [34.4.1] - 2026-11-29
 
 A hardening release: what was documented now holds where it did not. No field, flag or word is added.
