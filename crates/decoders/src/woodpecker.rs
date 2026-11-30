@@ -212,7 +212,7 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
             .values()
             .chain(s.merged.values())
             .map(|o| o.size)
-            .sum();
+            .fold(0u64, u64::saturating_add);
         let first = s
             .blocks
             .values()

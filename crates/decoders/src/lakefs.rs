@@ -108,12 +108,16 @@ pub fn decode(bytes: &[u8]) -> Sst {
     }
 }
 
+/// The most range entries one analysis reads, over all of a repository's
+/// ranges.
+const ENTRIES_MOST: usize = 2_000_000;
+
 pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError> {
     let listing = src.list(root).await?;
     let mut l = Layout::new(Format::Lakefs, root);
     l.format_version = Some("graveler (Pebble SSTables)".into());
     l.count(&listing);
-    let (objects, cut) = (listing.objects, listing.cut);
+    let (objects, mut cut) = (listing.objects, listing.cut);
     let meta: Vec<&ObjectMeta> = objects
         .iter()
         .filter(|o| {
@@ -136,6 +140,9 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
     > = BTreeMap::new();
     let mut ranges: BTreeMap<String, (Vec<EntryInfo>, Option<DateTime<Utc>>, u64)> =
         BTreeMap::new();
+    // the entries of every range, read at most once over ([`ENTRIES_MOST`]):
+    // a table of a few KiB may hold millions, and a repository many tables
+    let mut left = ENTRIES_MOST;
     for o in &meta {
         let name = o.key.rsplit('/').next().unwrap_or_default().to_string();
         let bytes = match src.get(&o.key, None).await {
@@ -153,6 +160,21 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
                 metaranges.insert(name, (r, o.last_modified));
             }
             Sst::Range(e) => {
+                let Some(rest) = left.checked_sub(e.len()) else {
+                    // what is past it is not read: nothing is called
+                    // unreferenced, as past a listing cut short
+                    cut = true;
+                    l.issues.push(issue(
+                        Severity::Warning,
+                        ph!(
+                            "read.failed",
+                            key = o.key,
+                            error = format!("past the {ENTRIES_MOST} entries a layout reads")
+                        ),
+                    ));
+                    break;
+                };
+                left = rest;
                 ranges.insert(name, (e, o.last_modified, o.size));
             }
             Sst::Unknown(why) => l.issues.push(issue(
@@ -198,7 +220,12 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
             ph!(
                 "lakefs.unreferenced",
                 n = unreferenced.len(),
-                size = human_bytes(unreferenced.iter().map(|o| o.size).sum())
+                size = human_bytes(
+                    unreferenced
+                        .iter()
+                        .map(|o| o.size)
+                        .fold(0u64, u64::saturating_add)
+                )
             ),
         ));
     }
@@ -219,7 +246,7 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
             format!(
                 "{} ({})",
                 data.len(),
-                human_bytes(data.iter().map(|o| o.size).sum())
+                human_bytes(data.iter().map(|o| o.size).fold(0u64, u64::saturating_add))
             ),
         ),
         fact(
@@ -227,7 +254,12 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
             format!(
                 "{} ({})",
                 unreferenced.len(),
-                human_bytes(unreferenced.iter().map(|o| o.size).sum())
+                human_bytes(
+                    unreferenced
+                        .iter()
+                        .map(|o| o.size)
+                        .fold(0u64, u64::saturating_add)
+                )
             ),
         ),
     ];
@@ -251,7 +283,12 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
             time_str(*t),
             rs.len().to_string(),
             entries.len().to_string(),
-            human_bytes(entries.iter().map(|e| e.size).sum()),
+            human_bytes(
+                entries
+                    .iter()
+                    .map(|e| e.size)
+                    .fold(0u64, u64::saturating_add),
+            ),
         ]);
         l.timeline.push(
             Event::new(
