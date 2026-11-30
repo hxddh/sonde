@@ -1029,11 +1029,25 @@ fn with_trial_findings(
 /// ([`sonde_analysis::project`]): what the app draws on a chart as a line —
 /// `max-waiting` in ms, `max-errors` a count. None without a file (or one
 /// that does not read), or without either.
-pub(crate) fn project_budget(dir: &Path) -> Option<(Option<u64>, Option<f64>)> {
+pub(crate) fn project_budget(dir: &Path) -> Option<Budget> {
     let check = sonde_analysis::project::of(dir).ok()??.file.check;
-    let waiting = check.max_waiting_ms().ok()?;
-    let errors = check.max_errors.map(|n| n as u64);
-    (waiting.is_some() || errors.is_some()).then_some((errors, waiting))
+    let b = Budget {
+        requests: check.max_requests.map(|n| n as u64),
+        errors: check.max_errors.map(|n| n as u64),
+        waiting_ms: check.max_waiting_ms().ok()?,
+        transfer: check.max_transfer_bytes().ok()?,
+    };
+    (b != Budget::default()).then_some(b)
+}
+
+/// What a project's `[check]` allows its program, as its charts draw it.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Budget {
+    requests: Option<u64>,
+    errors: Option<u64>,
+    waiting_ms: Option<f64>,
+    /// The bytes the store sent (`max-transfer`).
+    transfer: Option<u64>,
 }
 
 /// A trial's progress as the app hears it: `{ scenario, state }`, with the
@@ -2176,9 +2190,12 @@ impl Runs {
             return JsonValue::Null;
         };
         match project_budget(&dir) {
-            Some((errors, waiting)) => {
-                json!({ "maxErrors": errors, "maxWaitingMs": waiting })
-            }
+            Some(b) => json!({
+                "maxRequests": b.requests,
+                "maxErrors": b.errors,
+                "maxWaitingMs": b.waiting_ms,
+                "maxTransferBytes": b.transfer,
+            }),
             None => JsonValue::Null,
         }
     }
@@ -4300,20 +4317,29 @@ mod tests {
         let inner = project.path().join("jobs");
         std::fs::create_dir_all(&inner).unwrap();
         std::fs::create_dir_all(project.path().join(".git")).unwrap();
-        // none without a file, or without the three
+        // none without a file, or without a budget
         assert_eq!(super::project_budget(&inner), None);
         std::fs::write(
             project.path().join("sonde.toml"),
-            "[check]\nmax-requests = 9\n",
+            "[check]\ntolerance = 5\n",
         )
         .unwrap();
         assert_eq!(super::project_budget(&inner), None);
+        // each of the four, drawn on its chart (34.4.1 drew two)
         std::fs::write(
             project.path().join("sonde.toml"),
-            "[check]\nmax-errors = 3\nmax-waiting = \"2s\"\n",
+            "[check]\nmax-requests = 9\nmax-errors = 3\nmax-waiting = \"2s\"\nmax-transfer = \"1MiB\"\n",
         )
         .unwrap();
-        assert_eq!(super::project_budget(&inner), Some((Some(3), Some(2000.0))));
+        assert_eq!(
+            super::project_budget(&inner),
+            Some(super::Budget {
+                requests: Some(9),
+                errors: Some(3),
+                waiting_ms: Some(2000.0),
+                transfer: Some(1 << 20),
+            })
+        );
     }
 
     #[test]

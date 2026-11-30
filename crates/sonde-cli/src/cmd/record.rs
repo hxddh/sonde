@@ -617,9 +617,22 @@ pub(super) fn print_summary_of(
         ));
     }
     if s.errors > 0 {
+        // every failed attempt, and how many the program gave up on (what
+        // `check`'s `max-errors` counts): 50 503s retried into 200s are 50
+        // errors, none given up
+        let gave_up = a.signals.errors.gave_up;
+        let of = match gave_up {
+            0 => " (all retried)".to_string(),
+            n if (n as u64) < s.errors => format!(" ({} given up)", output::grouped(n as u64)),
+            _ => String::new(),
+        };
         head.push_str(&format!(
             " · {}",
-            paint(&output::count(s.errors as usize, "error"), "33", color)
+            paint(
+                &format!("{}{of}", output::count(s.errors as usize, "error")),
+                "33",
+                color
+            )
         ));
     }
     if s.misses > 0 {

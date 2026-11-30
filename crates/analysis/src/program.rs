@@ -693,7 +693,7 @@ impl RunFigures {
         if crate::profile::reached_store(r) {
             self.bytes_out += crate::profile::out_bytes(r);
         }
-        self.latencies.push(r.latency_ms.max(0.0));
+        self.latencies.push(crate::signals::took_ms(r));
         self.span = Some(match self.span {
             Some((s, e)) => (s.min(start), e.max(end)),
             None => (start, end),

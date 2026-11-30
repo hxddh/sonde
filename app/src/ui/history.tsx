@@ -436,12 +436,16 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
               >
                 <View class="flex-row flex-wrap gap-3">
                   {/* each named as a tile is (a capital, the thing counted); the cost's unit in its sentence, so its figure is short */}
-                  <RunTrend history={shown(x())} measure="requests" title={t("trend.requests")} format={n} onOpen={props.onOpen} />
+                  <RunTrend history={shown(x())} measure="requests" title={t("trend.requests")} format={n} onOpen={props.onOpen} budget={budget()?.maxRequests} />
                   {/* the project's own limit on the waiting (sonde.toml's max-waiting), as a line */}
                   <RunTrend history={shown(x())} measure="waitingMs" title={t("trend.waiting")} format={duration} onOpen={props.onOpen} budget={budget()?.maxWaitingMs} />
                   <RunTrend history={shown(x())} measure="cost" title={t("trend.cost")} unit={costs(x()).unit} format={(v) => costColumn([v, ...shown(x()).runs.map((r) => r.cost)], currencyOf(x())).figures[0]} onOpen={props.onOpen} />
                   <RunTrend history={shown(x())} measure="errors" title={t("trend.errors")} format={n} onOpen={props.onOpen} budget={budget()?.maxErrors} />
                   <RunTrend history={shown(x())} measure="p95Ms" title={t("trend.p95")} format={duration} onOpen={props.onOpen} />
+                  {/* what the store sent, where a run read any: what egress and max-transfer are about */}
+                  <If when={shown(x()).runs.some((r) => (r.bytesOut ?? 0) > 0)}>
+                    <RunTrend history={shown(x())} measure="bytesOut" title={t("trend.bytesOut")} format={bytes} onOpen={props.onOpen} budget={budget()?.maxTransferBytes} />
+                  </If>
                   <RunTrend history={shown(x())} measure="warnings" title={t("trend.warnings")} format={n} onOpen={props.onOpen} />
                 </View>
               </If>

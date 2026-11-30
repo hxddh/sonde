@@ -50,6 +50,7 @@ export const bytesRate = (perSecond: number) => `${bytes(perSecond)}/s`;
 function failures(s: Signals): string[] {
   const c = s.errors.counts;
   const parts: [number, Key][] = [
+    [c.throttled, "signal.throttled"],
     [c.server, "signal.server"],
     [c.client, "signal.client"],
     [c.transport, "signal.transport"],

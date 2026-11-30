@@ -146,7 +146,13 @@ pub struct Group {
     pub p95_ms: f64,
     pub p99_ms: f64,
     pub max_ms: f64,
+    /// Every failed attempt.
     pub errors: usize,
+    /// Of the attempts, the ones the store throttled (503 SlowDown, 429).
+    pub throttled: usize,
+    /// The failures no retry followed ([`crate::signals::gave_up`]): which
+    /// kind the program gave up on, what `max-errors` counts.
+    pub gave_up: usize,
     pub bytes_up: u64,
     pub bytes_down: u64,
     pub cost: f64,
@@ -1437,6 +1443,13 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     // groups
     // (named by the records' own text: a kind is not copied for each request)
     let mut by: BTreeMap<(&str, bool), Vec<&Record>> = BTreeMap::new();
+    // the failures no retry followed, by where each record is
+    let given_up: std::collections::HashSet<*const Record> = records
+        .iter()
+        .zip(crate::signals::gave_up(records))
+        .filter(|(_, up)| *up)
+        .map(|(r, _)| r as *const Record)
+        .collect();
     for r in records {
         by.entry((r.kind.as_str(), is_miss(r))).or_default().push(r);
     }
@@ -1446,7 +1459,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         .map(|(key, rs)| {
             let waited_us = waited.get(&key).copied().unwrap_or(0.0);
             let (operation, missed) = (key.0.to_string(), key.1);
-            let mut lat: Vec<f64> = rs.iter().map(|r| r.latency_ms.max(0.0)).collect();
+            let mut lat: Vec<f64> = rs.iter().map(|r| crate::signals::took_ms(r)).collect();
             lat.sort_by(f64::total_cmp);
             let busy = union_us(rs.iter().map(|r| (start_us(r), end_us(r))).collect());
             let g = Group {
@@ -1462,6 +1475,11 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
                 p99_ms: percentile(&lat, 0.99),
                 max_ms: lat.last().copied().unwrap_or(0.0),
                 errors: rs.iter().filter(|r| r.is_error() && !is_miss(r)).count(),
+                throttled: rs.iter().filter(|r| throttled(r)).count(),
+                gave_up: rs
+                    .iter()
+                    .filter(|r| given_up.contains(&(**r as *const Record)))
+                    .count(),
                 bytes_up: rs.iter().map(|r| r.request_bytes.get().unwrap_or(0)).sum(),
                 bytes_down: rs.iter().map(|r| r.response_bytes.get().unwrap_or(0)).sum(),
                 cost: rs.iter().map(|r| price(r)).sum(),
@@ -1514,7 +1532,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         took[filled[i]] = r.latency_ms;
         filled[i] += 1;
         *grid
-            .entry((i, latency_bucket(r.latency_ms.max(0.0))))
+            .entry((i, latency_bucket(crate::signals::took_ms(r))))
             .or_default() += 1;
         let b = &mut rate[i];
         b.throttled += usize::from(throttled(r));
@@ -1623,7 +1641,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     let sample = |r: &Record| Sample {
         id: r.id,
         group: group_of(r),
-        ms: r.latency_ms.max(0.0),
+        ms: crate::signals::took_ms(r),
         t_ms: at_ms(start_us(r)),
         status: r.status,
         bytes: r.request_bytes.get().unwrap_or(0) + r.response_bytes.get().unwrap_or(0),
@@ -1747,7 +1765,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         })
         .collect();
 
-    let sum_ms: f64 = records.iter().map(|r| r.latency_ms.max(0.0)).sum();
+    let sum_ms: f64 = records.iter().map(|r| crate::signals::took_ms(r)).sum();
     // the distribution, every request in it (not a sample)
     // (the slices' latencies are every request's)
     let mut all = took;
