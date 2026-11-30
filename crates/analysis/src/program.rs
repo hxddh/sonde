@@ -763,6 +763,13 @@ pub struct Budget {
     pub untimed: bool,
 }
 
+/// A finding made of a run's times alone: requests one after another that
+/// at once would have taken less (`obs.serial`). Not held of a run whose
+/// times are not meaningful ([`Budget::untimed`]).
+pub fn by_time_alone(o: &Observation) -> bool {
+    o.kind == "obs.serial"
+}
+
 /// One line of a check.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1251,9 +1258,23 @@ pub fn check(
     }
     let mut findings = Vec::new();
     let mut loose_ones = Vec::new();
+    // a demo run's times are not meaningful: a finding made of its times
+    // alone is not held either (a slower runner would find it)
+    let timed_only: Vec<Observation>;
+    let held_findings: &[Observation] = if budget.untimed {
+        timed_only = run
+            .3
+            .iter()
+            .filter(|o| !by_time_alone(o))
+            .cloned()
+            .collect();
+        &timed_only
+    } else {
+        run.3
+    };
     if let Some(known) = &budget.known {
-        findings = gated(run.3, known);
-        loose_ones = loose(run.3, known);
+        findings = gated(held_findings, known);
+        loose_ones = loose(held_findings, known);
         limit("findings", findings.len() as f64, 0.0, "budget");
     }
     let mut new_warnings = Vec::new();
@@ -1299,8 +1320,7 @@ pub fn check(
                         .iter()
                         .any(|w| crate::profile::same_finding(w, id))
             };
-            new_warnings = run
-                .3
+            new_warnings = held_findings
                 .iter()
                 .filter(|o| {
                     o.level == "warn"
@@ -2489,6 +2509,42 @@ mod tests {
         let demo = held(true);
         assert!(demo.passed, "{demo:#?}");
         assert!(demo.verdicts.iter().all(|v| v.what != "waiting"));
+    }
+
+    /// A demo run's finding made of its times alone (requests one after
+    /// another) is held neither to `[check.findings]` nor as a new warning:
+    /// a slower runner would find it (34.4.1 failed such a check).
+    #[test]
+    fn a_demo_runs_finding_by_its_times_alone_is_not_held() {
+        let hot: Vec<Record> = (1..=11).map(|i| rec(i, "hot")).collect();
+        let (p, pr, o) = point(&hot);
+        let mut serial = o.iter().find(|o| o.text.contains("hot")).unwrap().clone();
+        serial.kind = "obs.serial".into();
+        serial.identity = "obs.serial|".into();
+        serial.level = "warn";
+        serial.text = "11 requests ran one after another".into();
+        let found = [serial];
+        let held = |untimed: bool| {
+            check(
+                (&p, &hot, &pr, &found),
+                Some((&p, &hot, &pr, &[])),
+                &Budget {
+                    known: Some(std::collections::BTreeMap::new()),
+                    tolerance: Some(0.1),
+                    untimed,
+                    ..Default::default()
+                },
+            )
+        };
+        let timed = held(false);
+        assert_eq!(timed.findings.len(), 1);
+        assert_eq!(timed.new_warnings.len(), 1);
+        let demo = held(true);
+        assert!(
+            demo.findings.is_empty() && demo.new_warnings.is_empty(),
+            "{demo:#?}"
+        );
+        assert!(demo.passed, "{demo:#?}");
     }
 
     #[test]

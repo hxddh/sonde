@@ -760,6 +760,11 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             "note: a run on the built-in demo store (--demo): its times are not meaningful, so max-waiting is not checked"
         );
     }
+    if untimed && run.2.iter().any(sonde_analysis::program::by_time_alone) {
+        eprintln!(
+            "note: a run on the built-in demo store (--demo): requests one after another are found by their times, so that finding is not held"
+        );
+    }
     // (a run is held by its figures and its findings: `check` reads no
     // record of it, nor of its baseline)
     let mut c = check(
