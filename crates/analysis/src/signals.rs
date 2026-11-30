@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::profile::{
     Class, READS_PER_PREFIX, RequestPrices, Timeline, WRITES_PER_PREFIX, class, end_us,
-    prefix_stats, price, reached_store, start_us,
+    prefix_stats, price, start_us,
 };
 use crate::summary::is_failure;
 
@@ -201,7 +201,7 @@ pub struct CostRow {
     /// Its price class: "write", "list", "read" or "free".
     pub class: &'static str,
     pub requests: usize,
-    /// Of them, the ones the store bills (it answered them).
+    /// Of them, the ones the store bills (it answered them, not 5xx).
     pub billed: usize,
     pub cost: f64,
     /// Of the run's cost (0 when it cost nothing).
@@ -750,7 +750,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             rest: Vec::new(),
         });
         op.requests += 1;
-        op.billed += usize::from(reached_store(r));
+        op.billed += usize::from(crate::profile::billed(r));
         op.cost += cost;
         if let Some(fb) = r.first_byte_ms.get().filter(|_| timed) {
             let fb = if fb.is_finite() {

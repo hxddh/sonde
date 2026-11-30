@@ -252,9 +252,11 @@ impl Accumulator {
         by_prefix.sort_by_key(|c| std::cmp::Reverse(c.total_bytes()));
         let cost_per_month = by_class
             .iter()
-            .map(|c| c.total_bytes() as f64 / GIB as f64 * prices.per_gib_month(Some(&c.name)))
+            .map(|c| {
+                c.total_bytes() as f64 / GIB as f64 * s.storage_price_for(endpoint, Some(&c.name))
+            })
             .sum::<f64>()
-            + multipart.bytes as f64 / GIB as f64 * prices.default_per_gib_month;
+            + multipart.bytes as f64 / GIB as f64 * s.storage_price_for(endpoint, None);
         let total_bytes = self.current.bytes + self.noncurrent.bytes + multipart.bytes;
         let mut r = DuReport {
             endpoint: endpoint.into(),

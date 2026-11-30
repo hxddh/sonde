@@ -243,7 +243,7 @@ pub async fn scan_inner(
         .map(|u| {
             let c = c.clone();
             let b = b.to_string();
-            let prices = settings.prices.clone();
+            let price_of = |class: Option<&str>| s.storage_price_for(ep, class);
             let done = &done;
             async move {
                 let mut bytes = 0u64;
@@ -284,7 +284,7 @@ pub async fn scan_inner(
                     .and_then(parse_time)
                     .map(|t| (now - t).num_seconds() as f64 / 86400.0);
                 let gib = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-                let price = prices.per_gib_month(u.storage_class.as_deref());
+                let price = price_of(u.storage_class.as_deref());
                 let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 ctx.progress(Progress::say(
                     n,

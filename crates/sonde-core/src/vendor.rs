@@ -38,6 +38,28 @@ impl Vendor {
         }
     }
 
+    /// The vendor's list price per GB stored a month, in USD, where it
+    /// differs from S3 Standard's ($0.023): what a run leaves stored is
+    /// priced at it. Read from the vendors' pricing pages on 2026-11-30:
+    /// - R2: $0.015 (Standard storage);
+    /// - B2: $6.95 a TB, pay as you go;
+    /// - Wasabi: $7.99 a TB, pay as you go, from 2026-07-01;
+    /// - Tigris: $0.02 (Standard, one region);
+    /// - a store of one's own: none.
+    ///
+    /// `None`: S3 Standard's (AWS, GCS, OSS, COS and the rest: each near it,
+    /// and by region).
+    pub fn storage_price(self) -> Option<f64> {
+        match self {
+            Vendor::R2 => Some(0.015),
+            Vendor::BackblazeB2 => Some(0.00695),
+            Vendor::Wasabi => Some(0.00799),
+            Vendor::Tigris => Some(0.02),
+            Vendor::Minio | Vendor::Rustfs | Vendor::CephRgw => Some(0.0),
+            _ => None,
+        }
+    }
+
     /// The vendor's list price per GiB sent out of the store to the
     /// internet (egress), in USD, where it differs from S3's: the first
     /// tier, past any monthly allowance. Read from the vendors' pricing
