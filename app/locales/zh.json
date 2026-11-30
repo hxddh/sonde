@@ -478,6 +478,7 @@
  "history.passed": "未超出基线：请求数、等待和费用都在限额内，没有新警告",
  "history.failed": "超出基线",
  "history.nothingReached": "没有请求到达 sonde：这次运行没有录到任何请求",
+ "history.bytesRead": "从存储读出 %{a} → %{b}",
  "history.retried": "重试 %{retries} 次；被存储限流 %{throttled} 次（503 SlowDown、429）",
  "trial.title": "故障演练",
  "scenario.slowdown": "存储要求降速",

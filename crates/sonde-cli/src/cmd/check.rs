@@ -1010,6 +1010,9 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         {
             println!("::notice title=sonde check::{}", gh_escape(&t));
         }
+        if let Some(t) = sonde_analysis::program::bytes_line(&run.0, base.as_ref().map(|b| &b.0)) {
+            println!("::notice title=sonde check::{}", gh_escape(&t));
+        }
         for f in run.2.iter().take(10) {
             // what the project keeps on purpose is said with why, never warned of
             let level = if f.level == "warn" && f.expected.is_none() {
@@ -1135,6 +1138,9 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         println!("{} {t}", paint("·", "2", color));
     }
     if let Some(t) = sonde_analysis::program::retried_line(&run.0, base.as_ref().map(|b| &b.0)) {
+        println!("{}", paint(&t, "2", color));
+    }
+    if let Some(t) = sonde_analysis::program::bytes_line(&run.0, base.as_ref().map(|b| &b.0)) {
         println!("{}", paint(&t, "2", color));
     }
     for e in &c.expected {

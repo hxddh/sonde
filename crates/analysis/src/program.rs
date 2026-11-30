@@ -1607,6 +1607,23 @@ pub fn retried_line(run: &RunPoint, base: Option<&RunPoint>) -> Option<String> {
     ))
 }
 
+/// What the run read from the store against its baseline, when it moved by
+/// more than a tenth and a MiB: `read 12.0 MiB → 48.0 MiB from the store`.
+/// Said, not held: a change that reads whole objects instead of ranges
+/// shows, and `max-transfer` is the budget that fails a run for it.
+pub fn bytes_line(run: &RunPoint, base: Option<&RunPoint>) -> Option<String> {
+    let base = base?;
+    let (a, b) = (base.bytes_out, run.bytes_out);
+    let moved = a.abs_diff(b);
+    (moved > (1 << 20) && moved as f64 > a as f64 / 10.0).then(|| {
+        format!(
+            "read {} → {} from the store",
+            sonde_fmt::bytes(a),
+            sonde_fmt::bytes(b)
+        )
+    })
+}
+
 /// A finding the project's `[check.findings]` does not know, or knows with
 /// less of it, as a comment's line: which, and what to do (as CI's
 /// annotation on its line says it). `place` is where its requests came from.
@@ -1747,6 +1764,10 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
     }
     // what a run went through to pass: retries and throttles, against its baseline
     if let Some(line) = m.points.and_then(|(run, base)| retried_line(run, base)) {
+        md.push_str(&format!("\n{}\n", md_text(&line)));
+    }
+    // what it read, against its baseline: said, not held
+    if let Some(line) = m.points.and_then(|(run, base)| bytes_line(run, base)) {
         md.push_str(&format!("\n{}\n", md_text(&line)));
     }
     if let Some(ch) = m.change {
@@ -3071,6 +3092,38 @@ mod command_tests {
 
     /// What a run went through to pass is said from its figures and its
     /// baseline's, and only when either retried or was throttled.
+    /// What a run read is said against its baseline when it moved by more
+    /// than a tenth and a MiB, and never held.
+    #[test]
+    fn bytes_read_are_said_against_the_baseline_when_they_moved() {
+        let at = |bytes: u64| RunPoint {
+            path: String::new(),
+            created: String::new(),
+            requests: 10,
+            waiting_ms: 1.0,
+            wall_ms: 1.0,
+            cost: 0.0,
+            currency: "USD".into(),
+            bytes_out: bytes,
+            errors: 0,
+            retries: 0,
+            throttled: 0,
+            warnings: 0,
+            findings: 0,
+            p95_ms: 0.0,
+            refused: None,
+        };
+        assert_eq!(bytes_line(&at(48 << 20), None), None);
+        assert_eq!(bytes_line(&at(12 << 20), Some(&at(12 << 20))), None);
+        // under a MiB, or under a tenth: not said
+        assert_eq!(bytes_line(&at(2 << 19), Some(&at(1 << 19))), None);
+        assert_eq!(bytes_line(&at(105 << 20), Some(&at(100 << 20))), None);
+        assert_eq!(
+            bytes_line(&at(48 << 20), Some(&at(12 << 20))).unwrap(),
+            "read 12.0 MiB → 48.0 MiB from the store"
+        );
+    }
+
     #[test]
     fn a_run_says_what_it_went_through_to_pass() {
         let pt = |retries: u64, throttled: usize| RunPoint {
