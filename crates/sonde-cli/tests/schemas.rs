@@ -856,6 +856,28 @@ async fn every_json_output_is_as_its_schema_says() {
         let row = &by["split"]["rows"][0];
         assert_eq!(row["bytesDown"], 30 * 4096, "{row}");
         assert_eq!(row["bytesUp"], 0, "{row}");
+        // its figures rounded as every `show -f json` (34.5.0 wrote 21.718843000000003)
+        fn fractions(v: &serde_json::Value, key: &str, out: &mut Vec<String>) {
+            match v {
+                serde_json::Value::Object(m) => m.iter().for_each(|(k, x)| fractions(x, k, out)),
+                serde_json::Value::Array(a) => a.iter().for_each(|x| fractions(x, key, out)),
+                serde_json::Value::Number(n) if n.is_f64() => {
+                    let t = n.to_string();
+                    let digits = t
+                        .split(['e', 'E'])
+                        .next()
+                        .unwrap_or(&t)
+                        .replace(['.', '-'], "");
+                    if digits.trim_start_matches('0').len() > 7 {
+                        out.push(format!("{key} = {t}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut long = Vec::new();
+        fractions(&by["split"], "split", &mut long);
+        assert!(long.is_empty(), "{long:?}");
         // an imported log's month, at the rate of its span
         assert!(summary["month"].is_null() || summary["month"]["from"] == "log");
     }

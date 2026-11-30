@@ -114,50 +114,14 @@ fn duration_arg(text: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("{text:?} is not a time (2s, 250ms, or ms as a number)"))
 }
 
-/// Whether a run is the project's (`sonde.toml` at `project`): of its
-/// program by name when it names one ([`super::record::of_program`]), else
-/// recorded in the project's folder or below it. Another program's run is
-/// never held to the project's `[check]`.
-fn of_project(h: &RunHeader, project: &Path, name: Option<&str>) -> bool {
-    match name {
-        Some(n) => super::record::of_program(h, n),
-        None => {
-            let root = project
-                .parent()
-                .map(|d| d.canonicalize().unwrap_or(d.into()));
-            let cwd = h
-                .cwd
-                .as_deref()
-                .and_then(|d| sonde_analysis::code::local_dir(Path::new(d)));
-            let cwd = cwd.map(|c| c.canonicalize().unwrap_or(c));
-            matches!((root, cwd), (Some(r), Some(c)) if c.starts_with(&r))
-        }
-    }
-}
-
 /// What the project a run is of keeps on purpose (`[check] expect`, each
 /// with why): the sonde.toml of the folder the run ran in (else this one),
-/// when the run is that project's ([`of_project`]). A sonde.toml that
+/// when the run is that project's ([`sonde_analysis::project::holds`]). A sonde.toml that
 /// cannot be read keeps nothing here: `run` and `check` say what is wrong.
 pub(super) fn expect_of(h: &RunHeader) -> std::collections::BTreeMap<String, String> {
-    let from = h
-        .cwd
-        .as_deref()
-        .and_then(|d| sonde_analysis::code::local_dir(Path::new(d)))
-        .or_else(|| std::env::current_dir().ok());
-    let Some(Ok(Some(p))) = from.map(|d| sonde_analysis::project::of(&d)) else {
-        return Default::default();
-    };
-    let name = p
-        .file
-        .program
-        .name
-        .as_deref()
-        .filter(|n| !n.trim().is_empty());
-    match &p.path {
-        Some(toml) if of_project(h, toml, name) => p.file.check.expect,
-        _ => Default::default(),
-    }
+    sonde_analysis::project::of_run(h, std::env::current_dir().ok())
+        .map(|p| p.file.check.expect)
+        .unwrap_or_default()
 }
 
 /// `sonde check --init`: a `sonde.toml` whose `[check]` this run passes,
@@ -186,7 +150,14 @@ fn init_project(
     let max_requests = (run.requests as f64 * grow).ceil() as u64;
     // whole figures a person reads and edits
     let waiting = sonde_analysis::program::timing_limit(run.waiting_ms, tolerance / 100.0).ceil();
-    let (known, wrong) = sonde_analysis::program::known_of(findings);
+    // a demo run's finding made of its times alone is not held (`check`
+    // says so): it is not written to be held either
+    let held: Vec<_> = findings
+        .iter()
+        .filter(|o| header.endpoint != "demo" || !sonde_analysis::program::by_time_alone(o))
+        .cloned()
+        .collect();
+    let (known, wrong) = sonde_analysis::program::known_of(&held);
     let mut text: Vec<String> = vec![
         "# sonde check: what a run of this program may use against S3.".to_string(),
         format!(
@@ -520,7 +491,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     if a.config.is_none()
         && let Some(toml) = &project_path
         && let Some(h) = sonde_analysis::run::read_header(&file)
-        && !of_project(&h, toml, project_name.as_deref())
+        && !sonde_analysis::project::holds(&h, toml, project_name.as_deref())
     {
         let whose = match &project_name {
             Some(n) => format!("not of program \"{n}\" ({})", toml.display()),
@@ -735,9 +706,6 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     // the built-in demo store's times are not meaningful (`run --demo`
     // says so): no row holds a demo run's waiting, nor a run's against a
     // demo baseline
-    let untimed = std::iter::once(&header)
-        .chain(base.as_ref().map(|b| &b.3))
-        .any(|h| h.endpoint == "demo");
     let budget = Budget {
         max_requests: a.max_requests.or(project.max_requests),
         max_waiting_ms: match a.max_waiting {
@@ -753,14 +721,16 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             .as_ref()
             .map(|_| a.tolerance.or(project.tolerance).unwrap_or(10.0) / 100.0),
         known: project.known(),
-        untimed,
-    };
+        ..Default::default()
+    }
+    .timed_by(&header, base.as_ref().map(|b| &b.3));
+    let untimed = budget.untimed;
     if untimed && budget.max_waiting_ms.is_some() {
         eprintln!(
             "note: a run on the built-in demo store (--demo): its times are not meaningful, so max-waiting is not checked"
         );
     }
-    if untimed && run.2.iter().any(sonde_analysis::program::by_time_alone) {
+    if budget.demo_run && run.2.iter().any(sonde_analysis::program::by_time_alone) {
         eprintln!(
             "note: a run on the built-in demo store (--demo): requests one after another are found by their times, so that finding is not held"
         );
