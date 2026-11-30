@@ -118,22 +118,24 @@ fn walk(
     above: &mut Vec<PathBuf>,
     left: &mut usize,
     out: &mut Vec<ObjectMeta>,
-) {
+) -> bool {
     // folders and files a listing walks at most ([`DIR_MOST`]): links two
-    // to a folder, each to the next, would walk it 2^depth times
+    // to a folder, each to the next, would walk it 2^depth times. False
+    // when something was left unwalked for it.
     if *left == 0 {
-        return;
+        return false;
     }
     *left -= 1;
     let Ok(here) = dir.canonicalize() else {
-        return;
+        return true;
     };
     if above.contains(&here) {
-        return;
+        return true;
     }
     above.push(here);
-    walk_in(dir, base, above, left, out);
+    let whole = walk_in(dir, base, above, left, out);
     above.pop();
+    whole
 }
 
 fn walk_in(
@@ -142,17 +144,19 @@ fn walk_in(
     above: &mut Vec<PathBuf>,
     left: &mut usize,
     out: &mut Vec<ObjectMeta>,
-) {
+) -> bool {
     let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
+        return true;
     };
     for e in rd.flatten() {
         if *left == 0 {
-            return;
+            return false;
         }
         let p = e.path();
         if p.is_dir() {
-            walk(&p, base, above, left, out);
+            if !walk(&p, base, above, left, out) {
+                return false;
+            }
         } else if let Ok(m) = std::fs::metadata(&p) {
             *left -= 1;
             let key = p
@@ -169,6 +173,7 @@ fn walk_in(
             });
         }
     }
+    true
 }
 
 /// The most folders and objects a folder's listing walks, as a bucket's
@@ -195,14 +200,14 @@ impl Source for DirSource {
     async fn list(&self, prefix: &str) -> Result<Listing, SourceError> {
         let mut out = vec![];
         let mut left = DIR_MOST;
-        walk(
+        // cut only when something was left unwalked
+        let cut = !walk(
             &self.root,
             &self.root,
             &mut Default::default(),
             &mut left,
             &mut out,
         );
-        let cut = left == 0;
         out.retain(|o| o.key.starts_with(prefix));
         out.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(Listing { objects: out, cut })

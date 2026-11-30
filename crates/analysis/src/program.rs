@@ -1274,7 +1274,9 @@ pub fn check(
     };
     if let Some(known) = &budget.known {
         findings = gated(held_findings, known);
-        loose_ones = loose(held_findings, known);
+        // what is gone is read of every finding: one not held (a demo run's
+        // by its times) is still there, and not to be taken out
+        loose_ones = loose(run.3, known);
         limit("findings", findings.len() as f64, 0.0, "budget");
     }
     let mut new_warnings = Vec::new();
@@ -2545,6 +2547,20 @@ mod tests {
             "{demo:#?}"
         );
         assert!(demo.passed, "{demo:#?}");
+        // known, and not held: not said to be gone either
+        let kept = check(
+            (&p, &hot, &pr, &found),
+            None,
+            &Budget {
+                known: Some(std::collections::BTreeMap::from([(
+                    "obs.serial|".to_string(),
+                    11,
+                )])),
+                untimed: true,
+                ..Default::default()
+            },
+        );
+        assert!(kept.loose.is_empty(), "{kept:#?}");
     }
 
     #[test]

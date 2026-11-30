@@ -135,6 +135,15 @@ pub fn redact_authorization(value: &str) -> String {
     }
 }
 
+/// What a credential's scope keeps encoded (`20130524/us-east-1/s3/aws4_request`
+/// as it is; anything else as `%XX`).
+const SCOPE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'/')
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
 /// Redacts one query parameter's value.
 pub fn redact_query_value(name: &str, value: &str) -> String {
     let lower = name.to_ascii_lowercase();
@@ -144,6 +153,10 @@ pub fn redact_query_value(name: &str, value: &str) -> String {
     if lower == "x-amz-credential" {
         let decoded = percent_encoding::percent_decode_str(value).decode_utf8_lossy();
         let (id, scope) = decoded.split_once('/').unwrap_or((&decoded, ""));
+        // the scope written back encoded as it came: decoded, `%26` would be
+        // a parameter of its own, `%3C` a tag (and redacting again would
+        // change it)
+        let scope = percent_encoding::utf8_percent_encode(scope, SCOPE).to_string();
         return format!("{}/{}", mask_key_id(id), scope);
     }
     if lower == "awsaccesskeyid" {
@@ -408,6 +421,28 @@ mod tests {
         assert_eq!(redact_text(&r), r);
         for benign in ["<SessionToken/>", "<SessionToken a=\"b\"/>x"] {
             assert_eq!(redact_text(benign), benign);
+        }
+    }
+
+    /// A credential's scope is written back encoded: a `%26` or `%3C` in it
+    /// is no parameter or tag of its own, and redacting again changes
+    /// nothing (found by the redaction fuzz target).
+    #[test]
+    fn a_credentials_scope_stays_encoded() {
+        for raw in [
+            "http://h/?X-Amz-Credential=a%2F%26Signature%3Dz",
+            "http://h/?X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request",
+        ] {
+            let once = redact_url(raw);
+            assert!(!once.contains("&Signature"), "{once}");
+            assert_eq!(redact_url(&once), once);
+        }
+        for text in [
+            "X-Amz-Credential=ab%2F%20Signature=s",
+            "X-Amz-Credential=ab%2F%3CToken%3Ex",
+        ] {
+            let once = redact_text(text);
+            assert_eq!(redact_text(&once), once, "{text} -> {once}");
         }
     }
 

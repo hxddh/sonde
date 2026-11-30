@@ -902,13 +902,20 @@ fn keep_import(
         sonde_analysis::run::unreserve(&path);
         return Ok(p.to_string_lossy().into_owned());
     }
+    // let go of this copy's mark only while it is this copy's (another
+    // import of the content may have marked its own since)
     let mark = |to: Option<String>| {
-        sonde_analysis::index::update(dir, |_| {
+        sonde_analysis::index::update(dir, |now| {
+            let ours = now.folder.imports.get(digest) == Some(&kept);
             (
-                vec![(
-                    digest.to_string(),
-                    sonde_analysis::index::Change::Import(to),
-                )],
+                if ours {
+                    vec![(
+                        digest.to_string(),
+                        sonde_analysis::index::Change::Import(to),
+                    )]
+                } else {
+                    vec![]
+                },
                 (),
             )
         })

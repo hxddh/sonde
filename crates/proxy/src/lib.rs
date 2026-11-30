@@ -936,8 +936,9 @@ where
     let mut builder = hyper::server::conn::http1::Builder::new();
     // taking other machines' requests (`--allow-remote`), a request's head
     // comes in a while or its connection is closed: a peer that opens many
-    // and sends nothing does not take every descriptor (the program's own
-    // pooled connections, on loopback, are left as they are)
+    // and sends nothing does not take every descriptor. (A connection idle
+    // that long between requests is closed too, the program's own: SDKs
+    // open another. Without the flag, every connection waits.)
     if remote {
         builder
             .timer(hyper_util::rt::TokioTimer::new())

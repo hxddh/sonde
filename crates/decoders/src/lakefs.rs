@@ -159,11 +159,15 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
             Sst::Metarange(r) => {
                 metaranges.insert(name, (r, o.last_modified));
             }
+            // past the entries one analysis reads, ranges are let go (the
+            // metaranges after them still read), said once
+            Sst::Range(_) if cut && left == 0 => {}
             Sst::Range(e) => {
                 let Some(rest) = left.checked_sub(e.len()) else {
                     // what is past it is not read: nothing is called
                     // unreferenced, as past a listing cut short
                     cut = true;
+                    left = 0;
                     l.issues.push(issue(
                         Severity::Warning,
                         ph!(
@@ -172,7 +176,7 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
                             error = format!("past the {ENTRIES_MOST} entries a layout reads")
                         ),
                     ));
-                    break;
+                    continue;
                 };
                 left = rest;
                 ranges.insert(name, (e, o.last_modified, o.size));

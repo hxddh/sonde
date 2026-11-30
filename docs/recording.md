@@ -319,4 +319,5 @@ grouped differences, what the program relies on, the cost on each store, and bot
 - Length-less bodies, and signed `aws-chunked` ones with a trailer sonde does not know, are read whole: up to 1 GiB
   each, 2 GiB at once (more waits), and never past what a body said it holds (its length, else its payload's with
   room for its framing). A control document sent with its length is read whole up to 4 MiB.
-- With `--allow-remote`, a request's head comes within 30 s or its connection is closed; a TLS handshake, within 10 s.
+- With `--allow-remote`, a request's head comes within 30 s or its connection is closed (one idle longer between
+  requests too: an SDK opens another); a TLS handshake, within 10 s.
