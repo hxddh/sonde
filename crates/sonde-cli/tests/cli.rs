@@ -3974,6 +3974,21 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
             stderr(&o)
         );
     }
+    // what a file says it is a trial of is a name beside its `trials`,
+    // never a path: a received run's `../` names no run of this machine
+    let stray = trials.join(format!("{stem}.slowdown.sonde"));
+    std::fs::write(
+        &stray,
+        first_line(",\"scenario\":\"slowdown\",\"trialOf\":\"../../old.sonde\""),
+    )
+    .unwrap();
+    let o = sonde(&dir, &["show", stray.to_str().unwrap(), "-f", "json"]);
+    let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert!(
+        !j["verify"].as_str().unwrap_or_default().contains("--fault"),
+        "{}",
+        j["verify"]
+    );
 }
 
 /// 29.0's eval: `verify` of a run written with `-o` did not write it beside

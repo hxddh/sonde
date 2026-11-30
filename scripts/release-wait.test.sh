@@ -54,6 +54,8 @@ is "it says which" "$(grep -c 'actions/runs/5 failure' "$t/said")" 1
 is "a failed run re-run green is taken" \
   "$(RERUN=1 waits "5 completed failure" "5 in_progress null" "5 completed success")" "0 3 5"
 is "it says it waits for the re-run" "$(grep -c 'waiting up to 1 minutes for a re-run' "$t/said")" 1
+is "a red run at the end of the wait is said as red" "$(RERUN=1 WAIT=0 waits "5 completed failure")" "1 1 "
+is "it says it failed" "$(grep -c 'title=CI failed' "$t/said")" 1
 is "no run of the commit: refused" "$(waits -)" "1 1 "
 is "it says how to make one" "$(grep -c 'run CI on it by hand' "$t/said")" 1
 is "a run that starts late is waited for" "$(START=1 waits - - "6 completed success")" "0 3 6"

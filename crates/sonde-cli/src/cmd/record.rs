@@ -785,10 +785,16 @@ fn say_refused(s: &sonde_analysis::summary::Summary, color: bool, say: &dyn Fn(S
 /// `-o FILE` and a file there: refused (64) unless `--force`. One rule for
 /// every command that writes a file it is given (`run`, `import`, `share`).
 pub(super) fn refuse_existing(out: &Path, force: bool) -> anyhow::Result<()> {
+    refuse_existing_for(out, out, force)
+}
+
+/// [`refuse_existing`] of a file `-o asked` writes too (the tour's
+/// `x-fixed.sonde`): the free name said is one beside what was asked.
+pub(super) fn refuse_existing_for(out: &Path, asked: &Path, force: bool) -> anyhow::Result<()> {
     if !force && out.symlink_metadata().is_ok() {
         // (the file there is often the run a new one is to be compared
         // with: a name beside it keeps both)
-        let free = super::show::free_beside(out)
+        let free = super::show::free_beside(asked)
             .map(|p| {
                 format!(
                     "; -o {} keeps it",

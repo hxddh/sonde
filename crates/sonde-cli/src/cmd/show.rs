@@ -790,7 +790,16 @@ fn since_json(
 fn trial_source(file: &Path, header: &sonde_analysis::run::RunHeader) -> Option<(PathBuf, String)> {
     let scenario = header.scenario.as_deref()?;
     let of = header.trial_of.as_deref()?;
-    let clean = file.parent()?.parent()?.join(of);
+    // what a file says is a name in the folder above its `trials`, never a
+    // path (a received run's `../x` or `/x` names nothing here)
+    let trials = file.parent()?;
+    if trials.file_name()? != "trials"
+        || Path::new(of).file_name().and_then(|n| n.to_str()) != Some(of)
+        || of.contains(['/', '\\'])
+    {
+        return None;
+    }
+    let clean = trials.parent()?.join(of);
     let stem = file.file_name()?.to_string_lossy();
     let stem = stem.strip_suffix(".sonde").unwrap_or(&stem);
     let clean_stem = of.strip_suffix(".sonde").unwrap_or(of);
@@ -911,7 +920,6 @@ fn next_beside(s: &Sonde, path: &Path) -> Option<PathBuf> {
 /// (`footer1.sonde`, `footer2.sonde`), else `-2` (`etl.sonde`,
 /// `etl-2.sonde`), of its kind (`report-2.html`).
 pub(super) fn free_beside(path: &Path) -> Option<PathBuf> {
-    let dir = sonde_analysis::fixloop::folder_of(path);
     let name = path.file_name()?.to_string_lossy().into_owned();
     // its kind kept: `etl.sonde`, `report.html` (a name without one, as it is)
     let (stem, ext) = match name.rsplit_once('.') {
@@ -924,7 +932,8 @@ pub(super) fn free_beside(path: &Path) -> Option<PathBuf> {
         _ => (format!("{stem}-"), 2),
     };
     loop {
-        let p = dir.join(format!("{base}{n}{ext}"));
+        // (beside it as it was named: `mine.txt`'s is `mine-2.txt`)
+        let p = path.with_file_name(format!("{base}{n}{ext}"));
         if !p.exists() {
             return Some(p);
         }

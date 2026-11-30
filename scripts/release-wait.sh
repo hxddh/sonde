@@ -43,7 +43,8 @@ while :; do
   elif ! awk '$2 != "completed" { found = 1 } END { exit !found }' <<<"$runs"; then
     red_since="${red_since:-$SECONDS}"
     red=$(((SECONDS - red_since) / 60))
-    if [ "$red" -ge "$rerun_min" ]; then
+    # (finished red: said as red, though the whole wait is up too)
+    if [ "$red" -ge "$rerun_min" ] || [ "$waited" -ge "$wait_min" ]; then
       echo "::error title=CI failed::CI's run of $SHA finished and is not green, and was not re-run green within $rerun_min minutes; nothing is released (fix it, or re-run it and release again):"
       awk -v r="https://github.com/$REPO/actions/runs/" '{ print "  " r $1 " " $3 }' <<<"$runs"
       exit 1
@@ -53,7 +54,7 @@ while :; do
     red_since=
     echo "CI's run of $SHA is running ($waited min): $(awk '$2 != "completed" { print $1 }' <<<"$runs" | paste -sd' ')"
   fi
-  if [ "$waited" -ge "$wait_min" ]; then
+  if [ -z "$red_since" ] && [ "$waited" -ge "$wait_min" ]; then
     echo "::error title=CI too slow::CI's run of $SHA did not finish within $wait_min minutes; release again once it is green"
     exit 1
   fi
