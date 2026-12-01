@@ -717,6 +717,23 @@ test("a shared page's next step: run again only for a program's run, and an iden
   expect(sharedNext("etl", 'obs.hot|b/"k\u001b')[1].includes('"obs.hot|b/\\"k\\u001b"')).toBe(true);
 });
 
+test("a table's root from its operation's keys, the folder uploads share, and a straggling part", async () => {
+  const { layoutRoot, sharedFolder } = await import("../src/ui/runview");
+  const { stragglersOf } = await import("../src/ui/plots");
+  expect(layoutRoot({ format: "SlateDB" }, ["slate/db/manifest/00001.manifest"])).toEqual({ bucket: "slate", root: "db/" });
+  expect(layoutRoot({ format: "SlateDB" }, ["slate/wal/00001.sst"])).toEqual({ bucket: "slate", root: "" });
+  // the log's folder before the data's: a warehouse may hold a folder named data above its tables
+  expect(layoutRoot({ format: "Iceberg" }, ["w/data/db/t/data/x.parquet", "w/data/db/t/metadata/v1.metadata.json"])).toEqual({ bucket: "w", root: "data/db/t/" });
+  expect(layoutRoot({ format: "Delta" }, ["w/t/_delta_log/0.json"])).toBe(null);
+  expect(sharedFolder(["a/b/c/1", "a/b/d", "a/bx"])).toBe("a/");
+  expect(sharedFolder(["x"])).toBe("");
+  const part = (id: number, latencyMs: number) => ({ id, latencyMs, kind: "UploadPart", time: "2026-11-07T00:00:00Z", endpoint: "e", method: "PUT", target: "b/k", status: 200, retries: 0, requestId: null });
+  const late = stragglersOf([part(1, 100), part(2, 110), part(3, 120), part(4, 400), part(5, 150)]);
+  expect([...late.keys()]).toEqual([4]);
+  // a few milliseconds over a median of one is no straggler
+  expect(stragglersOf([part(1, 1), part(2, 1), part(3, 5)]).size).toBe(0);
+});
+
 test("one function writes a duration, and a scenario has words", async () => {
   const format = await import("../src/format");
   expect(format.duration(0.42)).toBe(nb("0.4 ms"));

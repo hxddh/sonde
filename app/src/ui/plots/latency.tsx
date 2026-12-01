@@ -297,7 +297,7 @@ export function TimeSpent(props: { profile: Profile; max?: number }) {
 /** How long requests took, every one of them: a bar per bucket (each about
  * 2.5× the one before), the share at or under each as a line; the median,
  * p95 and p99 named above it. */
-export function Distribution(props: { profile: Profile }) {
+export function Distribution(props: { profile: Profile; /** the bucket chosen (the edge under it and its own, null: the last), and a press on a bar: the operations with a request that took that long (pressed again, let go) */ selected?: [number, number | null] | null; onSelect?: (bucket: [number, number | null] | null) => void }) {
   const buckets = () => props.profile.latency ?? [];
   const total = () => Math.max(1, buckets().reduce((s, b) => s + b.n, 0));
   const rows = () => {
@@ -306,14 +306,23 @@ export function Distribution(props: { profile: Profile }) {
       run += b.n;
       const prev = i > 0 ? buckets()[i - 1].leMs : null;
       const name = b.leMs === null ? `> ${duration(prev ?? 0)}` : `≤ ${duration(b.leMs)}`;
-      return { name, n: b.n, cum: (run * 100) / total(), p95: b.leMs === null || b.leMs >= (props.profile.p95Ms ?? 0) };
+      return { name, n: b.n, cum: (run * 100) / total(), p95: b.leMs === null || b.leMs >= (props.profile.p95Ms ?? 0), bucket: [prev ?? 0, b.leMs] as [number, number | null] };
     });
   };
+  /** The bar chosen, by its upper edge. */
+  const chosen = () => (props.selected ? rows().findIndex((r) => r.bucket[1] === props.selected![1]) : -1);
   const label = () => t("dist.text", { p50: duration(props.profile.p50Ms ?? 0), p95: duration(props.profile.p95Ms ?? 0), p99: duration(props.profile.p99Ms ?? 0) });
   const hovered = signal<number | null>(null);
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
-    return r ? { title: r.name, lines: [t("dist.line", { n: r.n, cum: Math.round(r.cum) })] } : null;
+    return r ? { title: r.name, lines: [t("dist.line", { n: r.n, cum: Math.round(r.cum) }), ...(props.onSelect && r.n > 0 ? [t(chosen() >= 0 && rows()[chosen()] === r ? "plots.pressAgain" : "dist.press")] : [])] } : null;
+  };
+  /** A bar pressed (under the pointer; with Return, the fullest): its operations, or, pressed again, all of them. */
+  const press = () => {
+    const i = pressedRow(hovered(), rows(), (r) => r.n);
+    const r = i === null ? null : rows()[i];
+    if (!r || r.n === 0) return;
+    props.onSelect?.(i === chosen() ? null : r.bucket);
   };
   // the tail in its own color: the buckets at or past the p95
   const first95 = () => rows().findIndex((r) => r.p95);
@@ -326,7 +335,8 @@ export function Distribution(props: { profile: Profile }) {
     // the frame says the figures (its sentence)
     <If when={buckets().length > 1} else={<Text class={TEXT.note}>{label()}</Text>}>
       <View class="gap-2">
-        <If when={!textual()} else={<SimpleTable columns={[t("dist.took"), t("figure.requests"), "%"]} rows={rows().map((r) => [r.name, count(r.n), percent(r.cum / 100)])} />}>
+        <If when={!textual()} else={<SimpleTable columns={[t("dist.took"), t("figure.requests"), "%"]} rows={rows().map((r) => [r.name, count(r.n), percent(r.cum / 100)])} selected={chosen() >= 0 ? chosen() : null} onSelect={props.onSelect ? (i) => props.onSelect!(i === null || i === chosen() ? null : (rows()[i]?.bucket ?? null)) : undefined} />}>
+          <BaseButton testID="distribution-press" accessibilityLabel={label()} disabled={!props.onSelect} onPress={press} class="rounded-(--radius)">
           <Plot
             testID="distribution"
             data={rows()}
@@ -335,7 +345,8 @@ export function Distribution(props: { profile: Profile }) {
             // the share done by each time, on a scale of its own: a line apart from the bars
             y2Scale={{ type: "linear", domain: [0, 100 * HEADROOM.plot] }}
             alignTicks={false}
-            colorScale={{ type: "ordinal", domain: ["body", "tail"], range: [token("chart-1"), token("chart-tail" as never) as unknown as string] }}
+            // a bar chosen keeps its colour; what it leaves out turns the track's
+            colorScale={{ type: "ordinal", domain: ["body", "tail", "out"], range: [token("chart-1"), token("chart-tail" as never) as unknown as string, token("bar-track" as never) as unknown as string] }}
             accessibilityLabel={label()}
             accessibilityValue={tipValue(tip())}
             appearGeneration={1}
@@ -350,12 +361,13 @@ export function Distribution(props: { profile: Profile }) {
           >
             {/* each bar says how many it holds; the share done by then is the line, never a bar's label */}
             {/* a bucket of none between two that hold some says "0" on a sliver of a bar (a bar of no value is not drawn, nor its label) */}
-            <Bar value={(r, i) => (r.n > 0 ? r.n : inside(i) ? peak() * ZERO_SLIVER : 0)} color={(_, i) => (first95() >= 0 && i >= first95() ? "tail" : "body")} cornerRadii={TIP.up} inactiveOpacity={INACTIVE} stagger={0.2} label={(_, i) => ((rows()[i]?.n ?? 0) > 0 || inside(i) ? count(rows()[i]?.n ?? 0) : "")} labelClass={LABEL.top} />
+            <Bar value={(r, i) => (r.n > 0 ? r.n : inside(i) ? peak() * ZERO_SLIVER : 0)} color={(_, i) => (chosen() >= 0 && i !== chosen() ? "out" : first95() >= 0 && i >= first95() ? "tail" : "body")} cornerRadii={TIP.up} inactiveOpacity={INACTIVE} stagger={0.2} label={(_, i) => ((rows()[i]?.n ?? 0) > 0 || inside(i) ? count(rows()[i]?.n ?? 0) : "")} labelClass={LABEL.top} />
             <Line y="cum" scale="y2" curve="linear" class={`stroke-muted-foreground ${STROKE.hair}`} style={{ strokeDasharray: DASH.reference }} hoverDotClass="size-1.5 rounded-full bg-muted-foreground" />
             <PlotAxis format={(i) => rows()[i]?.name ?? ""} labelClass={LABEL.bucket} />
             <ValueAxis marked peak={peak()} say={(v) => t("run.bandRequests", { n: v })} />
             <PlotAxis placement="right" scale="y2" tickValues={[50, 100]} format={(v) => percent(v / 100)} labelClass={LABEL.scaleEnd} />
           </Plot>
+          </BaseButton>
           <Legend items={[{ label: t("dist.requests"), swatch: "bg-chart-1" }, ...(tailShare() > 0 ? [{ label: t("dist.tail", { pct: percent(tailShare()) }), swatch: "bg-chart-tail" }] : []), { label: t("dist.cumulative"), swatch: "border-muted-foreground", line: "dashed" }]} />
         </If>
       </View>

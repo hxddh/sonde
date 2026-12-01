@@ -5,13 +5,14 @@
 // starts it, its requests signed for the endpoint in the toolbar, and its
 // run opens as the newest in the list.
 
-import { cleanup, effect, resource, Text, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, resource, Text, View, type ViewRef } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { t } from "../i18n";
 import { api } from "../native";
 import { busy, command, cwd, input, lastRun, onOutput, output, resize, running, start, startedAt } from "../run";
 import { endpoint, endpoints, report } from "../store";
-import type { SuggestedCommand } from "../types";
+import type { Phrase, SuggestedCommand } from "../types";
+import { say } from "../phrases";
 import { Icon } from "../ui/icon";
 import { Button, Card, CARD, Empty, Field, IconButton, KeyValue, popupMenu, SURFACE, TEXT, Tip, Title } from "../ui/kit";
 import { scrubCommand } from "../ui/runview";
@@ -132,28 +133,21 @@ export function ProgramTerminal() {
   );
 }
 
-/** A run that sent sonde nothing: how each common SDK is pointed at it (a program not found, or stopped first, says
- * that instead). */
-export function NoRequests() {
+/** A run that sent sonde nothing: how each client is pointed at it, the lines `sonde run` says (Rust's, its own
+ * client's first), whichever way the run was opened; the program that ran here last, not found or stopped first,
+ * says that instead. */
+export function NoRequests(props: { command: string; /** how the program ran here, when it is the last that did */ last?: { killed: boolean; exit: number | null } | null }) {
+  const text = computed(() => api.runs.noRequests(props.command));
+  const one = (p: Phrase) => say([p], "");
   return (
-    <If when={lastRun() && !lastRun()!.killed && lastRun()!.exit !== 127} else={<Empty icon="activity" text={lastRun()?.killed ? t("run.stoppedEmpty") : t("run.notFound")} />}>
+    <If when={!props.last || (!props.last.killed && props.last.exit !== 127)} else={<Empty icon="activity" text={props.last?.killed ? t("run.stoppedEmpty") : t("run.notFound")} />}>
       <View testID="run-no-requests" class="flex-1 items-center justify-center gap-3 p-6">
-        <Title center>{t("run.noneTitle")}</Title>
-        <Text class={`${SURFACE.note} text-center ${TEXT.bodyQuiet}`}>{t("run.noneText")}</Text>
+        <Title center>{one(text().head)}</Title>
+        <Text class={`${SURFACE.note} text-center ${TEXT.bodyQuiet}`}>{one(text().intro)}</Text>
         <Card class={SURFACE.noteCard}>
-          <KeyValue
-            mono
-            rows={[
-              ["boto3 / botocore", t("run.noneBoto")],
-              ["AWS CLI", t("run.noneCli")],
-              ["Go SDK v2", t("run.noneGo")],
-              ["Java SDK v2 · s3a", t("run.noneJava")],
-              ["DuckDB", "SET s3_endpoint=…; SET s3_url_style='path'; SET s3_use_ssl=false"],
-              ["Node (@aws-sdk)", t("run.noneNode")],
-            ]}
-          />
+          <KeyValue mono rows={text().ways.map((w) => [one(w.client), one(w.how)] as [string, string])} />
         </Card>
-        <Text class={`${SURFACE.note} text-center ${TEXT.note}`}>{t("run.noneKeys")}</Text>
+        <Text class={`${SURFACE.note} text-center ${TEXT.note}`}>{one(text().keys)}</Text>
       </View>
     </If>
   );
@@ -170,7 +164,7 @@ export function NewRun() {
         <CommandBar />
       </View>
       <If when={empty()} else={<View class="p-4"><RecordPanel /></View>}>
-        <NoRequests />
+        <NoRequests command={lastRun()?.command ?? ""} last={lastRun()} />
       </If>
     </View>
   );

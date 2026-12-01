@@ -542,6 +542,53 @@ export interface EpisodeQuery {
   failed?: boolean;
   /** Only the operations that sent a request of this kind (`GetObject`). */
   kind?: string;
+  /** Only the operations that got this answer: a row of the statuses (its status, null: no answer, and S3's code). */
+  status?: StatusPick;
+  /** Only the operations with a request in this bucket of the latency histogram: the edge under it and its own
+   * (null: the last, everything slower), in ms. */
+  latency?: [number, number | null];
+  /** Only the operations with a request under this prefix (a row of the prefixes; `other`: the rest). */
+  prefix?: string;
+}
+
+/** A row of a run's statuses, as a query names it. */
+export interface StatusPick {
+  status: number | null;
+  code?: string | null;
+}
+
+/** An attempt of an SDK call (the same `amz-sdk-invocation-id`), as the request inspector chains them. */
+export interface Attempt {
+  id: number;
+  attempt: number;
+  status: number | null;
+  injected: boolean;
+}
+
+/** How the ranged reads of one object covered it: its size, how many read it, their bytes in all, what was read
+ * once and again, the stretches read (`times` each), and this request's own bytes. */
+export interface Coverage {
+  size: number;
+  reads: number;
+  readBytes: number;
+  once: number;
+  again: number;
+  spans: { from: number; to: number; times: number }[];
+  this: [number, number];
+}
+
+/** What one request is part of (`runs.requestContext`). */
+export interface RequestContext {
+  attempts: Attempt[];
+  coverage: Coverage | null;
+}
+
+/** What to try when a program sent sonde nothing: the CLI's lines, as phrases (`runs.noRequests`). */
+export interface NoRequestsText {
+  head: Phrase;
+  intro: Phrase;
+  ways: { id: string; client: Phrase; how: Phrase }[];
+  keys: Phrase;
 }
 
 /** The one setting of an engine to change (SlateDB's `manifest_poll_interval`, rclone's `--s3-no-head-object`). */

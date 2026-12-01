@@ -14,7 +14,7 @@ import { costColumn, count, duration, percent } from "../format";
 import { FEW, kindStats, type SignalId, signalsOf } from "../signals";
 import { type Range, slicesOf } from "../range";
 import type { ChartRows } from "../csv";
-import type { ProjectBudget, RunView, Signals, Split, SplitBy, Stretch } from "../types";
+import type { ProjectBudget, RunView, Signals, Split, SplitBy, StatusPick, Stretch } from "../types";
 import { Await, Button, DOT, Heading, Notice, Options, Title, EMPHASIS, SimpleTable, TEXT, TONE } from "./kit";
 import { findingMarks, StatusMark } from "./runview";
 import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid } from "./plots";
@@ -62,8 +62,14 @@ const SIGNAL_CHART: Record<SignalId, string> = { rate: "timeline", errors: "erro
  * calls it, how many, how many of them a fault scenario's (in the injected
  * tone), and when the first and the last came. Every row is there: past a
  * few the table scrolls, none is left out. */
-function Statuses(props: { signals: Signals }) {
+function Statuses(props: { signals: Signals; /** the answer chosen, and a press on a row: the operations that got it (pressed again, let go) */ selected?: StatusPick | null; onSelect?: (s: StatusPick | null) => void }) {
   const all = () => props.signals.statuses;
+  const pickOf = (x: Signals["statuses"][number]): StatusPick => ({ status: x.status, code: x.code ?? null });
+  const chosen = () => {
+    const s = props.selected;
+    const i = s ? all().findIndex((x) => x.status === s.status && (x.code ?? null) === (s.code ?? null)) : -1;
+    return i < 0 ? null : i;
+  };
   const at = (ms: number) => `+${duration(ms)}`;
   const span = (x: Signals["statuses"][number]) => (!props.signals.timed ? "—" : x.count > 1 ? `${at(x.firstMs)} – ${at(x.lastMs)}` : at(x.firstMs));
   const called = (x: Signals["statuses"][number]) => x.code ?? (x.status === null ? t("statuses.noAnswer") : (REASON[x.status] ?? t("statuses.unnamed")));
@@ -79,6 +85,8 @@ function Statuses(props: { signals: Signals }) {
         max={8}
         end={[2, ...(injected() ? [3] : [])]}
         fill={1}
+        selected={chosen()}
+        onSelect={props.onSelect ? (i) => props.onSelect!(i === null || i === chosen() || !all()[i] ? null : pickOf(all()[i])) : undefined}
         cell={(c) =>
           c.column === 0 ? (
             <StatusMark status={c.text === "—" ? null : Number(c.text)} code={c.cells[1]} />
@@ -205,8 +213,14 @@ function ByKind(props: { view: Pick<RunView, "summary" | "profile">; selected?: 
   return <GroupTable testID="by-operation" rows={rows()} title={t("column.kind")} currency={props.view.profile.cost.currency} selected={props.selected} onSelect={props.onSelect} />;
 }
 
+/** A bucket of the latency's histogram chosen, in words: what narrows the operations to it ("took 20 ms – 50 ms"). */
+export const latencyWords = (b: [number, number | null]) => (b[1] === null ? t("runs.tookOver", { a: duration(b[0]) }) : t("runs.tookBetween", { a: duration(b[0]), b: duration(b[1]) }));
+
+/** An answer chosen, in words: its status (or none) and S3's code. */
+export const statusWords = (s: StatusPick) => [s.status === null ? t("statuses.noAnswer") : `${s.status}`, s.code].filter(Boolean).join(" ");
+
 /** The Time pane of a run. */
-export function TimePane(props: { /** what Group by splits the operations by, and the split read (the app's bridge): the table of groups follows it */ groupBy?: SplitBy | null; splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch> }) {
+export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** what Group by splits the operations by, and the split read (the app's bridge): the table of groups follows it */ groupBy?: SplitBy | null; splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch> }) {
   const p = () => props.view.profile;
   // the four signals, as Rust counted them (an older share: what its profile holds of them)
   const sig = () => signalsOf(props.view)!;
@@ -500,7 +514,7 @@ export function TimePane(props: { /** what Group by splits the operations by, an
       how: () => t("profile.spentHint"),
       body: () => <TimeSpent profile={pa()} />,
     },
-    { id: "distribution", group: "latency", stretched: true, when: () => !!p().latency?.length, title: () => t("dist.title"), text: () => distSaid(pa()), how: () => t("dist.hint"), body: () => <Distribution profile={pa()} /> },
+    { id: "distribution", group: "latency", stretched: true, when: () => !!p().latency?.length, title: () => t("dist.title"), text: () => distSaid(pa()), how: () => t("dist.hint"), body: () => <Distribution profile={pa()} selected={props.latency} onSelect={props.onLatency} /> },
     {
       // the wait for the first byte against the rest: only where a first byte was timed
       id: "firstByte",
@@ -541,7 +555,7 @@ export function TimePane(props: { /** what Group by splits the operations by, an
       rows: () => ({ columns: ["ms", "requests", "failed"], rows: zs().errors.series.map((x, i) => [slotMs(zs(), i), Math.round(((zs().rate.series[i] ?? 0) * zs().binMs) / 1000), x]) }),
       body: () => <ErrorRate signals={zs()} range={zr()} focus={focus} budgetShare={errorBudget()} />,
     },
-    { id: "statuses", group: "errors", stretched: true, when: () => sig().statuses.length > 0, title: () => t("statuses.title"), text: () => statusesSaid(sa()), how: () => t("statuses.hint"), body: () => <Statuses signals={sa()} /> },
+    { id: "statuses", group: "errors", stretched: true, when: () => sig().statuses.length > 0, title: () => t("statuses.title"), text: () => statusesSaid(sa()), how: () => t("statuses.hint"), body: () => <Statuses signals={sa()} selected={props.status} onSelect={props.onStatus} /> },
     // --- where: which prefixes, at what cost, on which path
     {
       // where by prefix: how many, and how near S3's per-prefix limit each came in its busiest second
@@ -552,7 +566,7 @@ export function TimePane(props: { /** what Group by splits the operations by, an
       title: () => t("prefixUse.title"),
       text: () => prefixSaid(pa()),
       how: () => t("prefixUse.hint"),
-      body: () => <PrefixUse profile={pa()} rates={sa().prefixes} />,
+      body: () => <PrefixUse profile={pa()} rates={sa().prefixes} selected={props.prefix} onSelect={props.onPrefix} />,
     },
     {
       // what the run cost, and when: its requests, its bytes out, what it left stored

@@ -58,6 +58,26 @@ pub struct Query {
     pub failed: bool,
     /// Only the operations that sent a request of this kind (`GetObject`).
     pub kind: Option<String>,
+    /// Only the operations that got this answer: a row of the run's
+    /// statuses ([`crate::signals::StatusRow`]), its status (none: no
+    /// answer) and S3's code.
+    pub status: Option<StatusPick>,
+    /// Only the operations with a request in this bucket of the latency
+    /// histogram ([`crate::profile::LATENCY_EDGES`]): the edge under it
+    /// and its own (none: the last, everything slower). The bucket is the
+    /// one its upper edge names, whatever the edge under it says.
+    pub latency: Option<(f64, Option<f64>)>,
+    /// Only the operations with a request under this prefix: a row of the
+    /// run's prefixes (`other`: the rest), or a stretch's.
+    pub prefix: Option<String>,
+}
+
+/// A row of the run's statuses, as a query names it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct StatusPick {
+    pub status: Option<u16>,
+    pub code: Option<String>,
 }
 
 impl Query {
@@ -102,10 +122,48 @@ pub struct Analysis {
     /// (the 64th holds every kind past the 63rd): what a query by kind reads.
     kinds: Vec<u64>,
     kind_names: Vec<String>,
+    /// The answers each operation got, as bits of `status_names` (as `kinds`).
+    statuses: Vec<u64>,
+    status_names: Vec<(Option<u16>, Option<String>)>,
+    /// The latency buckets ([`crate::profile::LATENCY_EDGES`]) each
+    /// operation's requests fell in, a bit a bucket.
+    latencies: Vec<u16>,
+    /// The folders each operation's requests went to: `folder_ids[at[i]..at[i + 1]]`
+    /// of `folder_names` (as [`crate::profile::folder_of`] names them).
+    folder_at: Vec<u32>,
+    folder_ids: Vec<u32>,
+    folder_names: Vec<String>,
     /// The first operation's start and the last end.
     span: Option<(DateTime<Utc>, DateTime<Utc>)>,
     /// The order last asked for: the next page of it does not sort again.
     order: Mutex<Option<(Query, Arc<Vec<u32>>)>>,
+}
+
+/// The bit of `name` among `names`, which it joins if it is new: one of the
+/// first 63, or the 64th for every one past them.
+fn bit_of<N, K: Copy>(
+    names: &mut Vec<N>,
+    name: K,
+    same: impl Fn(&N, K) -> bool,
+    own: impl Fn(K) -> N,
+) -> u32 {
+    match names.iter().position(|n| same(n, name)) {
+        Some(b) => b as u32,
+        None if names.len() < 63 => {
+            names.push(own(name));
+            names.len() as u32 - 1
+        }
+        None => 63,
+    }
+}
+
+/// The bucket of the latency histogram a request of `ms` is counted in.
+fn latency_bucket(ms: f64) -> usize {
+    use crate::profile::LATENCY_EDGES;
+    LATENCY_EDGES
+        .iter()
+        .position(|e| ms <= *e)
+        .unwrap_or(LATENCY_EDGES.len() - 1)
 }
 
 fn millis(a: DateTime<Utc>, b: DateTime<Utc>) -> f64 {
@@ -222,23 +280,57 @@ impl Analysis {
         );
         let diagnoses =
             crate::fixes::diagnose(&mut observations, &episodes, &reckoning, month.as_ref());
-        // the kinds each operation sent, a bit a kind
+        // the kinds each operation sent, a bit a kind; the answers it got, the
+        // latency buckets its requests fell in, and the folders they went to
         let mut kind_names: Vec<String> = Vec::new();
         let mut kinds = vec![0u64; episodes.len()];
-        for (e, bits) in episodes.iter().zip(&mut kinds) {
+        let mut status_names: Vec<(Option<u16>, Option<String>)> = Vec::new();
+        let mut statuses = vec![0u64; episodes.len()];
+        let mut latencies = vec![0u16; episodes.len()];
+        let mut folder_names: Vec<String> = Vec::new();
+        let mut folder_of: std::collections::HashMap<(&str, &str), u32> = Default::default();
+        let mut folder_at: Vec<u32> = Vec::with_capacity(episodes.len() + 1);
+        let mut folder_ids: Vec<u32> = Vec::new();
+        for (i, e) in episodes.iter().enumerate() {
+            folder_at.push(folder_ids.len() as u32);
+            let mine = folder_ids.len();
             for r in e.records.iter().filter_map(|id| reckoning.by_id.get(id)) {
-                let name: &str = &r.kind;
-                let bit = match kind_names.iter().position(|n| n == name) {
-                    Some(b) => b,
-                    None if kind_names.len() < 63 => {
-                        kind_names.push(name.to_string());
-                        kind_names.len() - 1
-                    }
-                    None => 63,
-                };
-                *bits |= 1 << bit;
+                kinds[i] |= 1
+                    << bit_of(
+                        &mut kind_names,
+                        r.kind.as_str(),
+                        |n, k| n == k,
+                        |k| k.to_string(),
+                    );
+                let answer = (
+                    r.status,
+                    r.rare()
+                        .error_body
+                        .as_deref()
+                        .and_then(crate::signals::s3_code),
+                );
+                statuses[i] |= 1
+                    << bit_of(
+                        &mut status_names,
+                        answer,
+                        |n, a| n.0 == a.0 && n.1.as_deref() == a.1,
+                        |a| (a.0, a.1.map(str::to_string)),
+                    );
+                latencies[i] |= 1 << latency_bucket(crate::signals::took_ms(r));
+                let b = r.bucket.as_deref().unwrap_or("");
+                let k = r.key.as_deref().unwrap_or("");
+                let dir = k.rfind('/').map_or("", |at| &k[..=at]);
+                let id = *folder_of.entry((b, dir)).or_insert_with(|| {
+                    folder_names.push(crate::profile::folder_of(r));
+                    folder_names.len() as u32 - 1
+                });
+                if !folder_ids[mine..].contains(&id) {
+                    folder_ids.push(id);
+                }
             }
         }
+        folder_at.push(folder_ids.len() as u32);
+        drop(folder_of);
         drop(reckoning);
         let time = crate::summary::time_account(records, &summary, &profile, header);
         let owner = crate::episode::Owners::of(&episodes);
@@ -266,6 +358,12 @@ impl Analysis {
             owner,
             kinds,
             kind_names,
+            statuses,
+            status_names,
+            latencies,
+            folder_at,
+            folder_ids,
+            folder_names,
             span,
             order: Mutex::new(None),
         }
@@ -321,15 +419,64 @@ impl Analysis {
                     None if self.kind_names.len() >= 63 => 1u64 << 63,
                     None => 0,
                 });
+        // a row of the statuses as a bit, as a kind is
+        let status_bit = key.status.as_ref().map(|want| {
+            match self
+                .status_names
+                .iter()
+                .position(|(s, c)| *s == want.status && *c == want.code)
+            {
+                Some(b) => 1u64 << b,
+                None if self.status_names.len() >= 63 => 1u64 << 63,
+                None => 0,
+            }
+        });
+        // the bucket its upper edge names (none: the last)
+        let latency_bit = key.latency.map(|(_, hi)| {
+            let last = crate::profile::LATENCY_EDGES.len() - 1;
+            1u16 << hi.map_or(last, latency_bucket)
+        });
+        // the folders under the prefix: as the run's prefixes count them, or
+        // (a stretch's, no row of the run's) every folder under it
+        let folders: Option<Vec<bool>> = key.prefix.as_deref().map(|want| {
+            let p = &self.profile;
+            let row = p.prefixes.iter().any(|x| x.prefix == want);
+            self.folder_names
+                .iter()
+                .map(|f| match row {
+                    true => {
+                        crate::profile::prefix_row(&p.prefix_groups, &p.prefixes, f) == Some(want)
+                    }
+                    false => f.starts_with(want),
+                })
+                .collect()
+        });
         let keep = |i: &u32| {
             let e = &eps[*i as usize];
+            let at = *i as usize;
             if key.failed && *e.outcome() == Outcome::Ok {
                 return false;
             }
             if let Some(bit) = kind_bit
-                && self.kinds[*i as usize] & bit == 0
+                && self.kinds[at] & bit == 0
             {
                 return false;
+            }
+            if let Some(bit) = status_bit
+                && self.statuses[at] & bit == 0
+            {
+                return false;
+            }
+            if let Some(bit) = latency_bit
+                && self.latencies[at] & bit == 0
+            {
+                return false;
+            }
+            if let Some(under) = &folders {
+                let (a, b) = (self.folder_at[at] as usize, self.folder_at[at + 1] as usize);
+                if !self.folder_ids[a..b].iter().any(|f| under[*f as usize]) {
+                    return false;
+                }
             }
             if let (Some((a, b)), Some(t0)) = (key.slice, t0)
                 && !(millis(t0, e.start) < b && millis(t0, e.end) >= a)
@@ -614,6 +761,56 @@ mod tests {
             [1799]
         );
         assert_eq!(a.episode(42).unwrap()["records"], json!([43]));
+    }
+
+    /// 34.6: a row of the statuses, a bar of the latency's histogram and a
+    /// row of the prefixes, each pressed, narrow the operations as a kind does.
+    #[test]
+    fn a_status_a_latency_bucket_and_a_prefix_narrow_the_operations() {
+        let mut s = run(300);
+        for (i, r) in s.records.iter_mut().enumerate() {
+            r.key = Some(format!("{}/k{i}", ["logs", "data/a", "data/b"][i % 3]).into());
+            r.latency_ms = if i % 10 == 0 { 600.0 } else { 3.0 };
+            if i == 7 {
+                r.status = Some(503);
+                r.rare_mut().error_body = Some("<Error><Code>SlowDown</Code></Error>".into());
+            }
+        }
+        let a = Analysis::of(&s, &RequestPrices::default());
+        let q = |json: Value| -> Query { serde_json::from_value(json).unwrap() };
+        let total = |json: Value| a.page(&q(json))["total"].as_u64().unwrap();
+        // the statuses' rows: a status and its code; none: no answer
+        assert_eq!(
+            total(json!({ "status": { "status": 503, "code": "SlowDown" } })),
+            1
+        );
+        assert_eq!(total(json!({ "status": { "status": 500 } })), 6);
+        assert_eq!(total(json!({ "status": { "status": 503 } })), 0);
+        assert_eq!(total(json!({ "status": { "status": null } })), 0);
+        // the bucket its upper edge names (500 ms to 1 s), and the last for none
+        assert_eq!(total(json!({ "latency": [500.0, 1000.0] })), 30);
+        assert_eq!(total(json!({ "latency": [2.0, 5.0] })), 270);
+        assert_eq!(total(json!({ "latency": [10000.0, null] })), 0);
+        // a prefix as the run's prefixes count it, and one of a stretch's that is no row of them
+        let rows: Vec<&str> = a
+            .profile
+            .prefixes
+            .iter()
+            .map(|p| p.prefix.as_str())
+            .collect();
+        assert!(rows.contains(&"b/logs/"), "{rows:?}");
+        assert_eq!(total(json!({ "prefix": "b/logs/" })), 100);
+        assert_eq!(total(json!({ "prefix": "b/data/" })), 200);
+        assert_eq!(total(json!({ "prefix": "b/nowhere/" })), 0);
+        // with the rest of what narrows
+        assert_eq!(
+            total(json!({ "prefix": "b/logs/", "latency": [500.0, 1000.0] })),
+            10
+        );
+        assert_eq!(
+            total(json!({ "prefix": "b/logs/", "kind": "PutObject" })),
+            15
+        );
     }
 
     #[test]

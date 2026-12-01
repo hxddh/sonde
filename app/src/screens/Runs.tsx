@@ -9,7 +9,7 @@
 // other lights up. A run also shows as a timeline, replays on another endpoint, compares
 // with another run, and opens in a window of its own.
 
-import { batch, cleanup, computed, effect, type JSX, resource, Scroll, signal, untracked, View, type ViewRef } from "nsh";
+import { batch, cleanup, computed, effect, type JSX, keymap, resource, Scroll, signal, untracked, View, type ViewRef } from "nsh";
 import { ResizablePanel, ResizablePanelGroup, type DataTableRef } from "nsh/base";
 import { isAvailable, type MenuItem, Window } from "nsh/desktop";
 import { count, duration, moments } from "../format";
@@ -18,16 +18,17 @@ import { analysis } from "../analysis";
 import { pagedOperations } from "../paged";
 import { api } from "../native";
 import { applyDemoFix, isDemoJob } from "../demo";
-import { type PlaceCommand, offerCommands, away, chooseBucket, copy, endpoints, findingOnOpen, go, newRunAsked, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
-import type { Diagnosis, LogLine, Observation, RunInfo, RunView } from "../types";
+import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
+import type { Diagnosis, LogLine, Observation, RunInfo, RunView, StatusPick } from "../types";
 import { CompareView, ReplayDialog } from "../ui/compare";
 import { iconSvg } from "../ui/icon";
 import { Await, BREAK, Button, Empty, IconButton, More, Notice, PanelHeader, popupMenu, Recoverable, Segmented, RunSkeleton, SidePanel, SIZES, SPLIT_HANDLE, SPLIT_GAP, PANE, windowFace, glideLayout } from "../ui/kit";
 import { Toaster } from "../ui/toast";
+import { paletteOpen } from "../ui/palette";
 import { fileName, removeRun, rename, RenameDialog, runName, shareRun } from "../ui/manage";
 import { rememberedSize } from "../ui/sizes";
 import { linesOf, OperationDetail, OperationsTable, OutputTable, RecordingNote, RunHeader, RunList } from "../ui/runparts";
-import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, operationsText, runMeta, storeFixOf } from "../ui/runview";
+import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, layoutFormat, layoutRoot, operationsText, placeOf, runMeta, sharedFolder, storeFixOf } from "../ui/runview";
 import { episodeTitle } from "../phrases";
 import { heldByCheck, programOf, ranCommand } from "../ui/runview";
 import { HistoryPane, scenarioLabel } from "../ui/history";
@@ -36,7 +37,7 @@ import { ConfirmRunDialog } from "../ui/external";
 import type { Confirmed } from "../types";
 import { SinceRun, sinceLastOf, statesOf } from "../ui/fixloop";
 import { type GroupBy, GROUP_BY, SplitTable } from "../ui/split";
-import { TimePane } from "../ui/profile";
+import { latencyWords, statusWords, TimePane } from "../ui/profile";
 import type { SignalId } from "../signals";
 import { RunShape, SHAPE_STRIP, TICK_ROOM, faultMoments, began } from "../ui/plots";
 import { RecordDetail } from "../ui/request";
@@ -76,6 +77,11 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const filter = signal<number | null>(null);
   // a kind of request chosen (Group by's row, the Time pane's by-kind table): the operations that sent one
   const kind = signal<string | null>(null);
+  // a row of the statuses, a bar of the latency's histogram, a row of the prefixes (the Time pane's): the operations
+  // that got that answer, sent a request that took that long, went under that prefix
+  const status = signal<StatusPick | null>(null);
+  const latency = signal<[number, number | null] | null>(null);
+  const prefix = signal<string | null>(null);
   const compareWith = signal<string | null>(null);
   const replaying = signal(false);
   const tryingFaults = signal(false);
@@ -237,11 +243,23 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     const w = window();
     const k = kind();
     const failed = failedIn() !== null;
-    // a finding, a slice or a kind chosen narrows the operations: they show, not their groups
-    if (f !== null || w || k !== null) untracked(() => groupBy.set("none"));
+    const st = status();
+    const lat = latency();
+    const pre = prefix();
+    // a finding, a slice, a kind, an answer, a latency or a prefix chosen narrows the operations: they show, not their groups
+    if (f !== null || w || k !== null || st || lat || pre !== null) untracked(() => groupBy.set("none"));
     untracked(() => {
-      const { finding: _, slice: __, kind: ___, failed: ____, ...kept } = source.query();
-      source.ask({ ...kept, ...(f === null ? {} : { finding: f }), ...(w ? { slice: w } : {}), ...(k === null ? {} : { kind: k }), ...(failed ? { failed: true } : {}) });
+      const { finding: _, slice: __, kind: ___, failed: ____, status: _st, latency: _lat, prefix: _pre, ...kept } = source.query();
+      source.ask({
+        ...kept,
+        ...(f === null ? {} : { finding: f }),
+        ...(w ? { slice: w } : {}),
+        ...(k === null ? {} : { kind: k }),
+        ...(failed ? { failed: true } : {}),
+        ...(st ? { status: st } : {}),
+        ...(lat ? { latency: lat } : {}),
+        ...(pre === null ? {} : { prefix: pre }),
+      });
     });
   });
 
@@ -329,7 +347,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   );
 
   /** The operation's commands: native menus where there are any. */
-  const operationActions = (i: number): { label: string; icon: "copy" | "file" | "scroll-text"; run: () => void }[] => {
+  const operationActions = (i: number): { label: string; icon: "copy" | "file" | "scroll-text" | "boxes"; run: () => void }[] => {
     const e = view() ? source.episode(i) : null;
     if (!e) return [];
     const targets = () => {
@@ -342,6 +360,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     return [
       { label: t("runs.copyTitle"), icon: "copy", run: () => copy(episodeTitle(e)) },
       { label: t("runs.copyKeys"), icon: "file", run: () => copy([...new Set(targets())].join("\n")) },
+      // a table Layouts decodes: its root there
+      ...(layoutFormat(e) ? [{ label: t("runs.openLayout", { format: layoutFormat(e)! }), icon: "boxes" as const, run: () => openLayout(i) }] : []),
     ];
   };
   const operationMenu = (i: number) => {
@@ -434,7 +454,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       when={record()}
       else={
         <If when={episode()} else={<If when={diagnosis()} else={<Empty icon="list-filter" text={t("runs.pickOperation")} />}>{(d) => fix(d)}</If>}>
-          {(e) => <OperationDetail path={props.path} episode={e()} shared={view()?.sharedNotes ?? []} onRecord={(id) => rec.set(id)} onBack={back ? () => op.set(null) : undefined} />}
+          {(e) => <OperationDetail path={props.path} episode={e()} shared={view()?.sharedNotes ?? []} onRecord={(id) => rec.set(id)} onBack={back ? () => op.set(null) : undefined} onLayout={layoutFormat(e()) ? () => openLayout(e().index) : undefined} />}
         </If>
       }
     >
@@ -444,7 +464,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
 
   let opsAnchor: ViewRef | undefined;
   // Group by, from the operations' title: each operation, or the operations split by a dimension
-  const groupTo = (g: GroupBy) => batch(() => (g !== "none" && (filter.set(null), stretch.set(null), kind.set(null)), groupBy.set(g)));
+  const groupTo = (g: GroupBy) => batch(() => (g !== "none" && (filter.set(null), stretch.set(null), kind.set(null), status.set(null), latency.set(null), prefix.set(null)), groupBy.set(g)));
   const groupMenu = () => GROUP_BY.map((g) => ({ label: t(`split.by.${g}`), checked: groupBy() === g, onSelect: () => groupTo(g) }));
   // (each part is given the view as an accessor and reads it where it draws: a live run's
   // pane is not rebuilt each second, so a stretch zoomed to or a finding chosen stays)
@@ -481,17 +501,37 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     const to = storeFixOf(o);
     if (!v || !to) return;
     try {
-      const first = o.operations[0] === undefined ? null : api.runs.episode(props.path, o.operations[0]);
-      const id = first?.records[0];
-      const rec = id === undefined ? null : await api.runs.record(props.path, id);
-      const ep = v.header.endpoint;
-      batch(() => {
-        if (ep === "demo" || endpoints().some((e) => e.id === ep)) useEndpoint(ep);
-        if (rec?.bucket) chooseBucket(rec.bucket);
-        go(to);
-      });
+      // the uploads' bucket, and the folder they share (the first of them, a few dozen at most, read)
+      const firsts = o.operations.slice(0, 50).flatMap((i) => api.runs.episode(props.path, i)?.records.slice(0, 1) ?? []);
+      const rows = firsts.length ? api.runs.records(props.path, firsts) : [];
+      const place = rows.length ? placeOf(rows[0].target) : null;
+      const under = rows.map((r) => placeOf(r.target)).filter((p) => p.bucket === place?.bucket);
+      openInBuckets(to, place?.bucket ?? null, sharedFolder(under.map((p) => p.key)));
     } catch (e) {
       report(e);
+    }
+  };
+  /** A section of Buckets, on the store the run went to, a bucket and a prefix of it. */
+  const openInBuckets = (to: "multipart" | "layouts", b: string | null, under: string) => {
+    const ep = view()?.header.endpoint;
+    batch(() => {
+      if (ep && (ep === "demo" || endpoints().some((e) => e.id === ep))) useEndpoint(ep);
+      if (b) {
+        chooseBucket(b);
+        storePrefix.set(under);
+      }
+      go(to);
+    });
+  };
+  /** An operation of a table sonde decodes (SlateDB, Iceberg): Buckets' Layouts, at the table's root. */
+  const openLayout = (i: number) => {
+    const e = view() ? source.episode(i) : null;
+    if (!e || !layoutFormat(e)) return;
+    try {
+      const root = layoutRoot(e, api.runs.records(props.path, e.records.slice(0, 64)).map((r) => r.target));
+      if (root) openInBuckets("layouts", root.bucket, root.root);
+    } catch (err) {
+      report(err);
     }
   };
 
@@ -538,10 +578,10 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     </If>
   );
   const body = (v: () => RunView) => {
-    if (pane() === "time") return <TimePane view={v()} groupBy={groupBy() === "none" ? null : (groupBy() as Exclude<GroupBy, "none">)} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} />;
+    if (pane() === "time") return <TimePane view={v()} groupBy={groupBy() === "none" ? null : (groupBy() as Exclude<GroupBy, "none">)} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} status={status()} onStatus={(x) => batch(() => (status.set(x), x !== null && pane.set("operations")))} latency={latency()} onLatency={(x) => batch(() => (latency.set(x), x !== null && pane.set("operations")))} prefix={prefix()} onPrefix={(x) => batch(() => (prefix.set(x), x !== null && pane.set("operations")))} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} />;
     if (pane() === "runs" && !v().trial) return <HistoryPane path={props.path} onOpen={open} onTrials={(only) => batch(() => { trialOnly.set(only); tryingFaults.set(true); })} />;
-    // a program that ended having sent nothing: how to point it at sonde
-    if (!live() && v().operationsTotal === 0 && lastRun()?.path === props.path) return <NoRequests />;
+    // a run that ended having sent nothing, whichever way it was opened: how to point its program at sonde
+    if (!live() && v().operationsTotal === 0) return <NoRequests command={v().header.command ?? ""} last={lastRun()?.path === props.path ? lastRun() : null} />;
     // Output: the program's output (its terminal, while it runs) beside the operations, each lighting up the other
     if (pane() === "output" && (live() || hasOutput()))
       return (
@@ -609,23 +649,46 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     </View>
   );
 
+  /** What the Time pane's presses narrow the operations to, in words: a kind, an answer, a latency, a prefix. */
+  const picked = () => {
+    const st = status();
+    const lat = latency();
+    return [kind(), st ? statusWords(st) : null, lat ? latencyWords(lat) : null, prefix()].filter((x): x is string => !!x);
+  };
   const filterNote = () => {
     const v = view();
     const f = narrowedTo();
     const w = window();
-    const k = kind();
-    if (!v || (f === null && !w && k === null)) return null;
+    const by = picked();
+    if (!v || (f === null && !w && by.length === 0)) return null;
     const n = source.total();
     // what narrows them first, then how many of how many
     const of = t("runs.filtered", { n: count(n), of: count(v.operationsTotal) });
-    return [k, failedIn() ? t("runs.failedOnly") : null, w ? `+${duration(w[0])} – +${duration(w[1])}` : null, of].filter(Boolean).join(" · ");
+    return [...by, failedIn() ? t("runs.failedOnly") : null, w ? `+${duration(w[0])} – +${duration(w[1])}` : null, of].filter(Boolean).join(" · ");
   };
+  /** Lets go of everything that narrows the operations: the chip's ✕, Escape, the palette. */
+  const clearFilter = () => batch(() => (filter.set(null), stretch.set(null), kind.set(null), failedIn.set(null), status.set(null), latency.set(null), prefix.set(null)));
+  const filtered = () => filterNote() !== null;
+  // Escape lets it go where nothing else has Escape: no dialog, no inspector, no comparison open
+  const escapes = () => filtered() && !inspecting() && !compareWith() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
+  // (heard wherever the focus is, and passed on: on Linux the keyboard rests in a field, FocusRest, when no other has it)
+  keymap.bind("escape", () => void (untracked(escapes) && clearFilter()), { when: "always", passThrough: true });
+  // (a run's own window has no palette)
+  if (!props.inWindow)
+    offerCommands(
+      () => t("palette.run"),
+      () => [
+        ...(filtered() ? [{ id: "run-clear-filter", label: t("runs.clearFilter"), icon: "x" as const, run: clearFilter }] : []),
+        // the operation shown, of a table Layouts decodes: its root there
+        ...(episode() && layoutFormat(episode()!) ? [{ id: "run-open-layout", label: t("runs.openLayout", { format: layoutFormat(episode()!)! }), icon: "boxes" as const, run: () => openLayout(episode()!.index) }] : []),
+      ],
+    );
 
   const chip = () => (
     <If when={filterNote()}>
       {(n) => (
         // what narrows the operations, and the press that lets it go
-        <Button small variant="outline" icon="x" label={n()} tip={t("runs.clearFilter")} onPress={() => batch(() => (filter.set(null), stretch.set(null), kind.set(null), failedIn.set(null)))} testID="clear-filter" />
+        <Button small variant="outline" icon="x" label={n()} tip={t("runs.clearFilter")} onPress={clearFilter} testID="clear-filter" />
       )}
     </If>
   );
@@ -662,7 +725,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
         {tabs()}
         <View class="flex-1" />
         {/* what narrows the operations, said where they are; and how they are grouped, its ✕ the way back */}
-        <If when={pane() === "operations" || pane() === "output"} else={<If when={pane() === "time"}>{timeChip()}</If>}>
+        {/* (on the Time pane: what its presses narrowed the operations to, else the stretch of time) */}
+        <If when={pane() === "operations" || pane() === "output" || (pane() === "time" && picked().length > 0)} else={<If when={pane() === "time"}>{timeChip()}</If>}>
           {chip()}
           <If when={pane() === "operations" && groupBy() !== "none"}>
             <Button small variant="outline" icon="x" label={`${t("split.groupBy")}: ${t(`split.by.${groupBy()}`)}`} tip={t("split.by.none")} onPress={() => groupBy.set("none")} testID="clear-group" />
