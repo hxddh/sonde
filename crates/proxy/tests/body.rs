@@ -639,3 +639,105 @@ async fn a_control_document_framed_unsigned_sent_http_chunked_is_held_as_one_sen
     })
     .await;
 }
+
+/// An unsigned `aws-chunked` body sent with HTTP's own chunked transfer and
+/// no `x-amz-decoded-content-length` is read whole: its record's size is the
+/// payload counted, not the framing it came in (before 34.6.0 it was the
+/// framing's length).
+#[tokio::test]
+async fn an_unsigned_aws_chunked_body_that_says_no_payload_length_is_recorded_by_its_payload() {
+    bounded(async {
+        let (store, proxy, log) = setup(None).await;
+        let chunked_req = |method: &str, target: &str, body: &[u8]| {
+            let extra = [
+                ("content-encoding", "aws-chunked".to_string()),
+                ("x-amz-trailer", "x-amz-checksum-crc32".to_string()),
+                ("transfer-encoding", "chunked".to_string()),
+            ];
+            let mut req = head(&proxy, method, target, UNSIGNED_TRAILER, &extra).into_bytes();
+            req.extend(format!("{:x}\r\n", body.len()).into_bytes());
+            req.extend(body);
+            req.extend(b"\r\n0\r\n\r\n");
+            req
+        };
+        let data = payload(100 << 10);
+        let body = framed(&data, UNSIGNED_TRAILER, true);
+        let answer = exchange(&proxy, &chunked_req("PUT", "/data/obj", &body), Then::Waits).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert_eq!(
+            record_of(&log, "obj").await.request_bytes,
+            Some(data.len() as u64)
+        );
+        // a control document, read early
+        let doc = "<Delete><Object><Key>obj</Key></Object></Delete>";
+        let body = framed(doc.as_bytes(), UNSIGNED_TRAILER, true);
+        let answer = exchange(
+            &proxy,
+            &chunked_req("POST", "/data?delete", &body),
+            Then::Waits,
+        )
+        .await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        let r = log
+            .snapshot()
+            .into_iter()
+            .find(|r| r.kind == "DeleteObjects")
+            .unwrap();
+        assert_eq!(r.request_bytes, Some(doc.len() as u64));
+        assert_eq!(store.sent("POST").len(), 1);
+    })
+    .await;
+}
+
+/// A control document sent without a length is read early to 4 MiB and its
+/// framing, not to the most one body may take (1 GiB): one past it is
+/// refused, unsent and unkept. A signed one that says a payload past 4 MiB is
+/// not read early either, nor kept.
+#[tokio::test]
+async fn a_control_document_sent_without_a_length_is_read_no_further_than_4_mib() {
+    bounded(async {
+        let (store, proxy, log) = setup(None).await;
+        let mut doc = String::from("<Delete>");
+        while doc.len() <= 5 << 20 {
+            doc.push_str("<Object><Key>some/long/key/name/0123456789</Key></Object>");
+        }
+        doc.push_str("</Delete>");
+        let extra = [("transfer-encoding", "chunked".to_string())];
+        let mut req = head(&proxy, "POST", "/data?delete", "UNSIGNED-PAYLOAD", &extra).into_bytes();
+        for c in doc.as_bytes().chunks(64 << 10) {
+            req.extend(format!("{:x}\r\n", c.len()).into_bytes());
+            req.extend(c);
+            req.extend(b"\r\n");
+        }
+        req.extend(b"0\r\n\r\n");
+        let answer = exchange(&proxy, &req, Then::Waits).await;
+        refused(&answer, "IncompleteBody", "a chunked batch past 4 MiB");
+        assert!(store.sent("POST").is_empty(), "not sent");
+        let r = log
+            .snapshot()
+            .into_iter()
+            .find(|r| r.kind == "DeleteObjects")
+            .unwrap();
+        assert!(r.rare().request_body.is_none(), "not kept");
+
+        // signed, said past 4 MiB: sent on, its document unkept
+        let body = framed(doc.as_bytes(), SIGNED, true);
+        let extra = [
+            ("content-encoding", "aws-chunked".to_string()),
+            ("x-amz-decoded-content-length", doc.len().to_string()),
+            ("content-length", body.len().to_string()),
+        ];
+        let mut req = head(&proxy, "POST", "/data?delete", SIGNED, &extra).into_bytes();
+        req.extend(body);
+        let answer = exchange(&proxy, &req, Then::Waits).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        let kept = log
+            .snapshot()
+            .into_iter()
+            .filter(|r| r.kind == "DeleteObjects")
+            .filter(|r| r.rare().request_body.is_some())
+            .count();
+        assert_eq!(kept, 0);
+    })
+    .await;
+}

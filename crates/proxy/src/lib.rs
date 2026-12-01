@@ -1828,14 +1828,23 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
     let mut body = Some(body);
     let mut early: Option<Bytes> = None;
     let mut body_hash: Option<String> = None;
+    // the payload of an unsigned aws-chunked body read whole, when it said
+    // none (`x-amz-decoded-content-length`): the record's size, not its framing
+    let mut decoded: Option<u64> = None;
     if has_body
         && reqlog::is_control_operation(&operation)
-        && (streaming_sig || length.is_none_or(|n| n <= CONTROL_MAX as u64))
+        && length.is_none_or(|n| n <= CONTROL_MAX as u64)
+        && declared.is_none_or(|d| d <= CONTROL_MAX as u64)
     {
-        let limit = if streaming_sig || length.is_none() {
-            reserved
-        } else {
-            CONTROL_MAX
+        // a control document, however it is framed, is read to 4 MiB of
+        // payload and its framing, never to the most one body may take
+        let limit = match length {
+            Some(_) => CONTROL_MAX,
+            None => reserve(
+                &shared.cfg,
+                None,
+                Some(declared.unwrap_or(CONTROL_MAX as u64)),
+            ),
         };
         // the document read once, here, however it came (a length or HTTP
         // chunked): an unsigned aws-chunked one is held to its framing and to
@@ -1844,6 +1853,7 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
             if unsigned_chunks {
                 let d = chunked::decode(&raw).map_err(BodyError::framing)?;
                 BodyError::length(declared, d.payload.len() as u64)?;
+                decoded = Some(d.payload.len() as u64);
             }
             Ok(raw)
         });
@@ -2079,7 +2089,8 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
             }
             let hash = sigv4::sha256_hex(&payload);
             let n = payload.len() as u64;
-            if reqlog::is_control_operation(&operation) {
+            // kept as one read early is: a document past 4 MiB goes unkept
+            if reqlog::is_control_operation(&operation) && payload.len() <= CONTROL_MAX {
                 record.rare_mut().request_body =
                     Some(String::from_utf8_lossy(&payload).into_owned());
             }
@@ -2136,24 +2147,32 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
                     };
                     // an unsigned aws-chunked body, whole in hand: held to its
                     // framing and its payload as one sent with a length is
-                    if unsigned_chunks
-                        && let Err(e) = chunked::decode(&raw)
+                    if unsigned_chunks {
+                        let got = chunked::decode(&raw)
                             .map_err(BodyError::framing)
-                            .and_then(|d| BodyError::length(declared, d.payload.len() as u64))
-                    {
-                        let msg = e.message();
-                        record.rare_mut().transport_error = Some(msg.clone());
-                        held.push(record);
-                        return Ok(xml_error(400, e.code, &msg));
+                            .and_then(|d| {
+                                let got = d.payload.len() as u64;
+                                BodyError::length(declared, got).map(|()| got)
+                            });
+                        match got {
+                            Ok(got) => decoded = Some(got),
+                            Err(e) => {
+                                let msg = e.message();
+                                record.rare_mut().transport_error = Some(msg.clone());
+                                held.push(record);
+                                return Ok(xml_error(400, e.code, &msg));
+                            }
+                        }
                     }
                     let n = raw.len() as u64;
                     (hash, moved.body(raw), Some(n))
                 }
             }
         };
-    // an unsigned aws-chunked body goes as sent: its payload is what it says
+    // an unsigned aws-chunked body goes as sent: its payload is what it
+    // says, or what was counted of it when it said nothing and was read whole
     if unsigned_chunks {
-        payload_len = declared;
+        payload_len = declared.or(decoded);
     }
     record.request_bytes = payload_len.or(sent_len).into();
     held.keep(&record);
