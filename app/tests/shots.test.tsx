@@ -412,12 +412,18 @@ for (const v of variants) {
     // four tenths of the pane at a time, until it is clear of the pane's edges: its plot, then its title. A few lines
     // more give the chart's foot its room in the least window (the board builds a chart as it comes into view:
     // scrolled to it first)
-    await reach(app, "id:cost-time-chart");
-    await app.wait(500);
-    await app.hover("id:cost-over-time");
-    await app.hover("id:cost-time-chart >> role:header");
-    await app.scroll("id:time-pane", 60);
-    await charts("03ka-cost");
+    // (34.7: a run that cost under a cent has no such chart; the flows come after it)
+    for (let i = 0; i < 40 && !app.shows("id:cost-time-chart") && !app.shows("id:flows-chart"); i++) {
+      await app.scroll("id:time-pane", 300);
+      await app.wait(50);
+    }
+    if (app.shows("id:cost-time-chart")) {
+      await app.wait(500);
+      await app.hover("id:cost-over-time");
+      await app.hover("id:cost-time-chart >> role:header");
+      await app.scroll("id:time-pane", 60);
+      await charts("03ka-cost");
+    }
     // to the board's end: where requests went
     await app.scroll("id:time-pane", 4000);
     await app.waitFor("id:flows-chart");

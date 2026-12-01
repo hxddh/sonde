@@ -222,6 +222,10 @@ test("a request's inspector: the attempts of its SDK call, and how the ranged re
   // the call's two attempts, the one shown marked, the other a press away
   await app.waitFor("id:attempts", { timeout: 10000 });
   expect(app.shows("id:attempt-1")).toBe(true);
+  // (34.7) the wait between them, from the first's end to the second's start
+  expect(app.shows("text:/^→ [\\d.]+\u00a0(ms|s) →$/")).toBe(true);
+  // the request's moment, said from the run's start too
+  expect(app.shows("text:/ · \\+[\\d.]+\u00a0(ms|s)$/")).toBe(true);
   // its object read by two ranged GETs: 200 bytes of it, 50 of them twice
   await app.waitFor("id:coverage", { timeout: 10000 });
   expect(app.shows("text:/^2 ranged reads took 200.B of a .+ object \\(.+×\\); .+ of it was read more than once$/")).toBe(true);
@@ -313,7 +317,7 @@ test("a run's time: where it went, and two runs before and after", async () => {
   await app.waitFor("id:run-summary", { timeout: 10000 });
   // the shape of the run beside its figures (the example's: the run shown before it goes first)
   await app.waitFor("id:run-shape", { timeout: 10000 });
-  expect(app.shows("label:/^Waiting on S3 .* of .*; up to 8 requests in flight/")).toBe(true);
+  expect(app.shows("label:/^Waiting on the store .* of .*; up to 8 requests in flight/")).toBe(true);
   // the header's figures in one line, the four signals and in flight, each said with what it counts; a press opens
   // the signal's chart on the Time pane, its detail where the pointer rests
   for (const id of ["rate", "errors", "latency", "bytes", "inFlight"]) expect(app.shows(`id:signal-${id}`)).toBe(true);
@@ -355,14 +359,16 @@ test("a run's time: where it went, and two runs before and after", async () => {
   expect(app.shows("text:/^median \\d/")).toBe(true);
   // where by prefix: one bar chart, each prefix's requests and its busiest second against S3's limit
   await reach(app, "id:prefix-use");
-  expect(app.shows("label:/^Most at .*: \\d+ requests?, \\d+\\/s at its busiest$/")).toBe(true);
+  // (34.7) a run of 467 ms has no busiest second to say: its most in one, as a count
+  expect(app.shows("label:/^Most at .*: \\d+ requests?, all within a second$/")).toBe(true);
   // what the run cost over time: its requests, its bytes out (said as egress if read from outside the region, where
-  // that is not known) and what it left stored, stacked on the one time axis
-  await reach(app, "text:What did the run cost, and when?");
-  expect(app.shows("id:cost-time-chart")).toBe(true);
-  expect(app.shows("id:cost-over-time")).toBe(true);
-  expect(app.shows("label:/^Requests .* · egress .* if read from outside the region · stored .* a month$/")).toBe(true);
+  // that is not known) and what it left stored, stacked on the one time axis — from a cent; under it the board has
+  // no such chart and "What did the requests cost?" says it
   await reach(app, "id:profile-cost");
+  if (app.shows("id:cost-time-chart")) {
+    expect(app.shows("id:cost-over-time")).toBe(true);
+    expect(app.shows("label:/^Requests .* · egress .* if read from outside the region · stored .* a month$/")).toBe(true);
+  }
   // the operations sort by how long they took
   await app.press("id:run-pane-mode-operations");
   // compared with another run: before and after
@@ -399,12 +405,20 @@ test("a program over its runs: history, a baseline, and the flows of its request
   expect(app.shows("id:history-range")).toBe(true);
   expect(app.shows("text:/^This command over [2-9] runs$/")).toBe(true);
   expect(app.shows("id:trend-requests")).toBe(true);
+  // (34.7) the CI loop's head: no sonde.toml holds the program, and the command that writes one is a press away
+  expect(app.shows("text:No sonde.toml holds this program")).toBe(true);
+  expect(app.shows("id:history-copy-init")).toBe(true);
+  // a cost written with its currency, as everywhere
+  expect(app.shows("text:/^[\\d.]+ USD per 1,000 runs$/")).toBe(true);
   await app.press("id:history-baseline");
   // a state has its verb as its label
   await app.waitFor("label:Clear baseline");
   // where its requests went
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
+  // a run of two requests: totals, no rate or percentile over time (each back as soon as a run has enough)
+  expect(app.shows("id:latency-over-time")).toBe(false);
+  expect(app.shows("id:kinds-over-time")).toBe(false);
   // how long every request took (of two: said so), and where they went, on demand
   await reach(app, "text:/^Half took .* or less; the slowest .* · of only 2 requests$/");
   await reach(app, "id:flows");
@@ -468,7 +482,7 @@ test("run again from a run: the program after a change, the newest run, shown as
   // the Runs place has no list of programs beside its runs: a program over its runs is a run's History
   expect(app.shows("id:runs-by")).toBe(false);
   // the run in a line: its time account without the counts its figures say, where most of it went in its tooltip
-  expect(app.shows("text:/^Time .*: your program's own .* · S3 round trips [^(·]*$/")).toBe(true);
+  expect(app.shows("text:/^Time .*: your program's own .* · waiting on the store [^(·]*$/")).toBe(true);
   expect(app.shows("text:/indicative/")).toBe(false);
   await app.waitFor("id:run-again", { timeout: 10000 });
   await app.press("id:run-again");

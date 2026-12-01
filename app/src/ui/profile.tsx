@@ -11,13 +11,16 @@
 import { batch, computed, effect, type JSX, List, type ListRef, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { t } from "../i18n";
 import { costColumn, count, duration, percent } from "../format";
-import { FEW, kindStats, type SignalId, signalsOf } from "../signals";
+import { FEW, handful, kindStats, type SignalId, signalsOf } from "../signals";
 import { type Range, slicesOf } from "../range";
 import type { ChartRows } from "../csv";
 import type { ProjectBudget, RunView, Signals, Split, SplitBy, StatusPick, Stretch } from "../types";
 import { Await, Button, DOT, Heading, Notice, Options, Title, EMPHASIS, SimpleTable, TEXT, TONE } from "./kit";
 import { findingMarks, StatusMark } from "./runview";
-import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid } from "./plots";
+import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows } from "./plots";
+
+/** A cent of the run's currency: under it, a run's cost has no shape over time worth a chart. */
+const CENT = 0.01;
 
 /** The board's groups, in order: never more than these four. */
 const GROUPS = ["traffic", "latency", "errors", "where"] as const;
@@ -63,8 +66,9 @@ const SIGNAL_CHART: Record<SignalId, string> = { rate: "timeline", errors: "erro
  * tone), and when the first and the last came. Every row is there: past a
  * few the table scrolls, none is left out. */
 function Statuses(props: { signals: Signals; /** the answer chosen, and a press on a row: the operations that got it (pressed again, let go) */ selected?: StatusPick | null; onSelect?: (s: StatusPick | null) => void }) {
-  const all = () => props.signals.statuses;
-  const pickOf = (x: Signals["statuses"][number]): StatusPick => ({ status: x.status, code: x.code ?? null });
+  // one row a status: a 404 with S3's code and one without (a HEAD's) are one answer
+  const all = () => statusRows(props.signals);
+  const pickOf = (x: ReturnType<typeof statusRows>[number]): StatusPick => ({ status: x.status, code: x.code ?? null, ...(x.bare ? { bare: true } : {}) });
   const chosen = () => {
     const s = props.selected;
     const i = s ? all().findIndex((x) => x.status === s.status && (x.code ?? null) === (s.code ?? null)) : -1;
@@ -321,6 +325,12 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
   // above what a run keeps of its requests, a chart of single requests is of a sample: said
   const sampled = () => (zp().samples.length < requestsOf(zp()) ? ` · ${t("plots.sampled", { n: count(zp().samples.length), of: count(requestsOf(zp())) })}` : "");
   const overTime = () => timed(p()) && shaped();
+  // a handful of requests: totals, never a rate or a percentile over time (each chart returns as the run grows)
+  const few = () => handful(sig());
+  // whether two requests ever ran at once (the stretch shown's)
+  const overlapped = () => zp().peakInFlight > 1;
+  // what the run cost: its requests, its bytes out and what it left stored a month
+  const runCost = () => p().rate.reduce((n, b) => n + (b.requestsCost ?? 0) + (b.transferCost ?? 0) + (b.storageCost ?? 0), 0);
   const failed = () => sig().errors.count + sig().errors.retriesTotal > 0;
   // the budget's lines, and how far the run is from each (a share of the run's requests for its errors)
   const errorBudget = () => (props.budget?.maxErrors != null && sig().rate.requests > 0 ? props.budget.maxErrors / sig().rate.requests : null);
@@ -364,23 +374,25 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       body: () => <RunShape profile={zp()} annotate axis marks={findingMarks(props.view)} faults={faults()} injected={props.view.injected} range={zr()} slice={fromRun(zoomFrom() ?? one())} onSlice={(i) => pick(i === null ? null : toRun(i))} focus={focus} peak={fine() ? zp().peakInFlight : sig().inFlight.peak} class={`${TICK_ROOM} mt-4 ${SHAPE} w-full`} testID="time-shape" />,
     },
     {
-      // what ran at once, what waited: each request on its lane
+      // what ran at once, what waited: each request on its lane; requests that never overlapped are one lane, said in
+      // its sentence alone (a lane of one request after another draws nothing a sentence does not say)
       id: "lanes",
       group: "traffic",
       zooms: true,
       testID: "lanes-chart",
       when: () => timed(p()) && p().samples.length > 1,
       title: () => t("lanes.title"),
-      text: () => lanesSaid(zp(), zoomMs()),
+      text: () => lanesSaid(zp(), zoomMs(), fine() ? null : sig()),
       how: () => t("lanes.hint"),
-      body: () => <Lanes profile={zp()} domainMs={zoomMs()} onRequest={props.onRequest} focus={focus} injected={props.view.injected} />,
+      body: () => (overlapped() ? <Lanes profile={zp()} domainMs={zoomMs()} onRequest={props.onRequest} focus={focus} injected={props.view.injected} /> : <View testID="lanes-apart" />),
     },
     {
       // bodies a second, each way
       id: "bytes",
       group: "traffic",
       zooms: true,
-      when: () => overTime() && sig().bytes.upBytes + sig().bytes.downBytes > 0,
+      // (a rate: a handful of requests has none; their bytes are the header's and the sizes')
+      when: () => overTime() && !few() && sig().bytes.upBytes + sig().bytes.downBytes > 0,
       title: () => t("bytesTime.title"),
       text: () => bytesSaid(zs(), zr()),
       how: () => t("bytesTime.hint"),
@@ -445,7 +457,8 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       id: "latency",
       group: "latency",
       zooms: true,
-      when: () => overTime(),
+      // percentiles over time: of a handful of requests there are none to tell (the histogram counts them)
+      when: () => overTime() && !few(),
       title: () => t("latencyTime.title"),
       text: () => latencySaid(zp(), zr()),
       // (no slice with a tail: said, rather than a band named and not drawn)
@@ -472,7 +485,8 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       id: "kinds",
       group: "latency",
       zooms: true,
-      when: () => overTime() && kindRates(p()).length > 0,
+      // (two kinds at least: one kind's line is the latency's own; and percentiles, of enough requests)
+      when: () => overTime() && !few() && kindRates(p()).length >= 2,
       title: () => t("kinds.title"),
       text: () => kindsSaid(zp(), zoomMs()),
       how: () => t("kinds.hint"),
@@ -553,7 +567,8 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       text: () => errorRateSaid(zs(), zr()) + (props.budget?.maxErrors != null ? budgetSaid("errors", sig().errors.count > props.budget.maxErrors, { n: count(sig().errors.count), budget: count(props.budget.maxErrors) }) : ""),
       how: () => t("errorRate.hint"),
       rows: () => ({ columns: ["ms", "requests", "failed"], rows: zs().errors.series.map((x, i) => [slotMs(zs(), i), Math.round(((zs().rate.series[i] ?? 0) * zs().binMs) / 1000), x]) }),
-      body: () => <ErrorRate signals={zs()} range={zr()} focus={focus} budgetShare={errorBudget()} />,
+      // a handful of requests has no rate to draw: its sentence says how many of how many
+      body: () => (few() ? <View testID="error-rate-few" /> : <ErrorRate signals={zs()} range={zr()} focus={focus} budgetShare={errorBudget()} />),
     },
     { id: "statuses", group: "errors", stretched: true, when: () => sig().statuses.length > 0, title: () => t("statuses.title"), text: () => statusesSaid(sa()), how: () => t("statuses.hint"), body: () => <Statuses signals={sa()} selected={props.status} onSelect={props.onStatus} /> },
     // --- where: which prefixes, at what cost, on which path
@@ -574,7 +589,8 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       group: "where",
       zooms: true,
       testID: "cost-time-chart",
-      when: () => overTime() && p().rate.some((b) => (b.requestsCost ?? 0) + (b.transferCost ?? 0) + (b.storageCost ?? 0) > 0),
+      // a run that cost under a cent has nothing to show over its time: "What did the requests cost?" says it
+      when: () => overTime() && runCost() >= CENT,
       title: () => t("costTime.title"),
       text: () => costTimeSaid(zp(), zr()),
       how: () => t("costTime.hint"),
@@ -582,7 +598,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       rows: () => ({ columns: ["ms", "requests", "transfer", "storage_a_month"], rows: zp().rate.map((b, i) => [slotMs(zp(), i), b.requestsCost ?? 0, b.transferCost ?? 0, b.storageCost ?? 0]) }),
       body: () => <CostOverTime profile={zp()} range={zr()} focus={focus} />,
     },
-    { id: "cost", group: "where", stretched: true, when: () => sig().cost.kinds.some((x) => x.cost > 0), title: () => t("costBy.title"), text: () => costSaid(sa()), how: () => t("costBy.hint"), body: () => <CostBy signals={sa()} /> },
+    { id: "cost", group: "where", stretched: true, when: () => sig().cost.kinds.some((x) => x.cost > 0), title: () => t("costBy.title"), text: () => costSaid(sa(), sel() ? null : p().cost), how: () => t("costBy.hint"), body: () => <CostBy signals={sa()} /> },
     { id: "heat", group: "where", zooms: true, when: () => !!p().heat?.length, title: () => t("heat.title"), text: () => heatSaid(zp(), zr()), how: () => t("heat.hint"), legend: () => heatLegend(zp().heat.filter((c) => !zr() || (c.bin >= zr()![0] && c.bin <= zr()![1])).map((c) => c.n)), body: () => <Heat profile={zp()} range={zr()} /> },
     { id: "flows", group: "where", wide: true, stretched: true, testID: "flows-chart", when: () => !!p().flows?.length, title: () => t("flows.title"), text: () => flowsSaid(pa()), how: () => t("flows.hint"), body: () => <Flows profile={pa()} /> },
   ];

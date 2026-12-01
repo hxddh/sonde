@@ -424,7 +424,7 @@ export function ChartNote(props: { children: JSX.Element; gutter?: boolean; test
 
 /** A chart in its frame, the same for every chart: what it asks (`title`,
  * the card's whole width), a sentence that answers it (`text`, computed from
- * what it draws: one line, the whole of it with how to read it; whole, where there is no how), how it is cut (`action`, a row of its
+ * what it draws: two lines at most, the whole of it with how to read it; whole, where there is no how), how it is cut (`action`, a row of its
  * own under the sentence), how to read it (`how`: the title opens it, in a popover); the plot, its `legend` at the
  * plot's left edge (`gutter` for a chart of rows), and `empty` said in the plot's room when there is nothing to
  * draw. */
@@ -445,9 +445,9 @@ export function Chart(props: { title: string; text?: string; how?: string; actio
         <If when={props.figure}>
           <View class="flex-row items-center">{props.figure}</View>
         </If>
-        {/* the answer, in a line where the title opens the whole of it; whole where it does not (a trend card's) */}
+        {/* the answer, wrapping to two lines where the title opens the whole of it; whole where it does not (a trend card's) */}
         <If when={props.text}>
-          <Text testID="chart-text" accessibilityLabel={props.text} class={`tabular-nums ${TEXT.note} ${props.how ? "line-clamp-1" : ""}`}>{props.text}</Text>
+          <Text testID="chart-text" accessibilityLabel={props.text} class={`tabular-nums ${TEXT.note} ${props.how ? "line-clamp-2" : ""}`}>{props.text}</Text>
         </If>
       </View>
       <If when={props.action}>

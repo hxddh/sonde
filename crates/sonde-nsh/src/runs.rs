@@ -168,6 +168,73 @@ fn policy_of(name: &str) -> Result<Policy, String> {
 }
 
 /// The project a run in `dir` is of: its `sonde.toml`, or none.
+/// A path as a person reads it: under their home folder, from `~`.
+fn home_short(p: &Path) -> String {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    match home.map(std::path::PathBuf::from) {
+        Some(h) if !h.as_os_str().is_empty() => match p.strip_prefix(&h) {
+            Ok(rest) => Path::new("~").join(rest).to_string_lossy().into_owned(),
+            Err(_) => p.to_string_lossy().into_owned(),
+        },
+        _ => p.to_string_lossy().into_owned(),
+    }
+}
+
+/// The `sonde.toml` that holds a program, and what its `[check]` holds it
+/// to: `{ path, maxRequests, maxErrors, maxWaitingMs, maxTransferBytes,
+/// baseline, tolerance, findings, expect }` (a limit it does not give, null;
+/// `findings` the findings it knows, `expect` those kept on purpose).
+fn held_by(
+    p: &sonde_analysis::project::Project,
+    check: &sonde_analysis::project::Check,
+) -> JsonValue {
+    json!({
+        "path": p.path.as_deref().map(home_short),
+        "maxRequests": check.max_requests,
+        "maxErrors": check.max_errors,
+        "maxWaitingMs": check.max_waiting_ms().ok().flatten(),
+        "maxTransferBytes": check.max_transfer_bytes().ok().flatten(),
+        "baseline": check.baseline,
+        "tolerance": check.tolerance,
+        "findings": check.findings.len(),
+        "expect": check.expect.len(),
+    })
+}
+
+/// The GitHub Action's step that records a run's program and checks it, as
+/// `sonde check --init` prints it (docs/ci.md): the action at this sonde's
+/// major version, the program's own command and the store it ran against;
+/// and the command that writes a `sonde.toml` from the run. `{ step, init }`.
+fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
+    let major = env!("CARGO_PKG_VERSION")
+        .split('.')
+        .next()
+        .unwrap_or_default();
+    let command = h.command.clone().unwrap_or_else(|| "<your command>".into());
+    let store = match h.endpoint.as_str() {
+        "" => None,
+        "demo" => Some("--demo".to_string()),
+        // a store given by its URL: the runner's own, from the repository's variables
+        "adhoc" => Some("--url ${{ vars.S3_URL }}".to_string()),
+        e => Some(format!(
+            "-e {}",
+            sonde_analysis::program::shell_join(&[e.into()])
+        )),
+    };
+    let mut step = vec![
+        format!("- uses: hxddh/sonde@v{major}"),
+        "  with:".to_string(),
+        format!("    run: {command}"),
+    ];
+    if let Some(r) = store {
+        step.push(format!("    run-args: {r}"));
+    }
+    json!({
+        "step": step.join("\n"),
+        "init": format!("sonde check {} --init", sonde_analysis::program::shell_join(&[path.into()])),
+    })
+}
+
 fn project_in(dir: Option<&Path>) -> Result<Option<sonde_analysis::project::Project>, String> {
     match dir {
         Some(d) => sonde_analysis::project::of(d).map_err(err_msg),
@@ -2639,10 +2706,12 @@ impl Runs {
                 .map(|name| dir.join(name))
                 .filter(|p| p.is_file());
             // the project's [check], as `sonde check` reads it for this run
-            let project = header
+            let found = header
                 .as_ref()
-                .and_then(|h| sonde_analysis::project::of_run(h, None))
-                .map(|p| p.file.check)
+                .and_then(|h| sonde_analysis::project::of_run(h, None));
+            let project = found
+                .as_ref()
+                .map(|p| p.file.check.clone())
                 .unwrap_or_default();
             let tolerance = project
                 .tolerance
@@ -2768,8 +2837,14 @@ impl Runs {
             let since = base_point
                 .as_ref()
                 .and_then(|b| sonde_analysis::program::since(&dated, b, tolerance));
+            // the CI loop: the sonde.toml that holds the program, what it
+            // holds it to, and the GitHub Action's step that runs it
+            let held = found.as_ref().map(|p| held_by(p, &project));
+            let ci = header.as_ref().map(|h| ci_of(h, &path));
             Ok(json!({
                 "program": key,
+                "project": held,
+                "ci": ci,
                 // the key the runs are grouped by, and this run's command whole
                 "command": command,
                 "runs": runs,

@@ -9,9 +9,9 @@ import { bytes, cost, count, duration, percent, transfer } from "../../format";
 import { t } from "../../i18n";
 import type { Profile, Signals } from "../../types";
 import { FEW } from "../../signals";
-import { pressedRow, AXIS_LABEL, CROSS_BAND, CROSS_LINE, ChartTip, type Focus, GUTTER, GUTTER_CHARS, GUTTER_SCALE, GUTTER_SCALE_END, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, PITCH, PLOT, ROW_FIGURE, ROW_FIGURE_BEFORE, ROW_LABEL, TICK_ROOM, axisName, decades, groupName, injectedLegend, log10, nearest, pct, rowsHeight, tipValue, toneOf, tones, tail, type LegendItem, OUTCOMES, TimeAxis, ValueAxis, runSpan, BARS, DASH, FOCUS_RULE, GRID, HEADROOM, STRIP, STROKE, TIP, CELLS, HOVER, sinceTick, slotMs, Budget, budgetTop, HEAT_RAMP, ZERO_SLIVER } from "./system";
+import { pressedRow, ChartNote, AXIS_LABEL, CROSS_BAND, CROSS_LINE, ChartTip, type Focus, GUTTER, GUTTER_CHARS, GUTTER_SCALE, GUTTER_SCALE_END, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, PITCH, PLOT, ROW_FIGURE, ROW_FIGURE_BEFORE, ROW_LABEL, TICK_ROOM, axisName, decades, groupName, injectedLegend, log10, nearest, pct, rowsHeight, tipValue, toneOf, tones, tail, type LegendItem, OUTCOMES, TimeAxis, ValueAxis, runSpan, BARS, DASH, FOCUS_RULE, GRID, HEADROOM, STRIP, STROKE, TIP, CELLS, HOVER, sinceTick, slotMs, Budget, budgetTop, HEAT_RAMP, ZERO_SLIVER } from "./system";
 import { textual, SimpleTable, TEXT } from "../kit";
-import { kindRates, scatterSaid } from "./answers";
+import { fewMark, kindRates, requestsIn, scatterSaid } from "./answers";
 
 /** The two tones of latency's bands: the body of the requests (median to
  * p95) and their tail (p95 to p99). */
@@ -462,7 +462,8 @@ export function RequestScatter(props: { profile: Profile; by: "time" | "size"; d
           </If>
         </Plot>
         {/* every colour a dot may have, named: the outcomes this stretch holds, and a scenario's answers */}
-        <Legend items={[...OUTCOMES.filter((o) => rows().some((r) => r.tone === o.tone)).map((o) => ({ label: t(o.key), swatch: o.swatch })), ...injectedLegend(props.injected), { label: `${t("scatter.p95Line")} ${duration(props.profile.p95Ms ?? 0)}`, swatch: "border-muted-foreground", line: "dashed" }]} />
+        {/* (a p95 of a handful is one of them: marked, as every percentile of fewer than FEW) */}
+        <Legend items={[...OUTCOMES.filter((o) => rows().some((r) => r.tone === o.tone)).map((o) => ({ label: t(o.key), swatch: o.swatch })), ...injectedLegend(props.injected), { label: `${t("scatter.p95Line")} ${duration(props.profile.p95Ms ?? 0)}${fewMark(requestsIn(props.profile))}`, swatch: "border-muted-foreground", line: "dashed" }]} />
       </BaseButton>
     </If>
   );
@@ -522,7 +523,14 @@ export function FirstByte(props: { signals: Signals; max?: number }) {
  * slice. Which kind got slow, and when (v21's "by kind of request", a chart of its own since 24.0). */
 export function KindsOverTime(props: { profile: Profile; domainMs?: [number, number] | null }) {
   const kinds = () => kindRates(props.profile, props.domainMs);
-  const top = () => Math.max(...kinds().flatMap((k) => k.rows.map((r) => r.p95)), 1e-3) * 1.15;
+  // one scale for every row, a log one as latency's others (a decade a step): rows compare by their height
+  const lg = (ms: number) => log10(Math.max(ms, 0.01));
+  const scale = (): [number, number] => kindsScale(kinds());
+  const ticks = () => {
+    const [a, b] = scale();
+    return decades(Math.ceil(a - 1e-9), b).filter((d) => d >= a && d <= b);
+  };
+  const topTick = () => ticks()[ticks().length - 1] ?? scale()[1];
   const domain = (): [number, number] => props.domainMs ?? runSpan(props.profile, props.profile.rate.length);
   const hovered = signal<{ group: number; index: number } | null>(null);
   const tipOf = (k: { group: number; name: string; rows: { tMs: number; n: number; p50: number; p95: number }[] }) => {
@@ -540,7 +548,7 @@ export function KindsOverTime(props: { profile: Profile; domainMs?: [number, num
                 data={k().rows}
                 x="tMs"
                 xScale={{ type: "linear", domain: domain() }}
-                yScale={{ type: "linear", domain: [0, top()] }}
+                yScale={{ type: "linear", domain: scale() }}
                 accessibilityLabel={`${k().name}: p95 ${duration(Math.max(...k().rows.map((r) => r.p95)))}`}
                 motion={MOTION}
                 crossLineClass={CROSS_LINE}
@@ -549,11 +557,15 @@ export function KindsOverTime(props: { profile: Profile; domainMs?: [number, num
                 tooltipContent={<ChartTip tip={tipOf(k())} />}
                 onHoverChange={({ index }) => hovered.set(index === null ? null : { group: k().group, index })}
                 style={{ height: PITCH }}
-                class={`flex-1 ${i() === kinds().length - 1 ? TICK_ROOM : ""}`}
+                // the scale's top at the far edge of every row, in its room: one scale, said on each row
+                class={`flex-1 ${GUTTER_SCALE_END} ${i() === kinds().length - 1 ? TICK_ROOM : ""}`}
               >
-                <Area y0="p50" y1="p95" curve="linear" class="fill-chart-1/20" />
-                <Line y="p95" curve="linear" class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="size-1.5 rounded-full bg-chart-1" />
-                <Line y="p50" curve="linear" class={`stroke-chart-1/50 ${STROKE.hair}`} hoverDotClass="hidden" />
+                <Grid y={ticks()} class={GRID} />
+                {/* the body of the requests, median to p95, in latency's own tone (the bands'): seen on the card */}
+                <Area y0={(r: KindRow) => lg(r.p50)} y1={(r: KindRow) => lg(r.p95)} curve="linear" class={LATENCY_FILL.body} />
+                <Line y={(r: KindRow) => lg(r.p95)} curve="linear" class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="size-1.5 rounded-full bg-chart-1" />
+                <Line y={(r: KindRow) => lg(r.p50)} curve="linear" class={`stroke-foreground ${STROKE.hair}`} hoverDotClass="hidden" />
+                <PlotAxis placement="right" tickValues={[topTick()]} format={(v) => duration(10 ** v)} labelClass={LABEL.scaleEnd} />
                 <If when={i() === kinds().length - 1}>
                   <TimeAxis domain={domain()} />
                 </If>
@@ -561,13 +573,30 @@ export function KindsOverTime(props: { profile: Profile; domainMs?: [number, num
             </View>
           )}
         </Each>
+        {/* the one scale, said once: its lowest decade to its highest, every row on it */}
+        <ChartNote gutter testID="kinds-scale">{t("kinds.scale", { a: duration(10 ** (ticks()[0] ?? scale()[0])), b: duration(10 ** topTick()) })}</ChartNote>
       </View>
     </If>
   );
 }
 
+type KindRow = { p50: number; p95: number };
+
+/** The kinds' one scale, as logs: from under the fastest median to over the slowest p95 of every kind drawn, a decade
+ * at least, so every row is drawn on the same one. */
+export function kindsScale(kinds: { rows: KindRow[] }[]): [number, number] {
+  const lg = (ms: number) => log10(Math.max(ms, 0.01));
+  const all = kinds.flatMap((k) => k.rows);
+  if (!all.length) return [0, 1];
+  const lo = lg(Math.min(...all.map((r) => r.p50)));
+  const hi = lg(Math.max(...all.map((r) => r.p95)));
+  const spare = Math.max(0, 1 - (hi - lo)) / 2;
+  return [lo - spare - 0.05, hi + spare + 0.1];
+}
+
 /** The kinds chart's legend: p95 as a line, the median-to-p95 band. */
 export const kindsLegend = (): LegendItem[] => [
+  { label: t("latencyTime.p50"), swatch: "border-foreground", line: "solid" },
   { label: "p95", swatch: "border-chart-1", line: "solid" },
-  { label: t("kinds.band"), swatch: "bg-chart-1/30" },
+  { label: t("kinds.band"), swatch: "bg-latency-body" },
 ];

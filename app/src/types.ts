@@ -526,6 +526,8 @@ export interface EpisodeRow extends Omit<Episode, "title"> {
   records: number[];
   /** A lookup that found nothing. */
   miss?: true;
+  /** How long it took, to the µs (its `start` and `end` are read to the ms alone); absent in a shared page. */
+  tookMs?: number;
 }
 
 /** How the operations' table asks for its rows: sorted and narrowed in Rust. */
@@ -555,6 +557,8 @@ export interface EpisodeQuery {
 export interface StatusPick {
   status: number | null;
   code?: string | null;
+  /** And the answers of the same status that came with no code (a HEAD's 404): the table's one row per status. */
+  bare?: boolean;
 }
 
 /** An attempt of an SDK call (the same `amz-sdk-invocation-id`), as the request inspector chains them. */
@@ -563,6 +567,10 @@ export interface Attempt {
   attempt: number;
   status: number | null;
   injected: boolean;
+  /** When it was sent, in ms from the call's first attempt; absent before 34.7. */
+  startMs?: number;
+  /** The wait after the attempt before it ended until this one was sent (its backoff); none for the first. */
+  waitMs?: number;
 }
 
 /** How the ranged reads of one object covered it: its size, how many read it, their bytes in all, what was read
@@ -677,6 +685,9 @@ export interface RunSummary {
   seconds: number;
   bytesUp: number;
   bytesDown: number;
+  /** How long the program ran, and how long it ran before its first request, in ms (absent before 34.7). */
+  programMs?: number;
+  beforeFirstMs?: number;
 }
 
 /** One kind of request: an S3 call, its lookups that found nothing apart (crates/analysis/src/profile.rs). */
@@ -893,6 +904,24 @@ export interface ProgramHistory {
   check: { passed: boolean; /** the run recorded no request: nothing reached sonde (it fails, whatever it is held to) */ empty?: boolean; verdicts: BudgetVerdict[]; newWarnings: string[]; /** each of `newWarnings` as its finding's phrases (empty: said as it reads) */ newWarningPhrases?: Phrase[][]; expected?: { identity: string; text: string; expected: string }[] } | null;
   /** The check as a pull request's comment (`sonde check -f markdown`). */
   markdown?: string | null;
+  /** The `sonde.toml` that holds the program and what its `[check]` holds it to; null: none does (absent before 34.7). */
+  project?: HeldBy | null;
+  /** The GitHub Action's step for the program, and the command that writes a `sonde.toml` from this run. */
+  ci?: { step: string; init: string } | null;
+}
+
+/** A program's `sonde.toml` (`Runs.history`'s `project`): where it is (under the home folder from `~`) and its
+ * `[check]`, each limit null where it gives none. */
+export interface HeldBy {
+  path: string | null;
+  maxRequests: number | null;
+  maxErrors: number | null;
+  maxWaitingMs: number | null;
+  maxTransferBytes: number | null;
+  baseline: string | null;
+  tolerance: number | null;
+  findings: number;
+  expect: number;
 }
 
 /** Two runs of a program compared, before and after. */
@@ -1002,10 +1031,14 @@ export interface Signals {
     retriesTotal: number;
     /** Requests the program gave up on: failures no retry followed. */
     gaveUp: number;
+    /** The time the failed requests took, in ms (absent before 34.7). */
+    failedMs?: number;
+    /** Why requests got no answer, most first: a cause ("timeout", "reset") and how many (absent before 34.7). */
+    transportCauses?: { cause: string; count: number }[];
   };
   latency: { value: number | null; series: number[]; p50Ms: number | null; p95Ms: number | null; p99Ms: number | null; p95: number[]; p99: number[] };
-  bytes: { value: number | null; series: number[]; upPerSec: number | null; downPerSec: number | null; up: number[]; down: number[]; upBytes: number; downBytes: number };
-  inFlight: { value: number | null; series: number[]; peak: number; peakAtMs: number };
+  bytes: { value: number | null; series: number[]; upPerSec: number | null; downPerSec: number | null; up: number[]; down: number[]; upBytes: number; downBytes: number; /** Bytes read that the run had read before (absent before 34.7). */ readAgain?: number };
+  inFlight: { value: number | null; series: number[]; peak: number; peakAtMs: number; /** How many were in flight on average while any was (absent before 34.7: the profile's `meanInFlight`). */ mean?: number };
   /** Null when no request's first byte was timed. */
   firstByte: { share: number; count: number; kinds: { kind: string; count: number; firstByteMs: number; restMs: number }[] } | null;
   sizes: { request: SizeBucket[]; response: SizeBucket[]; throughput: { kind: string; bucket: number; count: number; mibPerSec: number }[]; mibPerSec: number | null };
@@ -1014,6 +1047,8 @@ export interface Signals {
   prefixes: { prefix: string; folders: number; requests: number; peakReads: number; peakWrites: number; readShare: number; writeShare: number }[];
   /** Connections the program opened to sonde; absent for a run recorded before 34.6.0, or an imported log. */
   connections?: number;
+  /** Its listings: how many, and the keys they returned (absent before 34.7). */
+  listing?: { lists: number; keys: number };
 }
 
 /** What a trial of a run would run (`Runs.trialPlan`). */

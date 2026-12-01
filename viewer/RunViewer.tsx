@@ -277,7 +277,7 @@ export function RunViewer(props: { data: SharedRun }) {
               <PanelHeader icon={record() ? "radio" : episode() ? "layers" : "sparkles"} title={record() ? t("inspector.request") : episode() ? t("inspector.operation") : t("fix.title")} onClose={close} closeTestID="inspector-close" />
               <Scroll class="flex-1" contentClass="p-4">
                 <If when={record()} else={<If when={episode()} else={<If when={diagnosis()}>{(x) => <FixDetail view={d} diagnosis={x()} />}</If>}>{(e) => <OperationView episode={e()} shared={d.sharedNotes} rows={rows(e())} onRecord={(id) => rec.set(id)} />}</If>}>
-                  {(r) => <RecordView record={r()} onBack={() => rec.set(null)} />}
+                  {(r) => <RecordView record={r()} onBack={() => rec.set(null)} runStart={d.span?.start} />}
                 </If>
               </Scroll>
             </View>

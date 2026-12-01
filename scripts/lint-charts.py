@@ -40,7 +40,7 @@ a chart bypasses the system:
 - latency's two tones (`latency-body`, `latency-tail` in theme.json) pass a
   contrast check of 3:1 against each other and against the card, light and dark;
   a heat map's ramp (`heat-low` to `heat-high`) has its busiest end 3:1 from the
-  card and its quietest end seen on it (1.4:1), light and dark;
+  card and its quietest end seen on it (1.4:1 in light; 2:1 in dark, where its legend's swatch sat unseen on near-black at 1.6:1);
 - colour-blind safe: the pairs a chart sets side by side (`chart-1`/`chart-4`:
   sent and received, first byte and the rest, fewer and more; `warn`/`status-server`:
   a throttle and another 5xx) stay 10 apart (OKLab ×100) for every eye, and under
@@ -238,7 +238,7 @@ for mode in ("light", "dark"):
     for k, v in pairs.items():
         if v < 3:
             say(root / "app" / "theme.json", 1, f"latency's tones, {mode}: {k} is {v:.2f}:1, under 3:1")
-    heat = {"heat-high/card": (contrast(t["heat-high"], t["card"]), 3), "heat-low/card": (contrast(t["heat-low"], t["card"]), 1.4)}
+    heat = {"heat-high/card": (contrast(t["heat-high"], t["card"]), 3), "heat-low/card": (contrast(t["heat-low"], t["card"]), 1.4 if mode == "light" else 2)}
     tones.append(f"{mode} heat " + " ".join(f"{k} {v:.1f}" for k, (v, _) in heat.items()))
     for k, (v, least) in heat.items():
         if v < least:

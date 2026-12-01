@@ -1031,3 +1031,100 @@ test("the quit question is asked once: a second close or Quit while it is open w
   answer(false);
   expect(await next).toBe(false);
 });
+
+test("34.7: how many at once and on how many connections, what found nothing beside the errors, and what failing cost", async () => {
+  const { signalTiles, concurrencySaid, transportSaid } = await import("../src/signals");
+  const base = {
+    short: false, startMs: 0, timed: true, wallMs: 2000, binMs: 1000, bins: 2,
+    rate: { value: 86, unit: "1/s", series: [86, 86], requests: 172 },
+    errors: { value: 0, series: [0, 0], count: 0, counts: { client: 0, server: 0, throttled: 0, transport: 0, injected: 0 }, client: [0, 0], server: [0, 0], throttled: [0, 0], transport: [0, 0], injected: [0, 0], retries: [0, 0], retriesTotal: 0, gaveUp: 0 },
+    latency: { value: 1, series: [1, 1], p50Ms: 1, p95Ms: 3, p99Ms: 4, p95: [3, 3], p99: [4, 4] },
+    bytes: { value: 1, series: [1, 1], upPerSec: 1, downPerSec: 1, up: [1, 1], down: [1, 1], upBytes: 1, downBytes: 1 },
+    inFlight: { value: 8, series: [8, 2], peak: 8, peakAtMs: 12 },
+    firstByte: null, sizes: { request: [], response: [], throughput: [], mibPerSec: null }, statuses: [], cost: { amount: 0, currency: "USD", kinds: [] }, prefixes: [],
+  } as unknown as Signals;
+  // a run before 34.6: no connections, and with no mean nothing more is said
+  expect(concurrencySaid(base)).toBe("");
+  expect(signalTiles(base)[4].detail).toBe(nb("at +12 ms"));
+  // the connections and the profile's mean, in the in-flight figure's tooltip
+  const conn = { ...base, connections: 12 } as Signals;
+  expect(signalTiles(conn, 0, 1.4)[4].detail).toBe(nb("at +12 ms · mean 1.4 · 12 connections for 172 requests"));
+  // the signals' own mean (34.7) wins over the profile's
+  expect(concurrencySaid({ ...conn, inFlight: { ...conn.inFlight, mean: 2.5 } }, 1.4)).toBe("mean 2.5 · 12 connections for 172 requests");
+  // what found nothing, said beside "0% errors" in the header's line
+  const tiles = signalTiles(base, 115);
+  expect(tiles[1].value).toBe("0%");
+  expect(tiles[1].aside).toBe("67% not found");
+  expect(signalTiles(base)[1].aside).toBe(undefined);
+  // the time failures took, and why requests got no answer, only where Rust counted them
+  const failing = { ...base, errors: { ...base.errors, count: 3, counts: { ...base.errors.counts, transport: 3 }, failedMs: 840, transportCauses: [{ cause: "timeout", count: 2 }, { cause: "reset", count: 1 }] } } as Signals;
+  expect(signalTiles(failing)[1].detail).toBe(nb("3 no answer · the failed requests took 840 ms"));
+  expect(transportSaid(failing)).toBe("timeout: 2 · reset: 1");
+  expect(transportSaid(base)).toBe("");
+});
+
+test("34.7: chart answers say what the chart can truly tell", async () => {
+  const { sizesSaid, errorRateSaid, statusRows, statusesSaid, lanesSaid, noncurrentSaid, bytesSaid, prefixSaid, kindsScale } = await import("../src/ui/plots");
+  const sig = (x: object) => x as unknown as Signals;
+  // bodies: the answer is of the bodies with content, the empty ones said apart
+  const sizes = (response: { leBytes: number; count: number }[]) => sig({ sizes: { request: [], response: response.map((b) => ({ ...b, bytes: 0 })), throughput: [], mibPerSec: null } });
+  expect(sizesSaid(sizes([{ leBytes: 0, count: 300 }, { leBytes: 128, count: 100 }, { leBytes: 4096, count: 52 }]))).toBe(nb("Of 152 bodies with content, most ≤ 128 B (100); 300 empty"));
+  expect(sizesSaid(sizes([{ leBytes: 128, count: 100 }]))).toBe(nb("Most bodies: ≤ 128 B (100)"));
+  expect(sizesSaid(sizes([{ leBytes: 0, count: 9 }]))).toBe("Every body empty (9)");
+  // a handful: how many of how many, never a share over time
+  const few = sig({ binMs: 100, startMs: 0, rate: { series: [40, 50] }, errors: { series: [2, 0] } });
+  expect(errorRateSaid(few)).toBe("2 of 9 requests failed: too few for a share over time");
+  // one row a status: a 404 with S3's code and a HEAD's without are one; two codes of one status stay two
+  const st = (status: number | null, code: string | null, count: number) => ({ status, code, count, injected: 0, firstMs: count, lastMs: count * 2 });
+  const rows = statusRows(sig({ statuses: [st(200, null, 50), st(404, "NoSuchKey", 60), st(404, null, 40), st(400, "A", 1), st(400, "B", 1)] }));
+  expect(rows.map((r) => [r.status, r.code, r.count, !!r.bare])).toEqual([[200, null, 50, false], [404, "NoSuchKey", 100, true], [400, "A", 1, false], [400, "B", 1, false]]);
+  expect(rows[1].firstMs).toBe(40);
+  expect(statusesSaid(sig({ statuses: [st(404, "NoSuchKey", 60), st(404, null, 40)] }))).toBe("All 100 answers were 404 NoSuchKey");
+  // lanes: the mean and the connections, of the whole run (not of a zoom)
+  const p = { peakInFlight: 8, peakAtMs: 12, meanInFlight: 1.4, inFlight: [], rate: [], binMs: 1, startMs: 0, wallMs: 2000, cost: { currency: "USD" } } as never;
+  const s = sig({ inFlight: { peak: 8 }, connections: 12, rate: { requests: 172 } });
+  expect(lanesSaid(p, null, s)).toBe(nb("Up to 8 requests in flight, at +12 ms · mean 1.4 · 12 connections for 172 requests"));
+  expect(lanesSaid(p, [0, 5], s)).not.toContain("connections");
+  // a versioned bucket's leftovers, only where there are some
+  expect(noncurrentSaid({ currency: "USD", storage: { bytes: 0, perMonth: 0, versioned: true, noncurrent: 3, noncurrentBytes: 2048, noncurrentPerMonth: 0.5 } } as never)).toBe(nb("3 deletes left noncurrent versions (2.0 KiB), 0.50 USD a month until a lifecycle rule expires them"));
+  expect(noncurrentSaid({ currency: "USD", storage: { bytes: 0, perMonth: 0, versioned: true, noncurrent: 0, noncurrentBytes: 0, noncurrentPerMonth: 0 } } as never)).toBe("");
+  expect(noncurrentSaid({ currency: "USD" } as never)).toBe("");
+  // the bytes read again and what listings returned, when Rust counts them
+  const b = sig({ binMs: 1000, startMs: 0, bytes: { up: [0], down: [1024], upBytes: 0, downBytes: 4096, readAgain: 1024 }, listing: { lists: 3, keys: 2000 } });
+  expect(bytesSaid(b)).toBe(nb("↑ 0 B sent, ↓ 4.0 KiB received; the most at +0 ms; 1.0 KiB read again (25% of what was received); 3 listings returned 2,000 keys"));
+  // a run under a second has no busiest second to say
+  const pre = (wallMs: number) => ({ wallMs, prefixes: [{ prefix: "data/", requests: 60, peakPerSecond: 60 }] }) as never;
+  expect(prefixSaid(pre(467))).toBe("Most at data/: 60 requests, all within a second");
+  expect(prefixSaid(pre(4000))).toBe("Most at data/: 60 requests, 60/s at its busiest");
+  // the kinds' one scale reaches from the fastest median to the slowest p95, a decade at least
+  const [lo, hi] = kindsScale([{ rows: [{ p50: 1, p95: 3 }] }, { rows: [{ p50: 2, p95: 100 }] }]);
+  expect(lo).toBeLessThan(0);
+  expect(hi).toBeGreaterThan(2);
+});
+
+test("34.7: an operation's time to the µs, a request's moment from the run's start, its new connection and its retry's wait", async () => {
+  const { episodeMs, programSaid } = await import("../src/ui/runview");
+  const { recordTime, newConnection } = await import("../src/ui/record");
+  const { attemptGap } = await import("../src/ui/request");
+  const { heldSaid } = await import("../src/ui/history");
+  const { datesIn } = await import("../src/format");
+  // Rust's own, or read from the µs of its text: never "0 ms" of a 0.2 ms operation
+  expect(Math.abs(episodeMs({ start: "2026-12-01T07:04:06.100100Z", end: "2026-12-01T07:04:06.100300Z" }) - 0.2) < 1e-6).toBe(true);
+  expect(episodeMs({ start: "2026-12-01T07:04:06.100Z", end: "2026-12-01T07:04:06.107Z", tookMs: 6.85 })).toBe(6.85);
+  expect(recordTime("2026-12-01T07:04:06.252Z", "2026-12-01T07:04:06.100Z")).toMatch(/ · \+152 ms$/);
+  expect(recordTime("2026-12-01T07:04:06.252Z", null)).not.toContain("+");
+  expect(newConnection({ responseHeaders: [{ name: "x-sonde-conn", value: "new" }] })).toBe(true);
+  expect(newConnection({ responseHeaders: [{ name: "ETag", value: "x" }] })).toBe(false);
+  expect(attemptGap({ waitMs: 120 })).toBe(nb("→ 120 ms →"));
+  expect(attemptGap({})).toBe("→");
+  // the program's time and its wait before its first request, only where Rust counted them
+  expect(programSaid({ programMs: 2100, beforeFirstMs: 840 })).toBe(nb(" · the program ran 2.10 s, 840 ms before its first request"));
+  expect(programSaid({})).toBe("");
+  // the CI loop in a line
+  const held = { path: "~/proj/sonde.toml", maxRequests: null, maxErrors: 2, maxWaitingMs: 2000, maxTransferBytes: null, baseline: null, tolerance: null, findings: 0, expect: 0 };
+  expect(heldSaid(held, true)).toBe(nb("Held by ~/proj/sonde.toml · max-errors 2 · max-waiting 2.00 s · baseline"));
+  expect(heldSaid(null, false)).toBe("No sonde.toml holds this program");
+  // a decoder's raw stamp reads as every date does
+  expect(datesIn("7 (v2, 2026-12-01 07:04:06)")).not.toContain("2026-12-01 07:04:06");
+  expect(datesIn("no date here")).toBe("no date here");
+});
