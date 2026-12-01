@@ -120,8 +120,7 @@ for k in en:
 
 # Keys gone since the last release, each named in the changelog or here with why it is no loss. Emptied at each
 # release (a release's changelog says what went); a key here is one whose words still reach the reader.
-_POINTED = "an empty run's ways to point a client at sonde are the CLI's lines now, said as phrase.pointed.* and phrase.noRequests.* (one source, crates/analysis/src/pointed.rs)"
-GONE: dict[str, str] = {k: _POINTED for k in ("run.noneTitle", "run.noneText", "run.noneBoto", "run.noneCli", "run.noneGo", "run.noneJava", "run.noneNode", "run.noneKeys")}
+GONE: dict[str, str] = {}
 
 
 def git(*args):
