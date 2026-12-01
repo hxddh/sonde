@@ -755,8 +755,8 @@ impl RunFile {
             {
                 if let Some(calls) = calls.as_deref_mut() {
                     lean(&mut r);
-                    if let Some(id) = take_call(&mut r) {
-                        calls.add(&mut self.records, &mut r, &id);
+                    if let Some(h) = take_call(&mut r) {
+                        calls.add(&mut self.records, &mut r, h);
                     }
                 }
                 self.records.push(r);
@@ -800,6 +800,13 @@ impl RunFile {
     /// run apart from one that could not be read at all, and a
     /// compressed file cut short (read up to its cut) apart from a whole one.
     pub fn read_said(path: &Path, keep: Keep) -> Result<Opened, ReadError> {
+        RunFile::read_kept(path, keep, false).map(|(o, _)| o)
+    }
+
+    /// [`RunFile::read_said`], with the call ids a lean read took out when
+    /// `live` (a growing run reads on from them): held only then, a map of
+    /// a record each.
+    fn read_kept(path: &Path, keep: Keep, live: bool) -> Result<(Opened, Calls), ReadError> {
         let io = |e: std::io::Error| match e.kind() {
             std::io::ErrorKind::InvalidData => ReadError::Bad(e.to_string()),
             _ => ReadError::Io(format!("{}: {e}", path.display())),
@@ -847,13 +854,7 @@ impl RunFile {
                 r.id = i as u64 + 1;
             }
         }
-        // (by record id: the places change as records are put in order)
-        let calls = Calls(
-            calls
-                .into_iter()
-                .map(|(h, at)| (h, at.map(|i| records[i].id)))
-                .collect(),
-        );
+        let calls = paired(&mut records, calls, live);
         in_send_order(&mut records);
         let cut = cut.map(|why| {
             format!(
@@ -861,23 +862,25 @@ impl RunFile {
                 records.len()
             )
         });
-        Ok(Opened {
-            run: RunFile {
-                header,
-                records,
-                logs,
-                afresh,
+        Ok((
+            Opened {
+                run: RunFile {
+                    header,
+                    records,
+                    logs,
+                    afresh,
+                },
+                cut,
             },
-            cut,
             calls,
-        })
+        ))
     }
 
     /// [`RunFile::open_lean_with_logs`] for a recording that grows: with
     /// the call ids its lean records left empty, for [`RunFile::read_more_lean`].
     pub fn open_lean_live(path: &Path) -> Result<(RunFile, Calls), String> {
-        RunFile::read_said(path, Keep::AnalysisAndLogs)
-            .map(|o| (o.run, o.calls))
+        RunFile::read_kept(path, Keep::AnalysisAndLogs, true)
+            .map(|(o, calls)| (o.run, calls))
             .map_err(|e| e.to_string())
     }
 }
@@ -888,18 +891,58 @@ impl RunFile {
 #[derive(Default, Debug)]
 pub struct Calls(std::collections::HashMap<u64, Option<u64>>);
 
+/// A call's id where a lean read puts it back: its hash, the same on each
+/// of its attempts (an id is only ever compared), with no id's text held.
+fn call_of(hash: u64) -> String {
+    format!("{hash:016x}")
+}
+
+/// The calls a lean read took out (the hash of each record's id, in
+/// the records' order, block by block; 0 for none): put back where two or
+/// more records share one. One sort of the hashes alone finds those, so
+/// a million records cost 8 bytes each, not a map. With `live`, what
+/// [`RunFile::read_more_lean`] reads on from.
+fn paired(records: &mut [Record], calls: Vec<Vec<u64>>, live: bool) -> Calls {
+    let mut sorted: Vec<u64> = Vec::with_capacity(calls.iter().map(|b| b.len()).sum());
+    sorted.extend(calls.iter().flatten().filter(|&&h| h != 0));
+    sorted.sort_unstable();
+    let twice: std::collections::HashSet<u64> = sorted
+        .chunk_by(|a, b| a == b)
+        .filter(|same| same.len() > 1)
+        .map(|same| same[0])
+        .collect();
+    drop(sorted);
+    let mut out = Calls::default();
+    for (r, &h) in records.iter_mut().zip(calls.iter().flatten()) {
+        if h == 0 {
+            continue;
+        }
+        let paired = twice.contains(&h);
+        if paired {
+            put_call(r, &call_of(h));
+        }
+        if live {
+            // (by record id: the places change as records are put in order)
+            out.0.insert(h, (!paired).then_some(r.id));
+        }
+    }
+    out
+}
+
 fn call_hash(id: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     id.hash(&mut h);
-    h.finish()
+    // (never 0: that is none taken)
+    h.finish().max(1)
 }
 
 impl Calls {
     /// `r`'s call id `id`, taken out: put back on it, and on the record
     /// among `before` that had it alone, when it is its call's second.
-    fn add(&mut self, before: &mut [Record], r: &mut Record, id: &str) {
-        match self.0.entry(call_hash(id)) {
+    fn add(&mut self, before: &mut [Record], r: &mut Record, hash: u64) {
+        let id = &call_of(hash);
+        match self.0.entry(hash) {
             std::collections::hash_map::Entry::Vacant(v) => {
                 v.insert(Some(r.id));
             }
@@ -924,8 +967,8 @@ pub fn lean_all(run: &mut RunFile) -> Calls {
         let (before, rest) = records.split_at_mut(i);
         let r = &mut rest[0];
         lean(r);
-        if let Some(id) = take_call(r) {
-            calls.add(before, r, &id);
+        if let Some(h) = take_call(r) {
+            calls.add(before, r, h);
         }
     }
     run.records = records;
@@ -947,8 +990,6 @@ pub struct Opened {
     /// The file is compressed and its text stops short of its end: what is
     /// read is what came before (said, not refused, as a torn last line is).
     pub cut: Option<String>,
-    /// What [`RunFile::read_more_lean`] reads on from, for a lean read.
-    pub calls: Calls,
 }
 
 /// Why a run file was not read.
@@ -1026,30 +1067,28 @@ pub fn read_by_analysis(name: &str) -> bool {
 /// The SDK's id of one call, the same on each of its attempts.
 const CALL_HEADER: &str = "amz-sdk-invocation-id";
 
-/// A lean record's call id, taken out and left empty: one of its own each,
-/// it would keep the record from sharing its lists (D-228). [`Gathered`]
-/// puts it back where a second attempt of the call is read; a call of one
-/// attempt keeps its number with an empty id, numbered and linked to
-/// nothing, as the whole file reads it.
-fn take_call(r: &mut Record) -> Option<String> {
+/// A lean record's call id, taken out: one of its own each, it would keep
+/// the record from sharing its lists (D-228), and in a list of its own
+/// anyway (a ranged read's) it is held for nothing; its hash is returned.
+/// [`paired`] puts it back ([`call_of`]) where a second attempt of the
+/// call is read; a call of one attempt keeps its number without an id,
+/// numbered and linked to nothing, as the whole file reads it.
+fn take_call(r: &mut Record) -> Option<u64> {
     let i = r
         .request_headers()
         .iter()
         .position(|h| h.name.eq_ignore_ascii_case(CALL_HEADER) && !h.value.trim().is_empty())?;
-    let h = &mut r.lists_mut().request_headers[i];
-    let id = h.value.to_string();
-    h.value = "".into();
+    let hash = call_hash(&r.request_headers()[i].value);
+    r.lists_mut().request_headers.remove(i);
     r.share_lists();
-    Some(id)
+    Some(hash)
 }
 
-/// [`take_call`] undone.
+/// [`take_call`] undone (its id the call's own or [`call_of`]).
 fn put_call(r: &mut Record, id: &str) {
-    if let Some(h) = (r.lists_mut().request_headers.iter_mut())
-        .find(|h| h.name.eq_ignore_ascii_case(CALL_HEADER))
-    {
-        h.value = id.into();
-    }
+    r.lists_mut()
+        .request_headers
+        .push(reqlog::Header::new(CALL_HEADER, id));
 }
 
 /// A record as [`Keep::Analysis`] keeps it.
@@ -1073,8 +1112,9 @@ fn lean_read(r: &mut Record) {
 /// A block of a run's lines, read.
 struct Block {
     records: Vec<Record>,
-    /// The call ids [`take_call`] took, by the record's place in the block.
-    calls: Vec<(usize, String)>,
+    /// The hash of each record's call id [`take_call`] took, by its
+    /// place (0: none taken).
+    calls: Vec<u64>,
     logs: Vec<LogChunk>,
     /// How many lines it had, and the first that could not be read (its
     /// place in the block, and why): the lines after it are not read.
@@ -1117,14 +1157,24 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
             }
             continue;
         }
-        let lean: &dyn Fn(&str) -> bool = &read_by_analysis;
-        match Record::from_line(l, keep.lean().then_some(lean)) {
+        // a lean read's call id is never made: one of its own each, it is
+        // hashed from the line and the record holds none ([`take_call`])
+        let mut call = 0;
+        let read = if keep.lean() {
+            let lean = |n: &str| read_by_analysis(n) && !n.eq_ignore_ascii_case(CALL_HEADER);
+            Record::from_line_seen(l, &lean, &mut |n, v| {
+                if n.eq_ignore_ascii_case(CALL_HEADER) && !v.trim().is_empty() {
+                    call = call_hash(v);
+                }
+            })
+        } else {
+            Record::from_line(l, None)
+        };
+        match read {
             Ok(mut r) => {
                 if keep.lean() {
                     lean_read(&mut r);
-                    if let Some(id) = take_call(&mut r) {
-                        out.calls.push((out.records.len(), id));
-                    }
+                    out.calls.push(call);
                 }
                 out.records.push(r)
             }
@@ -1132,6 +1182,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
         }
     }
     out.records.shrink_to_fit();
+    out.calls.shrink_to_fit();
     out
 }
 
@@ -1148,9 +1199,9 @@ struct Gathered {
     /// anywhere else is not a run.
     lines: usize,
     torn: Option<String>,
-    /// Each call id taken so far, by its hash: the record that had it while
-    /// it is the call's only one, none once a second put it back.
-    calls: std::collections::HashMap<u64, Option<usize>>,
+    /// Each block's [`Block::calls`], in order (one list each, never
+    /// grown by copying).
+    calls: Vec<Vec<u64>>,
 }
 
 impl Gathered {
@@ -1179,18 +1230,10 @@ impl Gathered {
             }
             self.records.push(r);
         }
-        for (at, id) in b.calls {
-            match self.calls.entry(call_hash(&id)) {
-                std::collections::hash_map::Entry::Vacant(v) => {
-                    v.insert(Some(base + at));
-                }
-                std::collections::hash_map::Entry::Occupied(mut o) => {
-                    if let Some(first) = o.get_mut().take() {
-                        put_call(&mut self.records[first], &id);
-                    }
-                    put_call(&mut self.records[base + at], &id);
-                }
-            }
+        // (a lean read's: one a record, in the records' order)
+        if !b.calls.is_empty() {
+            debug_assert_eq!(b.calls.len(), self.records.len() - base);
+            self.calls.push(b.calls);
         }
         self.logs.extend(b.logs);
         Ok(())
@@ -1829,14 +1872,15 @@ mod tests {
             alone
                 .request_headers()
                 .iter()
-                .any(|h| h.name == "amz-sdk-invocation-id" && h.value.is_empty())
+                .all(|h| h.name != "amz-sdk-invocation-id")
         );
         let retried = lean.iter().find(|r| r.id == 4).unwrap();
         assert!(
             retried
                 .request_headers()
                 .iter()
-                .any(|h| h.name == "amz-sdk-invocation-id" && h.value == "late-a")
+                .any(|h| h.name == "amz-sdk-invocation-id"
+                    && *h.value == call_of(call_hash("late-a")))
         );
 
         // a growing recording read lean, then on as it is appended to: the

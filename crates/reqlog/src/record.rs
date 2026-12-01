@@ -391,12 +391,28 @@ struct ReadHeader<'a> {
 impl Read<'_> {
     /// The record; with `keep`, as [`Record::lean`] leaves it.
     fn record(self, keep: Option<&dyn Fn(&str) -> bool>) -> Record {
+        self.record_seen(keep, &mut |_, _| {})
+    }
+
+    /// [`Read::record`], each request header `keep` lets go shown to
+    /// `dropped` (its name and value) as it goes, never made.
+    fn record_seen(
+        mut self,
+        keep: Option<&dyn Fn(&str) -> bool>,
+        dropped: &mut dyn FnMut(&str, &str),
+    ) -> Record {
+        if let Some(keep) = keep {
+            for h in self.request_headers.iter().filter(|h| !keep(&h.name)) {
+                dropped(&h.name, &h.value);
+            }
+        }
         let headers = |hs: Vec<ReadHeader>| -> Vec<Header> {
             hs.into_iter()
                 .filter(|h| keep.is_none_or(|keep| keep(&h.name)))
                 .map(|h| Header::new(h.name, h.value))
                 .collect()
         };
+        let request_headers = std::mem::take(&mut self.request_headers);
         let owned = |t: Option<Cow<str>>| t.filter(|_| keep.is_none()).map(Cow::into_owned);
         let mut r = Record {
             id: self.id,
@@ -413,7 +429,7 @@ impl Read<'_> {
             key: self.key,
             lists: Lists {
                 query: self.query,
-                request_headers: headers(self.request_headers),
+                request_headers: headers(request_headers),
                 response_headers: headers(self.response_headers),
             }
             .into(),
@@ -490,6 +506,17 @@ impl Record {
         keep: Option<&dyn Fn(&str) -> bool>,
     ) -> serde_json::Result<Record> {
         Ok(serde_json::from_str::<Read>(line)?.record(keep))
+    }
+
+    /// [`Record::from_line`] with `keep`, each request header it lets go
+    /// shown to `dropped` (its name and value) as it goes: what an
+    /// analysis needs of one header no record holds (a call's id, hashed).
+    pub fn from_line_seen(
+        line: &str,
+        keep: &dyn Fn(&str) -> bool,
+        dropped: &mut dyn FnMut(&str, &str),
+    ) -> serde_json::Result<Record> {
+        Ok(serde_json::from_str::<Read>(line)?.record_seen(Some(keep), dropped))
     }
 
     /// What an analysis reads of it: of its headers those `keep` names, its

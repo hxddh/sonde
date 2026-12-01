@@ -125,28 +125,39 @@ fn ranged(r: &Record) -> Option<(u64, u64, u64)> {
 /// (ranges that overlap, the object read whole twice). A read that failed
 /// read nothing; a ranged one its answer does not place is left out.
 pub(crate) fn read_again(records: &[Record]) -> u64 {
-    let mut reads: Vec<((&str, &str, u64), (u64, u64))> = records
-        .iter()
-        .filter(|r| r.method == "GET" && r.kind == "GetObject" && !r.is_error())
-        .filter_map(|r| {
-            let place = (r.bucket.as_deref()?, r.key.as_deref()?);
-            let (a, b, size) = match ranged(r) {
-                Some(x) => x,
-                None if header(r.request_headers(), "range").is_none() && r.status == Some(200) => {
-                    let n = r.response_bytes.get().filter(|&n| n > 0)?;
-                    (0, n - 1, n)
-                }
-                None => return None,
-            };
-            Some(((place.0, place.1, size), (a, b)))
-        })
-        .collect();
-    reads.sort_unstable();
+    // each read's span and object, the object by its record's place (a
+    // million reads hold 32 bytes each, counted first: no list grown by copying)
+    let span = |r: &Record| -> Option<(u64, u64, u64)> {
+        if r.method != "GET" || r.kind != "GetObject" || r.is_error() {
+            return None;
+        }
+        r.bucket.as_deref()?;
+        r.key.as_deref()?;
+        match ranged(r) {
+            Some(x) => Some(x),
+            None if header(r.request_headers(), "range").is_none() && r.status == Some(200) => {
+                let n = r.response_bytes.get().filter(|&n| n > 0)?;
+                Some((0, n - 1, n))
+            }
+            None => None,
+        }
+    };
+    let mut reads: Vec<(u64, u64, u64, u32)> =
+        Vec::with_capacity(records.iter().filter(|r| span(r).is_some()).count());
+    reads.extend(
+        (records.iter().enumerate())
+            .filter_map(|(i, r)| span(r).map(|(a, b, size)| (size, a, b, i as u32))),
+    );
+    let place = |i: u32| {
+        let r = &records[i as usize];
+        (r.bucket.as_deref(), r.key.as_deref())
+    };
+    reads.sort_unstable_by(|x, y| (place(x.3), x.0, x.1, x.2).cmp(&(place(y.3), y.0, y.1, y.2)));
     let mut again = 0u64;
-    for one in reads.chunk_by(|x, y| x.0 == y.0) {
+    for one in reads.chunk_by(|x, y| (place(x.3), x.0) == (place(y.3), y.0)) {
         // (sorted by where each begins: what reaches past the last end is new)
         let mut end: Option<u64> = None;
-        for &(_, (a, b)) in one {
+        for &(_, a, b, _) in one {
             let len = b - a + 1;
             let new = match end {
                 Some(e) if b <= e => 0,

@@ -541,19 +541,19 @@ pub(crate) fn attempt_of(r: &Record) -> Option<(&str, u32)> {
     Some((call, n))
 }
 
-/// An attempt the SDK numbered whose call id a lean read left empty: the
-/// only attempt of its call ([`crate::run::Keep::Analysis`]).
+/// An attempt the SDK numbered whose call id a lean read took out (or
+/// left empty): the only attempt of its call ([`crate::run::Keep::Analysis`]).
 fn numbered_alone(r: &Record) -> bool {
-    let mut id = None;
+    let mut id = true;
     let mut n = false;
     for h in r.request_headers() {
         if h.name.eq_ignore_ascii_case("amz-sdk-invocation-id") {
-            id = Some(h.value.trim().is_empty());
+            id = h.value.trim().is_empty();
         } else if h.name.eq_ignore_ascii_case("amz-sdk-request") {
             n = h.value.contains("attempt=");
         }
     }
-    id == Some(true) && n
+    id && n
 }
 
 /// [`retry_links`] among the requests of one name (`group`, by index).
