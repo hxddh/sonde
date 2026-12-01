@@ -53,7 +53,8 @@ for sdk in "${sdks[@]}"; do
     java)
       command -v mvn >/dev/null || { echo "skip java"; continue; }
       (cd "$smoke/java" && mvn -q -B compile) || { echo "java build failed"; fail=1; continue; }
-      cmd=(mvn -q -B -f "$smoke/java/pom.xml" exec:java) ;;
+      # (by its coordinates: a prefix is looked up on Central, which answers bursts with 429)
+      cmd=(mvn -q -B -f "$smoke/java/pom.xml" org.codehaus.mojo:exec-maven-plugin:java) ;;
     *) echo "unknown SDK $sdk"; exit 64 ;;
   esac
   file="$out/$sdk.sonde"

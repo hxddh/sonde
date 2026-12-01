@@ -205,9 +205,11 @@ fn the_demo_records_a_run_that_every_command_reads() {
         last.starts_with("  ✓ fixed") && last.contains(" fewer requests (predicted "),
         "{out}"
     );
-    // and the waiting the fix saved is about what was predicted (31.0 played
-    // the job on fixed beats: 300 ms saved where 63 were predicted); the
-    // waiting, not the wall time: the program's own time moves with the runner
+    // and the requests the fix took away took about the time predicted,
+    // while those it kept took about as long as before (31.0 played the job
+    // on fixed beats: 300 ms saved where 63 were predicted). Each request's
+    // own time, kind by kind: the run's waiting moves with the runner (a
+    // macOS runner's 19 ms saved where 65 were predicted, all noise)
     let ms = |t: &str| -> f64 {
         let (n, unit) = t.trim().split_once(' ').unwrap();
         let n: f64 = n.parse().unwrap();
@@ -222,17 +224,37 @@ fn the_demo_records_a_run_that_every_command_reads() {
         .nth(1)
         .unwrap()
         .trim_end_matches(" less)"));
-    let since = out
-        .lines()
-        .skip_while(|l| !l.starts_with("since the run before"))
-        .nth(1)
-        .unwrap();
-    let times = since.split("waiting ").nth(1).unwrap();
-    let (was, now) = times.split_once(" → ").unwrap();
-    let saved = ms(was) - ms(now.split(" (").next().unwrap());
+    let by_kind = |run: &str| -> std::collections::BTreeMap<String, (usize, f64)> {
+        let o = sonde(t.path(), &["show", run, "--requests", "-f", "json"]);
+        let j: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        let mut kinds = std::collections::BTreeMap::new();
+        for r in j["requests"].as_array().unwrap() {
+            let k: &mut (usize, f64) = kinds
+                .entry(r["kind"].as_str().unwrap().to_string())
+                .or_default();
+            k.0 += 1;
+            k.1 += r["latencyMs"].as_f64().unwrap();
+        }
+        kinds
+    };
+    let runs = tour_runs(t.path());
+    let (after, before) = (by_kind(&runs[0]), by_kind(&runs[1]));
+    let (mut removed, mut was, mut now) = (0.0, 0.0, 0.0);
+    for (kind, &(n, took)) in &before {
+        let (m, kept) = after.get(kind).copied().unwrap_or_default();
+        if m < n {
+            removed += took / n as f64 * (n - m) as f64;
+        } else {
+            (was, now) = (was + took, now + kept);
+        }
+    }
     assert!(
-        saved > predicted * 0.5 && saved < predicted * 2.0,
-        "saved {saved} ms, predicted {predicted} ms: {out}"
+        now > was * 0.5 && now < was * 2.0,
+        "the kinds kept: {was} ms before, {now} ms after: {out}"
+    );
+    assert!(
+        removed > predicted * 0.5 && removed < predicted * 2.0,
+        "removed {removed} ms, predicted {predicted} ms: {out}"
     );
     // the job it names is there, the line it names holds the HEAD
     let job = std::fs::read_to_string(t.path().join("data/tour/export.py")).unwrap();
@@ -776,6 +798,9 @@ fn check_init_writes_a_budget_the_run_passes_and_github_annotates_it() {
         text.contains("[check]") && text.contains("max-requests ="),
         "{text}"
     );
+    // a demo run's finding by its times alone is not written to be held
+    // (34.5.0 wrote it, then said to tighten it)
+    assert!(!text.contains("obs.serial"), "{text}");
     // the run it was made from passes it
     let c = sonde(
         t.path(),
@@ -2753,12 +2778,55 @@ fn an_endpoint_id_taken_is_refused_and_test_says_how_to_name_one() {
         .collect();
     assert_eq!(ids, ["a"]);
     // nothing answers there: the next step says the address, not the keys
-    let o = sonde(t.path(), &["endpoints", "test"]);
+    let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+        .args(["endpoints", "test"])
+        .env("SONDE_CONFIG_DIR", t.path().join("config"))
+        .env("SONDE_DATA_DIR", t.path().join("data"))
+        .no_aws(t.path())
+        .env("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+        .env("AWS_SECRET_ACCESS_KEY", "secret")
+        .output()
+        .unwrap();
     assert_eq!(o.status.code(), Some(70), "{}", stderr(&o));
     assert!(
         stdout(&o).contains("next: nothing answered at http://127.0.0.1:9"),
         "{}",
         stdout(&o)
+    );
+    // none configured: what records then, not an empty table
+    let empty = tempfile::tempdir().unwrap();
+    let listed = stdout(&sonde(empty.path(), &["endpoints", "list"]));
+    assert!(
+        listed.starts_with(
+            "no endpoint configured: `sonde run` records through the AWS default chain"
+        ),
+        "{listed}"
+    );
+    // a profile this machine does not have: said as the credentials it is
+    // (34.5.0 said nothing answered), with the endpoint's own URL
+    let o = sonde(
+        t.path(),
+        &[
+            "endpoints",
+            "add",
+            "c",
+            "http://127.0.0.1:9",
+            "--profile",
+            "nowhere",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let o = sonde(t.path(), &["endpoints", "test", "c"]);
+    assert_eq!(o.status.code(), Some(70), "{}", stderr(&o));
+    let next = stdout(&o);
+    assert!(
+        next.contains("next: sonde found no credentials for c"),
+        "{next}"
+    );
+    assert!(
+        next.contains("`sonde endpoints add c http://127.0.0.1:9/ --profile NAME --replace`")
+            || next.contains("`sonde endpoints add c http://127.0.0.1:9 --profile NAME --replace`"),
+        "{next}"
     );
 }
 
@@ -3189,6 +3257,13 @@ fn run_o_refuses_a_file_there_and_two_runs_at_once_keep_their_own() {
             stderr(&o).contains("--force writes over it"),
             "{}",
             stderr(&o)
+        );
+        // and the name beside it that keeps both (34.5.0 named --force alone)
+        // (quoted where the shell would need it: a Windows path)
+        let said = stderr(&o);
+        assert!(
+            said.contains("mine-2.txt keeps it") || said.contains("mine-2.txt\" keeps it"),
+            "{said}"
         );
         assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine", "{args:?}");
         let forced = [args.clone(), vec!["--force"]].concat();
@@ -3874,6 +3949,46 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
             verify.replace(" -- ", &format!(" -o {} -- ", beside.display()))
         );
     }
+
+    // a trial's own run: its clean run's command under its fault, as hard
+    // as it was pressed; never a run written into `trials` (34.5.0 said
+    // `-o trials/….sonde` without the fault)
+    let clean = newest(5);
+    let trials = clean.with_file_name("trials");
+    std::fs::create_dir_all(&trials).unwrap();
+    let of = clean.file_name().unwrap().to_string_lossy().into_owned();
+    let stem = of.strip_suffix(".sonde").unwrap();
+    for (name, fault) in [("slowdown", "slowdown"), ("slowdown-3x", "slowdown:3")] {
+        let trial = trials.join(format!("{stem}.{name}.sonde"));
+        std::fs::write(
+            &trial,
+            first_line(&format!(",\"scenario\":\"slowdown\",\"trialOf\":\"{of}\"")),
+        )
+        .unwrap();
+        let o = sonde(&dir, &["show", trial.to_str().unwrap(), "-f", "json"]);
+        let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+        assert_eq!(
+            j["verify"],
+            format!("sonde run --url http://127.0.0.1:9/ --fault {fault} -- true"),
+            "{}",
+            stderr(&o)
+        );
+    }
+    // what a file says it is a trial of is a name beside its `trials`,
+    // never a path: a received run's `../` names no run of this machine
+    let stray = trials.join(format!("{stem}.slowdown.sonde"));
+    std::fs::write(
+        &stray,
+        first_line(",\"scenario\":\"slowdown\",\"trialOf\":\"../../old.sonde\""),
+    )
+    .unwrap();
+    let o = sonde(&dir, &["show", stray.to_str().unwrap(), "-f", "json"]);
+    let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert!(
+        !j["verify"].as_str().unwrap_or_default().contains("--fault"),
+        "{}",
+        j["verify"]
+    );
 }
 
 /// 29.0's eval: `verify` of a run written with `-o` did not write it beside

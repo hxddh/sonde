@@ -148,6 +148,10 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
             let e = s.endpoints();
             match format {
                 Format::Json => output::print_json(&e),
+                // none: what `run` records through then, and how to add one
+                _ if e.is_empty() => println!(
+                    "no endpoint configured: `sonde run` records through the AWS default chain (its credentials and region, as `aws` finds them); `sonde endpoints add ID URL` adds a store of your own"
+                ),
                 _ => println!(
                     "{}",
                     output::table(
@@ -224,17 +228,37 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
                             .map(|e| e.url.clone())
                             .unwrap_or_default();
                         let creds = r.credentials_source.as_deref().unwrap_or("its credentials");
+                        // the command that names others, as it would run: the
+                        // endpoint's own URL; `--replace` for one configured
+                        // (the AWS default chain is not, and is added anew)
+                        let configured = s.endpoints().iter().any(|e| e.id == ep);
+                        let add = |flags: &str| {
+                            let at = if url.is_empty() {
+                                "URL".to_string()
+                            } else {
+                                sonde_analysis::program::shell_join(std::slice::from_ref(&url))
+                            };
+                            let replace = if configured { " --replace" } else { "" };
+                            format!("`sonde endpoints add {ep} {at} {flags}{replace}`")
+                        };
                         let next = match r.error.as_ref() {
+                            // no keys to sign with: here, not at the store
+                            Some(e) if e.kind == s3raw::ErrorKind::Credentials => format!(
+                                "next: sonde found no credentials for {ep} on this machine: check the profile it names (`aws configure list-profiles`) or the AWS_* variables, or name a profile ({}); then test it again",
+                                add("--profile NAME")
+                            ),
                             // no answer at all: the address
                             Some(e) if e.status.is_none() => format!(
                                 "next: nothing answered at {url}: check the URL and its port, and that the store is running; then test it again"
                             ),
                             // an answer that refuses the keys
                             Some(e) if refuses_keys(e) => format!(
-                                "next: the store refused the keys sonde signed with ({creds}): check them, or name others (`sonde endpoints add {ep} URL --profile NAME --replace`); then test it again"
+                                "next: the store refused the keys sonde signed with ({creds}): check them, or name others ({}); then test it again",
+                                add("--profile NAME")
                             ),
                             _ => format!(
-                                "next: check the URL ({url}), and `--path-style` for a store that is not AWS (`sonde endpoints add {ep} URL --path-style --replace`); then test it again"
+                                "next: check the URL ({url}), and `--path-style` for a store that is not AWS ({}); then test it again",
+                                add("--path-style")
                             ),
                         };
                         println!("{next}");

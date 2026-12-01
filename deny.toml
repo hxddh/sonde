@@ -1,5 +1,6 @@
 # cargo-deny: what sonde may be built from. CI's `supply` job runs
-# `cargo deny --locked check`; locally the same, once `cargo install cargo-deny`.
+# `cargo deny --locked check` (cargo-deny 0.22.1, as ci.yml pins it); locally
+# the same, once `cargo install --locked cargo-deny@0.22.1`.
 
 [graph]
 all-features = true
@@ -9,8 +10,6 @@ all-features = true
 # among them, until it is fixed or named here with why it does not apply
 version = 2
 yanked = "deny"
-# the git on PATH fetches the database: it follows the machine's proxy
-git-fetch-with-cli = true
 ignore = [
     # Native Shell's tree (the app), not sonde's code:
     # raised upstream, gone when the pin moves past them

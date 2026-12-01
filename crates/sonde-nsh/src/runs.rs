@@ -2555,8 +2555,9 @@ impl Runs {
 
     /// The program a run ran, over its runs up to it (30 at most, oldest
     /// first, as `check` reckons them: [`sonde_analysis::program::runs_upto`]),
-    /// its baseline run, and this run checked against it (10% to grow, no new
-    /// warning): `{ program, runs, baseline, check }`; `null` for a replay or a
+    /// its baseline run, and this run checked against it as `sonde check`
+    /// checks it (its project's [check]; else 10% to grow, no new warning):
+    /// `{ program, runs, baseline, check }`; `null` for a replay or a
     /// recording without a command.
     pub async fn history(path: String) -> Result<JsonValue, String> {
         tokio::task::spawn_blocking(move || {
@@ -2584,6 +2585,15 @@ impl Runs {
                 .get(&key)
                 .map(|name| dir.join(name))
                 .filter(|p| p.is_file());
+            // the project's [check], as `sonde check` reads it for this run
+            let project = header
+                .as_ref()
+                .and_then(|h| sonde_analysis::project::of_run(h, None))
+                .map(|p| p.file.check)
+                .unwrap_or_default();
+            let tolerance = project
+                .tolerance
+                .map_or(sonde_analysis::program::DEFAULT_TOLERANCE, |t| t / 100.0);
             let check = match &base {
                 Some(b) if b.to_string_lossy() != path => {
                     let read = |p: &str| -> Result<_, String> {
@@ -2606,17 +2616,34 @@ impl Runs {
                         );
                         Ok((pt, s, pr, ob))
                     };
-                    let (rp, rs, rpr, rob) = read(&path)?;
+                    let (rp, rs, rpr, mut rob) = read(&path)?;
                     let (bp, bs, bpr, bob) = read(&b.to_string_lossy())?;
+                    // held as `sonde check` holds it: its project's [check]
+                    // (its budget, its known findings, what it keeps on
+                    // purpose, its tolerance), and a demo run's times not
+                    sonde_analysis::program::mark_expected(&mut rob, &project.expect);
                     let budget = sonde_analysis::program::Budget {
-                        tolerance: Some(0.1),
-                        ..Default::default()
-                    };
-                    let c = sonde_analysis::program::check(
+                        tolerance: Some(tolerance),
+                        // (a limit that does not read, which `sonde check`
+                        // refuses, is not held; the findings known still are)
+                        ..project
+                            .budget()
+                            .unwrap_or_else(|_| sonde_analysis::program::Budget {
+                                known: project.known(),
+                                ..Default::default()
+                            })
+                    }
+                    .timed_by(&rs.header, Some(&bs.header));
+                    let mut c = sonde_analysis::program::check(
                         (&rp, &rs.records, &rpr, &rob),
                         Some((&bp, &bs.records, &bpr, &bob)),
                         &budget,
                     );
+                    // a run that failed or sent nothing has its findings gone
+                    // for that reason: no tightening is made of it (as `check`)
+                    if c.empty || sonde_analysis::fixloop::failed(Path::new(&path)).is_some() {
+                        c.loose.clear();
+                    }
                     // the same check as a pull request's comment, with what the run
                     // went through to pass against its baseline (as `check` writes it)
                     let md = sonde_analysis::program::check_comment(
@@ -2630,7 +2657,8 @@ impl Runs {
                     );
                     // the new warnings as phrases too, each the run's finding it reads as, so the
                     // app says them in its language (empty: said as they read)
-                    let phrases: Vec<_> = c
+                    let mut said = c.new_warnings.clone();
+                    let mut phrases: Vec<_> = c
                         .new_warnings
                         .iter()
                         .map(|w| {
@@ -2640,8 +2668,25 @@ impl Runs {
                                 .unwrap_or_default()
                         })
                         .collect();
+                    // a finding `[check.findings]` does not know, or more of
+                    // one, is said as the finding it is, as a new warning is
+                    // (not as a row of its own: it has no figure of the run's)
+                    for g in &c.findings {
+                        let o = rob
+                            .iter()
+                            .find(|o| sonde_analysis::profile::finding_identity(o) == g.identity);
+                        let text = o.map_or(g.text.clone(), |o| o.text.clone());
+                        if !said.contains(&text) {
+                            said.push(text);
+                            phrases.push(o.map(|o| o.phrases.clone()).unwrap_or_default());
+                        }
+                    }
                     let mut check = json!(c);
+                    check["newWarnings"] = json!(said);
                     check["newWarningPhrases"] = json!(phrases);
+                    if let Some(rows) = check["verdicts"].as_array_mut() {
+                        rows.retain(|v| v["what"] != "findings");
+                    }
                     Some((check, md))
                 }
                 _ => None,
@@ -2653,20 +2698,13 @@ impl Runs {
             // the baseline's own figures, though it be older than the runs shown,
             // and what a run may grow to before `sonde check` fails it
             let base_point = base.as_ref().and_then(|b| run_point(b));
-            let limits = base_point.as_ref().map(|b| {
-                sonde_analysis::program::baseline_limits(
-                    b,
-                    sonde_analysis::program::DEFAULT_TOLERANCE,
-                )
-            });
+            let limits = base_point
+                .as_ref()
+                .map(|b| sonde_analysis::program::baseline_limits(b, tolerance));
             // where it went past the baseline, and the commits on either side
-            let since = base_point.as_ref().and_then(|b| {
-                sonde_analysis::program::since(
-                    &dated,
-                    b,
-                    sonde_analysis::program::DEFAULT_TOLERANCE,
-                )
-            });
+            let since = base_point
+                .as_ref()
+                .and_then(|b| sonde_analysis::program::since(&dated, b, tolerance));
             Ok(json!({
                 "program": key,
                 // the key the runs are grouped by, and this run's command whole

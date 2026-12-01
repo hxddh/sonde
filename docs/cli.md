@@ -73,7 +73,7 @@ runs (by its name, else recorded in its folder or below): `check` of another's s
 
 | Option | |
 |---|---|
-| `--max-requests N`, `--max-waiting T`, `--max-errors N`, `--max-transfer SIZE` | Budget. Times as `2s`, `250ms` or ms; sizes as `10GiB`, `500MB` or bytes (the bytes the store sent). An error is a request that failed after its retries (a 503 retried into a 200 is none; a miss is none). |
+| `--max-requests N`, `--max-waiting T`, `--max-errors N`, `--max-transfer SIZE` | Budget. Times as `2s`, `250ms` or ms; sizes as `10GiB`, `500MB` or bytes (the bytes the store sent, a 5xx's aside). An error is a request that failed after its retries (a 503 retried into a 200 is none; a miss is none). |
 | `--baseline FILE\|auto\|https://…\|none` | The run is held to its requests, waiting, cost and errors with `--tolerance` of room, and to no warning it did not have. `auto`: the baseline set for the run's program (in the index, shared with the app). A URL is fetched (CI artifact, presigned). `none`: no baseline, not sonde.toml's either. A file that is not there, or an `http://` URL: 64. |
 | `--set-baseline` | Make this run its program's baseline, in the runs folder or written elsewhere with `-o` (refused for a run that failed: 64). |
 | `--tolerance PCT` | Growth allowed over the baseline (10; 0 or more). |
@@ -295,7 +295,7 @@ to date by `run`, `show` and the app when they read the program's newest run. `r
 
 A run's cost is its requests and its bytes out at its endpoint's prices: the vendor's list prices (AWS, GCS, OSS,
 R2, B2, Wasabi, Tigris; a store of one's own is free) unless `[settings.prices]` says others ([configuration](configuration.md#configtoml)).
-A request answered 5xx is not billed (S3 bills none: a 503 SlowDown retried into a 200 is one request).
+A request answered 5xx is not billed, nor are its bytes (S3 bills none: a 503 SlowDown retried into a 200 is one request).
 Bytes out are billed as egress only when read from outside the store's region, which sonde cannot see: unless the
 endpoint says (`egress = true` or `false`), they are said and not counted (`read 12 GiB ≈ 1.08 USD egress if read
 from outside the region`). Apart, what the run wrote and left stored costs a month (`left 2.0 GiB stored ≈ 0.05 USD a

@@ -266,16 +266,18 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
         &mut analysis.observations,
         &super::check::expect_of(&run.header),
     );
-    // what is kept on purpose is acted on last: an agent applying
-    // `diagnoses[0]` does not undo it
-    sonde_analysis::program::expected_last(&mut analysis.diagnoses, &analysis.observations);
     if let Some(by) = a.by {
         let split = sonde_analysis::split::split(all, by, &prices);
         match a.format {
-            Format::Json => output::print_json(&serde_json::json!({
-                "run": run.header,
-                "split": split,
-            })),
+            Format::Json => {
+                // rounded as every other `show -f json` (docs/agents.md)
+                let mut doc = serde_json::json!({
+                    "run": run.header,
+                    "split": split,
+                });
+                output::rounded(&mut doc["split"], "split");
+                output::print_json(&doc)
+            }
             _ => print_split(
                 &split,
                 &run.header,
@@ -308,12 +310,40 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
     // what did not survive is among its findings, and in its fix loop
     // against the program's trial before
     analysis.add_trials(&trials);
+    // what is kept on purpose is acted on last, after every finding is in
+    // (a trial's among them, and adding them orders them again): an agent
+    // applying `diagnoses[0]` does not undo it
+    sonde_analysis::program::mark_expected(
+        &mut analysis.observations,
+        &super::check::expect_of(&run.header),
+    );
+    sonde_analysis::program::expected_last(&mut analysis.diagnoses, &analysis.observations);
     let eps = &analysis.episodes;
     if let Some(since) = &mut since {
         since
             .findings
             .extend(sonde_analysis::trial::changes(&trials));
     }
+    // what records it again, in every format: with what its trial did not
+    // survive (a trial whose runs write where the clean run wrote ran with
+    // --same-place: tried again, it needs it again); a trial's own run, its
+    // clean run's command under its fault
+    let verify = match trial_source(&file, &run.header) {
+        Some((clean, fault)) => super::runs::open_lean(s, &clean)
+            .ok()
+            .and_then(|(clean, c)| {
+                let same_place = c.header.endpoint != "demo"
+                    && sonde_analysis::trial_plan::of(&c).is_ok_and(|p| p.shares_place);
+                verify_command(s, &clean, &c.header, &[fault], same_place)
+            }),
+        None => {
+            let faults = faults_to_retry(&trials);
+            let same_place = !faults.is_empty()
+                && run.header.endpoint != "demo"
+                && sonde_analysis::trial_plan::of(&run).is_ok_and(|p| p.shares_place);
+            verify_command(s, &file, &run.header, &faults, same_place)
+        }
+    };
     let trials: Vec<_> = trials.iter().map(|t| t.verdict()).collect();
     match a.format {
         // the answer: the summary, the findings each cut to what to change
@@ -378,16 +408,7 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                     .collect();
                 field(&mut w, "findings", json!(findings))?;
             }
-            // a trial whose runs write where the clean run wrote ran with
-            // --same-place: tried again, it needs it again
-            let faults = faults_to_retry(&trials);
-            let same_place = !faults.is_empty()
-                && run.header.endpoint != "demo"
-                && sonde_analysis::trial_plan::of(&run).is_ok_and(|p| p.shares_place);
-            w.field(
-                "verify",
-                &verify_command(s, &file, &run.header, &faults, same_place),
-            )?;
+            w.field("verify", &verify)?;
             let moved = a.all || a.since.is_some();
             field(&mut w, "since", since_json(since.as_ref(), moved))?;
             field(&mut w, "trials", json!(trials))?;
@@ -477,8 +498,15 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 }
             }
             // what closes the loop, as `-f json`'s `verify` says it
+            // (the tour's own run has no code of the reader's to change:
+            // `verify` says it again, the text no step)
             if !analysis.diagnoses.is_empty()
-                && let Some(v) = verify_command(s, &file, &run.header, &[], false)
+                && let Some(v) = &verify
+                && !run
+                    .header
+                    .command
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("sonde run"))
             {
                 println!(
                     "{}",
@@ -755,6 +783,40 @@ fn since_json(
 /// recorded with), and a run written with `-o` written beside it
 /// again under the next name (`footer1.sonde`, then `footer2.sonde`). None
 /// for a run that is no program's (an import, a replay).
+/// A trial's run (in the `trials` folder beside its clean run): the clean
+/// run, and the fault as `--fault` names it (`slowdown:3` for one pressed
+/// harder, as its file's name says). Recorded again, it is the clean run's
+/// command under that fault, never a run written into `trials`.
+fn trial_source(file: &Path, header: &sonde_analysis::run::RunHeader) -> Option<(PathBuf, String)> {
+    let scenario = header.scenario.as_deref()?;
+    let of = header.trial_of.as_deref()?;
+    // what a file says is a name in the folder above its `trials`, never a
+    // path (a received run's `../x` or `/x` names nothing here)
+    let trials = file.parent()?;
+    if trials.file_name()? != "trials"
+        || Path::new(of).file_name().and_then(|n| n.to_str()) != Some(of)
+        || of.contains(['/', '\\'])
+    {
+        return None;
+    }
+    let clean = trials.parent()?.join(of);
+    let stem = file.file_name()?.to_string_lossy();
+    let stem = stem.strip_suffix(".sonde").unwrap_or(&stem);
+    let clean_stem = of.strip_suffix(".sonde").unwrap_or(of);
+    let times = stem
+        .strip_prefix(clean_stem)
+        .and_then(|r| r.strip_prefix('.'))
+        .and_then(|r| r.strip_prefix(scenario))
+        .and_then(|r| r.strip_prefix('-'))
+        .and_then(|r| r.strip_suffix('x'))
+        .and_then(|n| n.parse::<u32>().ok());
+    let fault = match times {
+        Some(n) => format!("{scenario}:{n}"),
+        None => scenario.to_string(),
+    };
+    clean.is_file().then_some((clean, fault))
+}
+
 /// The scenarios of the run's last trial it did not survive, as `--fault`
 /// names them (`slowdown:3` for one asked to press harder): what `verify`
 /// tries again, so a fix of what broke is seen to hold.
@@ -851,15 +913,27 @@ fn next_beside(s: &Sonde, path: &Path) -> Option<PathBuf> {
     if canon(&dir) == canon(&runs) {
         return None;
     }
+    free_beside(&path)
+}
+
+/// The next name beside `path` not taken: its name's last number one more
+/// (`footer1.sonde`, `footer2.sonde`), else `-2` (`etl.sonde`,
+/// `etl-2.sonde`), of its kind (`report-2.html`).
+pub(super) fn free_beside(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?.to_string_lossy().into_owned();
-    let stem = name.strip_suffix(".sonde").unwrap_or(&name);
+    // its kind kept: `etl.sonde`, `report.html` (a name without one, as it is)
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+        _ => (name.as_str(), String::new()),
+    };
     let digits = stem.len() - stem.trim_end_matches(|c: char| c.is_ascii_digit()).len();
     let (base, mut n) = match stem[stem.len() - digits..].parse::<u64>() {
         Ok(n) if digits > 0 => (stem[..stem.len() - digits].to_string(), n + 1),
         _ => (format!("{stem}-"), 2),
     };
     loop {
-        let p = dir.join(format!("{base}{n}.sonde"));
+        // (beside it as it was named: `mine.txt`'s is `mine-2.txt`)
+        let p = path.with_file_name(format!("{base}{n}{ext}"));
         if !p.exists() {
             return Some(p);
         }
