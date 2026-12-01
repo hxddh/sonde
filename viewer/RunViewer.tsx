@@ -156,7 +156,7 @@ export function RunViewer(props: { data: SharedRun }) {
   };
   const clearFilter = () => batch(() => (filter.set(null), slice.set(null), kind.set(null), failedIn.set(null), status.set(null), latency.set(null), prefix.set(null)));
   // Escape lets it all go, where no inspector has it
-  keymap.bind("escape", () => void (untracked(() => filterNote() !== null && !inspecting()) && clearFilter()), { when: "notEditing" });
+  keymap.bind("escape", () => void (untracked(() => filterNote() !== null && !inspecting()) && clearFilter()), { when: "notEditing", passThrough: true, overFocused: true });
   /** A press on the Time pane: its operations, on Operations; pressed again (null), let go where it is. */
   const toOperations = <T,>(set: (x: T | null) => void) => (x: T | null) => batch(() => (set(x), x !== null && pane.set("operations")));
   const rows = (e: EpisodeRow): RecordSummary[] => e.records.map((id) => byId.get(id)).filter((r): r is RequestRecord => !!r);

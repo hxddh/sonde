@@ -671,8 +671,9 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const filtered = () => filterNote() !== null;
   // Escape lets it go where nothing else has Escape: no dialog, no inspector, no comparison open
   const escapes = () => filtered() && !inspecting() && !compareWith() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
-  // (heard wherever the focus is, and passed on: on Linux the keyboard rests in a field, FocusRest, when no other has it)
-  keymap.bind("escape", () => void (untracked(escapes) && clearFilter()), { when: "always", passThrough: true });
+  // (heard wherever the focus is, before a focused view's own Escape, and passed on to it: on Linux the keyboard
+  // rests in a field, FocusRest, when no other has it, and the operations table may have it as a pane opens)
+  keymap.bind("escape", () => void (untracked(escapes) && clearFilter()), { when: "always", passThrough: true, overFocused: true });
   // (a run's own window has no palette)
   if (!props.inWindow)
     offerCommands(
