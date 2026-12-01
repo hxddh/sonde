@@ -144,9 +144,12 @@ export function NoRequests(props: { command: string; /** how the program ran her
       <View testID="run-no-requests" class="flex-1 items-center justify-center gap-3 p-6">
         <Title center>{one(text().head)}</Title>
         <Text class={`${SURFACE.note} text-center ${TEXT.bodyQuiet}`}>{one(text().intro)}</Text>
-        <Card class={SURFACE.noteCard}>
-          <KeyValue mono rows={text().ways.map((w) => [one(w.client), one(w.how)] as [string, string])} />
-        </Card>
+        <If when={text().ways.length > 0}>
+          <Card class={SURFACE.noteCard}>
+            <KeyValue mono rows={text().ways.map((w) => [one(w.client), one(w.how)] as [string, string])} />
+          </Card>
+        </If>
+        <If when={text().more}>{(more) => <Text class={`${SURFACE.note} text-center ${TEXT.note}`}>{one(more())}</Text>}</If>
         <Text class={`${SURFACE.note} text-center ${TEXT.note}`}>{one(text().keys)}</Text>
       </View>
     </If>

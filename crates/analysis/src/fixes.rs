@@ -1819,7 +1819,7 @@ fn kind_name(key: &str) -> &'static str {
         "obs.deletes" => "objects deleted one at a time",
         "obs.polled" => "a missing key polled",
         "obs.serial" => "requests one after another",
-        "obs.connections" => "a connection opened for each request",
+        "obs.connections" | "obs.connections.cli" => "a connection opened for each request",
         _ => "another",
     }
 }

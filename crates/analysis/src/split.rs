@@ -268,8 +268,10 @@ pub fn split(records: &[Record], by: Dimension, prices: &RequestPrices) -> Split
                     .iter()
                     .map(|r| r.request_bytes.get().unwrap_or(0))
                     .fold(0u64, u64::saturating_add),
+                // an error's body is no data read: as the summary counts
                 bytes_down: rs
                     .iter()
+                    .filter(|r| !r.is_error())
                     .map(|r| r.response_bytes.get().unwrap_or(0))
                     .fold(0u64, u64::saturating_add),
             }
@@ -513,6 +515,22 @@ mod tests {
         assert_eq!(
             s.text,
             "100% of the slow requests (over 300 ms) are over 8 MiB, under b/wal/."
+        );
+    }
+
+    /// 34.6.0 counted an error's body among a row's bytes read, which the
+    /// summary does not: the two said different totals.
+    #[test]
+    fn a_rows_bytes_read_are_the_summarys() {
+        let mut failed = rec(2, "GetObject", "k", 5.0, 300);
+        failed.status = Some(503);
+        let recs = [rec(1, "GetObject", "k", 5.0, 1000), failed];
+        let s = split(&recs, Dimension::Kind, &RequestPrices::default());
+        let sum = crate::summary::summarize(&recs);
+        assert_eq!(s.rows[0].bytes_down, 1000);
+        assert_eq!(
+            s.rows.iter().map(|r| r.bytes_down).sum::<u64>(),
+            sum.bytes_down
         );
     }
 

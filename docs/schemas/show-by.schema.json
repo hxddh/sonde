@@ -239,6 +239,14 @@
         "policy": {
           "type": "string",
           "description": "What the recorded program was allowed to do: `allow`, `no-delete` or `read-only`. Absent in a run written before 33.0, and in one no program was recorded for (an import, a replay)."
+        },
+        "programStart": {
+          "type": "string",
+          "description": "When the program sonde ran started (RFC 3339). Absent for an import, a replay, `--listen`, a run before 34.7.0."
+        },
+        "programMs": {
+          "type": "number",
+          "description": "The program's time from its start to its exit, in ms. Absent as programStart is."
         }
       },
       "required": [

@@ -158,6 +158,10 @@
       "type": "integer",
       "description": "The program failed with this exit status, as the run kept it."
     },
+    "verify": {
+      "type": "string",
+      "description": "The command that records the program again, as `show -f json`'s `verify` (34.7.0): run it after a change, then `sonde check`. Absent for a run no command can record again (an import, a replay)."
+    },
     "verdict": {
       "type": "string",
       "description": "The closing sentence (`within budget`, `past its baseline`, …)."

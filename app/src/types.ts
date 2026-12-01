@@ -587,7 +587,10 @@ export interface RequestContext {
 export interface NoRequestsText {
   head: Phrase;
   intro: Phrase;
+  /** The ways of the clients its command names: none when it names none (`intro` points to docs/recording.md). */
   ways: { id: string; client: Phrase; how: Phrase }[];
+  /** Where every other client's way is, after its own. */
+  more?: Phrase;
   keys: Phrase;
 }
 

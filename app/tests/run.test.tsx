@@ -79,10 +79,11 @@ test("a program that sends sonde nothing: how each SDK is pointed at it", async 
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   await app.waitFor("id:run-no-requests", { timeout: 20000 });
-  // what `sonde run` says, line for line: the same phrases, its own client's way among them
+  // what `sonde run` says, line for line: the same phrases; a command that names no client is pointed to every
+  // client's way, not given twelve of them (34.7.0)
   expect(app.shows("text:Nothing reached sonde: the program sent it no requests.")).toBe(true);
-  expect(app.shows("text:boto3 / botocore")).toBe(true);
-  expect(app.shows("text:s5cmd")).toBe(true);
+  expect(app.shows("text:/docs\\/recording\\.md/")).toBe(true);
+  expect(app.shows("text:s5cmd")).toBe(false);
   expect(app.shows("text:/^Credentials must be the ones sonde set/")).toBe(true);
   // not kept: said, and the command bar takes its place, still saying why
   await app.waitFor("text:/will not be kept/", { timeout: 5000 });

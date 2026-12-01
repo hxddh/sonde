@@ -338,8 +338,8 @@ pub struct Storage {
 impl Cost {
     /// What `show` and `run` say of the money past the requests: the bytes
     /// out (charged, or what they would be if read from outside the region)
-    /// and what the run left stored, a month; none when neither comes to a
-    /// cent and no version kept costs a cent a month.
+    /// and what the run left stored, a month, and the versions it left
+    /// noncurrent; none when neither comes to a cent and it left none.
     pub fn line(&self) -> Option<String> {
         use crate::program::{CENT, money_text};
         let money = |v: f64| money_text(v, &self.currency);
@@ -369,11 +369,16 @@ impl Cost {
                 money(st.per_month)
             ));
         }
-        // (versions of a known size under a cent a month: nothing to act on)
         let worth = st.noncurrent_bytes == 0 || st.noncurrent_per_month >= CENT;
-        if st.versioned && st.noncurrent > 0 && worth {
+        if st.versioned && st.noncurrent > 0 {
             let s = if st.noncurrent == 1 { "" } else { "s" };
-            parts.push(if st.noncurrent_bytes > 0 {
+            parts.push(if !worth {
+                // under a cent a month: said, as what piles up run after run
+                format!(
+                    "the bucket keeps versions: {} noncurrent version{s} left (overwrites and deletes) until a lifecycle rule expires them",
+                    st.noncurrent
+                )
+            } else if st.noncurrent_bytes > 0 {
                 format!(
                     "the bucket keeps versions: {} noncurrent version{s} of {} ≈ {} a month until a lifecycle rule expires them",
                     st.noncurrent,
@@ -2852,6 +2857,8 @@ pub struct Run {
     pub measured: bool,
     /// What it leaves in the store ([`crate::left`]).
     pub left: crate::left::Left,
+    /// Its program's time, start to exit ([`crate::run::RunHeader::program_ms`]).
+    pub program_ms: Option<f64>,
 }
 
 impl Run {
@@ -2872,7 +2879,9 @@ impl Run {
         observations: Vec<Observation>,
     ) -> Run {
         let traces = crate::episode::traces_of(header, records, episodes);
-        Run::with(records, profile, observations, traces)
+        let mut run = Run::with(records, profile, observations, traces);
+        run.program_ms = header.program_ms;
+        run
     }
 
     /// Counts what `records` (this run's) asked of what `before`'s findings
@@ -2986,6 +2995,7 @@ impl Run {
             counts: HashMap::new(),
             measured: false,
             left: crate::left::left(records, &[]),
+            program_ms: None,
         }
     }
 
@@ -3061,7 +3071,9 @@ impl Run {
         drop(reckoning);
         let traces = crate::episode::traces_of(header, records, &episodes);
         drop(episodes);
-        Run::with(records, profile, observations, traces)
+        let mut run = Run::with(records, profile, observations, traces);
+        run.program_ms = header.program_ms;
+        run
     }
 }
 
@@ -3152,7 +3164,11 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         requests: (a.requests, b.requests),
         objects: (a.objects, b.objects),
         freed,
-        wall_ms: (pa.wall_ms, pb.wall_ms),
+        // the programs' times where both have one, else their requests' spans
+        wall_ms: match (a.program_ms, b.program_ms) {
+            (Some(x), Some(y)) => (x, y),
+            _ => (pa.wall_ms, pb.wall_ms),
+        },
         waiting_ms: (pa.waiting_ms, pb.waiting_ms),
         errors: (a.errors, b.errors),
         cost: (pa.cost.amount, pb.cost.amount),

@@ -6,7 +6,7 @@
 //! refuses by name ([`RunHeader::readable`]).
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -75,6 +75,14 @@ pub struct RunHeader {
     /// `read-only`): what the program was let do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<String>,
+    /// When the program sonde started began, and how long it ran to its
+    /// exit: its time, the requests' a part of it. Written as the run is
+    /// finished ([`finish`]); none for an import, a replay, `--listen`, a
+    /// run before 34.7.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_start: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_ms: Option<f64>,
 }
 
 /// The commit a run's code was at.
@@ -160,6 +168,8 @@ impl RunHeader {
             ca_file: None,
             tls: false,
             policy: None,
+            program_start: None,
+            program_ms: None,
         }
     }
 
@@ -532,6 +542,12 @@ pub fn is_compressed(path: &Path) -> bool {
 /// folder is counted as it goes by, and its counts kept beside it
 /// ([`crate::summary::Counted`]): listing it never reads it again.
 pub fn compress(path: &Path) -> std::io::Result<()> {
+    finish(path, None)
+}
+
+/// [`compress`], its header given the program's time (`run`'s, at its
+/// exit: [`RunHeader::program_ms`]).
+pub fn finish(path: &Path, program: Option<(DateTime<Utc>, f64)>) -> std::io::Result<()> {
     if is_compressed(path) {
         return Ok(());
     }
@@ -541,11 +557,30 @@ pub fn compress(path: &Path) -> std::io::Result<()> {
         .and_then(|d| d.file_name())
         .is_some_and(|n| n == "runs");
     let mut tally = listed.then(Tally::default);
-    let mut src = File::open(path)?;
+    let mut src = BufReader::new(File::open(path)?);
     // synced before it replaces the only copy
     reqlog::private::replace_with(path, |out| {
         let mut gz =
             flate2::write::GzEncoder::new(BufWriter::new(out), flate2::Compression::new(6));
+        // the header, with the program's time
+        if let Some((start, ms)) = program {
+            let mut first = Vec::new();
+            src.read_until(b'\n', &mut first)?;
+            let line = match serde_json::from_slice::<RunHeader>(&first) {
+                Ok(mut h) => {
+                    h.program_start = Some(start);
+                    h.program_ms = Some((ms * 1000.0).round() / 1000.0);
+                    let mut l = serde_json::to_vec(&h).map_err(std::io::Error::from)?;
+                    l.push(b'\n');
+                    l
+                }
+                Err(_) => first,
+            };
+            gz.write_all(&line)?;
+            if let Some(t) = &mut tally {
+                t.feed(&line);
+            }
+        }
         let mut buf = vec![0u8; 1 << 16];
         loop {
             let n = match src.read(&mut buf) {
@@ -874,6 +909,9 @@ pub fn read_by_analysis(name: &str) -> bool {
         "x-amz-version-id",
         "x-amz-delete-marker",
         "x-amz-rename-source",
+        // which call and attempt (D-387): what pairs a retry, as the app reads it
+        CALL_HEADER,
+        "amz-sdk-request",
     ];
     let has = |p: &str| {
         name.get(..p.len())
@@ -883,6 +921,35 @@ pub fn read_by_analysis(name: &str) -> bool {
         || has("if-")
         || has("x-sonde-")
         || has("x-amz-copy-source")
+}
+
+/// The SDK's id of one call, the same on each of its attempts.
+const CALL_HEADER: &str = "amz-sdk-invocation-id";
+
+/// A lean record's call id, taken out and left empty: one of its own each,
+/// it would keep the record from sharing its lists (D-228). [`Gathered`]
+/// puts it back where a second attempt of the call is read; a call of one
+/// attempt keeps its number with an empty id, numbered and linked to
+/// nothing, as the whole file reads it.
+fn take_call(r: &mut Record) -> Option<String> {
+    let i = r
+        .request_headers()
+        .iter()
+        .position(|h| h.name.eq_ignore_ascii_case(CALL_HEADER) && !h.value.trim().is_empty())?;
+    let h = &mut r.lists_mut().request_headers[i];
+    let id = h.value.to_string();
+    h.value = "".into();
+    r.share_lists();
+    Some(id)
+}
+
+/// [`take_call`] undone.
+fn put_call(r: &mut Record, id: &str) {
+    if let Some(h) = (r.lists_mut().request_headers.iter_mut())
+        .find(|h| h.name.eq_ignore_ascii_case(CALL_HEADER))
+    {
+        h.value = id.into();
+    }
 }
 
 /// A record as [`Keep::Analysis`] keeps it.
@@ -906,6 +973,8 @@ fn lean_read(r: &mut Record) {
 /// A block of a run's lines, read.
 struct Block {
     records: Vec<Record>,
+    /// The call ids [`take_call`] took, by the record's place in the block.
+    calls: Vec<(usize, String)>,
     logs: Vec<LogChunk>,
     /// How many lines it had, and the first that could not be read (its
     /// place in the block, and why): the lines after it are not read.
@@ -916,6 +985,7 @@ struct Block {
 fn parse_block(bytes: &[u8], keep: Keep) -> Block {
     let mut out = Block {
         records: Vec::new(),
+        calls: Vec::new(),
         logs: Vec::new(),
         lines: 0,
         bad: None,
@@ -952,6 +1022,9 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
             Ok(mut r) => {
                 if keep.lean() {
                     lean_read(&mut r);
+                    if let Some(id) = take_call(&mut r) {
+                        out.calls.push((out.records.len(), id));
+                    }
                 }
                 out.records.push(r)
             }
@@ -975,6 +1048,9 @@ struct Gathered {
     /// anywhere else is not a run.
     lines: usize,
     torn: Option<String>,
+    /// Each call id taken so far, by its hash: the record that had it while
+    /// it is the call's only one, none once a second put it back.
+    calls: std::collections::HashMap<u64, Option<usize>>,
 }
 
 impl Gathered {
@@ -991,6 +1067,7 @@ impl Gathered {
             self.torn = Some(e);
         }
         self.lines += b.lines;
+        let base = self.records.len();
         for mut r in b.records {
             if let Some(k) = &mut r.key {
                 match self.keys.get(k.as_str()) {
@@ -1001,6 +1078,22 @@ impl Gathered {
                 }
             }
             self.records.push(r);
+        }
+        for (at, id) in b.calls {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            id.hash(&mut h);
+            match self.calls.entry(h.finish()) {
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    v.insert(Some(base + at));
+                }
+                std::collections::hash_map::Entry::Occupied(mut o) => {
+                    if let Some(first) = o.get_mut().take() {
+                        put_call(&mut self.records[first], &id);
+                    }
+                    put_call(&mut self.records[base + at], &id);
+                }
+            }
         }
         self.logs.extend(b.logs);
         Ok(())
@@ -1569,6 +1662,85 @@ mod tests {
         // the header alone still reads, and so does counting what is there
         assert_eq!(read_header(&path).unwrap().endpoint, "e");
         assert!(crate::summary::counted(&path).is_some_and(|c| c.requests == 0));
+    }
+
+    /// A lean read pairs retries by the SDK's numbering as the whole file
+    /// does (`show`, `check` and the index against the app): each case of
+    /// `an_sdks_numbered_attempts_are_read_as_it_numbered_them`, a key each.
+    #[test]
+    fn a_lean_read_pairs_an_sdks_attempts_as_the_whole_file_does() {
+        let attempt = |id: u64, key: &str, at: i64, status: u16, call: &str, n: u32| Record {
+            id,
+            time: chrono::DateTime::from_timestamp_millis(1_700_000_000_000 + at).unwrap(),
+            kind: "GetObject".into(),
+            method: "GET".into(),
+            bucket: Some("b".into()),
+            key: Some(key.into()),
+            status: Some(status),
+            latency_ms: 5.0,
+            lists: reqlog::Lists {
+                request_headers: vec![
+                    reqlog::Header::new("amz-sdk-invocation-id", format!("{key}-{call}")),
+                    reqlog::Header::new("amz-sdk-request", format!("attempt={n}; max=3")),
+                ],
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        };
+        let records = [
+            // two calls, the second right after the first failed: no retry
+            attempt(1, "two", 0, 503, "a", 1),
+            attempt(2, "two", 100, 200, "b", 1),
+            // one call's second attempt, past the window: its retry
+            attempt(3, "late", 0, 503, "a", 1),
+            attempt(4, "late", 90_000, 200, "a", 2),
+            // three attempts at a steady pace: two retries
+            attempt(5, "three", 0, 503, "a", 1),
+            attempt(6, "three", 1_000, 503, "a", 2),
+            attempt(7, "three", 2_000, 200, "a", 3),
+            // a call whose last attempt failed: given up, once
+            attempt(8, "lost", 0, 503, "a", 1),
+            attempt(9, "lost", 1_000, 503, "a", 2),
+            // sent again under the same number
+            attempt(10, "same", 0, 503, "a", 1),
+            attempt(11, "same", 1_000, 200, "a", 1),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sdk.sonde");
+        let w = RunWriter::create(&path, &RunHeader::new("e", "http://e", "r", None)).unwrap();
+        for r in &records {
+            w.write(r);
+        }
+        w.flush().unwrap();
+        let full = RunFile::open(&path).unwrap().records;
+        let lean = RunFile::open_lean(&path).unwrap().records;
+        let given = |rs: &[Record]| -> Vec<u64> {
+            rs.iter()
+                .zip(crate::signals::gave_up(rs))
+                .filter(|(_, g)| *g)
+                .map(|(r, _)| r.id)
+                .collect()
+        };
+        assert_eq!(crate::signals::retries(&full), 5);
+        assert_eq!(crate::signals::retries(&lean), 5);
+        assert_eq!(given(&full), [1, 9]);
+        assert_eq!(given(&lean), [1, 9]);
+        // a call of one attempt shares its lists: its id is not kept
+        let alone = lean.iter().find(|r| r.id == 2).unwrap();
+        assert!(
+            alone
+                .request_headers()
+                .iter()
+                .any(|h| h.name == "amz-sdk-invocation-id" && h.value.is_empty())
+        );
+        let retried = lean.iter().find(|r| r.id == 4).unwrap();
+        assert!(
+            retried
+                .request_headers()
+                .iter()
+                .any(|h| h.name == "amz-sdk-invocation-id" && h.value == "late-a")
+        );
     }
 
     #[test]

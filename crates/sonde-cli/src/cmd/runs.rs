@@ -64,6 +64,10 @@ struct Row {
     /// What it holds: its requests, how long they spanned, how many failed.
     requests: u64,
     seconds: f64,
+    /// Its program's time, start to exit, when sonde ran it (34.7.0 on):
+    /// what `took` says, else `seconds`.
+    #[serde(rename = "programMs", skip_serializing_if = "Option::is_none")]
+    program_ms: Option<f64>,
     errors: u64,
     /// How its trials stood, the worst of them: `broke`, `degraded`,
     /// `survived`, `untested`. None when it was never tried.
@@ -120,6 +124,7 @@ fn rows(s: &Sonde) -> Vec<Row> {
                 bytes: p.metadata().map(|m| m.len()).unwrap_or(0),
                 requests: c.requests,
                 seconds: c.seconds,
+                program_ms: c.program_ms,
                 errors: c.errors,
                 trials: sonde_analysis::trial::worst(&sonde_analysis::trial::load(&p))
                     .map(|s| s.label()),
@@ -278,11 +283,12 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
                     vec![
                         r.name.clone(),
                         local(&r.created),
-                        // its name, when it has one; else its command as it ran
-                        r.named
+                        // the key its runs go by, as `-f json`'s `program`; a
+                        // command with none (an import) as it ran
+                        r.program
                             .clone()
+                            .or(r.named.clone())
                             .or(r.command.clone())
-                            .or(r.program.clone())
                             .unwrap_or_default(),
                         r.clients.join(" · "),
                         r.endpoint.clone(),
@@ -291,7 +297,7 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
                         } else {
                             output::grouped(r.requests)
                         },
-                        output::duration(r.seconds * 1000.0),
+                        output::duration(r.program_ms.unwrap_or(r.seconds * 1000.0)),
                         output::grouped(r.errors),
                         r.exit.map(|x| x.to_string()).unwrap_or_default(),
                         r.trials.unwrap_or("").to_string(),

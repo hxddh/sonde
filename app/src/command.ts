@@ -136,6 +136,82 @@ function unquoted(w: string): string {
   return out;
 }
 
+/** The headers whose value a record hides (reqlog's `redact_header`): `-H 'Authorization: …'`. */
+const SECRET_HEADERS = new Set([
+  "authorization",
+  "x-amz-security-token",
+  "x-amz-s3session-token",
+  "x-amz-server-side-encryption-customer-key",
+  "x-amz-copy-source-server-side-encryption-customer-key",
+  "cookie",
+  "set-cookie",
+  "proxy-authorization",
+  "x-amz-content-sha256-secret",
+]);
+
+/** A header's value (`-H 'Authorization: …'`) or a user's password (`-u me:…`) hidden: null when it holds no
+ * secret. As program.rs's `hidden_value`. */
+function hiddenValue(plain: string, header: boolean): string | null {
+  const at = plain.indexOf(":");
+  if (at < 0) return null;
+  if (!header) return `${plain.slice(0, at)}:…`;
+  const name = plain.slice(0, at).trim();
+  return SECRET_HEADERS.has(name.toLowerCase()) ? `${name}: …` : null;
+}
+
+/** `value` written as `w` was: in its quotes, or in single ones when it has a space and `w` was not quoted whole. */
+function quotedAs(w: string, value: string): string {
+  for (const q of ["'", '"']) if (w.length >= 2 && w.startsWith(q) && w.endsWith(q)) return `${q}${value}${q}`;
+  return /\s/.test(value) ? `'${value}'` : value;
+}
+
+/** An access key id shortened: `AKIAIOSFODNN7EXAMPLE` → `AKIA…LE` (reqlog's `mask_key_id`, its mask `…`). */
+function maskKeyId(id: string): string {
+  const chars = Array.from(id);
+  return chars.length <= 6 ? "…" : `${chars.slice(0, 4).join("")}…${chars.slice(-2).join("")}`;
+}
+
+function decoded(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+}
+
+/** A credential's scope written back encoded, all but letters, digits and `/-_.~` (reqlog's `SCOPE`). */
+function scopeEncoded(scope: string): string {
+  let out = "";
+  for (const b of new TextEncoder().encode(scope)) {
+    const c = String.fromCharCode(b);
+    out += /[A-Za-z0-9/_.~-]/.test(c) ? c : `%${b.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return out;
+}
+
+/** A query parameter's value as a record keeps it (reqlog's `redact_query_value`, its mask `…`). */
+function redactQueryValue(name: string, value: string): string {
+  const lower = name.toLowerCase();
+  if (["x-amz-signature", "x-amz-security-token", "x-amz-s3session-token", "signature"].includes(lower)) return "…";
+  if (lower === "x-amz-credential") {
+    const d = decoded(value);
+    const at = d.indexOf("/");
+    const [id, scope] = at < 0 ? [d, ""] : [d.slice(0, at), d.slice(at + 1)];
+    return `${maskKeyId(id)}/${scopeEncoded(scope)}`;
+  }
+  if (lower === "awsaccesskeyid") return maskKeyId(decoded(value));
+  return value;
+}
+
+/** A word's URLs with their presigned parameters hidden (`?X-Amz-Signature=…`). As program.rs's `scrub_presigned`. */
+function scrubPresigned(w: string): string {
+  if (!w.includes("://")) return w;
+  return w.replace(/([?&])([A-Za-z0-9_-]+)=([^&#'"\s]*)/g, (all, sep: string, name: string, value: string) => {
+    const red = redactQueryValue(name, value);
+    return red === value ? all : `${sep}${name}=${red}`;
+  });
+}
+
 /** `scheme://user:password@host` with the password hidden. */
 function scrubUserinfo(w: string): string {
   // (the authority to its last `@`, ending where a path, a query or another URL in a list starts: as program.rs)
@@ -168,7 +244,8 @@ function scrubWord(word: string, command = false, depth = 0): string {
       const name = inner.slice(0, at);
       if (!command && at > 0 && (ASSIGNMENT.test(inner) || namesSecret(name)) && !runsCode(inner.slice(at + 1))) return `${q}${name}=…${q}`;
       // (a quoted command in a quoted command is read as one this deep: past it, a word is a word)
-      if (depth >= NESTED_MOST) break;
+      // (one word quoted is no command: a URL's `&` is its query's)
+      if (depth >= NESTED_MOST || !/\s/.test(inner)) break;
       if (q === '"') inner = inner.replace(/\\\\/g, "\u0000").replace(/\\"/g, '"').replace(/\u0000/g, "\\");
       const scrubbed = scrubAt(inner, depth + 1);
       if (scrubbed !== exactText(inner.trim())) return `${q}${q === '"' ? scrubbed.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : scrubbed}${q}`;
@@ -181,7 +258,7 @@ function scrubWord(word: string, command = false, depth = 0): string {
     const code = ["$(", "`", "<(", ">("].some((c) => plain.slice(at + 1).startsWith(c));
     if (at > 0 && !code && (ASSIGNMENT.test(plain) || namesSecret(plain.slice(0, at)))) return `${plain.slice(0, at)}=…`;
   }
-  return scrubUserinfo(word);
+  return scrubPresigned(scrubUserinfo(word));
 }
 
 /** sonde's own words where a command would be: a replay, a watch of logs, an import. */
@@ -219,12 +296,15 @@ function scrubAt(command: string, depth: number): string {
   let afterSecret = false;
   let shell = false;
   let shellArg = false;
+  // the word after `-H`/`--header` and `-u`/`--user` (curl's)
+  let afterHeader = false;
+  let afterUser = false;
   const text = exactText(command.trim());
   while (i < text.length) {
     // a word starts here: an assignment's value runs to the word's end, quotes included
     if (/\s/.test(text[i]) || ";|&".includes(text[i])) {
       // a separator ends the word after a secret, and the program
-      if (!/\s/.test(text[i])) afterSecret = shell = afterC = shellArg = false;
+      if (!/\s/.test(text[i])) afterSecret = shell = afterC = shellArg = afterHeader = afterUser = false;
       out += text[i++];
       continue;
     }
@@ -243,6 +323,25 @@ function scrubAt(command: string, depth: number): string {
     const word = text.slice(i, j);
     const command = afterC;
     const hide: boolean = afterSecret && !word.startsWith("-");
+    const [header, user] = [afterHeader, afterUser];
+    afterHeader = afterUser = false;
+    // a header's or a user's secret, or `--header=…`, `--user=…`: hidden as its word
+    let held = !hide && (header || user) ? hiddenValue(unquoted(word), header) : null;
+    if (!hide && held === null) {
+      afterHeader = word === "-H" || word === "--header";
+      afterUser = word === "-u" || word === "--user";
+      const plain = unquoted(word);
+      for (const [option, isHeader] of [["--header=", true], ["--user=", false]] as const) {
+        const v = !command && plain.startsWith(option) ? hiddenValue(plain.slice(option.length), isHeader) : null;
+        if (v !== null) held = option + v;
+      }
+    }
+    if (held !== null) {
+      afterSecret = afterC = false;
+      out += quotedAs(word, held);
+      i = j;
+      continue;
+    }
     afterSecret = !hide && !word.includes("=") && namesSecret(unquoted(word));
     afterC = !hide && shell && /^-[A-Za-z]*c[A-Za-z]*$/.test(word);
     // a shell option's argument (`-o pipefail`) is still the shell's

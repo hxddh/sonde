@@ -116,6 +116,8 @@ pub struct Analysis {
     pub sdk: Option<String>,
     /// The requests a fault scenario answered, by id.
     pub injected: Vec<u64>,
+    /// Why the store was never reached, when it was not ([`crate::signals::unreachable`]).
+    pub unreachable: Option<String>,
     /// Which operation each request belongs to.
     owner: crate::episode::Owners,
     /// The kinds of request each operation sent, as bits of `kind_names`
@@ -258,7 +260,7 @@ impl Analysis {
     ) -> Analysis {
         // (one after another: what each lets go the next uses, where threads
         // would each keep what they let go, a third more memory at a million)
-        let summary = crate::summary::summarize(records);
+        let summary = crate::summary::summarize_run(records, header);
         let signals = crate::signals::signals(records, prices);
         let profile = crate::profile::profile(records, prices);
         let episodes = episodes(records);
@@ -347,6 +349,7 @@ impl Analysis {
                 .filter(|r| r.rare().injected.is_some())
                 .map(|r| r.id)
                 .collect(),
+            unreachable: crate::signals::unreachable(records, &header.url),
             episodes,
             observations,
             shared_notes,

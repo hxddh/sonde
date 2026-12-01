@@ -106,6 +106,46 @@ fn ranged(r: &Record) -> Option<(u64, u64, u64)> {
     (a <= b && b < size).then_some((a, b, size))
 }
 
+/// Bytes read again across a run: of each object (by its size: one
+/// written again is another), what its reads took past each byte's first
+/// (ranges that overlap, the object read whole twice). A read that failed
+/// read nothing; a ranged one its answer does not place is left out.
+pub(crate) fn read_again(records: &[Record]) -> u64 {
+    let mut reads: Vec<((&str, &str, u64), (u64, u64))> = records
+        .iter()
+        .filter(|r| r.method == "GET" && r.kind == "GetObject" && !r.is_error())
+        .filter_map(|r| {
+            let place = (r.bucket.as_deref()?, r.key.as_deref()?);
+            let (a, b, size) = match ranged(r) {
+                Some(x) => x,
+                None if header(r.request_headers(), "range").is_none() && r.status == Some(200) => {
+                    let n = r.response_bytes.get().filter(|&n| n > 0)?;
+                    (0, n - 1, n)
+                }
+                None => return None,
+            };
+            Some(((place.0, place.1, size), (a, b)))
+        })
+        .collect();
+    reads.sort_unstable();
+    let mut again = 0u64;
+    for one in reads.chunk_by(|x, y| x.0 == y.0) {
+        // (sorted by where each begins: what reaches past the last end is new)
+        let mut end: Option<u64> = None;
+        for &(_, (a, b)) in one {
+            let len = b - a + 1;
+            let new = match end {
+                Some(e) if b <= e => 0,
+                Some(e) if a <= e => b - e,
+                _ => len,
+            };
+            again += len - new;
+            end = Some(end.map_or(b, |e| e.max(b)));
+        }
+    }
+    again
+}
+
 /// How the ranged reads of `target`'s object covered it: none where
 /// `target` is no ranged read, or its object was read by fewer than two.
 pub fn coverage<'a>(
@@ -240,6 +280,38 @@ mod tests {
             format!("bytes {a}-{b}/{size}"),
         ));
         r
+    }
+
+    /// `signals.bytes.readAgain`: ranges that overlap, and an object read
+    /// whole twice, past each byte's first read.
+    #[test]
+    fn bytes_read_again_are_past_each_bytes_first_read() {
+        // 0-99 and 50-149 of 1,000: 50 again
+        assert_eq!(
+            read_again(&[range(1, 0, 99, 1000), range(2, 50, 149, 1000)]),
+            50
+        );
+        // one inside another: all of it again
+        assert_eq!(
+            read_again(&[range(1, 0, 99, 1000), range(2, 10, 19, 1000)]),
+            10
+        );
+        // apart: none
+        assert_eq!(
+            read_again(&[range(1, 0, 99, 1000), range(2, 100, 199, 1000)]),
+            0
+        );
+        // read whole twice: its size again
+        let whole = |id| {
+            let mut r = get(id, 0, "k", 200);
+            r.response_bytes = Some(4096).into();
+            r
+        };
+        assert_eq!(read_again(&[whole(1), whole(2), whole(3)]), 8192);
+        // a failed read read nothing
+        let mut failed = whole(2);
+        failed.status = Some(503);
+        assert_eq!(read_again(&[whole(1), failed]), 0);
     }
 
     /// Tens of thousands of reads of one object: a few hundred stretches,

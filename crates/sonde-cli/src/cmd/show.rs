@@ -282,7 +282,7 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 &split,
                 &run.header,
                 all.len(),
-                analysis.summary.seconds,
+                analysis.summary.wall_ms() / 1000.0,
                 (analysis.profile.callers.len(), analysis.profile.callers_cut),
                 std::io::stdout().is_terminal(),
             ),
@@ -336,13 +336,9 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                     && sonde_analysis::trial_plan::of(&c).is_ok_and(|p| p.shares_place);
                 verify_command(s, &clean, &c.header, &[fault], same_place)
             }),
-        None => {
-            let faults = faults_to_retry(&trials);
-            let same_place = !faults.is_empty()
-                && run.header.endpoint != "demo"
-                && sonde_analysis::trial_plan::of(&run).is_ok_and(|p| p.shares_place);
-            verify_command(s, &file, &run.header, &faults, same_place)
-        }
+        None => verify_of(s, &file, &run.header, &trials, || {
+            sonde_analysis::trial_plan::of(&run).is_ok_and(|p| p.shares_place)
+        }),
     };
     let trials: Vec<_> = trials.iter().map(|t| t.verdict()).collect();
     match a.format {
@@ -479,6 +475,24 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                     return Ok(0);
                 }
             }
+            // what a trial did not survive is said once: under faults, with
+            // its fix (not among the diagnoses, nor as new since the run before)
+            let diagnosed = !analysis.diagnoses.is_empty();
+            let (tried, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut analysis.diagnoses)
+                .into_iter()
+                .partition(|d| {
+                    d.findings
+                        .first()
+                        .and_then(|&i| analysis.observations.get(i))
+                        .is_some_and(|o| o.kind == sonde_analysis::trial::TRIAL)
+                });
+            analysis.diagnoses = rest;
+            if let Some(since) = &mut since {
+                since.findings.retain(|f| {
+                    f.state == sonde_analysis::fixloop::State::Fixed
+                        || !trials.iter().any(|t| t.identity() == f.identity)
+                });
+            }
             print_summary_of(
                 &analysis,
                 &run.header,
@@ -496,11 +510,16 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 for t in &trials {
                     println!("{}", super::run::trial_line(t, color, width));
                 }
+                for d in &tried {
+                    for line in super::fixloop::diagnosis_full_lines(&analysis, d, color) {
+                        println!("{line}");
+                    }
+                }
             }
             // what closes the loop, as `-f json`'s `verify` says it
             // (the tour's own run has no code of the reader's to change:
             // `verify` says it again, the text no step)
-            if !analysis.diagnoses.is_empty()
+            if diagnosed
                 && let Some(v) = &verify
                 && !run
                     .header
@@ -627,6 +646,22 @@ fn signals_json(s: &sonde_analysis::signals::Signals) -> serde_json::Value {
     // (absent, never 0, for a run that said nothing of its connections)
     if let (Some(n), Some(m)) = (s.connections, v.as_object_mut()) {
         m.insert("connections".into(), n.into());
+    }
+    // what is there, as it is there (34.7.0): absent otherwise
+    if let Some(ms) = e.failed_ms {
+        v["errors"]["failedMs"] = ms.into();
+    }
+    if !e.transport_causes.is_empty() {
+        v["errors"]["transportCauses"] = serde_json::json!(e.transport_causes);
+    }
+    if let Some(n) = s.bytes.read_again {
+        v["bytes"] = serde_json::json!({ "readAgain": n });
+    }
+    if let Some(l) = &s.listing {
+        v["listing"] = serde_json::json!(l);
+    }
+    if let Some(m) = s.in_flight.mean {
+        v["inFlight"]["mean"] = m.into();
     }
     v
 }
@@ -839,6 +874,21 @@ fn faults_to_retry(trials: &[sonde_analysis::trial::Trial]) -> Vec<String> {
         .collect()
 }
 
+/// What records `file` again, with what its trials did not survive:
+/// `show`'s and `check`'s `verify`. `shares_place`: whether its plan's runs
+/// write where the clean run wrote (asked only when it matters).
+pub(super) fn verify_of(
+    s: &Sonde,
+    file: &Path,
+    header: &sonde_analysis::run::RunHeader,
+    trials: &[sonde_analysis::trial::Trial],
+    shares_place: impl FnOnce() -> bool,
+) -> Option<String> {
+    let faults = faults_to_retry(trials);
+    let same_place = !faults.is_empty() && header.endpoint != "demo" && shares_place();
+    verify_command(s, file, header, &faults, same_place)
+}
+
 pub(super) fn verify_command(
     s: &Sonde,
     path: &Path,
@@ -858,13 +908,20 @@ pub(super) fn verify_command(
     }
     let mut args = vec!["sonde run".to_string()];
     args.extend(super::record::store_args(header));
-    if let Some(n) = header.name.as_deref() {
+    let project = folder_project(header);
+    // (a name sonde.toml's [program] gives it already is not said again)
+    if let Some(n) = header.name.as_deref()
+        && project
+            .as_ref()
+            .and_then(|p| p.file.program.name.as_deref())
+            .is_none_or(|own| own.trim() != n.trim())
+    {
         args.push(format!(
             "--name {}",
             sonde_analysis::program::shell_join(&[n.into()])
         ));
     }
-    args.extend(policy_arg(header));
+    args.extend(policy_arg(header, project.as_ref(), !faults.is_empty()));
     if header.tls {
         args.push("--tls".into());
     }
@@ -888,21 +945,36 @@ pub(super) fn verify_command(
     Some(args.join(" "))
 }
 
-/// `--policy P` for a run recorded under a policy `sonde run` would not
-/// choose by itself in the folder it ran in (`[record] policy` of its
-/// sonde.toml, else allow): recorded again without it, the program would be
-/// let do more, or less. None for a run that does not say (before 33.0), or
-/// names no policy sonde has.
-fn policy_arg(header: &sonde_analysis::run::RunHeader) -> Option<String> {
-    let recorded = sonde_proxy::Policy::named(header.policy.as_deref()?)?;
-    let own = header
+/// The sonde.toml of the folder a run ran in, read: what `sonde run` there
+/// takes without a flag.
+fn folder_project(
+    header: &sonde_analysis::run::RunHeader,
+) -> Option<sonde_analysis::project::Project> {
+    header
         .cwd
         .as_deref()
         .and_then(|d| sonde_analysis::code::local_dir(Path::new(d)))
         .and_then(|d| sonde_analysis::project::find(&d))
         .and_then(|f| sonde_analysis::project::read(&f).ok())
-        .and_then(|p| p.policy)
-        .unwrap_or(sonde_proxy::Policy::Allow);
+}
+
+/// `--policy P` for a run recorded under a policy `sonde run` would not
+/// choose by itself in the folder it ran in (`[record] policy` of its
+/// sonde.toml, else no-delete when it tries faults, else allow): recorded
+/// again without it, the program would be let do more, or less. None for a
+/// run that does not say (before 33.0), or names no policy sonde has.
+fn policy_arg(
+    header: &sonde_analysis::run::RunHeader,
+    project: Option<&sonde_analysis::project::Project>,
+    trying: bool,
+) -> Option<String> {
+    use sonde_proxy::Policy;
+    let recorded = Policy::named(header.policy.as_deref()?)?;
+    let own = project.and_then(|p| p.policy).unwrap_or(if trying {
+        Policy::NoDelete
+    } else {
+        Policy::Allow
+    });
     (recorded != own).then(|| format!("--policy {}", recorded.name()))
 }
 

@@ -155,8 +155,8 @@ fn a_versioned_buckets_overwrites_say_what_their_old_versions_cost() {
         "{:?}",
         c.line()
     );
-    // versions under a cent a month are not worth a line (28.0 said
-    // "≈ <0.000001 USD a month")
+    // versions under a cent a month: no price (28.0 said "≈ <0.000001 USD
+    // a month"), but said, as what piles up run after run (34.7.0 said none)
     let mut rs = Vec::new();
     for i in 0..3u64 {
         let mut put = v(rec(i + 1, "PutObject", "state.json", 0), &format!("v{i}"));
@@ -165,7 +165,12 @@ fn a_versioned_buckets_overwrites_say_what_their_old_versions_cost() {
     }
     let c = profile(&rs, &RequestPrices::default()).cost;
     assert_eq!(c.storage.noncurrent, 2);
-    assert_eq!(c.line(), None);
+    let line = c.line().unwrap();
+    assert!(
+        line.contains("2 noncurrent versions left (overwrites and deletes) until a lifecycle rule")
+            && !line.contains("USD"),
+        "{line}"
+    );
 }
 
 /// DuckDB and pyarrow read a Parquet file's footer for each query.

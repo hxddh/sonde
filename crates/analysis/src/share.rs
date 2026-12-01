@@ -12,7 +12,6 @@ use serde_json::Value;
 
 use crate::episode::{episodes, shared_notes};
 use crate::run::RunFile;
-use crate::summary::summarize;
 
 mod embedded {
     include!(concat!(env!("OUT_DIR"), "/viewer_files.rs"));
@@ -252,7 +251,7 @@ pub fn write_run_json(
     header.ca_file = None;
     // the findings as the app shows a run's: its plan of diagnoses, ranked by the time they save, and where the
     // program's time went
-    let summary = summarize(&s.records);
+    let summary = crate::summary::summarize_run(&s.records, &s.header);
     let profile = crate::profile::profile(&s.records, prices);
     let timed = !s.header.whole_seconds;
     let mut observations = crate::episode::observations_of(&s.header, &s.records, &eps);
@@ -655,6 +654,8 @@ mod tests {
                 ca_file: None,
                 tls: false,
                 policy: None,
+                program_start: None,
+                program_ms: None,
             },
             records: vec![],
             logs: vec![],

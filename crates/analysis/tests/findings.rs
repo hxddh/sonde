@@ -648,7 +648,7 @@ fn a_run_says_where_its_time_went() {
     assert_eq!((t.wall_ms, t.waiting_ms, t.most), (910.0, 100.0, "program"));
     assert_eq!(
         t.text,
-        "time 910 ms: your program's own 810 ms (89%) · S3 round trips 100 ms (10 requests, median 10 ms) · most of the time is your program's own, not S3's (the demo store's times are indicative)"
+        "first request to last 910 ms: your program's own 810 ms (89%) · S3 round trips 100 ms (10 requests, median 10 ms) · most of the time is your program's own, not S3's (the demo store's times are indicative)"
     );
     // a log's times, to the second: none said
     let mut log = RunHeader::new("aws", "", "", Some("imported".into()));
