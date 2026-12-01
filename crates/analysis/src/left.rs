@@ -50,13 +50,14 @@ pub struct Difference {
 
 /// Whether the store made what `r` asked: its own 2xx, or the 2xx it gave
 /// a request whose answer a fault lost (the program was told it failed; the
-/// object is there all the same).
+/// object is there all the same). Not a 2xx whose body said it failed (a
+/// completion's `<Error>`: no object).
 pub fn made(r: &Record) -> bool {
     let ok = |s: u16| (200..300).contains(&s);
     if crate::trial::faulted(r) {
         crate::trial::store_status(r).is_some_and(ok)
     } else {
-        r.status.is_some_and(ok)
+        r.status.is_some_and(ok) && !r.is_error_in_2xx()
     }
 }
 
@@ -138,12 +139,15 @@ pub fn left_where<'a>(
             ("DeleteObject", Some(key)) if !r.query().iter().any(|(k, _)| k == "versionId") => {
                 change(bucket, key, false)
             }
+            // (a key its answer named among its errors stands: not deleted;
+            // more errors than it named, and which stand is not known)
             ("DeleteObjects", _) => {
                 let rare = r.rare();
+                let failed = r.not_deleted();
                 match rare.request_body.as_deref() {
-                    Some(doc) if !rare.request_body_truncated => {
+                    Some(doc) if !rare.request_body_truncated && !failed.unnamed => {
                         for (key, version) in reqlog::deleted_objects(doc) {
-                            if version.is_none() {
+                            if version.is_none() && !failed.stands(&key) {
                                 change(bucket, &key, false);
                             }
                         }
@@ -577,6 +581,36 @@ mod tests {
         let lost = fault(rec(1, "PUT", "PutObject", Some("t/a"), 500), Some(200));
         let unsent = fault(rec(2, "PUT", "PutObject", Some("t/b"), 503), None);
         assert_eq!(left(&[lost, unsent], &[]).objects(), 1);
+    }
+
+    #[test]
+    fn a_key_a_batch_did_not_delete_stands_and_a_completion_that_failed_made_nothing() {
+        let mut batch = rec(3, "POST", "DeleteObjects", None, 200);
+        batch.rare_mut().request_body = Some(
+            "<Delete><Object><Key>t/a</Key></Object><Object><Key>t/b</Key></Object></Delete>"
+                .into(),
+        );
+        reqlog::Answered {
+            error: None,
+            not_deleted: Some((1, vec!["t/b".into()])),
+        }
+        .mark(&mut batch);
+        let l = left(&[put(1, "t/a"), put(2, "t/b"), batch.clone()], &[]);
+        assert_eq!(l, left(&[put(2, "t/b")], &[]));
+        // more failed than it named: which stand is not known
+        let mut many = batch;
+        many.lists_mut().response_headers[0] =
+            reqlog::Header::new(reqlog::DELETE_ERRORS_HEADER, "500");
+        assert!(!left(&[put(1, "t/a"), many], &[]).known());
+        // a completion answered 200 with an `<Error>` made no object
+        let mut done = rec(4, "POST", "CompleteMultipartUpload", Some("t/c"), 200);
+        reqlog::Answered {
+            error: Some(("InternalError".into(), "<Error/>".into())),
+            not_deleted: None,
+        }
+        .mark(&mut done);
+        assert!(!made(&done));
+        assert_eq!(left(&[done], &[]).objects(), 0);
     }
 
     #[test]

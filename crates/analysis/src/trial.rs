@@ -367,7 +367,7 @@ fn answered(r: &Record) -> bool {
 }
 
 fn done(r: &Record) -> bool {
-    answered(r) && r.status.is_some_and(|s| (200..300).contains(&s))
+    answered(r) && r.status.is_some_and(|s| (200..300).contains(&s)) && !r.is_error_in_2xx()
 }
 
 /// Whether a failed request is one a program should send again

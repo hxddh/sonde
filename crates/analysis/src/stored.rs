@@ -181,9 +181,12 @@ pub fn stored(records: &[Record]) -> Stored {
         }
         if let (Some(objects), Some(b)) = (batches.get(&i), r.bucket.as_deref()) {
             // each key as DeleteObject would: a batch's answer has no
-            // headers of its own, its bucket says whether a marker is left
+            // headers of its own, its bucket says whether a marker is left.
+            // A key its answer named among its errors was not deleted; with
+            // more errors than it named, none is taken to be.
             let marker = versioned.contains(b);
-            for (k, v) in objects {
+            let failed = r.not_deleted();
+            for (k, v) in objects.iter().filter(|(k, _)| !failed.stands(k)) {
                 delete(records, &mut keys, &mut out, (b, k), v.as_deref(), marker);
             }
             continue;
@@ -416,6 +419,34 @@ mod tests {
         let s = stored(&records);
         assert_eq!(s.left, vec![(1, 500)]);
         assert_eq!(s.noncurrent, 0);
+    }
+
+    #[test]
+    fn a_key_a_batch_did_not_delete_is_still_stored() {
+        let mut failed = batch(
+            3,
+            "<Delete><Object><Key>gone</Key></Object><Object><Key>stuck</Key></Object></Delete>",
+        );
+        failed.status = Some(200);
+        reqlog::Answered {
+            error: None,
+            not_deleted: Some((1, vec!["stuck".into()])),
+        }
+        .mark(&mut failed);
+        let records = [
+            rec(1, "PUT", "PutObject", "gone", 1000, 0),
+            rec(2, "PUT", "PutObject", "stuck", 500, 0),
+            failed,
+        ];
+        assert_eq!(stored(&records).left, vec![(1, 500)]);
+        // a completion answered 200 with an `<Error>` stores nothing
+        let mut done = rec(4, "POST", "CompleteMultipartUpload", "big", 0, 0);
+        reqlog::Answered {
+            error: Some(("InternalError".into(), "<Error/>".into())),
+            not_deleted: None,
+        }
+        .mark(&mut done);
+        assert!(stored(&[done]).left.is_empty());
     }
 
     #[test]
