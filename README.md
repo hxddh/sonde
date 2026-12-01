@@ -26,7 +26,7 @@ A desktop app (macOS, Linux, Windows) and a CLI, in English and Chinese.
 |---|---|
 | ![A run's Operations: its figures, the strip of its time, what stands out, operations](docs/images/run-view.png) | ![A trial on the run's History: a row per fault, how the program stood under it](docs/images/trial.png) |
 | ![Time: one timeline, each chart in its frame](docs/images/time.png) | ![Buckets: objects and their details](docs/images/store.png) |
-| ![A run's Output: the program's output beside its S3 requests, as operations](docs/images/run.png) | ![What the run cost, and when: requests, bytes out and storage](docs/images/cost.png) |
+| ![A run's Output: the program's output beside its S3 requests, as operations](docs/images/run.png) | ![Compare: a program's run beside the one before, what changed and by how much](docs/images/compare.png) |
 
 ## Where it helps
 
