@@ -2439,7 +2439,8 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
     // findings first, then one table: no other table by default
     assert!(first.find("saving:").unwrap() < first.find("kind ").unwrap());
     assert!(
-        !first.contains("first byte") && !first.contains("waiting on"),
+        // (the time line's "waiting on the store" alone: no comparison's)
+        !first.contains("first byte") && first.matches("waiting on").count() == 1,
         "{first}"
     );
     assert!(!first.contains("since the run before"), "{first}");

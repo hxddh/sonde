@@ -569,7 +569,8 @@ pub fn finish(path: &Path, program: Option<(DateTime<Utc>, f64)>) -> std::io::Re
             let line = match serde_json::from_slice::<RunHeader>(&first) {
                 Ok(mut h) => {
                     h.program_start = Some(start);
-                    h.program_ms = Some((ms * 1000.0).round() / 1000.0);
+                    // (to a tenth of a millisecond, as every time sonde writes)
+                    h.program_ms = Some((ms * 10.0).round() / 10.0);
                     let mut l = serde_json::to_vec(&h).map_err(std::io::Error::from)?;
                     l.push(b'\n');
                     l

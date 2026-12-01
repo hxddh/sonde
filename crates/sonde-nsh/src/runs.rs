@@ -40,9 +40,25 @@ impl Recording {
         self.finish_within(SHUTDOWN_GRACE).await
     }
 
+    /// [`Recording::finish`] of a program's run: its header given when the
+    /// program started and how long it ran (as `sonde run`'s,
+    /// [`sonde_analysis::run::finish`]).
+    async fn finish_program(self, began: Began) -> (String, Option<String>) {
+        let ran = began.1.elapsed().as_secs_f64() * 1000.0;
+        self.finish_with(SHUTDOWN_GRACE, Some((began.0, ran))).await
+    }
+
     /// [`Recording::finish`], waiting `grace` for the requests in flight.
     /// Also what the recording lost ([`RunWriter::not_written`]).
-    async fn finish_within(mut self, grace: std::time::Duration) -> (String, Option<String>) {
+    async fn finish_within(self, grace: std::time::Duration) -> (String, Option<String>) {
+        self.finish_with(grace, None).await
+    }
+
+    async fn finish_with(
+        mut self,
+        grace: std::time::Duration,
+        program: Option<(chrono::DateTime<chrono::Utc>, f64)>,
+    ) -> (String, Option<String>) {
         // compressing renames a new file over this one: a connection still
         // writing would write to a file nobody reads
         self.proxy.shutdown(grace).await;
@@ -51,10 +67,13 @@ impl Recording {
         let file = self.path.clone();
         drop(self);
         // finished: a tenth of its size; still a .sonde file every reader opens
-        let _ = sonde_analysis::run::compress(&file);
+        let _ = sonde_analysis::run::finish(&file, program);
         (file.to_string_lossy().into_owned(), lost)
     }
 }
+
+/// When a program started, on the clock and for measuring how long it ran.
+type Began = (chrono::DateTime<chrono::Utc>, std::time::Instant);
 
 static RECORDING: Mutex<Option<Recording>> = Mutex::new(None);
 static RUNNING: Mutex<Option<crate::run::Running>> = Mutex::new(None);
@@ -1311,6 +1330,7 @@ async fn run_recorded(
             r.path.to_string_lossy().into_owned(),
         )
     };
+    let began: Began = (chrono::Utc::now(), std::time::Instant::now());
     let started = crate::run::spawn(
         &command_under(command, trial.as_deref()),
         cwd,
@@ -1391,6 +1411,8 @@ async fn run_recorded(
     if !exited {
         code = exit_rx.await.unwrap_or(None);
     }
+    // how long the program ran: to its exit, not to its recording's end
+    let ran = began.1.elapsed();
     RUNNING.lock().take();
     // its own recording only: the user may have stopped it and begun another
     let own = {
@@ -1399,7 +1421,8 @@ async fn run_recorded(
     };
     // resolves once the file is whole: what reads it next reads all of it
     if let Some(r) = own
-        && let Ok((_, Some(lost))) = background(r.finish()).await
+        && let Ok((_, Some(lost))) =
+            background(r.finish_program((began.0, std::time::Instant::now() - ran))).await
     {
         // said where the run's output is, as the CLI says it
         output.post(json!({ "data": format!("\r\nsonde: {lost}\r\n") }));
@@ -1438,6 +1461,7 @@ async fn play_demo_job(
     output: &Callback<JsonValue>,
     trial: Option<&str>,
 ) -> Result<(Option<i32>, String), String> {
+    let began: Began = (chrono::Utc::now(), std::time::Instant::now());
     let post = |v: JsonValue| {
         let mut v = v;
         if let Some(t) = trial {
@@ -1506,7 +1530,7 @@ async fn play_demo_job(
         g.take_if(|r| r.path == Path::new(&path))
     };
     if let Some(r) = own {
-        let _ = background(r.finish()).await;
+        let _ = background(r.finish_program(began)).await;
     }
     Ok((code, path))
 }
