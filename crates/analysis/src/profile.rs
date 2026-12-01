@@ -2559,6 +2559,7 @@ pub const FINDING_KINDS: &[&str] = &[
     "obs.markers",
     "obs.throttled",
     "obs.serial",
+    "obs.connections",
     // a fault scenario the program did not survive ([`crate::trial::findings`])
     "trial",
 ];

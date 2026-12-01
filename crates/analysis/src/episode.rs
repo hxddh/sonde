@@ -1825,6 +1825,40 @@ fn backoff_tries(span_s: f64, n: usize) -> usize {
     tries.min(n)
 }
 
+/// The fewest requests a run has for its connections to be a finding
+/// (`obs.connections`): four in five of them each the first its connection
+/// carried.
+pub const MANY_CONNECTIONS: usize = 20;
+
+/// A pause after which a connection may have been closed idle (sonde's own
+/// with `--allow-remote`, after 30 s; an SDK's pool, a load balancer's):
+/// the program had to open another, whatever its client.
+const IDLE_CLOSE_US: i64 = 30_000_000;
+
+/// The requests, by id, that opened a connection ([`Record::opened_connection`])
+/// not after a pause of [`IDLE_CLOSE_US`] with none in flight: those the
+/// program opened for want of one kept open. None for a run recorded before
+/// 34.6.0.
+pub(crate) fn opened_alone(records: &[Record]) -> Vec<u64> {
+    if !records.iter().any(Record::opened_connection) {
+        return Vec::new();
+    }
+    let mut in_time: Vec<&Record> = records.iter().collect();
+    in_time.sort_by_key(|r| (r.time, r.id));
+    let mut out = Vec::new();
+    let mut last_end: Option<i64> = None;
+    for r in in_time {
+        let start = r.time.timestamp_micros();
+        let idle = last_end.is_some_and(|e| start - e >= IDLE_CLOSE_US);
+        if r.opened_connection() && !idle {
+            out.push(r.id);
+        }
+        let end = start + r.latency_us();
+        last_end = Some(last_end.map_or(end, |e| e.max(end)));
+    }
+    out
+}
+
 pub fn observations(records: &[Record], episodes: &[Episode]) -> Vec<Observation> {
     let mut out = observations_at(records, episodes, false);
     // two that read the same once what changes between runs is taken out,
@@ -2866,6 +2900,23 @@ fn observations_at(records: &[Record], episodes: &[Episode], any: bool) -> Vec<O
             );
         }
     }
+    // most requests each on a connection of its own: a client made for each
+    // (`boto3.client` in a loop), which connects to the store again each
+    // time. A run recorded before 34.6.0 marks none: no finding.
+    let opened = opened_alone(records);
+    if records.len() >= at(MANY_CONNECTIONS, 2) && opened.len() * 5 >= records.len() * 4 {
+        let n = opened.len();
+        out.push(
+            info(
+                p(
+                    "obs.connections",
+                    &[("n", n.to_string()), ("total", records.len().to_string())],
+                ),
+                of_records(&mut opened.iter().copied()),
+            )
+            .weigh(n, 0, total),
+        );
+    }
     // throttled: and how many requests were in flight when it happened
     // (the store's own: a 503 sonde answered in its place asks for nothing)
     let is_throttle = |r: &Record| matches!(r.status, Some(503) | Some(429)) && !sondes_fault(r);
@@ -3434,6 +3485,53 @@ fn of_header(header: &crate::run::RunHeader, mut out: Vec<Observation>) -> Vec<O
 mod tests {
     use super::*;
     use reqlog::Header;
+
+    #[test]
+    fn a_program_that_opens_a_connection_for_each_request_is_told_to_keep_one_client() {
+        // `n` reads 100 ms apart, each `new` one the first of its connection
+        let run = |n: u64, new: &dyn Fn(u64) -> bool, gap_ms: i64| -> Vec<Record> {
+            (1..=n)
+                .map(|id| {
+                    let mut r = Record {
+                        id,
+                        time: DateTime::from_timestamp_millis(
+                            1_700_000_000_000 + id as i64 * gap_ms,
+                        )
+                        .unwrap(),
+                        method: "GET".into(),
+                        kind: "GetObject".into(),
+                        bucket: Some("b".into()),
+                        key: Some(format!("k/{id}").into()),
+                        status: Some(200),
+                        latency_ms: 5.0,
+                        ..Default::default()
+                    };
+                    if new(id) {
+                        r.lists_mut()
+                            .response_headers
+                            .push(Header::new(reqlog::CONN_HEADER, reqlog::CONN_NEW));
+                    }
+                    r
+                })
+                .collect()
+        };
+        let found = |rs: &[Record]| {
+            observations(rs, &episodes(rs))
+                .into_iter()
+                .find(|o| o.phrases[0].key == "obs.connections")
+        };
+        let every = run(30, &|_| true, 100);
+        let o = found(&every).expect("a finding");
+        assert!(o.text.starts_with("30 of 30 requests"), "{}", o.text);
+        // one client, its pool of four: none
+        assert!(found(&run(30, &|id| id <= 4, 100)).is_none());
+        // too few to say
+        assert!(found(&run(10, &|_| true, 100)).is_none());
+        // a run recorded before 34.6.0 marks none: none, and no figure
+        assert!(found(&run(30, &|_| false, 100)).is_none());
+        // a minute between requests: an idle connection may have been closed
+        assert!(found(&run(30, &|_| true, 60_000)).is_none());
+    }
 
     #[test]
     fn an_operation_of_one_request_is_small_and_titled_as_ever() {

@@ -38,6 +38,10 @@ pub struct State {
     pub undeletable: Vec<String>,
     /// Multipart uploads are not aborted (the answer is 500).
     pub no_abort: bool,
+    /// A completion is answered 200 with this `<Error>` code in its body,
+    /// after whitespace, as S3 answers one that failed while it worked:
+    /// the upload stays.
+    pub complete_error: Option<String>,
     /// Every page of multipart uploads is the first, said to be truncated
     /// (a store whose listing never ends).
     pub same_uploads_page: bool,
@@ -198,6 +202,18 @@ async fn serve(
                     .is_some_and(|(b, k, _)| s.buckets.get(b).is_some_and(|o| o.contains_key(k)))
             {
                 return Ok(err(412, "PreconditionFailed"));
+            }
+            if let Some(code) = s.complete_error.clone()
+                && s.uploads.contains_key(&id)
+            {
+                return Ok(reply(
+                    200,
+                    &[("content-type", "application/xml".into())],
+                    format!(
+                        "{}\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{code}</Code><Message>We encountered an internal error. Please try again.</Message></Error>",
+                        " ".repeat(3000)
+                    ),
+                ));
             }
             let Some((b, k, stored)) = s.uploads.remove(&id) else {
                 return Ok(err(404, "NoSuchUpload"));

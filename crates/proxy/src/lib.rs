@@ -945,7 +945,13 @@ where
     I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let remote = shared.cfg.allow_remote;
-    let svc = service_fn(move |req| handle(shared.clone(), req));
+    // the requests this connection has carried: its first is marked
+    // ([`reqlog::CONN_HEADER`]), so a program that opens one a request is seen
+    let carried = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let svc = service_fn(move |req| {
+        let first = carried.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
+        handle(shared.clone(), req, first)
+    });
     let mut builder = hyper::server::conn::http1::Builder::new();
     // taking other machines' requests (`--allow-remote`), a request's head
     // comes in a while or its connection is closed: a peer that opens many
@@ -1616,7 +1622,11 @@ fn header_value(headers: &http::HeaderMap, name: &str) -> String {
         .unwrap_or_default()
 }
 
-async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<Out>, Infallible> {
+async fn handle(
+    shared: Arc<Shared>,
+    req: Request<Incoming>,
+    first: bool,
+) -> Result<Response<Out>, Infallible> {
     let (parts, body) = req.into_parts();
     let method = parts.method.as_str().to_string();
     let host = parts
@@ -1698,7 +1708,11 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
                 .filter(|(k, _)| !k.eq_ignore_ascii_case(fault::BODY_HASH_HEADER))
                 .map(|(k, v)| Header::new(k, v))
                 .collect(),
-            ..Default::default()
+            // (one value for all: such records share their header lists)
+            response_headers: first
+                .then(|| Header::new(reqlog::CONN_HEADER, reqlog::CONN_NEW))
+                .into_iter()
+                .collect(),
         }
         .into(),
     };
@@ -2337,9 +2351,18 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
     record.status = Some(status.as_u16());
     s3raw::fill_ids(&mut record, &headers);
     record.lists_mut().response_headers = headers.iter().map(|(k, v)| Header::new(k, v)).collect();
+    if first {
+        record
+            .lists_mut()
+            .response_headers
+            .push(Header::new(reqlog::CONN_HEADER, reqlog::CONN_NEW));
+    }
     held.keep(&record);
     let created = fault::condition(app_headers.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         == Some(fault::Condition::Create);
+    // an object made: a write whose 2xx may yet say it failed in its body
+    // (a completion, a copy) is made once that body has gone through clean
+    let mut made_on_answer: Option<MadeOnAnswer> = None;
     if status.is_success()
         && writes_object(&operation)
         && let (Some(b), Some(k)) = (bucket.as_deref(), made_key)
@@ -2348,7 +2371,16 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case("x-amz-version-id"))
             .map(|(_, v)| v.as_str());
-        shared.cfg.made.object(b, k, version, created);
+        if reqlog::may_answer_error(&operation) {
+            made_on_answer = Some(MadeOnAnswer {
+                bucket: b.to_string(),
+                key: k.to_string(),
+                version: version.map(str::to_string),
+                created,
+            });
+        } else {
+            shared.cfg.made.object(b, k, version, created);
+        }
     }
     if status.as_u16() == 404
         && reads_object(&operation)
@@ -2475,6 +2507,10 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
         // (its body read and let go piece by piece: a lost GET of a large
         // object is not held in memory to be thrown away)
         drain(resp, idle).await;
+        // (its body unread: made, as its status says)
+        if let Some(m) = made_on_answer.take() {
+            m.made(&shared.cfg.made);
+        }
         let name = record.rare().injected.clone().unwrap_or_default();
         let (told, code, msg) = (
             500,
@@ -2586,10 +2622,16 @@ async fn handle(shared: Arc<Shared>, req: Request<Incoming>) -> Result<Response<
     record.first_byte_ms = Some(record.latency_ms).into();
     let keys =
         (reqlog::is_listing(&record.kind) && status.is_success()).then(reqlog::KeyCounter::default);
+    // a 2xx that may say it failed in its body, read as it goes past
+    let answer =
+        (status.is_success() && method != "HEAD" && reqlog::may_answer_error(&record.kind))
+            .then(|| reqlog::AnswerScan::of(&record.kind));
     // the body's record is its own to log
     held.record = None;
     let mut pending = Pending {
         keys,
+        answer,
+        made: made_on_answer,
         record: Some(record),
         log: shared.clone(),
         received,
@@ -3327,6 +3369,30 @@ struct Pending {
     cutting: Option<Cutting>,
     /// A listing's keys, as its body goes through.
     keys: Option<reqlog::KeyCounter>,
+    /// A 2xx that may be an `<Error>` (or a batch's keys not deleted), read
+    /// as its body goes through.
+    answer: Option<reqlog::AnswerScan>,
+    /// The object the request made, once its answer read clean.
+    made: Option<MadeOnAnswer>,
+}
+
+/// An object a write made, if its 2xx answer does not say it failed.
+struct MadeOnAnswer {
+    bucket: String,
+    key: String,
+    version: Option<String>,
+    created: bool,
+}
+
+impl MadeOnAnswer {
+    fn made(self, made: &Made) {
+        made.object(
+            &self.bucket,
+            &self.key,
+            self.version.as_deref(),
+            self.created,
+        );
+    }
 }
 
 impl Pending {
@@ -3334,6 +3400,9 @@ impl Pending {
         self.read += piece.len() as u64;
         if let Some(k) = &mut self.keys {
             k.feed(piece);
+        }
+        if let Some(a) = &mut self.answer {
+            a.feed(piece);
         }
     }
 
@@ -3379,6 +3448,18 @@ impl Drop for Pending {
                 r.lists_mut()
                     .response_headers
                     .push(Header::new(reqlog::KEYS_HEADER, k.keys.to_string()));
+            }
+            // what the body said of the request, read whole: an answer cut
+            // short says nothing, and made nothing sonde can tell
+            if r.rare().transport_error.is_none() {
+                let answered = self.answer.take().map(reqlog::AnswerScan::finish);
+                let failed = answered.as_ref().is_some_and(|a| a.error.is_some());
+                if let Some(a) = answered {
+                    a.mark(&mut r);
+                }
+                if let Some(m) = self.made.take().filter(|_| !failed) {
+                    m.made(&self.log.cfg.made);
+                }
             }
             self.log.log.push(r);
         }

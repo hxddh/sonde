@@ -965,6 +965,8 @@ export interface Signals {
   statuses: { status: number | null; code: string | null; count: number; injected: number; firstMs: number; lastMs: number }[];
   cost: { amount: number; currency: string; kinds: { kind: string; class: "write" | "list" | "read" | "free"; requests: number; billed: number; cost: number; share: number }[] };
   prefixes: { prefix: string; folders: number; requests: number; peakReads: number; peakWrites: number; readShare: number; writeShare: number }[];
+  /** Connections the program opened to sonde; absent for a run recorded before 34.6.0, or an imported log. */
+  connections?: number;
 }
 
 /** What a trial of a run would run (`Runs.trialPlan`). */
