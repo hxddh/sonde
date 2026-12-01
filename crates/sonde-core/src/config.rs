@@ -188,6 +188,26 @@ pub struct Prices {
     pub per_gib_out: f64,
 }
 
+impl Prices {
+    /// Each price a number, 0 or more: a negative or undefined one would
+    /// make every cost so (34.5.1 took `per-1000-reads = -0.4` and `nan`).
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, v) in [
+            ("default-per-gib-month", self.default_per_gib_month),
+            ("per-1000-writes", self.per_1000_writes),
+            ("per-1000-reads", self.per_1000_reads),
+            ("per-gib-out", self.per_gib_out),
+        ] {
+            if !(v.is_finite() && v >= 0.0) {
+                return Err(format!(
+                    "[settings.prices] {name} = {v}: a price, 0 or more"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 fn out_per_gib() -> f64 {
     0.09
 }
@@ -305,6 +325,7 @@ impl Config {
     /// What `config.toml` is refused on load (and save) for: each
     /// endpoint's shape ([`EndpointConfig::validate_shape`]), not its files.
     pub fn validate(&self) -> Result<(), String> {
+        self.settings.prices.validate()?;
         let mut ids = std::collections::HashSet::new();
         for e in &self.endpoints {
             e.validate_shape()?;
@@ -369,6 +390,20 @@ mod tests {
     }
 
     use super::*;
+
+    /// A price is a number, 0 or more: config.toml with another is refused
+    /// on load and on save, never a cost below 0 or undefined.
+    #[test]
+    fn a_price_below_0_or_undefined_is_refused() {
+        for bad in ["-0.4", "nan", "inf"] {
+            let text = format!(
+                "[settings.prices]\ndefault-per-gib-month = 0.02\nper-1000-reads = {bad}\n"
+            );
+            let err = Config::parse(&text).unwrap_err();
+            assert!(err.contains("per-1000-reads"), "{bad}: {err}");
+        }
+        assert!(Config::parse("[settings.prices]\ndefault-per-gib-month = 0\n").is_ok());
+    }
 
     const SAMPLE: &str = r#"
 [settings]

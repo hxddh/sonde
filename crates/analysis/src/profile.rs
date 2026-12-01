@@ -445,6 +445,10 @@ pub struct Profile {
     pub prices: RequestPrices,
     /// The busiest prefixes, most requests first (at most 8, then "other").
     pub prefixes: Vec<PrefixStat>,
+    /// The groups the prefixes were counted by ([`prefix_groups`]): which
+    /// of `prefixes` a folder is under ([`prefix_row`]).
+    #[serde(skip)]
+    pub prefix_groups: Vec<String>,
     /// Requests per prefix (by index) and slice of the run (by `rate`'s index).
     pub heat: Vec<HeatCell>,
     /// Where requests went: operation → prefix → outcome, each a flow of requests.
@@ -943,6 +947,34 @@ fn meeting<G>(groups: &BTreeMap<String, G>, f: &str) -> Option<String> {
     None
 }
 
+/// The row of `prefixes` a folder (as [`folder_of`] names it) is counted
+/// under ([`Profile::prefix_groups`]): the busiest groups each a row of
+/// its own, the rest "other". None: the folder is under no row (and there
+/// is no "other").
+pub fn prefix_row<'p>(
+    groups: &[String],
+    prefixes: &'p [PrefixStat],
+    folder: &str,
+) -> Option<&'p str> {
+    let group = groups
+        .iter()
+        .map(String::as_str)
+        .filter(|g| folder.starts_with(g))
+        .max_by_key(|g| g.len())
+        .unwrap_or("/");
+    if let Some(p) = prefixes
+        .iter()
+        .take(MAX_PREFIXES)
+        .find(|p| p.prefix == group)
+    {
+        return Some(&p.prefix);
+    }
+    prefixes
+        .iter()
+        .find(|p| p.prefix == "other")
+        .map(|p| p.prefix.as_str())
+}
+
 /// Which of `groups` a folder belongs to: the longest that holds it.
 pub fn prefix_for<'g>(groups: &'g [(String, usize)], folder: &str) -> Option<&'g str> {
     groups
@@ -1422,6 +1454,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         cost: Cost::none(prices),
         prices: prices.clone(),
         prefixes: Vec::new(),
+        prefix_groups: Vec::new(),
         heat: Vec::new(),
         flows: Vec::new(),
         chains: Vec::new(),
@@ -1713,7 +1746,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     callers.truncate(CALLERS);
 
     let cost = cost_of(records, prices, &stored);
-    let (_, prefixes, slots) = prefix_stats(records, prices);
+    let (shown, prefixes, slots) = prefix_stats(records, prices);
     let mut cells: HashMap<(usize, usize), usize> = HashMap::new();
     for (r, slot) in records.iter().zip(&slots) {
         *cells.entry((*slot as usize, tl.bin_of(r))).or_default() += 1;
@@ -1831,6 +1864,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         cost,
         prices: prices.clone(),
         prefixes,
+        prefix_groups: shown.into_iter().map(|(g, _)| g).collect(),
         heat,
         flows,
         chains,
@@ -2559,6 +2593,7 @@ pub const FINDING_KINDS: &[&str] = &[
     "obs.markers",
     "obs.throttled",
     "obs.serial",
+    "obs.connections",
     // a fault scenario the program did not survive ([`crate::trial::findings`])
     "trial",
 ];

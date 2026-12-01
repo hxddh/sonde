@@ -380,47 +380,63 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
             files: vec![],
             manifests: 0,
         };
-        let Some(list) = &info.manifest_list else {
-            l.issues
-                .push(issue(Severity::Info, ph!("iceberg.inline", id = info.id)));
-            snaps.push(info);
-            continue;
-        };
-        let list_key = map.key(list);
-        let list_bytes = match src.get(&list_key, None).await {
-            Ok(b) => b,
-            Err(e) => {
-                unread = true;
-                l.issues.push(issue(
-                    Severity::Error,
-                    ph!(
-                        "iceberg.list.unreadable",
-                        id = info.id,
-                        key = list_key,
-                        error = e
-                    ),
-                ));
-                snaps.push(info);
-                continue;
-            }
-        };
-        let entries = match avro_records(&list_bytes) {
-            Ok(e) => e,
-            Err(e) => {
-                unread = true;
+        // the snapshot's manifests: its manifest list's, or (format v1) the
+        // paths its `manifests` names inline; read alike, or none is known
+        // and no orphan is claimed
+        let paths: Vec<String> = match &info.manifest_list {
+            None => {
                 l.issues
-                    .push(issue(Severity::Error, raw(format!("{list_key}: {e}"))));
-                snaps.push(info);
-                continue;
+                    .push(issue(Severity::Info, ph!("iceberg.inline", id = info.id)));
+                match s["manifests"].as_array() {
+                    Some(inline) => inline
+                        .iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect(),
+                    None => {
+                        unread = true;
+                        snaps.push(info);
+                        continue;
+                    }
+                }
+            }
+            Some(list) => {
+                let list_key = map.key(list);
+                let list_bytes = match src.get(&list_key, None).await {
+                    Ok(b) => b,
+                    Err(e) => {
+                        unread = true;
+                        l.issues.push(issue(
+                            Severity::Error,
+                            ph!(
+                                "iceberg.list.unreadable",
+                                id = info.id,
+                                key = list_key,
+                                error = e
+                            ),
+                        ));
+                        snaps.push(info);
+                        continue;
+                    }
+                };
+                match avro_records(&list_bytes) {
+                    Ok(entries) => entries
+                        .iter()
+                        .filter_map(|m| as_str(field(m, "manifest_path")))
+                        .collect(),
+                    Err(e) => {
+                        unread = true;
+                        l.issues
+                            .push(issue(Severity::Error, raw(format!("{list_key}: {e}"))));
+                        snaps.push(info);
+                        continue;
+                    }
+                }
             }
         };
-        info.manifests = entries.len();
+        info.manifests = paths.len();
         // a manifest is the snapshot's once, however often its list names it
         let mut listed: std::collections::HashSet<String> = Default::default();
-        for m in &entries {
-            let Some(path) = as_str(field(m, "manifest_path")) else {
-                continue;
-            };
+        for path in paths {
             if !listed.insert(path.clone()) {
                 continue;
             }
@@ -567,7 +583,18 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
         l.issues
             .push(issue(Severity::Error, ph!("referenced.missing", key = m)));
     }
-    if !expirable.is_empty() {
+    // what expiring frees is what no kept snapshot reads: not known while a
+    // kept snapshot's manifests did not read (its files are counted none)
+    if !expirable.is_empty() && unread {
+        l.issues.push(issue(
+            Severity::Warning,
+            ph!(
+                "iceberg.expirable.unread",
+                n = expirable.len(),
+                days = max_age_ms / 86_400_000
+            ),
+        ));
+    } else if !expirable.is_empty() {
         l.issues.push(issue(
             Severity::Warning,
             ph!(
@@ -940,6 +967,71 @@ mod tests {
                 .any(|f| f.value.contains("18446744073709551615")),
             "a negative min-snapshots-to-keep is not read as huge"
         );
+    }
+
+    /// A format v1 snapshot names its manifests inline: they are read as a
+    /// list's are, and one that does not read claims no orphan (34.5.1
+    /// skipped them, and called every live data file an orphan to remove).
+    #[tokio::test]
+    async fn a_v1_tables_inline_manifests_claim_no_orphan() {
+        for snapshot in [
+            r#"{"snapshot-id": 1, "timestamp-ms": 1, "manifests": ["s3://b/t/metadata/m1.avro"]}"#,
+            r#"{"snapshot-id": 1, "timestamp-ms": 1}"#,
+        ] {
+            let mut s = crate::source::MemSource::default();
+            s.put(
+                "t/metadata/v1.metadata.json",
+                format!(
+                    r#"{{"format-version": 1, "location": "s3://b/t", "current-snapshot-id": 1,
+                        "snapshots": [{snapshot}]}}"#
+                ),
+                None,
+            );
+            s.put("t/data/a.parquet", vec![0u8; 10], None);
+            let l = analyze(&s, "t/").await.unwrap();
+            let orphans = l
+                .facts
+                .iter()
+                .find(|f| f.label == "Orphan data files")
+                .unwrap();
+            assert!(
+                orphans.value.starts_with("0 "),
+                "{snapshot}: {}",
+                orphans.value
+            );
+            assert!(
+                !l.issues.iter().any(|i| i.message.contains("orphan")),
+                "{snapshot}: {:?}",
+                l.issues
+            );
+        }
+    }
+
+    /// What expiring frees is what no kept snapshot reads: while the current
+    /// snapshot's list does not read, it is not said (34.5.1 counted every
+    /// file of the old snapshot as freed).
+    #[tokio::test]
+    async fn what_expiring_frees_is_not_said_past_a_list_that_did_not_read() {
+        let mut s = crate::source::MemSource::default();
+        s.put(
+            "t/metadata/v1.metadata.json",
+            r#"{"format-version": 2, "location": "s3://b/t", "current-snapshot-id": 2,
+                "properties": {"history.expire.min-snapshots-to-keep": "1",
+                               "history.expire.max-snapshot-age-ms": "1"},
+                "snapshots": [{"snapshot-id": 1, "timestamp-ms": 1,
+                               "manifest-list": "s3://b/t/metadata/snap-1.avro"},
+                              {"snapshot-id": 2, "timestamp-ms": 2,
+                               "manifest-list": "s3://b/t/metadata/snap-2.avro"}]}"#,
+            None,
+        );
+        let l = analyze(&s, "t/").await.unwrap();
+        let said: Vec<_> = l.issues.iter().map(|i| i.message.as_str()).collect();
+        assert!(
+            said.iter()
+                .any(|m| m.contains("what it frees is not known")),
+            "{said:?}"
+        );
+        assert!(!said.iter().any(|m| m.contains(" and free ")), "{said:?}");
     }
 
     #[tokio::test]

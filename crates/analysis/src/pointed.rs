@@ -1,0 +1,162 @@
+//! What to try when a program sent sonde nothing: most clients read
+//! `AWS_ENDPOINT_URL`, some need the endpoint said their own way. Said as
+//! phrases, the same lines in the CLI (in English) and the app (in the
+//! reader's language), the line of the client the command names first.
+
+use serde::Serialize;
+
+use crate::phrase::{Phrase, p};
+
+/// One client's way of being pointed at sonde: its name and the way.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Way {
+    pub id: &'static str,
+    pub client: Phrase,
+    pub how: Phrase,
+}
+
+/// What a run that sent nothing says: what happened, the sentence before the ways, the
+/// ways (the command's own client first), the note on credentials after.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NoRequests {
+    pub head: Phrase,
+    pub intro: Phrase,
+    pub ways: Vec<Way>,
+    pub keys: Phrase,
+}
+
+/// Each client by the words of a command that name it, its id, and its
+/// two phrases (`phrase.<key>` in the locale files).
+const WAYS: &[(&[&str], &str, &str, &str)] = &[
+    (
+        &["docker", "podman"],
+        "container",
+        "pointedName.container",
+        "pointed.container",
+    ),
+    (&["s5cmd"], "s5cmd", "pointedName.s5cmd", "pointed.s5cmd"),
+    (
+        &["duckdb"],
+        "duckdb",
+        "pointedName.duckdb",
+        "pointed.duckdb",
+    ),
+    (
+        &["rclone"],
+        "rclone",
+        "pointedName.rclone",
+        "pointed.rclone",
+    ),
+    (
+        &["pyarrow"],
+        "pyarrow",
+        "pointedName.pyarrow",
+        "pointed.pyarrow",
+    ),
+    (&["aws"], "awscli", "pointedName.awscli", "pointed.awscli"),
+    (
+        &["python", "python3", "boto3"],
+        "boto3",
+        "pointedName.boto3",
+        "pointed.boto3",
+    ),
+    (&["go"], "go", "pointedName.go", "pointed.go"),
+    (
+        &["java", "mvn", "gradle"],
+        "java",
+        "pointedName.java",
+        "pointed.java",
+    ),
+    (
+        &["spark-submit", "pyspark", "hadoop", "flink"],
+        "s3a",
+        "pointedName.s3a",
+        "pointed.s3a",
+    ),
+    (&["trino"], "trino", "pointedName.trino", "pointed.trino"),
+    (
+        &["node", "npx", "npm", "bun", "deno"],
+        "node",
+        "pointedName.node",
+        "pointed.node",
+    ),
+];
+
+/// The words of a command, as a client's name would be among them: each
+/// word's last part of a path, before its first dot, in lower case
+/// (`/usr/bin/python3.12` is `python3`).
+fn words_of(command: &[String]) -> Vec<String> {
+    command
+        .iter()
+        .flat_map(|w| w.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+        .map(|w| {
+            let w = w.rsplit(['/', '\\']).next().unwrap_or(&w).to_string();
+            w.split('.').next().unwrap_or(&w).to_ascii_lowercase()
+        })
+        .collect()
+}
+
+/// What to try when `command` sent sonde nothing: every client's way, the
+/// ones its words name first.
+pub fn no_requests(command: &[String]) -> NoRequests {
+    let words = words_of(command);
+    let named =
+        |(ws, ..): &&(&[&str], &str, &str, &str)| ws.iter().any(|n| words.iter().any(|w| w == n));
+    let way = |&(_, id, client, how): &(&[&str], &'static str, &'static str, &'static str)| Way {
+        id,
+        client: p(client, &[]),
+        how: p(how, &[]),
+    };
+    let mut ways: Vec<Way> = WAYS.iter().filter(named).map(way).collect();
+    ways.extend(WAYS.iter().filter(|w| !named(w)).map(way));
+    NoRequests {
+        head: p("noRequests.head", &[]),
+        intro: p("noRequests.intro", &[]),
+        ways,
+        keys: p("noRequests.keys", &[]),
+    }
+}
+
+impl NoRequests {
+    /// In English, as the CLI says it: the sentence, a way a line (its
+    /// client in a column of its own), the note.
+    pub fn en(&self) -> String {
+        let lines: Vec<String> = self
+            .ways
+            .iter()
+            .map(|w| format!("{:<20}{}", w.client.en(), w.how.en()))
+            .collect();
+        format!(
+            "{} {}\n  {}\n{}",
+            self.head.en(),
+            self.intro.en(),
+            lines.join("\n  "),
+            self.keys.en()
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn first(c: &str) -> &'static str {
+        let words: Vec<String> = c.split_whitespace().map(String::from).collect();
+        no_requests(&words).ways[0].id
+    }
+
+    #[test]
+    fn the_programs_own_way_comes_first_and_every_way_is_said() {
+        assert_eq!(first("s5cmd ls s3://b"), "s5cmd");
+        assert_eq!(first("docker run amazon/aws-cli s3 ls"), "container");
+        assert_eq!(first("/usr/bin/python3.12 job.py"), "boto3");
+        assert_eq!(first("ls"), "container");
+        let all = no_requests(&[]);
+        assert_eq!(all.ways.len(), WAYS.len());
+        // each said in English from the locale, its client in a column of its own
+        let text = all.en();
+        assert!(text.contains("\n  s5cmd               reads S3_ENDPOINT_URL"));
+        assert!(text.starts_with("Nothing reached sonde"));
+        assert!(text.ends_with("came from a store sonde was not in front of."));
+    }
+}

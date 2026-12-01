@@ -38,7 +38,7 @@ pub fn command_change(a: Option<&str>, b: Option<&str>) -> Option<String> {
     let (a, b) = (a?, b?);
     let words = |c: &str| -> Vec<String> {
         let c = shell_inner(c);
-        scrub_words(shell_words(&c))
+        scrub_words(shell_words(&c), 0)
             .iter()
             .map(|w| without_trial(&unquote(w)))
             .flat_map(|w| w.split_whitespace().map(String::from).collect::<Vec<_>>())
@@ -379,15 +379,27 @@ pub fn file_stem(name: Option<&str>, command: Option<&str>) -> Option<String> {
 /// The command with the value of every variable it sets hidden
 /// (`AWS_SECRET_ACCESS_KEY=…`), quoted values whole: what may leave the machine.
 pub fn scrub_command(command: &str) -> String {
-    scrub_words(shell_words(command)).join(" ")
+    scrub_at(command, 0)
+}
+
+/// How deep a quoted command in a quoted command is read as one: past it,
+/// a word is a word (`sh -c "bash -c '…'"` is two; a hundred nested quotes
+/// read each in the one around it took seconds, a fuzz find in 34.6.0).
+const NESTED_MOST: u8 = 3;
+
+fn scrub_at(command: &str, depth: u8) -> String {
+    scrub_words(shell_words(command), depth).join(" ")
 }
 
 /// Words with any secret in them hidden ([`scrub_word`]), and the word after
 /// an option that names a secret (`--token …`).
-fn scrub_words(words: Vec<String>) -> Vec<String> {
+fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
     let mut after_secret = false;
-    // the word after a shell's `-c` (`-lc`, `-ec`) is a command of its own
+    // the word after a shell's `-c` (`-c`, `-lc`, `-ce`) is a command of its
+    // own; another program's `-c` takes an argument like any option
     let mut after_c = false;
+    let mut shell = false;
+    let mut shell_arg = false;
     words
         .into_iter()
         .map(|w| {
@@ -398,12 +410,77 @@ fn scrub_words(words: Vec<String>) -> Vec<String> {
             if hide {
                 return "…".to_string();
             }
-            after_secret = !w.contains('=') && names_secret(&w);
-            after_c =
-                w.len() >= 2 && w.starts_with('-') && !w.starts_with("--") && w.ends_with('c');
-            scrub_word(&w, command)
+            after_secret = !w.contains('=') && names_secret(&unquoted(&w));
+            let flags = w.len() >= 2
+                && w.starts_with('-')
+                && !w.starts_with("--")
+                && w[1..].chars().all(|c| c.is_ascii_alphabetic());
+            after_c = shell && flags && w.contains('c');
+            if is_separator(&w) {
+                (shell, shell_arg) = (false, false);
+            } else if std::mem::take(&mut shell_arg) {
+                // a shell option's argument (`-o pipefail`): still the shell's
+            } else if shell
+                && ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"].contains(&w.as_str())
+            {
+                shell_arg = true;
+            } else if !w.starts_with('-') && !command && !is_assignment(&w) {
+                // the program a word goes to: the last word not an option
+                let base = w.rsplit(['/', '\\']).next().unwrap_or(&w);
+                shell = ["sh", "bash", "zsh", "dash", "ksh"].contains(&base);
+            }
+            scrub_word(&w, command, depth)
         })
         .collect()
+}
+
+/// Whether a shell runs something to make this value: a command or process
+/// substitution (`$(…)`, backticks, `<(…)`) outside single quotes. Such a
+/// value is code, not a secret, and is shown (as the app's `runsCode`); a
+/// word quoted in pieces is hidden whole all the same ([`scrub_word`]).
+fn runs_code(value: &str) -> bool {
+    let b = value.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if quote == Some(b'\'') {
+            if c == b'\'' {
+                quote = None;
+            }
+        } else if c == b'\\' {
+            i += 1;
+        } else if c == b'"' {
+            quote = if quote.is_some() { None } else { Some(b'"') };
+        } else if c == b'\'' && quote.is_none() {
+            quote = Some(b'\'');
+        } else if c == b'`' || (matches!(c, b'$' | b'<' | b'>') && b.get(i + 1) == Some(&b'(')) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// A shell word as the program receives it: its quotes taken away and
+/// its escapes made (`'--password='secret` is `--password=secret`).
+fn unquoted(w: &str) -> String {
+    let mut out = String::with_capacity(w.len());
+    let mut quote: Option<char> = None;
+    let mut chars = w.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(q), c) if c == q => quote = None,
+            (None, '\\') | (Some('"'), '\\') => {
+                if let Some(n) = chars.next() {
+                    out.push(n);
+                }
+            }
+            (_, c) => out.push(c),
+        }
+    }
+    out
 }
 
 /// An option (`--api-key`, `-password`) whose name says it holds a secret.
@@ -424,9 +501,10 @@ fn names_secret(option: &str) -> bool {
 /// other quoted word is one argument, its value to the closing quote
 /// (`'--password=my secret'`, as a run's command quotes an argument with a
 /// space in it, is `'--password=…'`).
-fn scrub_word(w: &str, command: bool) -> String {
-    if let Some((name, _)) = w.split_once('=')
+fn scrub_word(w: &str, command: bool, depth: u8) -> String {
+    if let Some((name, value)) = w.split_once('=')
         && (is_assignment(w) || names_secret(name))
+        && !runs_code(value)
     {
         return format!("{name}=…");
     }
@@ -434,15 +512,46 @@ fn scrub_word(w: &str, command: bool) -> String {
         if w.len() >= 2 && w.starts_with(q) && w.ends_with(q) {
             let inner = &w[1..w.len() - 1];
             if !command
-                && let Some((name, _)) = inner.split_once('=')
+                && let Some((name, value)) = inner.split_once('=')
                 && (is_assignment(inner) || names_secret(name))
+                && !runs_code(value)
             {
                 return format!("{q}{name}=…{q}");
             }
-            let scrubbed = scrub_command(inner);
-            if scrubbed != shell_words(inner).join(" ") {
+            if depth >= NESTED_MOST {
+                break;
+            }
+            // a command in double quotes is read as the shell reads it, its
+            // escaped quotes quotes (`sh -c "etl --password=\"my secret\""`)
+            let inner = if q == '"' {
+                inner
+                    .replace("\\\\", "\u{0}")
+                    .replace("\\\"", "\"")
+                    .replace('\u{0}', "\\")
+            } else {
+                inner.to_string()
+            };
+            let scrubbed = scrub_at(&inner, depth + 1);
+            if scrubbed != shell_words(&inner).join(" ") {
+                let scrubbed = if q == '"' {
+                    scrubbed.replace('\\', "\\\\").replace('"', "\\\"")
+                } else {
+                    scrubbed
+                };
                 return format!("{q}{scrubbed}{q}");
             }
+        }
+    }
+    // a word quoted in pieces is the word they make (`'--password='secret`,
+    // `'--password=my '"secret"`): its name read so, its value hidden whole
+    if !command && w.contains(['\'', '"', '\\']) {
+        let plain = unquoted(w);
+        // (a value that is a command, quoted, is shown; text before one is not)
+        if let Some((name, value)) = plain.split_once('=')
+            && (is_assignment(&plain) || names_secret(name))
+            && !["$(", "`", "<(", ">("].iter().any(|c| value.starts_with(c))
+        {
+            return format!("{name}=…");
         }
     }
     scrub_userinfo(w)
@@ -455,7 +564,11 @@ fn scrub_userinfo(w: &str) -> String {
     while let Some(i) = rest.find("://") {
         let (head, tail) = rest.split_at(i + 3);
         out.push_str(head);
-        let host_end = tail.find(['/', '?', '#', ' ']).unwrap_or(tail.len());
+        // (a second URL in the same word ends this one's authority: its
+        // `://` is not this one's path)
+        let host_end = tail
+            .find(['/', '?', '#', ' ', ',', ';'])
+            .unwrap_or(tail.len());
         let authority = &tail[..host_end];
         match authority.rsplit_once('@') {
             Some((info, host)) if info.contains(':') => {
@@ -3237,6 +3350,69 @@ mod command_tests {
         assert_eq!(
             scrub_command("python 'my script.py' '--where=a b'"),
             "python 'my script.py' '--where=a b'"
+        );
+        // a word quoted in pieces is the word they make (34.5.1 kept these)
+        assert_eq!(
+            scrub_command("app '--password='secret -v"),
+            "app --password=… -v"
+        );
+        assert_eq!(
+            scrub_command(r#"app '--password=my '"secret" -v"#),
+            "app --password=… -v"
+        );
+        assert_eq!(scrub_command("app 'TOKEN'=abc"), "app TOKEN=…");
+        // escaped quotes in a double-quoted command are quotes to the shell
+        assert_eq!(
+            scrub_command(r#"sh -c "etl --password=\"my secret\"""#),
+            r#"sh -c "etl --password=…""#
+        );
+        assert_eq!(
+            scrub_command(r#"sh -c "TOKEN=\"a b\" python x.py""#),
+            r#"sh -c "TOKEN=… python x.py""#
+        );
+        // another program's `-c` is an option like any: its argument is one
+        assert_eq!(
+            scrub_command("etl -c '--password=my secret'"),
+            "etl -c '--password=…'"
+        );
+        // a shell's flags together, `c` among them, the script whole
+        assert_eq!(
+            scrub_command("sh -ce 'AWS_SECRET_ACCESS_KEY=xyz python3 job.py'"),
+            "sh -ce 'AWS_SECRET_ACCESS_KEY=… python3 job.py'"
+        );
+        assert_eq!(
+            scrub_command("bash -o pipefail -O extglob -c 'AWS_PROFILE=dev aws s3 ls'"),
+            "bash -o pipefail -O extglob -c 'AWS_PROFILE=… aws s3 ls'"
+        );
+        // two URLs in one word, and a password with an `@` in it
+        assert_eq!(
+            scrub_command("app --mirrors=https://u:p1@a,https://u:p2@b/x"),
+            "app --mirrors=https://u:…@a,https://u:…@b/x"
+        );
+        assert_eq!(
+            scrub_command("app https://u:pa@ss@host/x"),
+            "app https://u:…@host/x"
+        );
+        assert_eq!(
+            scrub_command("env X=1 /bin/bash -xec 'etl --token abc'"),
+            "env X=… /bin/bash -xec 'etl --token …'"
+        );
+        // a value a shell runs a command to make is the command, shown (as
+        // the app shows it); a word quoted in pieces is hidden whole
+        assert_eq!(
+            scrub_command(r#"app --password="$(pass show db)" -v"#),
+            r#"app --password="$(pass show db)" -v"#
+        );
+        assert_eq!(scrub_command("app '--token='secret$(x)"), "app --token=…");
+        // quotes in quotes a hundred deep are read no deeper than a few: at
+        // once (a fuzz find, 34.6.0: over 30 s)
+        let nested = r#"""""""""""""""""""""""""""""""""""l""""""""""=""""""""""""""""""""""""""" """"""""""""#.repeat(20);
+        let at = std::time::Instant::now();
+        let _ = scrub_command(&nested);
+        assert!(
+            at.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            at.elapsed()
         );
         assert_eq!(
             command_change(Some("etl --token abc"), Some("etl --token xyz")),

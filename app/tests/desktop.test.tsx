@@ -238,6 +238,27 @@ test("a command keeps its secrets out and its Windows paths whole; sonde's own r
   expect(scrubCommand("env 'TOKEN=a b' cmd")).toBe("env 'TOKEN=…' cmd");
   expect(scrubCommand("bash -lc 'TOKEN=a python x.py'")).toBe("bash -lc 'TOKEN=… python x.py'");
   expect(scrubCommand("python 'my script.py' '--where=a b'")).toBe("python 'my script.py' '--where=a b'");
+  // as program.rs hides them (34.5.1's app kept these): the word after an option naming a secret, a URL's password,
+  // a word quoted in pieces, escaped quotes in a double-quoted command; an object's `--key` is no secret
+  expect(scrubCommand("etl --password hunter2 --sse-customer-key k out")).toBe("etl --password … --sse-customer-key … out");
+  expect(scrubCommand("psql postgres://me:hunter2@db:5432/x --url=https://u:pw@h/p")).toBe("psql postgres://me:…@db:5432/x --url=https://u:…@h/p");
+  expect(scrubCommand("git clone https://me@h/r")).toBe("git clone https://me@h/r");
+  expect(scrubCommand("aws s3api get-object --key=foo/bar --key logs/a.txt out")).toBe("aws s3api get-object --key=foo/bar --key logs/a.txt out");
+  expect(scrubCommand("app '--password='secret -v")).toBe("app --password=… -v");
+  expect(scrubCommand(`app '--password=my '"secret" -v`)).toBe("app --password=… -v");
+  expect(scrubCommand(`sh -c "etl --password=\\"my secret\\""`)).toBe(`sh -c "etl --password=…"`);
+  expect(scrubCommand("sh -c 'etl --token abc s3://b/k'")).toBe("sh -c 'etl --token … s3://b/k'");
+  // another program's `-c` takes an argument; a shell's flags together keep its script whole
+  expect(scrubCommand("etl -c '--password=my secret'")).toBe("etl -c '--password=…'");
+  expect(scrubCommand("sh -ce 'AWS_SECRET_ACCESS_KEY=xyz python3 job.py'")).toBe("sh -ce 'AWS_SECRET_ACCESS_KEY=… python3 job.py'");
+  expect(scrubCommand("bash -o pipefail -c 'AWS_PROFILE=dev aws s3 ls'")).toBe("bash -o pipefail -c 'AWS_PROFILE=… aws s3 ls'");
+  // two URLs in one word, a password with an `@`; a quoted value that is a command shown, text before one hidden
+  expect(scrubCommand("app --mirrors=https://u:p1@a,https://u:p2@b/x")).toBe("app --mirrors=https://u:…@a,https://u:…@b/x");
+  expect(scrubCommand("app https://u:pa@ss@host/x")).toBe("app https://u:…@host/x");
+  expect(scrubCommand(`app --password="$(pass show db)" -v`)).toBe(`app --password="$(pass show db)" -v`);
+  expect(scrubCommand("app '--token='secret$(x)")).toBe("app --token=…");
+  // quotes in quotes thousands deep are read no deeper than a few: no stack exhausted
+  expect(scrubCommand(`'"'`.repeat(10000)).length).toBe(30000);
   expect(programOf("C:\\Python\\python.exe C:\\work\\etl.py")).not.toBeNull();
   expect(scrubCommand("C:\\Python\\python.exe C:\\work\\etl.py")).toBe("C:\\Python\\python.exe C:\\work\\etl.py");
   expect(ranCommand("python x.py")).toBe(true);
@@ -702,6 +723,23 @@ test("a shared page's next step: run again only for a program's run, and an iden
   expect(logs[0].includes("expect = {")).toBe(true);
   // an identity with a quote or a control character stays one TOML string
   expect(sharedNext("etl", 'obs.hot|b/"k\u001b')[1].includes('"obs.hot|b/\\"k\\u001b"')).toBe(true);
+});
+
+test("a table's root from its operation's keys, the folder uploads share, and a straggling part", async () => {
+  const { layoutRoot, sharedFolder } = await import("../src/ui/runview");
+  const { stragglersOf } = await import("../src/ui/plots");
+  expect(layoutRoot({ format: "SlateDB" }, ["slate/db/manifest/00001.manifest"])).toEqual({ bucket: "slate", root: "db/" });
+  expect(layoutRoot({ format: "SlateDB" }, ["slate/wal/00001.sst"])).toEqual({ bucket: "slate", root: "" });
+  // the log's folder before the data's: a warehouse may hold a folder named data above its tables
+  expect(layoutRoot({ format: "Iceberg" }, ["w/data/db/t/data/x.parquet", "w/data/db/t/metadata/v1.metadata.json"])).toEqual({ bucket: "w", root: "data/db/t/" });
+  expect(layoutRoot({ format: "Delta" }, ["w/t/_delta_log/0.json"])).toBe(null);
+  expect(sharedFolder(["a/b/c/1", "a/b/d", "a/bx"])).toBe("a/");
+  expect(sharedFolder(["x"])).toBe("");
+  const part = (id: number, latencyMs: number) => ({ id, latencyMs, kind: "UploadPart", time: "2026-11-07T00:00:00Z", endpoint: "e", method: "PUT", target: "b/k", status: 200, retries: 0, requestId: null });
+  const late = stragglersOf([part(1, 100), part(2, 110), part(3, 120), part(4, 400), part(5, 150)]);
+  expect([...late.keys()]).toEqual([4]);
+  // a few milliseconds over a median of one is no straggler
+  expect(stragglersOf([part(1, 1), part(2, 1), part(3, 5)]).size).toBe(0);
 });
 
 test("one function writes a duration, and a scenario has words", async () => {

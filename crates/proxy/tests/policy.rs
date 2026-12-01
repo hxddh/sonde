@@ -651,3 +651,101 @@ fn no_delete_lets_versioning_through_only_when_its_document_reads_enabled() {
             .is_none()
     );
 }
+
+/// The record of the last `kind`, once `n` of them have gone through.
+async fn last_of(log: &RequestLog, kind: &str, n: usize) -> reqlog::Record {
+    for _ in 0..100 {
+        let all: Vec<_> = log
+            .snapshot()
+            .into_iter()
+            .filter(|r| r.kind == kind)
+            .collect();
+        if all.len() >= n {
+            return all.into_iter().max_by_key(|r| r.id).unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("no record of {n} {kind}");
+}
+
+/// A completion answered 200 with an `<Error>` in its body (S3 says so of
+/// one that failed while it worked) is recorded as the error it is, made
+/// nothing no-delete would let the program remove, and goes to the program
+/// as the store sent it. Before 34.6.0 its record was a clean 200 and the
+/// object the recording's.
+#[tokio::test]
+async fn a_completion_answered_200_with_an_error_is_an_error_and_made_nothing() {
+    let (store, _proxy, app, log) = bench(Policy::NoDelete).await;
+    let head = S3Request::new("HeadObject", http::Method::HEAD)
+        .bucket("data")
+        .key("tmp/big");
+    assert_eq!(app.send_raw(head).await.unwrap().status, 404);
+    store.state.lock().complete_error = Some("InternalError".into());
+    assert_eq!(upload(&app, "tmp/big").await, 200, "as the store sent it");
+    let r = last_of(&log, "CompleteMultipartUpload", 1).await;
+    assert_eq!(r.status, Some(200));
+    assert!(r.is_error() && r.is_error_in_2xx(), "{r:?}");
+    assert_eq!(r.header(reqlog::ERROR_HEADER), Some("InternalError"));
+    let body = r.rare().error_body.clone().unwrap_or_default();
+    assert!(body.contains("<Code>InternalError</Code>"), "{body}");
+    assert!(body.len() < 1024, "its start, not the whitespace before it");
+    assert!(body_of(&store, "tmp/big").is_none());
+    assert_eq!(app.send_raw(delete("tmp/big")).await.unwrap().status, 403);
+    // completed clean: the object is the run's
+    store.state.lock().complete_error = None;
+    assert_eq!(upload(&app, "tmp/big").await, 200);
+    let r = last_of(&log, "CompleteMultipartUpload", 2).await;
+    assert!(!r.is_error(), "{r:?}");
+    assert_eq!(r.header(reqlog::ERROR_HEADER), None);
+    assert_eq!(app.send_raw(delete("tmp/big")).await.unwrap().status, 204);
+}
+
+/// A batch of deletes the store answers 200 with an `<Error>` for one key:
+/// the record names that key, and the request is no error (the others went).
+#[tokio::test]
+async fn a_batch_names_the_keys_it_did_not_delete() {
+    let (store, _proxy, app, log) = bench(Policy::Allow).await;
+    for k in ["a", "stuck"] {
+        assert_eq!(app.send_raw(put(k, "1")).await.unwrap().status, 200);
+    }
+    store.state.lock().undeletable = vec!["stuck".into()];
+    assert_eq!(
+        app.send_raw(batch(&["a", "stuck"])).await.unwrap().status,
+        200
+    );
+    let r = last_of(&log, "DeleteObjects", 1).await;
+    assert!(!r.is_error(), "{r:?}");
+    assert_eq!(r.header(reqlog::DELETE_ERRORS_HEADER), Some("1"));
+    let nd = r.not_deleted();
+    assert_eq!(nd.keys, ["stuck"]);
+    assert!(!nd.unnamed);
+    assert!(body_of(&store, "stuck").is_some() && body_of(&store, "a").is_none());
+}
+
+/// The first request a client connection carries is marked, and only it:
+/// one client sends five on one connection, five clients one each.
+#[tokio::test]
+async fn the_first_request_on_each_connection_is_marked() {
+    let (_store, proxy, app, log) = bench(Policy::Allow).await;
+    for i in 0..5 {
+        let r = app.send_raw(put(&format!("kept/{i}"), "1")).await.unwrap();
+        assert_eq!(r.status, 200);
+    }
+    let (k, s) = proxy.client_keys();
+    for i in 0..5 {
+        let fresh = keyed(&proxy.url(), k, s);
+        let r = fresh.send_raw(put(&format!("new/{i}"), "1")).await.unwrap();
+        assert_eq!(r.status, 200);
+    }
+    let all = log.snapshot();
+    let opened = |prefix: &str| {
+        all.iter()
+            .filter(|r| r.key.as_deref().is_some_and(|k| k.starts_with(prefix)))
+            .filter(|r| r.opened_connection())
+            .count()
+    };
+    assert_eq!(opened("kept/"), 1);
+    assert_eq!(opened("new/"), 5);
+    let first = all.iter().find(|r| r.opened_connection()).unwrap();
+    assert_eq!(first.header(reqlog::CONN_HEADER), Some(reqlog::CONN_NEW));
+}

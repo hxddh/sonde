@@ -604,7 +604,7 @@ const LEFT_OUT: [&str; 6] = ["phrases", "impact", "level", "saving", "kinds", "s
 /// prefix's busiest second against S3's limit.
 fn signals_json(s: &sonde_analysis::signals::Signals) -> serde_json::Value {
     let e = &s.errors;
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "timed": s.timed,
         "errors": {
             "client": e.counts.client,
@@ -623,7 +623,12 @@ fn signals_json(s: &sonde_analysis::signals::Signals) -> serde_json::Value {
         "sizes": s.sizes,
         "statuses": s.statuses,
         "prefixes": s.prefixes,
-    })
+    });
+    // (absent, never 0, for a run that said nothing of its connections)
+    if let (Some(n), Some(m)) = (s.connections, v.as_object_mut()) {
+        m.insert("connections".into(), n.into());
+    }
+    v
 }
 
 /// `v` without [`LEFT_OUT`], at any depth.

@@ -1211,78 +1211,12 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
-/// How each client is pointed at sonde when it does not read
-/// AWS_ENDPOINT_URL: the words of a command that name it, and the line.
-const POINTED: &[(&[&str], &str)] = &[
-    (
-        &["docker", "podman"],
-        "a container         sonde gives `docker run` / `podman run` --network host and the variables; with a network of its own it cannot reach 127.0.0.1 (Docker Desktop: turn on host networking)",
-    ),
-    (
-        &["s5cmd"],
-        "s5cmd               reads S3_ENDPOINT_URL (sonde sets it), or --endpoint-url \"$AWS_ENDPOINT_URL\"",
-    ),
-    (
-        &["duckdb"],
-        "DuckDB              the CLI is given -init (SET s3_*); in a program: con.execute(f\"SET s3_endpoint='{urlparse(os.environ['AWS_ENDPOINT_URL']).netloc}'; SET s3_url_style='path'; SET s3_use_ssl=false\")",
-    ),
-    (
-        &["rclone"],
-        "rclone              reads RCLONE_S3_* (sonde sets them; a remote's own connection string, remote,endpoint=…:, wins)",
-    ),
-    (
-        &["pyarrow"],
-        "pyarrow             S3FileSystem(endpoint_override=os.environ[\"AWS_ENDPOINT_URL\"]), or FileSystem.from_uri, which reads it",
-    ),
-    (
-        &["aws"],
-        "AWS CLI             v1.29 / v2.13 or newer, or --endpoint-url \"$AWS_ENDPOINT_URL\"",
-    ),
-    (
-        &["python", "python3", "boto3"],
-        "boto3 / botocore    1.28 or newer, or boto3.client(\"s3\", endpoint_url=os.environ[\"AWS_ENDPOINT_URL\"])",
-    ),
-    (
-        &["go"],
-        "Go SDK v2           1.20 or newer (aws-sdk-go v1 does not read it)",
-    ),
-    (
-        &["java", "mvn", "gradle"],
-        "Java SDK v2         2.21 or newer",
-    ),
-    (
-        &["spark-submit", "pyspark", "hadoop", "flink"],
-        "Hadoop s3a          its configuration, not -D: fs.s3a.endpoint, fs.s3a.path.style.access=true (sonde writes them for spark-submit and flink run)",
-    ),
-    (
-        &["trino"],
-        "Trino               the server reads S3, not the trino client: s3.endpoint=${ENV:AWS_ENDPOINT_URL} in the catalog, then sonde run -- bin/launcher run (docs/recording.md)",
-    ),
-    (
-        &["node", "npx", "npm", "bun", "deno"],
-        "Node (@aws-sdk/*)   3.4xx or newer, or new S3Client({ endpoint: process.env.AWS_ENDPOINT_URL, forcePathStyle: true })",
-    ),
-];
-
 /// What to try when a program sent sonde nothing: most clients read
 /// AWS_ENDPOINT_URL, some need the endpoint said their own way; the line of
-/// the client the command names comes first.
+/// the client the command names comes first. The app says the same lines
+/// ([`sonde_analysis::pointed`]).
 fn no_requests(command: &[String]) -> String {
-    let words: Vec<String> = command
-        .iter()
-        .flat_map(|w| w.split_whitespace().map(str::to_string).collect::<Vec<_>>())
-        .map(|w| {
-            let w = w.rsplit(['/', '\\']).next().unwrap_or(&w).to_string();
-            w.split('.').next().unwrap_or(&w).to_ascii_lowercase()
-        })
-        .collect();
-    let names = |(ws, _): &&(&[&str], &str)| ws.iter().any(|n| words.iter().any(|w| w == n));
-    let mut lines: Vec<&str> = POINTED.iter().filter(names).map(|(_, l)| *l).collect();
-    lines.extend(POINTED.iter().filter(|p| !names(p)).map(|(_, l)| *l));
-    format!(
-        "\nNothing reached sonde: the program sent it no requests. sonde set AWS_ENDPOINT_URL, which current SDKs read; some need it said their own way:\n  {}\nCredentials must be the ones sonde set (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY): a profile or a role bypasses them. An error that names a SONDE… key came from a store sonde was not in front of.",
-        lines.join("\n  ")
-    )
+    format!("\n{}", sonde_analysis::pointed::no_requests(command).en())
 }
 
 #[cfg(test)]
@@ -1331,7 +1265,7 @@ mod tests {
         let all = no_requests(&["./job".into()]);
         assert_eq!(
             all.lines().filter(|l| l.starts_with("  ")).count(),
-            POINTED.len()
+            sonde_analysis::pointed::no_requests(&[]).ways.len()
         );
         assert!(all.contains("SONDE"));
     }

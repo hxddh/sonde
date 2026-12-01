@@ -160,7 +160,8 @@ pub fn redact_query_value(name: &str, value: &str) -> String {
         return format!("{}/{}", mask_key_id(id), scope);
     }
     if lower == "awsaccesskeyid" {
-        return mask_key_id(value);
+        // masked as the id it is, not its escapes (`%3C%3C…` read twice grew)
+        return mask_key_id(&percent_encoding::percent_decode_str(value).decode_utf8_lossy());
     }
     value.to_string()
 }
@@ -190,6 +191,20 @@ fn without_password(raw: &str) -> std::borrow::Cow<'_, str> {
 /// Redacts the query of a URL, keeping its shape, and the password of its
 /// authority.
 pub fn redact_url(raw: &str) -> String {
+    // to a fixpoint, as text is ([`redact_text`]): redacting what this made
+    // changes nothing
+    let mut out = redact_url_once(raw);
+    for _ in 0..4 {
+        let again = redact_url_once(&out);
+        if again == out {
+            break;
+        }
+        out = again;
+    }
+    out
+}
+
+fn redact_url_once(raw: &str) -> String {
     let raw = &*without_password(raw);
     let Some((base, query)) = raw.split_once('?') else {
         return raw.to_string();
@@ -207,11 +222,20 @@ pub fn redact_url(raw: &str) -> String {
                 if red == v {
                     pair.to_string()
                 } else {
-                    let enc: String = percent_encoding::utf8_percent_encode(
-                        &red,
-                        percent_encoding::NON_ALPHANUMERIC,
-                    )
-                    .to_string();
+                    let encode = |t: &str| {
+                        percent_encoding::utf8_percent_encode(t, percent_encoding::NON_ALPHANUMERIC)
+                            .to_string()
+                    };
+                    // a credential's scope is written encoded already
+                    // ([`redact_query_value`]): its key id alone is encoded
+                    // here (34.5.1 encoded the scope twice, and a `%` in it
+                    // grew a `25` each time it was redacted)
+                    let enc = match red.split_once('/') {
+                        Some((id, scope)) if decoded_k.eq_ignore_ascii_case("x-amz-credential") => {
+                            format!("{}/{scope}", encode(id))
+                        }
+                        _ => encode(&red),
+                    };
                     // keep the mask readable: it never needs to round-trip
                     let enc = if red.contains(MASK) { red.clone() } else { enc };
                     format!("{k}={enc}")
@@ -234,6 +258,22 @@ pub fn redact_url(raw: &str) -> String {
 /// token, an SSE-C key), and presign parameters anywhere in the text. An
 /// element cut open (a body cut at its limit) is masked to the end.
 pub fn redact_text(text: &str) -> String {
+    // once more until nothing changes (a few passes at most): a malformed
+    // body (a tag's attribute holding `>`, an element in an element) can
+    // read otherwise once part of it is masked, and redacting what this
+    // made must change nothing (security.md; fuzz finds, 34.6.0)
+    let mut out = redact_text_once(text);
+    for _ in 0..4 {
+        let again = redact_text_once(&out);
+        if again == out {
+            break;
+        }
+        out = again;
+    }
+    out
+}
+
+fn redact_text_once(text: &str) -> String {
     let mut out = text.to_string();
     for tag in [
         "SignatureProvided",
@@ -278,7 +318,18 @@ fn redact_parameters(text: &str) -> String {
                 k += 1;
             }
             let (name, value) = (&text[i..j], &text[j + 1..k]);
-            let red = redact_query_value(name, value);
+            let mut red = redact_query_value(name, value);
+            // a credential's key id is written decoded: what would end the
+            // value in text (a line break, a space, `&`) or be read as an
+            // escape (`%`) is written encoded, so redacting again reads the
+            // same value (a fuzz find, 34.6.0)
+            if name.eq_ignore_ascii_case("x-amz-credential")
+                && let Some((id, scope)) = red.split_once('/')
+            {
+                red = format!("{}/{scope}", text_safe(id));
+            } else if name.eq_ignore_ascii_case("awsaccesskeyid") {
+                red = text_safe(&red);
+            }
             if red != value {
                 out.push_str(&text[copied..j + 1]);
                 out.push_str(&red);
@@ -290,6 +341,20 @@ fn redact_parameters(text: &str) -> String {
         }
     }
     out.push_str(&text[copied..]);
+    out
+}
+
+/// `t` with what would end a parameter's value in text, or start an
+/// escape, as `%XX`; the rest (a mask's `…`) as it is.
+fn text_safe(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    for c in t.chars() {
+        if c.is_ascii_control() || c.is_ascii_whitespace() || "&#<>\"'%/".contains(c) {
+            out.push_str(&format!("%{:02X}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
     out
 }
 
@@ -432,6 +497,12 @@ mod tests {
         for raw in [
             "http://h/?X-Amz-Credential=a%2F%26Signature%3Dz",
             "http://h/?X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request",
+            // a `%` in the scope (the fuzz target's find on its first run, 34.6.0)
+            "http+://l.s3.amazonaws.com/t/a?X-Amz-Credential=%3AKIA%E2%80%A6om%2Ft%2Fa%253FX%2DAmz&X-Amom/tz=1",
+            "http://h/?X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F2013%25%2541%2Fs3",
+            // a SigV2 key id of escapes (the 34.6.0 review's find)
+            "http://h/?AWSAccessKeyId=%3C%3C%3C%3C%3C%3C%3C%3C",
+            "http://h/?AWSAccessKeyId=<<<<<<<<",
         ] {
             let once = redact_url(raw);
             assert!(!once.contains("&Signature"), "{once}");
@@ -440,6 +511,11 @@ mod tests {
         for text in [
             "X-Amz-Credential=ab%2F%20Signature=s",
             "X-Amz-Credential=ab%2F%3CToken%3Ex",
+            // a key id that decodes to a line break (the fuzz target's second find)
+            "htt\u{10}\0\0\u{fffd}\0\0WS4-?X-Amz-Credential=%0A\u{1}\0\0s\u{fffd}%2-Tok\u{fffd}n-Amz-edentibl`=KAI1A%2-$F1=1",
+            "x X-Amz-Credential=AK%20IA%26XYZ%25Q%2Fscope y",
+            // an element whose tag's attribute holds `<` and `>` (a third find)
+            "<\0\u{1}\0\u{2}<AWSAccessKeyId\n\0csMP\0\0\0\0\"SigVAWS<\0\0\0\0\0>\"\0\0\0\0'\u{fffd}\0c\0\0\0\0\0\0'%\0\0\u{7}\"SigVAW\u{fffd}4AW)\0\0\0\0\u{fffd}><AWSAccec/Cod<e>ode><AWSAccessKeyId>AE</AWSAccessKeyId>\u{fffd}AWo<AWSAcces\0ec/ec\0OOOOOOOOOOH?tp\x001\0OOO\u{fffd}OOOOOOOOOOOOOOOOOOOOOOOOOOs<Err:",
         ] {
             let once = redact_text(text);
             assert_eq!(redact_text(&once), once, "{text} -> {once}");

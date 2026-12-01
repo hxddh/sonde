@@ -624,17 +624,30 @@ pub fn load_cache(s: &Sonde, ep: &str, b: &str, p: &str) -> Option<DuReport> {
     serde_json::from_slice(&std::fs::read(cache_file(s, ep, b, p)).ok()?).ok()
 }
 
+/// A prefix as a CSV cell: quoted when it holds a separator, a quote or a
+/// line break (`\r` too), and one a spreadsheet would read as a formula
+/// (`=`, `+`, `-`, `@`, a tab or `\r` first) kept as text with a `'` before
+/// it: a bucket's keys are anyone's who may write to it.
+fn csv_cell(name: &str) -> String {
+    let name = if name.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{name}")
+    } else {
+        name.to_string()
+    };
+    if name.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    } else {
+        name
+    }
+}
+
 /// The report as CSV: one row per top-level prefix.
 pub fn to_csv(r: &DuReport) -> String {
     let mut out = String::from(
         "prefix,current_objects,current_bytes,noncurrent_objects,noncurrent_bytes,delete_markers\n",
     );
     for p in &r.by_prefix {
-        let name = if p.name.contains([',', '"', '\n']) {
-            format!("\"{}\"", p.name.replace('"', "\"\""))
-        } else {
-            p.name.clone()
-        };
+        let name = csv_cell(&p.name);
         out.push_str(&format!(
             "{name},{},{},{},{},{}\n",
             p.current.objects,
@@ -650,6 +663,20 @@ pub fn to_csv(r: &DuReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A prefix someone else named is a cell, never a formula nor two rows.
+    #[test]
+    fn a_prefix_is_a_cell_never_a_formula_nor_a_row() {
+        assert_eq!(csv_cell("logs/"), "logs/");
+        assert_eq!(csv_cell("a,b/"), "\"a,b/\"");
+        assert_eq!(csv_cell("a\rb/"), "\"a\rb/\"");
+        assert_eq!(
+            csv_cell("=HYPERLINK(\"http://x\",\"y\")/"),
+            "\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")/\""
+        );
+        assert_eq!(csv_cell("@sum/"), "'@sum/");
+        assert_eq!(csv_cell("-2/"), "'-2/");
+    }
 
     #[test]
     fn accumulates() {

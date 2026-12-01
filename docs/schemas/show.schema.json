@@ -487,6 +487,7 @@
             "obs.markers",
             "obs.throttled",
             "obs.serial",
+            "obs.connections",
             "trial"
           ],
           "description": "What kind of finding it is, as `identity` begins (docs/cli.md#findings)."
@@ -1860,7 +1861,7 @@
             },
             "server": {
               "type": "integer",
-              "description": "5xx, but a throttle."
+              "description": "5xx, but a throttle; and a 2xx whose body is an `<Error>` (a completion's or a copy's), the store's failure all the same."
             },
             "throttled": {
               "type": "integer",
@@ -1892,6 +1893,10 @@
             "retries",
             "gaveUp"
           ]
+        },
+        "connections": {
+          "type": "integer",
+          "description": "Connections the program opened to sonde (each request the first its connection carried). Absent, never 0, for a run recorded before 34.6.0 or an imported log."
         },
         "inFlight": {
           "type": "object",

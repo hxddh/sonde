@@ -2,12 +2,13 @@
 // busy, the map of prefixes, and what the requests cost.
 
 import { computed, signal, Text, token, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { Bar, Cell, Grid, Plot, PlotAxis, Rule, Sankey } from "nsh/base/plot";
 import { cost, count, duration, percent, costParts } from "../../format";
 import { t } from "../../i18n";
 import { nearestLimit } from "../../signals";
 import type { Profile, Signals } from "../../types";
-import { AXIS_LABEL, CROSS_BAND, ChartNote, ChartTip, FLOWS, GUTTER, GUTTER_BOTH, GUTTER_CHARS, HOVER, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, TICK_ROOM, axisName, pct, rowsHeight, tipValue, tail, TimeAxis, BARS, CELLS, TIP, HEAT_RAMP, slotMs, type Focus, type LegendItem, FOCUS_RULE, GRID, HEADROOM, PLOT, ValueAxis, nearest, stretch } from "./system";
+import { pressedRow, AXIS_LABEL, CROSS_BAND, ChartNote, ChartTip, FLOWS, GUTTER, GUTTER_BOTH, GUTTER_CHARS, HOVER, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, TICK_ROOM, axisName, pct, rowsHeight, tipValue, tail, TimeAxis, BARS, CELLS, TIP, HEAT_RAMP, slotMs, type Focus, type LegendItem, FOCUS_RULE, GRID, HEADROOM, PLOT, ValueAxis, nearest, stretch } from "./system";
 import { Options, textual, SimpleTable, TONE } from "../kit";
 import { costTimeRows, costTimeSaid, prefixSaid } from "./answers";
 
@@ -223,7 +224,7 @@ const WRITES_PER_S = 3500;
  * 3,500 writes a second): a bar each, most requests first, its length the requests, and beside it the busiest
  * second and its share of the limit; a prefix past half its limit in the warning tone. (What they cost is "What
  * did the requests cost?".) */
-export function PrefixUse(props: { profile: Profile; /** each prefix's busiest second against S3's limit, as the signals count it */ rates?: Signals["prefixes"]; max?: number }) {
+export function PrefixUse(props: { profile: Profile; /** each prefix's busiest second against S3's limit, as the signals count it */ rates?: Signals["prefixes"]; max?: number; /** the prefix chosen, and a press on a bar: the operations with a request under it (pressed again, let go) */ selected?: string | null; onSelect?: (prefix: string | null) => void }) {
   const items = () => props.profile.prefixes.filter((x) => x.prefix !== "other" && x.requests > 0).sort((a, b) => b.requests - a.requests);
   const rows = () => items().slice(0, props.max ?? 8);
   // of S3's limit for a prefix: the signals' count, or the profile's peaks
@@ -243,8 +244,17 @@ export function PrefixUse(props: { profile: Profile; /** each prefix's busiest s
         t("prefixUse.requests", { n: x.requests }) + (x.errors ? ` · ${t("timeline.errors", { n: x.errors })}` : ""),
         t("limits.line", { reads: x.peakReads, rpct: Math.round((x.peakReads / READS_PER_S) * 100), writes: x.peakWrites, wpct: Math.round((x.peakWrites / WRITES_PER_S) * 100) }),
         ...(x.cost ? [cost(x.cost, props.profile.cost.currency)] : []),
+        ...(props.onSelect ? [t(x.prefix === props.selected ? "plots.pressAgain" : "prefixUse.press")] : []),
       ],
     };
+  };
+  /** The bar chosen; what it leaves out turns the track's. */
+  const chosen = () => (props.selected == null ? -1 : rows().findIndex((x) => x.prefix === props.selected));
+  /** A bar pressed (under the pointer; with Return, the busiest): its operations, or, pressed again, all of them. */
+  const press = () => {
+    const i = pressedRow(hovered(), rows(), (x) => x.requests);
+    const x = i === null ? null : rows()[i];
+    if (x) props.onSelect?.(i === chosen() ? null : x.prefix);
   };
   // at a bar's end: its requests, then its busiest second and how much of S3's limit that is
   const figure = (x: Profile["prefixes"][number]) => [count(x.requests), t("prefixUse.peak", { n: count(x.peakPerSecond), pct: percent(share(x)) })].join(" · ");
@@ -253,16 +263,17 @@ export function PrefixUse(props: { profile: Profile; /** each prefix's busiest s
     <If when={rows().length > 0}>
       <If
         when={!textual()}
-        else={<SimpleTable columns={[t("common.prefix"), t("figure.requests"), t("limits.reads"), t("limits.writes"), t("profile.cost")]} rows={items().map((x) => [x.prefix, count(x.requests), t("prefixUse.perSecond", { n: count(x.peakReads) }), t("prefixUse.perSecond", { n: count(x.peakWrites) }), cost(x.cost ?? 0, props.profile.cost.currency)])} />}
+        else={<SimpleTable columns={[t("common.prefix"), t("figure.requests"), t("limits.reads"), t("limits.writes"), t("profile.cost")]} rows={items().map((x) => [x.prefix, count(x.requests), t("prefixUse.perSecond", { n: count(x.peakReads) }), t("prefixUse.perSecond", { n: count(x.peakWrites) }), cost(x.cost ?? 0, props.profile.cost.currency)])} selected={items().some((x) => x.prefix === props.selected) ? items().findIndex((x) => x.prefix === props.selected) : null} onSelect={props.onSelect ? (i) => props.onSelect!(i === null || items()[i]?.prefix === props.selected ? null : (items()[i]?.prefix ?? null)) : undefined} />}
       >
         <View class="gap-1">
+          <BaseButton testID="prefix-use-press" accessibilityLabel={label()} disabled={!props.onSelect} onPress={press} class="rounded-(--radius)">
           <Plot
             testID="prefix-use"
             data={rows()}
             yScale={{ type: "band", ...BARS.rows }}
             xScale={{ type: "linear", domain: [0, Math.max(...rows().map((r) => r.requests), 1) * 1.9] }}
-            // calm in the bar's colour; past half of S3's limit, the warning's
-            colorScale={{ type: "ordinal", domain: ["calm", "hot"], range: [token("bar" as never) as unknown as string, token("warn" as never) as unknown as string] }}
+            // calm in the bar's colour; past half of S3's limit, the warning's; what a bar chosen leaves out, the track's
+            colorScale={{ type: "ordinal", domain: ["calm", "hot", "out"], range: [token("bar" as never) as unknown as string, token("warn" as never) as unknown as string, token("bar-track" as never) as unknown as string] }}
             accessibilityLabel={label()}
             accessibilityValue={tipValue(tip())}
             appearGeneration={1}
@@ -275,9 +286,10 @@ export function PrefixUse(props: { profile: Profile; /** each prefix's busiest s
             class={GUTTER}
             style={{ height: rowsHeight(rows().length) }}
           >
-            <Bar value="requests" color={(_, i) => (rows()[i] && hot(rows()[i]) ? "hot" : "calm")} cornerRadii={TIP.across} inactiveOpacity={INACTIVE} stagger={0.3} label={(_, i) => (rows()[i] ? figure(rows()[i]) : "")} labelClass={LABEL.bar} />
+            <Bar value="requests" color={(_, i) => (chosen() >= 0 && i !== chosen() ? "out" : rows()[i] && hot(rows()[i]) ? "hot" : "calm")} cornerRadii={TIP.across} inactiveOpacity={INACTIVE} stagger={0.3} label={(_, i) => (rows()[i] ? figure(rows()[i]) : "")} labelClass={LABEL.bar} />
             <PlotAxis placement="left" format={(i) => axisName(rows()[i] ? named().name(rows()[i].prefix) : "")} labelClass={AXIS_LABEL} />
           </Plot>
+          </BaseButton>
           <If when={rows().some(hot)}>
             <Legend gutter items={[{ label: t("prefixUse.hot"), swatch: TONE.warn.fill }]} />
           </If>

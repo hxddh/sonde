@@ -721,7 +721,10 @@ impl Record {
     pub fn is_error(&self) -> bool {
         // an answer that began and was cut is an error too: it has a status
         // and a transport error
-        self.status.is_none_or(|s| s >= 400) || self.rare().transport_error.is_some()
+        // and a 2xx whose body said it failed ([`Record::is_error_in_2xx`])
+        self.status.is_none_or(|s| s >= 400)
+            || self.rare().transport_error.is_some()
+            || self.is_error_in_2xx()
     }
 
     pub fn summary(&self) -> RecordSummary {

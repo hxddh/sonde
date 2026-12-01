@@ -89,6 +89,10 @@ Headers sonde adds to a record are part of the format:
 | `x-sonde-hidden` | response | a key a stale listing left out, once per key |
 | `x-sonde-given-up` | response | the program stopped waiting for an answer a fault held (closed its connection) |
 | `x-sonde-keys` | response | how many keys a listing listed (its body is not kept) |
+| `x-sonde-conn: new` | response | the first request its client connection carried (34.6.0; a run before has none) |
+| `x-sonde-error` | response | a 2xx whose body is an `<Error>` (a completion's, a copy's): its `<Code>`; the body is `errorBody`, and the request a failure |
+| `x-sonde-delete-errors` | response | how many keys a DeleteObjects' answer said it did not delete |
+| `x-sonde-not-deleted` | response | one of those keys, once per key, the first 100 |
 | `x-sonde-note` | request | what sonde did to it (`presigned URL, re-signed by sonde`) |
 | `x-sonde-body-sha256` | request | the hash of a control request's body as sent (the kept body is cut and redacted) |
 | `x-sonde-caller` | request | the place in the program's code that sent it (`file:line function`), from the program or sonde's hook |

@@ -1680,6 +1680,42 @@ fn key_history_of(s: &RunFile, a: &Analysis, bucket: &str, key: &str) -> Vec<Jso
         .collect()
 }
 
+/// The SDK call a request was an attempt of (`amz-sdk-invocation-id`).
+fn call_of(r: &reqlog::Record) -> Option<String> {
+    r.request_headers()
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case("amz-sdk-invocation-id"))
+        .map(|h| h.value.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// [`Runs::request_context`]: the request's attempts and its object's
+/// coverage. A run kept lean holds no SDK's attempt headers in memory: its
+/// attempts are read from its file, the one call's alone.
+fn request_context_of(path: &str, id: u64) -> Result<JsonValue, String> {
+    let (s, lean) = cached_run(path)?;
+    let Some(target) = full_record(path, id)? else {
+        return Ok(json!({ "attempts": [], "coverage": null }));
+    };
+    let attempts = match call_of(&target) {
+        None => Vec::new(),
+        Some(_) if !lean => sonde_analysis::request::attempts(&target, s.records.iter()),
+        Some(call) => {
+            let mut same: Vec<reqlog::Record> = Vec::new();
+            sonde_analysis::share::each_record(Path::new(path), s.afresh, &mut |r| {
+                if call_of(&r).as_deref() == Some(call.as_str()) {
+                    same.push(r);
+                }
+                Ok(())
+            })
+            .map_err(err_msg)?;
+            sonde_analysis::request::attempts(&target, same.iter())
+        }
+    };
+    let coverage = sonde_analysis::request::coverage(&target, s.records.iter());
+    Ok(json!({ "attempts": to_json(attempts), "coverage": to_json(coverage) }))
+}
+
 /// Why a trial is not run where every run would write to one place.
 const SHARES_PLACE: &str = "no trial: the program writes, and neither {trial} in its command nor SONDE_TRIAL in its keys gives each run a place of its own (under a fault it would write where this run wrote)";
 
@@ -2067,6 +2103,23 @@ impl Runs {
         })
         .await
         .map_err(err_msg)?
+    }
+
+    /// What one request is part of, for its inspector: the attempts of the
+    /// SDK call it was one of (`attempts`, empty for a call of one), and how
+    /// the ranged reads of its object covered it (`coverage`, null unless
+    /// it is one of two or more). Off the interface's thread.
+    pub async fn request_context(path: String, id: f64) -> Result<JsonValue, String> {
+        tokio::task::spawn_blocking(move || request_context_of(&path, id as u64))
+            .await
+            .map_err(err_msg)?
+    }
+
+    /// What to try when `command` sent sonde nothing, as the CLI says it:
+    /// `{ head, intro, ways: [{ id, client, how }], keys }`, each a phrase.
+    pub fn no_requests(command: String) -> JsonValue {
+        let words: Vec<String> = command.split_whitespace().map(str::to_string).collect();
+        to_json(sonde_analysis::pointed::no_requests(&words))
     }
 
     /// A run's record as `aws s3api` (`cli`) or unsigned curl (`curl`),
@@ -2594,102 +2647,112 @@ impl Runs {
             let tolerance = project
                 .tolerance
                 .map_or(sonde_analysis::program::DEFAULT_TOLERANCE, |t| t / 100.0);
-            let check = match &base {
-                Some(b) if b.to_string_lossy() != path => {
-                    let read = |p: &str| -> Result<_, String> {
-                        let s = open_run(p)?;
-                        let pr = sonde_analysis::profile::profile(
-                            &s.records,
-                            &crate::state::request_prices_for(&s.header.endpoint),
-                        );
-                        let ob = sonde_analysis::episode::observations_of(
-                            &s.header,
-                            &s.records,
-                            &episodes(&s.records),
-                        );
-                        let pt = sonde_analysis::program::run_point(
-                            p,
-                            &s.header.created.to_rfc3339(),
-                            &s.records,
-                            &pr,
-                            &ob,
-                        );
-                        Ok((pt, s, pr, ob))
-                    };
-                    let (rp, rs, rpr, mut rob) = read(&path)?;
-                    let (bp, bs, bpr, bob) = read(&b.to_string_lossy())?;
-                    // held as `sonde check` holds it: its project's [check]
-                    // (its budget, its known findings, what it keeps on
-                    // purpose, its tolerance), and a demo run's times not
-                    sonde_analysis::program::mark_expected(&mut rob, &project.expect);
-                    let budget = sonde_analysis::program::Budget {
-                        tolerance: Some(tolerance),
-                        // (a limit that does not read, which `sonde check`
-                        // refuses, is not held; the findings known still are)
-                        ..project
-                            .budget()
-                            .unwrap_or_else(|_| sonde_analysis::program::Budget {
-                                known: project.known(),
-                                ..Default::default()
-                            })
-                    }
-                    .timed_by(&rs.header, Some(&bs.header));
-                    let mut c = sonde_analysis::program::check(
-                        (&rp, &rs.records, &rpr, &rob),
-                        Some((&bp, &bs.records, &bpr, &bob)),
-                        &budget,
+            // a baseline other than the run, else the project's budget and
+            // known findings alone, as `sonde check` holds a run with none
+            let other = base.as_ref().filter(|b| b.to_string_lossy() != path);
+            let alone = project.budget().unwrap_or_default();
+            let holds = alone.max_requests.is_some()
+                || alone.max_waiting_ms.is_some()
+                || alone.max_errors.is_some()
+                || alone.max_transfer.is_some()
+                || project.known().is_some();
+            let check = if other.is_some() || holds {
+                let read = |p: &str| -> Result<_, String> {
+                    let s = open_run(p)?;
+                    let pr = sonde_analysis::profile::profile(
+                        &s.records,
+                        &crate::state::request_prices_for(&s.header.endpoint),
                     );
-                    // a run that failed or sent nothing has its findings gone
-                    // for that reason: no tightening is made of it (as `check`)
-                    if c.empty || sonde_analysis::fixloop::failed(Path::new(&path)).is_some() {
-                        c.loose.clear();
-                    }
-                    // the same check as a pull request's comment, with what the run
-                    // went through to pass against its baseline (as `check` writes it)
-                    let md = sonde_analysis::program::check_comment(
-                        &c,
-                        &sonde_analysis::program::Comment {
-                            currency: &rp.currency,
-                            findings: &rob,
-                            points: Some((&rp, Some(&bp))),
+                    let ob = sonde_analysis::episode::observations_of(
+                        &s.header,
+                        &s.records,
+                        &episodes(&s.records),
+                    );
+                    let pt = sonde_analysis::program::run_point(
+                        p,
+                        &s.header.created.to_rfc3339(),
+                        &s.records,
+                        &pr,
+                        &ob,
+                    );
+                    Ok((pt, s, pr, ob))
+                };
+                let (rp, rs, rpr, mut rob) = read(&path)?;
+                let baseline = other.map(|b| read(&b.to_string_lossy())).transpose()?;
+                // held as `sonde check` holds it: its project's [check]
+                // (its budget, its known findings, what it keeps on
+                // purpose, its tolerance), and a demo run's times not
+                sonde_analysis::program::mark_expected(&mut rob, &project.expect);
+                let budget = sonde_analysis::program::Budget {
+                    tolerance: baseline.is_some().then_some(tolerance),
+                    // (a limit that does not read, which `sonde check`
+                    // refuses, is not held; the findings known still are)
+                    ..project
+                        .budget()
+                        .unwrap_or_else(|_| sonde_analysis::program::Budget {
+                            known: project.known(),
                             ..Default::default()
-                        },
-                    );
-                    // the new warnings as phrases too, each the run's finding it reads as, so the
-                    // app says them in its language (empty: said as they read)
-                    let mut said = c.new_warnings.clone();
-                    let mut phrases: Vec<_> = c
-                        .new_warnings
-                        .iter()
-                        .map(|w| {
-                            rob.iter()
-                                .find(|o| o.level == "warn" && &o.text == w)
-                                .map(|o| o.phrases.clone())
-                                .unwrap_or_default()
                         })
-                        .collect();
-                    // a finding `[check.findings]` does not know, or more of
-                    // one, is said as the finding it is, as a new warning is
-                    // (not as a row of its own: it has no figure of the run's)
-                    for g in &c.findings {
-                        let o = rob
-                            .iter()
-                            .find(|o| sonde_analysis::profile::finding_identity(o) == g.identity);
-                        let text = o.map_or(g.text.clone(), |o| o.text.clone());
-                        if !said.contains(&text) {
-                            said.push(text);
-                            phrases.push(o.map(|o| o.phrases.clone()).unwrap_or_default());
-                        }
-                    }
-                    let mut check = json!(c);
-                    check["newWarnings"] = json!(said);
-                    check["newWarningPhrases"] = json!(phrases);
-                    if let Some(rows) = check["verdicts"].as_array_mut() {
-                        rows.retain(|v| v["what"] != "findings");
-                    }
-                    Some((check, md))
                 }
-                _ => None,
+                .timed_by(&rs.header, baseline.as_ref().map(|b| &b.1.header));
+                let mut c = sonde_analysis::program::check(
+                    (&rp, &rs.records, &rpr, &rob),
+                    baseline
+                        .as_ref()
+                        .map(|(bp, bs, bpr, bob)| (bp, &bs.records[..], bpr, &bob[..])),
+                    &budget,
+                );
+                // a run that failed or sent nothing has its findings gone
+                // for that reason: no tightening is made of it (as `check`)
+                if c.empty || sonde_analysis::fixloop::failed(Path::new(&path)).is_some() {
+                    c.loose.clear();
+                }
+                // the same check as a pull request's comment, with what the run
+                // went through to pass against its baseline (as `check` writes it)
+                let md = sonde_analysis::program::check_comment(
+                    &c,
+                    &sonde_analysis::program::Comment {
+                        currency: &rp.currency,
+                        findings: &rob,
+                        points: Some((&rp, baseline.as_ref().map(|b| &b.0))),
+                        ..Default::default()
+                    },
+                );
+                // the new warnings as phrases too, each the run's finding it reads as, so the
+                // app says them in its language (empty: said as they read)
+                let mut said = c.new_warnings.clone();
+                let mut phrases: Vec<_> = c
+                    .new_warnings
+                    .iter()
+                    .map(|w| {
+                        rob.iter()
+                            .find(|o| o.level == "warn" && &o.text == w)
+                            .map(|o| o.phrases.clone())
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                // a finding `[check.findings]` does not know, or more of
+                // one, is said as the finding it is, as a new warning is
+                // (not as a row of its own: it has no figure of the run's)
+                for g in &c.findings {
+                    let o = rob
+                        .iter()
+                        .find(|o| sonde_analysis::profile::finding_identity(o) == g.identity);
+                    let text = o.map_or(g.text.clone(), |o| o.text.clone());
+                    if !said.contains(&text) {
+                        said.push(text);
+                        phrases.push(o.map(|o| o.phrases.clone()).unwrap_or_default());
+                    }
+                }
+                let mut check = json!(c);
+                check["newWarnings"] = json!(said);
+                check["newWarningPhrases"] = json!(phrases);
+                if let Some(rows) = check["verdicts"].as_array_mut() {
+                    rows.retain(|v| v["what"] != "findings");
+                }
+                Some((check, md))
+            } else {
+                None
             };
             let (check, markdown) = match check {
                 Some((c, md)) => (Some(c), Some(md)),
@@ -3672,6 +3735,78 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(none, json!([]));
+    }
+
+    /// 34.6: the request inspector's chain of attempts and its object's coverage, and what an empty run says.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_request_has_its_calls_attempts_and_its_objects_ranged_reads() {
+        use reqlog::Sink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ctx.sonde");
+        let w = RunWriter::create(&path, &RunHeader::new("ep", "http://s3", "", None)).unwrap();
+        let rec = |id: u64, status: u16, req: Vec<reqlog::Header>, resp: Vec<reqlog::Header>| {
+            reqlog::Record {
+                id,
+                time: chrono::DateTime::from_timestamp_millis(1_700_000_000_000 + id as i64 * 100)
+                    .unwrap(),
+                method: "GET".into(),
+                kind: "GetObject".into(),
+                bucket: Some("b".into()),
+                key: Some("big.parquet".into()),
+                status: Some(status),
+                latency_ms: 5.0,
+                lists: reqlog::Lists {
+                    request_headers: req,
+                    response_headers: resp,
+                    ..Default::default()
+                }
+                .into(),
+                ..Default::default()
+            }
+        };
+        let attempt = |n: u32| {
+            vec![
+                reqlog::Header::new("amz-sdk-invocation-id", "call-1"),
+                reqlog::Header::new("amz-sdk-request", format!("attempt={n}; max=3")),
+            ]
+        };
+        let range = |a: u64, b: u64| {
+            (
+                vec![reqlog::Header::new("range", format!("bytes={a}-{b}"))],
+                vec![reqlog::Header::new(
+                    "content-range",
+                    format!("bytes {a}-{b}/1000"),
+                )],
+            )
+        };
+        w.write(&rec(12, 503, attempt(1), vec![]));
+        w.write(&rec(19, 200, attempt(2), vec![]));
+        let (q, a) = range(0, 599);
+        w.write(&rec(20, 206, q, a));
+        let (q, a) = range(400, 999);
+        w.write(&rec(21, 206, q, a));
+        w.flush().unwrap();
+        let p = path.to_string_lossy().into_owned();
+        let c = Runs::request_context(p.clone(), 19.0).await.unwrap();
+        let ids: Vec<u64> = c["attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ids, [12, 19]);
+        assert_eq!(c["attempts"][0]["status"], 503);
+        assert!(c["coverage"].is_null());
+        let c = Runs::request_context(p, 21.0).await.unwrap();
+        assert_eq!(c["attempts"], json!([]));
+        assert_eq!(c["coverage"]["size"], 1000);
+        assert_eq!(c["coverage"]["readBytes"], 1200);
+        assert_eq!(c["coverage"]["again"], 200);
+        // an empty run's ways, the command's own first, as phrases
+        let n = Runs::no_requests("s5cmd ls s3://b".into());
+        assert_eq!(n["ways"][0]["id"], "s5cmd");
+        assert_eq!(n["ways"][0]["how"]["key"], "pointed.s5cmd");
+        assert_eq!(n["head"]["key"], "noRequests.head");
     }
 
     #[test]

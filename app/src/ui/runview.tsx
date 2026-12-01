@@ -7,10 +7,10 @@
 import { Clipboard, computed, effect, type JSX, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
 import { DataTable, type DataTableRef, type DataTableSort, TextView } from "nsh/base";
 import type { MenuItem as MenuItemSpec } from "nsh/desktop";
-import { change, clock, count, date, duration, middle, shortKeys, transfer } from "../format";
+import { change, clock, count, date, duration, factor, middle, shortKeys, transfer } from "../format";
 import { t } from "../i18n";
 import { episodeNotes, episodeTitle, observationSaving, observationText, observationWhy, said as saidArg, say } from "../phrases";
-import { Chart, timed, Waterfall } from "./plots";
+import { Chart, stragglersOf, timed, Waterfall } from "./plots";
 import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signals";
 import type { Operations } from "../operations";
 import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, Observation, RecordSummary, RunView } from "../types";
@@ -276,6 +276,39 @@ const sample = (code: string) => code.replace(/^\s*\n|\s+$/g, "");
 /** The findings whose fix is a tool of Buckets: the section that acts on it. */
 export const STORE_FIX: Record<string, "multipart"> = { "obs.unfinished": "multipart" };
 export const storeFixOf = (o: Observation) => STORE_FIX[o.phrases?.[0]?.key ?? ""] ?? null;
+
+/** A request's target (`bucket/key`) as its bucket and key. */
+export const placeOf = (target: string) => {
+  const i = target.indexOf("/");
+  return i < 0 ? { bucket: target, key: "" } : { bucket: target.slice(0, i), key: target.slice(i + 1) };
+};
+
+/** The folder keys share, with its slash ("a/b/" of "a/b/c/1" and "a/b/d"); "" where they share none. */
+export function sharedFolder(keys: string[]): string {
+  if (!keys.length) return "";
+  let p = keys[0];
+  for (const k of keys) while (!k.startsWith(p)) p = p.slice(0, -1);
+  return p.slice(0, p.lastIndexOf("/") + 1);
+}
+
+/** The folders of a table's log its root is above, by the formats Buckets' Layouts decodes, the likeliest first. */
+const LAYOUT_DIRS = { SlateDB: ["manifest", "wal", "compacted", "compactions", "checkpoints"], Iceberg: ["metadata", "data"] } as const;
+/** An operation of a table Layouts decodes (SlateDB, Iceberg): its format; else null. */
+export const layoutFormat = (e: Pick<EpisodeRow, "format">) => (e.format === "SlateDB" || e.format === "Iceberg" ? e.format : null);
+/** The bucket and root (with its slash; "" at the bucket's) of the table an operation's requests went to, from
+ * their targets: what is above its log's folder. */
+export function layoutRoot(e: Pick<EpisodeRow, "format">, targets: string[]): { bucket: string; root: string } | null {
+  const f = layoutFormat(e);
+  if (!f) return null;
+  for (const d of LAYOUT_DIRS[f])
+    for (const target of targets) {
+      const { bucket, key } = placeOf(target);
+      // (where the log's folder starts in `/key`: in the key, the slash before it, so the root keeps its slash)
+      const at = `/${key}`.indexOf(`/${d}/`);
+      if (bucket && at >= 0) return { bucket, root: key.slice(0, at) };
+    }
+  return null;
+}
 
 /** Where a finding's fix is in Buckets (an incomplete upload's: the uploads, to abort them or add a rule): a press goes there. */
 function StoreFixButton(props: { o: Observation; onStore?: (o: Observation) => void }) {
@@ -896,7 +929,7 @@ export function spanMs(rows: Pick<RecordSummary, "time" | "latencyMs">[]): numbe
   return rows.length ? Math.max(1, last - first) : 0;
 }
 
-export function OperationView(props: { episode: EpisodeRow; shared: string[]; rows: RecordSummary[]; onRecord: (id: number) => void; onBack?: () => void; back?: JSX.Element }) {
+export function OperationView(props: { episode: EpisodeRow; shared: string[]; rows: RecordSummary[]; onRecord: (id: number) => void; onBack?: () => void; back?: JSX.Element; /** what can be done with it, under its title (the app's: its table in Layouts) */ actions?: JSX.Element }) {
   // its requests' keys, their shared folders said short: what tells them apart stays in view
   const short = computed(() => shortKeys(props.rows.map((r) => r.target)));
   // one request of the operation: its status (a scenario's answer marked), what it was, how long it took
@@ -924,6 +957,15 @@ export function OperationView(props: { episode: EpisodeRow; shared: string[]; ro
   const hurt = () => new Set(props.rows.filter((r) => r.injected).map((r) => r.id));
   const notes = () => episodeNotes(e(), []);
   const fam = () => family(e());
+  // an upload's parts that held it up: marked in the waterfall, said in its sentence
+  const late = computed(() => (e().shape === "multipart" ? stragglersOf(props.rows) : new Map<number, number>()));
+  const stragglersSaid = () => {
+    const m = late();
+    if (!m.size) return "";
+    const worst = Math.max(...m.values());
+    const slow = props.rows.find((r) => m.get(r.id) === worst);
+    return slow ? t("waterfall.stragglers", { n: m.size, times: factor(worst), ms: duration(slow.latencyMs), median: duration(slow.latencyMs / worst) }) : "";
+  };
   return (
     <View class="gap-4" testID="operation-detail">
       <View class="gap-2">
@@ -944,6 +986,9 @@ export function OperationView(props: { episode: EpisodeRow; shared: string[]; ro
         <Title class="leading-5">{episodeTitle(e())}</Title>
         <Text class={`tabular-nums ${TEXT.meta}`}>{`${clock(e().start)} · ${duration(episodeMs(e()))} · ${transfer(e().bytesUp, e().bytesDown)}`}</Text>
       </View>
+      <If when={props.actions}>
+        <View class="flex-row flex-wrap gap-2">{props.actions}</View>
+      </If>
       <If when={notes().length > 0}>
         <View class="gap-2">
           <Each of={notes()}>
@@ -958,8 +1003,8 @@ export function OperationView(props: { episode: EpisodeRow; shared: string[]; ro
       </If>
       {/* its requests in time, in the one chart frame: a bar from each one's start to its end */}
       <If when={props.rows.length > 1}>
-        <Chart title={t("waterfall.title")} text={t("profile.waterfallText", { n: props.rows.length, time: duration(spanMs(props.rows)) })}>
-          <Waterfall records={props.rows} onRecord={props.onRecord} />
+        <Chart title={t("waterfall.title")} text={[t("profile.waterfallText", { n: props.rows.length, time: duration(spanMs(props.rows)) }), stragglersSaid()].filter(Boolean).join(" · ")}>
+          <Waterfall records={props.rows} onRecord={props.onRecord} stragglers={late()} />
         </Chart>
       </If>
       <View class="gap-2">

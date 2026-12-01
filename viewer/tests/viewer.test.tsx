@@ -32,3 +32,37 @@ test("a shared page has the app's Time pane: its charts, titles and sentences", 
   for (let i = 0; i < 20 && !app.shows("id:latency-heat-chart"); i++) await app.scroll("id:time-pane", 300);
   await app.waitFor("id:latency-heat-chart");
 });
+
+test("a shared page narrows its operations as the app does: a kind, an answer, a latency, each from the Time pane", async () => {
+  const app = await open("../Demo.tsx", { width: 1280, height: 800 });
+  await app.waitFor("id:viewer");
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  // a kind pressed in the table by kind: the operations that sent one (34.5's page showed every operation)
+  for (let i = 0; i < 20 && !app.shows("id:by-operation"); i++) await app.scroll("id:time-pane", 300);
+  await app.press("id:by-operation >> text:PutObject");
+  await app.waitFor("id:operations");
+  await app.waitFor("text:PutObject · 4 of 5 operations");
+  // pressed again on the Time pane, let go; its chip there says what narrows them meanwhile
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:clear-filter");
+  for (let i = 0; i < 20 && !app.shows("id:by-operation"); i++) await app.scroll("id:time-pane", 300);
+  await app.press("id:by-operation >> text:PutObject");
+  await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
+  // an answer pressed in the statuses
+  for (let i = 0; i < 30 && !app.shows("id:statuses"); i++) await app.scroll("id:time-pane", 300);
+  await app.press("id:statuses >> text:404 >> nth=0");
+  await app.waitFor("id:operations");
+  await app.waitFor("text:/^404.* · 4 of 5 operations$/");
+  // Escape lets it go
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
+  // the fullest bar of the latency's histogram, pressed with no pointer over it
+  await app.press("id:run-pane-mode-time");
+  for (let i = 0; i < 30 && !app.shows("id:distribution-press"); i++) await app.scroll("id:time-pane", 300);
+  await app.press("id:distribution-press");
+  await app.waitFor("id:operations");
+  await app.waitFor("text:/^took 1\\.0 ms – 2\\.0 ms · \\d of 5 operations$/");
+  await app.press("id:clear-filter");
+  expect(app.shows("id:clear-filter")).toBe(false);
+});

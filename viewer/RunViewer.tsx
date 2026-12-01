@@ -5,18 +5,18 @@
 // inspector from an operation to its requests to one request in full — over
 // the run's precomputed document.
 
-import { batch, computed, effect, Scroll, signal, untracked, View } from "nsh";
+import { batch, computed, effect, keymap, Scroll, signal, untracked, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup, type DataTableRef } from "nsh/base";
 import { duration } from "../app/src/format";
 import { t } from "../app/src/i18n";
 import { viewOfWhole, wholeOperations } from "../app/src/operations";
-import type { EpisodeRow, LogLine, Profile, RecordSummary, RequestRecord, RunChange, Signals, WholeRun } from "../app/src/types";
+import type { EpisodeRow, LogLine, Profile, RecordSummary, RequestRecord, RunChange, Signals, StatusPick, WholeRun } from "../app/src/types";
 import { RunChangeView } from "../app/src/ui/runchange";
 import { BREAK, Button, Muted, PanelHeader, Segmented, SPLIT_HANDLE, Strong, PANE, SIZES } from "../app/src/ui/kit";
 import { RunShape, SHAPE_STRIP, TICK_ROOM } from "../app/src/ui/plots";
 import { RecordView } from "../app/src/ui/record";
 import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, linesOf, OperationsTable, OperationView, OutputTable, RunHeader } from "../app/src/ui/runview";
-import { TimePane } from "../app/src/ui/profile";
+import { latencyWords, statusWords, TimePane } from "../app/src/ui/profile";
 import { type Range, rangeOf, rangeParam } from "../app/src/range";
 
 /** The page's address, where the page has one (a browser): its hash keeps the stretch of time shown. */
@@ -74,8 +74,8 @@ export function RunViewer(props: { data: SharedRun }) {
   // the page's run in the shape a view has, and its operations answered from the page as the
   // app's are from the bridge: one table, one inspector, the same narrowing
   const d = viewOfWhole(props.data);
-  const source = wholeOperations(() => d);
   const byId = new Map(d.records.map((r) => [r.id, r]));
+  const source = wholeOperations(() => d, () => byId);
   const op = signal<number | null>(null);
   const rec = signal<number | null>(null);
   const opHighlight = signal<number[]>([]);
@@ -115,21 +115,50 @@ export function RunViewer(props: { data: SharedRun }) {
     const a = d.profile.rate[i]?.tMs ?? 0;
     return [a, a + d.profile.binMs];
   };
-  /** The operations shown: all, those the chosen diagnosis is about, and those running in the chosen slice. */
+  // what the Time pane's presses narrow the operations to, as the app's run has them: a kind, the failures of a
+  // slice, an answer, a latency bucket, a prefix
+  const kind = signal<string | null>(null);
+  const failedIn = signal<[number, number] | null>(null);
+  const status = signal<StatusPick | null>(null);
+  const latency = signal<[number, number | null] | null>(null);
+  const prefix = signal<string | null>(null);
+  const picked = () => [kind(), status() ? statusWords(status()!) : null, latency() ? latencyWords(latency()!) : null, prefix(), failedIn() ? t("runs.failedOnly") : null].filter((x): x is string => !!x);
+  /** The operations shown: all, those the chosen diagnosis is about, those running in the chosen slice, and those the Time pane's presses chose. */
   effect(() => {
     const f = narrowedTo();
-    const w = window();
+    const w = failedIn() ?? window();
+    const k = kind();
+    const st = status();
+    const lat = latency();
+    const pre = prefix();
+    const failed = failedIn() !== null;
     untracked(() => {
-      const { finding: _, slice: __, ...kept } = source.query();
-      source.ask({ ...kept, ...(f === null ? {} : { finding: f }), ...(w ? { slice: w } : {}) });
+      const { finding: _, slice: __, kind: ___, failed: ____, status: _st, latency: _lat, prefix: _pre, ...kept } = source.query();
+      source.ask({
+        ...kept,
+        ...(f === null ? {} : { finding: f }),
+        ...(w ? { slice: w } : {}),
+        ...(k === null ? {} : { kind: k }),
+        ...(failed ? { failed: true } : {}),
+        ...(st ? { status: st } : {}),
+        ...(lat ? { latency: lat } : {}),
+        ...(pre === null ? {} : { prefix: pre }),
+      });
     });
   });
   const filterNote = () => {
     const w = window();
-    if (narrowedTo() === null && !w) return null;
+    const by = picked();
+    if (narrowedTo() === null && !w && by.length === 0) return null;
     const n = source.total();
-    return w ? t("profile.sliceFilter", { a: duration(w[0]), b: duration(w[1]), n, of: d.operationsTotal }) : t("runs.filtered", { n, of: d.operationsTotal });
+    const of = w ? t("profile.sliceFilter", { a: duration(w[0]), b: duration(w[1]), n, of: d.operationsTotal }) : t("runs.filtered", { n, of: d.operationsTotal });
+    return [...by, of].join(" · ");
   };
+  const clearFilter = () => batch(() => (filter.set(null), slice.set(null), kind.set(null), failedIn.set(null), status.set(null), latency.set(null), prefix.set(null)));
+  // Escape lets it all go, where no inspector has it
+  keymap.bind("escape", () => void (untracked(() => filterNote() !== null && !inspecting()) && clearFilter()), { when: "notEditing", passThrough: true, overFocused: true });
+  /** A press on the Time pane: its operations, on Operations; pressed again (null), let go where it is. */
+  const toOperations = <T,>(set: (x: T | null) => void) => (x: T | null) => batch(() => (set(x), x !== null && pane.set("operations")));
   const rows = (e: EpisodeRow): RecordSummary[] => e.records.map((id) => byId.get(id)).filter((r): r is RequestRecord => !!r);
   const chooseOperation = (i: number) => {
     op.set(i);
@@ -179,7 +208,7 @@ export function RunViewer(props: { data: SharedRun }) {
           <RunChangeView change={c.change} profiles={c.profiles} />
         </View>
       );
-    if (pane() === "time" && d.profile) return <TimePane view={d} onRequest={(id) => rec.set(id)} reveal={reveal()} range={hashRange} onRange={keepRange} />;
+    if (pane() === "time" && d.profile) return <TimePane view={d} onRequest={(id) => rec.set(id)} reveal={reveal()} range={hashRange} onRange={keepRange} kind={kind()} onKind={toOperations(kind.set)} onFailures={toOperations(failedIn.set)} status={status()} onStatus={toOperations(status.set)} latency={latency()} onLatency={toOperations(latency.set)} prefix={prefix()} onPrefix={toOperations(prefix.set)} />;
     // Output: the output beside the operations, each lighting up the other
     if (pane() === "output" && d.lines.length)
       return (
@@ -230,8 +259,8 @@ export function RunViewer(props: { data: SharedRun }) {
         />
         <View class="flex-1" />
         {/* what narrows the operations, said where they are */}
-        <If when={pane() !== "time" && pane() !== "compare" ? filterNote() : null}>
-          {(n) => <Button small variant="outline" icon="x" label={n()} tip={t("runs.clearFilter")} onPress={() => batch(() => (filter.set(null), slice.set(null)))} testID="clear-filter" />}
+        <If when={(pane() !== "time" || picked().length > 0) && pane() !== "compare" ? filterNote() : null}>
+          {(n) => <Button small variant="outline" icon="x" label={n()} tip={t("runs.clearFilter")} onPress={clearFilter} testID="clear-filter" />}
         </If>
       </View>
       <View class="min-h-0 flex-1 px-4 pb-4 pt-3">{body()}</View>

@@ -2,6 +2,59 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [34.6.0] - 2026-12-01
+
+What a run went through, said where it was hidden: a connection opened for each request, a 200 that failed, a
+batch's keys not deleted; the Time pane's charts narrow what they show; secrets hidden the same way everywhere.
+Nothing stable is removed or redefined.
+
+### Added
+
+- **Connections**: `show -f json`'s `signals.connections` counts the connections a program opened, and the finding
+  `obs.connections` says when most requests each opened their own: make one client and keep it.
+- **Press a chart to narrow the operations**: a status, a latency bar or a prefix on the Time pane, as a kind; one
+  chip, a second press or Escape shows all again. A shared page narrows by kind too.
+- **The request inspector** shows an SDK call's attempts (`#12 503 → #19 200`) and, for an object read by ranges,
+  which bytes were read once or again; a multipart upload's waterfall marks a part twice its siblings' median.
+- **From a run to its table**: a SlateDB or Iceberg operation opens Buckets › Layouts at its root; unfinished uploads
+  open at their folder.
+
+### Changed
+
+- A run with no requests says the same lines in the app as `sonde run` does (the program's own client first),
+  whenever it is opened; the app's six-client text (`run.none*`) is gone for them.
+
+### Fixed
+
+- **A CompleteMultipartUpload or copy answered 200 with an `<Error>`** is the failure it is (under no-delete it made
+  nothing), and **the keys a DeleteObjects did not delete** stay in what a run leaves.
+- **Secrets**: the app hid fewer than the CLI (the word after `--password`, a URL's password) and masked an object's
+  `--key`; both now hide a secret quoted in pieces or in escaped quotes and each password in a list of URLs, read
+  `-c` as a script only after a shell, and read a hundred nested quotes at once. Redacting a presigned URL or text
+  twice changes nothing again.
+- **The proxy** read a control document sent chunked up to 1 GiB (now 4 MiB) and recorded an unsigned aws-chunked
+  body's framing as its size.
+- **Iceberg**: a format v1 table's inline manifests are read (every live file was called an orphan); what expiring
+  frees is not said while a manifest did not read.
+- The app's History holds a run to its project's budget with no baseline; `max-waiting` and prices refuse NaN, `inf`
+  and below 0; runs of one name written with `-o` in two folders keep a noise band; the `du` CSV keeps a prefix a
+  cell; the weekly fuzzing ran no target since 34.4 and runs all 15.
+- syn 3 and TypeScript 7 for the fix checks; Maven's dependency plugin 3.11.0.
+
+### 中文
+
+- 新增：`show -f json` 的 `signals.connections` 统计程序打开的连接数；当大多数请求各自新开连接时，新发现 `obs.connections` 会提示：只创建一次客户端并复用。
+- 新增：在时间面板按下状态、延迟柱或前缀，只看相关的操作，与按种类筛选相同；同一个筛选标签，再按一次或按 Esc 恢复全部。分享页面现在也会按种类筛选。
+- 新增：请求检查器显示一次 SDK 调用的各次尝试（`#12 503 → #19 200`），以及按范围读取的对象哪些字节读了一次、哪些被重复读取；分片上传的瀑布图标出耗时达到同批中位数两倍的分片。
+- 新增：从运行跳到表：SlateDB 或 Iceberg 操作可在"存储桶 › 布局"中按表根目录打开；未完成的上传定位到所在目录。
+- 变更：零请求的运行在应用里任何时候打开，都显示与 `sonde run` 相同的说明（程序自己的客户端排在最前）；应用原来列六种客户端的那段文字（`run.none*`）不再使用。
+- 修复：返回 200 但正文为 `<Error>` 的 CompleteMultipartUpload 或复制请求现在记为失败（no-delete 模式下不算本次写入的对象）；DeleteObjects 未能删除的键会保留在运行留下的对象中。
+- 修复：密钥脱敏：应用此前比 CLI 漏得多（`--password` 后面的值、URL 中的密码），还会误遮对象的 `--key`；现在两端都能隐藏分段引号或转义引号里的密钥以及 URL 列表中每个密码，只有 shell 的 `-c` 才被当作脚本，上百层嵌套引号也能即时处理。对预签名 URL 或文本重复脱敏不再改变结果。
+- 修复：代理对分块发送的控制文档最多读入 1 GiB（现为 4 MiB），并把未签名 aws-chunked 请求体的分帧长度记成了大小。
+- 修复：Iceberg：v1 表的内联清单现在会被读取（此前所有在用文件都被判为孤儿）；有清单读取失败时，不再给出过期快照能释放的空间。
+- 修复：应用历史在没有基线时也按项目预算检查；`max-waiting` 和价格拒绝 NaN、`inf` 和负数；用 `-o` 写到两个目录的同名运行能得到噪声范围；`du` 导出的 CSV 中前缀始终是一个单元格；每周的模糊测试自 34.4 起一个目标都没跑成，现在 15 个全部运行。
+- syn 3 和 TypeScript 7 用于修复代码检查；Maven dependency 插件升至 3.11.0。
+
 ## [34.5.1] - 2026-11-30
 
 What 34.5.0 said now holds everywhere, its next steps work as written, and a release survives a flaky job. No

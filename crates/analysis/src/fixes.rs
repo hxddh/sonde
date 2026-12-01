@@ -100,6 +100,10 @@ let obj = s3.get_object().bucket(b).key(k).send().await?;
 let (size, etag) = (obj.content_length(), obj.e_tag().map(str::to_owned));"##,
             ),
         ],
+        "obs.connections" => vec![f(
+            "python",
+            "# one client for the whole program, made once: each new client opens connections of its own\ns3 = boto3.client(\"s3\")\n\ndef fetch(key):\n    return s3.get_object(Bucket=b, Key=key)[\"Body\"].read()",
+        )],
         "obs.rename" => vec![f(
             "config",
             "# Spark: the S3A magic committer (Hadoop 3.3+), no rename\nspark.hadoop.fs.s3a.committer.name=magic\nspark.sql.sources.commitProtocolClass=org.apache.spark.internal.io.cloud.PathOutputCommitProtocol\nspark.sql.parquet.output.committer.class=org.apache.spark.internal.io.cloud.BindingParquetOutputCommitter",
@@ -1815,6 +1819,7 @@ fn kind_name(key: &str) -> &'static str {
         "obs.deletes" => "objects deleted one at a time",
         "obs.polled" => "a missing key polled",
         "obs.serial" => "requests one after another",
+        "obs.connections" => "a connection opened for each request",
         _ => "another",
     }
 }

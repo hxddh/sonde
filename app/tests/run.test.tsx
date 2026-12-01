@@ -79,8 +79,11 @@ test("a program that sends sonde nothing: how each SDK is pointed at it", async 
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   await app.waitFor("id:run-no-requests", { timeout: 20000 });
-  expect(app.shows("text:The program sent sonde no requests")).toBe(true);
+  // what `sonde run` says, line for line: the same phrases, its own client's way among them
+  expect(app.shows("text:Nothing reached sonde: the program sent it no requests.")).toBe(true);
   expect(app.shows("text:boto3 / botocore")).toBe(true);
+  expect(app.shows("text:s5cmd")).toBe(true);
+  expect(app.shows("text:/^Credentials must be the ones sonde set/")).toBe(true);
   // not kept: said, and the command bar takes its place, still saying why
   await app.waitFor("text:/will not be kept/", { timeout: 5000 });
   await app.wait(9000);
@@ -160,6 +163,70 @@ test("an example run reads as operations, each opening on its requests", async (
   await app.waitFor("text:/^\\+.* – \\+.* · \\d+ of 34 operations$/", { timeout: 5000 });
   await app.press("id:clear-filter");
   expect(app.shows("id:clear-filter")).toBe(false);
+});
+
+test("the Time pane's tables and bars narrow the operations: one chip, a second press or Escape lets go", async () => {
+  const app = await open("../App.tsx", desktop);
+  await openExample(app);
+  await app.waitFor("id:run-summary", { timeout: 10000 });
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  // an answer: the operations that got it
+  await reach(app, "id:statuses");
+  await app.press("id:statuses >> text:404 >> nth=0");
+  await app.waitFor("id:operations");
+  await app.waitFor("text:/^404.* · \\d+ of 34 operations$/", { timeout: 5000 });
+  // back on the Time pane its chip says so; the row pressed again lets it go
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("text:/^404.* · \\d+ of 34 operations$/");
+  await reach(app, "id:statuses");
+  await app.press("id:statuses >> text:404 >> nth=0");
+  await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
+  // the latency's histogram: its fullest bar (pressed with no pointer over it), then Escape
+  await reach(app, "id:distribution-press");
+  await app.press("id:distribution-press");
+  await app.waitFor("id:operations");
+  await app.waitFor("text:/^took .* · \\d+ of 34 operations$/", { timeout: 5000 });
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
+  // a prefix: its busiest bar, and the chip's ✕
+  await app.press("id:run-pane-mode-time");
+  await reach(app, "id:prefix-use-press");
+  await app.press("id:prefix-use-press");
+  await app.waitFor("id:operations");
+  await app.waitFor("text:/^slate\\/.* · \\d+ of 34 operations$/", { timeout: 5000 });
+  await app.press("id:clear-filter");
+  expect(app.shows("id:clear-filter")).toBe(false);
+  // a SlateDB operation opens its database in Buckets' Layouts, at its root (also behind the inspector's ⋯ and in the palette)
+  await app.press("text:manifest 3 written");
+  await app.waitFor("id:operation-layout");
+  await app.press("id:operation-layout");
+  // (the example's store is not one of this test's endpoints: its bucket is not there, so the root is not shown here;
+  // the root itself is desktop.test's)
+  await app.waitFor("id:screen-layouts", { timeout: 5000 });
+});
+
+test("a request's inspector: the attempts of its SDK call, and how the ranged reads covered its object", async () => {
+  const app = await demo();
+  const get = (range: string, attempt: number) =>
+    `curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -H 'Range: bytes=${range}' -H 'amz-sdk-invocation-id: call-1' -H 'amz-sdk-request: attempt=${attempt}; max=3' $AWS_ENDPOINT_URL/demo/README.md -o /dev/null`;
+  await app.type("id:run-command", `${get("0-99", 1)}; ${get("50-149", 2)}`);
+  await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
+  await app.press("id:run-start");
+  await runView(app);
+  await app.press("id:run-pane-mode-operations");
+  await app.press("text:/GetObject demo\\/README\\.md/ >> nth=0");
+  await app.waitFor("id:operation-detail");
+  await app.press("id:op-request-0");
+  await app.waitFor("id:record-detail");
+  // the call's two attempts, the one shown marked, the other a press away
+  await app.waitFor("id:attempts", { timeout: 10000 });
+  expect(app.shows("id:attempt-1")).toBe(true);
+  // its object read by two ranged GETs: 200 bytes of it, 50 of them twice
+  await app.waitFor("id:coverage", { timeout: 10000 });
+  expect(app.shows("text:/^2 ranged reads took 200.B of a .+ object \\(.+×\\); .+ of it was read more than once$/")).toBe(true);
+  await app.press("id:attempt-1");
+  await app.waitFor("id:record-detail");
 });
 
 test("a run as a timeline, replayed from the app, and the answers compared", async () => {

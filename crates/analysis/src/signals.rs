@@ -39,7 +39,8 @@ pub struct Rate {
 pub struct ErrorCounts {
     /// 4xx, but a throttle.
     pub client: usize,
-    /// 5xx, but a throttle.
+    /// 5xx, but a throttle; and a 2xx whose body said it failed (a
+    /// completion's or a copy's `<Error>`): the store's.
     pub server: usize,
     /// The store asked the program to slow down (503 SlowDown, 429).
     pub throttled: usize,
@@ -264,6 +265,17 @@ pub struct Signals {
     pub cost: CostBy,
     /// The profile's prefixes, in its order.
     pub prefixes: Vec<PrefixRate>,
+    /// Connections the program opened to sonde: the requests that were the
+    /// first their connection carried ([`reqlog::CONN_HEADER`]). None for a
+    /// run recorded before 34.6.0, or an imported log: none was marked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connections: Option<usize>,
+}
+
+/// [`Signals::connections`]: how many of `records` opened a connection,
+/// none when none is marked (a run that said nothing of its connections).
+pub fn connections(records: &[Record]) -> Option<usize> {
+    Some(records.iter().filter(|r| r.opened_connection()).count()).filter(|&n| n > 0)
 }
 
 /// A run under this long has no rate: there was no second to have one in.
@@ -510,7 +522,7 @@ const MIB: f64 = 1024.0 * 1024.0;
 
 /// S3's code in an error body: the XML's `<Code>`, or the word before the
 /// colon of "Code: message".
-fn s3_code(body: &str) -> Option<&str> {
+pub(crate) fn s3_code(body: &str) -> Option<&str> {
     if let Some(i) = body.find("<Code>") {
         let rest = &body[i + 6..];
         return rest.find("</Code>").map(|e| &rest[..e]);
@@ -729,7 +741,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
                 (&mut transport, &mut counts.transport)
             } else if crate::profile::throttled(r) {
                 (&mut throttled, &mut counts.throttled)
-            } else if r.status.is_some_and(|s| s >= 500) {
+            } else if r.status.is_some_and(|s| s >= 500) || r.is_error_in_2xx() {
                 (&mut server, &mut counts.server)
             } else {
                 (&mut client, &mut counts.client)
@@ -1009,6 +1021,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             operations: cost_rows,
         },
         prefixes,
+        connections: connections(records),
     }
 }
 
@@ -1425,6 +1438,62 @@ mod tests {
         signals(records, &RequestPrices::default())
             .errors
             .retries_total
+    }
+
+    /// `r` the first its connection carried, as the proxy marks it.
+    fn opened(mut r: Record) -> Record {
+        r.lists_mut()
+            .response_headers
+            .push(Header::new(reqlog::CONN_HEADER, reqlog::CONN_NEW));
+        r
+    }
+
+    #[test]
+    fn connections_are_counted_only_where_the_run_marked_them() {
+        let prices = RequestPrices::default();
+        // before 34.6.0 (or an imported log): none, not 0
+        let old: Vec<Record> = (0..30).map(|i| get(i, i as i64 * 10, "k", 200)).collect();
+        let s = signals(&old, &prices);
+        assert_eq!(s.connections, None);
+        assert!(
+            serde_json::to_value(&s)
+                .unwrap()
+                .get("connections")
+                .is_none()
+        );
+        let mut new = old.clone();
+        new[0] = opened(new[0].clone());
+        new[7] = opened(new[7].clone());
+        assert_eq!(signals(&new, &prices).connections, Some(2));
+    }
+
+    #[test]
+    fn a_200_whose_body_is_an_error_is_the_stores_failure() {
+        let mut done = get(1, 0, "k", 200);
+        done.kind = "CompleteMultipartUpload".into();
+        reqlog::Answered {
+            error: Some((
+                "InternalError".into(),
+                "<Error><Code>InternalError</Code></Error>".into(),
+            )),
+            not_deleted: None,
+        }
+        .mark(&mut done);
+        let s = signals(
+            &[done.clone(), get(2, 10, "k", 200)],
+            &RequestPrices::default(),
+        );
+        assert_eq!((s.errors.count, s.errors.counts.server), (1, 1));
+        // the summary says so too, by its code, and so does a run file's count
+        let sum = crate::summary::summarize(&[done.clone()]);
+        assert_eq!(sum.errors, 1);
+        let header = crate::run::RunHeader::new("e", "http://e", "r", None);
+        let mut c = crate::summary::Counter::default();
+        c.line(serde_json::to_string(&done).unwrap().as_bytes());
+        let mut d = crate::summary::Counter::default();
+        d.record(&done);
+        assert_eq!(c.finish(None, &header).errors, 1);
+        assert_eq!(d.finish(None, &header).errors, 1);
     }
 
     #[test]

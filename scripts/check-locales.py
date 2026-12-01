@@ -64,7 +64,7 @@ FAMILIES = {
     "split.by.": "none kind prefix size caller sdk status key",
     "trial.": "survived degraded broke untested refused",
     "verdict.": "pass fail differs unsupported error skipped requests waiting cost transfer errors warnings p95",
-    "why.": "obs.unfinished obs.orphans obs.small obs.small.parts obs.hot obs.rangeagain obs.wholeread obs.smallreads obs.listed obs.crawl obs.headget obs.deletes obs.rmw obs.rmw.log obs.polled obs.throttled obs.throttled.rate obs.serial obs.prefixrate",
+    "why.": "obs.unfinished obs.orphans obs.small obs.small.parts obs.hot obs.rangeagain obs.wholeread obs.smallreads obs.listed obs.crawl obs.headget obs.deletes obs.rmw obs.rmw.log obs.polled obs.throttled obs.throttled.rate obs.serial obs.prefixrate obs.connections",
 }
 
 # used: the key's own text in the source, or a member of a listed family
@@ -120,7 +120,8 @@ for k in en:
 
 # Keys gone since the last release, each named in the changelog or here with why it is no loss. Emptied at each
 # release (a release's changelog says what went); a key here is one whose words still reach the reader.
-GONE: dict[str, str] = {}
+_POINTED = "an empty run's ways to point a client at sonde are the CLI's lines now, said as phrase.pointed.* and phrase.noRequests.* (one source, crates/analysis/src/pointed.rs)"
+GONE: dict[str, str] = {k: _POINTED for k in ("run.noneTitle", "run.noneText", "run.noneBoto", "run.noneCli", "run.noneGo", "run.noneJava", "run.noneNode", "run.noneKeys")}
 
 
 def git(*args):

@@ -6,6 +6,7 @@
 //! (5000 records) with a sink (a run file), filters ([`Filter`]),
 //! exports ([`export`]) and "copy as" renderings ([`copy`]).
 
+mod answer;
 pub mod copy;
 mod delete;
 pub mod export;
@@ -17,6 +18,10 @@ pub mod redact;
 mod ring;
 mod size;
 
+pub use answer::{
+    AnswerScan, Answered, CONN_HEADER, CONN_NEW, DELETE_ERRORS_HEADER, ERROR_HEADER,
+    NOT_DELETED_HEADER, NOT_DELETED_KEPT, NotDeleted, may_answer_error,
+};
 pub use delete::{Deleted, deleted_objects, deleted_objects_strict};
 pub use list::Lists;
 pub use name::Name;
