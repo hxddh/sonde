@@ -399,6 +399,7 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
     // own; another program's `-c` takes an argument like any option
     let mut after_c = false;
     let mut shell = false;
+    let mut shell_arg = false;
     words
         .into_iter()
         .map(|w| {
@@ -416,7 +417,13 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
                 && w[1..].chars().all(|c| c.is_ascii_alphabetic());
             after_c = shell && flags && w.contains('c');
             if is_separator(&w) {
-                shell = false;
+                (shell, shell_arg) = (false, false);
+            } else if std::mem::take(&mut shell_arg) {
+                // a shell option's argument (`-o pipefail`): still the shell's
+            } else if shell
+                && ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"].contains(&w.as_str())
+            {
+                shell_arg = true;
             } else if !w.starts_with('-') && !command && !is_assignment(&w) {
                 // the program a word goes to: the last word not an option
                 let base = w.rsplit(['/', '\\']).next().unwrap_or(&w);
@@ -425,6 +432,34 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
             scrub_word(&w, command, depth)
         })
         .collect()
+}
+
+/// Whether a shell runs something to make this value: a command or process
+/// substitution (`$(…)`, backticks, `<(…)`) outside single quotes. Such a
+/// value is code, not a secret, and is shown (as the app's `runsCode`); a
+/// word quoted in pieces is hidden whole all the same ([`scrub_word`]).
+fn runs_code(value: &str) -> bool {
+    let b = value.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if quote == Some(b'\'') {
+            if c == b'\'' {
+                quote = None;
+            }
+        } else if c == b'\\' {
+            i += 1;
+        } else if c == b'"' {
+            quote = if quote.is_some() { None } else { Some(b'"') };
+        } else if c == b'\'' && quote.is_none() {
+            quote = Some(b'\'');
+        } else if c == b'`' || (matches!(c, b'$' | b'<' | b'>') && b.get(i + 1) == Some(&b'(')) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// A shell word as the program receives it: its quotes taken away and
@@ -467,8 +502,9 @@ fn names_secret(option: &str) -> bool {
 /// (`'--password=my secret'`, as a run's command quotes an argument with a
 /// space in it, is `'--password=…'`).
 fn scrub_word(w: &str, command: bool, depth: u8) -> String {
-    if let Some((name, _)) = w.split_once('=')
+    if let Some((name, value)) = w.split_once('=')
         && (is_assignment(w) || names_secret(name))
+        && !runs_code(value)
     {
         return format!("{name}=…");
     }
@@ -476,8 +512,9 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
         if w.len() >= 2 && w.starts_with(q) && w.ends_with(q) {
             let inner = &w[1..w.len() - 1];
             if !command
-                && let Some((name, _)) = inner.split_once('=')
+                && let Some((name, value)) = inner.split_once('=')
                 && (is_assignment(inner) || names_secret(name))
+                && !runs_code(value)
             {
                 return format!("{q}{name}=…{q}");
             }
@@ -509,8 +546,10 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
     // `'--password=my '"secret"`): its name read so, its value hidden whole
     if !command && w.contains(['\'', '"', '\\']) {
         let plain = unquoted(w);
-        if let Some((name, _)) = plain.split_once('=')
+        // (a value that is a command, quoted, is shown; text before one is not)
+        if let Some((name, value)) = plain.split_once('=')
             && (is_assignment(&plain) || names_secret(name))
+            && !["$(", "`", "<(", ">("].iter().any(|c| value.starts_with(c))
         {
             return format!("{name}=…");
         }
@@ -525,7 +564,11 @@ fn scrub_userinfo(w: &str) -> String {
     while let Some(i) = rest.find("://") {
         let (head, tail) = rest.split_at(i + 3);
         out.push_str(head);
-        let host_end = tail.find(['/', '?', '#', ' ']).unwrap_or(tail.len());
+        // (a second URL in the same word ends this one's authority: its
+        // `://` is not this one's path)
+        let host_end = tail
+            .find(['/', '?', '#', ' ', ',', ';'])
+            .unwrap_or(tail.len());
         let authority = &tail[..host_end];
         match authority.rsplit_once('@') {
             Some((info, host)) if info.contains(':') => {
@@ -3338,9 +3381,29 @@ mod command_tests {
             "sh -ce 'AWS_SECRET_ACCESS_KEY=… python3 job.py'"
         );
         assert_eq!(
+            scrub_command("bash -o pipefail -O extglob -c 'AWS_PROFILE=dev aws s3 ls'"),
+            "bash -o pipefail -O extglob -c 'AWS_PROFILE=… aws s3 ls'"
+        );
+        // two URLs in one word, and a password with an `@` in it
+        assert_eq!(
+            scrub_command("app --mirrors=https://u:p1@a,https://u:p2@b/x"),
+            "app --mirrors=https://u:…@a,https://u:…@b/x"
+        );
+        assert_eq!(
+            scrub_command("app https://u:pa@ss@host/x"),
+            "app https://u:…@host/x"
+        );
+        assert_eq!(
             scrub_command("env X=1 /bin/bash -xec 'etl --token abc'"),
             "env X=… /bin/bash -xec 'etl --token …'"
         );
+        // a value a shell runs a command to make is the command, shown (as
+        // the app shows it); a word quoted in pieces is hidden whole
+        assert_eq!(
+            scrub_command(r#"app --password="$(pass show db)" -v"#),
+            r#"app --password="$(pass show db)" -v"#
+        );
+        assert_eq!(scrub_command("app '--token='secret$(x)"), "app --token=…");
         // quotes in quotes a hundred deep are read no deeper than a few: at
         // once (a fuzz find, 34.6.0: over 30 s)
         let nested = r#"""""""""""""""""""""""""""""""""""l""""""""""=""""""""""""""""""""""""""" """"""""""""#.repeat(20);

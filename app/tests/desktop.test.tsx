@@ -251,6 +251,14 @@ test("a command keeps its secrets out and its Windows paths whole; sonde's own r
   // another program's `-c` takes an argument; a shell's flags together keep its script whole
   expect(scrubCommand("etl -c '--password=my secret'")).toBe("etl -c '--password=…'");
   expect(scrubCommand("sh -ce 'AWS_SECRET_ACCESS_KEY=xyz python3 job.py'")).toBe("sh -ce 'AWS_SECRET_ACCESS_KEY=… python3 job.py'");
+  expect(scrubCommand("bash -o pipefail -c 'AWS_PROFILE=dev aws s3 ls'")).toBe("bash -o pipefail -c 'AWS_PROFILE=… aws s3 ls'");
+  // two URLs in one word, a password with an `@`; a quoted value that is a command shown, text before one hidden
+  expect(scrubCommand("app --mirrors=https://u:p1@a,https://u:p2@b/x")).toBe("app --mirrors=https://u:…@a,https://u:…@b/x");
+  expect(scrubCommand("app https://u:pa@ss@host/x")).toBe("app https://u:…@host/x");
+  expect(scrubCommand(`app --password="$(pass show db)" -v`)).toBe(`app --password="$(pass show db)" -v`);
+  expect(scrubCommand("app '--token='secret$(x)")).toBe("app --token=…");
+  // quotes in quotes thousands deep are read no deeper than a few: no stack exhausted
+  expect(scrubCommand(`'"'`.repeat(10000)).length).toBe(30000);
   expect(programOf("C:\\Python\\python.exe C:\\work\\etl.py")).not.toBeNull();
   expect(scrubCommand("C:\\Python\\python.exe C:\\work\\etl.py")).toBe("C:\\Python\\python.exe C:\\work\\etl.py");
   expect(ranCommand("python x.py")).toBe(true);

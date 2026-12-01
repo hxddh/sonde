@@ -109,7 +109,8 @@ export function wholeOperations(view: () => RunView, records?: () => Map<number,
     }
     if (q.latency) {
       const [lo, hi] = q.latency;
-      list = list.filter((i) => sent(i, (r) => r.latencyMs > lo && (hi === null || r.latencyMs <= hi)));
+      // (by the bucket's upper edge, as view.rs: the first bucket holds 0 ms too, a log's untimed requests)
+      list = list.filter((i) => sent(i, (r) => (lo <= 0 || r.latencyMs > lo) && (hi === null || r.latencyMs <= hi)));
     }
     if (q.prefix !== undefined) {
       const rows = (v.profile?.prefixes ?? []).map((x) => x.prefix).filter((x) => x !== "other");

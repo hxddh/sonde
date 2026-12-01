@@ -160,7 +160,8 @@ pub fn redact_query_value(name: &str, value: &str) -> String {
         return format!("{}/{}", mask_key_id(id), scope);
     }
     if lower == "awsaccesskeyid" {
-        return mask_key_id(value);
+        // masked as the id it is, not its escapes (`%3C%3C…` read twice grew)
+        return mask_key_id(&percent_encoding::percent_decode_str(value).decode_utf8_lossy());
     }
     value.to_string()
 }
@@ -190,6 +191,20 @@ fn without_password(raw: &str) -> std::borrow::Cow<'_, str> {
 /// Redacts the query of a URL, keeping its shape, and the password of its
 /// authority.
 pub fn redact_url(raw: &str) -> String {
+    // to a fixpoint, as text is ([`redact_text`]): redacting what this made
+    // changes nothing
+    let mut out = redact_url_once(raw);
+    for _ in 0..4 {
+        let again = redact_url_once(&out);
+        if again == out {
+            break;
+        }
+        out = again;
+    }
+    out
+}
+
+fn redact_url_once(raw: &str) -> String {
     let raw = &*without_password(raw);
     let Some((base, query)) = raw.split_once('?') else {
         return raw.to_string();
@@ -312,6 +327,8 @@ fn redact_parameters(text: &str) -> String {
                 && let Some((id, scope)) = red.split_once('/')
             {
                 red = format!("{}/{scope}", text_safe(id));
+            } else if name.eq_ignore_ascii_case("awsaccesskeyid") {
+                red = text_safe(&red);
             }
             if red != value {
                 out.push_str(&text[copied..j + 1]);
@@ -483,6 +500,9 @@ mod tests {
             // a `%` in the scope (the fuzz target's find on its first run, 34.6.0)
             "http+://l.s3.amazonaws.com/t/a?X-Amz-Credential=%3AKIA%E2%80%A6om%2Ft%2Fa%253FX%2DAmz&X-Amom/tz=1",
             "http://h/?X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F2013%25%2541%2Fs3",
+            // a SigV2 key id of escapes (the 34.6.0 review's find)
+            "http://h/?AWSAccessKeyId=%3C%3C%3C%3C%3C%3C%3C%3C",
+            "http://h/?AWSAccessKeyId=<<<<<<<<",
         ] {
             let once = redact_url(raw);
             assert!(!once.contains("&Signature"), "{once}");
@@ -495,7 +515,7 @@ mod tests {
             "htt\u{10}\0\0\u{fffd}\0\0WS4-?X-Amz-Credential=%0A\u{1}\0\0s\u{fffd}%2-Tok\u{fffd}n-Amz-edentibl`=KAI1A%2-$F1=1",
             "x X-Amz-Credential=AK%20IA%26XYZ%25Q%2Fscope y",
             // an element whose tag's attribute holds `<` and `>` (a third find)
-            "<\0\u{1}\0\u{2}<AWSAccessKeyId\n\0csMP\0\0\0\0\"SigVAWS<\0\0\0\0\0>\"\0\0\0\0'\u{fffd}\0c\0\0\0\0\0\0'%\0\0\u{7}\"SigVAW\u{fffd}4AW)\0\0\0\0\u{fffd}><AWSAccec/Cod<e>ode><AWSAccessKeyId>AE</AWSAccessKeyId>\u{fffd}AWo<AWSAcces\0ec/ec\0OOOOOOOOOOH?tp\01\0OOO\u{fffd}OOOOOOOOOOOOOOOOOOOOOOOOOOs<Err:",
+            "<\0\u{1}\0\u{2}<AWSAccessKeyId\n\0csMP\0\0\0\0\"SigVAWS<\0\0\0\0\0>\"\0\0\0\0'\u{fffd}\0c\0\0\0\0\0\0'%\0\0\u{7}\"SigVAW\u{fffd}4AW)\0\0\0\0\u{fffd}><AWSAccec/Cod<e>ode><AWSAccessKeyId>AE</AWSAccessKeyId>\u{fffd}AWo<AWSAcces\0ec/ec\0OOOOOOOOOOH?tp\x001\0OOO\u{fffd}OOOOOOOOOOOOOOOOOOOOOOOOOOs<Err:",
         ] {
             let once = redact_text(text);
             assert_eq!(redact_text(&once), once, "{text} -> {once}");

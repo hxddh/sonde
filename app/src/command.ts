@@ -138,7 +138,8 @@ function unquoted(w: string): string {
 
 /** `scheme://user:password@host` with the password hidden. */
 function scrubUserinfo(w: string): string {
-  return w.replace(/(:\/\/)([^/?#\s@]*)@/g, (all, sep: string, info: string) => {
+  // (the authority to its last `@`, ending where a path, a query or another URL in a list starts: as program.rs)
+  return w.replace(/(:\/\/)([^/?#\s,;]*)@/g, (all, sep: string, info: string) => {
     const at = info.indexOf(":");
     return at < 0 ? all : `${sep}${info.slice(0, at)}:…@`;
   });
@@ -176,7 +177,9 @@ function scrubWord(word: string, command = false, depth = 0): string {
   if (!command && /['"\\]/.test(word)) {
     const plain = unquoted(word);
     const at = plain.indexOf("=");
-    if (at > 0 && !runsCode(word) && (ASSIGNMENT.test(plain) || namesSecret(plain.slice(0, at)))) return `${plain.slice(0, at)}=…`;
+    // (a value that is a command, quoted, is shown; text before one is not)
+    const code = ["$(", "`", "<(", ">("].some((c) => plain.slice(at + 1).startsWith(c));
+    if (at > 0 && !code && (ASSIGNMENT.test(plain) || namesSecret(plain.slice(0, at)))) return `${plain.slice(0, at)}=…`;
   }
   return scrubUserinfo(word);
 }
@@ -215,12 +218,13 @@ function scrubAt(command: string, depth: number): string {
   let afterC = false;
   let afterSecret = false;
   let shell = false;
+  let shellArg = false;
   const text = exactText(command.trim());
   while (i < text.length) {
     // a word starts here: an assignment's value runs to the word's end, quotes included
     if (/\s/.test(text[i]) || ";|&".includes(text[i])) {
       // a separator ends the word after a secret, and the program
-      if (!/\s/.test(text[i])) afterSecret = shell = afterC = false;
+      if (!/\s/.test(text[i])) afterSecret = shell = afterC = shellArg = false;
       out += text[i++];
       continue;
     }
@@ -241,7 +245,10 @@ function scrubAt(command: string, depth: number): string {
     const hide: boolean = afterSecret && !word.startsWith("-");
     afterSecret = !hide && !word.includes("=") && namesSecret(unquoted(word));
     afterC = !hide && shell && /^-[A-Za-z]*c[A-Za-z]*$/.test(word);
-    if (!hide && !word.startsWith("-") && !command && !ASSIGNMENT.test(word)) shell = /^(sh|bash|zsh|dash|ksh)$/.test(word.split(/[/\\]/).pop() ?? "");
+    // a shell option's argument (`-o pipefail`) is still the shell's
+    if (shellArg) shellArg = false;
+    else if (shell && ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"].includes(word)) shellArg = true;
+    else if (!hide && !word.startsWith("-") && !command && !ASSIGNMENT.test(word)) shell = /^(sh|bash|zsh|dash|ksh)$/.test(word.split(/[/\\]/).pop() ?? "");
     out += hide ? "…" : scrubWord(word, command, depth);
     i = j;
   }

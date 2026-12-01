@@ -150,15 +150,22 @@ pub fn coverage<'a>(
     let len = |s: &Span| s.to - s.from + 1;
     let once = spans.iter().filter(|s| s.times == 1).map(len).sum();
     let again = spans.iter().filter(|s| s.times > 1).map(len).sum();
-    // a strip draws a few hundred: the rest joined into the one before, read as often as the most of them
-    while spans.len() > SPANS {
-        let i = (1..spans.len())
-            .min_by_key(|&i| len(&spans[i]))
-            .unwrap_or(1);
-        let s = spans.remove(i);
-        let before = &mut spans[i - 1];
-        before.to = s.to;
-        before.times = before.times.max(s.times);
+    // a strip draws a few hundred: past that, the stretches in each
+    // [`SPANS`]th of the object joined, read as often as the most of them
+    // (in one pass: tens of thousands of reads of one object open at once)
+    if spans.len() > SPANS {
+        let part = |s: &Span| (s.from as u128 * SPANS as u128 / size.max(1) as u128) as usize;
+        let mut joined: Vec<Span> = Vec::with_capacity(SPANS + 1);
+        for s in spans {
+            match joined.last_mut() {
+                Some(last) if part(last) == part(&s) => {
+                    last.to = s.to;
+                    last.times = last.times.max(s.times);
+                }
+                _ => joined.push(s),
+            }
+        }
+        spans = joined;
     }
     Some(Coverage {
         size,
@@ -233,6 +240,25 @@ mod tests {
             format!("bytes {a}-{b}/{size}"),
         ));
         r
+    }
+
+    /// Tens of thousands of reads of one object: a few hundred stretches,
+    /// at once (the 34.6.0 review: one stretch joined at a time was
+    /// quadratic).
+    #[test]
+    fn many_ranged_reads_are_joined_in_one_pass() {
+        let run: Vec<Record> = (0..40_000u64)
+            .map(|i| range(i, i * 10, i * 10 + 4, 400_000))
+            .collect();
+        let at = std::time::Instant::now();
+        let c = coverage(&run[0], &run).unwrap();
+        assert!(
+            at.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            at.elapsed()
+        );
+        assert!(c.spans.len() <= SPANS + 1, "{}", c.spans.len());
+        assert_eq!((c.reads, c.once), (40_000, 200_000));
     }
 
     #[test]

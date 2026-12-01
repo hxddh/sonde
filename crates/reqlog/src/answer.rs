@@ -45,6 +45,11 @@ pub fn may_answer_error(op: &str) -> bool {
 pub struct AnswerScan {
     head: Vec<u8>,
     started: bool,
+    /// In the XML declaration; then just past it, where its whitespace is
+    /// read past too (S3 may send its keep-alive spaces after the
+    /// declaration as well as before it).
+    in_declaration: bool,
+    declared: bool,
     batch: Option<BatchErrors>,
 }
 
@@ -106,17 +111,50 @@ impl AnswerScan {
     }
 
     pub fn feed(&mut self, piece: &[u8]) {
+        if let Some(b) = &mut self.batch {
+            b.feed(piece);
+        }
         let mut piece = piece;
+        // the whitespace before the document is read past
         if !self.started {
             piece = piece.trim_ascii_start();
-            self.started = !piece.is_empty();
+            if piece.is_empty() {
+                return;
+            }
+            self.started = true;
+            self.in_declaration = piece.starts_with(b"<?") || piece == b"<";
         }
+        // and so is what follows a declaration: S3 may send its spaces
+        // after it as well as before it
+        if self.in_declaration {
+            let end = if self.head.last() == Some(&b'?') && piece.first() == Some(&b'>') {
+                Some(1)
+            } else {
+                find(piece, b"?>").map(|i| i + 2)
+            };
+            let Some(end) = end else {
+                self.keep(piece);
+                return;
+            };
+            self.keep(&piece[..end]);
+            (self.in_declaration, self.declared) = (false, true);
+            piece = &piece[end..];
+        }
+        if self.declared {
+            piece = piece.trim_ascii_start();
+            if piece.is_empty() {
+                return;
+            }
+            self.declared = false;
+        }
+        self.keep(piece);
+    }
+
+    /// `piece` kept, to [`HEAD_MAX`] in all.
+    fn keep(&mut self, piece: &[u8]) {
         if self.head.len() < HEAD_MAX {
             let take = piece.len().min(HEAD_MAX - self.head.len());
             self.head.extend_from_slice(&piece[..take]);
-        }
-        if let Some(b) = &mut self.batch {
-            b.feed(piece);
         }
     }
 
@@ -278,6 +316,19 @@ mod tests {
             let (code, text) = a.error.expect("an error");
             assert_eq!(code, "InternalError");
             assert!(text.starts_with("<?xml"), "{text}");
+        }
+        // S3's spaces after the declaration, past the 8 KiB kept (the 34.6.0
+        // review's find): read past as those before it are
+        let mut after = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n".to_vec();
+        after.extend(vec![b' '; 20_000]);
+        after.extend_from_slice(b"<Error><Code>InternalError</Code></Error>");
+        for cut in [0, 10, 39, 40, 41, 5_000, 20_030, after.len()] {
+            let a = scan("CompleteMultipartUpload", &after, cut);
+            assert_eq!(
+                a.error.expect("an error").0,
+                "InternalError",
+                "cut at {cut}"
+            );
         }
         let ok = b"<?xml version=\"1.0\"?><CompleteMultipartUploadResult><ETag>x</ETag></CompleteMultipartUploadResult>";
         assert_eq!(scan("CompleteMultipartUpload", ok, 10), Answered::default());

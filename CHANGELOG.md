@@ -29,8 +29,9 @@ Nothing stable is removed or redefined.
 - **A CompleteMultipartUpload or copy answered 200 with an `<Error>`** is the failure it is (under no-delete it made
   nothing), and **the keys a DeleteObjects did not delete** stay in what a run leaves.
 - **Secrets**: the app hid fewer than the CLI (the word after `--password`, a URL's password) and masked an object's
-  `--key`; both now hide a secret quoted in pieces or in escaped quotes, and read `-c` as a script only after a shell.
-  Redacting a presigned URL or text twice changes nothing again.
+  `--key`; both now hide a secret quoted in pieces or in escaped quotes and each password in a list of URLs, read
+  `-c` as a script only after a shell, and read a hundred nested quotes at once. Redacting a presigned URL or text
+  twice changes nothing again.
 - **The proxy** read a control document sent chunked up to 1 GiB (now 4 MiB) and recorded an unsigned aws-chunked
   body's framing as its size.
 - **Iceberg**: a format v1 table's inline manifests are read (every live file was called an orphan); what expiring
@@ -48,7 +49,7 @@ Nothing stable is removed or redefined.
 - 新增：从运行跳到表：SlateDB 或 Iceberg 操作可在"存储桶 › 布局"中按表根目录打开；未完成的上传定位到所在目录。
 - 变更：零请求的运行在应用里任何时候打开，都显示与 `sonde run` 相同的说明（程序自己的客户端排在最前）；应用原来列六种客户端的那段文字（`run.none*`）不再使用。
 - 修复：返回 200 但正文为 `<Error>` 的 CompleteMultipartUpload 或复制请求现在记为失败（no-delete 模式下不算本次写入的对象）；DeleteObjects 未能删除的键会保留在运行留下的对象中。
-- 修复：密钥脱敏：应用此前比 CLI 漏得多（`--password` 后面的值、URL 中的密码），还会误遮对象的 `--key`；现在两端都能隐藏分段引号或转义引号里的密钥，且只有 shell 的 `-c` 才被当作脚本。对预签名 URL 或文本重复脱敏不再改变结果。
+- 修复：密钥脱敏：应用此前比 CLI 漏得多（`--password` 后面的值、URL 中的密码），还会误遮对象的 `--key`；现在两端都能隐藏分段引号或转义引号里的密钥以及 URL 列表中每个密码，只有 shell 的 `-c` 才被当作脚本，上百层嵌套引号也能即时处理。对预签名 URL 或文本重复脱敏不再改变结果。
 - 修复：代理对分块发送的控制文档最多读入 1 GiB（现为 4 MiB），并把未签名 aws-chunked 请求体的分帧长度记成了大小。
 - 修复：Iceberg：v1 表的内联清单现在会被读取（此前所有在用文件都被判为孤儿）；有清单读取失败时，不再给出过期快照能释放的空间。
 - 修复：应用历史在没有基线时也按项目预算检查；`max-waiting` 和价格拒绝 NaN、`inf` 和负数；用 `-o` 写到两个目录的同名运行能得到噪声范围；`du` 导出的 CSV 中前缀始终是一个单元格；每周的模糊测试自 34.4 起一个目标都没跑成，现在 15 个全部运行。
