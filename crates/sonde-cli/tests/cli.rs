@@ -2424,7 +2424,7 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
         "{first}"
     );
     for said in [
-        "  first request to last 739 ms: your program's own 250 ms (34%) · S3 round trips 489 ms (91 requests, median 3.3 ms)",
+        "  first request to last 739 ms: your program's own 250 ms (34%) · waiting on the store 489 ms (91 requests, median 3.3 ms)",
         // sent at once saves more than dropping the HEADs: its own change, first
         "! 85 requests ran one after another for 587 ms",
         "    saving: ≈273 ms of 739 ms (37%)",

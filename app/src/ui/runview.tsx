@@ -166,9 +166,12 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
   const story = () => {
     const x = props.view.time;
     if (!x) return "";
-    const account = x.phrases.find((p) => p.key === "time.account");
+    // the program's own time when the run knows it (`time.account`), else the stretch of its requests (`.span`)
+    const account = x.phrases.find((p) => p.key === "time.account" || p.key === "time.account.span");
     const rest = x.phrases.filter((p) => p !== account && !ASIDE.includes(p.key));
-    return (account ? t("run.time", Object.fromEntries(Object.entries(account.args ?? {}).map(([k, v]) => [k, saidArg(k, v)]))) + say(rest, "") : capital(say(x.phrases, x.text))) + programSaid(props.view.summary);
+    const args = () => Object.fromEntries(Object.entries(account!.args ?? {}).map(([k, v]) => [k, saidArg(k, v)]));
+    // (its time is the account's own figure: only what came before the first request is added)
+    return (account ? t(account.key === "time.account" ? "run.time" : "run.timeSpan", args()) + say(rest, "") : capital(say(x.phrases, x.text))) + programSaid({ beforeFirstMs: props.view.summary.beforeFirstMs, programMs: account ? undefined : props.view.summary.programMs });
   };
   const aside = () =>
     (props.view.time?.phrases ?? [])
