@@ -997,6 +997,10 @@ pub(crate) fn retryable(r: &Record) -> bool {
     r.rare().transport_error.is_some()
         || r.status.is_some_and(status_owes_retry)
         || code_of(r).is_some_and(|c| CODES_OWE_RETRY.contains(&c))
+        // a 2xx whose body is an `<Error>` stands for the 5xx it says: the
+        // SDKs send a Complete or a copy again on an InternalError
+        || (r.is_error_in_2xx()
+            && code_of(r).is_none_or(|c| c == "InternalError" || c == "ServiceUnavailable"))
 }
 
 /// A request repeated after a retryable failure. A retried write of a
@@ -1850,13 +1854,51 @@ pub(crate) fn opened_alone(records: &[Record]) -> Vec<u64> {
     for r in in_time {
         let start = r.time.timestamp_micros();
         let idle = last_end.is_some_and(|e| start - e >= IDLE_CLOSE_US);
-        if r.opened_connection() && !idle {
+        // one opened while another request was in flight is a pool growing,
+        // not a client made again
+        let busy = last_end.is_some_and(|e| e > start);
+        if r.opened_connection() && !idle && !busy {
             out.push(r.id);
         }
         let end = start + r.latency_us();
         last_end = Some(last_end.map_or(end, |e| e.max(end)));
     }
     out
+}
+
+/// Whether most of `records` that name their client were sent by an SDK
+/// (or a library on one), not by a command such as curl or the AWS CLI.
+fn sent_by_sdk(records: &[Record]) -> bool {
+    const SDKS: &[&str] = &[
+        "boto3",
+        "object_store",
+        "minio-go",
+        "minio",
+        "s3fs",
+        "hadoop-aws",
+        "Lance",
+        "Iceberg (pyiceberg)",
+        "Spark",
+        "DuckDB",
+        "Polars",
+    ];
+    let mut sdk = 0usize;
+    let mut other = 0usize;
+    for r in records.iter().step_by((records.len() / 4096).max(1)) {
+        let Some(ua) = r
+            .request_headers()
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case("user-agent"))
+            .map(|h| h.value.as_str())
+        else {
+            continue;
+        };
+        match sonde_proxy::callers::client(ua) {
+            Some(c) if SDKS.contains(&c.as_str()) || c.starts_with("aws-sdk-") => sdk += 1,
+            _ => other += 1,
+        }
+    }
+    sdk > other
 }
 
 pub fn observations(records: &[Record], episodes: &[Episode]) -> Vec<Observation> {
@@ -2904,12 +2946,18 @@ fn observations_at(records: &[Record], episodes: &[Episode], any: bool) -> Vec<O
     // (`boto3.client` in a loop), which connects to the store again each
     // time. A run recorded before 34.6.0 marks none: no finding.
     let opened = opened_alone(records);
-    if records.len() >= at(MANY_CONNECTIONS, 2) && opened.len() * 5 >= records.len() * 4 {
+    if records.len() >= at(MANY_CONNECTIONS, 2) && opened.len() * 5 > records.len() * 4 {
         let n = opened.len();
+        // an SDK's client made again, or a command started for each request
+        let key = if sent_by_sdk(records) {
+            "obs.connections"
+        } else {
+            "obs.connections.cli"
+        };
         out.push(
             info(
                 p(
-                    "obs.connections",
+                    key,
                     &[("n", n.to_string()), ("total", records.len().to_string())],
                 ),
                 of_records(&mut opened.iter().copied()),
@@ -3518,7 +3566,7 @@ mod tests {
         let found = |rs: &[Record]| {
             observations(rs, &episodes(rs))
                 .into_iter()
-                .find(|o| o.phrases[0].key == "obs.connections")
+                .find(|o| o.phrases[0].key.starts_with("obs.connections"))
         };
         let every = run(30, &|_| true, 100);
         let o = found(&every).expect("a finding");
@@ -3531,6 +3579,39 @@ mod tests {
         assert!(found(&run(30, &|_| false, 100)).is_none());
         // a minute between requests: an idle connection may have been closed
         assert!(found(&run(30, &|_| true, 60_000)).is_none());
+        // four in five exactly is not past it: none
+        assert!(found(&run(30, &|id| id % 5 != 0, 100)).is_none());
+        // opened while another was in flight: a pool growing, none
+        let mut busy = run(30, &|_| true, 100);
+        for r in &mut busy {
+            r.latency_ms = 500.0;
+        }
+        assert!(found(&busy).is_none());
+        // held as there or not: its count is no workload's (D-446)
+        assert_eq!(crate::fixloop::count_of(&o), 1);
+        assert_eq!(
+            crate::fixloop::count_of(&found(&run(90, &|_| true, 100)).unwrap()),
+            1
+        );
+        // an SDK's client is named; a command started for each request is
+        // told to run one process
+        assert_eq!(o.phrases[0].key, "obs.connections.cli");
+        let agent = |rs: Vec<Record>, ua: &str| -> Vec<Record> {
+            rs.into_iter()
+                .map(|mut r| {
+                    r.lists_mut()
+                        .request_headers
+                        .push(Header::new("user-agent", ua));
+                    r
+                })
+                .collect()
+        };
+        let sdk = found(&agent(every.clone(), "Boto3/1.34.0 md/Botocore#1.34.0")).unwrap();
+        assert_eq!(sdk.phrases[0].key, "obs.connections");
+        let curl = found(&agent(every, "curl/8.5.0")).unwrap();
+        assert_eq!(curl.phrases[0].key, "obs.connections.cli");
+        assert!(curl.text.contains("one process"), "{}", curl.text);
+        assert!(!curl.text.contains("boto3"), "{}", curl.text);
     }
 
     #[test]

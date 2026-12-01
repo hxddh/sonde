@@ -528,6 +528,33 @@ pub(super) fn print_summary(
     );
 }
 
+/// What the figures say past the head line, when it is much: the time
+/// failed attempts took before their retries, and bytes read again.
+pub(super) fn notable_lines(a: &Analysis) -> Vec<String> {
+    let mut out = Vec::new();
+    let e = &a.signals.errors;
+    let wall = a.summary.wall_ms();
+    if let Some(ms) = e.failed_ms
+        && ms >= 100.0
+        && ms >= wall * 0.05
+    {
+        out.push(format!(
+            "retries: the attempts that failed took {} before they were sent again",
+            output::duration(ms)
+        ));
+    }
+    if let Some(n) = a.signals.bytes.read_again
+        && n >= 1 << 20
+        && n * 10 >= a.summary.bytes_down
+    {
+        out.push(format!(
+            "read {} again: ranges that overlap, or objects read whole more than once",
+            sonde_fmt::bytes(n)
+        ));
+    }
+    out
+}
+
 /// How much of a run's summary is said.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Says {
@@ -588,7 +615,7 @@ pub(super) fn print_summary_of(
     head.push_str(&format!(
         " to {} in {}",
         header.endpoint,
-        output::duration(s.seconds * 1000.0)
+        output::duration(s.wall_ms())
     ));
     // (spread over whole seconds by sonde, waiting would be sonde's guess)
     // (the time account below says it, when there is one)
@@ -641,6 +668,10 @@ pub(super) fn print_summary_of(
         head.push_str(&format!(" · {} not found", output::grouped(s.misses)));
     }
     say(format!("\n{}", paint(&head, "1", color)));
+    // a store never reached: why, and where to look, before anything else
+    if let Some(why) = &a.unreachable {
+        say(format!("  {}", paint(why, "33", color)));
+    }
     if says == Says::Head {
         return;
     }
@@ -655,6 +686,11 @@ pub(super) fn print_summary_of(
     // where its time went: the program's own, the round trips, the bytes
     if let Some(t) = &a.time {
         say(format!("  {}", t.text));
+    }
+    if says == Says::Plan {
+        for line in notable_lines(a) {
+            say(format!("  {line}"));
+        }
     }
     // a trial's faults are sonde's doing: said before the figures they are in
     if !a.injected.is_empty() {

@@ -43,6 +43,12 @@ pub struct Summary {
     pub refused: u64,
     /// From the first request to the end of the last one, in seconds.
     pub seconds: f64,
+    /// The program's time, from its start to its exit, when sonde ran it
+    /// (34.7.0 on), and how much of it came before its first request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_first_ms: Option<f64>,
     pub bytes_up: u64,
     pub bytes_down: u64,
     /// Each kind of request, busiest first.
@@ -112,7 +118,8 @@ pub fn time_account(
         return None;
     }
     let time = sonde_fmt::duration;
-    let wall_ms = (summary.seconds * 1000.0).max(profile.waiting_ms);
+    // the program's time where sonde ran it, else the requests' span, named so
+    let wall_ms = summary.wall_ms().max(profile.waiting_ms);
     let own_ms = wall_ms - profile.waiting_ms;
     // a trial's held or answered requests: sonde's time, where no other was in flight
     let injected = |r: &&Record| r.rare().injected.is_some();
@@ -136,7 +143,11 @@ pub fn time_account(
     let n = summary.requests;
     let bytes = summary.bytes_up + summary.bytes_down;
     let mut phrases = vec![p(
-        "time.account",
+        if summary.program_ms.is_some() {
+            "time.account"
+        } else {
+            "time.account.span"
+        },
         &[
             ("wall", time(wall_ms)),
             ("own", time(own_ms)),
@@ -147,6 +158,13 @@ pub fn time_account(
             ("median", time(profile.p50_ms)),
         ],
     )];
+    // starting up before its first request, when that is much of it
+    if let Some(before) = summary.before_first_ms
+        && before >= 100.0
+        && before >= wall_ms * 0.1
+    {
+        phrases.push(p("time.before", &[("time", time(before))]));
+    }
     match most {
         "program" => phrases.push(p("time.program", &[])),
         "bytes" => phrases.push(p(
@@ -243,6 +261,25 @@ pub fn is_failure(r: &Record) -> bool {
 }
 
 /// Summarizes records in any order.
+impl Summary {
+    /// The run's time as every line says it: the program's, where sonde
+    /// ran it, else from its first request to its last.
+    pub fn wall_ms(&self) -> f64 {
+        self.program_ms.unwrap_or(self.seconds * 1000.0)
+    }
+}
+
+/// [`summarize`], with the program's time from the run's header.
+pub fn summarize_run(records: &[Record], header: &crate::run::RunHeader) -> Summary {
+    let mut s = summarize(records);
+    s.program_ms = header.program_ms;
+    s.before_first_ms = header.program_start.and_then(|start| {
+        let first = records.iter().map(|r| r.time).min()?;
+        Some(((first - start).num_microseconds()? as f64 / 1000.0).max(0.0))
+    });
+    s
+}
+
 pub fn summarize(records: &[Record]) -> Summary {
     let mut s = Summary::default();
     let mut ops: BTreeMap<&str, (OpStats, Vec<f64>)> = BTreeMap::new();
@@ -369,6 +406,9 @@ pub struct Counted {
     pub errors: u64,
     pub misses: u64,
     pub seconds: f64,
+    /// The program's time, start to exit ([`crate::run::RunHeader::program_ms`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_ms: Option<f64>,
     pub bytes_up: u64,
     pub bytes_down: u64,
     /// Its requests over its time, in [`SHAPE_BINS`] slices.
@@ -624,6 +664,7 @@ impl Counter {
                 (Some(f), Some(l)) => (l - f) as f64 / 1e6,
                 _ => 0.0,
             },
+            program_ms: header.program_ms,
             bytes_up: self.bytes_up,
             bytes_down: self.bytes_down,
             clients: self.clients(),
@@ -771,6 +812,60 @@ mod tests {
         bucket.rare_mut().error_body = Some("<Error><Code>NoSuchBucket</Code></Error>".into());
         assert!(is_miss(&key) && !is_failure(&key));
         assert!(!is_miss(&bucket) && is_failure(&bucket));
+    }
+
+    /// 34.6.0 said "time 27 ms" of a program that ran 538 ms (its requests'
+    /// span), `runs` 538 ms and its trial 551 ms: the program's time is
+    /// kept, said, and counted alike; the span is named where it is all.
+    #[test]
+    fn a_programs_time_is_its_own_start_to_exit() {
+        let rs = [
+            rec("GetObject", 200, 10.0, 0),
+            rec("GetObject", 200, 10.0, 17),
+        ];
+        let mut header = crate::run::RunHeader::new("e", "", "", Some("python3 etl.py".into()));
+        let profile = crate::profile::profile(&rs, &Default::default());
+        let span = time_account(&rs, &summarize_run(&rs, &header), &profile, &header).unwrap();
+        assert_eq!(span.phrases[0].key, "time.account.span");
+        assert!(
+            span.text.starts_with("first request to last 27"),
+            "{}",
+            span.text
+        );
+        header.program_start = Some(rs[0].time - chrono::Duration::milliseconds(500));
+        header.program_ms = Some(538.0);
+        let s = summarize_run(&rs, &header);
+        assert_eq!(
+            (s.program_ms, s.before_first_ms),
+            (Some(538.0), Some(500.0))
+        );
+        assert_eq!(s.wall_ms(), 538.0);
+        let t = time_account(&rs, &s, &profile, &header).unwrap();
+        assert_eq!(t.phrases[0].key, "time.account");
+        assert_eq!(t.wall_ms, 538.0);
+        assert!(t.text.starts_with("your program ran 538"), "{}", t.text);
+        assert!(
+            t.text.contains("500 ms of it before its first request"),
+            "{}",
+            t.text
+        );
+        // a run file finished with it says it, and its counts take it
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runs").join("p.sonde");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let w =
+            crate::run::RunWriter::create(&path, &crate::run::RunHeader::new("e", "", "", None))
+                .unwrap();
+        for r in &rs {
+            reqlog::Sink::write(&w, r);
+        }
+        w.flush().unwrap();
+        drop(w);
+        crate::run::finish(&path, Some((header.program_start.unwrap(), 538.0))).unwrap();
+        let read = crate::run::RunFile::open(&path).unwrap();
+        assert_eq!(read.header.program_ms, Some(538.0));
+        assert_eq!(read.records.len(), 2);
+        assert_eq!(counted(&path).unwrap().program_ms, Some(538.0));
     }
 
     /// 27.0's review: a time past a day (a clock's jump in an imported log)

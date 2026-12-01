@@ -48,6 +48,10 @@
       "seconds": {
         "type": "number"
       },
+      "programMs": {
+        "description": "The program's time from its start to its exit, in ms, when sonde ran it (34.7.0 on): what the text's `took` says, else `seconds`.",
+        "type": "number"
+      },
       "errors": {
         "type": "integer"
       },

@@ -1378,7 +1378,7 @@ fn a_run_again_says_only_what_changed() {
     assert!(again.contains("  · open   "), "{again}");
     assert!(again.contains(" (at job.py:"), "{again}");
     assert!(again.contains("(the whole plan: sonde show)"), "{again}");
-    assert!(again.contains("  time "), "{again}");
+    assert!(again.contains("  your program ran "), "{again}");
     // fixed: what it saved, and nothing of the plan
     let fixed = run("export-fixed.py");
     assert!(fixed.contains("  ✓ fixed  "), "{fixed}");
@@ -2064,14 +2064,11 @@ fn a_long_command_is_cut_in_its_middle_to_fit_the_terminal() {
         "{} columns:\n{table}",
         row.chars().count()
     );
-    // its start and its end: the arguments tell two runs apart
-    assert!(
-        row.contains("python /srv") && row.contains("…") && row.contains("2026-11-10"),
-        "{row}"
-    );
-    // not a terminal, and no width given: whole (and whole as JSON always)
+    // the program by its key, as `-f json`'s `program` (34.7.0: its command)
+    assert!(row.contains(" load "), "{row}");
+    // its command whole as JSON
     let piped = Command::new(env!("CARGO_BIN_EXE_sonde"))
-        .arg("runs")
+        .args(["runs", "-f", "json"])
         .env("SONDE_CONFIG_DIR", t.path().join("config"))
         .env("SONDE_DATA_DIR", t.path().join("data"))
         .env_remove("COLUMNS")
@@ -2427,7 +2424,7 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
         "{first}"
     );
     for said in [
-        "  time 739 ms: your program's own 250 ms (34%) · S3 round trips 489 ms (91 requests, median 3.3 ms)",
+        "  first request to last 739 ms: your program's own 250 ms (34%) · S3 round trips 489 ms (91 requests, median 3.3 ms)",
         // sent at once saves more than dropping the HEADs: its own change, first
         "! 85 requests ran one after another for 587 ms",
         "    saving: ≈273 ms of 739 ms (37%)",
@@ -3969,7 +3966,8 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
         let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
         assert_eq!(
             j["verify"],
-            format!("sonde run --url http://127.0.0.1:9/ --fault {fault} -- true"),
+            // (recorded under allow: a run with a fault takes no-delete by itself)
+            format!("sonde run --url http://127.0.0.1:9/ --policy allow --fault {fault} -- true"),
             "{}",
             stderr(&o)
         );
@@ -4845,4 +4843,171 @@ fn check_init_of_a_command_with_a_line_break_or_of_no_command_writes_a_file_chec
     );
     assert_eq!(init.status.code(), Some(0), "{}", stderr(&init));
     assert!(cfg.is_file());
+}
+
+/// 34.7.0: `replay RUN` with no endpoint configured asked for one, where
+/// `run` and `endpoints test` take the AWS default chain (D-424).
+#[test]
+fn a_replay_with_no_endpoint_configured_goes_where_run_records() {
+    let t = tempfile::tempdir().unwrap();
+    let run = demo_run(t.path());
+    let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+        .args(["replay", &run])
+        .env("SONDE_CONFIG_DIR", t.path().join("config"))
+        .env("SONDE_DATA_DIR", t.path().join("data"))
+        .no_aws(t.path())
+        .env("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+        .env("AWS_SECRET_ACCESS_KEY", "secret")
+        .env("AWS_REGION", "eu-west-1")
+        .output()
+        .unwrap();
+    // its dry run, on the default chain's store
+    assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    assert!(
+        stderr(&o)
+            .contains("no endpoint configured: the AWS default credentials and region eu-west-1"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+/// 34.7.0: `show` of a run whose folder's sonde.toml does not read dropped
+/// its `expect` in silence: said once, as `run` would refuse it.
+#[test]
+fn show_says_once_that_the_runs_sonde_toml_does_not_read() {
+    let t = tempfile::tempdir().unwrap();
+    let path = t.path().join("r.sonde");
+    let mut h = sonde_analysis::run::RunHeader::new("e", "http://e", "r", Some("true".into()));
+    h.cwd = Some(t.path().to_string_lossy().into_owned());
+    sonde_analysis::run::RunWriter::create(&path, &h)
+        .unwrap()
+        .flush()
+        .unwrap();
+    std::fs::write(t.path().join("sonde.toml"), "[check\nmax-requests = 1\n").unwrap();
+    let o = sonde(t.path(), &["show", path.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let err = stderr(&o);
+    assert_eq!(
+        err.matches("(its [check] expect is not read)").count(),
+        1,
+        "{err}"
+    );
+    assert!(err.contains("sonde.toml"), "{err}");
+}
+
+/// 34.7.0's review: a trial that broke was said three times by `show` (a
+/// diagnosis, `! new` since the run before, under faults) and twice by
+/// `check` (its row, then its finding): once each now, with its fix.
+#[test]
+fn what_a_trial_did_not_survive_is_said_once() {
+    use sonde_analysis::trial::{Said, TrialFinding, Where};
+    let t = tempfile::tempdir().unwrap();
+    let file = run_of(
+        t.path(),
+        "run.sonde",
+        "python etl.py",
+        "2026-11-09T02:00:00Z",
+    );
+    let mut broke: Vec<sonde_analysis::trial::Trial> = serde_json::from_str(
+        r#"[{"scenario":"slowdown","about":"503 SlowDown","standing":"broke","exit":1,"cleanExit":0,
+            "faults":2,"retried":0,"droppedReads":2,"droppedWrites":0,"attempts":1,"requests":10,
+            "cleanRequests":13,"leftUploads":0,"wroteTwice":0,"reasons":["exited 1"]}]"#,
+    )
+    .unwrap();
+    broke[0].finding = Some(TrialFinding {
+        why: vec![vec![Said {
+            key: "trial.why.reads".into(),
+            args: [("n", "2"), ("s", "s"), ("it", "them")]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }]],
+        at: Some(Where {
+            kind: "GetObject".into(),
+            key: "b/state".into(),
+            caller: Some("etl.py:12 in load".into()),
+        }),
+        sdk: Some("boto3 1.34".into()),
+        advice: Some(Said {
+            key: "trial.advice.retry".into(),
+            args: Default::default(),
+        }),
+    });
+    sonde_analysis::trial::save(&file, &broke).unwrap();
+    let f = file.to_str().unwrap();
+    let shown = stdout(&sonde(t.path(), &["show", f]));
+    assert_eq!(shown.matches("broke under slowdown").count(), 1, "{shown}");
+    let faults = &shown[shown.find("Under faults:").expect("under faults")..];
+    assert!(faults.contains("broke under slowdown"), "{shown}");
+    let checked = stdout(&sonde(t.path(), &["check", f]));
+    assert_eq!(
+        checked.matches("gave up on 2 failed reads").count(),
+        1,
+        "{checked}"
+    );
+    assert!(!checked.contains("broke     slowdown"), "{checked}");
+    // a failed check ends with what to do next
+    assert!(
+        checked
+            .trim_end()
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("next: "),
+        "{checked}"
+    );
+}
+
+/// 34.7.0's review: `verify` said `--name` sonde.toml's [program] name gives
+/// already, and `runs`' program column was a command where `-f json`'s
+/// `program` is one name.
+#[test]
+fn verify_says_no_flag_the_command_takes_anyway_and_runs_names_the_program() {
+    let t = tempfile::tempdir().unwrap();
+    demo_run(t.path());
+    std::fs::copy(
+        t.path().join("data/tour/export.py"),
+        t.path().join("job.py"),
+    )
+    .unwrap();
+    std::fs::write(
+        t.path().join("sonde.toml"),
+        "[program]\nname = \"job\"\nruns = \"job\"\n",
+    )
+    .unwrap();
+    let out = t.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let first = out.join("job1.sonde");
+    let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+        .args(["run", "--demo", "--name", "job", "-o"])
+        .arg(&first)
+        .arg("--")
+        .arg(env!("CARGO_BIN_EXE_sonde"))
+        .args(["demo-job", "job.py"])
+        .current_dir(t.path())
+        .env("SONDE_CONFIG_DIR", t.path().join("config"))
+        .env("SONDE_DATA_DIR", t.path().join("data"))
+        .no_aws(t.path())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let shown = sonde(t.path(), &["show", first.to_str().unwrap(), "-f", "json"]);
+    let j: serde_json::Value = serde_json::from_str(&stdout(&shown)).unwrap();
+    let verify = j["verify"].as_str().unwrap();
+    assert!(verify.starts_with("sonde run --demo -o "), "{verify}");
+    assert!(!verify.contains("--name"), "{verify}");
+    // the program's own time, and the column `runs` says it by
+    assert!(
+        j["summary"]["programMs"]
+            .as_f64()
+            .is_some_and(|ms| ms > 0.0),
+        "{}",
+        j["summary"]
+    );
+    let table = stdout(&sonde(t.path(), &["runs"]));
+    let row = table
+        .lines()
+        .find(|l| l.contains("job1.sonde"))
+        .unwrap_or_else(|| panic!("{table}"));
+    assert!(row.contains(" job ") && !row.contains("demo-job"), "{row}");
 }

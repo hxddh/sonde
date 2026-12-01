@@ -631,6 +631,12 @@ impl Record {
         self.lists.as_deref().map_or(&[], |l| &l.response_headers)
     }
 
+    /// Its lists held as recent records holding the same hold them
+    /// ([`Lists::shared`]): after a change that made them alike again.
+    pub fn share_lists(&mut self) {
+        self.lists = Lists::shared(self.lists.take());
+    }
+
     /// Its query and headers, to change: its own (copied when shared),
     /// made when it has none.
     pub fn lists_mut(&mut self) -> &mut Lists {

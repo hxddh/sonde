@@ -117,9 +117,30 @@ fn duration_arg(text: &str) -> Result<f64, String> {
 /// What the project a run is of keeps on purpose (`[check] expect`, each
 /// with why): the sonde.toml of the folder the run ran in (else this one),
 /// when the run is that project's ([`sonde_analysis::project::holds`]). A sonde.toml that
-/// cannot be read keeps nothing here: `run` and `check` say what is wrong.
+/// cannot be read keeps nothing here, said once on stderr (`run` and
+/// `check` refuse it).
 pub(super) fn expect_of(h: &RunHeader) -> std::collections::BTreeMap<String, String> {
-    sonde_analysis::project::of_run(h, std::env::current_dir().ok())
+    let here = std::env::current_dir().ok();
+    let from = h
+        .cwd
+        .as_deref()
+        .and_then(|d| sonde_analysis::code::local_dir(std::path::Path::new(d)))
+        .or(here.clone());
+    if let Some(Err(e)) = from
+        .as_deref()
+        .and_then(sonde_analysis::project::find)
+        .map(|f| sonde_analysis::project::read(&f))
+    {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            eprintln!(
+                "sonde: {} (its [check] expect is not read)",
+                e.lines().next().unwrap_or_default()
+            )
+        });
+        return Default::default();
+    }
+    sonde_analysis::project::of_run(h, here)
         .map(|p| p.file.check.expect)
         .unwrap_or_default()
 }
@@ -207,7 +228,8 @@ fn init_project(
         ),
         // failures after retries are no finding: held to the run's own
         format!("max-errors = {}", run.errors),
-        "# baseline = \"auto\"   # the baseline set for the program (in the app, or --set-baseline)".into(),
+        // (with none set yet, `check` says so and holds the budget)
+        "baseline = \"auto\"   # the baseline set for the program (in the app, or --set-baseline)".into(),
         "# baseline = \"https://…/main.sonde\"   # or the main branch's run, kept by CI".into(),
         String::new(),
         "# The run's findings, each with its count: a run with another, or more of one, fails.".into(),
@@ -845,6 +867,13 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         }),
         _ => None,
     };
+    // what records it again, as `show` says it
+    let verify = super::show::verify_of(s, &file, &header, &trials, || {
+        sonde_analysis::run::RunFile::open_lean(&file)
+            .ok()
+            .and_then(|r| sonde_analysis::trial_plan::of(&r).ok())
+            .is_some_and(|p| p.shares_place)
+    });
     if matches!(a.format, Format::Json) {
         let mut doc = serde_json::json!({
             "run": run.0,
@@ -869,6 +898,9 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         }
         if let Some(code) = failed {
             doc["programExit"] = serde_json::json!(code);
+        }
+        if let Some(v) = &verify {
+            doc["verify"] = serde_json::json!(v);
         }
         output::rounded(&mut doc, "");
         output::print_json(&doc);
@@ -1094,8 +1126,23 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             output::table(&["", "", "run", "limit", "from", "over"], &rows)
         );
     }
+    // what did not survive, said once: its finding (why, at which request
+    // and line) in place of its row
+    let found = |t: &sonde_analysis::trial::Trial| {
+        run.2
+            .iter()
+            .find(|o| o.kind == sonde_analysis::trial::TRIAL && o.identity == t.identity())
+    };
     for t in &trials {
         use sonde_analysis::trial::Standing;
+        if let Some(o) = found(t) {
+            let mark = if o.level == "warn" { "!" } else { "·" };
+            println!("{} {}", paint(mark, "33", color), o.text);
+            for c in &o.callers {
+                println!("{}", paint(&format!("    at {}", c.place), "2", color));
+            }
+            continue;
+        }
         println!(
             "{}  {}{}",
             paint(
@@ -1116,18 +1163,6 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 format!(" · {}", t.line())
             }
         );
-    }
-    // what did not survive: why, at which request and line
-    for o in run
-        .2
-        .iter()
-        .filter(|o| o.kind == sonde_analysis::trial::TRIAL)
-    {
-        let mark = if o.level == "warn" { "!" } else { "·" };
-        println!("{} {}", paint(mark, "33", color), o.text);
-        for c in &o.callers {
-            println!("{}", paint(&format!("    at {}", c.place), "2", color));
-        }
     }
     // each finding once: one sonde.toml does not know is said as that
     for w in c
@@ -1164,7 +1199,49 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         "{}",
         paint(&closing, if passed { "32" } else { "31" }, color)
     );
+    if !passed {
+        println!(
+            "{}",
+            paint(
+                &next_line(
+                    &c,
+                    failed,
+                    trials
+                        .iter()
+                        .any(|t| matches!(t.standing, sonde_analysis::trial::Standing::Broke)),
+                    verify.as_deref()
+                ),
+                "2",
+                color
+            )
+        );
+    }
     Ok(if passed { 0 } else { 1 })
+}
+
+/// What a failed check's text ends with, as its comment and annotations
+/// say it: where the fix is, and what records the change again.
+fn next_line(
+    c: &sonde_analysis::program::Check,
+    failed: Option<i32>,
+    tried: bool,
+    verify: Option<&str>,
+) -> String {
+    let first = if !c.findings.is_empty() {
+        "`sonde show` has each finding's fix and its line (kept on purpose: its count in [check.findings], or `expect` it)"
+    } else if failed.is_some() {
+        "the program failed: fix what it says"
+    } else if tried {
+        "`sonde show` has what the trial did not survive and what to change"
+    } else {
+        "`sonde show` says where the requests and the time went"
+    };
+    match verify {
+        Some(v) => format!(
+            "next: {first}; after a change, `{v}` records it again and `sonde check` holds it"
+        ),
+        None => format!("next: {first}"),
+    }
 }
 
 /// A finding `[check.findings]` does not know, or knows with less of it:

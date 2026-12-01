@@ -841,6 +841,7 @@ async fn run_once(
         (None, false) => {}
     }
     let began = std::time::Instant::now();
+    let began_at = chrono::Utc::now();
     let mut child = match child.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -940,7 +941,10 @@ async fn run_once(
     }
     if under.is_none() {
         // read before it is put in its place: this run's, whatever another does
-        let run = RunFile::open_lean(&started.path).map_err(|e| anyhow::anyhow!(e))?;
+        let mut run = RunFile::open_lean(&started.path).map_err(|e| anyhow::anyhow!(e))?;
+        // as the file will say once finished
+        run.header.program_start = Some(began_at);
+        run.header.program_ms = Some(wall_ms);
         if let Some(t) = &target {
             started.path = place(&started.path, t, a.force)?;
             // listed with the data directory's runs
@@ -1001,7 +1005,9 @@ async fn run_once(
         // (nor as one that sent nothing)
         match stopped_text(signal) {
             Some(why) => eprintln!("{}", paint(&why, "33", color)),
-            None if run.records.is_empty() => eprintln!("{}", no_requests(&a.command)),
+            None if run.records.is_empty() => {
+                eprintln!("{}", no_requests(&a.command, run.header.endpoint == "demo"))
+            }
             None => {}
         }
         // the store refused the keys sonde signed with (not the program's:
@@ -1034,7 +1040,7 @@ async fn run_once(
     // finished: compressed to a tenth or less, still a .sonde file
     let file = started.path.clone();
     drop(started);
-    let _ = sonde_analysis::run::compress(&file);
+    let _ = sonde_analysis::run::finish(&file, Some((began_at, wall_ms)));
     if target.is_some() {
         note_recorded(s, &file);
     }
@@ -1212,10 +1218,14 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 }
 
 /// What to try when a program sent sonde nothing: most clients read
-/// AWS_ENDPOINT_URL, some need the endpoint said their own way; the line of
-/// the client the command names comes first. The app says the same lines
-/// ([`sonde_analysis::pointed`]).
-fn no_requests(command: &[String]) -> String {
+/// AWS_ENDPOINT_URL, some need the endpoint said their own way; the lines
+/// of the clients the command names, and where the others' are. The app
+/// says the same lines ([`sonde_analysis::pointed`]). On the demo's store,
+/// that it sent nothing alone.
+fn no_requests(command: &[String], demo: bool) -> String {
+    if demo {
+        return format!("\n{}", sonde_analysis::pointed::no_requests_demo().en());
+    }
     format!("\n{}", sonde_analysis::pointed::no_requests(command).en())
 }
 
@@ -1250,7 +1260,7 @@ mod tests {
     fn nothing_reached_names_the_programs_own_way_first() {
         let first = |c: &str| {
             let words: Vec<String> = c.split_whitespace().map(String::from).collect();
-            no_requests(&words)
+            no_requests(&words, false)
                 .lines()
                 .nth(2)
                 .unwrap_or_default()
@@ -1261,13 +1271,15 @@ mod tests {
         assert!(first("docker run amazon/aws-cli s3 ls").starts_with("a container"));
         assert!(first("python3 job_with_duckdb.py").starts_with("boto3"));
         assert!(first("/usr/bin/rclone ls remote:b").starts_with("rclone"));
-        // every way is said, whatever the program
-        let all = no_requests(&["./job".into()]);
+        // a program that names no client: where every client's way is, no table
+        let any = no_requests(&["./job".into()], false);
+        assert_eq!(any.lines().filter(|l| l.starts_with("  ")).count(), 0);
+        assert!(any.contains("docs/recording.md") && any.contains("SONDE"));
+        // the demo's: that it sent nothing, alone
         assert_eq!(
-            all.lines().filter(|l| l.starts_with("  ")).count(),
-            sonde_analysis::pointed::no_requests(&[]).ways.len()
+            no_requests(&["./job".into()], true).trim(),
+            "Nothing reached sonde: the program sent no S3 request."
         );
-        assert!(all.contains("SONDE"));
     }
 
     #[test]

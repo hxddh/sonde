@@ -16,12 +16,16 @@ pub struct Way {
 }
 
 /// What a run that sent nothing says: what happened, the sentence before the ways, the
-/// ways (the command's own client first), the note on credentials after.
+/// ways of the clients its command names (none when it names none: the
+/// sentence points to every client's in docs/recording.md), where the
+/// others' are, the note on credentials after.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NoRequests {
     pub head: Phrase,
     pub intro: Phrase,
     pub ways: Vec<Way>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more: Option<Phrase>,
     pub keys: Phrase,
 }
 
@@ -96,8 +100,8 @@ fn words_of(command: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// What to try when `command` sent sonde nothing: every client's way, the
-/// ones its words name first.
+/// What to try when `command` sent sonde nothing: the ways of the clients
+/// its words name (the first named first), and where every other's is.
 pub fn no_requests(command: &[String]) -> NoRequests {
     let words = words_of(command);
     let named =
@@ -107,32 +111,40 @@ pub fn no_requests(command: &[String]) -> NoRequests {
         client: p(client, &[]),
         how: p(how, &[]),
     };
-    let mut ways: Vec<Way> = WAYS.iter().filter(named).map(way).collect();
-    ways.extend(WAYS.iter().filter(|w| !named(w)).map(way));
+    let ways: Vec<Way> = WAYS.iter().filter(named).map(way).collect();
+    let (intro, more) = if ways.is_empty() {
+        (p("noRequests.introAny", &[]), None)
+    } else {
+        (p("noRequests.intro", &[]), Some(p("noRequests.more", &[])))
+    };
     NoRequests {
         head: p("noRequests.head", &[]),
-        intro: p("noRequests.intro", &[]),
+        intro,
         ways,
+        more,
         keys: p("noRequests.keys", &[]),
     }
+}
+
+/// What a run on the built-in demo store that sent nothing says: that
+/// alone (its program was the reader's to point, not a client's to set).
+pub fn no_requests_demo() -> Phrase {
+    p("noRequests.demo", &[])
 }
 
 impl NoRequests {
     /// In English, as the CLI says it: the sentence, a way a line (its
     /// client in a column of its own), the note.
     pub fn en(&self) -> String {
-        let lines: Vec<String> = self
-            .ways
-            .iter()
-            .map(|w| format!("{:<20}{}", w.client.en(), w.how.en()))
-            .collect();
-        format!(
-            "{} {}\n  {}\n{}",
-            self.head.en(),
-            self.intro.en(),
-            lines.join("\n  "),
-            self.keys.en()
-        )
+        let mut lines = vec![format!("{} {}", self.head.en(), self.intro.en())];
+        lines.extend(
+            self.ways
+                .iter()
+                .map(|w| format!("  {:<20}{}", w.client.en(), w.how.en())),
+        );
+        lines.extend(self.more.as_ref().map(Phrase::en));
+        lines.push(self.keys.en());
+        lines.join("\n")
     }
 }
 
@@ -145,18 +157,25 @@ mod tests {
         no_requests(&words).ways[0].id
     }
 
+    /// 34.7.0's review: every client's way, twelve lines, for a program
+    /// that names one: its own, and where the others' are.
     #[test]
-    fn the_programs_own_way_comes_first_and_every_way_is_said() {
+    fn the_programs_own_way_is_said_and_the_others_are_pointed_to() {
         assert_eq!(first("s5cmd ls s3://b"), "s5cmd");
         assert_eq!(first("docker run amazon/aws-cli s3 ls"), "container");
         assert_eq!(first("/usr/bin/python3.12 job.py"), "boto3");
-        assert_eq!(first("ls"), "container");
-        let all = no_requests(&[]);
-        assert_eq!(all.ways.len(), WAYS.len());
-        // each said in English from the locale, its client in a column of its own
-        let text = all.en();
+        let s5 = no_requests(&["s5cmd".into(), "ls".into()]);
+        assert_eq!(s5.ways.len(), 1);
+        // in English from the locale, its client in a column of its own
+        let text = s5.en();
         assert!(text.contains("\n  s5cmd               reads S3_ENDPOINT_URL"));
+        assert!(text.contains("docs/recording.md"), "{text}");
         assert!(text.starts_with("Nothing reached sonde"));
         assert!(text.ends_with("came from a store sonde was not in front of."));
+        // a program that names none: no table, where they are
+        let none = no_requests(&["./job".into()]);
+        assert!(none.ways.is_empty() && none.more.is_none());
+        assert!(none.en().contains("docs/recording.md"), "{}", none.en());
+        assert!(no_requests_demo().en().contains("no S3 request"));
     }
 }

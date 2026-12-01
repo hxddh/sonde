@@ -257,6 +257,21 @@ test("a command keeps its secrets out and its Windows paths whole; sonde's own r
   expect(scrubCommand("app https://u:pa@ss@host/x")).toBe("app https://u:…@host/x");
   expect(scrubCommand(`app --password="$(pass show db)" -v`)).toBe(`app --password="$(pass show db)" -v`);
   expect(scrubCommand("app '--token='secret$(x)")).toBe("app --token=…");
+  // a presigned URL's signature and token, a secret header, curl's `-u user:password` (34.7.0, as program.rs)
+  expect(
+    scrubCommand(
+      "curl -s 'https://b.s3.amazonaws.com/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261201%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Security-Token=FQoGZXIvYXdz&X-Amz-Signature=f0e8bdb87c96&x-id=GetObject' -o out",
+    ),
+  ).toBe(
+    "curl -s 'https://b.s3.amazonaws.com/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA…LE/20261201/us-east-1/s3/aws4_request&X-Amz-Security-Token=…&X-Amz-Signature=…&x-id=GetObject' -o out",
+  );
+  expect(scrubCommand('curl "https://h/k?AWSAccessKeyId=AKIAIOSFODNN7EXAMPLE&Signature=abc%3D&Expires=1"')).toBe('curl "https://h/k?AWSAccessKeyId=AKIA…LE&Signature=…&Expires=1"');
+  expect(scrubCommand("app a?Signature=x")).toBe("app a?Signature=x");
+  expect(scrubCommand(`curl -H 'Authorization: AWS4-HMAC-SHA256 Credential=AKID/x, Signature=abc' -H 'Content-Type: text/plain' --header="x-amz-security-token: tok" u`)).toBe(
+    "curl -H 'Authorization: …' -H 'Content-Type: text/plain' '--header=x-amz-security-token: …' u",
+  );
+  expect(scrubCommand("curl -u me:hunter2 --user=you:pw https://h/")).toBe("curl -u me:… --user=you:… https://h/");
+  expect(scrubCommand("python -u etl.py")).toBe("python -u etl.py");
   // quotes in quotes thousands deep are read no deeper than a few: no stack exhausted
   expect(scrubCommand(`'"'`.repeat(10000)).length).toBe(30000);
   expect(programOf("C:\\Python\\python.exe C:\\work\\etl.py")).not.toBeNull();

@@ -1977,3 +1977,33 @@ async fn s3_express_is_refused_with_its_reason() {
 fn web() -> reqwest::Client {
     s3raw::http_client().build().expect("an HTTP client")
 }
+
+/// 34.7.0's review: a store's own `x-sonde-*` (another sonde in front of
+/// it) went into the record and to the program as this sonde's words.
+#[tokio::test]
+async fn a_stores_own_sonde_headers_are_not_taken_for_this_sondes() {
+    use std::time::Duration;
+    let url = answering_raw(
+        b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nx-sonde-fault: slowdown\r\nX-Sonde-Conn: new\r\nx-amz-request-id: R1\r\n\r\nok"
+            .to_vec(),
+    )
+    .await;
+    let (proxy, log) = proxy_with_timeout(&url, Duration::from_secs(5)).await;
+    let resp = get_k(&proxy).send().await.unwrap();
+    assert_eq!(resp.status(), 200);
+    assert!(resp.headers().get("x-sonde-fault").is_none());
+    assert!(resp.headers().get("x-amz-request-id").is_some());
+    assert_eq!(resp.text().await.unwrap(), "ok");
+    let r = &records(&log, 1).await[0];
+    let sondes: Vec<(String, String)> = r
+        .response_headers()
+        .iter()
+        .filter(|h| h.name.to_ascii_lowercase().starts_with("x-sonde-"))
+        .map(|h| (h.name.to_ascii_lowercase(), h.value.to_string()))
+        .collect();
+    // its own mark of the connection's first request, once, and no fault
+    assert_eq!(
+        sondes,
+        [(reqlog::CONN_HEADER.into(), reqlog::CONN_NEW.into())]
+    );
+}
