@@ -229,7 +229,7 @@ export function scrubCommand(command: string): string {
     }
     const word = text.slice(i, j);
     const command = afterC;
-    const hide = afterSecret && !word.startsWith("-");
+    const hide: boolean = afterSecret && !word.startsWith("-");
     afterSecret = !hide && !word.includes("=") && namesSecret(unquoted(word));
     afterC = !hide && shell && /^-[A-Za-z]*c[A-Za-z]*$/.test(word);
     if (!hide && !word.startsWith("-") && !command && !ASSIGNMENT.test(word)) shell = /^(sh|bash|zsh|dash|ksh)$/.test(word.split(/[/\\]/).pop() ?? "");
