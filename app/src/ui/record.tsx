@@ -88,12 +88,24 @@ export function pretty(xml: string): string {
 
 const headerRows = (h: Header[]): [string, string][] => h.map((x) => [x.name, x.value]);
 
+/** Whether a request opened its client's connection: sonde marks a connection's first request `x-sonde-conn: new`
+ * (34.6; a run before has no mark, and says nothing of it). */
+export const newConnection = (r: Pick<RequestRecord, "responseHeaders">): boolean => r.responseHeaders.some((h) => h.name.toLowerCase() === "x-sonde-conn" && h.value.trim().toLowerCase() === "new");
+
+/** A request's moment as its inspector says it: its clock to the millisecond, and beside it where it stands in the
+ * run, from the run's start (`+152 ms`), the moment every chart names. */
+export function recordTime(time: string, runStart?: string | null): string {
+  const at = date(time, "ms");
+  const ms = runStart ? new Date(time).getTime() - new Date(runStart).getTime() : Number.NaN;
+  return Number.isFinite(ms) && ms >= 0 ? `${at} · +${duration(ms)}` : at;
+}
+
 /** A request in full: status, timing, ids, then its parts: error, query, headers. */
-export function RecordView(props: { record: RequestRecord; onBack?: () => void; actions?: JSX.Element; /** the app's own, under the actions: the key's other requests */ more?: JSX.Element }) {
+export function RecordView(props: { record: RequestRecord; onBack?: () => void; actions?: JSX.Element; /** the app's own, under the actions: the key's other requests */ more?: JSX.Element; /** the run's start (its first operation's): the request's moment is said from it too */ runStart?: string | null }) {
   const r = () => props.record;
   const facts = (): [string, string][] =>
     [
-      [t("column.time"), date(r().time, "ms")],
+      [t("column.time"), recordTime(r().time, props.runStart)],
       [t("common.endpoint"), r().endpoint],
       [t("requests.latency"), duration(r().latencyMs)],
       ...(r().firstByteMs != null ? [[t("requests.firstByte"), duration(r().firstByteMs!)] as [string, string]] : []),
@@ -102,6 +114,8 @@ export function RecordView(props: { record: RequestRecord; onBack?: () => void; 
       // (sonde's own client counts its retries; a program's request is one
       // attempt, its retries other records: no "0" said of it)
       ...(r().retries > 0 ? [[t("requests.retries"), count(r().retries)] as [string, string]] : []),
+      // the first request its connection carried (no row where sonde did not mark it: a reused one, a run before 34.6)
+      ...(newConnection(r()) ? [[t("requests.connection"), t("requests.connectionNew")] as [string, string]] : []),
       ["x-amz-request-id", r().requestId ?? "—"],
       ["x-amz-id-2", r().hostId ?? "—"],
       [t("requests.region"), r().region ?? "—"],

@@ -458,7 +458,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
         </If>
       }
     >
-      {(r) => <RecordDetail path={props.path} record={r()} onBack={() => rec.set(null)} onRecord={chooseRequest} />}
+      {(r) => <RecordDetail path={props.path} record={r()} onBack={() => rec.set(null)} onRecord={chooseRequest} runStart={view()?.span?.start} />}
     </If>
   );
 

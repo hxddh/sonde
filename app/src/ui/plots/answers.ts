@@ -4,7 +4,7 @@
 
 import { bytes, change, cost, count, duration, percent, rate } from "../../format";
 import { t } from "../../i18n";
-import { FEW, sizeLabel } from "../../signals";
+import { concurrencySaid, FEW, sizeLabel, transportSaid } from "../../signals";
 import type { Profile, RunChange, Signals } from "../../types";
 import { groupName, sliceAt, slotMs } from "./system";
 
@@ -15,6 +15,10 @@ const requests = (b: Profile["rate"][number]) => b.ok + b.miss + b.client + b.se
 /** The mark a sentence that states a percentile carries when it is of fewer than `FEW` requests ("· of only 9
  * requests"), as the tile beside it does: a p95 of eight is one of eight, not a tail. Nothing for enough. */
 const few = (n: number): string => (n > 0 && n < FEW ? ` · ${t("plots.fewOf", { n: count(n) })}` : "");
+/** The same mark, for a legend or a line of its own. */
+export const fewMark = few;
+/** The requests a profile holds (a stretch's, when it is a stretch's own). */
+export const requestsIn = (p: Profile) => p.rate.reduce((n, b) => n + requests(b), 0);
 
 /** The busiest slice's requests as a rate, with its unit: "15 in 5 ms" in slices under a second, "120/s" from
  * slices of a second up (a count of a slice whose length is not said is no rate). */
@@ -43,7 +47,13 @@ export function timelineSaid(p: Profile, range?: [number, number] | null): strin
 }
 
 /** What ran at once: the most in flight, and when (of the stretch shown). */
-export function lanesSaid(p: Profile, domainMs?: [number, number] | null): string {
+export function lanesSaid(p: Profile, domainMs?: [number, number] | null, /** the run's signals: its mean in flight and its connections, said of the whole run (not of a zoom) */ s?: Signals | null): string {
+  const more = s && !domainMs ? concurrencySaid(s, p.meanInFlight) : "";
+  return [lanesPeak(p, domainMs), more].filter(Boolean).join(" · ");
+}
+
+/** The most in flight, and when (of the stretch shown). */
+function lanesPeak(p: Profile, domainMs?: [number, number] | null): string {
   let n = p.peakInFlight;
   let at = p.peakAtMs;
   if (domainMs) {
@@ -78,7 +88,10 @@ export function bytesSaid(s: Signals, range?: [number, number] | null): string {
   // the series are rates (a second's worth): a slice moved its rate times its length
   const per = s.binMs / 1000;
   const total = range ? [sent * per, got * per] : [s.bytes.upBytes, s.bytes.downBytes];
-  return t("bytesTime.text", { up: bytes(total[0]), down: bytes(total[1]), at: duration(slotMs(s, peak)) });
+  // of the whole run, where Rust counted them (34.7): the bytes read again, and what the listings returned
+  const again = !range && (s.bytes.readAgain ?? 0) > 0 ? t("bytesTime.readAgain", { size: bytes(s.bytes.readAgain!), pct: percent(s.bytes.readAgain! / Math.max(s.bytes.downBytes, 1)) }) : "";
+  const listed = !range && s.listing && s.listing.lists > 0 ? t("bytesTime.listed", { n: count(s.listing.lists), keys: count(s.listing.keys) }) : "";
+  return [t("bytesTime.text", { up: bytes(total[0]), down: bytes(total[1]), at: duration(slotMs(s, peak)) }), again, listed].filter(Boolean).join("; ");
 }
 
 /** A group of requests a table or chart reads (a kind of request, a prefix…). */
@@ -224,7 +237,10 @@ export function failuresSaid(s: Signals, range?: [number, number] | null, of: Si
   const whole = failing.reduce((k, x) => k + x.count, 0) === all.count;
   const what = all.counts.injected === all.count ? t("failures.bySonde") : whole && failing.length === 1 ? calledOf(failing[0]) : null;
   const said = what ? t(n === 2 ? "failures.textBoth" : "failures.textAll", { n: count(n), what, when }) : t("failures.text", { n: count(n), when });
-  return [said, again].filter(Boolean).join("; ");
+  // of the whole run, where Rust counted them (34.7): the time the failures took, and why requests got no answer
+  const took = !range && (all.failedMs ?? 0) > 0 ? t("signal.failedTook", { t: duration(all.failedMs!) }) : "";
+  const causes = !range ? transportSaid(of) : "";
+  return [said, took, causes, again].filter(Boolean).join("; ");
 }
 
 /** What share failed: of the stretch shown, and its worst slice. */
@@ -242,12 +258,34 @@ export function errorRateSaid(s: Signals, range?: [number, number] | null): stri
     if (n > 0 && f / n > worst.share) worst = { share: f / n, i };
   }
   if (failed === 0) return t("signal.noErrors");
+  // a handful has no rate worth drawing: how many of how many
+  if (all < FEW) return t("errorRate.textFew", { n: count(failed), of: count(all) });
   return t("errorRate.text", { pct: percent(failed / Math.max(all, 1)), peak: percent(worst.share), at: duration(slotMs(s, worst.i)) });
+}
+
+/** The run's answers, one row a status: an answer that came with S3's code and the same status that came with none
+ * (a HEAD's 404 has no body to carry one) are one row, under the code; two codes of one status stay two rows. `bare`:
+ * the row holds answers that came with no code, besides its code's. */
+export function statusRows(s: Signals): (Status & { bare?: boolean })[] {
+  const out: (Status & { bare?: boolean })[] = [];
+  for (const x of s.statuses) {
+    const same = out.filter((o) => o.status === x.status && x.status !== null);
+    const codes = new Set([...same.map((o) => o.code), x.code].filter((c) => c != null));
+    // the codeless joins the one coded row of its status (and a coded one joins a codeless row); two codes stay apart
+    const into = codes.size <= 1 && same.length === 1 ? same[0] : null;
+    if (!into) {
+      out.push({ ...x });
+      continue;
+    }
+    const merged = { ...into, code: into.code ?? x.code, count: into.count + x.count, injected: into.injected + x.injected, firstMs: Math.min(into.firstMs, x.firstMs), lastMs: Math.max(into.lastMs, x.lastMs), bare: true };
+    out[out.indexOf(into)] = merged;
+  }
+  return out;
 }
 
 /** What the store answered: the most frequent answer, and the next. */
 export function statusesSaid(s: Signals): string {
-  const all = [...s.statuses].sort((a, b) => b.count - a.count);
+  const all = statusRows(s).sort((a, b) => b.count - a.count);
   const n = all.reduce((k, x) => k + x.count, 0);
   if (!all.length || n === 0) return "";
   if (all.length === 1) return t("statuses.textAll", { n: count(n), called: calledOf(all[0]) });
@@ -256,9 +294,17 @@ export function statusesSaid(s: Signals): string {
 }
 
 /** What the requests cost: the dearest kind and its share of the whole. */
-export function costSaid(s: Signals): string {
+export function costSaid(s: Signals, /** the run's cost, its storage with it: what its deletes left behind is said */ c?: Profile["cost"] | null): string {
   const top = s.cost.kinds.filter((x) => x.cost > 0).sort((a, b) => b.cost - a.cost)[0];
-  return top ? t("costBy.text", { op: top.kind, pct: percent(top.share), total: cost(s.cost.amount, s.cost.currency) }) : "";
+  return [top ? t("costBy.text", { op: top.kind, pct: percent(top.share), total: cost(s.cost.amount, s.cost.currency) }) : "", c ? noncurrentSaid(c) : ""].filter(Boolean).join("; ");
+}
+
+/** What a versioned bucket keeps of what a run deleted: "3 deletes left noncurrent versions, 0.0040 USD a month
+ * until a lifecycle rule expires them". Nothing where it left none (or the run is from before the split). */
+export function noncurrentSaid(c: Profile["cost"]): string {
+  const st = c.storage;
+  if (!st || !(st.noncurrent > 0)) return "";
+  return t("cost.noncurrent", { n: count(st.noncurrent), size: bytes(st.noncurrentBytes), cost: cost(st.noncurrentPerMonth, c.currency) });
 }
 
 /** The run's money slice by slice: its requests, its bytes out as egress (none when free; what it would be when
@@ -307,8 +353,13 @@ export function flowsSaid(p: Profile): string {
 export function sizesSaid(s: Signals): string {
   const les = [...new Set([...s.sizes.request, ...s.sizes.response].map((b) => b.leBytes))];
   const n = (le: number) => (s.sizes.request.find((b) => b.leBytes === le)?.count ?? 0) + (s.sizes.response.find((b) => b.leBytes === le)?.count ?? 0);
-  const most = [...les].filter((le) => le > 0).sort((a, b) => n(b) - n(a))[0] ?? les[0];
-  return most === undefined ? "" : t("sizes.text", { size: sizeLabel(most), n: count(n(most)) });
+  const full = les.filter((le) => le > 0);
+  // bodies with nothing in them (a HEAD's, a DELETE's) are no size: the answer is of the bodies with content, and says so
+  const most = [...full].sort((a, b) => n(b) - n(a))[0];
+  if (most === undefined) return les.length ? t("sizes.textEmpty", { n: count(n(0)) }) : "";
+  const empty = n(0);
+  if (empty === 0) return t("sizes.text", { size: sizeLabel(most), n: count(n(most)) });
+  return t("sizes.textContent", { size: sizeLabel(most), n: count(n(most)), of: count(full.reduce((k, le) => k + n(le), 0)), empty: count(empty) });
 }
 
 /** How fast bodies moved: the median speed. */
@@ -323,7 +374,10 @@ export function chainsSaid(p: Profile): string {
 /** Which prefixes were busiest: the first by requests, and its busiest second. */
 export function prefixSaid(p: Profile): string {
   const top = p.prefixes.filter((x) => x.prefix !== "other").sort((a, b) => b.requests - a.requests)[0];
-  return top ? t("prefixUse.text", { prefix: top.prefix, value: t("prefixUse.requests", { n: count(top.requests) }), peak: count(top.peakPerSecond) }) : "";
+  if (!top) return "";
+  const value = t("prefixUse.requests", { n: count(top.requests) });
+  // a run under a second has no second to be busiest in: the most in one, said as a count
+  return p.wallMs < 1000 ? t("prefixUse.textBrief", { prefix: top.prefix, value }) : t("prefixUse.text", { prefix: top.prefix, value, peak: count(top.peakPerSecond) });
 }
 
 /** What a fault trial did: how many requests sonde answered in the store's place, how many the program sent again

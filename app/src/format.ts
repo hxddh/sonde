@@ -145,6 +145,10 @@ export function date(s: string | null | undefined, precision: "m" | "ms" = "m"):
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}${precision === "ms" ? fine : ""}`;
 }
 
+/** A decoder's words with the moments in them as every date is written: a format's own UTC stamp
+ * ("2026-12-01 07:04:06", as the CLI prints it) becomes `date()`'s ("Dec 1, 2026, 07:04"), the rest as it was. */
+export const datesIn = (text: string): string => text.replace(/\b(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?\b/g, (_, d: string, hms: string) => date(`${d}T${hms}Z`));
+
 /** A figure under a hundredth to two significant figures, written out however small: 0.0040, 0.00000026 (never
  * JavaScript's "2.6e-7", which `toPrecision` writes under a millionth). */
 function small(v: number): string {

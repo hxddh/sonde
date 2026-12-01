@@ -51,6 +51,8 @@ test("a shared page narrows its operations as the app does: a kind, an answer, a
   await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
   // an answer pressed in the statuses
   for (let i = 0; i < 30 && !app.shows("id:statuses"); i++) await app.scroll("id:time-pane", 300);
+  // (34.7) what S3 or HTTP calls an answer is its "Code", one row a status
+  expect(app.shows("id:statuses >> text:Code")).toBe(true);
   await app.press("id:statuses >> text:404 >> nth=0");
   await app.waitFor("id:operations");
   await app.waitFor("text:/^404.* · 4 of 5 operations$/");

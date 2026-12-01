@@ -15,6 +15,12 @@ pub struct Attempt {
     pub status: Option<u16>,
     /// A fault scenario answered it, not the store.
     pub injected: bool,
+    /// When it was sent, in ms from the call's first attempt (to the µs).
+    pub start_ms: f64,
+    /// How long the program waited after the attempt before it ended
+    /// before sending this one (its backoff, to the µs); none for the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<f64>,
 }
 
 /// The attempts of the SDK call `target` was one of, in order (its
@@ -39,12 +45,20 @@ pub fn attempts<'a>(
         return Vec::new();
     }
     all.sort_by_key(|(n, at, r)| (*n, *at, r.id));
+    let first = all.iter().map(|(_, at, _)| *at).min().unwrap_or(0);
+    let mut ended: Option<i64> = None;
     all.into_iter()
-        .map(|(attempt, _, r)| Attempt {
-            id: r.id,
-            attempt,
-            status: r.status,
-            injected: r.rare().injected.is_some(),
+        .map(|(attempt, at, r)| {
+            let wait_ms = ended.map(|end| (at - end).max(0) as f64 / 1000.0);
+            ended = Some(crate::profile::end_us(r));
+            Attempt {
+                id: r.id,
+                attempt,
+                status: r.status,
+                injected: r.rare().injected.is_some(),
+                start_ms: (at - first) as f64 / 1000.0,
+                wait_ms,
+            }
         })
         .collect()
 }
@@ -264,6 +278,14 @@ mod tests {
                 .map(|a| (a.id, a.attempt, a.status))
                 .collect::<Vec<_>>(),
             [(12, 1, Some(503)), (19, 2, Some(200))]
+        );
+        // when each was sent, and the wait after the first ended (5 ms) before the next
+        assert_eq!(
+            chain
+                .iter()
+                .map(|a| (a.start_ms, a.wait_ms))
+                .collect::<Vec<_>>(),
+            [(0.0, None), (300.0, Some(295.0))]
         );
         // a call of one attempt, and a request no SDK numbered: no chain
         assert!(attempts(&run[1], &run).is_empty());

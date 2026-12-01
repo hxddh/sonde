@@ -3,7 +3,7 @@
 // state at a chosen time.
 
 import { cleanup, List, Scroll, signal, Text, View } from "nsh";
-import { bytes, count, date } from "../format";
+import { bytes, count, date, datesIn } from "../format";
 import { type Key, t } from "../i18n";
 import { core } from "../phrases";
 import { api, asError, watch } from "../native";
@@ -50,7 +50,7 @@ function Replay(props: { job: string; layout: Layout }) {
               <Text class={TEXT.body}>
                 {t("layouts.stateAt", { time: date(new Date(at()).toISOString()) })} — {s().label}
               </Text>
-              <KeyValue rows={s().facts.map((f) => [core(f.labelText, f.label), core(f.valueText, f.value)])} />
+              <KeyValue rows={s().facts.map((f) => [core(f.labelText, f.label), datesIn(core(f.valueText, f.value))])} />
               <Each of={s().tables}>
                 {(tb) => (
                   <View class="gap-1">
@@ -188,7 +188,7 @@ export function Layouts() {
                   <Badge tone="info" label={t("layouts.notDecoded")} />
                 </View>
               </If>
-              <KeyValue rows={l().layout.facts.map((f) => [core(f.labelText, f.label), core(f.valueText, f.value)])} />
+              <KeyValue rows={l().layout.facts.map((f) => [core(f.labelText, f.label), datesIn(core(f.valueText, f.value))])} />
             </Card>
             <If when={l().layout.issues.length > 0}>
               <Card testID="layout-issues">

@@ -95,8 +95,15 @@ function family(e: Pick<EpisodeRow, "format" | "shape">): { label: string; class
   return k ? { label: k, class: e.shape === "multipart" ? "text-fmt-mpu" : "text-fmt-other" } : { label: "", class: "" };
 }
 
-/** How long an operation ran, in ms (a number: `duration` writes it). */
-export const episodeMs = (e: Pick<EpisodeRow, "start" | "end">) => time(e.end) - time(e.start);
+/** A moment's fraction of a second past its whole millisecond, as ISO text writes it to the µs or ns ("…:05.123456Z":
+ * 0.456): what `Date` drops. */
+const subMs = (iso: string) => {
+  const f = /\.(\d+)/.exec(iso)?.[1] ?? "";
+  return f.length > 3 ? Number(`0.${f.slice(3)}`) : 0;
+};
+/** How long an operation ran, in ms (a number: `duration` writes it): Rust's own to the µs where it sent it, else its
+ * two moments read to the µs as written — never to the millisecond, which said "0 ms" of a 0.2 ms operation. */
+export const episodeMs = (e: Pick<EpisodeRow, "start" | "end"> & { tookMs?: number }) => e.tookMs ?? Math.max(0, time(e.end) - time(e.start) + subMs(e.end) - subMs(e.start));
 
 /** The run's span in time: its first operation's start, its last one's end. */
 export function span(v: RunView): [number, number] {
@@ -129,6 +136,13 @@ export function runMeta(view: Pick<RunView, "header" | "profile" | "sdk">): stri
   return [view.header.endpoint, date(view.header.created), gitText(view.header.git), fromWhom(view)].filter(Boolean).join(" · ");
 }
 
+/** How long the program ran and how long before its first request, where Rust counted them (34.7): " · the program ran
+ * 2.1 s, 840 ms before its first request"; nothing for a run without them, or with no wait before its first. */
+export function programSaid(s: Pick<RunView["summary"], "programMs" | "beforeFirstMs">): string {
+  const parts = [s.programMs != null && s.programMs > 0 ? t("run.programRan", { t: duration(s.programMs) }) : "", s.beforeFirstMs != null && s.beforeFirstMs >= 1 ? t("run.beforeFirst", { t: duration(s.beforeFirstMs) }) : ""].filter(Boolean);
+  return parts.length ? ` · ${parts.join(", ")}` : "";
+}
+
 /** The time account's phrases said in its tooltip, not its line: where most of the time went (the program's own, or
  * moving bytes), the demo's times are indicative. */
 const ASIDE = ["time.program", "time.bytes", "time.indicative"];
@@ -154,7 +168,7 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
     if (!x) return "";
     const account = x.phrases.find((p) => p.key === "time.account");
     const rest = x.phrases.filter((p) => p !== account && !ASIDE.includes(p.key));
-    return account ? t("run.time", Object.fromEntries(Object.entries(account.args ?? {}).map(([k, v]) => [k, saidArg(k, v)]))) + say(rest, "") : capital(say(x.phrases, x.text));
+    return (account ? t("run.time", Object.fromEntries(Object.entries(account.args ?? {}).map(([k, v]) => [k, saidArg(k, v)]))) + say(rest, "") : capital(say(x.phrases, x.text))) + programSaid(props.view.summary);
   };
   const aside = () =>
     (props.view.time?.phrases ?? [])
@@ -164,14 +178,16 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
       .join(". ");
   const tiles = () => {
     const x = signalsOf(props.view);
-    return x ? signalTiles(x, props.view.summary.misses) : [];
+    return x ? signalTiles(x, props.view.summary.misses, props.view.profile?.meanInFlight) : [];
   };
   // each figure said with what it counts: "172 requests · 0% errors · median 1.4 ms · 71.5 KiB · 8 at once"
   const said = (x: SignalTile) =>
     x.id === "rate"
       ? t("run.bandRequests", { n: s().requests })
       : x.id === "errors"
-        ? t("run.foldedErrors", { v: x.value })
+        ? x.aside
+          ? t("run.foldedErrorsAside", { v: x.value, aside: x.aside })
+          : t("run.foldedErrors", { v: x.value })
         : x.value === t("signal.notTimed")
           ? x.value
           : x.id === "latency"
