@@ -28,8 +28,8 @@ pub async fn tour(s: &Arc<Sonde>, out: Option<PathBuf>, force: bool) -> anyhow::
             .unwrap_or_else(|| "tour".into());
         o.with_file_name(format!("{stem}-fixed.sonde"))
     });
-    if let Some(f) = &fixed_out {
-        refuse_existing(f, force)?;
+    if let (Some(f), Some(o)) = (&fixed_out, &out) {
+        super::record::refuse_existing_for(f, o, force)?;
     }
     let ep = sonde_core::demo::install(s)
         .await

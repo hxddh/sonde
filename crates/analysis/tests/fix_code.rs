@@ -723,7 +723,14 @@ fn every_java_fix_compiles_against_the_sdk() {
     // (offline: what is not in ~/.m2 is not there)
     let r = ran(Command::new("mvn")
         .current_dir(t.path())
-        .args(["-o", "-q", "-B", "dependency:build-classpath"])
+        // (by its coordinates, as CI fetched it: a prefix is resolved from
+        // metadata the fetch no longer asks for)
+        .args([
+            "-o",
+            "-q",
+            "-B",
+            "org.apache.maven.plugins:maven-dependency-plugin:build-classpath",
+        ])
         .arg(format!("-Dmdep.outputFile={}", jars.display())));
     let Some(classpath) = std::fs::read_to_string(&jars).ok().filter(|_| r.ok) else {
         return skipped(

@@ -274,7 +274,7 @@
         },
         "transfer": {
           "type": "object",
-          "description": "The bytes the store sent.",
+          "description": "The bytes the store sent on its bill (a 5xx answer's are not).",
           "properties": {
             "bytes": {
               "type": "integer"

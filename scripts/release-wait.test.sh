@@ -32,6 +32,7 @@ waits() {
   printf '%s\n' "$@" >"$t/answers"
   local status=0
   FAKE="$t" PATH="$t/bin:$PATH" REPO=o/r SHA=abc RELEASE_POLL_S=0 RELEASE_START_MIN="${START:-0}" \
+    RELEASE_RERUN_MIN="${RERUN:-0}" \
     RELEASE_WAIT_MIN="${WAIT:-120}" GITHUB_OUTPUT="$t/out" GITHUB_STEP_SUMMARY=/dev/null \
     timeout 10 bash "$here/release-wait.sh" >"$t/said" 2>&1 || status=$?
   echo "$status $(cat "$t/n") $(sed -n 's/^run=//p' "$t/out" 2>/dev/null)"
@@ -50,6 +51,11 @@ is "a running one is waited for, through an API that fails once" \
 is "a green run among failed ones is taken" "$(waits "5 completed failure;4 completed success")" "0 1 4"
 is "every run finished, none green: refused" "$(waits "5 completed failure;4 completed cancelled")" "1 1 "
 is "it says which" "$(grep -c 'actions/runs/5 failure' "$t/said")" 1
+is "a failed run re-run green is taken" \
+  "$(RERUN=1 waits "5 completed failure" "5 in_progress null" "5 completed success")" "0 3 5"
+is "it says it waits for the re-run" "$(grep -c 'waiting up to 1 minutes for a re-run' "$t/said")" 1
+is "a red run at the end of the wait is said as red" "$(RERUN=1 WAIT=0 waits "5 completed failure")" "1 1 "
+is "it says it failed" "$(grep -c 'title=CI failed' "$t/said")" 1
 is "no run of the commit: refused" "$(waits -)" "1 1 "
 is "it says how to make one" "$(grep -c 'run CI on it by hand' "$t/said")" 1
 is "a run that starts late is waited for" "$(START=1 waits - - "6 completed success")" "0 3 6"
