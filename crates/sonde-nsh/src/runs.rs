@@ -1680,6 +1680,42 @@ fn key_history_of(s: &RunFile, a: &Analysis, bucket: &str, key: &str) -> Vec<Jso
         .collect()
 }
 
+/// The SDK call a request was an attempt of (`amz-sdk-invocation-id`).
+fn call_of(r: &reqlog::Record) -> Option<String> {
+    r.request_headers()
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case("amz-sdk-invocation-id"))
+        .map(|h| h.value.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// [`Runs::request_context`]: the request's attempts and its object's
+/// coverage. A run kept lean holds no SDK's attempt headers in memory: its
+/// attempts are read from its file, the one call's alone.
+fn request_context_of(path: &str, id: u64) -> Result<JsonValue, String> {
+    let (s, lean) = cached_run(path)?;
+    let Some(target) = full_record(path, id)? else {
+        return Ok(json!({ "attempts": [], "coverage": null }));
+    };
+    let attempts = match call_of(&target) {
+        None => Vec::new(),
+        Some(_) if !lean => sonde_analysis::request::attempts(&target, s.records.iter()),
+        Some(call) => {
+            let mut same: Vec<reqlog::Record> = Vec::new();
+            sonde_analysis::share::each_record(Path::new(path), s.afresh, &mut |r| {
+                if call_of(&r).as_deref() == Some(call.as_str()) {
+                    same.push(r);
+                }
+                Ok(())
+            })
+            .map_err(err_msg)?;
+            sonde_analysis::request::attempts(&target, same.iter())
+        }
+    };
+    let coverage = sonde_analysis::request::coverage(&target, s.records.iter());
+    Ok(json!({ "attempts": to_json(attempts), "coverage": to_json(coverage) }))
+}
+
 /// Why a trial is not run where every run would write to one place.
 const SHARES_PLACE: &str = "no trial: the program writes, and neither {trial} in its command nor SONDE_TRIAL in its keys gives each run a place of its own (under a fault it would write where this run wrote)";
 
@@ -2067,6 +2103,23 @@ impl Runs {
         })
         .await
         .map_err(err_msg)?
+    }
+
+    /// What one request is part of, for its inspector: the attempts of the
+    /// SDK call it was one of (`attempts`, empty for a call of one), and how
+    /// the ranged reads of its object covered it (`coverage`, null unless
+    /// it is one of two or more). Off the interface's thread.
+    pub async fn request_context(path: String, id: f64) -> Result<JsonValue, String> {
+        tokio::task::spawn_blocking(move || request_context_of(&path, id as u64))
+            .await
+            .map_err(err_msg)?
+    }
+
+    /// What to try when `command` sent sonde nothing, as the CLI says it:
+    /// `{ head, intro, ways: [{ id, client, how }], keys }`, each a phrase.
+    pub fn no_requests(command: String) -> JsonValue {
+        let words: Vec<String> = command.split_whitespace().map(str::to_string).collect();
+        to_json(sonde_analysis::pointed::no_requests(&words))
     }
 
     /// A run's record as `aws s3api` (`cli`) or unsigned curl (`curl`),
@@ -3672,6 +3725,78 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(none, json!([]));
+    }
+
+    /// 34.6: the request inspector's chain of attempts and its object's coverage, and what an empty run says.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_request_has_its_calls_attempts_and_its_objects_ranged_reads() {
+        use reqlog::Sink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ctx.sonde");
+        let w = RunWriter::create(&path, &RunHeader::new("ep", "http://s3", "", None)).unwrap();
+        let rec = |id: u64, status: u16, req: Vec<reqlog::Header>, resp: Vec<reqlog::Header>| {
+            reqlog::Record {
+                id,
+                time: chrono::DateTime::from_timestamp_millis(1_700_000_000_000 + id as i64 * 100)
+                    .unwrap(),
+                method: "GET".into(),
+                kind: "GetObject".into(),
+                bucket: Some("b".into()),
+                key: Some("big.parquet".into()),
+                status: Some(status),
+                latency_ms: 5.0,
+                lists: reqlog::Lists {
+                    request_headers: req,
+                    response_headers: resp,
+                    ..Default::default()
+                }
+                .into(),
+                ..Default::default()
+            }
+        };
+        let attempt = |n: u32| {
+            vec![
+                reqlog::Header::new("amz-sdk-invocation-id", "call-1"),
+                reqlog::Header::new("amz-sdk-request", format!("attempt={n}; max=3")),
+            ]
+        };
+        let range = |a: u64, b: u64| {
+            (
+                vec![reqlog::Header::new("range", format!("bytes={a}-{b}"))],
+                vec![reqlog::Header::new(
+                    "content-range",
+                    format!("bytes {a}-{b}/1000"),
+                )],
+            )
+        };
+        w.write(&rec(12, 503, attempt(1), vec![]));
+        w.write(&rec(19, 200, attempt(2), vec![]));
+        let (q, a) = range(0, 599);
+        w.write(&rec(20, 206, q, a));
+        let (q, a) = range(400, 999);
+        w.write(&rec(21, 206, q, a));
+        w.flush().unwrap();
+        let p = path.to_string_lossy().into_owned();
+        let c = Runs::request_context(p.clone(), 19.0).await.unwrap();
+        let ids: Vec<u64> = c["attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ids, [12, 19]);
+        assert_eq!(c["attempts"][0]["status"], 503);
+        assert!(c["coverage"].is_null());
+        let c = Runs::request_context(p, 21.0).await.unwrap();
+        assert_eq!(c["attempts"], json!([]));
+        assert_eq!(c["coverage"]["size"], 1000);
+        assert_eq!(c["coverage"]["readBytes"], 1200);
+        assert_eq!(c["coverage"]["again"], 200);
+        // an empty run's ways, the command's own first, as phrases
+        let n = Runs::no_requests("s5cmd ls s3://b".into());
+        assert_eq!(n["ways"][0]["id"], "s5cmd");
+        assert_eq!(n["ways"][0]["how"]["key"], "pointed.s5cmd");
+        assert_eq!(n["head"]["key"], "noRequests.head");
     }
 
     #[test]

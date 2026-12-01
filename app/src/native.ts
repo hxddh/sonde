@@ -89,6 +89,10 @@ export const api = {
     split: async (path: string, by: T.SplitBy) => (await Runs.split(path, by)) as T.Split,
     /** Every request of one key, whatever its operation, in time order (the inspector's history). */
     keyHistory: async (path: string, bucket: string, key: string) => (await Runs.keyHistory(path, bucket, key)) as T.KeyRequest[],
+    /** What a request is part of: the attempts of its SDK call, and how the ranged reads of its object covered it. Off the interface's thread. */
+    requestContext: async (path: string, id: number) => (await Runs.requestContext(path, id)) as T.RequestContext,
+    /** What to try when a command sent sonde nothing, as the CLI says it (its own client's way first). */
+    noRequests: (command: string) => Runs.noRequests(command) as T.NoRequestsText,
     /** One request in full. Off the interface's thread (a large run's is read from its file). */
     record: async (path: string, id: number) => (await Runs.record(path, id)) as T.RequestRecord | null,
     /** A request as a command, written for a shell: this platform's unless one is named. */

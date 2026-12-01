@@ -87,7 +87,7 @@ export function RecordingNote(props: { url: string; exports: string }) {
 }
 
 /** An operation in the inspector, its requests read from its run (`episode`: whole, with every request's id). */
-export function OperationDetail(props: { path: string; episode: EpisodeRow; shared: string[]; onRecord: (id: number) => void; onBack?: () => void }) {
+export function OperationDetail(props: { path: string; episode: EpisodeRow; shared: string[]; onRecord: (id: number) => void; onBack?: () => void; /** a table Buckets' Layouts decodes: its root there */ onLayout?: () => void }) {
   const rows = () => {
     try {
       return api.runs.records(props.path, props.episode.records);
@@ -103,6 +103,7 @@ export function OperationDetail(props: { path: string; episode: EpisodeRow; shar
       rows={rows()}
       onRecord={props.onRecord}
       back={props.onBack ? <Button small variant="ghost" icon="chevron-left" label={t("common.back")} onPress={() => props.onBack?.()} testID="operation-back" /> : undefined}
+      actions={props.onLayout ? <Button small variant="outline" icon="boxes" label={t("runs.openLayout", { format: props.episode.format ?? "" })} onPress={() => props.onLayout?.()} testID="operation-layout" /> : undefined}
     />
   );
 }

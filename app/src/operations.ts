@@ -7,7 +7,7 @@
 // one `Operations`.
 
 import { batch, computed, signal, untracked } from "nsh";
-import type { Episode, EpisodeQuery, EpisodeRow, RunView, WholeRun } from "./types";
+import type { Episode, EpisodeQuery, EpisodeRow, RequestRecord, RunView, WholeRun } from "./types";
 
 /** What narrows and orders the operations: a query without its range. */
 export type OpQuery = Omit<EpisodeQuery, "offset" | "limit">;
@@ -63,8 +63,30 @@ export function viewOfWhole<T extends WholeRun>(d: T): Omit<T, "operations"> & R
   };
 }
 
-/** A whole run's operations, answered from memory as the bridge answers a paged one: the same order (ties by index), the same narrowing. */
-export function wholeOperations(view: () => RunView): Operations {
+/** S3's error code in an answer's body, as Rust reads it (`signals::s3_code`): `<Code>…</Code>`, else a word before a colon. */
+export function s3Code(body: string | null | undefined): string | null {
+  if (!body) return null;
+  const m = /<Code>([\s\S]*?)<\/Code>/.exec(body);
+  if (m) return m[1];
+  const at = body.indexOf(":");
+  const code = at < 0 ? "" : body.slice(0, at).trim();
+  return code && code.length <= 64 && /^[A-Za-z0-9._]+$/.test(code) ? code : null;
+}
+
+/** A request's folder with its bucket, as Rust names it (`profile::folder_of`): `b/logs/2026/`. */
+const folderOf = (r: Pick<RequestRecord, "bucket" | "key">) => {
+  const b = r.bucket ?? "";
+  const k = r.key ?? "";
+  const dir = k.includes("/") ? k.slice(0, k.lastIndexOf("/") + 1) : "";
+  return !b && !dir ? "/" : !b ? dir : `${b}/${dir}`;
+};
+
+/** A whole run's operations, answered from memory as the bridge answers a paged one: the same order (ties by index),
+ * the same narrowing. What narrows by an operation's requests (a kind, a status, a latency, a prefix) reads them
+ * from `records` (a shared page holds every one). A prefix is the longest of the run's prefixes a request's folder
+ * is under, "other" where it is under none (Rust counts by the groups behind the rows, which a page does not hold:
+ * a folder folded under one row and shown under another may differ). */
+export function wholeOperations(view: () => RunView, records?: () => Map<number, RequestRecord>): Operations {
   const query = signal<OpQuery>({});
   const all = () => view().operations;
   const t0 = computed(() => all().reduce((m, e) => Math.min(m, time(e.start)), Infinity));
@@ -74,6 +96,29 @@ export function wholeOperations(view: () => RunView): Operations {
     let list = q.finding === undefined ? all().map((_, i) => i) : [...(v.observations[q.finding]?.operations ?? [])];
     if (q.slice) list = list.filter((i) => time(all()[i].start) - t0() < q.slice![1] && time(all()[i].end) - t0() >= q.slice![0]);
     if (q.failed) list = list.filter((i) => all()[i].outcome.kind !== "ok");
+    const byId = records?.();
+    const sent = (i: number, ok: (r: RequestRecord) => boolean) =>
+      all()[i].records.some((id) => {
+        const r = byId?.get(id);
+        return !!r && ok(r);
+      });
+    if (q.kind !== undefined) list = list.filter((i) => sent(i, (r) => r.kind === q.kind));
+    if (q.status) {
+      const want = q.status;
+      list = list.filter((i) => sent(i, (r) => r.status === want.status && s3Code(r.errorBody) === (want.code ?? null)));
+    }
+    if (q.latency) {
+      const [lo, hi] = q.latency;
+      list = list.filter((i) => sent(i, (r) => r.latencyMs > lo && (hi === null || r.latencyMs <= hi)));
+    }
+    if (q.prefix !== undefined) {
+      const rows = (v.profile?.prefixes ?? []).map((x) => x.prefix).filter((x) => x !== "other");
+      const want = q.prefix;
+      // a row of the run's: the longest it is under; a stretch's (no row of them): every folder under it
+      const rowOf = (f: string) => rows.filter((x) => f.startsWith(x)).sort((a, b) => b.length - a.length)[0] ?? "other";
+      const under = rows.includes(want) || want === "other" ? (f: string) => rowOf(f) === want : (f: string) => f.startsWith(want);
+      list = list.filter((i) => sent(i, (r) => under(folderOf(r))));
+    }
     const text = q.text?.trim().toLowerCase();
     if (text) list = list.filter((i) => `${all()[i].title ?? ""} ${all()[i].notes.join(" ")}`.toLowerCase().includes(text));
     const by = (i: number) => (q.sort === "duration" ? time(all()[i].end) - time(all()[i].start) : q.sort === "requests" ? all()[i].requests : time(all()[i].start));

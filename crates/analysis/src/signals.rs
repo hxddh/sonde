@@ -510,7 +510,7 @@ const MIB: f64 = 1024.0 * 1024.0;
 
 /// S3's code in an error body: the XML's `<Code>`, or the word before the
 /// colon of "Code: message".
-fn s3_code(body: &str) -> Option<&str> {
+pub(crate) fn s3_code(body: &str) -> Option<&str> {
     if let Some(i) = body.find("<Code>") {
         let rest = &body[i + 6..];
         return rest.find("</Code>").map(|e| &rest[..e]);
