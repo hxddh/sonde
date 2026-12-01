@@ -710,7 +710,8 @@ pub struct Tracked {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Recent {
-    /// Its file name, and when it was recorded (RFC 3339).
+    /// Its file name (its path, for a run written elsewhere with `-o`), and
+    /// when it was recorded (RFC 3339).
     pub run: String,
     pub created: String,
     pub wall_ms: f64,
@@ -1314,10 +1315,17 @@ pub fn since_last(
                 .collect(),
         ),
     };
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    // a run in the runs folder by its file name; one written elsewhere
+    // with -o by its path: `a/r.sonde` and `b/r.sonde` are two runs (34.5.1
+    // kept one, and no noise band was ever known of such a program)
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let name = match path.file_name() {
+        Some(n) if path.parent().is_some_and(|d| canon(d) == canon(dir)) => {
+            n.to_string_lossy().into_owned()
+        }
+        Some(_) => canon(path).to_string_lossy().into_owned(),
+        None => String::new(),
+    };
     let created = header.created.to_rfc3339();
     // read, changed and kept under the index's lock: the app and the CLI
     // may record at once (nothing recorded here yet: a run written

@@ -386,8 +386,10 @@ pub fn scrub_command(command: &str) -> String {
 /// an option that names a secret (`--token …`).
 fn scrub_words(words: Vec<String>) -> Vec<String> {
     let mut after_secret = false;
-    // the word after a shell's `-c` (`-lc`, `-ec`) is a command of its own
+    // the word after a shell's `-c` (`-c`, `-lc`, `-ce`) is a command of its
+    // own; another program's `-c` takes an argument like any option
     let mut after_c = false;
+    let mut shell = false;
     words
         .into_iter()
         .map(|w| {
@@ -398,12 +400,43 @@ fn scrub_words(words: Vec<String>) -> Vec<String> {
             if hide {
                 return "…".to_string();
             }
-            after_secret = !w.contains('=') && names_secret(&w);
-            after_c =
-                w.len() >= 2 && w.starts_with('-') && !w.starts_with("--") && w.ends_with('c');
+            after_secret = !w.contains('=') && names_secret(&unquoted(&w));
+            let flags = w.len() >= 2
+                && w.starts_with('-')
+                && !w.starts_with("--")
+                && w[1..].chars().all(|c| c.is_ascii_alphabetic());
+            after_c = shell && flags && w.contains('c');
+            if is_separator(&w) {
+                shell = false;
+            } else if !w.starts_with('-') && !command && !is_assignment(&w) {
+                // the program a word goes to: the last word not an option
+                let base = w.rsplit(['/', '\\']).next().unwrap_or(&w);
+                shell = ["sh", "bash", "zsh", "dash", "ksh"].contains(&base);
+            }
             scrub_word(&w, command)
         })
         .collect()
+}
+
+/// A shell word as the program receives it: its quotes taken away and
+/// its escapes made (`'--password='secret` is `--password=secret`).
+fn unquoted(w: &str) -> String {
+    let mut out = String::with_capacity(w.len());
+    let mut quote: Option<char> = None;
+    let mut chars = w.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(q), c) if c == q => quote = None,
+            (None, '\\') | (Some('"'), '\\') => {
+                if let Some(n) = chars.next() {
+                    out.push(n);
+                }
+            }
+            (_, c) => out.push(c),
+        }
+    }
+    out
 }
 
 /// An option (`--api-key`, `-password`) whose name says it holds a secret.
@@ -439,10 +472,35 @@ fn scrub_word(w: &str, command: bool) -> String {
             {
                 return format!("{q}{name}=…{q}");
             }
-            let scrubbed = scrub_command(inner);
-            if scrubbed != shell_words(inner).join(" ") {
+            // a command in double quotes is read as the shell reads it, its
+            // escaped quotes quotes (`sh -c "etl --password=\"my secret\""`)
+            let inner = if q == '"' {
+                inner
+                    .replace("\\\\", "\u{0}")
+                    .replace("\\\"", "\"")
+                    .replace('\u{0}', "\\")
+            } else {
+                inner.to_string()
+            };
+            let scrubbed = scrub_command(&inner);
+            if scrubbed != shell_words(&inner).join(" ") {
+                let scrubbed = if q == '"' {
+                    scrubbed.replace('\\', "\\\\").replace('"', "\\\"")
+                } else {
+                    scrubbed
+                };
                 return format!("{q}{scrubbed}{q}");
             }
+        }
+    }
+    // a word quoted in pieces is the word they make (`'--password='secret`,
+    // `'--password=my '"secret"`): its name read so, its value hidden whole
+    if !command && w.contains(['\'', '"', '\\']) {
+        let plain = unquoted(w);
+        if let Some((name, _)) = plain.split_once('=')
+            && (is_assignment(&plain) || names_secret(name))
+        {
+            return format!("{name}=…");
         }
     }
     scrub_userinfo(w)
@@ -3237,6 +3295,39 @@ mod command_tests {
         assert_eq!(
             scrub_command("python 'my script.py' '--where=a b'"),
             "python 'my script.py' '--where=a b'"
+        );
+        // a word quoted in pieces is the word they make (34.5.1 kept these)
+        assert_eq!(
+            scrub_command("app '--password='secret -v"),
+            "app --password=… -v"
+        );
+        assert_eq!(
+            scrub_command(r#"app '--password=my '"secret" -v"#),
+            "app --password=… -v"
+        );
+        assert_eq!(scrub_command("app 'TOKEN'=abc"), "app TOKEN=…");
+        // escaped quotes in a double-quoted command are quotes to the shell
+        assert_eq!(
+            scrub_command(r#"sh -c "etl --password=\"my secret\"""#),
+            r#"sh -c "etl --password=…""#
+        );
+        assert_eq!(
+            scrub_command(r#"sh -c "TOKEN=\"a b\" python x.py""#),
+            r#"sh -c "TOKEN=… python x.py""#
+        );
+        // another program's `-c` is an option like any: its argument is one
+        assert_eq!(
+            scrub_command("etl -c '--password=my secret'"),
+            "etl -c '--password=…'"
+        );
+        // a shell's flags together, `c` among them, the script whole
+        assert_eq!(
+            scrub_command("sh -ce 'AWS_SECRET_ACCESS_KEY=xyz python3 job.py'"),
+            "sh -ce 'AWS_SECRET_ACCESS_KEY=… python3 job.py'"
+        );
+        assert_eq!(
+            scrub_command("env X=1 /bin/bash -xec 'etl --token abc'"),
+            "env X=… /bin/bash -xec 'etl --token …'"
         );
         assert_eq!(
             command_change(Some("etl --token abc"), Some("etl --token xyz")),

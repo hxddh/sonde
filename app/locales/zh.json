@@ -1674,6 +1674,7 @@
  "core.iceberg.orphans": "%{n} 个数据文件 (%{size}) 没有被任何快照引用：孤儿文件（写入失败，或已过期快照的文件未删除）；remove_orphan_files 可以回收它们",
  "core.iceberg.vector.past": "删除向量（偏移 %{offset}，%{size} 字节）超出了 %{key} 的末尾",
  "core.iceberg.expirable": "%{n} 个快照已超过 %{days} 天且没有被引用：expire_snapshots 会删除它们，并释放 %{files} 个文件中的 %{size}",
+ "core.iceberg.expirable.unread": "%{n} 个快照已超过 %{days} 天且没有被引用：expire_snapshots 会删除它们（能释放多少未知：有清单未能读取）",
  "core.iceberg.expirable.fact": "%{n}（最长保留 %{days} 天，至少保留 %{keep} 个）",
  "core.iceberg.snapshot": "快照 %{id} (%{op})",
  "core.iceberg.snapshot.detail": "%{n} 个有效文件",

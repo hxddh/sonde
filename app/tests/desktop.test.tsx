@@ -238,6 +238,19 @@ test("a command keeps its secrets out and its Windows paths whole; sonde's own r
   expect(scrubCommand("env 'TOKEN=a b' cmd")).toBe("env 'TOKEN=…' cmd");
   expect(scrubCommand("bash -lc 'TOKEN=a python x.py'")).toBe("bash -lc 'TOKEN=… python x.py'");
   expect(scrubCommand("python 'my script.py' '--where=a b'")).toBe("python 'my script.py' '--where=a b'");
+  // as program.rs hides them (34.5.1's app kept these): the word after an option naming a secret, a URL's password,
+  // a word quoted in pieces, escaped quotes in a double-quoted command; an object's `--key` is no secret
+  expect(scrubCommand("etl --password hunter2 --sse-customer-key k out")).toBe("etl --password … --sse-customer-key … out");
+  expect(scrubCommand("psql postgres://me:hunter2@db:5432/x --url=https://u:pw@h/p")).toBe("psql postgres://me:…@db:5432/x --url=https://u:…@h/p");
+  expect(scrubCommand("git clone https://me@h/r")).toBe("git clone https://me@h/r");
+  expect(scrubCommand("aws s3api get-object --key=foo/bar --key logs/a.txt out")).toBe("aws s3api get-object --key=foo/bar --key logs/a.txt out");
+  expect(scrubCommand("app '--password='secret -v")).toBe("app --password=… -v");
+  expect(scrubCommand(`app '--password=my '"secret" -v`)).toBe("app --password=… -v");
+  expect(scrubCommand(`sh -c "etl --password=\\"my secret\\""`)).toBe(`sh -c "etl --password=…"`);
+  expect(scrubCommand("sh -c 'etl --token abc s3://b/k'")).toBe("sh -c 'etl --token … s3://b/k'");
+  // another program's `-c` takes an argument; a shell's flags together keep its script whole
+  expect(scrubCommand("etl -c '--password=my secret'")).toBe("etl -c '--password=…'");
+  expect(scrubCommand("sh -ce 'AWS_SECRET_ACCESS_KEY=xyz python3 job.py'")).toBe("sh -ce 'AWS_SECRET_ACCESS_KEY=… python3 job.py'");
   expect(programOf("C:\\Python\\python.exe C:\\work\\etl.py")).not.toBeNull();
   expect(scrubCommand("C:\\Python\\python.exe C:\\work\\etl.py")).toBe("C:\\Python\\python.exe C:\\work\\etl.py");
   expect(ranCommand("python x.py")).toBe(true);

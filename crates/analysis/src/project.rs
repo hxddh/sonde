@@ -326,8 +326,8 @@ pub fn duration_text(text: &str) -> Option<f64> {
     n.trim()
         .parse::<f64>()
         .ok()
-        .filter(|v| v.is_finite() && *v >= 0.0)
         .map(|v| v * scale)
+        .filter(|v| v.is_finite() && *v >= 0.0)
 }
 
 /// "10 GiB", "500 MB", "2048" (bytes): a size as sonde writes it, in
@@ -373,8 +373,13 @@ pub fn size_bytes(name: &str, v: &toml::Value) -> Result<u64, String> {
 /// A duration as `sonde.toml` writes it: ms as a number, or "250ms", "2s".
 pub fn duration_ms(name: &str, v: &toml::Value) -> Result<f64, String> {
     match v {
-        toml::Value::Integer(n) => Ok(*n as f64),
-        toml::Value::Float(f) => Ok(*f),
+        // a time: 0 or more, and a number (`nan` failed every run, `inf`
+        // passed every one, `-1` failed every one)
+        toml::Value::Integer(n) if *n >= 0 => Ok(*n as f64),
+        toml::Value::Float(f) if f.is_finite() && *f >= 0.0 => Ok(*f),
+        toml::Value::Integer(_) | toml::Value::Float(_) => {
+            Err(format!("{name}: {v} is not a duration (ms, 0 or more)"))
+        }
         toml::Value::String(s) => {
             duration_text(s).ok_or_else(|| format!("{name}: {s:?} is not a duration"))
         }
@@ -494,5 +499,19 @@ mod tests {
         assert_eq!(duration_text("40"), Some(40.0));
         assert_eq!(duration_text("-1"), None);
         assert_eq!(duration_text("soon"), None);
+        // past what a number holds once in ms, as a number undefined or
+        // endless, or below 0: no time (34.5.1 read `max-waiting = nan`)
+        assert_eq!(duration_text("1e307s"), None);
+        for v in ["nan", "inf", "-1", "-0.5"] {
+            let t: toml::Value =
+                toml::from_str::<toml::Table>(&format!("x = {v}")).unwrap()["x"].clone();
+            assert!(duration_ms("max-waiting", &t).is_err(), "{v}");
+        }
+        assert_eq!(
+            duration_ms("max-waiting", &toml::Value::Integer(250)),
+            Ok(250.0)
+        );
+        let p = parse("[check]\nmax-waiting = nan\n").unwrap();
+        assert!(p.file.check.budget().is_err());
     }
 }

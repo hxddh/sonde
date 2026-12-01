@@ -2594,102 +2594,112 @@ impl Runs {
             let tolerance = project
                 .tolerance
                 .map_or(sonde_analysis::program::DEFAULT_TOLERANCE, |t| t / 100.0);
-            let check = match &base {
-                Some(b) if b.to_string_lossy() != path => {
-                    let read = |p: &str| -> Result<_, String> {
-                        let s = open_run(p)?;
-                        let pr = sonde_analysis::profile::profile(
-                            &s.records,
-                            &crate::state::request_prices_for(&s.header.endpoint),
-                        );
-                        let ob = sonde_analysis::episode::observations_of(
-                            &s.header,
-                            &s.records,
-                            &episodes(&s.records),
-                        );
-                        let pt = sonde_analysis::program::run_point(
-                            p,
-                            &s.header.created.to_rfc3339(),
-                            &s.records,
-                            &pr,
-                            &ob,
-                        );
-                        Ok((pt, s, pr, ob))
-                    };
-                    let (rp, rs, rpr, mut rob) = read(&path)?;
-                    let (bp, bs, bpr, bob) = read(&b.to_string_lossy())?;
-                    // held as `sonde check` holds it: its project's [check]
-                    // (its budget, its known findings, what it keeps on
-                    // purpose, its tolerance), and a demo run's times not
-                    sonde_analysis::program::mark_expected(&mut rob, &project.expect);
-                    let budget = sonde_analysis::program::Budget {
-                        tolerance: Some(tolerance),
-                        // (a limit that does not read, which `sonde check`
-                        // refuses, is not held; the findings known still are)
-                        ..project
-                            .budget()
-                            .unwrap_or_else(|_| sonde_analysis::program::Budget {
-                                known: project.known(),
-                                ..Default::default()
-                            })
-                    }
-                    .timed_by(&rs.header, Some(&bs.header));
-                    let mut c = sonde_analysis::program::check(
-                        (&rp, &rs.records, &rpr, &rob),
-                        Some((&bp, &bs.records, &bpr, &bob)),
-                        &budget,
+            // a baseline other than the run, else the project's budget and
+            // known findings alone, as `sonde check` holds a run with none
+            let other = base.as_ref().filter(|b| b.to_string_lossy() != path);
+            let alone = project.budget().unwrap_or_default();
+            let holds = alone.max_requests.is_some()
+                || alone.max_waiting_ms.is_some()
+                || alone.max_errors.is_some()
+                || alone.max_transfer.is_some()
+                || project.known().is_some();
+            let check = if other.is_some() || holds {
+                let read = |p: &str| -> Result<_, String> {
+                    let s = open_run(p)?;
+                    let pr = sonde_analysis::profile::profile(
+                        &s.records,
+                        &crate::state::request_prices_for(&s.header.endpoint),
                     );
-                    // a run that failed or sent nothing has its findings gone
-                    // for that reason: no tightening is made of it (as `check`)
-                    if c.empty || sonde_analysis::fixloop::failed(Path::new(&path)).is_some() {
-                        c.loose.clear();
-                    }
-                    // the same check as a pull request's comment, with what the run
-                    // went through to pass against its baseline (as `check` writes it)
-                    let md = sonde_analysis::program::check_comment(
-                        &c,
-                        &sonde_analysis::program::Comment {
-                            currency: &rp.currency,
-                            findings: &rob,
-                            points: Some((&rp, Some(&bp))),
+                    let ob = sonde_analysis::episode::observations_of(
+                        &s.header,
+                        &s.records,
+                        &episodes(&s.records),
+                    );
+                    let pt = sonde_analysis::program::run_point(
+                        p,
+                        &s.header.created.to_rfc3339(),
+                        &s.records,
+                        &pr,
+                        &ob,
+                    );
+                    Ok((pt, s, pr, ob))
+                };
+                let (rp, rs, rpr, mut rob) = read(&path)?;
+                let baseline = other.map(|b| read(&b.to_string_lossy())).transpose()?;
+                // held as `sonde check` holds it: its project's [check]
+                // (its budget, its known findings, what it keeps on
+                // purpose, its tolerance), and a demo run's times not
+                sonde_analysis::program::mark_expected(&mut rob, &project.expect);
+                let budget = sonde_analysis::program::Budget {
+                    tolerance: baseline.is_some().then_some(tolerance),
+                    // (a limit that does not read, which `sonde check`
+                    // refuses, is not held; the findings known still are)
+                    ..project
+                        .budget()
+                        .unwrap_or_else(|_| sonde_analysis::program::Budget {
+                            known: project.known(),
                             ..Default::default()
-                        },
-                    );
-                    // the new warnings as phrases too, each the run's finding it reads as, so the
-                    // app says them in its language (empty: said as they read)
-                    let mut said = c.new_warnings.clone();
-                    let mut phrases: Vec<_> = c
-                        .new_warnings
-                        .iter()
-                        .map(|w| {
-                            rob.iter()
-                                .find(|o| o.level == "warn" && &o.text == w)
-                                .map(|o| o.phrases.clone())
-                                .unwrap_or_default()
                         })
-                        .collect();
-                    // a finding `[check.findings]` does not know, or more of
-                    // one, is said as the finding it is, as a new warning is
-                    // (not as a row of its own: it has no figure of the run's)
-                    for g in &c.findings {
-                        let o = rob
-                            .iter()
-                            .find(|o| sonde_analysis::profile::finding_identity(o) == g.identity);
-                        let text = o.map_or(g.text.clone(), |o| o.text.clone());
-                        if !said.contains(&text) {
-                            said.push(text);
-                            phrases.push(o.map(|o| o.phrases.clone()).unwrap_or_default());
-                        }
-                    }
-                    let mut check = json!(c);
-                    check["newWarnings"] = json!(said);
-                    check["newWarningPhrases"] = json!(phrases);
-                    if let Some(rows) = check["verdicts"].as_array_mut() {
-                        rows.retain(|v| v["what"] != "findings");
-                    }
-                    Some((check, md))
                 }
-                _ => None,
+                .timed_by(&rs.header, baseline.as_ref().map(|b| &b.1.header));
+                let mut c = sonde_analysis::program::check(
+                    (&rp, &rs.records, &rpr, &rob),
+                    baseline
+                        .as_ref()
+                        .map(|(bp, bs, bpr, bob)| (bp, &bs.records[..], bpr, &bob[..])),
+                    &budget,
+                );
+                // a run that failed or sent nothing has its findings gone
+                // for that reason: no tightening is made of it (as `check`)
+                if c.empty || sonde_analysis::fixloop::failed(Path::new(&path)).is_some() {
+                    c.loose.clear();
+                }
+                // the same check as a pull request's comment, with what the run
+                // went through to pass against its baseline (as `check` writes it)
+                let md = sonde_analysis::program::check_comment(
+                    &c,
+                    &sonde_analysis::program::Comment {
+                        currency: &rp.currency,
+                        findings: &rob,
+                        points: Some((&rp, baseline.as_ref().map(|b| &b.0))),
+                        ..Default::default()
+                    },
+                );
+                // the new warnings as phrases too, each the run's finding it reads as, so the
+                // app says them in its language (empty: said as they read)
+                let mut said = c.new_warnings.clone();
+                let mut phrases: Vec<_> = c
+                    .new_warnings
+                    .iter()
+                    .map(|w| {
+                        rob.iter()
+                            .find(|o| o.level == "warn" && &o.text == w)
+                            .map(|o| o.phrases.clone())
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                // a finding `[check.findings]` does not know, or more of
+                // one, is said as the finding it is, as a new warning is
+                // (not as a row of its own: it has no figure of the run's)
+                for g in &c.findings {
+                    let o = rob
+                        .iter()
+                        .find(|o| sonde_analysis::profile::finding_identity(o) == g.identity);
+                    let text = o.map_or(g.text.clone(), |o| o.text.clone());
+                    if !said.contains(&text) {
+                        said.push(text);
+                        phrases.push(o.map(|o| o.phrases.clone()).unwrap_or_default());
+                    }
+                }
+                let mut check = json!(c);
+                check["newWarnings"] = json!(said);
+                check["newWarningPhrases"] = json!(phrases);
+                if let Some(rows) = check["verdicts"].as_array_mut() {
+                    rows.retain(|v| v["what"] != "findings");
+                }
+                Some((check, md))
+            } else {
+                None
             };
             let (check, markdown) = match check {
                 Some((c, md)) => (Some(c), Some(md)),

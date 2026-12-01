@@ -114,31 +114,69 @@ function runsCode(value: string): boolean {
   return false;
 }
 
+/** An option (`--api-key`, `-password`) whose name says it holds a secret. A bare `--key` is an object's key
+ * (`aws s3api get-object --key …`): kept. As program.rs's `names_secret`. */
+function namesSecret(option: string): boolean {
+  const name = option.toLowerCase().replace(/^-+/, "");
+  return option.startsWith("-") && (/secret|password|passwd|token|credential/.test(name) || (name.endsWith("key") && name !== "key"));
+}
+
+/** A shell word as the program receives it: its quotes taken away and its escapes made (`'--password='secret` is
+ * `--password=secret`). As program.rs's `unquoted`. */
+function unquoted(w: string): string {
+  let out = "";
+  let quote: string | null = null;
+  for (let i = 0; i < w.length; i++) {
+    const c = w[i];
+    if (!quote && (c === "'" || c === '"')) quote = c;
+    else if (quote && c === quote) quote = null;
+    else if (c === "\\" && quote !== "'") out += w[++i] ?? "";
+    else out += c;
+  }
+  return out;
+}
+
+/** `scheme://user:password@host` with the password hidden. */
+function scrubUserinfo(w: string): string {
+  return w.replace(/(:\/\/)([^/?#\s@]*)@/g, (all, sep: string, info: string) => {
+    const at = info.indexOf(":");
+    return at < 0 ? all : `${sep}${info.slice(0, at)}:…@`;
+  });
+}
+
 /** A word with any secret in it hidden: a variable's value, an option that
- * names a secret (`--password=…`), and both inside a quoted command given
- * to a shell (`sh -c 'KEY=… python x.py'`). A value the shell runs
- * something to make (`TOKEN="$(curl … | sh)"`) is kept whole: hiding it
- * would hide a command. Any other quoted word is one argument, its value
- * to the closing quote (`'--password=my secret'` is `'--password=…'`);
- * `command` says the word follows a shell's `-c`. */
+ * names a secret (`--password=…`), a URL's password (`https://me:…@host`),
+ * and these inside a quoted command given to a shell (`sh -c 'KEY=… python
+ * x.py'`), its escaped quotes read as the shell reads them. A value the
+ * shell runs something to make (`TOKEN="$(curl … | sh)"`) is kept whole:
+ * hiding it would hide a command. Any other quoted word is one argument,
+ * its value to the closing quote (`'--password=my secret'` is
+ * `'--password=…'`), and a word quoted in pieces is the word they make
+ * (`'--password='secret` is `--password=…`); `command` says the word
+ * follows a shell's `-c`. As program.rs's `scrub_word`. */
 function scrubWord(word: string, command = false): string {
   const eq = word.indexOf("=");
   if (eq > 0 && !runsCode(word.slice(eq + 1))) {
     const name = word.slice(0, eq);
-    if (ASSIGNMENT.test(word)) return `${name}=…`;
-    if (name.startsWith("-") && /secret|password|passwd|token|key|credential/i.test(name)) return `${name}=…`;
+    if (ASSIGNMENT.test(word) || namesSecret(name)) return `${name}=…`;
   }
   for (const q of ["'", '"']) {
-    if (word.length >= 2 && word.startsWith(q) && word.endsWith(q) && word.includes("=")) {
-      const inner = word.slice(1, -1);
+    if (word.length >= 2 && word.startsWith(q) && word.endsWith(q)) {
+      let inner = word.slice(1, -1);
       const at = inner.indexOf("=");
       const name = inner.slice(0, at);
-      const secret = ASSIGNMENT.test(inner) || (name.startsWith("-") && /secret|password|passwd|token|key|credential/i.test(name));
-      if (!command && at > 0 && secret && !runsCode(inner.slice(at + 1))) return `${q}${name}=…${q}`;
-      return `${q}${scrubCommand(inner)}${q}`;
+      if (!command && at > 0 && (ASSIGNMENT.test(inner) || namesSecret(name)) && !runsCode(inner.slice(at + 1))) return `${q}${name}=…${q}`;
+      if (q === '"') inner = inner.replace(/\\\\/g, "\u0000").replace(/\\"/g, '"').replace(/\u0000/g, "\\");
+      const scrubbed = scrubCommand(inner);
+      if (scrubbed !== exactText(inner.trim())) return `${q}${q === '"' ? scrubbed.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : scrubbed}${q}`;
     }
   }
-  return word;
+  if (!command && /['"\\]/.test(word)) {
+    const plain = unquoted(word);
+    const at = plain.indexOf("=");
+    if (at > 0 && !runsCode(word) && (ASSIGNMENT.test(plain) || namesSecret(plain.slice(0, at)))) return `${plain.slice(0, at)}=…`;
+  }
+  return scrubUserinfo(word);
 }
 
 /** sonde's own words where a command would be: a replay, a watch of logs, an import. */
@@ -163,12 +201,17 @@ export function commandLine(command: string): string {
 export function scrubCommand(command: string): string {
   let out = "";
   let i = 0;
-  // the word after a shell's `-c` (`-lc`) is a command of its own
+  // the word after a shell's `-c` (`-c`, `-lc`, `-ce`) is a command of its own; another program's `-c` takes an
+  // argument like any option. The word after an option that names a secret (`--token abc`) is hidden.
   let afterC = false;
+  let afterSecret = false;
+  let shell = false;
   const text = exactText(command.trim());
   while (i < text.length) {
     // a word starts here: an assignment's value runs to the word's end, quotes included
     if (/\s/.test(text[i]) || ";|&".includes(text[i])) {
+      // a separator ends the word after a secret, and the program
+      if (!/\s/.test(text[i])) afterSecret = shell = afterC = false;
       out += text[i++];
       continue;
     }
@@ -185,8 +228,12 @@ export function scrubCommand(command: string): string {
       j++;
     }
     const word = text.slice(i, j);
-    out += scrubWord(word, afterC);
-    afterC = /^-[^-]*c$/.test(word);
+    const command = afterC;
+    const hide = afterSecret && !word.startsWith("-");
+    afterSecret = !hide && !word.includes("=") && namesSecret(unquoted(word));
+    afterC = !hide && shell && /^-[A-Za-z]*c[A-Za-z]*$/.test(word);
+    if (!hide && !word.startsWith("-") && !command && !ASSIGNMENT.test(word)) shell = /^(sh|bash|zsh|dash|ksh)$/.test(word.split(/[/\\]/).pop() ?? "");
+    out += hide ? "…" : scrubWord(word, command);
     i = j;
   }
   return out;

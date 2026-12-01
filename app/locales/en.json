@@ -1674,6 +1674,7 @@
  "core.iceberg.orphans": "%{n} data files (%{size}) are referenced by no snapshot: orphans (failed writes, or files of expired snapshots not deleted); remove_orphan_files reclaims them",
  "core.iceberg.vector.past": "deletion vector at %{offset} (%{size} bytes) lies past the end of %{key}",
  "core.iceberg.expirable": "%{n} snapshots are older than %{days} days and not referenced: expire_snapshots would drop them and free %{size} in %{files} files",
+ "core.iceberg.expirable.unread": "%{n} snapshots are older than %{days} days and not referenced: expire_snapshots would drop them (what it frees is not known: a manifest did not read)",
  "core.iceberg.expirable.fact": "%{n} (max age %{days} d, keep %{keep})",
  "core.iceberg.snapshot": "snapshot %{id} (%{op})",
  "core.iceberg.snapshot.detail": "%{n} live files",

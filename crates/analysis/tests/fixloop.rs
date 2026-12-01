@@ -1102,6 +1102,37 @@ fn a_runs_time_is_judged_against_the_noise_of_runs_with_no_fix_between() {
     assert!(c.within_noise, "{c:#?}");
 }
 
+/// Runs written with `-o` under one name in folders of their own
+/// (`out/1/r.sonde`, `out/2/r.sonde`) are each one of the program's runs:
+/// 34.5.1 kept them by file name, each the last one's, and no band was
+/// ever known.
+#[test]
+fn runs_of_one_name_written_elsewhere_have_a_noise_band() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let mut last = None;
+    for (minute, every) in [(1, 30), (2, 31), (3, 30)] {
+        let (_, header) = job(dir.path(), minute);
+        let folder = out.path().join(minute.to_string());
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("r.sonde");
+        let records = hot_every(12, every);
+        write_run(&path, &header, &records);
+        sonde_analysis::index::set(&path, sonde_analysis::index::Change::Exit(0));
+        sonde_analysis::index::note_elsewhere(dir.path(), &path);
+        last = fixloop::since_last(
+            dir.path(),
+            &path,
+            &header,
+            &records,
+            run_of(&records),
+            &|_: &str| RequestPrices::default(),
+        );
+    }
+    let c = last.unwrap().change.unwrap();
+    assert!(c.noise_ms.is_some(), "{c:#?}");
+}
+
 /// 33.0: the band was the largest move from one run to the next, so a time
 /// drifting up 11 ms a run (a cache filling, a table growing) had a band of
 /// 11 ms though its runs were 44 ms apart, and the next 11 ms were told
