@@ -72,19 +72,18 @@ test("a program that runs a while is read as it goes: its terminal beside its op
   expect(app.shows("id:run-shape")).toBe(true);
 });
 
-test("a program that sends sonde nothing: how each SDK is pointed at it", async () => {
+test("a program that sends sonde nothing on the demo's store: that alone, as `sonde run` says it", async () => {
   const app = await demo();
   await app.type("id:run-command", "echo nothing to store");
   // (the button follows the field a frame later)
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   await app.waitFor("id:run-no-requests", { timeout: 20000 });
-  // what `sonde run` says, line for line: the same phrases; a command that names no client is pointed to every
-  // client's way, not given twelve of them (34.7.0)
-  expect(app.shows("text:Nothing reached sonde: the program sent it no requests.")).toBe(true);
-  expect(app.shows("text:/docs\\/recording\\.md/")).toBe(true);
-  expect(app.shows("text:s5cmd")).toBe(false);
-  expect(app.shows("text:/^Credentials must be the ones sonde set/")).toBe(true);
+  // what `sonde run` says on the demo's store: that it sent nothing, alone; its program was the reader's to point,
+  // not a client's to set (a store of their own is told each client's way, `runs.noRequests`)
+  expect(app.shows("text:Nothing reached sonde: the program sent no S3 request.")).toBe(true);
+  expect(app.shows("text:/docs\\/recording\\.md/")).toBe(false);
+  expect(app.shows("text:/^Credentials must be the ones sonde set/")).toBe(false);
   // not kept: said, and the command bar takes its place, still saying why
   await app.waitFor("text:/will not be kept/", { timeout: 5000 });
   await app.wait(9000);
