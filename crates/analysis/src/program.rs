@@ -38,7 +38,7 @@ pub fn command_change(a: Option<&str>, b: Option<&str>) -> Option<String> {
     let (a, b) = (a?, b?);
     let words = |c: &str| -> Vec<String> {
         let c = shell_inner(c);
-        scrub_words(shell_words(&c))
+        scrub_words(shell_words(&c), 0)
             .iter()
             .map(|w| without_trial(&unquote(w)))
             .flat_map(|w| w.split_whitespace().map(String::from).collect::<Vec<_>>())
@@ -379,12 +379,21 @@ pub fn file_stem(name: Option<&str>, command: Option<&str>) -> Option<String> {
 /// The command with the value of every variable it sets hidden
 /// (`AWS_SECRET_ACCESS_KEY=…`), quoted values whole: what may leave the machine.
 pub fn scrub_command(command: &str) -> String {
-    scrub_words(shell_words(command)).join(" ")
+    scrub_at(command, 0)
+}
+
+/// How deep a quoted command in a quoted command is read as one: past it,
+/// a word is a word (`sh -c "bash -c '…'"` is two; a hundred nested quotes
+/// read each in the one around it took seconds, a fuzz find in 34.6.0).
+const NESTED_MOST: u8 = 3;
+
+fn scrub_at(command: &str, depth: u8) -> String {
+    scrub_words(shell_words(command), depth).join(" ")
 }
 
 /// Words with any secret in them hidden ([`scrub_word`]), and the word after
 /// an option that names a secret (`--token …`).
-fn scrub_words(words: Vec<String>) -> Vec<String> {
+fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
     let mut after_secret = false;
     // the word after a shell's `-c` (`-c`, `-lc`, `-ce`) is a command of its
     // own; another program's `-c` takes an argument like any option
@@ -413,7 +422,7 @@ fn scrub_words(words: Vec<String>) -> Vec<String> {
                 let base = w.rsplit(['/', '\\']).next().unwrap_or(&w);
                 shell = ["sh", "bash", "zsh", "dash", "ksh"].contains(&base);
             }
-            scrub_word(&w, command)
+            scrub_word(&w, command, depth)
         })
         .collect()
 }
@@ -457,7 +466,7 @@ fn names_secret(option: &str) -> bool {
 /// other quoted word is one argument, its value to the closing quote
 /// (`'--password=my secret'`, as a run's command quotes an argument with a
 /// space in it, is `'--password=…'`).
-fn scrub_word(w: &str, command: bool) -> String {
+fn scrub_word(w: &str, command: bool, depth: u8) -> String {
     if let Some((name, _)) = w.split_once('=')
         && (is_assignment(w) || names_secret(name))
     {
@@ -472,6 +481,9 @@ fn scrub_word(w: &str, command: bool) -> String {
             {
                 return format!("{q}{name}=…{q}");
             }
+            if depth >= NESTED_MOST {
+                break;
+            }
             // a command in double quotes is read as the shell reads it, its
             // escaped quotes quotes (`sh -c "etl --password=\"my secret\""`)
             let inner = if q == '"' {
@@ -482,7 +494,7 @@ fn scrub_word(w: &str, command: bool) -> String {
             } else {
                 inner.to_string()
             };
-            let scrubbed = scrub_command(&inner);
+            let scrubbed = scrub_at(&inner, depth + 1);
             if scrubbed != shell_words(&inner).join(" ") {
                 let scrubbed = if q == '"' {
                     scrubbed.replace('\\', "\\\\").replace('"', "\\\"")
@@ -3328,6 +3340,16 @@ mod command_tests {
         assert_eq!(
             scrub_command("env X=1 /bin/bash -xec 'etl --token abc'"),
             "env X=… /bin/bash -xec 'etl --token …'"
+        );
+        // quotes in quotes a hundred deep are read no deeper than a few: at
+        // once (a fuzz find, 34.6.0: over 30 s)
+        let nested = r#"""""""""""""""""""""""""""""""""""l""""""""""=""""""""""""""""""""""""""" """"""""""""#.repeat(20);
+        let at = std::time::Instant::now();
+        let _ = scrub_command(&nested);
+        assert!(
+            at.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            at.elapsed()
         );
         assert_eq!(
             command_change(Some("etl --token abc"), Some("etl --token xyz")),

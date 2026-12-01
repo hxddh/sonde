@@ -154,7 +154,7 @@ function scrubUserinfo(w: string): string {
  * `'--password=…'`), and a word quoted in pieces is the word they make
  * (`'--password='secret` is `--password=…`); `command` says the word
  * follows a shell's `-c`. As program.rs's `scrub_word`. */
-function scrubWord(word: string, command = false): string {
+function scrubWord(word: string, command = false, depth = 0): string {
   const eq = word.indexOf("=");
   if (eq > 0 && !runsCode(word.slice(eq + 1))) {
     const name = word.slice(0, eq);
@@ -166,8 +166,10 @@ function scrubWord(word: string, command = false): string {
       const at = inner.indexOf("=");
       const name = inner.slice(0, at);
       if (!command && at > 0 && (ASSIGNMENT.test(inner) || namesSecret(name)) && !runsCode(inner.slice(at + 1))) return `${q}${name}=…${q}`;
+      // (a quoted command in a quoted command is read as one this deep: past it, a word is a word)
+      if (depth >= NESTED_MOST) break;
       if (q === '"') inner = inner.replace(/\\\\/g, "\u0000").replace(/\\"/g, '"').replace(/\u0000/g, "\\");
-      const scrubbed = scrubCommand(inner);
+      const scrubbed = scrubAt(inner, depth + 1);
       if (scrubbed !== exactText(inner.trim())) return `${q}${q === '"' ? scrubbed.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : scrubbed}${q}`;
     }
   }
@@ -199,6 +201,13 @@ export function commandLine(command: string): string {
  * tooltip or a notification shows. Never what stands beside the button that
  * runs the command: that is `exactText` of all of it. */
 export function scrubCommand(command: string): string {
+  return scrubAt(command, 0);
+}
+
+/** How deep a quoted command in a quoted command is read as one (program.rs's `NESTED_MOST`). */
+const NESTED_MOST = 3;
+
+function scrubAt(command: string, depth: number): string {
   let out = "";
   let i = 0;
   // the word after a shell's `-c` (`-c`, `-lc`, `-ce`) is a command of its own; another program's `-c` takes an
@@ -233,7 +242,7 @@ export function scrubCommand(command: string): string {
     afterSecret = !hide && !word.includes("=") && namesSecret(unquoted(word));
     afterC = !hide && shell && /^-[A-Za-z]*c[A-Za-z]*$/.test(word);
     if (!hide && !word.startsWith("-") && !command && !ASSIGNMENT.test(word)) shell = /^(sh|bash|zsh|dash|ksh)$/.test(word.split(/[/\\]/).pop() ?? "");
-    out += hide ? "…" : scrubWord(word, command);
+    out += hide ? "…" : scrubWord(word, command, depth);
     i = j;
   }
   return out;

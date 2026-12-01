@@ -243,6 +243,22 @@ pub fn redact_url(raw: &str) -> String {
 /// token, an SSE-C key), and presign parameters anywhere in the text. An
 /// element cut open (a body cut at its limit) is masked to the end.
 pub fn redact_text(text: &str) -> String {
+    // once more until nothing changes (a few passes at most): a malformed
+    // body (a tag's attribute holding `>`, an element in an element) can
+    // read otherwise once part of it is masked, and redacting what this
+    // made must change nothing (security.md; fuzz finds, 34.6.0)
+    let mut out = redact_text_once(text);
+    for _ in 0..4 {
+        let again = redact_text_once(&out);
+        if again == out {
+            break;
+        }
+        out = again;
+    }
+    out
+}
+
+fn redact_text_once(text: &str) -> String {
     let mut out = text.to_string();
     for tag in [
         "SignatureProvided",
@@ -478,6 +494,8 @@ mod tests {
             // a key id that decodes to a line break (the fuzz target's second find)
             "htt\u{10}\0\0\u{fffd}\0\0WS4-?X-Amz-Credential=%0A\u{1}\0\0s\u{fffd}%2-Tok\u{fffd}n-Amz-edentibl`=KAI1A%2-$F1=1",
             "x X-Amz-Credential=AK%20IA%26XYZ%25Q%2Fscope y",
+            // an element whose tag's attribute holds `<` and `>` (a third find)
+            "<\0\u{1}\0\u{2}<AWSAccessKeyId\n\0csMP\0\0\0\0\"SigVAWS<\0\0\0\0\0>\"\0\0\0\0'\u{fffd}\0c\0\0\0\0\0\0'%\0\0\u{7}\"SigVAW\u{fffd}4AW)\0\0\0\0\u{fffd}><AWSAccec/Cod<e>ode><AWSAccessKeyId>AE</AWSAccessKeyId>\u{fffd}AWo<AWSAcces\0ec/ec\0OOOOOOOOOOH?tp\01\0OOO\u{fffd}OOOOOOOOOOOOOOOOOOOOOOOOOOs<Err:",
         ] {
             let once = redact_text(text);
             assert_eq!(redact_text(&once), once, "{text} -> {once}");
