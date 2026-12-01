@@ -829,6 +829,55 @@ async fn every_json_output_is_as_its_schema_says() {
         // one table of the kinds of request: `waiting.byKind`
         assert!(summary["summary"].get("kinds").is_none(), "{summary}");
         holds("show", &summary);
+        // each kind's throttled and given-up requests, and a split row's
+        // bytes, as the store answered them: 503 SlowDown, a 500 not retried
+        let failing = concat!(
+            "79a5 lake [06/Feb/2031:00:00:38 +0000] 192.0.2.3 - 3E58 REST.GET.OBJECT t/b \"GET /lake/t/b HTTP/1.1\" 503 SlowDown 0 4096 12 10 \"-\" \"boto3/1.34\" - x SigV4 ECDHE AuthHeader lake.s3.amazonaws.com TLSv1.3 - -\n",
+            "79a5 lake [06/Feb/2031:00:00:39 +0000] 192.0.2.3 - 3E59 REST.GET.OBJECT t/c \"GET /lake/t/c HTTP/1.1\" 500 InternalError 0 4096 12 10 \"-\" \"boto3/1.34\" - x SigV4 ECDHE AuthHeader lake.s3.amazonaws.com TLSv1.3 - -\n",
+        );
+        let (_, run) =
+            sonde_analysis::import::import(&format!("{}{failing}", line.repeat(30)), "failing")
+                .unwrap();
+        let f = b.path("failing.sonde");
+        sonde_analysis::import::save(&run, &f).unwrap();
+        let f = f.to_str().unwrap();
+        let shown = b.json(&["show", f, "-f", "json"], 0).await;
+        holds("show", &shown);
+        let get = shown["waiting"]["byKind"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["kind"] == "GetObject" && g["missed"] == false)
+            .unwrap_or_else(|| panic!("{}", shown["waiting"]));
+        assert_eq!(get["throttled"], 1, "{get}");
+        assert_eq!(get["gaveUp"], 2, "{get}");
+        let by = b.json(&["show", f, "--by", "kind", "-f", "json"], 0).await;
+        holds("show-by", &by);
+        let row = &by["split"]["rows"][0];
+        assert_eq!(row["bytesDown"], 30 * 4096, "{row}");
+        assert_eq!(row["bytesUp"], 0, "{row}");
+        // its figures rounded as every `show -f json` (34.5.0 wrote 21.718843000000003)
+        fn fractions(v: &serde_json::Value, key: &str, out: &mut Vec<String>) {
+            match v {
+                serde_json::Value::Object(m) => m.iter().for_each(|(k, x)| fractions(x, k, out)),
+                serde_json::Value::Array(a) => a.iter().for_each(|x| fractions(x, key, out)),
+                serde_json::Value::Number(n) if n.is_f64() => {
+                    let t = n.to_string();
+                    let digits = t
+                        .split(['e', 'E'])
+                        .next()
+                        .unwrap_or(&t)
+                        .replace(['.', '-'], "");
+                    if digits.trim_start_matches('0').len() > 7 {
+                        out.push(format!("{key} = {t}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut long = Vec::new();
+        fractions(&by["split"], "split", &mut long);
+        assert!(long.is_empty(), "{long:?}");
         // an imported log's month, at the rate of its span
         assert!(summary["month"].is_null() || summary["month"]["from"] == "log");
     }

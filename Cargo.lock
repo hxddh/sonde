@@ -685,7 +685,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "decoders"
-version = "34.5.0"
+version = "34.5.1"
 dependencies = [
  "apache-avro",
  "async-trait",
@@ -1895,7 +1895,7 @@ dependencies = [
 
 [[package]]
 name = "probes"
-version = "34.5.0"
+version = "34.5.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -2055,7 +2055,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reqlog"
-version = "34.5.0"
+version = "34.5.1"
 dependencies = [
  "chrono",
  "parking_lot",
@@ -2311,7 +2311,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s3raw"
-version = "34.5.0"
+version = "34.5.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -2333,7 +2333,7 @@ dependencies = [
  "rustls",
  "serde",
  "sha1",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -2529,9 +2529,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -2637,7 +2637,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-analysis"
-version = "34.5.0"
+version = "34.5.1"
 dependencies = [
  "base64",
  "bytes",
@@ -2657,7 +2657,7 @@ dependencies = [
  "s3raw",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "sonde-fmt",
  "sonde-proxy",
  "syn 2.0.119",
@@ -2668,7 +2668,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-cli"
-version = "34.5.0"
+version = "34.5.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2701,7 +2701,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-core"
-version = "34.5.0"
+version = "34.5.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2719,7 +2719,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "sonde-fmt",
  "tempfile",
  "tokio",
@@ -2732,14 +2732,14 @@ dependencies = [
 
 [[package]]
 name = "sonde-fmt"
-version = "34.5.0"
+version = "34.5.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "sonde-nsh"
-version = "34.5.0"
+version = "34.5.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2763,7 +2763,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-proxy"
-version = "34.5.0"
+version = "34.5.1"
 dependencies = [
  "base64",
  "bytes",
@@ -2899,9 +2899,9 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.16.0"
+version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cae92eb1b204bfd239b5c463e1bd2c3ce4913d2d3abfb5c64f5cfee9d65e5c68"
+checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
 dependencies = [
  "serde",
  "slotmap",

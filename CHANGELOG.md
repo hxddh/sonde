@@ -2,6 +2,40 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [34.5.1] - 2026-11-30
+
+What 34.5.0 said now holds everywhere, its next steps work as written, and a release survives a flaky job. No
+field, flag or word is added.
+
+### Fixed
+
+- **A diagnosis kept on purpose comes last with a trial's findings too**; the app's History holds a run as `check`
+  does (the project's budget, known findings, `expect`, tolerance and the demo rule); a real run's finding by its
+  times alone is held against a demo baseline, and a demo run's is neither written by `check --init` nor said to be
+  tightened.
+- **The figures agree**: the percentiles and the latency histogram read times as `byKind` does; a 5xx's bytes and
+  count are not billed, as its request is not; a store of one's own stores every class for nothing; a trial's
+  injected 503 is not counted as throttling in `byKind` or `check`; `show --by -f json` is rounded.
+- **Next steps that work as written**: `show`'s text names `verify` with its `--fault`; a trial's own run is
+  recorded again as its clean run under that fault; `-o` refused names a free name beside the file;
+  `endpoints test` tells credentials this machine lacks from a store that does not answer, with the endpoint's own
+  URL; `endpoints list` with none says what `run` records through; a fix with no sonde.toml names `check --init`;
+  the head line says how many errors were given up when all were; `run --trial` ends with a `next:` line; the
+  tour's run names no step of the reader's.
+- **The TLS handshake's 10 s** is for other machines (`--allow-remote`), as documented; this machine's programs wait
+  as they did before 34.5.0.
+- **CI**: a release waits up to 45 minutes for a failed job's re-run instead of failing; a pull request that changes
+  the app runs its tour on macOS and Windows too; Maven names plugins by their coordinates; cargo-deny is pinned;
+  the demo's timing test measures the requests the fix removed. sha2 0.11.3 (0.11.2 was yanked), taffy 0.16.1.
+
+### 中文
+
+- 修复：运行带有试验结果时，标为预期的诊断同样排在最后；应用历史与 `check` 用同一套方式检查运行（项目的预算、已知发现、`expect`、容差以及 demo 规则）；基线是 demo 运行时，真实运行中只靠耗时判断的发现照样卡 CI；demo 运行中的这类发现不再被 `check --init` 写入，也不再被提示收紧。
+- 修复：各处数字一致：百分位和时延直方图与 `byKind` 采用同一套时长；5xx 的字节和次数与其请求一样不计费；自建存储的任何存储类别都为 0；试验注入的 503 不再在 `byKind` 和 `check` 中算作限流；`show --by -f json` 的数字已取整。
+- 修复：下一步照做即可：`show` 文本给出带 `--fault` 的 `verify`；试验运行文件给出的是原始运行加上该故障的命令；`-o` 文件已存在时同时给出旁边可用的文件名；`endpoints test` 区分本机缺少凭据和存储没有应答，并使用端点自己的 URL；`endpoints list` 为空时说明 `run` 默认用什么录制；修好后还没有 sonde.toml 时提示 `check --init`；错误全部最终放弃时首行同样注明；`run --trial` 以 `next:` 行结尾；导览运行不再提示重新录制。
+- 修复：TLS 握手的 10 秒限制只针对其他机器（`--allow-remote`），与文档一致；本机程序与 34.5.0 之前一样不受限。
+- 修复：CI：发布时 CI 失败会等待最多 45 分钟让重跑通过，而不是直接放弃；改动应用的 PR 也在 macOS 和 Windows 上跑截图；Maven 按完整坐标调用插件；固定 cargo-deny 版本；demo 计时测试改为衡量修复去掉的那些请求。sha2 升至 0.11.3（0.11.2 已被撤回），taffy 升至 0.16.1。
+
 ## [34.5.0] - 2026-11-30
 
 The figures right, the loops closed where they broke, and the readers bounded. Nothing stable is removed or redefined.

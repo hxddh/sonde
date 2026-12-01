@@ -725,18 +725,21 @@ impl Proxy {
                 let acceptor = acceptor.clone();
                 tokio::spawn(async move {
                     // a TLS connection opens with a handshake record (22),
-                    // and is through it in a while: a peer that opens one and
-                    // says nothing holds no descriptor for good
+                    // and, from another machine (`--allow-remote`), is
+                    // through it in a while: a peer that opens one and says
+                    // nothing holds no descriptor for good. This machine's
+                    // own programs wait as long as they like.
+                    let within = handshake_within(&shared.cfg);
                     let mut first = [0u8; 1];
                     let handshake = acceptor.is_some()
                         && matches!(
-                            tokio::time::timeout(HANDSHAKE, stream.peek(&mut first)).await,
+                            tokio::time::timeout(within, stream.peek(&mut first)).await,
                             Ok(Ok(1)) if first[0] == 0x16
                         );
                     match acceptor.filter(|_| handshake) {
                         Some(a) => {
                             if let Ok(Ok(tls)) =
-                                tokio::time::timeout(HANDSHAKE, a.accept(stream)).await
+                                tokio::time::timeout(within, a.accept(stream)).await
                             {
                                 serve(shared, tls, stopping).await;
                             }
@@ -920,9 +923,19 @@ pub fn raise_open_files() {
 
 /// Serves one connection until it closes, or until the proxy stops: then
 /// the request it is on is answered and recorded first.
-/// How long a connection may take to say it is TLS and get through its
-/// handshake.
+/// How long a connection from another machine (`--allow-remote`) may take
+/// to say it is TLS and get through its handshake.
 const HANDSHAKE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long a connection may take to get through its handshake: from this
+/// machine alone, as long as it likes (as before 34.5.0).
+fn handshake_within(cfg: &ProxyConfig) -> std::time::Duration {
+    if cfg.allow_remote {
+        HANDSHAKE
+    } else {
+        std::time::Duration::MAX
+    }
+}
 
 /// How long a request's head may take to come, from another machine.
 const HEADER_READ: std::time::Duration = std::time::Duration::from_secs(30);
@@ -3356,6 +3369,19 @@ impl Drop for Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 34.5.0 gave this machine's own programs 10 s to get through TLS's
+    /// handshake, too: the limit is for other machines (`--allow-remote`).
+    #[test]
+    fn only_another_machine_is_held_to_the_handshakes_time() {
+        let local = ProxyConfig::default();
+        assert_eq!(handshake_within(&local), std::time::Duration::MAX);
+        let remote = ProxyConfig {
+            allow_remote: true,
+            ..Default::default()
+        };
+        assert_eq!(handshake_within(&remote), HANDSHAKE);
+    }
 
     /// A key that is not text and the key of text its record reads as are
     /// told apart: the path says which it is, and a record that could be

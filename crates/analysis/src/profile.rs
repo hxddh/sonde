@@ -213,13 +213,16 @@ pub const LATENCY_EDGES: [f64; 15] = [
     f64::INFINITY,
 ];
 
-/// The store asked the program to slow down.
+/// The store asked the program to slow down: the store, not sonde in its
+/// place (a trial's injected 503 is counted as injected, as `signals`
+/// counts it, in every figure).
 pub(crate) fn throttled(r: &Record) -> bool {
-    matches!(r.status, Some(503 | 429))
-        || r.rare()
-            .error_body
-            .as_deref()
-            .is_some_and(|b| b.contains("<Code>SlowDown</Code>"))
+    r.rare().injected.is_none()
+        && (matches!(r.status, Some(503 | 429))
+            || r.rare()
+                .error_body
+                .as_deref()
+                .is_some_and(|b| b.contains("<Code>SlowDown</Code>")))
 }
 
 /// Requests in flight from `t_ms` on.
@@ -303,7 +306,7 @@ pub struct Cost {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Transfer {
-    /// Bytes the store sent (its answers' bodies).
+    /// Bytes the store sent on its bill (its answers' bodies; a 5xx's is not).
     pub bytes: u64,
     /// Whether they are on the bill: `charged` (read from outside the
     /// region), `free` (read in it, or a store with no egress fee),
@@ -1208,11 +1211,11 @@ pub fn billed(r: &Record) -> bool {
 }
 
 /// What one request costs: its price, and the bytes it read when they
-/// are charged ([`Egress::Charged`]); nothing when it never reached the
-/// store.
+/// are charged ([`Egress::Charged`]); nothing when it is not on the
+/// store's bill ([`billed`]).
 pub fn price(r: &Record, prices: &RequestPrices) -> f64 {
     let out = match prices.egress() {
-        Egress::Charged if reached_store(r) => out_bytes(r),
+        Egress::Charged if billed(r) => out_bytes(r),
         _ => 0,
     };
     request_price(r, prices) + prices.out(out)
@@ -1368,7 +1371,8 @@ pub fn prefix_stats(
 pub fn cost_of(records: &[Record], prices: &RequestPrices, stored: &crate::stored::Stored) -> Cost {
     let mut c = Cost::none(prices);
     let mut out = 0u64;
-    for r in records.iter().filter(|r| reached_store(r)) {
+    // what the store bills: no 5xx (as [`request_price`] says it)
+    for r in records.iter().filter(|r| billed(r)) {
         match class(r) {
             Class::Write => c.writes += 1,
             Class::Read => c.reads += 1,
@@ -1529,16 +1533,18 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     let transfer_counts = prices.egress() != Egress::Free;
     for r in records {
         let i = tl.bin_of(r);
-        took[filled[i]] = r.latency_ms;
+        // the time it took as every figure reads it (none past the ceiling,
+        // none below 0, none undefined): the percentiles, the histogram
+        // and the grid agree with `byKind`
+        let ms = crate::signals::took_ms(r);
+        took[filled[i]] = ms;
         filled[i] += 1;
-        *grid
-            .entry((i, latency_bucket(crate::signals::took_ms(r))))
-            .or_default() += 1;
+        *grid.entry((i, latency_bucket(ms))).or_default() += 1;
         let b = &mut rate[i];
         b.throttled += usize::from(throttled(r));
         b.bytes_up += r.request_bytes.get().unwrap_or(0);
         b.bytes_down += r.response_bytes.get().unwrap_or(0);
-        if reached_store(r) {
+        if billed(r) {
             b.requests_cost += request_price(r, prices);
             if transfer_counts {
                 b.transfer_cost += prices.out(out_bytes(r));
@@ -1652,9 +1658,8 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         // the slowest first, the records' order among equals: picked, not
         // all sorted
         let slower = |a: &usize, b: &usize| {
-            records[*b]
-                .latency_ms
-                .total_cmp(&records[*a].latency_ms)
+            crate::signals::took_ms(&records[*b])
+                .total_cmp(&crate::signals::took_ms(&records[*a]))
                 .then(a.cmp(b))
         };
         let mut by_ms: Vec<usize> = (0..records.len()).collect();
@@ -1769,9 +1774,6 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     // the distribution, every request in it (not a sample)
     // (the slices' latencies are every request's)
     let mut all = took;
-    for v in &mut all {
-        *v = v.max(0.0);
-    }
     all.sort_unstable_by(f64::total_cmp);
     let q = |p: f64| percentile(&all, p);
     let mut latency: Vec<LatencyBucket> = LATENCY_EDGES
@@ -3991,6 +3993,54 @@ mod injected {
             Header::new("x-sonde-store-status", "200"),
         ];
         assert!(billed(&lost) && price(&lost, &prices) > 0.0);
+        // nor its body's bytes, nor its count (34.5.0 counted both)
+        let mut get = put(503);
+        (get.method, get.kind) = ("GET".into(), "GetObject".into());
+        get.response_bytes = 300.into();
+        let mut ok = put(200);
+        (ok.method, ok.kind) = ("GET".into(), "GetObject".into());
+        ok.response_bytes = 4096.into();
+        let p = profile(&[get, ok], &prices);
+        assert_eq!((p.cost.reads, p.cost.transfer.bytes), (1, 4096));
+    }
+
+    /// A trial's injected 503 is sonde's, not the store's slowing the
+    /// program: no figure counts it as throttled (34.5.0's `byKind` did,
+    /// while `signals` said 0).
+    #[test]
+    fn an_injected_slowdown_is_not_throttling() {
+        let mut r = Record {
+            method: "GET".into(),
+            kind: "GetObject".into(),
+            status: Some(503),
+            ..Default::default()
+        };
+        assert!(throttled(&r));
+        r.rare_mut().injected = Some("slowdown".into());
+        assert!(!throttled(&r));
+        let p = profile(&[r], &RequestPrices::default());
+        assert_eq!(p.groups[0].throttled, 0);
+        assert_eq!(p.rate.iter().map(|b| b.throttled).sum::<usize>(), 0);
+    }
+
+    /// One time read as every figure reads it: a latency past the ceiling,
+    /// or not a number, is the same in the percentiles as in `byKind`.
+    #[test]
+    fn the_percentiles_read_times_as_by_kind_does() {
+        let at = |ms: f64| Record {
+            method: "GET".into(),
+            kind: "GetObject".into(),
+            status: Some(200),
+            latency_ms: ms,
+            ..Default::default()
+        };
+        let p = profile(
+            &[at(f64::NAN), at(1e18), at(5.0)],
+            &RequestPrices::default(),
+        );
+        assert_eq!(p.p99_ms, p.groups[0].p99_ms);
+        assert!(p.p99_ms <= reqlog::MAX_LATENCY_MS, "{}", p.p99_ms);
+        assert_eq!(p.p50_ms, p.groups[0].p50_ms);
     }
 
     #[test]

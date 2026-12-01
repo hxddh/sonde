@@ -109,7 +109,7 @@ runs-per-month = 720      # how often it runs: cost and savings said a month (cl
 [check]                   # `sonde check`: cli.md
 max-requests = 5000
 max-errors = 0
-max-transfer = "50 GiB"   # bytes the store sent
+max-transfer = "50 GiB"   # bytes the store sent (a 5xx's, unbilled, not)
 baseline = "auto"
 
 [check.findings]          # the findings the project knows, by count (`check --init` writes it): more fails

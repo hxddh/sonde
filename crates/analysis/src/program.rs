@@ -690,7 +690,7 @@ impl RunFigures {
             }
         }
         self.cost += crate::profile::price(r, &self.prices);
-        if crate::profile::reached_store(r) {
+        if crate::profile::billed(r) {
             self.bytes_out += crate::profile::out_bytes(r);
         }
         self.latencies.push(crate::signals::took_ms(r));
@@ -757,15 +757,36 @@ pub struct Budget {
     /// one whose count rose, fails the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known: Option<std::collections::BTreeMap<String, usize>>,
-    /// The run's times are not meaningful (the built-in demo store's): no
-    /// row holds its waiting, to a budget or to a baseline.
+    /// The run's times are not meaningful (the built-in demo store's), or
+    /// its baseline's: no row holds its waiting, to a budget or to a
+    /// baseline ([`Budget::timed_by`]).
     #[serde(skip)]
     pub untimed: bool,
+    /// The run itself is on the built-in demo store: a finding made of its
+    /// times alone is not held either ([`by_time_alone`]). A real run's is,
+    /// though its baseline be a demo run.
+    #[serde(skip)]
+    pub demo_run: bool,
+}
+
+impl Budget {
+    /// What of a run's times is held, by where it and its baseline ran:
+    /// the built-in demo store's times are not meaningful (`run --demo`
+    /// says so). `check` and the app's History hold a run the same way.
+    pub fn timed_by(
+        mut self,
+        run: &crate::run::RunHeader,
+        base: Option<&crate::run::RunHeader>,
+    ) -> Self {
+        self.demo_run = run.endpoint == "demo";
+        self.untimed = self.demo_run || base.is_some_and(|b| b.endpoint == "demo");
+        self
+    }
 }
 
 /// A finding made of a run's times alone: requests one after another that
 /// at once would have taken less (`obs.serial`). Not held of a run whose
-/// times are not meaningful ([`Budget::untimed`]).
+/// times are not meaningful ([`Budget::demo_run`]).
 pub fn by_time_alone(o: &Observation) -> bool {
     o.kind == "obs.serial"
 }
@@ -1261,7 +1282,7 @@ pub fn check(
     // a demo run's times are not meaningful: a finding made of its times
     // alone is not held either (a slower runner would find it)
     let timed_only: Vec<Observation>;
-    let held_findings: &[Observation] = if budget.untimed {
+    let held_findings: &[Observation] = if budget.demo_run {
         timed_only = run
             .3
             .iter()
@@ -1277,6 +1298,11 @@ pub fn check(
         // what is gone is read of every finding: one not held (a demo run's
         // by its times) is still there, and not to be taken out
         loose_ones = loose(run.3, known);
+        // nor one of a demo run's times alone said to be tightened: its
+        // count is its runner's
+        if budget.demo_run {
+            loose_ones.retain(|g| crate::profile::kind_of(&g.identity) != "obs.serial");
+        }
         limit("findings", findings.len() as f64, 0.0, "budget");
     }
     let mut new_warnings = Vec::new();
@@ -2526,7 +2552,7 @@ mod tests {
         serial.level = "warn";
         serial.text = "11 requests ran one after another".into();
         let found = [serial];
-        let held = |untimed: bool| {
+        let held = |untimed: bool, demo_run: bool| {
             check(
                 (&p, &hot, &pr, &found),
                 Some((&p, &hot, &pr, &[])),
@@ -2534,14 +2560,20 @@ mod tests {
                     known: Some(std::collections::BTreeMap::new()),
                     tolerance: Some(0.1),
                     untimed,
+                    demo_run,
                     ..Default::default()
                 },
             )
         };
-        let timed = held(false);
+        let timed = held(false, false);
         assert_eq!(timed.findings.len(), 1);
         assert_eq!(timed.new_warnings.len(), 1);
-        let demo = held(true);
+        // a real run against a demo baseline: its waiting is not held, its
+        // finding is (34.5.0 let it go)
+        let on_demo = held(true, false);
+        assert_eq!(on_demo.findings.len(), 1, "{on_demo:#?}");
+        assert_eq!(on_demo.new_warnings.len(), 1, "{on_demo:#?}");
+        let demo = held(true, true);
         assert!(
             demo.findings.is_empty() && demo.new_warnings.is_empty(),
             "{demo:#?}"
@@ -2557,10 +2589,26 @@ mod tests {
                     11,
                 )])),
                 untimed: true,
+                demo_run: true,
                 ..Default::default()
             },
         );
         assert!(kept.loose.is_empty(), "{kept:#?}");
+        // gone on a demo run (a faster runner): not to be tightened either
+        let gone = check(
+            (&p, &hot, &pr, &[]),
+            None,
+            &Budget {
+                known: Some(std::collections::BTreeMap::from([(
+                    "obs.serial|".to_string(),
+                    11,
+                )])),
+                untimed: true,
+                demo_run: true,
+                ..Default::default()
+            },
+        );
+        assert!(gone.loose.is_empty(), "{gone:#?}");
     }
 
     #[test]

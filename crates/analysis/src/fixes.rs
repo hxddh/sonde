@@ -1660,7 +1660,7 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
         records
             .iter()
             .zip(&marks)
-            .filter(|(r, m)| still_read(**m) && crate::profile::reached_store(r))
+            .filter(|(r, m)| still_read(**m) && crate::profile::billed(r))
             .map(|(r, _)| r)
     };
     // (a poll's requests go, not its time: [`saves_time`])
@@ -1718,7 +1718,7 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
         - fewer_cost;
     let bytes_left: u64 = left()
         .chain(moved())
-        .filter(|r| crate::profile::reached_store(r))
+        .filter(|r| crate::profile::billed(r))
         .map(crate::profile::out_bytes)
         .sum();
     Some(WhatIf {
