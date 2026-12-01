@@ -207,11 +207,20 @@ pub fn redact_url(raw: &str) -> String {
                 if red == v {
                     pair.to_string()
                 } else {
-                    let enc: String = percent_encoding::utf8_percent_encode(
-                        &red,
-                        percent_encoding::NON_ALPHANUMERIC,
-                    )
-                    .to_string();
+                    let encode = |t: &str| {
+                        percent_encoding::utf8_percent_encode(t, percent_encoding::NON_ALPHANUMERIC)
+                            .to_string()
+                    };
+                    // a credential's scope is written encoded already
+                    // ([`redact_query_value`]): its key id alone is encoded
+                    // here (34.5.1 encoded the scope twice, and a `%` in it
+                    // grew a `25` each time it was redacted)
+                    let enc = match red.split_once('/') {
+                        Some((id, scope)) if decoded_k.eq_ignore_ascii_case("x-amz-credential") => {
+                            format!("{}/{scope}", encode(id))
+                        }
+                        _ => encode(&red),
+                    };
                     // keep the mask readable: it never needs to round-trip
                     let enc = if red.contains(MASK) { red.clone() } else { enc };
                     format!("{k}={enc}")
@@ -432,6 +441,9 @@ mod tests {
         for raw in [
             "http://h/?X-Amz-Credential=a%2F%26Signature%3Dz",
             "http://h/?X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request",
+            // a `%` in the scope (the fuzz target's find on its first run, 34.6.0)
+            "http+://l.s3.amazonaws.com/t/a?X-Amz-Credential=%3AKIA%E2%80%A6om%2Ft%2Fa%253FX%2DAmz&X-Amom/tz=1",
+            "http://h/?X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F2013%25%2541%2Fs3",
         ] {
             let once = redact_url(raw);
             assert!(!once.contains("&Signature"), "{once}");
