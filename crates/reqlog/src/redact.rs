@@ -287,7 +287,16 @@ fn redact_parameters(text: &str) -> String {
                 k += 1;
             }
             let (name, value) = (&text[i..j], &text[j + 1..k]);
-            let red = redact_query_value(name, value);
+            let mut red = redact_query_value(name, value);
+            // a credential's key id is written decoded: what would end the
+            // value in text (a line break, a space, `&`) or be read as an
+            // escape (`%`) is written encoded, so redacting again reads the
+            // same value (a fuzz find, 34.6.0)
+            if name.eq_ignore_ascii_case("x-amz-credential")
+                && let Some((id, scope)) = red.split_once('/')
+            {
+                red = format!("{}/{scope}", text_safe(id));
+            }
             if red != value {
                 out.push_str(&text[copied..j + 1]);
                 out.push_str(&red);
@@ -299,6 +308,20 @@ fn redact_parameters(text: &str) -> String {
         }
     }
     out.push_str(&text[copied..]);
+    out
+}
+
+/// `t` with what would end a parameter's value in text, or start an
+/// escape, as `%XX`; the rest (a mask's `…`) as it is.
+fn text_safe(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    for c in t.chars() {
+        if c.is_ascii_control() || c.is_ascii_whitespace() || "&#<>\"'%/".contains(c) {
+            out.push_str(&format!("%{:02X}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
     out
 }
 
@@ -452,6 +475,9 @@ mod tests {
         for text in [
             "X-Amz-Credential=ab%2F%20Signature=s",
             "X-Amz-Credential=ab%2F%3CToken%3Ex",
+            // a key id that decodes to a line break (the fuzz target's second find)
+            "htt\u{10}\0\0\u{fffd}\0\0WS4-?X-Amz-Credential=%0A\u{1}\0\0s\u{fffd}%2-Tok\u{fffd}n-Amz-edentibl`=KAI1A%2-$F1=1",
+            "x X-Amz-Credential=AK%20IA%26XYZ%25Q%2Fscope y",
         ] {
             let once = redact_text(text);
             assert_eq!(redact_text(&once), once, "{text} -> {once}");
