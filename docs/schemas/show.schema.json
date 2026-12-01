@@ -629,6 +629,14 @@
         "policy": {
           "type": "string",
           "description": "What the recorded program was allowed to do: `allow`, `no-delete` or `read-only`. Absent in a run written before 33.0, and in one no program was recorded for (an import, a replay)."
+        },
+        "programStart": {
+          "type": "string",
+          "description": "When the program sonde ran started (RFC 3339). Absent for an import, a replay, `--listen`, a run before 34.7.0."
+        },
+        "programMs": {
+          "type": "number",
+          "description": "The program's time from its start to its exit, in ms. Absent as programStart is."
         }
       },
       "required": [
@@ -661,6 +669,14 @@
         "seconds": {
           "type": "number",
           "description": "From the first request's start to the last one's end."
+        },
+        "programMs": {
+          "type": "number",
+          "description": "The program's time from its start to its exit, in ms, when sonde ran it (34.7.0 on): the run's time every line says. Absent for an import, a replay, an older run."
+        },
+        "beforeFirstMs": {
+          "type": "number",
+          "description": "Of programMs, the time before its first request (starting up)."
         },
         "bytesUp": {
           "type": "integer"
@@ -1882,6 +1898,29 @@
             "gaveUp": {
               "type": "integer",
               "description": "Failures no retry followed: what `check`'s `max-errors` counts."
+            },
+            "failedMs": {
+              "type": "number",
+              "description": "The time the attempts that failed and were sent again took, in ms: what retrying cost. Absent when none was (34.7.0)."
+            },
+            "transportCauses": {
+              "type": "array",
+              "description": "Why requests had no answer, most often first, three at most (`connection refused`, from each record's transport error). Absent when every request had an answer (34.7.0).",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "cause": {
+                    "type": "string"
+                  },
+                  "n": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "cause",
+                  "n"
+                ]
+              }
             }
           },
           "required": [
@@ -1898,6 +1937,36 @@
           "type": "integer",
           "description": "Connections the program opened to sonde (each request the first its connection carried). Absent, never 0, for a run recorded before 34.6.0 or an imported log."
         },
+        "bytes": {
+          "type": "object",
+          "description": "Bytes read again (34.7.0): absent when none was.",
+          "properties": {
+            "readAgain": {
+              "type": "integer",
+              "description": "Of each object, what its reads took past each byte's first read: ranges that overlap, an object read whole twice."
+            }
+          },
+          "required": [
+            "readAgain"
+          ]
+        },
+        "listing": {
+          "type": "object",
+          "description": "LIST requests (ListObjects, ListObjectsV2, ListObjectVersions) and the keys they returned. Absent for a run that listed nothing (34.7.0).",
+          "properties": {
+            "lists": {
+              "type": "integer"
+            },
+            "keys": {
+              "type": "integer",
+              "description": "As each listing's record counted them (`x-sonde-keys`); 0 for an imported log's."
+            }
+          },
+          "required": [
+            "lists",
+            "keys"
+          ]
+        },
         "inFlight": {
           "type": "object",
           "properties": {
@@ -1908,6 +1977,10 @@
             "peakAtMs": {
               "type": "number",
               "description": "When, from the run's start."
+            },
+            "mean": {
+              "type": "number",
+              "description": "How many were in flight on average while any was (`waiting`'s mean in flight). Absent for a run whose times are not known (34.7.0)."
             }
           },
           "required": [

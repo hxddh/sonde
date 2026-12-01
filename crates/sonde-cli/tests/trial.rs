@@ -775,9 +775,20 @@ async fn a_program_that_never_retries_and_writes_a_key_twice_did_not_survive() {
     let name = run.to_str().unwrap();
     let c = b.run(None, &["check", name]).await;
     assert_eq!(c.code, Some(1), "{}{}", c.stdout, c.stderr);
-    assert!(c.stdout.contains("broke     slowdown"), "{}", c.stdout);
+    // said once: what it did not survive, in place of its row (34.7.0)
     assert!(
-        c.stdout.trim_end().ends_with("broke under a trial"),
+        c.stdout.contains("! broke under slowdown: "),
+        "{}",
+        c.stdout
+    );
+    assert!(!c.stdout.contains("broke     slowdown"), "{}", c.stdout);
+    assert!(c.stdout.contains("\nbroke under a trial\n"), "{}", c.stdout);
+    assert!(
+        c.stdout
+            .trim_end()
+            .lines()
+            .last()
+            .is_some_and(|l| l.starts_with("next: `sonde show` has what the trial did not survive")),
         "{}",
         c.stdout
     );

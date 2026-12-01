@@ -9,7 +9,7 @@ import { clock, count, duration } from "../format";
 import { t } from "../i18n";
 import { api } from "../native";
 import { copy } from "../store";
-import type { KeyRequest, RequestContext, RequestRecord } from "../types";
+import type { Attempt, KeyRequest, RequestContext, RequestRecord } from "../types";
 import { Icon } from "./icon";
 import { Button, Card, Disclosure, Heading, ICON, ListRow, Muted, Pressable, SELECTED, WIDTH, TEXT } from "./kit";
 import { Chart, coverageSaid, RangeCoverage } from "./plots";
@@ -19,7 +19,7 @@ import { StatusMark } from "./runview";
 /** How many of a key's requests the inspector lists around the one shown. */
 const AROUND = 12;
 
-export function RecordDetail(props: { path: string; record: RequestRecord; onBack?: () => void; /** another request of the key pressed */ onRecord: (id: number) => void }) {
+export function RecordDetail(props: { path: string; record: RequestRecord; onBack?: () => void; /** another request of the key pressed */ onRecord: (id: number) => void; /** the run's start: the request's moment said from it */ runStart?: string | null }) {
   const r = () => props.record;
   const copyAs = (kind: "cli" | "curl") => {
     const text = api.runs.copy(props.path, r().id, kind);
@@ -29,6 +29,7 @@ export function RecordDetail(props: { path: string; record: RequestRecord; onBac
     <RecordView
       record={r()}
       onBack={props.onBack}
+      runStart={props.runStart}
       actions={
         <>
           <Button small variant="outline" icon="copy" label={t("requests.copyCli")} onPress={() => copyAs("cli")} testID="copy-cli" />
@@ -62,8 +63,13 @@ function contextOf(path: string, id: number): Promise<RequestContext> {
   return p;
 }
 
+/** What stands between two attempts of a call: the wait after the one before ended ("→ 120 ms →"), where Rust timed
+ * it (34.7), else the arrow alone. */
+export const attemptGap = (a: Pick<Attempt, "waitMs">): string => (a.waitMs != null ? `→ ${duration(a.waitMs)} →` : "→");
+
 /** The attempts of the SDK call a request was one of (its `amz-sdk-invocation-id`), in order: each its id and how
- * it was answered, a press opening it (`#12 503 → #19 200`). Nothing for a call of one attempt. */
+ * it was answered, a press opening it, and the wait between them (`#12 503 → 120 ms → #19 200`). Nothing for a call
+ * of one attempt. */
 function Attempts(props: { path: string; at: number; onRecord: (id: number) => void }) {
   const read = resource(
     () => [props.path, props.at] as const,
@@ -79,7 +85,9 @@ function Attempts(props: { path: string; at: number; onRecord: (id: number) => v
             {(a, i) => (
               <>
                 <If when={i() > 0}>
-                  <Text class={TEXT.note}>→</Text>
+                  <Text class={`tabular-nums ${TEXT.note}`} testID={`attempt-wait-${i()}`} accessibilityLabel={a().waitMs != null ? t("attempts.waited", { t: duration(a().waitMs!) }) : undefined}>
+                    {attemptGap(a())}
+                  </Text>
                 </If>
                 <If
                   when={a().id !== props.at}

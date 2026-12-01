@@ -72,6 +72,66 @@ pub struct Errors {
     /// Requests the program gave up on: failures no retry followed
     /// ([`gave_up`]), what `max-errors` counts.
     pub gave_up: usize,
+    /// The time the attempts that failed and were sent again took, in ms:
+    /// what retrying cost the program. None when none was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_ms: Option<f64>,
+    /// Why requests had no answer, most often first ([`TRANSPORT_CAUSES`]
+    /// at most): `connection refused`. Empty when every one had one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub transport_causes: Vec<TransportCause>,
+}
+
+/// One reason requests had no answer, and how many.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransportCause {
+    pub cause: String,
+    pub n: usize,
+}
+
+/// The most reasons [`Errors::transport_causes`] names.
+pub const TRANSPORT_CAUSES: usize = 3;
+
+/// Why a request had no answer, from its record's transport error: the
+/// last of the error's chain, without the system's number
+/// (`error sending request …: tcp connect error: Connection refused (os
+/// error 111)` is `connection refused`). No URL is in it: one names the
+/// request's key and query, a presigned one its signature.
+pub fn transport_cause(error: &str) -> String {
+    let last = error.rsplit(": ").next().unwrap_or(error).trim();
+    let unnamed;
+    let last = if last.contains("://") {
+        unnamed = last
+            .split_whitespace()
+            .filter(|w| !w.contains("://"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let t = unnamed.trim_end_matches(" for url").trim();
+        if t.is_empty() { "no answer" } else { t }
+    } else {
+        last
+    };
+    let last = match last.rfind(" (os error ") {
+        Some(i) if last.ends_with(')') => &last[..i],
+        _ => last,
+    };
+    let mut c = last.chars();
+    match c.next() {
+        // `Connection refused`, not an acronym (`TLS`)
+        Some(f) if c.clone().next().is_some_and(char::is_lowercase) => {
+            f.to_lowercase().chain(c).collect()
+        }
+        _ => last.to_string(),
+    }
+}
+
+/// LIST requests, and the keys they returned ([`reqlog::KEYS_HEADER`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Listing {
+    pub lists: usize,
+    pub keys: u64,
 }
 
 /// How long requests took. None of it is said of a log without times.
@@ -106,6 +166,10 @@ pub struct Bytes {
     pub down: Vec<f64>,
     pub up_bytes: u64,
     pub down_bytes: u64,
+    /// Bytes read again: past each byte's first read of an object (ranges
+    /// that overlap, an object read whole twice). None when none was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_again: Option<u64>,
 }
 
 /// Requests in flight: saturation.
@@ -119,6 +183,10 @@ pub struct InFlight {
     pub series: Vec<f64>,
     pub peak: usize,
     pub peak_at_ms: f64,
+    /// How many were in flight on average while any was (the profile's
+    /// `meanInFlight`). None for a run whose times are not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mean: Option<f64>,
 }
 
 /// One kind of request: the wait for its answer's first byte, and the rest.
@@ -270,6 +338,68 @@ pub struct Signals {
     /// run recorded before 34.6.0, or an imported log: none was marked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connections: Option<usize>,
+    /// None for a run that listed nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listing: Option<Listing>,
+}
+
+/// The store not reached: every request had no answer, or the first had
+/// none (no answer of the store's: a trial's fault is sonde's). One line,
+/// with why and where: `sonde could not reach URL: connection refused`.
+pub fn unreachable(records: &[Record], url: &str) -> Option<String> {
+    fn lost(r: &Record) -> Option<&str> {
+        r.rare()
+            .injected
+            .is_none()
+            .then(|| r.rare().transport_error.as_deref())
+            .flatten()
+    }
+    // (every one lost has its first lost too)
+    let first = records.iter().min_by_key(|r| (r.time, r.id))?;
+    let error = lost(first)?;
+    let every = records.iter().all(|r| lost(r).is_some());
+    Some(format!(
+        "sonde could not reach {url}: {}{}; `sonde endpoints test` says what is wrong",
+        transport_cause(error),
+        if every {
+            String::new()
+        } else {
+            " (its first request)".to_string()
+        }
+    ))
+}
+
+/// [`Signals::listing`] of `records`.
+pub fn listing(records: &[Record]) -> Option<Listing> {
+    let mut out = Listing { lists: 0, keys: 0 };
+    for r in records.iter().filter(|r| reqlog::is_listing(&r.kind)) {
+        out.lists += 1;
+        out.keys += r
+            .response_headers()
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case(reqlog::KEYS_HEADER))
+            .and_then(|h| h.value.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+    }
+    (out.lists > 0).then_some(out)
+}
+
+/// The causes of `records`' answers that never came ([`transport_cause`]),
+/// most often first: a trial's own faults are not the store's.
+pub fn transport_causes(records: &[Record]) -> Vec<TransportCause> {
+    let mut by: BTreeMap<String, usize> = BTreeMap::new();
+    for r in records.iter().filter(|r| r.rare().injected.is_none()) {
+        if let Some(e) = r.rare().transport_error.as_deref() {
+            *by.entry(transport_cause(e)).or_default() += 1;
+        }
+    }
+    let mut out: Vec<TransportCause> = by
+        .into_iter()
+        .map(|(cause, n)| TransportCause { cause, n })
+        .collect();
+    out.sort_by(|a, b| b.n.cmp(&a.n).then(a.cause.cmp(&b.cause)));
+    out.truncate(TRANSPORT_CAUSES);
+    out
 }
 
 /// [`Signals::connections`]: how many of `records` opened a connection,
@@ -411,6 +541,21 @@ pub(crate) fn attempt_of(r: &Record) -> Option<(&str, u32)> {
     Some((call, n))
 }
 
+/// An attempt the SDK numbered whose call id a lean read took out (or
+/// left empty): the only attempt of its call ([`crate::run::Keep::Analysis`]).
+fn numbered_alone(r: &Record) -> bool {
+    let mut id = true;
+    let mut n = false;
+    for h in r.request_headers() {
+        if h.name.eq_ignore_ascii_case("amz-sdk-invocation-id") {
+            id = h.value.trim().is_empty();
+        } else if h.name.eq_ignore_ascii_case("amz-sdk-request") {
+            n = h.value.contains("attempt=");
+        }
+    }
+    id && n
+}
+
 /// [`retry_links`] among the requests of one name (`group`, by index).
 /// Attempts the SDK numbered ([`attempt_of`]) are linked by that: a retry
 /// is the next attempt of the same call under a number no lower (one sent
@@ -454,11 +599,12 @@ fn link_retries(records: &[Record], group: &mut [usize], out: &mut Vec<(usize, u
             }
         }
     }
-    // requests no SDK numbered are read by their times
+    // requests no SDK numbered are read by their times (a lean read's call
+    // of one attempt, its id left empty, was numbered: linked to nothing)
     let mut rest: Vec<usize> = group
         .iter()
         .copied()
-        .filter(|&i| attempt_of(&records[i]).is_none())
+        .filter(|&i| attempt_of(&records[i]).is_none() && !numbered_alone(&records[i]))
         .collect();
     link_by_time(records, &mut rest, out)
 }
@@ -700,6 +846,12 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         .zip(&followed)
         .filter(|(r, f)| !**f && is_failure(r))
         .count();
+    let failed_ms: f64 = records
+        .iter()
+        .zip(&followed)
+        .filter(|(_, f)| **f)
+        .map(|(r, _)| took_ms(r))
+        .sum();
 
     for (at, r) in records.iter().enumerate() {
         let Some(tl) = &tl else { break };
@@ -842,6 +994,14 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     if !spans.is_sorted() {
         spans.sort_unstable();
     }
+    // on average while any was: their time over the time any ran
+    let (mut summed, mut busy, mut reach_end) = (0i64, 0i64, i64::MIN);
+    for &(s, e) in &spans {
+        summed += e - s;
+        busy += (e - s.max(reach_end)).max(0);
+        reach_end = reach_end.max(e);
+    }
+    let mean = (timed && busy > 0).then(|| summed as f64 / busy as f64);
     let mut in_flight = zeros();
     let (mut level, mut peak, mut peak_at) = (0usize, 0usize, 0f64);
     // a slice is a whole number of ms: its edges are counted, not divided for
@@ -966,6 +1126,8 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             retries,
             retries_total,
             gave_up: given_up,
+            failed_ms: (failed_ms > 0.0).then_some(failed_ms),
+            transport_causes: transport_causes(records),
         },
         latency: Latency {
             value: whole50,
@@ -987,6 +1149,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             down: per_bin(&down),
             up_bytes,
             down_bytes,
+            read_again: Some(crate::request::read_again(records)).filter(|&n| n > 0),
         },
         in_flight: InFlight {
             value: timed.then_some(peak as f64),
@@ -994,6 +1157,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             series: in_flight,
             peak,
             peak_at_ms: peak_at,
+            mean,
         },
         first_byte: (fb_count > 0).then(|| FirstByte {
             share: if fb_of > 0.0 { fb_sum / fb_of } else { 0.0 },
@@ -1022,6 +1186,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         },
         prefixes,
         connections: connections(records),
+        listing: listing(records),
     }
 }
 
@@ -1494,6 +1659,116 @@ mod tests {
         d.record(&done);
         assert_eq!(c.finish(None, &header).errors, 1);
         assert_eq!(d.finish(None, &header).errors, 1);
+    }
+
+    /// 34.7.0's figures: what failed attempts cost, why the store was not
+    /// reached, what listings returned, the mean in flight.
+    #[test]
+    fn the_figures_a_run_has_are_said_and_none_it_has_not() {
+        let prices = RequestPrices::default();
+        let plain = [get(1, 0, "k", 200), get(2, 100, "j", 200)];
+        let s = signals(&plain, &prices);
+        assert_eq!((s.errors.failed_ms, s.listing.clone()), (None, None));
+        assert!(s.errors.transport_causes.is_empty());
+        let v = serde_json::to_value(&s).unwrap();
+        assert!(v["errors"].get("failedMs").is_none() && v.get("listing").is_none());
+        // two at once for 5 ms: one each, on average
+        assert_eq!(s.in_flight.mean, Some(1.0));
+        let mut both = plain.clone();
+        both[1].time = both[0].time;
+        assert_eq!(signals(&both, &prices).in_flight.mean, Some(2.0));
+        // a 503 retried: its 40 ms are what retrying cost
+        let mut failed = get(1, 0, "k", 503);
+        failed.latency_ms = 40.0;
+        let s = signals(&[failed, get(2, 100, "k", 200)], &prices);
+        assert_eq!(s.errors.failed_ms, Some(40.0));
+        // a listing and the keys it said
+        let mut list = get(3, 0, "", 200);
+        list.kind = "ListObjectsV2".into();
+        list.lists_mut()
+            .response_headers
+            .push(Header::new(reqlog::KEYS_HEADER, "250"));
+        let l = signals(&[list], &prices).listing.unwrap();
+        assert_eq!((l.lists, l.keys), (1, 250));
+        // a store not there: why, and where, once
+        let lost = |id, at| {
+            let mut r = get(id, at, "k", 200);
+            r.status = None;
+            r.rare_mut().transport_error = Some(
+                "error sending request for url (http://127.0.0.1:9/b/k): client error (Connect): tcp connect error: Connection refused (os error 111)".into(),
+            );
+            r
+        };
+        assert_eq!(
+            unreachable(&[lost(1, 0), lost(2, 10)], "http://127.0.0.1:9").as_deref(),
+            Some(
+                "sonde could not reach http://127.0.0.1:9: connection refused; `sonde endpoints test` says what is wrong"
+            )
+        );
+        let s = signals(&[lost(1, 0), lost(2, 10)], &prices);
+        assert_eq!(
+            s.errors.transport_causes,
+            [TransportCause {
+                cause: "connection refused".into(),
+                n: 2
+            }]
+        );
+        assert!(
+            unreachable(&[lost(1, 0), get(2, 10, "k", 200)], "u")
+                .unwrap()
+                .contains("(its first request)")
+        );
+        // reached first: a later one lost is a failure, not the store away
+        assert_eq!(unreachable(&[get(1, 0, "k", 200), lost(2, 10)], "u"), None);
+        assert_eq!(
+            transport_cause("TLS handshake failed"),
+            "TLS handshake failed"
+        );
+        // a URL in the error is not said: its key, its query, a signature
+        assert_eq!(
+            transport_cause("error sending request for url (https://h/b/k?X-Amz-Signature=abc)"),
+            "error sending request"
+        );
+        assert_eq!(transport_cause("http://h/b/k"), "no answer");
+    }
+
+    /// A Complete answered 200 with an `<Error>`, sent again and answered
+    /// well, was retried: nothing was given up on (34.6.0 said one was).
+    #[test]
+    fn a_200_error_retried_into_a_200_is_no_failure_given_up() {
+        let complete = |id, at| {
+            let mut r = get(id, at, "k", 200);
+            r.method = "POST".into();
+            r.kind = "CompleteMultipartUpload".into();
+            r.lists_mut().query = vec![("uploadId".into(), "u1".into())];
+            r
+        };
+        let mut failed = complete(1, 0);
+        reqlog::Answered {
+            error: Some((
+                "InternalError".into(),
+                "<Error><Code>InternalError</Code></Error>".into(),
+            )),
+            not_deleted: None,
+        }
+        .mark(&mut failed);
+        let run = [failed.clone(), complete(2, 500)];
+        assert_eq!(retries(&run), 1);
+        assert!(gave_up(&run).iter().all(|g| !g));
+        let s = signals(&run, &RequestPrices::default());
+        assert_eq!((s.errors.count, s.errors.gave_up), (1, 0));
+        // what `check --max-errors` counts (`run_point`'s errors)
+        // one the store did not take is not owed a retry: alone, given up
+        let mut denied = complete(1, 0);
+        reqlog::Answered {
+            error: Some((
+                "AccessDenied".into(),
+                "<Error><Code>AccessDenied</Code></Error>".into(),
+            )),
+            not_deleted: None,
+        }
+        .mark(&mut denied);
+        assert_eq!(gave_up(&[denied, complete(2, 500)]), vec![true, false]);
     }
 
     #[test]

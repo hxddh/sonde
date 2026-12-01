@@ -113,11 +113,14 @@ async fn play(
     )
     .await?;
     let app = client_of(&started.proxy.url(), started.proxy.client_keys())?;
+    // the job's time is the program's, as a run's is (`run::finish`)
+    let began = (chrono::Utc::now(), std::time::Instant::now());
     sonde_core::tour::play(&app, job, file, sonde_proxy::callers::CALLER_HEADER, |_| {}).await;
+    let ran = began.1.elapsed().as_secs_f64() * 1000.0;
     let file = started.path.clone();
     drop(app);
     drop(started);
-    let _ = sonde_analysis::run::compress(&file);
+    let _ = sonde_analysis::run::finish(&file, Some((began.0, ran)));
     if rec.out.is_some() {
         super::run::note_recorded(s, &file);
     }

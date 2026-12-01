@@ -41,7 +41,21 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
     return [0, Math.max(a[1], b[1])];
   };
   const sentTop = () => Math.max(1, ...trial().map((r) => r.sent), ...clean().map((r) => r.sent));
-  const p50Top = () => Math.max(0.1, ...trial().map((r) => r.p50), ...clean().map((r) => r.p50));
+  // the median on a log scale, as every other chart of latency: a decade a step, from under the fastest to over the
+  // slowest slice of either run
+  const answered = () => [...trial(), ...clean()].filter((r) => r.has);
+  const p50Scale = (): [number, number] => {
+    const v = answered();
+    if (!v.length) return [-1, 1];
+    const lo = log10(Math.min(...v.map((r) => r.p50)));
+    const hi = log10(Math.max(...v.map((r) => r.p50)));
+    const spare = Math.max(0, 1 - (hi - lo)) / 2;
+    return [lo - spare - 0.1, hi + spare + (hi + spare - lo) * (HEADROOM.strip - 1)];
+  };
+  const p50Ticks = () => {
+    const [a, b] = p50Scale();
+    return decades(Math.ceil(a - 1e-9), b).filter((d) => d >= a && d <= b);
+  };
   // the plot's own rows are the faults: the pointer rests on one, and the tooltip says when
   const faults = () => [...props.faults].filter((tMs) => within(tMs, 0)).sort((a, b) => a - b).map((tMs) => ({ tMs }));
   // every request answered by sonde: the stretch from the first to the last (a rule where that is one moment)
@@ -56,14 +70,17 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
   };
   const label = () => props.label ?? t("trialOver.took", { trial: duration(props.trial.wallMs), clean: duration(props.clean.wallMs) });
   // the count steps up at each slice's end; the median is of the slices that sent a request, joined across the rest
-  const of = (rows: ReturnType<typeof lineOf>, key: "sent" | "p50") => (key === "sent" ? rows : rows.filter((r) => r.has));
-  const plot = (key: "sent" | "p50", top: () => number, say: (v: number) => string, axis: boolean, testID: string) => (
+  // the median of a slice that sent nothing is no median: the line breaks there, never joined across it
+  const y = (key: "sent" | "p50") => (key === "sent" ? "sent" : (r: ReturnType<typeof lineOf>[number]) => (r.has ? log10(r.p50) : (undefined as unknown as number)));
+  const domainOf = (key: "sent" | "p50"): [number, number] => (key === "sent" ? [0, sentTop() * HEADROOM.strip] : p50Scale());
+  const topOf = (key: "sent" | "p50") => domainOf(key)[1];
+  const plot = (key: "sent" | "p50", axis: boolean, testID: string) => (
     <Plot
       testID={testID}
       data={faults()}
       x="tMs"
       xScale={{ type: "linear", domain: span() }}
-      yScale={{ type: "linear", domain: [0, top() * HEADROOM.strip] }}
+      yScale={{ type: "linear", domain: domainOf(key) }}
       accessibilityLabel={label()}
       accessibilityValue={tipValue(tip())}
       motion={MOTION}
@@ -75,13 +92,16 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
       class={`${axis ? TICK_ROOM : ""} ${STRIP} w-full`}
     >
       {/* where sonde answered in the store's place: every request, one band; else a rule at each */}
-      <If when={band()} else={<Rule value={() => top() * HEADROOM.strip} class={`stroke-status-injected ${STROKE.line}`} />}>
-        <Area data={band()!} x="tMs" y1={() => top() * HEADROOM.strip} y0={0} curve="linear" class="fill-status-injected/15" hoverDotClass="hidden" />
+      <If when={band()} else={<Rule value={() => topOf(key)} class={`stroke-status-injected ${STROKE.line}`} />}>
+        <Area data={band()!} x="tMs" y1={() => topOf(key)} y0={domainOf(key)[0]} curve="linear" class="fill-status-injected/15" hoverDotClass="hidden" />
       </If>
       {/* the clean run under, dashed and quiet; the trial over it */}
-      <Line data={of(clean(), key)} x="tMs" y={key} curve={key === "sent" ? "stepAfter" : "linear"} class={`stroke-muted-foreground ${STROKE.line}`} style={{ strokeDasharray: DASH.reference }} hoverDotClass="hidden" />
-      <Line data={of(trial(), key)} x="tMs" y={key} curve={key === "sent" ? "stepAfter" : "linear"} class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="hidden" />
-      <ValueAxis peak={top()} say={say} />
+      <Line data={clean()} x="tMs" y={y(key)} curve={key === "sent" ? "stepAfter" : "linear"} class={`stroke-muted-foreground ${STROKE.line}`} style={{ strokeDasharray: DASH.reference }} hoverDotClass="hidden" />
+      <Line data={trial()} x="tMs" y={y(key)} curve={key === "sent" ? "stepAfter" : "linear"} class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="hidden" />
+      {/* the count from zero to its peak; the median's decades, each a hairline with its words at the plot's edge */}
+      <If when={key === "sent"} else={<><Grid y={p50Ticks()} class={GRID} /><PlotAxis placement="left" labelPlacement="inside" tickValues={p50Ticks()} format={(v) => t("trialOver.median", { t: duration(10 ** v) })} labelClass={LABEL.peak} /></>}>
+        <ValueAxis peak={sentTop()} say={(v) => t("shape.peak", { n: count(Math.round(v)) })} />
+      </If>
       <If when={axis}>
         <TimeAxis domain={span()} />
       </If>
@@ -89,8 +109,8 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
   );
   return (
     <View testID="trial-over-clean" class="mt-4 gap-2">
-      {plot("sent", sentTop, (v) => t("shape.peak", { n: count(Math.round(v)) }), false, "trial-over-rate")}
-      {plot("p50", p50Top, (v) => t("trialOver.median", { t: duration(v) }), true, "trial-over-latency")}
+      {plot("sent", false, "trial-over-rate")}
+      {plot("p50", true, "trial-over-latency")}
     </View>
   );
 }

@@ -2347,7 +2347,12 @@ async fn handle(
     };
 
     let status = resp.status();
-    let headers = s3raw::header_pairs(resp.headers());
+    // (a store's own `x-sonde-*`, another sonde's before this one: sonde's
+    // words in a record are this sonde's alone)
+    let headers: Vec<(String, String)> = s3raw::header_pairs(resp.headers())
+        .into_iter()
+        .filter(|(k, _)| !sondes_header(k))
+        .collect();
     record.status = Some(status.as_u16());
     s3raw::fill_ids(&mut record, &headers);
     record.lists_mut().response_headers = headers.iter().map(|(k, v)| Header::new(k, v)).collect();
@@ -2536,7 +2541,7 @@ async fn handle(
     }
     let mut builder = Response::builder().status(status);
     for (k, v) in resp.headers() {
-        if !DROP_RESPONSE.contains(&k.as_str()) {
+        if !DROP_RESPONSE.contains(&k.as_str()) && !sondes_header(k.as_str()) {
             builder = builder.header(k, v);
         }
     }
@@ -2675,6 +2680,13 @@ enum After {
     CutBody(fault::Met),
     /// The listing leaves out keys this run wrote.
     HideWritten,
+}
+
+/// A header sonde says its own words in (`x-sonde-…`): a store's answer
+/// with one is not passed on as sonde's.
+fn sondes_header(name: &str) -> bool {
+    name.get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("x-sonde-"))
 }
 
 /// The response headers that go back to the program as the store sent

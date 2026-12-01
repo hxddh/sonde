@@ -78,7 +78,6 @@ if [ -n "${SONDE_README:-}" ]; then
 wide-01-welcome welcome
 wide-01a-demo fix
 wide-02b-ran run
-wide-03ka-cost cost
 wide-02e-trial-plan trial-plan
 wide-02g-trial-done trial
 wide-02j-trial-time trial-over-clean

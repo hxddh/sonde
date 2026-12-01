@@ -406,6 +406,14 @@ fn saved_requests(o: &Observation, a: &Run, b: &Run) -> Option<usize> {
 /// How much of a finding a run had: its count (times a prefix was listed, a
 /// key read, requests throttled), else the requests it bears on.
 pub fn count_of(o: &Observation) -> usize {
+    // a connection opened for each request is there or not: its count is
+    // the workload's (D-446)
+    if o.phrases
+        .first()
+        .is_some_and(|p| crate::profile::kind_of_phrase(p.key) == "obs.connections")
+    {
+        return 1;
+    }
     o.phrases
         .first()
         .and_then(|p| p.args.get("n"))
@@ -1333,7 +1341,7 @@ pub fn since_last(
     let recent = Recent {
         run: name.clone(),
         created: created.clone(),
-        wall_ms: run.profile.wall_ms,
+        wall_ms: run.program_ms.unwrap_or(run.profile.wall_ms),
         findings: findings_of(command, &run.observations),
     };
     let (unsaved, noise) = if dir.is_dir() {

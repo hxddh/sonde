@@ -3,7 +3,7 @@
 // its line over the run, one line of detail), in words. Rust counts them
 // (crates/analysis/src/signals.rs).
 
-import { bytes, count, duration, percent, rate, transfer } from "./format";
+import { bytes, count, duration, factor, percent, rate, transfer } from "./format";
 import { type Key, t } from "./i18n";
 import type { RunView, Signals } from "./types";
 
@@ -22,6 +22,8 @@ export interface SignalTile {
   series: number[];
   /** What the line is of: counts as bars, a level as steps, a measure as a line. */
   kind: "bars" | "steps" | "line";
+  /** What the header says beside its figure, in the same line (the errors': the share that found nothing). */
+  aside?: string;
 }
 
 /** Under this many requests a percentile is of too few to be told from its
@@ -37,6 +39,20 @@ export function brief(s: Signals): boolean {
 /** A run of a handful of requests: no shape over its time to draw (a line of
  * stray ticks), and counts where a run has shares ("2 of 9"). */
 export const handful = (s: Signals): boolean => s.rate.requests < FEW;
+
+/** How many requests were in flight while any was, and the connections they came on, in a few words: "mean 1.4 ·
+ * 12 connections for 172 requests". Each said where the run has it (a run before 34.6 has no connections; a run
+ * of a handful, no mean worth saying); nothing at all where it has neither. */
+export function concurrencySaid(s: Signals, /** the profile's own, where the signals have none */ meanInFlight?: number): string {
+  const mean = s.inFlight.mean ?? meanInFlight;
+  const parts: string[] = [];
+  if (mean != null && mean > 0 && s.inFlight.peak > 1) parts.push(t("signal.mean", { n: factor(mean) }));
+  if (s.connections != null && s.connections > 0) parts.push(t("signal.connections", { n: count(s.connections), of: count(s.rate.requests) }));
+  return parts.join(" · ");
+}
+
+/** The causes of requests that got no answer, most first: "2 timed out · 1 reset" (absent: nothing). */
+export const transportSaid = (s: Signals): string => (s.errors.transportCauses ?? []).filter((c) => c.n > 0).map((c) => t("signal.cause", { cause: c.cause, n: count(c.n) })).join(" · ");
 
 /** A run's signals, as Rust counted them. */
 export function signalsOf(v: Pick<RunView, "signals">): Signals {
@@ -62,10 +78,12 @@ function failures(s: Signals): string[] {
 /** The four signals and in flight, in rank order (a narrow header drops the
  * last first). A figure a log without times cannot give says so in words —
  * "not timed" — and never reads 0. */
-export function signalTiles(s: Signals, /** lookups that found nothing (not failures): said beside the errors */ misses = 0): SignalTile[] {
+export function signalTiles(s: Signals, /** lookups that found nothing (not failures): said beside the errors */ misses = 0, /** the profile's mean in flight, where the signals carry none */ meanInFlight?: number): SignalTile[] {
   const none = t("signal.notTimed");
   const retries = s.errors.retriesTotal > 0 ? [t("signal.retries", { n: count(s.errors.retriesTotal) })] : [];
-  const wrong = [...failures(s), ...retries];
+  // how long the failures took, where Rust counted it: time the program spent on nothing
+  const lost = s.errors.count > 0 && s.errors.failedMs != null && s.errors.failedMs > 0 ? [t("signal.failedTook", { t: duration(s.errors.failedMs) })] : [];
+  const wrong = [...failures(s), ...retries, ...lost];
   // what found nothing is no failure, and is said beside them: "No request failed" alone hid a run that missed 67%
   const missed = misses > 0 && s.rate.requests > 0 ? percent(misses / s.rate.requests) : null;
   const both = s.bytes.upBytes + s.bytes.downBytes;
@@ -98,6 +116,8 @@ export function signalTiles(s: Signals, /** lookups that found nothing (not fail
       tone: s.errors.count === 0 ? "plain" : s.errors.counts.injected === s.errors.count ? "injected" : s.errors.counts.client === s.errors.count - s.errors.counts.injected ? "client" : "fail",
       series: few ? [] : s.errors.series,
       kind: "bars",
+      // what found nothing, said beside the errors in the header's line: "0% errors" alone hid a run of 67% 404s
+      aside: missed ? t("signal.missed", { pct: some ? t("signal.failedOf", { n: count(misses), of: count(s.rate.requests) }) : missed }) : undefined,
     },
     {
       id: "latency",
@@ -122,7 +142,8 @@ export function signalTiles(s: Signals, /** lookups that found nothing (not fail
       id: "inFlight",
       label: t("signal.inFlight"),
       value: s.inFlight.value == null ? none : count(s.inFlight.peak),
-      detail: s.inFlight.value == null ? "" : some ? t("signal.ofRequests", { n: s.rate.requests }) : t("signal.peakAt", { t: duration(s.inFlight.peakAtMs) }),
+      // when the most were, then how many on average and on how many connections ("at +12 ms · mean 1.4 · 12 connections for 172 requests")
+      detail: s.inFlight.value == null ? "" : [some ? t("signal.ofRequests", { n: s.rate.requests }) : t("signal.peakAt", { t: duration(s.inFlight.peakAtMs) }), concurrencySaid(s, meanInFlight)].filter(Boolean).join(" · "),
       tone: s.inFlight.value == null ? "quiet" : "plain",
       series: over(s.inFlight.series),
       kind: "steps",

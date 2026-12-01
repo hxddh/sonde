@@ -128,7 +128,7 @@
       "latency-body": "oklch(0.56 0.14 256)",
       "latency-tail": "oklch(0.87 0.07 256)",
       "bar-track": "oklch(0.26 0.008 255)",
-      "heat-low": "oklch(0.36 0.06 256)",
+      "heat-low": "oklch(0.44 0.08 256)",
       "heat-high": "oklch(0.86 0.1 245)",
       "scrim": "oklch(0 0 0 / 45%)",
       "switch-thumb": "oklch(0.78 0.006 255)"

@@ -78,6 +78,9 @@ pub struct Query {
 pub struct StatusPick {
     pub status: Option<u16>,
     pub code: Option<String>,
+    /// And the answers of the same status that came with no code of S3's
+    /// (a HEAD's 404 has no body): the app's one row per status.
+    pub bare: bool,
 }
 
 impl Query {
@@ -116,6 +119,8 @@ pub struct Analysis {
     pub sdk: Option<String>,
     /// The requests a fault scenario answered, by id.
     pub injected: Vec<u64>,
+    /// Why the store was never reached, when it was not ([`crate::signals::unreachable`]).
+    pub unreachable: Option<String>,
     /// Which operation each request belongs to.
     owner: crate::episode::Owners,
     /// The kinds of request each operation sent, as bits of `kind_names`
@@ -258,7 +263,7 @@ impl Analysis {
     ) -> Analysis {
         // (one after another: what each lets go the next uses, where threads
         // would each keep what they let go, a third more memory at a million)
-        let summary = crate::summary::summarize(records);
+        let summary = crate::summary::summarize_run(records, header);
         let signals = crate::signals::signals(records, prices);
         let profile = crate::profile::profile(records, prices);
         let episodes = episodes(records);
@@ -347,6 +352,7 @@ impl Analysis {
                 .filter(|r| r.rare().injected.is_some())
                 .map(|r| r.id)
                 .collect(),
+            unreachable: crate::signals::unreachable(records, &header.url),
             episodes,
             observations,
             shared_notes,
@@ -384,6 +390,10 @@ impl Analysis {
         }
         o.insert("index".into(), json!(index));
         o.insert("requests".into(), json!(e.records.len()));
+        // how long it took, to the µs: its times as ISO text read to the ms
+        // alone in a page, and said "0 ms" of a 0.2 ms operation
+        let took = (e.end - e.start).num_microseconds().unwrap_or(0).max(0);
+        o.insert("tookMs".into(), json!(took as f64 / 1000.0));
         if e.shape == Shape::Probe || e.title().contains("found nothing") {
             o.insert("miss".into(), json!(true));
         }
@@ -421,15 +431,20 @@ impl Analysis {
                 });
         // a row of the statuses as a bit, as a kind is
         let status_bit = key.status.as_ref().map(|want| {
-            match self
+            let bit = |code: Option<&str>| match self
                 .status_names
                 .iter()
-                .position(|(s, c)| *s == want.status && *c == want.code)
+                .position(|(s, c)| *s == want.status && c.as_deref() == code)
             {
                 Some(b) => 1u64 << b,
                 None if self.status_names.len() >= 63 => 1u64 << 63,
                 None => 0,
+            };
+            let mut mask = bit(want.code.as_deref());
+            if want.bare {
+                mask |= bit(None);
             }
+            mask
         });
         // the bucket its upper edge names (none: the last)
         let latency_bit = key.latency.map(|(_, hi)| {
@@ -707,7 +722,8 @@ mod tests {
                 .unwrap()
                 .len(),
         );
-        assert_eq!(big, little);
+        // (each row's `tookMs` is as long as its figure: a few bytes either way)
+        assert!(big.abs_diff(little) <= PAGE * 4, "{big} against {little}");
     }
 
     #[test]
@@ -787,6 +803,15 @@ mod tests {
         assert_eq!(total(json!({ "status": { "status": 500 } })), 6);
         assert_eq!(total(json!({ "status": { "status": 503 } })), 0);
         assert_eq!(total(json!({ "status": { "status": null } })), 0);
+        // a status's row whole: with its code, and with none (none here had none)
+        assert_eq!(
+            total(json!({ "status": { "status": 503, "code": "SlowDown", "bare": true } })),
+            1
+        );
+        assert_eq!(
+            total(json!({ "status": { "status": 500, "code": "InternalError", "bare": true } })),
+            6
+        );
         // the bucket its upper edge names (500 ms to 1 s), and the last for none
         assert_eq!(total(json!({ "latency": [500.0, 1000.0] })), 30);
         assert_eq!(total(json!({ "latency": [2.0, 5.0] })), 270);

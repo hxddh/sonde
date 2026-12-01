@@ -363,12 +363,14 @@ fn the_time_pane_of_a_million_requests_draws_bounded_rows() {
         tenth.len(),
         peak_mib()
     );
-    // the run, its profile and signals, and a tenth of it held again
+    // the run, its profile and signals, and a tenth of it held again; with
+    // each request's SDK attempt number, what pairs its retries as the whole
+    // file does (D-454: 291 MiB before, 309 with it)
     held(
         "the Time pane of a million",
         took,
         Duration::from_secs(45),
-        310,
+        330,
     );
 }
 

@@ -66,7 +66,8 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
         return replay_many(s, a).await;
     }
     let (asked, original) = super::runs::open(s, &a.file)?;
-    let ep = super::endpoint(s, a.endpoint.first().map(String::as_str))?;
+    // with none configured, the AWS default chain, as `run` records through
+    let ep = super::endpoint_to_record(s, a.endpoint.first().map(String::as_str)).await?;
     let base = s.client(&ep)?;
     let prefix = match &a.prefix {
         Some(p) => rp::normalize_prefix(p).map_err(|e| anyhow::anyhow!(e))?,

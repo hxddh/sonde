@@ -400,6 +400,8 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
     let mut after_c = false;
     let mut shell = false;
     let mut shell_arg = false;
+    // the word after `-H`/`--header` and `-u`/`--user` (curl's)
+    let (mut after_header, mut after_user) = (false, false);
     words
         .into_iter()
         .map(|w| {
@@ -409,6 +411,26 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
                 && ![";", "|", "||", "&", "&&"].contains(&w.as_str());
             if hide {
                 return "…".to_string();
+            }
+            let header = std::mem::take(&mut after_header);
+            let user = std::mem::take(&mut after_user);
+            if (header || user)
+                && let Some(v) = hidden_value(&unquoted(&w), header)
+            {
+                return quoted_as(&w, &v);
+            }
+            after_header = ["-H", "--header"].contains(&w.as_str());
+            after_user = ["-u", "--user"].contains(&w.as_str());
+            if !command {
+                let plain = unquoted(&w);
+                for (option, header) in [("--header=", true), ("--user=", false)] {
+                    if let Some(v) = plain
+                        .strip_prefix(option)
+                        .and_then(|v| hidden_value(v, header))
+                    {
+                        return quoted_as(&w, &format!("{option}{v}"));
+                    }
+                }
             }
             after_secret = !w.contains('=') && names_secret(&unquoted(&w));
             let flags = w.len() >= 2
@@ -483,6 +505,81 @@ fn unquoted(w: &str) -> String {
     out
 }
 
+/// A header's value (`-H 'Authorization: …'`) or a user's password
+/// (`-u me:…`) hidden: none when it holds no secret. A header holds one
+/// where [`reqlog::redact::redact_header`] hides its value, or where its
+/// name names one as an option's would (`X-Api-Key`, `X-Auth-Token`).
+fn hidden_value(plain: &str, header: bool) -> Option<String> {
+    let (name, _) = plain.split_once(':')?;
+    if !header {
+        return Some(format!("{name}:…"));
+    }
+    let n = name.trim();
+    (reqlog::redact::redact_header(n, "x") != "x" || names_secret(&format!("-{n}")))
+        .then(|| format!("{n}: …"))
+}
+
+/// `value` written as `w` was: in its quotes, or in single ones when it has
+/// a space and `w` was not quoted whole.
+fn quoted_as(w: &str, value: &str) -> String {
+    for q in ['\'', '"'] {
+        if w.len() >= 2 && w.starts_with(q) && w.ends_with(q) {
+            return format!("{q}{value}{q}");
+        }
+    }
+    if value.contains(char::is_whitespace) {
+        format!("'{value}'")
+    } else {
+        value.to_string()
+    }
+}
+
+/// A word's URLs with their presigned parameters hidden as a run's record
+/// hides them ([`reqlog::redact::redact_query_value`]: the signature and a
+/// session's token, the key id shortened): `?X-Amz-Signature=…`.
+fn scrub_presigned(w: &str) -> String {
+    if !w.contains("://") {
+        return w.to_string();
+    }
+    let b = w.as_bytes();
+    let mut out = String::with_capacity(w.len());
+    let (mut i, mut copied) = (0, 0);
+    while i < b.len() {
+        if !matches!(b[i], b'?' | b'&') {
+            i += 1;
+            continue;
+        }
+        let start = i + 1;
+        let name_end = start
+            + b[start..]
+                .iter()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                .count();
+        if name_end == start || b.get(name_end) != Some(&b'=') {
+            i = start;
+            continue;
+        }
+        let value_end = name_end
+            + 1
+            + b[name_end + 1..]
+                .iter()
+                .take_while(|c| {
+                    !matches!(c, b'&' | b'#' | b'\'' | b'"') && !c.is_ascii_whitespace()
+                })
+                .count();
+        let (name, value) = (&w[start..name_end], &w[name_end + 1..value_end]);
+        let red = reqlog::redact::redact_query_value(name, value);
+        if red != value {
+            out.push_str(&w[copied..=name_end]);
+            out.push_str(&red.replace(reqlog::redact::MASK, "…"));
+            copied = value_end;
+        }
+        i = value_end;
+    }
+    out.push_str(&w[copied..]);
+    out
+}
+
 /// An option (`--api-key`, `-password`) whose name says it holds a secret.
 /// A bare `--key` is an object's key (`aws s3api get-object --key …`): kept.
 fn names_secret(option: &str) -> bool {
@@ -518,7 +615,9 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
             {
                 return format!("{q}{name}=…{q}");
             }
-            if depth >= NESTED_MOST {
+            // (one word quoted is no command, a URL's `&` its query's; but
+            // a shell's script is one, spaces or none: `sh -c 'TOKEN=a;./x'`)
+            if depth >= NESTED_MOST || (!command && !inner.contains(char::is_whitespace)) {
                 break;
             }
             // a command in double quotes is read as the shell reads it, its
@@ -554,7 +653,7 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
             return format!("{name}=…");
         }
     }
-    scrub_userinfo(w)
+    scrub_presigned(&scrub_userinfo(w))
 }
 
 /// `scheme://user:password@host` with the password hidden.
@@ -3254,6 +3353,43 @@ mod tests {
 mod command_tests {
     use super::*;
 
+    /// 34.7.0's review: a presigned URL's signature, a header's token and
+    /// curl's `-u user:password` were shown (app/tests/desktop.test.tsx
+    /// holds `scrubCommand` to the same cases).
+    #[test]
+    fn a_presigned_url_a_secret_header_and_a_users_password_are_hidden() {
+        let url = "https://b.s3.amazonaws.com/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261201%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Security-Token=FQoGZXIvYXdz&X-Amz-Signature=f0e8bdb87c96&x-id=GetObject";
+        assert_eq!(
+            scrub_command(&format!("curl -s '{url}' -o out")),
+            "curl -s 'https://b.s3.amazonaws.com/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA…LE/20261201/us-east-1/s3/aws4_request&X-Amz-Security-Token=…&X-Amz-Signature=…&x-id=GetObject' -o out"
+        );
+        assert_eq!(
+            scrub_command(
+                "curl \"https://h/k?AWSAccessKeyId=AKIAIOSFODNN7EXAMPLE&Signature=abc%3D&Expires=1\""
+            ),
+            "curl \"https://h/k?AWSAccessKeyId=AKIA…LE&Signature=…&Expires=1\""
+        );
+        // a query of no URL is no presigned one
+        assert_eq!(scrub_command("app a?Signature=x"), "app a?Signature=x");
+        assert_eq!(
+            scrub_command(
+                "curl -H 'Authorization: AWS4-HMAC-SHA256 Credential=AKID/x, Signature=abc' -H 'Content-Type: text/plain' --header=\"x-amz-security-token: tok\" u"
+            ),
+            "curl -H 'Authorization: …' -H 'Content-Type: text/plain' '--header=x-amz-security-token: …' u"
+        );
+        // a header named as a secret is one, whatever store's it is
+        assert_eq!(
+            scrub_command("curl -H 'X-Api-Key: k1' -H 'X-Auth-Token: t1' -H 'Accept: */*' u"),
+            "curl -H 'X-Api-Key: …' -H 'X-Auth-Token: …' -H 'Accept: */*' u"
+        );
+        assert_eq!(
+            scrub_command("curl -u me:hunter2 --user=you:pw https://h/"),
+            "curl -u me:… --user=you:… https://h/"
+        );
+        // a word with no password after `-u` is as it was (`python -u x.py`)
+        assert_eq!(scrub_command("python -u etl.py"), "python -u etl.py");
+    }
+
     #[test]
     fn a_secret_set_for_the_command_never_names_it() {
         let c = "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI env X=1 /usr/bin/python etl.py --day 1";
@@ -3396,6 +3532,20 @@ mod command_tests {
         assert_eq!(
             scrub_command("env X=1 /bin/bash -xec 'etl --token abc'"),
             "env X=… /bin/bash -xec 'etl --token …'"
+        );
+        // a shell's script with no space in it is read as one (the 34.7.0
+        // review: these were shown whole)
+        assert_eq!(
+            scrub_command("bash -c 'AWS_SECRET_ACCESS_KEY=abc&&./etl'"),
+            "bash -c 'AWS_SECRET_ACCESS_KEY=… && ./etl'"
+        );
+        assert_eq!(
+            scrub_command("sh -c 'TOKEN=abc;./etl'"),
+            "sh -c 'TOKEN=… ; ./etl'"
+        );
+        assert_eq!(
+            scrub_command("sh -c '--password=hunter2'"),
+            "sh -c '--password=…'"
         );
         // a value a shell runs a command to make is the command, shown (as
         // the app shows it); a word quoted in pieces is hidden whole

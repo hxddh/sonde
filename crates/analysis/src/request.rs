@@ -15,6 +15,12 @@ pub struct Attempt {
     pub status: Option<u16>,
     /// A fault scenario answered it, not the store.
     pub injected: bool,
+    /// When it was sent, in ms from the call's first attempt (to the µs).
+    pub start_ms: f64,
+    /// How long the program waited after the attempt before it ended
+    /// before sending this one (its backoff, to the µs); none for the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<f64>,
 }
 
 /// The attempts of the SDK call `target` was one of, in order (its
@@ -39,12 +45,20 @@ pub fn attempts<'a>(
         return Vec::new();
     }
     all.sort_by_key(|(n, at, r)| (*n, *at, r.id));
+    let first = all.iter().map(|(_, at, _)| *at).min().unwrap_or(0);
+    let mut ended: Option<i64> = None;
     all.into_iter()
-        .map(|(attempt, _, r)| Attempt {
-            id: r.id,
-            attempt,
-            status: r.status,
-            injected: r.rare().injected.is_some(),
+        .map(|(attempt, at, r)| {
+            let wait_ms = ended.map(|end| (at - end).max(0) as f64 / 1000.0);
+            ended = Some(crate::profile::end_us(r));
+            Attempt {
+                id: r.id,
+                attempt,
+                status: r.status,
+                injected: r.rare().injected.is_some(),
+                start_ms: (at - first) as f64 / 1000.0,
+                wait_ms,
+            }
         })
         .collect()
 }
@@ -104,6 +118,57 @@ fn ranged(r: &Record) -> Option<(u64, u64, u64)> {
         size.trim().parse().ok()?,
     );
     (a <= b && b < size).then_some((a, b, size))
+}
+
+/// Bytes read again across a run: of each object (by its size: one
+/// written again is another), what its reads took past each byte's first
+/// (ranges that overlap, the object read whole twice). A read that failed
+/// read nothing; a ranged one its answer does not place is left out.
+pub(crate) fn read_again(records: &[Record]) -> u64 {
+    // each read's span and object, the object by its record's place (a
+    // million reads hold 32 bytes each, counted first: no list grown by copying)
+    let span = |r: &Record| -> Option<(u64, u64, u64)> {
+        if r.method != "GET" || r.kind != "GetObject" || r.is_error() {
+            return None;
+        }
+        r.bucket.as_deref()?;
+        r.key.as_deref()?;
+        match ranged(r) {
+            Some(x) => Some(x),
+            None if header(r.request_headers(), "range").is_none() && r.status == Some(200) => {
+                let n = r.response_bytes.get().filter(|&n| n > 0)?;
+                Some((0, n - 1, n))
+            }
+            None => None,
+        }
+    };
+    let mut reads: Vec<(u64, u64, u64, u32)> =
+        Vec::with_capacity(records.iter().filter(|r| span(r).is_some()).count());
+    reads.extend(
+        (records.iter().enumerate())
+            .filter_map(|(i, r)| span(r).map(|(a, b, size)| (size, a, b, i as u32))),
+    );
+    let place = |i: u32| {
+        let r = &records[i as usize];
+        (r.bucket.as_deref(), r.key.as_deref())
+    };
+    reads.sort_unstable_by(|x, y| (place(x.3), x.0, x.1, x.2).cmp(&(place(y.3), y.0, y.1, y.2)));
+    let mut again = 0u64;
+    for one in reads.chunk_by(|x, y| (place(x.3), x.0) == (place(y.3), y.0)) {
+        // (sorted by where each begins: what reaches past the last end is new)
+        let mut end: Option<u64> = None;
+        for &(_, a, b, _) in one {
+            let len = b - a + 1;
+            let new = match end {
+                Some(e) if b <= e => 0,
+                Some(e) if a <= e => b - e,
+                _ => len,
+            };
+            again += len - new;
+            end = Some(end.map_or(b, |e| e.max(b)));
+        }
+    }
+    again
 }
 
 /// How the ranged reads of `target`'s object covered it: none where
@@ -225,6 +290,14 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(12, 1, Some(503)), (19, 2, Some(200))]
         );
+        // when each was sent, and the wait after the first ended (5 ms) before the next
+        assert_eq!(
+            chain
+                .iter()
+                .map(|a| (a.start_ms, a.wait_ms))
+                .collect::<Vec<_>>(),
+            [(0.0, None), (300.0, Some(295.0))]
+        );
         // a call of one attempt, and a request no SDK numbered: no chain
         assert!(attempts(&run[1], &run).is_empty());
         assert!(attempts(&run[3], &run).is_empty());
@@ -240,6 +313,38 @@ mod tests {
             format!("bytes {a}-{b}/{size}"),
         ));
         r
+    }
+
+    /// `signals.bytes.readAgain`: ranges that overlap, and an object read
+    /// whole twice, past each byte's first read.
+    #[test]
+    fn bytes_read_again_are_past_each_bytes_first_read() {
+        // 0-99 and 50-149 of 1,000: 50 again
+        assert_eq!(
+            read_again(&[range(1, 0, 99, 1000), range(2, 50, 149, 1000)]),
+            50
+        );
+        // one inside another: all of it again
+        assert_eq!(
+            read_again(&[range(1, 0, 99, 1000), range(2, 10, 19, 1000)]),
+            10
+        );
+        // apart: none
+        assert_eq!(
+            read_again(&[range(1, 0, 99, 1000), range(2, 100, 199, 1000)]),
+            0
+        );
+        // read whole twice: its size again
+        let whole = |id| {
+            let mut r = get(id, 0, "k", 200);
+            r.response_bytes = Some(4096).into();
+            r
+        };
+        assert_eq!(read_again(&[whole(1), whole(2), whole(3)]), 8192);
+        // a failed read read nothing
+        let mut failed = whole(2);
+        failed.status = Some(503);
+        assert_eq!(read_again(&[whole(1), failed]), 0);
     }
 
     /// Tens of thousands of reads of one object: a few hundred stretches,

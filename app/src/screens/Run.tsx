@@ -136,18 +136,21 @@ export function ProgramTerminal() {
 /** A run that sent sonde nothing: how each client is pointed at it, the lines `sonde run` says (Rust's, its own
  * client's first), whichever way the run was opened; the program that ran here last, not found or stopped first,
  * says that instead. */
-export function NoRequests(props: { command: string; /** how the program ran here, when it is the last that did */ last?: { killed: boolean; exit: number | null } | null }) {
-  const text = computed(() => api.runs.noRequests(props.command));
+export function NoRequests(props: { command: string; /** the store it ran against: the demo's says less */ endpoint: string; /** how the program ran here, when it is the last that did */ last?: { killed: boolean; exit: number | null } | null }) {
+  const text = computed(() => api.runs.noRequests(props.command, props.endpoint));
   const one = (p: Phrase) => say([p], "");
   return (
     <If when={!props.last || (!props.last.killed && props.last.exit !== 127)} else={<Empty icon="activity" text={props.last?.killed ? t("run.stoppedEmpty") : t("run.notFound")} />}>
       <View testID="run-no-requests" class="flex-1 items-center justify-center gap-3 p-6">
         <Title center>{one(text().head)}</Title>
-        <Text class={`${SURFACE.note} text-center ${TEXT.bodyQuiet}`}>{one(text().intro)}</Text>
-        <Card class={SURFACE.noteCard}>
-          <KeyValue mono rows={text().ways.map((w) => [one(w.client), one(w.how)] as [string, string])} />
-        </Card>
-        <Text class={`${SURFACE.note} text-center ${TEXT.note}`}>{one(text().keys)}</Text>
+        <If when={text().intro}>{(intro) => <Text class={`${SURFACE.note} text-center ${TEXT.bodyQuiet}`}>{one(intro())}</Text>}</If>
+        <If when={text().ways.length > 0}>
+          <Card class={SURFACE.noteCard}>
+            <KeyValue mono rows={text().ways.map((w) => [one(w.client), one(w.how)] as [string, string])} />
+          </Card>
+        </If>
+        <If when={text().more}>{(more) => <Text class={`${SURFACE.note} text-center ${TEXT.note}`}>{one(more())}</Text>}</If>
+        <If when={text().keys}>{(keys) => <Text class={`${SURFACE.note} text-center ${TEXT.note}`}>{one(keys())}</Text>}</If>
       </View>
     </If>
   );
@@ -164,7 +167,7 @@ export function NewRun() {
         <CommandBar />
       </View>
       <If when={empty()} else={<View class="p-4"><RecordPanel /></View>}>
-        <NoRequests command={lastRun()?.command ?? ""} last={lastRun()} />
+        <NoRequests command={lastRun()?.command ?? ""} endpoint={lastRun()?.endpoint ?? ""} last={lastRun()} />
       </If>
     </View>
   );

@@ -105,7 +105,7 @@ export function wholeOperations(view: () => RunView, records?: () => Map<number,
     if (q.kind !== undefined) list = list.filter((i) => sent(i, (r) => r.kind === q.kind));
     if (q.status) {
       const want = q.status;
-      list = list.filter((i) => sent(i, (r) => r.status === want.status && s3Code(r.errorBody) === (want.code ?? null)));
+      list = list.filter((i) => sent(i, (r) => r.status === want.status && (s3Code(r.errorBody) === (want.code ?? null) || (!!want.bare && s3Code(r.errorBody) === null))));
     }
     if (q.latency) {
       const [lo, hi] = q.latency;

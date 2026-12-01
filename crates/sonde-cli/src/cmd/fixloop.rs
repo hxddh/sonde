@@ -111,6 +111,19 @@ pub(super) fn diagnosis_lines(a: &Analysis, all: bool, color: bool) -> Vec<Strin
     out
 }
 
+/// [`diagnosis_full`] of `d`, by its head finding: none without one.
+pub(super) fn diagnosis_full_lines(
+    a: &Analysis,
+    d: &sonde_analysis::fixes::Diagnosis,
+    color: bool,
+) -> Vec<String> {
+    d.findings
+        .first()
+        .and_then(|&i| a.observations.get(i))
+        .map(|head| diagnosis_full(a, d, head, color))
+        .unwrap_or_default()
+}
+
 /// A diagnosis in full: its head finding with the diagnosis's saving, its
 /// other findings (`also`), its callers and its fix.
 fn diagnosis_full(

@@ -791,6 +791,64 @@ async fn every_json_output_is_as_its_schema_says() {
     }
     // reading a run
     holds("show", &b.json(&["show", s, "-f", "json"], 0).await);
+    // a program's time before its first request, an attempt that failed and
+    // was retried, a store not reached (34.7.0)
+    {
+        use reqlog::Sink;
+        let timed = b.path("timed.sonde");
+        let mut header = sonde_analysis::run::RunHeader::new(
+            "adhoc",
+            "http://127.0.0.1:9",
+            "us-east-1",
+            Some("python3 etl.py".into()),
+        );
+        let t0 = chrono::Utc::now();
+        header.program_start = Some(t0 - chrono::Duration::milliseconds(400));
+        header.program_ms = Some(900.0);
+        let w = sonde_analysis::run::RunWriter::create(&timed, &header).unwrap();
+        let get = |id: u64, at: i64, status: Option<u16>| reqlog::Record {
+            id,
+            time: t0 + chrono::Duration::milliseconds(at),
+            method: "GET".into(),
+            kind: "GetObject".into(),
+            bucket: Some("b".into()),
+            key: Some(if id < 3 { "k" } else { "lost" }.into()),
+            status,
+            latency_ms: 20.0,
+            ..Default::default()
+        };
+        w.write(&get(1, 0, Some(503)));
+        w.write(&get(2, 100, Some(200)));
+        let mut lost = get(3, 200, None);
+        lost.rare_mut().transport_error = Some(
+            "error sending request: tcp connect error: Connection refused (os error 111)".into(),
+        );
+        w.write(&lost);
+        w.flush().unwrap();
+        drop(w);
+        let t = timed.to_str().unwrap();
+        let shown = b.json(&["show", t, "-f", "json"], 0).await;
+        assert_eq!(
+            shown["summary"]["beforeFirstMs"], 400.0,
+            "{}",
+            shown["summary"]
+        );
+        assert_eq!(
+            shown["signals"]["errors"]["transportCauses"][0]["cause"], "connection refused",
+            "{}",
+            shown["signals"]
+        );
+        assert_eq!(
+            shown["signals"]["errors"]["failedMs"], 20.0,
+            "{}",
+            shown["signals"]
+        );
+        holds("show", &shown);
+        holds(
+            "show-by",
+            &b.json(&["show", t, "--by", "kind", "-f", "json"], 0).await,
+        );
+    }
     holds(
         "show",
         &b.json(&["show", s, "--requests", "-f", "json"], 0).await,

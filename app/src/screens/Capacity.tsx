@@ -186,7 +186,7 @@ export function Capacity() {
                   <Stat label={t("nav.objects")} value={count(r().current.objects)} detail={`${t("du.current")} · ${bytes(r().current.bytes)}`} />,
                   <Stat label={t("browse.versions")} value={r().versionsUnknown ? "—" : count(r().noncurrent.objects)} detail={r().versionsUnknown ? t("du.versionsUnknown") : `${bytes(r().noncurrent.bytes)} · ${t("du.markers")}: ${count(r().deleteMarkers)}`} />,
                   <Stat label={t("du.multipart")} value={count(r().multipart.objects)} detail={bytes(r().multipart.bytes)} />,
-                  <Stat label={t("du.costMonth")} value={money(r().costPerMonth, r().currency)} detail={`${t("du.cost")} · ${t("du.requests", { n: count(r().requests) })}`} />,
+                  <Stat label={t("du.costMonth")} value={money(r().costPerMonth, r().currency)} detail={t("du.cost")} />,
                 ]}
               />
               <Chart title={t("du.parts")} text={partsSaid(r())}>
@@ -203,7 +203,8 @@ export function Capacity() {
                 {/* why it is this big, under what it is made of: a plain list, a line a reason, and how it was listed */}
                 <View testID="du-findings" accessibilityLabel={t("du.why")} class="gap-1">
                   <Each of={r().findings}>{(f, i) => <Text class={TEXT.small}>{core(r().findingsText?.[i()], f())}</Text>}</Each>
-                  <Text class={TEXT.note}>{t("du.source", { api: r().source })}</Text>
+                  {/* the scan's own requests, beside how it listed: not the bucket's cost */}
+                  <Text class={TEXT.note}>{`${t("du.source", { api: r().source })} · ${t("du.requests", { n: count(r().requests) })}`}</Text>
                 </View>
               </Chart>
               <View class="flex-row flex-wrap gap-4">

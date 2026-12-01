@@ -3,15 +3,15 @@
 
 import { effect, List, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { DatePicker, DiffView, TextView } from "nsh/base";
-import { bytes, costColumn, count, date, day, duration, factor, hm } from "../format";
+import { bytes, count, date, day, duration, factor, hm } from "../format";
 import { t } from "../i18n";
 import { say } from "../phrases";
 import { scenarioLabel, trialDone } from "../trials";
 import { running } from "../run";
 import { liveTrial, stopTrial, trialNow, trying } from "./trial";
 import { api } from "../native";
-import { copy, report, runsChanged, runsTick } from "../store";
-import type { CodeChange, GitStamp, ProgramHistory, RunPoint, Trial } from "../types";
+import { copy, offerCommands, report, runsChanged, runsTick } from "../store";
+import type { CodeChange, GitStamp, HeldBy, ProgramHistory, RunPoint, Trial } from "../types";
 import { Icon } from "./icon";
 import { ModalBody, Actions, Await, Badge, Button, Card, CONTROL, Disclosure, Empty, ICON, ListRow, Modal, Muted, Notice, PageHeader, POPUP, POPUP_MOTION, Section, SimpleTable, Title, textual, SIZES, TEXT } from "./kit";
 import { cost, RunTrend } from "./plots";
@@ -202,6 +202,34 @@ export function bytesLine(run: RunPoint | undefined, base: RunPoint | null | und
   return moved > 1 << 20 && moved > a / 10 ? [t("history.bytesRead", { a: bytes(a), b: bytes(b) })] : [];
 }
 
+/** The CI loop in a line: the `sonde.toml` that holds the program and what it holds it to, its limits by their own
+ * names ("Held by ~/proj/sonde.toml · max-errors 2 · max-waiting 2 s · baseline"), or that none does. */
+export function heldSaid(p: HeldBy | null | undefined, /** the program has a baseline run */ baseline: boolean): string {
+  if (!p) return t("history.heldByNone");
+  const parts = [t("history.heldBy", { path: p.path ?? "sonde.toml" })];
+  // each limit under its name in the file: what to look for there
+  if (p.maxRequests != null) parts.push(`max-requests ${count(p.maxRequests)}`);
+  if (p.maxErrors != null) parts.push(`max-errors ${count(p.maxErrors)}`);
+  if (p.maxWaitingMs != null) parts.push(`max-waiting ${duration(p.maxWaitingMs)}`);
+  if (p.maxTransferBytes != null) parts.push(`max-transfer ${bytes(p.maxTransferBytes)}`);
+  if (p.findings > 0) parts.push(t("history.heldFindings", { n: count(p.findings) }));
+  if (baseline || p.baseline) parts.push(t("history.heldBaseline"));
+  return parts.join(" · ");
+}
+
+/** The head of the History: which `sonde.toml` holds the program, in one quiet line; with none, the command that
+ * writes one from this run, to copy. */
+function HeldLine(props: { h: ProgramHistory }) {
+  return (
+    <View testID="history-ci" class="flex-row flex-wrap items-center gap-2">
+      <Text testID="history-held" class={`min-w-0 flex-1 ${TEXT.note}`}>{heldSaid(props.h.project, !!props.h.baseline)}</Text>
+      <If when={props.h.project ? null : props.h.ci}>
+        {(ci) => <Button small variant="ghost" icon="copy" label={t("history.copyInit")} onPress={() => copy(ci().init)} testID="history-copy-init" />}
+      </If>
+    </View>
+  );
+}
+
 function Verdicts(props: { h: ProgramHistory; path: string }) {
   const c = () => props.h.check!;
   const open = signal(false);
@@ -216,6 +244,10 @@ function Verdicts(props: { h: ProgramHistory; path: string }) {
         {/* what CI would comment on the pull request, read here first */}
         <If when={props.h.markdown}>
           <Button small variant="outline" icon="scroll-text" label={t("history.commentOpen")} onPress={() => open.set(true)} testID="history-comment" />
+        </If>
+        {/* the step that makes CI write that comment: the GitHub Action, with the program's command */}
+        <If when={props.h.ci}>
+          {(ci) => <Button small variant="ghost" icon="copy" label={t("history.copyCi")} onPress={() => copy(ci().step)} testID="history-copy-ci" />}
         </If>
       </Notice>
       <If when={open()}>
@@ -352,6 +384,17 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
     const l = liveTrial();
     if (l && l.ended !== null && l.path === props.path && !h.loading()) untracked(() => liveTrial.set(null));
   });
+  // the CI loop's commands, in the palette while the History shows: the Action's step, and (no sonde.toml) the one
+  // that writes it
+  offerCommands(
+    () => t("palette.run"),
+    () => {
+      const x = h.error() ? null : h();
+      const ci = x?.ci;
+      if (!x || !ci) return [];
+      return [{ id: "history-copy-ci", label: t("history.copyCi"), icon: "copy" as const, run: () => copy(ci.step) }, ...(!x.project ? [{ id: "history-copy-init", label: t("history.copyInit"), icon: "copy" as const, run: () => copy(ci.init) }] : [])];
+    },
+  );
   const isBase = () => h()?.baseline === props.path;
   const toggle = () => {
     try {
@@ -363,9 +406,8 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
     }
   };
   const n = (v: number) => count(Math.round(v));
-  // the runs' costs in one unit, said once in the trend's name
+  // the runs' currency: each cost written with it
   const currencyOf = (h: ProgramHistory) => h.runs[0]?.currency ?? "USD";
-  const costs = (h: ProgramHistory) => costColumn(shown(h).runs.map((r) => r.cost), currencyOf(h));
   // a moment's day on the reader's calendar, as the picker's days are: YYYY-MM-DD
   const localDay = (at: string | number) => {
     const d = new Date(at);
@@ -429,6 +471,10 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
               {/* a run written elsewhere (`-o`) and listed here can be one too, as `check --set-baseline` makes it */}
               <Button small variant="outline" icon={isBase() ? "x" : "check"} label={isBase() ? t("history.clearBaseline") : t("history.makeBaseline")} tip={isBase() ? t("history.isBaseline") : undefined} onPress={toggle} testID="history-baseline" />
             </PageHeader>
+            {/* the CI loop: what holds the program (or how to start it) */}
+            <If when={x().ci || x().project !== undefined}>
+              <HeldLine h={x()} />
+            </If>
             <If when={x().check}>
               <Verdicts h={x()} path={props.path} />
             </If>
@@ -448,7 +494,8 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
                   <RunTrend history={shown(x())} measure="requests" title={t("trend.requests")} format={n} onOpen={props.onOpen} budget={budget()?.maxRequests} />
                   {/* the project's own limit on the waiting (sonde.toml's max-waiting), as a line */}
                   <RunTrend history={shown(x())} measure="waitingMs" title={t("trend.waiting")} format={duration} onOpen={props.onOpen} budget={budget()?.maxWaitingMs} />
-                  <RunTrend history={shown(x())} measure="cost" title={t("trend.cost")} unit={costs(x()).unit} format={(v) => costColumn([v, ...shown(x()).runs.map((r) => r.cost)], currencyOf(x())).figures[0]} onOpen={props.onOpen} />
+                  {/* a cost written one way, with its currency, as everywhere else ("7.8 USD per 1,000 runs") */}
+                  <RunTrend history={shown(x())} measure="cost" title={t("trend.cost")} format={(v) => cost(v, currencyOf(x()))} onOpen={props.onOpen} />
                   <RunTrend history={shown(x())} measure="errors" title={t("trend.errors")} format={n} onOpen={props.onOpen} budget={budget()?.maxErrors} />
                   <RunTrend history={shown(x())} measure="p95Ms" title={t("trend.p95")} format={duration} onOpen={props.onOpen} />
                   {/* what the store sent, where a run read any: what egress and max-transfer are about */}

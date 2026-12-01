@@ -209,7 +209,7 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
     its fix opens in the inspector, never inside the list. In a short pane the list's room is bounded so the
     operations under it keep rows, ending on a whole row, and says how many are in view;
   - free width goes to the column that would be cut (a target, a key, a name);
-  - a chart's sentence wraps and is never cut; a row's name that does not fit its gutter is cut in its middle
+  - a chart's sentence wraps to two lines, the whole of it in its title's popover; a row's name that does not fit its gutter is cut in its middle
     (`axisName`), a path at its start (`tail`); an operation's name in a table is cut in its middle by the text
     itself (`ellipsis-middle`), never at its end.
 - **Nothing appears and goes.** What a place may show has its room from the start: a run's four tabs (Output is
@@ -314,14 +314,17 @@ constants): every constant a chart is drawn with is exported from `system.tsx` a
 - **One question per chart**: its title is the question it answers, in both languages ("Where did the time
   go?", "时间花在了哪里？"); its sentence and `accessibilityLabel` the answer, computed from what it draws over the
   stretch shown (`plots/answers.ts`: "2 requests failed, both 503 SlowDown, between +10 ms and +20 ms", "Most
-  requests were GetObject (82%)"), never how to read it, in one line (the whole of it in the title's popover). How
+  requests were GetObject (82%)"), never how to read it, in two lines at most (the whole of it in the title's popover). How
   to read it is the frame's `how`: the title opens it (`HowTitle`), in a popover a press, Return or a tap opens; no
   mark stands beside the title. A title is a short question (two lines at most), its unit said in the sentence or on
   the axis, so cards abreast stand level.
 - **One reading order** on the Time pane: four groups, **Traffic, Latency, Errors, Where** (each a section under a
   hairline and its name; each chart says its question), every chart
   shown (none behind "more"); Latency opens with the table by kind of request. Two abreast where there is room, a last
-  one alone takes the row.
+  one alone takes the row. **A chart shows what the run has**, and returns as soon as it has it: under twenty requests
+  totals, never a rate or a percentile over time (no bands, no bytes a second, no kinds; the share that failed says
+  "2 of 9 requests failed" and draws nothing); the kinds over time with two kinds or more; the cost over time from a
+  cent; lanes where two requests overlapped (else their sentence alone, "One request at a time"): 0 pt for nothing.
 - **No hidden views**: a chart has no switch between views. A view of its own is a card of its own (the latencies as
   a grid, the requests by size, the bodies' speed by size, the prefixes by their busiest second); a view another
   chart already gives is not drawn twice (the kinds over time are the table by kind; the waiting by line of the
@@ -336,7 +339,7 @@ constants): every constant a chart is drawn with is exported from `system.tsx` a
   requests"), over the stretch it is of.
 - **One frame** (`Chart`), used by every chart — the Time pane's, Capacity's, Compare's, the trends, the
   waterfall, the shared page: a card with the question as its title, a sentence that answers it
-  (it wraps, never cut), an act at the title's end (`action`: the timeline's let-go), the plot, its `legend`, and `empty` said in
+  (two lines at most, the whole of it in the title's popover), an act at the title's end (`action`: the timeline's let-go), the plot, its `legend`, and `empty` said in
   the plot's room. A card is as high as its content: a chart of two bars is not stretched to its neighbour's
   height. The Time pane is a list of chart descriptors drawn by one loop, a virtualized `List` in the pane's
   scroll (`viewport="parent"`): a chart is built as it comes into view. `CHARTS` names the chart
