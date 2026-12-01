@@ -252,6 +252,10 @@ test("a command keeps its secrets out and its Windows paths whole; sonde's own r
   expect(scrubCommand("etl -c '--password=my secret'")).toBe("etl -c '--password=…'");
   expect(scrubCommand("sh -ce 'AWS_SECRET_ACCESS_KEY=xyz python3 job.py'")).toBe("sh -ce 'AWS_SECRET_ACCESS_KEY=… python3 job.py'");
   expect(scrubCommand("bash -o pipefail -c 'AWS_PROFILE=dev aws s3 ls'")).toBe("bash -o pipefail -c 'AWS_PROFILE=… aws s3 ls'");
+  // a shell's script with no space in it is still a script (the 34.7.0 review)
+  expect(scrubCommand("bash -c 'AWS_SECRET_ACCESS_KEY=abc&&./etl'")).toBe("bash -c 'AWS_SECRET_ACCESS_KEY=…&&./etl'");
+  expect(scrubCommand("sh -c 'TOKEN=abc;./etl'")).toBe("sh -c 'TOKEN=…;./etl'");
+  expect(scrubCommand("sh -c '--password=hunter2'")).toBe("sh -c '--password=…'");
   // two URLs in one word, a password with an `@`; a quoted value that is a command shown, text before one hidden
   expect(scrubCommand("app --mirrors=https://u:p1@a,https://u:p2@b/x")).toBe("app --mirrors=https://u:…@a,https://u:…@b/x");
   expect(scrubCommand("app https://u:pa@ss@host/x")).toBe("app https://u:…@host/x");
@@ -270,6 +274,7 @@ test("a command keeps its secrets out and its Windows paths whole; sonde's own r
   expect(scrubCommand(`curl -H 'Authorization: AWS4-HMAC-SHA256 Credential=AKID/x, Signature=abc' -H 'Content-Type: text/plain' --header="x-amz-security-token: tok" u`)).toBe(
     "curl -H 'Authorization: …' -H 'Content-Type: text/plain' '--header=x-amz-security-token: …' u",
   );
+  expect(scrubCommand("curl -H 'X-Api-Key: k1' -H 'X-Auth-Token: t1' -H 'Accept: */*' u")).toBe("curl -H 'X-Api-Key: …' -H 'X-Auth-Token: …' -H 'Accept: */*' u");
   expect(scrubCommand("curl -u me:hunter2 --user=you:pw https://h/")).toBe("curl -u me:… --user=you:… https://h/");
   expect(scrubCommand("python -u etl.py")).toBe("python -u etl.py");
   // quotes in quotes thousands deep are read no deeper than a few: no stack exhausted
@@ -1072,7 +1077,7 @@ test("34.7: how many at once and on how many connections, what found nothing bes
   expect(tiles[1].aside).toBe("67% not found");
   expect(signalTiles(base)[1].aside).toBe(undefined);
   // the time failures took, and why requests got no answer, only where Rust counted them
-  const failing = { ...base, errors: { ...base.errors, count: 3, counts: { ...base.errors.counts, transport: 3 }, failedMs: 840, transportCauses: [{ cause: "timeout", count: 2 }, { cause: "reset", count: 1 }] } } as Signals;
+  const failing = { ...base, errors: { ...base.errors, count: 3, counts: { ...base.errors.counts, transport: 3 }, failedMs: 840, transportCauses: [{ cause: "timeout", n: 2 }, { cause: "reset", n: 1 }] } } as Signals;
   expect(signalTiles(failing)[1].detail).toBe(nb("3 no answer · the failed requests took 840 ms"));
   expect(transportSaid(failing)).toBe("timeout: 2 · reset: 1");
   expect(transportSaid(base)).toBe("");

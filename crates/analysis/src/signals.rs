@@ -96,9 +96,22 @@ pub const TRANSPORT_CAUSES: usize = 3;
 /// Why a request had no answer, from its record's transport error: the
 /// last of the error's chain, without the system's number
 /// (`error sending request …: tcp connect error: Connection refused (os
-/// error 111)` is `connection refused`).
+/// error 111)` is `connection refused`). No URL is in it: one names the
+/// request's key and query, a presigned one its signature.
 pub fn transport_cause(error: &str) -> String {
     let last = error.rsplit(": ").next().unwrap_or(error).trim();
+    let unnamed;
+    let last = if last.contains("://") {
+        unnamed = last
+            .split_whitespace()
+            .filter(|w| !w.contains("://"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let t = unnamed.trim_end_matches(" for url").trim();
+        if t.is_empty() { "no answer" } else { t }
+    } else {
+        last
+    };
     let last = match last.rfind(" (os error ") {
         Some(i) if last.ends_with(')') => &last[..i],
         _ => last,
@@ -1711,6 +1724,12 @@ mod tests {
             transport_cause("TLS handshake failed"),
             "TLS handshake failed"
         );
+        // a URL in the error is not said: its key, its query, a signature
+        assert_eq!(
+            transport_cause("error sending request for url (https://h/b/k?X-Amz-Signature=abc)"),
+            "error sending request"
+        );
+        assert_eq!(transport_cause("http://h/b/k"), "no answer");
     }
 
     /// A Complete answered 200 with an `<Error>`, sent again and answered

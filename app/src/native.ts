@@ -92,7 +92,7 @@ export const api = {
     /** What a request is part of: the attempts of its SDK call, and how the ranged reads of its object covered it. Off the interface's thread. */
     requestContext: async (path: string, id: number) => (await Runs.requestContext(path, id)) as T.RequestContext,
     /** What to try when a command sent sonde nothing, as the CLI says it (its own client's way first). */
-    noRequests: (command: string) => Runs.noRequests(command) as T.NoRequestsText,
+    noRequests: (command: string, endpoint: string) => Runs.noRequests(command, endpoint) as T.NoRequestsText,
     /** One request in full. Off the interface's thread (a large run's is read from its file). */
     record: async (path: string, id: number) => (await Runs.record(path, id)) as T.RequestRecord | null,
     /** A request as a command, written for a shell: this platform's unless one is named. */

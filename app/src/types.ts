@@ -594,12 +594,13 @@ export interface RequestContext {
 /** What to try when a program sent sonde nothing: the CLI's lines, as phrases (`runs.noRequests`). */
 export interface NoRequestsText {
   head: Phrase;
-  intro: Phrase;
+  /** None on the demo's store: `head` alone says it. */
+  intro?: Phrase;
   /** The ways of the clients its command names: none when it names none (`intro` points to docs/recording.md). */
   ways: { id: string; client: Phrase; how: Phrase }[];
   /** Where every other client's way is, after its own. */
   more?: Phrase;
-  keys: Phrase;
+  keys?: Phrase;
 }
 
 /** The one setting of an engine to change (SlateDB's `manifest_poll_interval`, rclone's `--s3-no-head-object`). */
@@ -1037,7 +1038,7 @@ export interface Signals {
     /** The time the failed requests took, in ms (absent before 34.7). */
     failedMs?: number;
     /** Why requests got no answer, most first: a cause ("timeout", "reset") and how many (absent before 34.7). */
-    transportCauses?: { cause: string; count: number }[];
+    transportCauses?: { cause: string; n: number }[];
   };
   latency: { value: number | null; series: number[]; p50Ms: number | null; p95Ms: number | null; p99Ms: number | null; p95: number[]; p99: number[] };
   bytes: { value: number | null; series: number[]; upPerSec: number | null; downPerSec: number | null; up: number[]; down: number[]; upBytes: number; downBytes: number; /** Bytes read that the run had read before (absent before 34.7). */ readAgain?: number };

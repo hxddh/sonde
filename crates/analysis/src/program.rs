@@ -507,14 +507,16 @@ fn unquoted(w: &str) -> String {
 
 /// A header's value (`-H 'Authorization: …'`) or a user's password
 /// (`-u me:…`) hidden: none when it holds no secret. A header holds one
-/// where [`reqlog::redact::redact_header`] hides its value.
+/// where [`reqlog::redact::redact_header`] hides its value, or where its
+/// name names one as an option's would (`X-Api-Key`, `X-Auth-Token`).
 fn hidden_value(plain: &str, header: bool) -> Option<String> {
     let (name, _) = plain.split_once(':')?;
     if !header {
         return Some(format!("{name}:…"));
     }
     let n = name.trim();
-    (reqlog::redact::redact_header(n, "x") != "x").then(|| format!("{n}: …"))
+    (reqlog::redact::redact_header(n, "x") != "x" || names_secret(&format!("-{n}")))
+        .then(|| format!("{n}: …"))
 }
 
 /// `value` written as `w` was: in its quotes, or in single ones when it has
@@ -613,8 +615,9 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
             {
                 return format!("{q}{name}=…{q}");
             }
-            // (one word quoted is no command: a URL's `&` is its query's)
-            if depth >= NESTED_MOST || !inner.contains(char::is_whitespace) {
+            // (one word quoted is no command, a URL's `&` its query's; but
+            // a shell's script is one, spaces or none: `sh -c 'TOKEN=a;./x'`)
+            if depth >= NESTED_MOST || (!command && !inner.contains(char::is_whitespace)) {
                 break;
             }
             // a command in double quotes is read as the shell reads it, its
@@ -3374,6 +3377,11 @@ mod command_tests {
             ),
             "curl -H 'Authorization: …' -H 'Content-Type: text/plain' '--header=x-amz-security-token: …' u"
         );
+        // a header named as a secret is one, whatever store's it is
+        assert_eq!(
+            scrub_command("curl -H 'X-Api-Key: k1' -H 'X-Auth-Token: t1' -H 'Accept: */*' u"),
+            "curl -H 'X-Api-Key: …' -H 'X-Auth-Token: …' -H 'Accept: */*' u"
+        );
         assert_eq!(
             scrub_command("curl -u me:hunter2 --user=you:pw https://h/"),
             "curl -u me:… --user=you:… https://h/"
@@ -3524,6 +3532,20 @@ mod command_tests {
         assert_eq!(
             scrub_command("env X=1 /bin/bash -xec 'etl --token abc'"),
             "env X=… /bin/bash -xec 'etl --token …'"
+        );
+        // a shell's script with no space in it is read as one (the 34.7.0
+        // review: these were shown whole)
+        assert_eq!(
+            scrub_command("bash -c 'AWS_SECRET_ACCESS_KEY=abc&&./etl'"),
+            "bash -c 'AWS_SECRET_ACCESS_KEY=… && ./etl'"
+        );
+        assert_eq!(
+            scrub_command("sh -c 'TOKEN=abc;./etl'"),
+            "sh -c 'TOKEN=… ; ./etl'"
+        );
+        assert_eq!(
+            scrub_command("sh -c '--password=hunter2'"),
+            "sh -c '--password=…'"
         );
         // a value a shell runs a command to make is the command, shown (as
         // the app shows it); a word quoted in pieces is hidden whole

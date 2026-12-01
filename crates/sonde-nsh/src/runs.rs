@@ -186,7 +186,6 @@ fn policy_of(name: &str) -> Result<Policy, String> {
     })
 }
 
-/// The project a run in `dir` is of: its `sonde.toml`, or none.
 /// A path as a person reads it: under their home folder, from `~`.
 fn home_short(p: &Path) -> String {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
@@ -223,8 +222,19 @@ fn held_by(
 /// The GitHub Action's step that records a run's program and checks it, as
 /// `sonde check --init` prints it (docs/ci.md): the action at this sonde's
 /// major version, the program's own command and the store it ran against;
-/// and the command that writes a `sonde.toml` from the run. `{ step, init }`.
+/// and the command that writes a `sonde.toml` from the run. `{ step, init }`;
+/// null for a run of no program of its own (an import, a replay).
 fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
+    // a program's run only: an import's loop is the next import, a
+    // replay's is the run it replays
+    let program = sonde_analysis::program::program_key(h.command.as_deref());
+    if program
+        .as_deref()
+        .is_none_or(|p| p.starts_with(sonde_analysis::program::LOGS_OF))
+        && h.command.is_some()
+    {
+        return JsonValue::Null;
+    }
     let major = env!("CARGO_PKG_VERSION")
         .split('.')
         .next()
@@ -233,8 +243,19 @@ fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
     let store = match h.endpoint.as_str() {
         "" => None,
         "demo" => Some("--demo".to_string()),
-        // a store given by its URL: the runner's own, from the repository's variables
-        "adhoc" => Some("--url ${{ vars.S3_URL }}".to_string()),
+        // a store given by its URL: the runner's own, from the repository's
+        // variables, reached as this run reached it
+        "adhoc" => {
+            let mut args = "--url ${{ vars.S3_URL }}".to_string();
+            if h.path_style {
+                args.push_str(" --path-style");
+            }
+            if let Some(ca) = h.ca_file.as_deref().filter(|c| !c.is_empty()) {
+                args.push_str(" --ca-file ");
+                args.push_str(&sonde_analysis::program::shell_join(&[ca.into()]));
+            }
+            Some(args)
+        }
         e => Some(format!(
             "-e {}",
             sonde_analysis::program::shell_join(&[e.into()])
@@ -254,6 +275,7 @@ fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
     })
 }
 
+/// The project a run in `dir` is of: its `sonde.toml`, or none.
 fn project_in(dir: Option<&Path>) -> Result<Option<sonde_analysis::project::Project>, String> {
     match dir {
         Some(d) => sonde_analysis::project::of(d).map_err(err_msg),
@@ -456,6 +478,9 @@ struct Cached {
     /// A large run is kept lean ([`RunFile::open_lean`]): a request in
     /// full is then read from the file when it is asked for.
     lean: bool,
+    /// A lean growing run's call ids, for what it appends
+    /// ([`RunFile::read_more_lean`]).
+    calls: sonde_analysis::run::Calls,
     analysis: Option<Arc<Analysis>>,
 }
 
@@ -545,26 +570,27 @@ fn cached_run(path: &str) -> Result<(Arc<RunFile>, bool), String> {
             // out of the cache so that, unshared, it grows without a copy)
             Some(c) if !compressed && now.0 > c.stamp.0 && c.read_to.is_some() => cache
                 .remove(p)
-                .map(|c| (c.run, c.read_to.unwrap_or(0), c.lean)),
+                .map(|c| (c.run, c.read_to.unwrap_or(0), c.lean, c.calls)),
             _ => None,
         }
     };
     // the same recording, grown; not another written in its place
     let grown = grown.filter(|(old, ..)| header_of(p).as_ref() == Some(&old.header));
-    let (run, read_to, lean) = match grown {
-        Some((old, from, was_lean)) => {
+    let (run, read_to, lean, calls) = match grown {
+        Some((old, from, was_lean, mut calls)) => {
             let mut s = Arc::unwrap_or_clone(old);
-            let had = s.records.len();
-            let to = s.read_more(p, from).map_err(err_msg)?;
             // once lean, lean: what it appends is kept as the rest is
-            let lean = was_lean || kept_lean(now.0, false);
-            if lean {
-                let from = if was_lean { had } else { 0 };
-                s.records[from..]
-                    .iter_mut()
-                    .for_each(sonde_analysis::run::lean);
+            let to = if was_lean {
+                s.read_more_lean(p, from, &mut calls)
+            } else {
+                s.read_more(p, from)
             }
-            (Arc::new(s), Some(to), lean)
+            .map_err(err_msg)?;
+            let lean = was_lean || kept_lean(now.0, false);
+            if lean && !was_lean {
+                calls = sonde_analysis::run::lean_all(&mut s);
+            }
+            (Arc::new(s), Some(to), lean, calls)
         }
         None => {
             // where complete lines end, taken before the read: the next read starts there
@@ -573,13 +599,13 @@ fn cached_run(path: &str) -> Result<(Arc<RunFile>, bool), String> {
                 .flatten();
             let lean = kept_lean(now.0, compressed);
             // read outside the lock: another run opens meanwhile
-            let s = if lean {
+            let (s, calls) = if lean {
                 // (with the program's output: `log_lines` and a shared page read it)
-                RunFile::open_lean_with_logs(p)
+                RunFile::open_lean_live(p).map_err(err_msg)?
             } else {
-                RunFile::open(p)
+                (RunFile::open(p).map_err(err_msg)?, Default::default())
             };
-            (Arc::new(s.map_err(err_msg)?), to, lean)
+            (Arc::new(s), to, lean, calls)
         }
     };
     let mut cache = CACHE.lock();
@@ -600,6 +626,7 @@ fn cached_run(path: &str) -> Result<(Arc<RunFile>, bool), String> {
             used,
             run: run.clone(),
             lean,
+            calls,
             analysis: None,
         },
     );
@@ -2207,8 +2234,13 @@ impl Runs {
     }
 
     /// What to try when `command` sent sonde nothing, as the CLI says it:
-    /// `{ head, intro, ways: [{ id, client, how }], keys }`, each a phrase.
-    pub fn no_requests(command: String) -> JsonValue {
+    /// `{ head, intro, ways: [{ id, client, how }], keys }`, each a phrase;
+    /// on the demo's store (`endpoint`), that it sent nothing alone
+    /// (`{ head, ways: [] }`).
+    pub fn no_requests(command: String, endpoint: String) -> JsonValue {
+        if endpoint == "demo" {
+            return json!({ "head": to_json(sonde_analysis::pointed::no_requests_demo()), "ways": [] });
+        }
         let words: Vec<String> = command.split_whitespace().map(str::to_string).collect();
         to_json(sonde_analysis::pointed::no_requests(&words))
     }
@@ -3180,6 +3212,30 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    /// Copy CI's step names the store as the run reached it, and a run of
+    /// no program of its own has none.
+    #[test]
+    fn a_runs_ci_step_is_its_programs_only() {
+        let mut h = RunHeader::new("adhoc", "http://s3", "", Some("python etl.py".into()));
+        h.path_style = true;
+        h.ca_file = Some("certs/ca.pem".into());
+        let ci = ci_of(&h, "r.sonde");
+        assert!(
+            ci["step"].as_str().unwrap().ends_with(
+                "run-args: --url ${{ vars.S3_URL }} --path-style --ca-file certs/ca.pem"
+            ),
+            "{ci}"
+        );
+        for import in [
+            "logs of s3://b/logs/",
+            "imported from x.log",
+            "replay of r.sonde",
+        ] {
+            h.command = Some(import.into());
+            assert!(ci_of(&h, "r.sonde").is_null(), "{import}");
+        }
+    }
+
     #[test]
     fn the_tours_job_is_played_only_on_the_demo_store() {
         assert!(demo_job(sonde_core::tour::COMMAND, "demo"));
@@ -3902,7 +3958,7 @@ mod tests {
         assert_eq!(c["coverage"]["readBytes"], 1200);
         assert_eq!(c["coverage"]["again"], 200);
         // an empty run's ways, the command's own first, as phrases
-        let n = Runs::no_requests("s5cmd ls s3://b".into());
+        let n = Runs::no_requests("s5cmd ls s3://b".into(), "ep".into());
         assert_eq!(n["ways"][0]["id"], "s5cmd");
         assert_eq!(n["ways"][0]["how"]["key"], "pointed.s5cmd");
         assert_eq!(n["head"]["key"], "noRequests.head");

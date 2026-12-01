@@ -149,14 +149,14 @@ const SECRET_HEADERS = new Set([
   "x-amz-content-sha256-secret",
 ]);
 
-/** A header's value (`-H 'Authorization: …'`) or a user's password (`-u me:…`) hidden: null when it holds no
- * secret. As program.rs's `hidden_value`. */
+/** A header's value (`-H 'Authorization: …'`, `-H 'X-Api-Key: …'`) or a user's password (`-u me:…`) hidden: null
+ * when it holds no secret. As program.rs's `hidden_value`. */
 function hiddenValue(plain: string, header: boolean): string | null {
   const at = plain.indexOf(":");
   if (at < 0) return null;
   if (!header) return `${plain.slice(0, at)}:…`;
   const name = plain.slice(0, at).trim();
-  return SECRET_HEADERS.has(name.toLowerCase()) ? `${name}: …` : null;
+  return SECRET_HEADERS.has(name.toLowerCase()) || namesSecret(`-${name}`) ? `${name}: …` : null;
 }
 
 /** `value` written as `w` was: in its quotes, or in single ones when it has a space and `w` was not quoted whole. */
@@ -245,7 +245,8 @@ function scrubWord(word: string, command = false, depth = 0): string {
       if (!command && at > 0 && (ASSIGNMENT.test(inner) || namesSecret(name)) && !runsCode(inner.slice(at + 1))) return `${q}${name}=…${q}`;
       // (a quoted command in a quoted command is read as one this deep: past it, a word is a word)
       // (one word quoted is no command: a URL's `&` is its query's)
-      if (depth >= NESTED_MOST || !/\s/.test(inner)) break;
+      // (one word quoted is no command; but a shell's script is one, spaces or none: `sh -c 'TOKEN=a;./x'`)
+      if (depth >= NESTED_MOST || (!command && !/\s/.test(inner))) break;
       if (q === '"') inner = inner.replace(/\\\\/g, "\u0000").replace(/\\"/g, '"').replace(/\u0000/g, "\\");
       const scrubbed = scrubAt(inner, depth + 1);
       if (scrubbed !== exactText(inner.trim())) return `${q}${q === '"' ? scrubbed.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : scrubbed}${q}`;

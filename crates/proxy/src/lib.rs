@@ -2682,8 +2682,6 @@ enum After {
     HideWritten,
 }
 
-/// The response headers that go back to the program as the store sent
-/// them: not the connection's own, nor a length a changed body no longer has.
 /// A header sonde says its own words in (`x-sonde-…`): a store's answer
 /// with one is not passed on as sonde's.
 fn sondes_header(name: &str) -> bool {
@@ -2691,6 +2689,8 @@ fn sondes_header(name: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case("x-sonde-"))
 }
 
+/// The response headers that go back to the program as the store sent
+/// them: not the connection's own, nor a length a changed body no longer has.
 fn resp_headers_kept(headers: &[(String, String)]) -> impl Iterator<Item = (&str, &str)> {
     headers
         .iter()

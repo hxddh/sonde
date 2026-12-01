@@ -17,7 +17,7 @@ appears when it can say something. Nothing stable is removed or redefined.
   JSON: `signals.errors.failedMs`, `transportCauses`, `signals.bytes.readAgain`, `signals.listing`,
   `signals.inFlight.mean`.
 - **CI from the app**: History says which sonde.toml holds the program and to what, or offers
-  `sonde check --init`; Copy CI step gives the Action's step.
+  `sonde check --init`; Copy CI step gives the Action's step (`--path-style`, `--ca-file` as the run was reached).
 
 ### Changed
 
@@ -37,8 +37,8 @@ appears when it can say something. Nothing stable is removed or redefined.
   count made `[check.findings]` fail as the workload grew); a command is told to run one process.
 - A store sonde could not reach is said once with its cause; `replay` with no endpoint uses the AWS default chain;
   `show` says a sonde.toml that does not read.
-- Commands hide presigned signatures, a secret header and `-u user:password`; a store's own `x-sonde-*` headers are
-  dropped.
+- Commands hide presigned signatures, a secret header (or one named as one, `X-Api-Key`) and `-u user:password`; a
+  store not reached is said without its error's URL; a store's own `x-sonde-*` headers are dropped.
 - `show --by` bytes read match the summary; body sizes count bodies with content; one row per status code; an
   operation's time to the microsecond; a trial's median on a log scale; costs with their currency everywhere.
 
@@ -46,14 +46,14 @@ appears when it can say something. Nothing stable is removed or redefined.
 
 - 新增：程序自身耗时：运行会说明程序运行了多久、首个请求前花了多久（`summary.programMs`、`beforeFirstMs`）；`runs`、试验与 `show` 使用同一个数字。
 - 新增：在合适的位置展示新指标：失败尝试耗时、重复读取的字节、每次 LIST 返回的键数、平均与峰值在途、运行打开的连接数（页头、并行通道、请求检查器）、SDK 各次尝试之间的等待（`#12 503 → 120 ms → #19 200`），以及删除后留下的非当前版本。JSON：`signals.errors.failedMs`、`transportCauses`、`signals.bytes.readAgain`、`signals.listing`、`signals.inFlight.mean`。
-- 新增：在应用里接上 CI：历史页说明哪个 sonde.toml 约束此程序、约束什么，没有时可复制 `sonde check --init`；“复制 CI 步骤”给出 Action 步骤。
+- 新增：在应用里接上 CI：历史页说明哪个 sonde.toml 约束此程序、约束什么，没有时可复制 `sonde check --init`；“复制 CI 步骤”给出 Action 步骤（按运行时的方式带上 `--path-style`、`--ca-file`）。
 - 变更：`check --init` 写入 `baseline = "auto"`，`--set-baseline` 之后的 `check` 会对比基线；`check` 失败时以 `next:` 结尾；`check -f json` 带 `verify`。
 - 变更：只说一次：试验结果（在“故障下”一节并附修复）、零请求运行（只给所用客户端的做法）、`verify` 不再带命令本就会用的参数；`runs` 显示程序名。
 - 变更：时间面板在运行能填满时才显示对应图表：少于 20 个请求给总数而非速率或百分位；至少两种请求类型才显示类型随时间变化（现共用一条对数刻度）；费用满一分才显示费用随时间变化；请求从未重叠时并行通道只用一句话说明。统一用语“等待存储”。
 - 修复：SDK 重试成功、返回 200 `<Error>` 的 CompleteMultipartUpload 不再算作放弃（34.6.0 会因此让 `max-errors` 失败）；`show`、`check` 与应用按 SDK 编号配对重试，结果一致。
 - 修复：“每个请求新开连接”只在超过五分之四时提示，连接池扩容不计，按有无判断（34.6.0 按请求数计，工作量一增长 `[check.findings]` 就失败）；命令行客户端给出“用一个进程处理整批”的改法。
 - 修复：连不上存储时说一次原因；未配置端点时 `replay` 走 AWS 默认凭据链；sonde.toml 读不了时 `show` 会说明。
-- 修复：命令中隐藏预签名签名、敏感请求头和 `-u user:password`；丢弃存储自带的 `x-sonde-*` 响应头。
+- 修复：命令中隐藏预签名签名、敏感请求头（含名字表明是密钥的，如 `X-Api-Key`）和 `-u user:password`；无法连接存储时不再带出错误中的 URL；丢弃存储自带的 `x-sonde-*` 响应头。
 - 修复：`show --by` 的读取字节与摘要一致；正文大小只统计有内容的正文；每个状态码一行；操作耗时精确到微秒；试验中位数用对数刻度；各处费用带币种。
 
 ## [34.6.0] - 2026-12-01

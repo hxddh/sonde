@@ -694,6 +694,28 @@ impl RunFile {
     /// holds, so `from` may lag behind it. Returns where the next call
     /// starts. Not for compressed files.
     pub fn read_more(&mut self, path: &Path, from: u64) -> std::io::Result<u64> {
+        self.read_on(path, from, None)
+    }
+
+    /// [`RunFile::read_more`] for a run read lean: what it appends is kept
+    /// as the whole file read lean keeps it, a call id taken out while its
+    /// call has one attempt and put back on both once a second arrives,
+    /// however far apart they were appended.
+    pub fn read_more_lean(
+        &mut self,
+        path: &Path,
+        from: u64,
+        calls: &mut Calls,
+    ) -> std::io::Result<u64> {
+        self.read_on(path, from, Some(calls))
+    }
+
+    fn read_on(
+        &mut self,
+        path: &Path,
+        from: u64,
+        mut calls: Option<&mut Calls>,
+    ) -> std::io::Result<u64> {
         let mut f = std::fs::File::open(path)?;
         f.seek(SeekFrom::Start(from))?;
         let mut buf = Vec::new();
@@ -727,10 +749,16 @@ impl RunFile {
                 {
                     self.logs.push(x.log);
                 }
-            } else if let Ok(r) = serde_json::from_str::<Record>(l)
+            } else if let Ok(mut r) = serde_json::from_str::<Record>(l)
                 && r.id > floor
                 && !recent.contains(&r.id)
             {
+                if let Some(calls) = calls.as_deref_mut() {
+                    lean(&mut r);
+                    if let Some(id) = take_call(&mut r) {
+                        calls.add(&mut self.records, &mut r, &id);
+                    }
+                }
                 self.records.push(r);
             }
         }
@@ -801,7 +829,10 @@ impl RunFile {
             read_blocks(lines, keep, workers, &mut all)?
         };
         let Gathered {
-            mut records, logs, ..
+            mut records,
+            logs,
+            calls,
+            ..
         } = all;
         // (no room past the last: a million records are 120 MiB)
         records.shrink_to_fit();
@@ -816,6 +847,13 @@ impl RunFile {
                 r.id = i as u64 + 1;
             }
         }
+        // (by record id: the places change as records are put in order)
+        let calls = Calls(
+            calls
+                .into_iter()
+                .map(|(h, at)| (h, at.map(|i| records[i].id)))
+                .collect(),
+        );
         in_send_order(&mut records);
         let cut = cut.map(|why| {
             format!(
@@ -831,8 +869,67 @@ impl RunFile {
                 afresh,
             },
             cut,
+            calls,
         })
     }
+
+    /// [`RunFile::open_lean_with_logs`] for a recording that grows: with
+    /// the call ids its lean records left empty, for [`RunFile::read_more_lean`].
+    pub fn open_lean_live(path: &Path) -> Result<(RunFile, Calls), String> {
+        RunFile::read_said(path, Keep::AnalysisAndLogs)
+            .map(|o| (o.run, o.calls))
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// The call ids a lean run took out of its records ([`take_call`]), by
+/// their hash: the id of the record that had it while it is its call's only
+/// attempt, none once a second put it back.
+#[derive(Default, Debug)]
+pub struct Calls(std::collections::HashMap<u64, Option<u64>>);
+
+fn call_hash(id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    h.finish()
+}
+
+impl Calls {
+    /// `r`'s call id `id`, taken out: put back on it, and on the record
+    /// among `before` that had it alone, when it is its call's second.
+    fn add(&mut self, before: &mut [Record], r: &mut Record, id: &str) {
+        match self.0.entry(call_hash(id)) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(Some(r.id));
+            }
+            std::collections::hash_map::Entry::Occupied(mut o) => {
+                if let Some(first) = o.get_mut().take()
+                    && let Some(f) = before.iter_mut().find(|f| f.id == first)
+                {
+                    put_call(f, id);
+                }
+                put_call(r, id);
+            }
+        }
+    }
+}
+
+/// A run read whole, made lean as [`RunFile::open_lean`] reads it: for
+/// a growing run that grew large while it was read whole.
+pub fn lean_all(run: &mut RunFile) -> Calls {
+    let mut calls = Calls::default();
+    let mut records = std::mem::take(&mut run.records);
+    for i in 0..records.len() {
+        let (before, rest) = records.split_at_mut(i);
+        let r = &mut rest[0];
+        lean(r);
+        if let Some(id) = take_call(r) {
+            calls.add(before, r, &id);
+        }
+    }
+    run.records = records;
+    calls
 }
 
 /// Puts records in the order they were sent: by time (when each was
@@ -850,6 +947,8 @@ pub struct Opened {
     /// The file is compressed and its text stops short of its end: what is
     /// read is what came before (said, not refused, as a torn last line is).
     pub cut: Option<String>,
+    /// What [`RunFile::read_more_lean`] reads on from, for a lean read.
+    pub calls: Calls,
 }
 
 /// Why a run file was not read.
@@ -1081,10 +1180,7 @@ impl Gathered {
             self.records.push(r);
         }
         for (at, id) in b.calls {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            id.hash(&mut h);
-            match self.calls.entry(h.finish()) {
+            match self.calls.entry(call_hash(&id)) {
                 std::collections::hash_map::Entry::Vacant(v) => {
                     v.insert(Some(base + at));
                 }
@@ -1742,6 +1838,38 @@ mod tests {
                 .iter()
                 .any(|h| h.name == "amz-sdk-invocation-id" && h.value == "late-a")
         );
+
+        // a growing recording read lean, then on as it is appended to: the
+        // same as the whole file read lean, a call's attempts split across
+        // the two reads included (records 3 and 4, 5 and 6)
+        let path = dir.path().join("live.sonde");
+        let w = RunWriter::create(&path, &RunHeader::new("e", "http://e", "r", None)).unwrap();
+        let split = [1, 2, 3, 5];
+        for r in records.iter().filter(|r| split.contains(&r.id)) {
+            w.write(r);
+        }
+        w.flush().unwrap();
+        let from = complete_len(&path).unwrap();
+        let (mut live, mut calls) = RunFile::open_lean_live(&path).unwrap();
+        for r in records.iter().filter(|r| !split.contains(&r.id)) {
+            w.write(r);
+        }
+        w.flush().unwrap();
+        live.read_more_lean(&path, from, &mut calls).unwrap();
+        let ids = |rs: &[Record]| -> Vec<(u64, String)> {
+            let mut v: Vec<_> = rs
+                .iter()
+                .map(|r| {
+                    let id = r.request_headers().iter().find(|h| h.name == CALL_HEADER);
+                    (r.id, id.map(|h| h.value.to_string()).unwrap_or_default())
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(ids(&live.records), ids(&lean));
+        assert_eq!(crate::signals::retries(&live.records), 5);
+        assert_eq!(given(&live.records), [1, 9]);
     }
 
     #[test]

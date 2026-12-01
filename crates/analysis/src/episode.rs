@@ -1851,16 +1851,31 @@ pub(crate) fn opened_alone(records: &[Record]) -> Vec<u64> {
     in_time.sort_by_key(|r| (r.time, r.id));
     let mut out = Vec::new();
     let mut last_end: Option<i64> = None;
+    // the requests in flight (their ends), the most seen at once, and the
+    // connections opened while others were in flight taken as a pool's
+    let mut flying: std::collections::BinaryHeap<std::cmp::Reverse<i64>> = Default::default();
+    let (mut most, mut grown) = (0usize, 0usize);
     for r in in_time {
         let start = r.time.timestamp_micros();
+        while flying.peek().is_some_and(|e| e.0 <= start) {
+            flying.pop();
+        }
+        let busy = !flying.is_empty();
+        most = most.max(flying.len() + 1);
         let idle = last_end.is_some_and(|e| start - e >= IDLE_CLOSE_US);
         // one opened while another request was in flight is a pool growing,
-        // not a client made again
-        let busy = last_end.is_some_and(|e| e > start);
-        if r.opened_connection() && !idle && !busy {
-            out.push(r.id);
+        // to as many as ever ran at once; past that a client made again (a
+        // thread pool that makes a client for each request)
+        let growing = busy && grown + 1 < most;
+        if r.opened_connection() && !idle {
+            if growing {
+                grown += 1;
+            } else {
+                out.push(r.id);
+            }
         }
         let end = start + r.latency_us();
+        flying.push(std::cmp::Reverse(end));
         last_end = Some(last_end.map_or(end, |e| e.max(end)));
     }
     out
@@ -3581,12 +3596,21 @@ mod tests {
         assert!(found(&run(30, &|_| true, 60_000)).is_none());
         // four in five exactly is not past it: none
         assert!(found(&run(30, &|id| id % 5 != 0, 100)).is_none());
-        // opened while another was in flight: a pool growing, none
-        let mut busy = run(30, &|_| true, 100);
-        for r in &mut busy {
-            r.latency_ms = 500.0;
-        }
-        assert!(found(&busy).is_none());
+        // a pool growing to the five in flight at once, then reused: none
+        let slow = |mut rs: Vec<Record>| {
+            for r in &mut rs {
+                r.latency_ms = 500.0;
+            }
+            rs
+        };
+        assert!(found(&slow(run(30, &|id| id <= 5, 100))).is_none());
+        // and a pool of 16 warming up over 20 requests (D-446): none
+        let warm: Vec<Record> = slow(run(20, &|id| id <= 16, 10));
+        assert!(found(&warm).is_none());
+        // a client made for each request while others are in flight (a
+        // thread pool, each thread its own client): past the pool's size,
+        // each is one made again (the 34.7.0 review: none was found)
+        assert!(found(&slow(run(30, &|_| true, 100))).is_some());
         // held as there or not: its count is no workload's (D-446)
         assert_eq!(crate::fixloop::count_of(&o), 1);
         assert_eq!(

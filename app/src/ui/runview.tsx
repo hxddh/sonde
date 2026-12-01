@@ -145,7 +145,7 @@ export function programSaid(s: Pick<RunView["summary"], "programMs" | "beforeFir
 
 /** The time account's phrases said in its tooltip, not its line: where most of the time went (the program's own, or
  * moving bytes), the demo's times are indicative. */
-const ASIDE = ["time.program", "time.bytes", "time.indicative"];
+const ASIDE = ["time.program", "time.bytes", "time.indicative", "time.before"];
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** A run's header, one form at every size: its command (where and when it ran in its tooltip), its commands, the run
@@ -154,7 +154,7 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function RunHeader(props: { view: RunView; /** its commands, at the title's end */ actions?: () => JSX.Element; /** a press on a figure: its chart, on the Time pane */ onSignal?: (id: SignalId) => void; /** what marks the run (a trial of another run), under its sentence */ children?: JSX.Element }) {
   const s = () => props.view.summary;
   const line = () => {
-    const parts = [t("timeline.operations", { n: count(s().requests), ops: t("figure.operationsN", { n: count(props.view.operationsTotal) }), secs: duration(s().seconds * 1000) })];
+    const parts = [t("timeline.operations", { n: count(s().requests), ops: t("figure.operationsN", { n: count(props.view.operationsTotal) }), secs: duration(s().programMs ?? s().seconds * 1000) })];
     if (s().errors) parts.push(t("timeline.errors", { n: s().errors }));
     if (s().misses) parts.push(t("timeline.notFound", { n: s().misses }));
     parts.push(transfer(s().bytesUp, s().bytesDown));
@@ -170,8 +170,8 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
     const account = x.phrases.find((p) => p.key === "time.account" || p.key === "time.account.span");
     const rest = x.phrases.filter((p) => p !== account && !ASIDE.includes(p.key));
     const args = () => Object.fromEntries(Object.entries(account!.args ?? {}).map(([k, v]) => [k, saidArg(k, v)]));
-    // (its time is the account's own figure: only what came before the first request is added)
-    return (account ? t(account.key === "time.account" ? "run.time" : "run.timeSpan", args()) + say(rest, "") : capital(say(x.phrases, x.text))) + programSaid({ beforeFirstMs: props.view.summary.beforeFirstMs, programMs: account ? undefined : props.view.summary.programMs });
+    // (the account says the program's time itself, and what came before its first request in its tooltip: said once)
+    return account ? t(account.key === "time.account" ? "run.time" : "run.timeSpan", args()) + say(rest, "") : capital(say(x.phrases, x.text)) + programSaid(props.view.summary);
   };
   const aside = () =>
     (props.view.time?.phrases ?? [])
