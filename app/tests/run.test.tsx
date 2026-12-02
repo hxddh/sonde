@@ -1155,7 +1155,10 @@ function followCommand(name: string, first: string, then: string, after: number)
     // (finished runs, compressed as `sonde run -o` leaves them: one still written is followed once it ends)
     `printf '%s\\n' ${lines(first)} | gzip -c > "$f"`,
     `printf '%s\\n' ${lines(then)} | gzip -c > "$f.next"`,
-    `printf '{"name":"%s","set":"elsewhere","value":true}\\n' "$f" >> "$SONDE_DATA_DIR/runs/.index.jsonl"`,
+    // listed as `sonde run -o` lists it: under the index's lock, as sonde's own writes are (a line appended
+    // without it can be lost to the app compacting the index meanwhile)
+    `l='{"name":"'"$f"'","set":"elsewhere","value":true}' && i="$SONDE_DATA_DIR/runs/.index.jsonl"`,
+    `if command -v flock >/dev/null; then flock "$SONDE_DATA_DIR/runs/.index.lock" sh -c 'printf "%s\\n" "$0" >> "$1"' "$l" "$i"; else printf '%s\\n' "$l" >> "$i"; fi`,
     `(nohup sh -c 'sleep ${after}; mv "$0.next" "$0"' "$f" </dev/null >/dev/null 2>&1 &)`,
     get,
   ].join(" && ");
