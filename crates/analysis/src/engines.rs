@@ -375,6 +375,15 @@ pub fn fix_for(said: &Phrase, engine: Engine, rs: &[&Record], records: &[Record]
             "-- DuckDB sent a HEAD before each read: keep what it says between queries\nSET enable_http_metadata_cache = true;".into(),
             Some(setting("DuckDB", "enable_http_metadata_cache", "true", &[])),
         )),
+        (_, Some(Tool::DuckDB)) if key == "obs.hot.head" => {
+            let what = arg("key").unwrap_or_default();
+            Some(fix(
+                format!(
+                    "-- DuckDB asked HEAD of {what} again and again: keep what it says between queries\nSET enable_http_metadata_cache = true;"
+                ),
+                Some(setting("DuckDB", "enable_http_metadata_cache", "true", &[])),
+            ))
+        }
         (_, Some(Tool::DuckDB)) if key == "obs.hot" => {
             let what = arg("key").unwrap_or_default();
             Some(fix(

@@ -243,6 +243,12 @@ pub fn coverage<'a>(
     })
 }
 
+/// A ranged read's first and last byte and its object's size, as its
+/// answer placed them ([`ranged`]): what the findings compare ranges by.
+pub(crate) fn placed(r: &Record) -> Option<(u64, u64, u64)> {
+    ranged(r)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
