@@ -20,6 +20,8 @@ const STRUCTURAL: &[&str] = &[
     "wal",
     "compacted",
     "compactions",
+    "checkpoints",
+    "gc",
     "snapshots",
     "_lakefs",
     "tmp",
