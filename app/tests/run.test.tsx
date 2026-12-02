@@ -1152,8 +1152,9 @@ function followCommand(name: string, first: string, then: string, after: number)
   const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -o /dev/null $AWS_ENDPOINT_URL/demo/README.md";
   return [
     `d="$SONDE_DATA_DIR/out" && mkdir -p "$d" "$SONDE_DATA_DIR/runs" && f="$(cd "$d" && pwd -P)/${name}"`,
-    `printf '%s\\n' ${lines(first)} > "$f"`,
-    `printf '%s\\n' ${lines(then)} > "$f.next"`,
+    // (finished runs, compressed as `sonde run -o` leaves them: one still written is followed once it ends)
+    `printf '%s\\n' ${lines(first)} | gzip -c > "$f"`,
+    `printf '%s\\n' ${lines(then)} | gzip -c > "$f.next"`,
     `printf '{"name":"%s","set":"elsewhere","value":true}\\n' "$f" >> "$SONDE_DATA_DIR/runs/.index.jsonl"`,
     `(nohup sh -c 'sleep ${after}; mv "$0.next" "$0"' "$f" </dev/null >/dev/null 2>&1 &)`,
     get,
