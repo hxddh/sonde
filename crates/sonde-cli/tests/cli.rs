@@ -3119,11 +3119,18 @@ fn check_init_writes_no_secret_of_the_command() {
     let c = sonde_in(t.path(), t.path(), &["check", "--init"]);
     assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
     let text = stderr(&c);
+    // (an argument with a space is quoted as the platform's shell quotes it)
+    let (q, yq) = if cfg!(windows) {
+        ("\"", "\\\"")
+    } else {
+        ("'", "'")
+    };
     assert!(
-        text.contains("          run: \"sh get.sh --password=… '--where=a: b'\"\n")
-            && text.contains(
-                "replace each `…` in run: with $NAME and add NAME: ${{ secrets.NAME }} under env:"
-            ),
+        text.contains(&format!(
+            "          run: \"sh get.sh --password=… {yq}--where=a: b{yq}\"\n"
+        )) && text.contains(
+            "replace each `…` in run: with $NAME and add NAME: ${{ secrets.NAME }} under env:"
+        ),
         "{text}"
     );
     let toml = std::fs::read_to_string(t.path().join("sonde.toml")).unwrap();
@@ -3136,7 +3143,8 @@ fn check_init_writes_no_secret_of_the_command() {
     assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
     let doc: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
     assert_eq!(
-        doc["command"], "sh get.sh --password=… '--where=a: b'",
+        doc["command"],
+        format!("sh get.sh --password=… {q}--where=a: b{q}"),
         "{doc}"
     );
     assert_eq!(doc["hidden"], true, "{doc}");
