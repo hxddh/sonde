@@ -100,6 +100,70 @@ let obj = s3.get_object().bucket(b).key(k).send().await?;
 let (size, etag) = (obj.content_length(), obj.e_tag().map(str::to_owned));"##,
             ),
         ],
+        "obs.hot.head" => vec![
+            f(
+                "python",
+                r##"# ask HEAD once and keep what it said (size, ETag) until the program writes the object
+said = {}
+def head(key):
+    if key not in said:
+        h = s3.head_object(Bucket=b, Key=key)
+        said[key] = (h["ContentLength"], h["ETag"])
+    return said[key]
+def write(key, body):
+    s3.put_object(Bucket=b, Key=key, Body=body)
+    said.pop(key, None)  # after a delete or a copy onto it too"##,
+            ),
+            f(
+                "rust",
+                r##"// ask HEAD once and keep what it said (size, ETag) until the program writes the object (object_store)
+async fn head(store: &dyn ObjectStore, said: &mut HashMap<Path, object_store::ObjectMeta>, path: &Path) -> Result<object_store::ObjectMeta, Box<dyn Error + Send + Sync>> {
+    if let Some(meta) = said.get(path) {
+        return Ok(meta.clone());
+    }
+    let meta = store.head(path).await?;
+    said.insert(path.clone(), meta.clone());
+    Ok(meta)
+}
+// (said.remove(path) after the program writes, deletes or copies onto it)"##,
+            ),
+            f(
+                RUST_AWS,
+                r##"// ask HEAD once and keep what it said (size, ETag) until the program writes the object
+async fn head(s3: &Client, said: &mut HashMap<String, (Option<i64>, Option<String>)>, b: &str, k: &str) -> Result<(Option<i64>, Option<String>), Box<dyn Error + Send + Sync>> {
+    if let Some(meta) = said.get(k) {
+        return Ok(meta.clone());
+    }
+    let h = s3.head_object().bucket(b).key(k).send().await?;
+    let meta = (h.content_length(), h.e_tag().map(str::to_owned));
+    said.insert(k.to_owned(), meta.clone());
+    Ok(meta)
+}
+// (said.remove(k) after the program writes, deletes or copies onto it)"##,
+            ),
+        ],
+        "obs.nearranges" => vec![
+            f(
+                "python",
+                r##"# read neighbouring ranges in one request: ask from the first byte to the last, then slice
+ranges = [(0, 65535), (81920, 163839), (200000, 262143)]
+start, end = ranges[0][0], ranges[-1][1]
+span = s3.get_object(Bucket=b, Key=k, Range=f"bytes={start}-{end}")["Body"].read()
+parts = [span[a - start:z - start + 1] for a, z in ranges]"##,
+            ),
+            f(
+                "rust",
+                "// read neighbouring ranges in one call: get_ranges reads those less than 1 MiB apart in one request (object_store)\nlet ranges = [0..65_536, 81_920..163_840, 200_000..262_144];\nlet parts: Vec<Bytes> = store.get_ranges(&path, &ranges).await?;",
+            ),
+            f(
+                RUST_AWS,
+                r##"// read neighbouring ranges in one request: ask from the first byte to the last, then slice
+let ranges = [(0u64, 65_535u64), (81_920, 163_839), (200_000, 262_143)];
+let (start, end) = (ranges[0].0, ranges[ranges.len() - 1].1);
+let span = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")).send().await?.body.collect().await?.into_bytes();
+let parts: Vec<Bytes> = ranges.iter().map(|&(a, z)| span.slice((a - start) as usize..=(z - start) as usize)).collect();"##,
+            ),
+        ],
         "obs.connections" => vec![f(
             "python",
             "# one client for the whole program, made once: each new client opens connections of its own\ns3 = boto3.client(\"s3\")\n\ndef fetch(key):\n    return s3.get_object(Bucket=b, Key=key)[\"Body\"].read()",
@@ -1807,6 +1871,8 @@ impl WhatIf {
 fn kind_name(key: &str) -> &'static str {
     match key {
         "obs.hot" => "a key read again and again",
+        "obs.hot.head" => "a key asked with HEAD again and again",
+        "obs.nearranges" => "near ranges read one by one",
         "obs.rename" => "a commit by rename",
         "obs.markers" => "directory markers deleted",
         "obs.listed" => "a prefix listed again and again",

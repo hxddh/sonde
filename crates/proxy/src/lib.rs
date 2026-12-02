@@ -1362,7 +1362,17 @@ const DROP_REQUEST: &[&str] = &[
     "transfer-encoding",
     "upgrade",
     "expect",
+    // replaced by `identity` ([`IDENTITY`]): sonde reads the answer's body
+    "accept-encoding",
 ];
+
+/// What the store is asked to encode its answer in: nothing. A gzip or br
+/// answer would hide its listing's keys, its `<Error>` and its body's
+/// error from sonde (it decodes none); the program gets the same answer,
+/// uncompressed. Sonde signs what it sends, so the header is its own. A
+/// GetObject keeps the program's (an object's bytes are not read, and a
+/// store may decode one stored gzipped for a client that did not ask).
+const IDENTITY: (&str, &str) = ("accept-encoding", "identity");
 
 const DROP_RESPONSE: &[&str] = &[
     "connection",
@@ -1845,15 +1855,21 @@ async fn handle(
     // the payload of an unsigned aws-chunked body read whole, when it said
     // none (`x-amz-decoded-content-length`): the record's size, not its framing
     let mut decoded: Option<u64> = None;
+    // a control document, however it is framed, is read to 4 MiB of payload
+    // and its framing, never to the most one body may take: an aws-chunked
+    // one that says its payload is held to that, its framing given room
+    // past it (a 4 MiB batch of deletes, framed, is over 4 MiB)
+    let control_limit = match declared {
+        Some(d) if streaming_sig || unsigned_chunks => reserve(&shared.cfg, None, Some(d)),
+        _ => CONTROL_MAX,
+    };
     if has_body
         && reqlog::is_control_operation(&operation)
-        && length.is_none_or(|n| n <= CONTROL_MAX as u64)
+        && length.is_none_or(|n| n <= control_limit as u64)
         && declared.is_none_or(|d| d <= CONTROL_MAX as u64)
     {
-        // a control document, however it is framed, is read to 4 MiB of
-        // payload and its framing, never to the most one body may take
         let limit = match length {
-            Some(_) => CONTROL_MAX,
+            Some(_) => control_limit,
             None => reserve(
                 &shared.cfg,
                 None,
@@ -2035,6 +2051,17 @@ async fn handle(
         .filter(|(k, _)| !DROP_REQUEST.contains(&k.to_ascii_lowercase().as_str()))
         .cloned()
         .collect();
+    // an object's own bytes as the program asked them (a store may decode
+    // one stored gzipped when not asked for it): sonde reads no object's
+    // body; any other answer plain
+    let asked = app_headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(IDENTITY.0))
+        .filter(|_| record.kind == "GetObject");
+    match asked {
+        Some(h) => out.push(h.clone()),
+        None => out.push((IDENTITY.0.into(), IDENTITY.1.into())),
+    }
     let moved = Moved::default();
     // what becomes of the program's body on its way: a body that is not the
     // one its headers said fails the request as the program's own mistake
@@ -2132,13 +2159,16 @@ async fn handle(
                 }
                 Some(n) => {
                     // as sent; an unsigned aws-chunked body's payload is
-                    // measured as it goes, against what it said
-                    let framing = match declared {
-                        Some(declared) if unsigned_chunks => Framing::Measured {
+                    // measured as it goes, against what it said (where it
+                    // said nothing, its framing is held to and its payload
+                    // counted all the same)
+                    let framing = if unsigned_chunks {
+                        Framing::Measured {
                             decoder: chunked::Decoder::default(),
                             declared,
-                        },
-                        _ => Framing::Plain,
+                        }
+                    } else {
+                        Framing::Plain
                     };
                     let incoming = body.take().expect("a body not read early is still here");
                     (
@@ -2346,6 +2376,13 @@ async fn handle(
         }
     };
 
+    // an unsigned aws-chunked body that said no payload length, sent on as
+    // it came: its payload, counted on its way, not its framing
+    if payload_len.is_none()
+        && let Some(n) = upload.payload()
+    {
+        record.request_bytes = Some(n).into();
+    }
     let status = resp.status();
     // (a store's own `x-sonde-*`, another sonde's before this one: sonde's
     // words in a record are this sonde's alone)
@@ -3002,7 +3039,7 @@ impl BodyError {
 /// handler reads it when the exchange with the store fails, to tell the
 /// program's mistake from the store's.
 #[derive(Clone, Default)]
-struct Upload(Arc<parking_lot::Mutex<(bool, Option<BodyError>)>>);
+struct Upload(Arc<parking_lot::Mutex<(bool, Option<BodyError>, Option<u64>)>>);
 
 impl Upload {
     fn wait(&self, waiting: bool) {
@@ -3021,6 +3058,16 @@ impl Upload {
     fn failed(&self) -> Option<BodyError> {
         self.0.lock().1.clone()
     }
+
+    /// An aws-chunked body has ended as it should, its payload `n` bytes.
+    fn ended(&self, n: u64) {
+        self.0.lock().2 = Some(n);
+    }
+
+    /// The payload of an aws-chunked body sent on that has ended.
+    fn payload(&self) -> Option<u64> {
+        self.0.lock().2
+    }
 }
 
 /// How a body sent on as it arrives is read on its way.
@@ -3028,10 +3075,10 @@ enum Framing {
     /// As sent: its `Content-Length` is all it says of itself.
     Plain,
     /// An unsigned `aws-chunked` body, sent as it is: its payload is
-    /// measured against the length it said.
+    /// measured against the length it said, if it said one.
     Measured {
         decoder: chunked::Decoder,
-        declared: u64,
+        declared: Option<u64>,
     },
     /// A signed `aws-chunked` body, decoded ([`Streamed`]): its payload
     /// sent as it is, or framed again with the trailers `named`.
@@ -3050,8 +3097,10 @@ impl Framing {
             Framing::Plain => Ok(piece),
             Framing::Measured { decoder, declared } => {
                 decoder.measure(&piece).map_err(BodyError::framing)?;
-                if decoder.decoded > *declared {
-                    return Err(BodyError::longer(*declared));
+                if let Some(d) = *declared
+                    && decoder.decoded > d
+                {
+                    return Err(BodyError::longer(d));
                 }
                 Ok(piece)
             }
@@ -3082,7 +3131,7 @@ impl Framing {
             Framing::Plain => Ok(Vec::new()),
             Framing::Measured { decoder, declared } => {
                 decoder.finish().map_err(BodyError::unfinished)?;
-                BodyError::length(Some(*declared), decoder.decoded)?;
+                BodyError::length(*declared, decoder.decoded)?;
                 Ok(Vec::new())
             }
             Framing::Decoded {
@@ -3177,6 +3226,9 @@ fn client_body(
                             Ok(tail) => tail,
                             Err(e) => return failed(at, e),
                         };
+                        if let Framing::Measured { decoder, .. } = &at.framing {
+                            upload.ended(decoder.decoded);
+                        }
                         at.done = true;
                         let mut last = bytes::BytesMut::from(at.held.take().unwrap_or_default());
                         last.extend_from_slice(&tail);

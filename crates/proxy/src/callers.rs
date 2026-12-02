@@ -113,42 +113,56 @@ pub fn sdk(r: &Record) -> Option<String> {
     Some(format!("{} {version}", name.to_ascii_lowercase()))
 }
 
+/// The applications [`client`] names, by their user agent's product.
+const APPS: &[(&str, &str)] = &[
+    ("pylance", "Lance"),
+    ("lance", "Lance"),
+    ("pyiceberg", "Iceberg (pyiceberg)"),
+    ("spark", "Spark"),
+    ("duckdb", "DuckDB"),
+    ("polars", "Polars"),
+    ("rclone", "rclone"),
+    ("s5cmd", "s5cmd"),
+    ("aws-cli", "aws-cli"),
+];
+/// The SDKs and clients [`client`] names.
+const SDKS: &[(&str, &str)] = &[
+    ("boto3", "boto3"),
+    ("botocore", "boto3"),
+    ("aws-sdk-java", "aws-sdk-java"),
+    ("aws-sdk-go-v2", "aws-sdk-go"),
+    ("aws-sdk-go", "aws-sdk-go"),
+    ("aws-sdk-js", "aws-sdk-js"),
+    ("aws-sdk-rust", "aws-sdk-rust"),
+    ("aws-sdk-cpp", "aws-sdk-cpp"),
+    ("aws-sdk-dotnet", "aws-sdk-dotnet"),
+    ("aws-sdk-php", "aws-sdk-php"),
+    ("aws-sdk-ruby", "aws-sdk-ruby"),
+    ("object_store", "object_store"),
+    ("minio-go", "minio-go"),
+    ("minio", "minio"),
+    ("s3fs", "s3fs"),
+    ("hadoop-aws", "hadoop-aws"),
+    ("curl", "curl"),
+];
+
+/// Whether a user agent's product (`boto3` of `boto3/1.34`) is one sonde
+/// knows: an application or an SDK [`client`] names, an AWS SDK, or
+/// Hadoop's. A redacted run keeps these alone of its user agents.
+pub fn known_product(name: &str) -> bool {
+    APPS.iter()
+        .chain(SDKS)
+        .any(|(token, _)| name.eq_ignore_ascii_case(token))
+        || name.to_ascii_lowercase().starts_with("aws-sdk-")
+        || name.eq_ignore_ascii_case("Hadoop")
+}
+
 /// The client that sent a request, by its user agent, as a run is named by
 /// it: the application on top of an SDK where the agent names one (Lance,
 /// PyIceberg, Spark, DuckDB, Polars, rclone, s5cmd, the AWS CLI), else the
 /// SDK (`boto3`, `object_store`, `aws-sdk-java`), else the agent's first
 /// product; never a version.
 pub fn client(ua: &str) -> Option<String> {
-    const APPS: &[(&str, &str)] = &[
-        ("pylance", "Lance"),
-        ("lance", "Lance"),
-        ("pyiceberg", "Iceberg (pyiceberg)"),
-        ("spark", "Spark"),
-        ("duckdb", "DuckDB"),
-        ("polars", "Polars"),
-        ("rclone", "rclone"),
-        ("s5cmd", "s5cmd"),
-        ("aws-cli", "aws-cli"),
-    ];
-    const SDKS: &[(&str, &str)] = &[
-        ("boto3", "boto3"),
-        ("botocore", "boto3"),
-        ("aws-sdk-java", "aws-sdk-java"),
-        ("aws-sdk-go-v2", "aws-sdk-go"),
-        ("aws-sdk-go", "aws-sdk-go"),
-        ("aws-sdk-js", "aws-sdk-js"),
-        ("aws-sdk-rust", "aws-sdk-rust"),
-        ("aws-sdk-cpp", "aws-sdk-cpp"),
-        ("aws-sdk-dotnet", "aws-sdk-dotnet"),
-        ("aws-sdk-php", "aws-sdk-php"),
-        ("aws-sdk-ruby", "aws-sdk-ruby"),
-        ("object_store", "object_store"),
-        ("minio-go", "minio-go"),
-        ("minio", "minio"),
-        ("s3fs", "s3fs"),
-        ("hadoop-aws", "hadoop-aws"),
-        ("curl", "curl"),
-    ];
     let products: Vec<&str> = ua
         .split_whitespace()
         .filter_map(|p| p.split_once('/').map(|(n, _)| n))

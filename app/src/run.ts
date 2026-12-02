@@ -290,12 +290,22 @@ export async function record(endpoint: string, policy: Policy): Promise<boolean>
   }
 }
 
+/** The run Stop ended (a program's, a recording's), until its pane has turned from its terminal to what it did:
+ * stopped to be diagnosed, it opens on its operations and findings. */
+export const stoppedRun = signal<string | null>(null);
+
 /** Ends what is at work: a program (one still starting, as soon as it runs: said "Stopped" only when it was), a
  * trial (which keeps nothing), a recording (its run, whole, stays open). */
 export function stop() {
   const r = running();
-  if (r?.kind === "record") return void endRecording();
-  if (api.runs.kill()) killed = true;
+  if (r?.kind === "record") {
+    stoppedRun.set(r.path);
+    return void endRecording();
+  }
+  if (api.runs.kill()) {
+    killed = true;
+    if (r?.kind === "program") stoppedRun.set(r.path);
+  }
 }
 
 let ending = false;

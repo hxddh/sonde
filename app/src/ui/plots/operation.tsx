@@ -24,9 +24,18 @@ const WATERFALL_ROWS = 12;
 export const STRAGGLER = { times: 2, leastMs: 100 } as const;
 
 /** The parts of an upload (its `UploadPart`s) that straggled, by id, each with how many times the parts' median it
- * took; none where it has fewer than three parts. */
+ * took; none where it has fewer than three parts. Of the parts that were stored: a 2xx (no `<Error>` in it), the last
+ * attempt of each part number (a fast 503 or a retry is not a part's time). */
 export function stragglersOf(records: RecordSummary[]): Map<number, number> {
-  const parts = records.filter((r) => r.kind === "UploadPart");
+  const last = new Map<number | string, RecordSummary>();
+  for (const r of records) {
+    if (r.kind !== "UploadPart" || r.status === null || r.status < 200 || r.status >= 300 || r.errorIn2xx) continue;
+    // (a part with no number known stands alone)
+    const k = r.part ?? `#${r.id}`;
+    const was = last.get(k);
+    if (!was || new Date(r.time).getTime() >= new Date(was.time).getTime()) last.set(k, r);
+  }
+  const parts = [...last.values()];
   const out = new Map<number, number>();
   if (parts.length < 3) return out;
   const ms = parts.map((r) => r.latencyMs).sort((a, b) => a - b);
@@ -54,7 +63,7 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
       // the wait for the first byte, then the body: one bar in two shades
       const first = r.firstByteMs != null && r.firstByteMs < r.latencyMs ? r.firstByteMs : null;
       const late = props.stragglers?.get(r.id);
-      return { id: r.id, op: r.kind, target: r.target, start: s, firstEnd: s + (first ?? Math.max(r.latencyMs, 0.3)), end: s + Math.max(r.latencyMs, 0.3), tone: statusTone(r.status), status: r.status, ms: r.latencyMs, first, late: late === undefined ? "" : t("waterfall.times", { n: factor(late) }) };
+      return { id: r.id, op: r.kind, target: r.target, start: s, firstEnd: s + (first ?? Math.max(r.latencyMs, 0.3)), end: s + Math.max(r.latencyMs, 0.3), tone: statusTone(r.status, r.errorIn2xx), status: r.status, ms: r.latencyMs, first, late: late === undefined ? "" : t("waterfall.times", { n: factor(late) }) };
     });
   const hovered = signal<number | null>(null);
   const end = () => Math.max(...rows().map((r) => r.end), 1);

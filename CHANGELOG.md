@@ -2,6 +2,75 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [34.8.0] - 2026-12-02
+
+No secret in a committed CI step, figures right through `share --redact`, ranges read one by one found, and the app
+follows a run as it is stopped or written again. Nothing stable is removed or redefined.
+
+### Added
+
+- **Small ranges near one another** (`obs.nearranges`): ranged reads of one object under 1 MiB each, within 1 MiB of
+  one another, each with its own request; read them in one (object_store's `get_ranges`). Columns pruned far apart
+  are never a group. `show -f json`'s `kind` gains `obs.nearranges`.
+- **A run written with `-o`** (or any file opened from elsewhere) is followed: written again, it is read again in
+  place, or a notice offers Reload while you are filtering or inspecting.
+- **Caller as a filter**: a line of the program (or an imported log's requester) narrows the operations, from Group
+  by, a finding's lines of code or a request's inspector; Esc or ✕ clears it like the other filters.
+
+### Changed
+
+- `sonde check --init` and the app's Copy CI step write no secret of the command: a variable it sets is read from
+  the repository's secrets (`env:`) unless it is a plain setting, any other secret is written `…` to replace with
+  `$NAME`; the command is one quoted YAML string, so `a: b`, ` #` or a line break no longer breaks the workflow.
+  `check --init -f json` gains `secrets` and `hidden`.
+- Stop opens the run on its operations and findings, said to be partial; while a run grows the Time pane's charts
+  keep their places.
+- `obs.rangeagain` counts the same bytes however they were asked (`bytes=-8`, then its offsets); `obs.hot` counts
+  HEADs asked again of an object read by range (DuckDB: `enable_http_metadata_cache`).
+- The proxy asks the store for uncompressed answers (an object's bytes as the program asked them), so compressed
+  listings and errors are read.
+
+### Fixed
+
+- Commands hide more secrets, in the app and in sonde alike: after a line break or tab, in a quoted URL with a space,
+  in a password holding `,` or a space, in curl's `-H'…'`, `-uuser:pw` and quoted options, after a shell named in
+  quotes, and before a `$(…)`.
+- A 200 whose body is an S3 `<Error>` is its own failed row (99 healthy 200s no longer read as 100 failures), takes
+  a failure's colour, and is not billed when it stands for a 5xx.
+- `sonde share --redact` keeps connections, listed keys, retries, sonde's own answers, keys not deleted and copies,
+  with names as tokens.
+- Paging or opening an operation of a run whose file was replaced no longer shows the new file's operations under
+  the old view.
+- Stragglers are measured from each part's last stored attempt; range coverage leaves out failed and short reads as
+  bytes read again does; Layouts finds SlateDB's `gc` folder and a listing's prefix, and says when it finds no root;
+  an unsigned aws-chunked upload without its decoded length is checked and recorded by its payload, and a
+  DeleteObjects near 4 MiB is no longer refused under `no-delete`.
+
+### 中文
+
+- 新增：彼此相近的小范围读取（`obs.nearranges`）：同一对象上每段不足 1 MiB、间隔不超过 1 MiB 的范围读取各用一个请求，
+  应合成一个（object_store 的 `get_ranges`）；相隔很远的列裁剪读取不会被算作一组。`show -f json` 的 `kind` 新增取值
+  `obs.nearranges`。
+- 新增：跟随用 `-o` 写出的运行（或从别处打开的文件）：文件重写后原地重新读取；正在筛选或查看请求时，改为提示“重新读取”。
+- 新增：按调用位置筛选：程序的代码行（或导入日志的请求者）可从分组、发现中的代码行或请求检查器筛选操作，Esc 或 ✕
+  清除，与其他筛选一致。
+- 变更：`sonde check --init` 与应用的“复制 CI 步骤”不再写出命令中的机密：命令设置的变量除普通设置外改从仓库机密读取
+  （`env:`），其余机密写作 `…`，待替换为 `$NAME`；命令写成一个带引号的 YAML 字符串，`a: b`、` #` 或换行不再破坏工作流。
+  `check --init -f json` 新增 `secrets` 与 `hidden`。
+- 变更：停止后，运行直接显示其操作与发现，并注明为部分运行；运行进行中，时间面板的图表保持原位。
+- 变更：`obs.rangeagain` 按实际字节判断同一范围（先 `bytes=-8`、再按偏移读取也算再次读取）；`obs.hot` 现在也统计按范围
+  读取的对象被反复 HEAD 的情况（DuckDB：`enable_http_metadata_cache`）。
+- 变更：代理向存储请求不压缩的应答（对象本身的字节仍按程序的要求），压缩的列举结果与错误也能被读取。
+- 修复：应用与 sonde 隐去命令中更多机密：换行或制表符之后、带空格的引号 URL 中、含 `,` 或空格的密码、curl 的 `-H'…'`、
+  `-uuser:pw` 与带引号的选项、带引号的 shell 名之后，以及 `$(…)` 之前。
+- 修复：正文为 S3 `<Error>` 的 200 单独成为失败的一行（99 个正常的 200 不再显示为 100 个失败），使用失败的颜色；代表 5xx
+  时不计费。
+- 修复：`sonde share --redact` 保留连接、列举的键、重试、sonde 自己的应答、未删除的键与复制，其中的名称替换为令牌。
+- 修复：运行文件被替换后，翻页或打开操作不再在旧视图下显示新文件的操作。
+- 修复：慢分片按每个分片最后一次存储成功的尝试计算；范围覆盖与“重复读取的字节”一样不计失败和截断的读取；“布局”能识别
+  SlateDB 的 `gc` 目录和列举的前缀，找不到根目录时会提示；未声明解码长度的无签名 aws-chunked 上传按其负载校验和记录；
+  接近 4 MiB 的 DeleteObjects 在 `no-delete` 下不再被拒绝。
+
 ## [34.7.0] - 2026-12-01
 
 The figures right and alike in the CLI and the app, the CI loop closed, and the run's time the program's. Each chart

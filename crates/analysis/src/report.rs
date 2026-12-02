@@ -1,6 +1,7 @@
 //! A run made safe to hand to someone outside (`sonde share --redact`):
-//! names of buckets and keys become stable tokens, and everything a request
-//! carried besides its shape is dropped. The page itself is the viewer's
+//! names of buckets and keys become stable tokens, the headers analysis reads
+//! are kept with what names a thing in them a token, and everything else a
+//! request carried besides its shape is dropped. The page itself is the viewer's
 //! ([`crate::share`]).
 
 use std::collections::hash_map::DefaultHasher;
@@ -19,6 +20,8 @@ const STRUCTURAL: &[&str] = &[
     "wal",
     "compacted",
     "compactions",
+    "checkpoints",
+    "gc",
     "snapshots",
     "_lakefs",
     "tmp",
@@ -171,13 +174,130 @@ impl Redactor {
             .collect::<Vec<_>>()
             .join("/")
     }
+
+    fn bucket(&self, b: &str) -> String {
+        format!("bucket-{}", self.token(b))
+    }
+
+    /// `n` hex digits standing for `s` (a trace's id keeps its form).
+    fn hex(&self, s: &str, n: usize) -> String {
+        (0..n.div_ceil(8))
+            .map(|i| self.token(&format!("{i}:{s}")))
+            .collect::<String>()[..n]
+            .to_string()
+    }
+
+    /// A source a copy or a rename names (`/bucket/key?versionId=…`, or a
+    /// rename's key alone), as the record's own bucket and key are
+    /// redacted: what it names still compares with what the run wrote.
+    fn source(&self, v: &str, bucket_first: bool) -> String {
+        let (place, query) = v.split_once('?').map_or((v, None), |(p, q)| (p, Some(q)));
+        let place = percent_encoding::percent_decode_str(place).decode_utf8_lossy();
+        let slash = place.starts_with('/');
+        let bare = place.trim_start_matches('/');
+        let named = match bare.split_once('/') {
+            Some((b, k)) if bucket_first || slash => {
+                format!(
+                    "{}{}/{}",
+                    if slash { "/" } else { "" },
+                    self.bucket(b),
+                    self.path(k)
+                )
+            }
+            _ if bucket_first => self.bucket(bare),
+            _ => format!("{}{}", if slash { "/" } else { "" }, self.path(bare)),
+        };
+        match query {
+            // a version: a token, as a `versionId` query's
+            Some(q) => {
+                let q: Vec<String> = q
+                    .split('&')
+                    .map(|p| match p.split_once('=') {
+                        Some((k, v)) => format!("{k}={}", self.token(v)),
+                        None => p.to_string(),
+                    })
+                    .collect();
+                format!("{named}?{}", q.join("&"))
+            }
+            None => named,
+        }
+    }
+
+    /// A user agent's products sonde reads (an SDK, an engine: [`known_product`]),
+    /// and none other: an application's own name, a host's, are the user's.
+    ///
+    /// [`known_product`]: sonde_proxy::callers::known_product
+    fn user_agent(&self, ua: &str) -> String {
+        ua.split_whitespace()
+            .filter(|p| {
+                let product = p.split_once('/').map_or(*p, |(n, _)| n);
+                p.eq_ignore_ascii_case("app/Trino")
+                    || sonde_proxy::callers::known_product(product.trim_end_matches(','))
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// A header analysis reads, its value with nothing in it that names the
+    /// data, the program or its user: what is a name becomes a token, as
+    /// the record's own names do; how a request went is kept.
+    fn header(&self, name: &str, value: &str) -> String {
+        let n = name.to_ascii_lowercase();
+        match n.as_str() {
+            "user-agent" => self.user_agent(value),
+            "x-amz-copy-source" => self.source(value, true),
+            "x-amz-rename-source" => self.source(value, false),
+            reqlog::NOT_DELETED_HEADER | "x-sonde-hidden" => self.path(value),
+            "traceparent" => {
+                let p: Vec<&str> = value.split('-').collect();
+                match p.as_slice() {
+                    [v, trace, span, flags] => format!(
+                        "{v}-{}-{}-{flags}",
+                        self.hex(trace, trace.len()),
+                        self.hex(span, span.len())
+                    ),
+                    _ => self.token(value),
+                }
+            }
+            // a version, an ETag, a call, a caller's place, a body's hash: an
+            // id, or one that names a file and line
+            "x-amz-version-id"
+            | "x-amz-copy-source-version-id"
+            | "amz-sdk-invocation-id"
+            | "x-sonde-caller"
+            | "x-sonde-body-sha256" => self.token(value),
+            // a condition on an ETag: `*` says create, any other is an id
+            _ if (n.starts_with("if-") || n.starts_with("x-amz-copy-source-if-"))
+                && n.ends_with("match") =>
+            {
+                if value.trim() == "*" {
+                    value.to_string()
+                } else {
+                    self.token(value)
+                }
+            }
+            _ => value.to_string(),
+        }
+    }
+}
+
+/// Whether a header analysis reads may go on a redacted page: none that
+/// carries a secret (a copy's SSE-C key).
+fn kept_redacted(name: &str) -> bool {
+    crate::run::read_by_analysis(name)
+        && !name
+            .to_ascii_lowercase()
+            .starts_with("x-amz-copy-source-server-side-encryption")
 }
 
 /// Makes a run safe to hand on: bucket names and every key segment
 /// become tokens (the same name, the same token, within this run; the
 /// layout's own names, file types and the numbers that are no one's id
-/// ([`plain_number`]) are kept), and headers, bodies,
-/// request ids, URLs, the program's output and its arguments are dropped.
+/// ([`plain_number`]) are kept); the headers analysis reads are kept
+/// ([`crate::run::read_by_analysis`]), their names tokens (34.8: a run read
+/// with none had no connections, listed keys, retries or sonde's own
+/// answers); other headers, bodies, request ids, URLs, the program's output
+/// and its arguments are dropped.
 pub fn redact(s: &mut RunFile) {
     redact_all(&mut [s]);
 }
@@ -214,10 +334,7 @@ fn redact_with(s: &mut RunFile, r: &Redactor) {
         .map(|c| crate::program::program_name(c).unwrap_or_default());
     s.logs.clear();
     for rec in &mut s.records {
-        rec.bucket = rec
-            .bucket
-            .as_deref()
-            .map(|b| format!("bucket-{}", r.token(b)).into());
+        rec.bucket = rec.bucket.as_deref().map(|b| r.bucket(b).into());
         rec.key = rec.key.as_deref().map(|k| r.path(k).into());
         if rec.lists.is_some() {
             let l = rec.lists_mut();
@@ -232,8 +349,13 @@ fn redact_with(s: &mut RunFile, r: &Redactor) {
                     *v = r.token(v).into();
                 }
             }
-            l.request_headers.clear();
-            l.response_headers.clear();
+            // the headers analysis reads (connections, keys listed, retries,
+            // sonde's own answers, conditions, copies), their names tokens
+            l.request_headers.retain(|h| kept_redacted(&h.name));
+            l.response_headers.retain(|h| kept_redacted(&h.name));
+            for h in l.request_headers.iter_mut().chain(&mut l.response_headers) {
+                h.value = r.header(&h.name, &h.value).into();
+            }
         }
         let x = rec.rare_mut();
         x.endpoint = "endpoint".into();
@@ -337,6 +459,195 @@ mod tests {
             Some("<Error><Code>NoSuchKey</Code></Error>")
         );
         assert_eq!(s.header.command.as_deref(), Some("run"));
+    }
+
+    /// 34.8: a redacted run keeps the headers analysis reads, their names
+    /// tokens: its connections, the keys its listings returned, its retries,
+    /// what it was billed, the keys a batch did not delete and its copies'
+    /// sources read as before (34.7 cleared every header first), and no
+    /// secret or name survives on the page.
+    #[test]
+    fn a_redacted_run_reads_as_it_did_and_names_nothing() {
+        use reqlog::Header;
+        let rec = |id: u64,
+                   method: &str,
+                   kind: &str,
+                   key: Option<&str>,
+                   status: u16,
+                   mut req: Vec<Header>,
+                   resp: Vec<Header>| {
+            let mut r = Record {
+                id,
+                time: DateTime::from_timestamp_millis(1_700_000_000_000 + id as i64 * 10).unwrap(),
+                method: method.into(),
+                kind: kind.into(),
+                bucket: Some("acme-payroll".into()),
+                key: key.map(Into::into),
+                status: Some(status),
+                latency_ms: 4.0,
+                ..Default::default()
+            };
+            req.push(Header::new(
+                "authorization",
+                "AWS4-HMAC-SHA256 Credential=AKIASECRETKEY/x",
+            ));
+            req.push(Header::new(
+                "user-agent",
+                "acme-etl/2.1 boto3/1.34.5 md/hostname#alice-laptop",
+            ));
+            req.push(Header::new(
+                "x-sonde-caller",
+                "/home/alice/etl/payroll.py:42",
+            ));
+            req.push(Header::new(
+                "traceparent",
+                "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+            ));
+            r.lists_mut().request_headers = req;
+            r.lists_mut().response_headers = resp;
+            r
+        };
+        let call = |id: &str, n: u32| {
+            vec![
+                Header::new("amz-sdk-invocation-id", id),
+                Header::new("amz-sdk-request", format!("attempt={n}; max=3")),
+            ]
+        };
+        let mut s = run();
+        s.records = vec![
+            rec(
+                1,
+                "GET",
+                "ListObjectsV2",
+                None,
+                200,
+                vec![],
+                vec![
+                    Header::new(reqlog::CONN_HEADER, reqlog::CONN_NEW),
+                    Header::new(reqlog::KEYS_HEADER, "120"),
+                ],
+            ),
+            rec(
+                2,
+                "PUT",
+                "PutObject",
+                Some("2026/alice.parquet"),
+                503,
+                call("call-alice-1", 1),
+                vec![],
+            ),
+            rec(
+                3,
+                "PUT",
+                "PutObject",
+                Some("2026/alice.parquet"),
+                200,
+                call("call-alice-1", 2),
+                vec![
+                    Header::new(reqlog::CONN_HEADER, reqlog::CONN_NEW),
+                    Header::new("x-amz-version-id", "v-alice-1"),
+                ],
+            ),
+            rec(
+                4,
+                "PUT",
+                "CopyObject",
+                Some("2026/bob.parquet"),
+                200,
+                vec![
+                    Header::new(
+                        "x-amz-copy-source",
+                        "/acme-payroll/2026/alice.parquet?versionId=v-alice-1",
+                    ),
+                    Header::new(
+                        "x-amz-copy-source-server-side-encryption-customer-key",
+                        "c2VjcmV0LWtleQ==",
+                    ),
+                    Header::new("if-none-match", "*"),
+                ],
+                vec![],
+            ),
+            rec(
+                5,
+                "POST",
+                "DeleteObjects",
+                None,
+                200,
+                vec![],
+                vec![
+                    Header::new(reqlog::DELETE_ERRORS_HEADER, "1"),
+                    Header::new(reqlog::NOT_DELETED_HEADER, "2026/bob.parquet"),
+                ],
+            ),
+        ];
+        let before = s.records.clone();
+        redact(&mut s);
+        let prices = RequestPrices::default();
+        let (a, b) = (
+            crate::signals::signals(&before, &prices),
+            crate::signals::signals(&s.records, &prices),
+        );
+        assert_eq!(a.connections, Some(2));
+        assert_eq!((b.connections, &b.listing), (a.connections, &a.listing));
+        assert_eq!(b.listing.as_ref().map(|l| l.keys), Some(120));
+        assert_eq!(a.errors.retries_total, 1);
+        assert_eq!(
+            (b.errors.retries_total, &b.errors.retries),
+            (a.errors.retries_total, &a.errors.retries)
+        );
+        assert_eq!(b.cost, a.cost);
+        assert_eq!(b.statuses, a.statuses);
+        // the batch's key not deleted, and the copy's source: the keys the
+        // run wrote, as they are redacted
+        assert_eq!(
+            s.records[4].not_deleted().keys,
+            [s.records[3].key.as_deref().unwrap()]
+        );
+        assert_eq!(
+            crate::stored::copy_source(&s.records[3]),
+            Some((
+                s.records[2].bucket.as_deref().unwrap().to_string(),
+                s.records[2].key.as_deref().unwrap().to_string()
+            ))
+        );
+        // the SDK said, the program's own name and its host not
+        let header = |i: usize, n: &str| {
+            s.records[i]
+                .request_headers()
+                .iter()
+                .find(|h| h.name.as_str() == n)
+                .map(|h| h.value.as_str().to_string())
+        };
+        assert_eq!(header(1, "user-agent").as_deref(), Some("boto3/1.34.5"));
+        assert_eq!(header(3, "if-none-match").as_deref(), Some("*"));
+        // the attempts of one call are still one call's
+        assert_eq!(
+            header(1, "amz-sdk-invocation-id"),
+            header(2, "amz-sdk-invocation-id")
+        );
+        // a trace's id keeps its form, so the run's traces still read
+        assert!(sonde_proxy::callers::trace(&s.records[1]).is_some());
+        let page = serde_json::to_string(&crate::share::run_json(&s, &prices)).unwrap()
+            + &serde_json::to_string(&s.records).unwrap();
+        for secret in [
+            "acme",
+            "alice",
+            "payroll",
+            "bob",
+            "AKIA",
+            "SECRET",
+            "c2VjcmV0",
+            "authorization",
+            "server-side-encryption",
+            "hostname",
+            "laptop",
+            "payroll.py",
+            "call-alice",
+            "v-alice",
+            "0af7651916cd43dd8448eb211c80319c",
+        ] {
+            assert!(!page.contains(secret), "{secret} leaked");
+        }
     }
 
     /// A trial names its clean run by that file's name, the user's words

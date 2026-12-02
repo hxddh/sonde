@@ -15,7 +15,7 @@ import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signa
 import type { Operations } from "../operations";
 import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, Observation, RecordSummary, RunView } from "../types";
 import { Icon } from "./icon";
-import { titleCells, BARE_TABLE, Badge, Button, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, popupMenu, Pressable, ROW, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
+import { titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, popupMenu, Pressable, ROW, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
 import { rememberedSize } from "./sizes";
 
 import { commandLine, exactText, ranCommand } from "../command";
@@ -56,9 +56,10 @@ export function episodeTone(e: Pick<EpisodeRow, "outcome" | "miss" | "notFound" 
   return "ok";
 }
 
-/** A request's status as a status color. */
-export function statusTone(s: number | null): StatusTone {
-  if (s === null) return "fail";
+/** A request's status as a status color; `failed`: a 2xx whose body was S3's `<Error>` (its code), a failure as its
+ * 5xx would be. */
+export function statusTone(s: number | null, failed?: boolean): StatusTone {
+  if (s === null || failed) return "fail";
   if (s === 404) return "miss";
   if (s >= 500) return "fail";
   if (s >= 400) return "client";
@@ -71,9 +72,11 @@ export function statusTone(s: number | null): StatusTone {
  * an answer). A request a fault scenario answered (`injected`: its name) is
  * in the injected tone whatever it looked like, and says so to a screen reader:
  * the store is not blamed for it. */
-export function StatusMark(props: { status: number | null; text?: string; injected?: string | null; /** S3's code for it, where known */ code?: string | null }) {
-  // a key that is not there is a lookup (a miss); a bucket that is not there is a mistake, as the errors count it
-  const tone = () => (props.status === 404 && props.code === "NoSuchBucket" ? "client" : statusTone(props.status));
+export function StatusMark(props: { status: number | null; text?: string; injected?: string | null; /** S3's code for it, where known */ code?: string | null; /** a 2xx whose body said it failed, where its code is not at hand */ failed?: boolean }) {
+  // a key that is not there is a lookup (a miss); a bucket that is not there is a mistake, as the errors count it;
+  // a 2xx with S3's code is an `<Error>` in a 200: a failure
+  const failed = () => !!props.failed || (props.status !== null && props.status < 300 && !!props.code);
+  const tone = () => (props.status === 404 && props.code === "NoSuchBucket" ? "client" : statusTone(props.status, failed()));
   const code = () => props.text ?? (props.status === null ? "—" : `${props.status}`);
   return (
     <View class="flex-row items-center gap-2" accessibilityLabel={props.injected ? `${code()}, ${t("plots.injected")}` : undefined}>
@@ -311,17 +314,19 @@ export function sharedFolder(keys: string[]): string {
 }
 
 /** The folders of a table's log its root is above, by the formats Buckets' Layouts decodes, the likeliest first. */
-const LAYOUT_DIRS = { SlateDB: ["manifest", "wal", "compacted", "compactions", "checkpoints"], Iceberg: ["metadata", "data"] } as const;
+const LAYOUT_DIRS = { SlateDB: ["manifest", "wal", "compacted", "compactions", "checkpoints", "gc"], Iceberg: ["metadata", "data"] } as const;
 /** An operation of a table Layouts decodes (SlateDB, Iceberg): its format; else null. */
 export const layoutFormat = (e: Pick<EpisodeRow, "format">) => (e.format === "SlateDB" || e.format === "Iceberg" ? e.format : null);
 /** The bucket and root (with its slash; "" at the bucket's) of the table an operation's requests went to, from
- * their targets: what is above its log's folder. */
-export function layoutRoot(e: Pick<EpisodeRow, "format">, targets: string[]): { bucket: string; root: string } | null {
+ * their targets (a listing's: its bucket and its prefix): what is above its log's folder. */
+export function layoutRoot(e: Pick<EpisodeRow, "format">, targets: (string | Pick<RecordSummary, "target" | "prefix">)[]): { bucket: string; root: string } | null {
   const f = layoutFormat(e);
   if (!f) return null;
   for (const d of LAYOUT_DIRS[f])
-    for (const target of targets) {
-      const { bucket, key } = placeOf(target);
+    for (const x of targets) {
+      const { bucket, key: k } = placeOf(typeof x === "string" ? x : x.target);
+      // a listing names its bucket alone: where it looked is its prefix
+      const key = typeof x !== "string" && !k && x.prefix ? x.prefix : k;
       // (where the log's folder starts in `/key`: in the key, the slash before it, so the root keeps its slash)
       const at = `/${key}`.indexOf(`/${d}/`);
       if (bucket && at >= 0) return { bucket, root: key.slice(0, at) };
@@ -360,13 +365,16 @@ export function alsoOf(v: Pick<RunView, "observations">, d: Diagnosis): string[]
   return d.rest && d.serial !== undefined ? [...also, say([d.rest], "")].filter(Boolean) : also;
 }
 
+/** A caller's operations asked for, in words (a control's name): a line of the program's, an imported log's requester's. */
+export const callerAsk = (place: string, requester: boolean) => t(requester ? "runs.requesterOperations" : "runs.callerOperations", { place });
+
 /** The fix's SDK: the program's own, as its requests' user agent named it (the finding's, else the run's). */
 const ownSdk = (o: Observation | undefined, v: Pick<RunView, "sdk">) => sdkOfAgent(o?.sdk ?? v.sdk ?? undefined);
 
 /** A diagnosis in the inspector: what was found and what it saves, why, the lines of code that sent it, and the
  * fix for the program's own SDK (the others behind a small menu), its acts at the end — Apply, where the app can
  * (the demo's job), the one primary. */
-export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: FindingState | null; onOpenCode?: (place: string) => void; onExpect?: (o: Observation) => void; onStore?: (o: Observation) => void; onApply?: (o: Observation) => void }) {
+export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: FindingState | null; onOpenCode?: (place: string) => void; onExpect?: (o: Observation) => void; onStore?: (o: Observation) => void; onApply?: (o: Observation) => void; /** a caller pressed (its ⊟ beside a line of code; on a shared page, its row): its operations; `caller` the one chosen */ onCaller?: (place: string) => void; caller?: string | null; /** its callers are an imported log's requesters */ requesters?: boolean }) {
   const o = () => headOf(props.view, props.diagnosis)!;
   const fixes = () => o().fixes ?? [];
   // another SDK than the program's own, chosen from the menu for this diagnosis
@@ -406,11 +414,24 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
         <View testID="fix-callers" class="gap-1">
           <Each of={callers()} key={(c) => c.place}>
             {(c) => (
-              // a shared page cannot open the code: the place is said, not offered (a row that does nothing on a press)
-              <ListRow label={props.onOpenCode ? t("fix.openCode", { place: c().place }) : c().place} disabled={!props.onOpenCode} onPress={() => props.onOpenCode?.(c().place)} trailing={<Text class={`tabular-nums ${TEXT.meta}`}>{t("run.bandRequests", { n: c().requests })}</Text>}>
-                <Icon name="file" size={ICON.small} />
-                <Text class={`min-w-0 flex-1 font-mono text-small line-clamp-1 ${props.onOpenCode ? "text-primary" : "text-foreground"}`}>{c().place}</Text>
-              </ListRow>
+              // a press opens the code; its operations are the press beside it (a shared page, which opens no code: the row's own)
+              <View class="flex-row items-center gap-1">
+                <View class="min-w-0 flex-1">
+                  <ListRow
+                    label={props.onOpenCode ? t("fix.openCode", { place: c().place }) : props.onCaller ? callerAsk(c().place, !!props.requesters) : c().place}
+                    disabled={!props.onOpenCode && !props.onCaller}
+                    selected={!props.onOpenCode && !!props.onCaller && props.caller === c().place}
+                    onPress={() => (props.onOpenCode ? props.onOpenCode(c().place) : props.onCaller?.(c().place))}
+                    trailing={<Text class={`tabular-nums ${TEXT.meta}`}>{t("run.bandRequests", { n: c().requests })}</Text>}
+                  >
+                    <Icon name={props.requesters ? "key-round" : "file"} size={ICON.small} />
+                    <Text class={`min-w-0 flex-1 font-mono text-small line-clamp-1 ${props.onOpenCode ? "text-primary" : "text-foreground"}`}>{c().place}</Text>
+                  </ListRow>
+                </View>
+                <If when={props.onOpenCode && props.onCaller}>
+                  <IconButton icon="list-filter" label={callerAsk(c().place, !!props.requesters)} selected={props.caller === c().place} onPress={() => props.onCaller!(c().place)} testID="fix-caller-filter" />
+                </If>
+              </View>
             )}
           </Each>
         </View>
@@ -956,7 +977,7 @@ export function OperationView(props: { episode: EpisodeRow; shared: string[]; ro
     <View style={{ height: rowHeight(ROW.twoLine) }}>
       <ListRow divided first={i() === 0} testID={`op-request-${i()}`} label={`${r().kind} ${r().target}`} onPress={() => props.onRecord(r().id)} class="flex-1 py-0" trailing={<><Text class="text-small tabular-nums text-muted-foreground">{duration(r().latencyMs)}</Text><Icon name="chevron-right" size={ICON.small} /></>}>
         <View class={WIDTH.status}>
-          <StatusMark status={r().status} injected={r().injected} />
+          <StatusMark status={r().status} injected={r().injected} failed={r().errorIn2xx} />
         </View>
         <View class="min-w-0 flex-1">
           <View class="flex-row items-center gap-2">

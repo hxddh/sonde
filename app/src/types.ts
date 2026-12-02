@@ -172,6 +172,12 @@ export interface RecordSummary {
   firstByteMs?: number;
   /** The fault scenario that answered it, not the store. */
   injected?: string;
+  /** A 2xx whose body was S3's `<Error>`: a failure (34.8). */
+  errorIn2xx?: boolean;
+  /** An UploadPart's `partNumber` (34.8). */
+  part?: number;
+  /** A listing's `prefix`: where in the bucket it looked (34.8). */
+  prefix?: string;
 }
 
 export interface RequestRecord extends RecordSummary {
@@ -551,6 +557,9 @@ export interface EpisodeQuery {
   latency?: [number, number | null];
   /** Only the operations with a request under this prefix (a row of the prefixes; `other`: the rest). */
   prefix?: string;
+  /** Only the operations with a request from this caller: the place in the code its `x-sonde-caller` named, or an
+   * imported log's requester. */
+  caller?: string;
 }
 
 /** A row of a run's statuses, as a query names it. */
@@ -571,6 +580,8 @@ export interface Attempt {
   startMs?: number;
   /** The wait after the attempt before it ended until this one was sent (its backoff); none for the first. */
   waitMs?: number;
+  /** A 2xx whose body was S3's `<Error>`: a failure (34.8). */
+  errorIn2xx?: boolean;
 }
 
 /** How the ranged reads of one object covered it: its size, how many read it, their bytes in all, what was read
@@ -911,7 +922,7 @@ export interface ProgramHistory {
   /** The `sonde.toml` that holds the program and what its `[check]` holds it to; null: none does (absent before 34.7). */
   project?: HeldBy | null;
   /** The GitHub Action's step for the program, and the command that writes a `sonde.toml` from this run. */
-  ci?: { step: string; init: string } | null;
+  ci?: { step: string; init: string; /** a secret is left `…` in the step, to be replaced with one (absent before 34.8) */ hidden?: boolean } | null;
 }
 
 /** A program's `sonde.toml` (`Runs.history`'s `project`): where it is (under the home folder from `~`) and its
@@ -1097,6 +1108,11 @@ export interface RunView {
    * elsewhere): its command is someone else's, shown whole and confirmed before Run again or a trial runs it.
    * Decided in Rust from where the file is, never from what it says. */
   external?: boolean;
+  /** The version of its file the view was read from (its length and when it was written): given back with every
+   * page asked of it, which is refused (`kind: "changed"`) once the file is another. A shared page has none. */
+  stamp?: string;
+  /** Its callers are an imported log's requesters (no request named a place in code): said "requester". */
+  requesters?: boolean;
   path: string;
   header: { endpoint: string; url: string; region: string; created: string; command?: string | null; cwd?: string | null; git?: GitStamp | null; /** a trial's run: the scenario its requests met */ scenario?: string | null };
   summary: RunSummary;

@@ -16,7 +16,7 @@ import { BREAK, Button, Muted, PanelHeader, Segmented, SPLIT_HANDLE, Strong, PAN
 import { RunShape, SHAPE_STRIP, TICK_ROOM } from "../app/src/ui/plots";
 import { RecordView } from "../app/src/ui/record";
 import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, linesOf, OperationsTable, OperationView, OutputTable, RunHeader } from "../app/src/ui/runview";
-import { latencyWords, statusWords, TimePane } from "../app/src/ui/profile";
+import { callerWords, latencyWords, statusWords, TimePane } from "../app/src/ui/profile";
 import { type Range, rangeOf, rangeParam } from "../app/src/range";
 
 /** The page's address, where the page has one (a browser): its hash keeps the stretch of time shown. */
@@ -122,7 +122,11 @@ export function RunViewer(props: { data: SharedRun }) {
   const status = signal<StatusPick | null>(null);
   const latency = signal<[number, number | null] | null>(null);
   const prefix = signal<string | null>(null);
-  const picked = () => [kind(), status() ? statusWords(status()!) : null, latency() ? latencyWords(latency()!) : null, prefix(), failedIn() ? t("runs.failedOnly") : null].filter((x): x is string => !!x);
+  // a caller pressed (a finding's line of code, a request's): the operations it sent; an imported log's are requesters
+  const caller = signal<string | null>(null);
+  const requesters = d.records.some((r) => r.requester) && !d.records.some((r) => r.requestHeaders?.some((h) => h.name.toLowerCase() === "x-sonde-caller"));
+  const chooseCaller = (place: string) => batch(() => (caller.set(caller() === place ? null : place), pane() === "time" && pane.set("operations")));
+  const picked = () => [kind(), status() ? statusWords(status()!) : null, latency() ? latencyWords(latency()!) : null, prefix(), caller() !== null ? callerWords(caller()!, requesters) : null, failedIn() ? t("runs.failedOnly") : null].filter((x): x is string => !!x);
   /** The operations shown: all, those the chosen diagnosis is about, those running in the chosen slice, and those the Time pane's presses chose. */
   effect(() => {
     const f = narrowedTo();
@@ -131,9 +135,10 @@ export function RunViewer(props: { data: SharedRun }) {
     const st = status();
     const lat = latency();
     const pre = prefix();
+    const by = caller();
     const failed = failedIn() !== null;
     untracked(() => {
-      const { finding: _, slice: __, kind: ___, failed: ____, status: _st, latency: _lat, prefix: _pre, ...kept } = source.query();
+      const { finding: _, slice: __, kind: ___, failed: ____, status: _st, latency: _lat, prefix: _pre, caller: _by, ...kept } = source.query();
       source.ask({
         ...kept,
         ...(f === null ? {} : { finding: f }),
@@ -143,6 +148,7 @@ export function RunViewer(props: { data: SharedRun }) {
         ...(st ? { status: st } : {}),
         ...(lat ? { latency: lat } : {}),
         ...(pre === null ? {} : { prefix: pre }),
+        ...(by === null ? {} : { caller: by }),
       });
     });
   });
@@ -154,7 +160,7 @@ export function RunViewer(props: { data: SharedRun }) {
     const of = w ? t("profile.sliceFilter", { a: duration(w[0]), b: duration(w[1]), n, of: d.operationsTotal }) : t("runs.filtered", { n, of: d.operationsTotal });
     return [...by, of].join(" · ");
   };
-  const clearFilter = () => batch(() => (filter.set(null), slice.set(null), kind.set(null), failedIn.set(null), status.set(null), latency.set(null), prefix.set(null)));
+  const clearFilter = () => batch(() => (filter.set(null), slice.set(null), kind.set(null), failedIn.set(null), status.set(null), latency.set(null), prefix.set(null), caller.set(null)));
   // Escape lets it all go, where no inspector has it
   keymap.bind("escape", () => void (untracked(() => filterNote() !== null && !inspecting()) && clearFilter()), { when: "notEditing", passThrough: true, overFocused: true });
   /** A press on the Time pane: its operations, on Operations; pressed again (null), let go where it is. */
@@ -276,8 +282,8 @@ export function RunViewer(props: { data: SharedRun }) {
             <View testID="inspector" class="flex-1 border-l border-border bg-inspector">
               <PanelHeader icon={record() ? "radio" : episode() ? "layers" : "sparkles"} title={record() ? t("inspector.request") : episode() ? t("inspector.operation") : t("fix.title")} onClose={close} closeTestID="inspector-close" />
               <Scroll class="flex-1" contentClass="p-4">
-                <If when={record()} else={<If when={episode()} else={<If when={diagnosis()}>{(x) => <FixDetail view={d} diagnosis={x()} />}</If>}>{(e) => <OperationView episode={e()} shared={d.sharedNotes} rows={rows(e())} onRecord={(id) => rec.set(id)} />}</If>}>
-                  {(r) => <RecordView record={r()} onBack={() => rec.set(null)} runStart={d.span?.start} />}
+                <If when={record()} else={<If when={episode()} else={<If when={diagnosis()}>{(x) => <FixDetail view={d} diagnosis={x()} onCaller={chooseCaller} caller={caller()} requesters={requesters} />}</If>}>{(e) => <OperationView episode={e()} shared={d.sharedNotes} rows={rows(e())} onRecord={(id) => rec.set(id)} />}</If>}>
+                  {(r) => <RecordView record={r()} onBack={() => rec.set(null)} runStart={d.span?.start} onCaller={chooseCaller} caller={caller()} />}
                 </If>
               </Scroll>
             </View>

@@ -259,6 +259,42 @@ fn duckdb_is_told_its_own_settings() {
         )
     );
     assert!(shown(of(&obs, "obs.headget")).code.starts_with("-- DuckDB"));
+    // a file read by range, asked with HEAD before each query's reads
+    let mut rs = Vec::new();
+    for i in 0..12u64 {
+        rs.push(req(
+            i * 2 + 1,
+            i as i64 * 100,
+            "HeadObject",
+            "t/f.parquet",
+            200,
+            ua,
+        ));
+        let mut get = req(
+            i * 2 + 2,
+            i as i64 * 100 + 10,
+            "GetObject",
+            "t/f.parquet",
+            206,
+            ua,
+        );
+        let l = get.lists_mut();
+        l.request_headers.push(Header::new("Range", "bytes=0-99"));
+        l.response_headers
+            .push(Header::new("Content-Range", "bytes 0-99/1000"));
+        rs.push(get);
+    }
+    let obs = findings(&rs);
+    let o = of(&obs, "obs.hot.head");
+    assert_eq!(
+        setting_of(o),
+        (
+            "DuckDB".into(),
+            "enable_http_metadata_cache".into(),
+            "true".into()
+        )
+    );
+    assert!(shown(o).code.contains("t/f.parquet"), "{}", shown(o).code);
 }
 
 #[test]

@@ -277,6 +277,33 @@ test("a command keeps its secrets out and its Windows paths whole; sonde's own r
   expect(scrubCommand("curl -H 'X-Api-Key: k1' -H 'X-Auth-Token: t1' -H 'Accept: */*' u")).toBe("curl -H 'X-Api-Key: …' -H 'X-Auth-Token: …' -H 'Accept: */*' u");
   expect(scrubCommand("curl -u me:hunter2 --user=you:pw https://h/")).toBe("curl -u me:… --user=you:… https://h/");
   expect(scrubCommand("python -u etl.py")).toBe("python -u etl.py");
+  for (const c of ["./bench -url=http://localhost:9000", "./x -upstream=a:b", "docker run -u1000:1000 img"]) expect(scrubCommand(c)).toBe(c);
+  // secrets that still showed (34.8.0, as program.rs): past a line break or a tab, a quoted URL with a space, a
+  // password with `;`, `,` or a space, a URL in pieces, curl's options attached or quoted, a shell named in quotes,
+  // text before a command, a word in pieces that starts and ends with a quote
+  for (const [c, scrubbed] of [
+    ["./x\n--password=hunter2", "./x⟨U+000A⟩--password=…"],
+    ["TOKEN=a ./x\nPASSWORD=hunter2 ./y", "TOKEN=… ./x⟨U+000A⟩PASSWORD=… ./y"],
+    ["etl --token\nabc", "etl --token⟨U+000A⟩…"],
+    ["/bin/bash -c './x\nTOKEN=abc ./y'", "/bin/bash -c './x⟨U+000A⟩TOKEN=… ./y'"],
+    ["./x\t--password=hunter2", "./x⟨U+0009⟩--password=…"],
+    ["curl 'https://me:pw@h/a b?X-Amz-Signature=abc'", "curl 'https://me:…@h/a b?X-Amz-Signature=…'"],
+    ["app '--url=https://me:p;w@h/'", "app '--url=https://me:…@h/'"],
+    ["app --url=https://me:p,w@h/", "app --url=https://me:…@h/"],
+    ["app 'https://me:p,w@h/'", "app 'https://me:…@h/'"],
+    ["app 'https://me:p w@h/'", "app 'https://me:…@h/'"],
+    ["app a://u:p@h1/,b://u2:p2@h2/", "app a://u:…@h1/,b://u2:…@h2/"],
+    ["curl 'https://h/k?X-Amz-Signature='SECRET", "curl https://h/k?X-Amz-Signature=…"],
+    ["curl -H'Authorization: AWS4 Signature=abc' u", "curl '-HAuthorization: …' u"],
+    ["curl -uuser:pw u", "curl -uuser:… u"],
+    ["curl '--header' 'X-Api-Key: k' u", "curl '--header' 'X-Api-Key: …' u"],
+    ["curl '-H' 'Authorization: Bearer k' u", "curl '-H' 'Authorization: …' u"],
+    ["'/bin/bash' -c './x;TOKEN=abc'", "'/bin/bash' -c './x;TOKEN=…'"],
+    ["KEY=SECRET$(whoami) ./x", "KEY=… ./x"],
+    ["TOKEN=abc$(true)", "TOKEN=…"],
+    ["app '--pass''word=my SECRET'", "app --password=…"],
+  ])
+    expect(scrubCommand(c)).toBe(scrubbed);
   // quotes in quotes thousands deep are read no deeper than a few: no stack exhausted
   expect(scrubCommand(`'"'`.repeat(10000)).length).toBe(30000);
   expect(programOf("C:\\Python\\python.exe C:\\work\\etl.py")).not.toBeNull();
@@ -1147,4 +1174,30 @@ test("34.7: an operation's time to the µs, a request's moment from the run's st
   // a decoder's raw stamp reads as every date does
   expect(datesIn("7 (v2, 2026-12-01 07:04:06)")).not.toContain("2026-12-01 07:04:06");
   expect(datesIn("no date here")).toBe("no date here");
+});
+
+test("34.8: a 2xx with S3's <Error> is a failure, not an OK", async () => {
+  const { statusRows, failuresSaid, stragglersOf } = await import("../src/ui/plots");
+  const { statusTone: tone } = await import("../src/ui/plots/system");
+  const { statusTone, layoutRoot } = await import("../src/ui/runview");
+  const sig = (x: object) => x as unknown as Signals;
+  const st = (status: number | null, code: string | null, count: number) => ({ status, code, count, injected: 0, firstMs: 0, lastMs: 0 });
+  // 99 plain 200s and one 200 InternalError are two rows, the plain ones not taken in
+  const rows = statusRows(sig({ statuses: [st(200, null, 99), st(200, "InternalError", 1), st(404, "NoSuchKey", 3), st(404, null, 2)] }));
+  expect(rows.map((r) => [r.status, r.code, r.count, !!r.bare])).toEqual([[200, null, 99, false], [200, "InternalError", 1, false], [404, "NoSuchKey", 5, true]]);
+  // the failures say what they were: the 2xx failure by its code
+  const s = sig({ binMs: 100, startMs: 0, statuses: [st(200, null, 99), st(200, "InternalError", 1)], errors: { series: [1], retries: [0], count: 1, counts: { injected: 0 } } });
+  expect(failuresSaid(s)).toContain("200 InternalError");
+  // its tone a failure's, where its status alone says OK
+  expect([statusTone(200), statusTone(200, true), tone(200, true), tone(503)]).toEqual(["ok", "fail", "fail", "fail"]);
+  // a part's time: its last stored attempt, never a fast 503 or a 200 with an <Error>
+  const part = (id: number, latencyMs: number, n: number, status = 200, errorIn2xx = false) => ({ id, latencyMs, kind: "UploadPart", time: `2026-11-07T00:00:0${id}Z`, endpoint: "e", method: "PUT", target: "b/k", status, retries: 0, requestId: null, part: n, errorIn2xx });
+  const late = stragglersOf([part(1, 5, 1, 503), part(2, 5, 2, 503), part(3, 6, 3, 503), part(4, 100, 1), part(5, 110, 2), part(6, 120, 3), part(7, 400, 4), part(8, 2, 4, 200, true)]);
+  expect([...late.keys()]).toEqual([7]);
+  // fewer than three parts stored: none said
+  expect(stragglersOf([part(1, 5, 1, 503), part(2, 5, 1, 503), part(3, 400, 1), part(4, 100, 2)]).size).toBe(0);
+  // a table's root: SlateDB's gc folder, and a listing by its prefix
+  expect(layoutRoot({ format: "SlateDB" }, ["slate/db/gc/00001.boundary"])).toEqual({ bucket: "slate", root: "db/" });
+  expect(layoutRoot({ format: "SlateDB" }, [{ target: "slate", prefix: "db/manifest/" }])).toEqual({ bucket: "slate", root: "db/" });
+  expect(layoutRoot({ format: "SlateDB" }, [{ target: "slate" }])).toBe(null);
 });

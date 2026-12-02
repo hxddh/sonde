@@ -93,7 +93,7 @@ function Statuses(props: { signals: Signals; /** the answer chosen, and a press 
         onSelect={props.onSelect ? (i) => props.onSelect!(i === null || i === chosen() || !all()[i] ? null : pickOf(all()[i])) : undefined}
         cell={(c) =>
           c.column === 0 ? (
-            <StatusMark status={c.text === "—" ? null : Number(c.text)} code={c.cells[1]} />
+            <StatusMark status={c.text === "—" ? null : Number(c.text)} code={c.cells[1] === (REASON[Number(c.text)] ?? t("statuses.unnamed")) ? null : c.cells[1]} />
           ) : injected() && c.column === 3 && c.text !== count(0) ? (
             // answers that were sonde's own, not the store's: marked by their tone's dot
             <View class="flex-1 flex-row items-center justify-end gap-1">
@@ -220,11 +220,25 @@ function ByKind(props: { view: Pick<RunView, "summary" | "profile">; selected?: 
 /** A bucket of the latency's histogram chosen, in words: what narrows the operations to it ("took 20 ms – 50 ms"). */
 export const latencyWords = (b: [number, number | null]) => (b[1] === null ? t("runs.tookOver", { a: duration(b[0]) }) : t("runs.tookBetween", { a: duration(b[0]), b: duration(b[1]) }));
 
+/** A caller chosen, in words: the line of the program it names ("From etl/load.py:212 read"), or an imported log's
+ * requester ("Sent by arn:aws:iam::…"). What the one chip says while it narrows the operations. */
+export const callerWords = (place: string, requester: boolean) => t(requester ? "runs.requester" : "runs.caller", { place });
+
+/** What a split by caller calls the requests that named no caller (`split.rs`). */
+const NOT_NAMED = "(not named)";
+/** The caller a row of a split by caller names, when it names one: not the rest folded together, nor the requests
+ * that named none (Rust's "(not named)"). */
+export const callerOfRow = (s: Split, name: string | null): string | null => {
+  if (s.by !== "caller" || name === null) return null;
+  const row = s.rows.find((r) => !r.other && (r.key || "—") === name);
+  return row && row.key && row.key !== NOT_NAMED ? row.key : null;
+};
+
 /** An answer chosen, in words: its status (or none) and S3's code. */
 export const statusWords = (s: StatusPick) => [s.status === null ? t("statuses.noAnswer") : `${s.status}`, s.code].filter(Boolean).join(" ");
 
 /** The Time pane of a run. */
-export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** what Group by splits the operations by, and the split read (the app's bridge): the table of groups follows it */ groupBy?: SplitBy | null; splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch> }) {
+export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** what Group by splits the operations by, and the split read (the app's bridge): the table of groups follows it */ groupBy?: SplitBy | null; splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch>; /** the run is still recorded: a chart once shown keeps its place until it ends, so the board does not jump as the run grows */ live?: boolean; /** Group by caller: a row pressed, that caller's operations */ onCaller?: (place: string) => void }) {
   const p = () => props.view.profile;
   // the four signals, as Rust counted them (an older share: what its profile holds of them)
   const sig = () => signalsOf(props.view)!;
@@ -449,7 +463,18 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       how: () => t("byGroup.hint"),
       body: () => (
         <Await loading={split.loading() && !split()} error={split.error()} retry={() => split.refetch()}>
-          <If when={split()}>{(x) => <GroupTable testID="by-group" rows={groupRows(x())} title={t(`split.by.${x().by}`)} currency={x().currency} />}</If>
+          <If when={split()}>
+            {(x) => (
+              <GroupTable
+                testID="by-group"
+                rows={groupRows(x())}
+                title={t(`split.by.${x().by}`)}
+                currency={x().currency}
+                // by caller, a row that names one: its operations (none named: nothing to press)
+                onSelect={props.onCaller && x().rows.some((r) => callerOfRow(x(), r.key || "—")) ? (name) => { const c = callerOfRow(x(), name); if (c) props.onCaller!(c); } : undefined}
+              />
+            )}
+          </If>
         </Await>
       ),
     },
@@ -602,7 +627,19 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
     { id: "heat", group: "where", zooms: true, when: () => !!p().heat?.length, title: () => t("heat.title"), text: () => heatSaid(zp(), zr()), how: () => t("heat.hint"), legend: () => heatLegend(zp().heat.filter((c) => !zr() || (c.bin >= zr()![0] && c.bin <= zr()![1])).map((c) => c.n)), body: () => <Heat profile={zp()} range={zr()} /> },
     { id: "flows", group: "where", wide: true, stretched: true, testID: "flows-chart", when: () => !!p().flows?.length, title: () => t("flows.title"), text: () => flowsSaid(pa()), how: () => t("flows.hint"), body: () => <Flows profile={pa()} /> },
   ];
-  const of = (g: Group) => charts.filter((c) => c.group === g && c.when());
+  // while the run grows, a chart once shown keeps its slot (its rule may say no for a moment: a stretch of few
+  // requests, a kind that is no longer among two): the board does not move under its reader. Ended, the rules
+  // alone say what shows. (Group by's table and a trial's are the reader's and the run's own, never kept.)
+  const kept = new Set<string>();
+  const keeps = (c: ChartSpec) => c.id !== "groups" && c.id !== "trial";
+  const waits = (c: ChartSpec) => !!props.live && keeps(c) && kept.has(c.id) && !c.when();
+  const of = (g: Group) => {
+    const live = !!props.live;
+    if (!live) kept.clear();
+    const shown = charts.filter((c) => c.group === g && (c.when() || (live && keeps(c) && kept.has(c.id))));
+    if (live) for (const c of shown) if (keeps(c)) kept.add(c.id);
+    return shown;
+  };
   /** a chart's sentence, and beside it the stretch it is of: one reckoned again for the stretch chosen, or one zoomed to it */
   const said = (c: ChartSpec) => {
     const text = c.text?.();
@@ -675,9 +712,17 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
                 <Each of={r().head ? [] : (r() as { charts: ChartSpec[] }).charts} key={(c) => c.id}>
                   {(c) => (
                     <View class={c().wide ? "w-full" : HALF}>
-                      <Chart flat testID={c().testID ?? `chart-${c().id}`} title={c().title()} text={said(c())} how={c().how?.()} action={c().action?.()} legend={c().legend?.()} empty={c().stretched ? noneHeld() : null}>
-                        {c().body()}
-                      </Chart>
+                      <If
+                        when={!waits(c())}
+                        else={
+                          // kept while the run grows, its rule saying no for now: its slot, its question, and that it waits
+                          <Chart flat testID={c().testID ?? `chart-${c().id}`} title={c().title()} empty={t("time.waiting")} />
+                        }
+                      >
+                        <Chart flat testID={c().testID ?? `chart-${c().id}`} title={c().title()} text={said(c())} how={c().how?.()} action={c().action?.()} legend={c().legend?.()} empty={c().stretched ? noneHeld() : null}>
+                          {c().body()}
+                        </Chart>
+                      </If>
                     </View>
                   )}
                 </Each>

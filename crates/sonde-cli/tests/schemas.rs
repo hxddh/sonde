@@ -343,6 +343,16 @@ fn holds(name: &str, doc: &Value) {
 /// does hold, or that no schema names, fails too: the list says what is so.
 const UNEXERCISED: &[(&str, &str, &str)] = &[
     (
+        "check-init",
+        "/properties/secrets",
+        "`sonde run`'s command is its words, never a variable set before them (the app's can be): program.rs's ci_command tests hold it",
+    ),
+    (
+        "check-init",
+        "/properties/hidden",
+        "no run here is recorded with a secret in its command: program.rs's ci_command tests hold it",
+    ),
+    (
         "show",
         "/$defs/diagnosis/properties/also",
         "no run recorded here has a diagnosis of two findings",

@@ -997,10 +997,16 @@ pub(crate) fn retryable(r: &Record) -> bool {
     r.rare().transport_error.is_some()
         || r.status.is_some_and(status_owes_retry)
         || code_of(r).is_some_and(|c| CODES_OWE_RETRY.contains(&c))
-        // a 2xx whose body is an `<Error>` stands for the 5xx it says: the
-        // SDKs send a Complete or a copy again on an InternalError
-        || (r.is_error_in_2xx()
-            && code_of(r).is_none_or(|c| c == "InternalError" || c == "ServiceUnavailable"))
+        // the SDKs send a Complete or a copy again on an InternalError
+        || a_5xx_in_2xx(r)
+}
+
+/// Whether a 2xx whose body is an `<Error>` stands for a 5xx: its code is
+/// InternalError or ServiceUnavailable, or it named none (D-453). The
+/// retries and the bill ([`crate::profile::billed`]) both ask this.
+pub(crate) fn a_5xx_in_2xx(r: &Record) -> bool {
+    r.is_error_in_2xx()
+        && code_of(r).is_none_or(|c| c == "InternalError" || c == "ServiceUnavailable")
 }
 
 /// A request repeated after a retryable failure. A retried write of a
@@ -1795,6 +1801,21 @@ pub const WHOLE_READ: u64 = 1024 * 1024;
 /// The prefixes listed one by one that are a crawl (`obs.crawl`).
 pub const CRAWL: usize = 20;
 
+/// Ranges of one object nearer than this to the next, each smaller than
+/// it, are read in one request by a reader that coalesces them
+/// (`obs.nearranges`): object_store's `get_ranges` merges ranges less than
+/// 1 MiB apart (`OBJECT_STORE_COALESCE_DEFAULT`).
+pub const NEAR: u64 = 1024 * 1024;
+
+/// The most one request of ranges read together spans (`obs.nearranges`):
+/// a group of near ranges ends there, as a reader that coalesces caps it.
+pub const COALESCED: u64 = 8 * 1024 * 1024;
+
+/// The fewest requests of near ranges a finding is about, and of one
+/// group of them (`obs.nearranges`).
+pub const NEAR_READS: usize = 10;
+pub const NEAR_GROUP: usize = 3;
+
 /// A key's folder: all of it to its last `/` (`""` at the top).
 fn folder_of(key: &str) -> &str {
     &key[..key.rfind('/').map_or(0, |i| i + 1)]
@@ -2229,6 +2250,48 @@ fn observations_at(records: &[Record], episodes: &[Episode], any: bool) -> Vec<O
             .saving_of(parts_saved),
         );
     }
+    // HEAD, then GET of the same object: the GET's answer has the HEAD's.
+    // Found before a key's HEADs asked again (`obs.hot`), which leaves the
+    // HEADs paired here to this finding: each HEAD saved once
+    let headget = {
+        let mut headed: HashMap<(&str, &str), (u64, chrono::DateTime<chrono::Utc>)> =
+            HashMap::new();
+        let mut pairs: Vec<u64> = Vec::new();
+        let mut checked = 0usize;
+        let mut under: Option<String> = None;
+        for r in records {
+            let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
+                continue;
+            };
+            match r.kind.as_str() {
+                "HeadObject" if !r.is_error() => {
+                    headed.insert((b, k), (r.id, r.time));
+                }
+                // a ranged or part read after a HEAD is the usual way to read in
+                // parallel (the size first): not a request too many
+                "GetObject" if header(r, "range").is_some() || query(r, "partNumber").is_some() => {
+                    headed.remove(&(b, k));
+                }
+                "GetObject" => {
+                    if let Some((head, at)) = headed.remove(&(b, k))
+                        && (0..=2_000).contains(&(r.time - at).num_milliseconds())
+                    {
+                        pairs.extend([head, r.id]);
+                        checked += 1;
+                        // the folder all of them are in: what the finding is about
+                        under = Some(common_folder(under, &format!("{b}/{k}")));
+                    }
+                }
+                _ => {}
+            }
+        }
+        (pairs, checked, under)
+    };
+    // the HEAD of each pair, when they are a finding
+    let paired: std::collections::HashSet<u64> = match headget.1 >= at(3, 1) {
+        true => headget.0.iter().step_by(2).copied().collect(),
+        false => Default::default(),
+    };
     // the same key read again and again, and the same each time: what a
     // cache would answer as the store did (counted by the records' own
     // names: only a hot key's is written out)
@@ -2260,12 +2323,26 @@ fn observations_at(records: &[Record], episodes: &[Episode], any: bool) -> Vec<O
     // told of its own writes). A key is a finding when its stretches that
     // would be answered the same hold at least 10 reads and what a cache
     // saves is at least 1% of the run's requests or of its cost
-    let mut hot: Vec<(String, Vec<u64>, Vec<u64>, Vec<u64>)> = Vec::new();
+    // A key read by range and asked with HEAD again and again: its HEADs
+    // alone, each stretch's answered by what its first said (a HEAD paired
+    // with the GET after it is `obs.headget`'s)
+    let mut hot: Vec<(String, Vec<u64>, Vec<u64>, Vec<u64>, bool)> = Vec::new();
     for group in reads.chunk_by(|a, b| place(a) == place(b)) {
         if group.len() < at(10, 2) {
             continue;
         }
         let stretches = unchanging(records, group, &writes, &by_key);
+        let heads = !stretches.is_empty() && stretches.iter().all(|s| s.1);
+        let stretches: Vec<Vec<u64>> = stretches
+            .into_iter()
+            .map(|(mut s, heads)| {
+                if heads {
+                    s.retain(|id| !paired.contains(id));
+                }
+                s
+            })
+            .filter(|s| s.len() >= 2)
+            .collect();
         let n: usize = stretches.iter().map(Vec::len).sum();
         // a cache reads each stretch once
         let again: Vec<u64> = stretches
@@ -2285,17 +2362,17 @@ fn observations_at(records: &[Record], episodes: &[Episode], any: bool) -> Vec<O
                 .iter()
                 .filter_map(|s| s.first().copied())
                 .collect();
-            hot.push((format!("{b}/{k}"), stretches.concat(), again, firsts));
+            hot.push((format!("{b}/{k}"), stretches.concat(), again, firsts, heads));
         }
     }
     drop(reads);
     hot.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
-    for (k, ids, again, firsts) in hot.into_iter().take(most) {
+    for (k, ids, again, firsts, heads) in hot.into_iter().take(most) {
         let n = ids.len();
         out.push(
             info(
                 p(
-                    "obs.hot",
+                    if heads { "obs.hot.head" } else { "obs.hot" },
                     &[
                         ("key", k),
                         ("n", n.to_string()),
@@ -2377,12 +2454,12 @@ fn observations_at(records: &[Record], episodes: &[Episode], any: bool) -> Vec<O
         }
         // the same range of the same object read again with nothing written
         // to it between: a Parquet footer read by each query, an index read
-        // by each lookup
-        let mut ranges: Vec<(&str, &str, &str, u32)> = gets()
-            .filter(|(_, r)| ranged(r))
-            .map(|(i, r)| {
+        // by each lookup. The same bytes, however they were asked: a footer
+        // found by its suffix (`bytes=-8`) and read again by its offsets
+        let mut ranges: Vec<(&str, &str, Asked, u32)> = gets()
+            .filter_map(|(i, r)| {
                 let (b, k) = place_of(r);
-                (b, k, header(r, "range").unwrap_or(""), i as u32)
+                Some((b, k, asked(r)?, i as u32))
             })
             .collect();
         ranges.sort_unstable();
@@ -2394,6 +2471,9 @@ fn observations_at(records: &[Record], episodes: &[Episode], any: bool) -> Vec<O
             let mut read_again = false;
             for range in object.chunk_by(|a, b| a.2 == b.2) {
                 let mut first: Option<&Record> = None;
+                // (the first of each stretch is kept only when it is read
+                // again: a range read once is no other finding's to keep)
+                let (from, again_from) = (firsts.len(), again.len());
                 for (b, k, _, i) in range {
                     let r = &records[*i as usize];
                     let changed = first.is_some_and(|f| {
@@ -2413,6 +2493,9 @@ fn observations_at(records: &[Record], episodes: &[Episode], any: bool) -> Vec<O
                         }
                     }
                 }
+                if again.len() == again_from {
+                    firsts.truncate(from);
+                }
             }
             if read_again {
                 objects += 1;
@@ -2428,8 +2511,12 @@ fn observations_at(records: &[Record], episodes: &[Episode], any: bool) -> Vec<O
         } else {
             again.len() >= 10 && worth(&again)
         };
+        // what it claims, no other finding of ranges claims too: the reads
+        // it saves, and the first of each range it keeps in their place
+        let mut claimed: std::collections::HashSet<u64> = Default::default();
         if found {
             again.sort_unstable();
+            claimed.extend(again.iter().chain(&firsts).copied());
             let n = again.len();
             let mut o = info(
                 p(
@@ -2607,6 +2694,125 @@ fn observations_at(records: &[Record], episodes: &[Episode], any: bool) -> Vec<O
                 .across(small.iter().map(|i| place(i).0)),
             );
         }
+        // small ranges of one object read near one another, a request each:
+        // a reader that coalesces them (object_store's `get_ranges`) reads
+        // them in one. An object's reads that follow one another (each
+        // within [`IDLE`] of the one before: one pass over it), by where
+        // they are in it, a group while the next begins within [`NEAR`] of
+        // the last and all of it within [`COALESCED`], of [`NEAR_GROUP`]
+        // reads or more that skip no more bytes than they read (a Parquet
+        // file's columns read far apart, the rest pruned, are no group). A
+        // range read again is `obs.rangeagain`'s, never counted here too
+        type Near<'a> = (&'a str, &'a str, Option<u64>, usize, u64, u64, u64);
+        let mut near: Vec<Near> = gets()
+            .filter(|(_, r)| ranged(r) && !claimed.contains(&r.id))
+            .filter_map(|(_, r)| {
+                let (a, b, size) = absolute(r)?;
+                let (bucket, key) = place_of(r);
+                (b - a < NEAR).then_some((bucket, key, size, 0, a, b, r.id))
+            })
+            .collect();
+        // each object's passes, numbered in time
+        near.sort_unstable_by_key(|x| (x.0, x.1, x.2, by_id.get(&x.6).map(order_of)));
+        for object in near.chunk_by_mut(|x, y| (x.0, x.1, x.2) == (y.0, y.1, y.2)) {
+            let mut pass = 0;
+            let mut last: Option<DateTime<Utc>> = None;
+            for x in object.iter_mut() {
+                let Some(r) = by_id.get(&x.6) else { continue };
+                if last.is_some_and(|t| (r.time - t).num_milliseconds() > IDLE) {
+                    pass += 1;
+                }
+                last = Some(last.map_or(end_of(r), |t| t.max(end_of(r))));
+                x.3 = pass;
+            }
+        }
+        near.sort_unstable();
+        let (mut near_ids, mut near_saved, mut near_kept) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut near_bytes, mut near_gap) = (0u64, 0u64);
+        let mut near_objects: BTreeSet<(&str, &str)> = BTreeSet::new();
+        let mut under: Option<String> = None;
+        for object in near.chunk_by(|x, y| (x.0, x.1, x.2, x.3) == (y.0, y.1, y.2, y.3)) {
+            let mut from = 0;
+            while from < object.len() {
+                let (start, mut end) = (object[from].4, object[from].5);
+                // the bytes the group reads (each once)
+                let mut read = end - start + 1;
+                let mut to = from + 1;
+                while let Some(&(.., a, b, _)) = object.get(to) {
+                    let far = a > end.saturating_add(1).saturating_add(NEAR);
+                    if far || b.max(end) - start >= COALESCED {
+                        break;
+                    }
+                    if b > end {
+                        read += b - a.max(end + 1) + 1;
+                        end = b;
+                    }
+                    to += 1;
+                }
+                let group = &object[from..to];
+                from = to;
+                let skipped = (end - start + 1) - read;
+                if group.len() < at(NEAR_GROUP, 2) || skipped > read {
+                    continue;
+                }
+                let mut ids: Vec<u64> = group.iter().map(|x| x.6).collect();
+                ids.sort_unstable();
+                // one request in their place: the first sent
+                near_kept.push(ids[0]);
+                near_saved.extend_from_slice(&ids[1..]);
+                near_bytes += ids
+                    .iter()
+                    .filter_map(|id| by_id.get(id))
+                    .map(|r| r.response_bytes.get().unwrap_or(0))
+                    .sum::<u64>();
+                near_gap += skipped;
+                near_ids.extend(ids);
+                let (b, k) = (group[0].0, group[0].1);
+                if near_objects.insert((b, k)) {
+                    under = Some(common_folder(under, &format!("{b}/{k}")));
+                }
+            }
+        }
+        drop(near);
+        let found = if any {
+            !near_saved.is_empty()
+        } else {
+            near_ids.len() >= NEAR_READS && worth(&near_saved)
+        };
+        if found {
+            near_ids.sort_unstable();
+            near_saved.sort_unstable();
+            near_kept.sort_unstable();
+            let n = near_ids.len();
+            let groups = near_kept.len();
+            out.push(
+                info(
+                    p(
+                        "obs.nearranges",
+                        &[
+                            ("n", n.to_string()),
+                            ("m", near_objects.len().to_string()),
+                            ("os", plural(near_objects.len())),
+                            ("g", groups.to_string()),
+                            ("size", human(near_bytes)),
+                            ("gap", human(near_gap)),
+                            (
+                                "prefix",
+                                under.filter(|u| !u.is_empty()).unwrap_or("/".into()),
+                            ),
+                        ],
+                    ),
+                    of_records(&mut near_ids.iter().copied()),
+                )
+                .weigh(n, near_saved.len(), total)
+                .saving_of(near_saved)
+                .keeping(near_kept)
+                // the same bytes are read, and those between them, in
+                // fewer requests: their round trips are saved, not bytes
+                .keeping_bytes()
+                .across(near_objects.iter().map(|(b, _)| *b)),
+            );
+        }
     }
     // many prefixes listed, each once or a few times: discovering a
     // table's partitions (Hive, Spark), a tree walked folder by folder
@@ -2675,37 +2881,8 @@ fn observations_at(records: &[Record], episodes: &[Episode], any: bool) -> Vec<O
             );
         }
     }
-    // HEAD, then GET of the same object: the GET's answer has the HEAD's
-    let mut headed: HashMap<(&str, &str), (u64, chrono::DateTime<chrono::Utc>)> = HashMap::new();
-    let mut pairs: Vec<u64> = Vec::new();
-    let mut checked = 0usize;
-    let mut under: Option<String> = None;
-    for r in records {
-        let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
-            continue;
-        };
-        match r.kind.as_str() {
-            "HeadObject" if !r.is_error() => {
-                headed.insert((b, k), (r.id, r.time));
-            }
-            // a ranged or part read after a HEAD is the usual way to read in
-            // parallel (the size first): not a request too many
-            "GetObject" if header(r, "range").is_some() || query(r, "partNumber").is_some() => {
-                headed.remove(&(b, k));
-            }
-            "GetObject" => {
-                if let Some((head, at)) = headed.remove(&(b, k))
-                    && (0..=2_000).contains(&(r.time - at).num_milliseconds())
-                {
-                    pairs.extend([head, r.id]);
-                    checked += 1;
-                    // the folder all of them are in: what the finding is about
-                    under = Some(common_folder(under, &format!("{b}/{k}")));
-                }
-            }
-            _ => {}
-        }
-    }
+    // HEAD, then GET of the same object (`headget`, found above)
+    let (pairs, checked, under) = headget;
     if checked >= at(3, 1) {
         out.push(
             info(
@@ -3308,6 +3485,38 @@ fn order_of(r: &Record) -> Order {
     (r.time.timestamp_nanos_opt().unwrap_or(i64::MAX), r.id)
 }
 
+/// What a ranged read asked for: its bytes as its answer placed them
+/// (first, last, the object's size), else its `Range` as it was written.
+/// The same bytes are one range however they were asked (`bytes=-8` and
+/// `bytes=92-99` of 100 bytes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Asked<'a> {
+    Bytes(u64, u64, u64),
+    Said(&'a str),
+}
+
+fn asked(r: &Record) -> Option<Asked<'_>> {
+    match crate::request::placed(r) {
+        Some((a, b, size)) => Some(Asked::Bytes(a, b, size)),
+        None => header(r, "range").map(Asked::Said),
+    }
+}
+
+/// A ranged read's first and last byte, and its object's size when its
+/// answer said it: as its answer placed them, else as its `Range` named
+/// both (`bytes=a-b`; a suffix or an open end places nothing).
+fn absolute(r: &Record) -> Option<(u64, u64, Option<u64>)> {
+    if let Some((a, b, size)) = crate::request::placed(r) {
+        return Some((a, b, Some(size)));
+    }
+    let (a, b) = header(r, "range")?
+        .trim()
+        .strip_prefix("bytes=")?
+        .split_once('-')?;
+    let (a, b): (u64, u64) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+    (a <= b).then_some((a, b, None))
+}
+
 /// Whether a write that `changes` sits strictly between `first` and `last`.
 fn written_between(
     writes: &[(Order, &str)],
@@ -3365,13 +3574,15 @@ fn written_after_first_read<'a>(
 /// a key polled for appears), so a stretch with one is none. A read that
 /// failed otherwise (throttled, a 500) said nothing of the key: it is
 /// counted in its stretch and judges nothing (a cache would not have sent
-/// it).
+/// it). A stretch whose other reads are ranged, of one ETag and one size
+/// (as their Content-Range says it), is its HEADs alone, of two or more
+/// (`true` beside it): what HEAD said kept.
 fn unchanging(
     records: &[Record],
     group: &[u32],
     writes: &std::collections::HashMap<&str, Vec<(Order, &str)>>,
     by_key: &std::collections::HashMap<&str, Vec<u32>>,
-) -> Vec<Vec<u64>> {
+) -> Vec<(Vec<u64>, bool)> {
     let Some(r) = group.first().map(|i| &records[*i as usize]) else {
         return Vec::new();
     };
@@ -3420,7 +3631,31 @@ fn unchanging(
                     && (etag.is_none() || etag == kept)
             });
         if same {
-            out.push(stretch.iter().map(|(_, _, r)| r.id).collect());
+            out.push((stretch.iter().map(|(_, _, r)| r.id).collect(), false));
+            continue;
+        }
+        // a key read by range (or part) and asked with HEAD again: what a
+        // HEAD said (its size, its ETag) is kept as a cache keeps a read,
+        // when its other reads are ranged and all of them say one object
+        // (one ETag where said, one size where a Content-Range says it)
+        let head = |r: &Record| r.method == "HEAD";
+        let size_of = |r: &Record| crate::request::placed(r).map(|(.., size)| size);
+        let size = answered().find_map(|(_, _, r)| size_of(r));
+        let heads_alone = answered().any(|(_, _, r)| head(r))
+            && answered().all(|(_, _, r)| {
+                let etag = response_header(r, "etag");
+                (head(r) || header(r, "range").is_some() || query(r, "partNumber").is_some())
+                    && !is_miss(r)
+                    && (etag.is_none() || etag == kept)
+                    && size_of(r).is_none_or(|s| Some(s) == size)
+            });
+        let heads: Vec<u64> = stretch
+            .iter()
+            .filter(|(_, _, r)| head(r))
+            .map(|(_, _, r)| r.id)
+            .collect();
+        if heads_alone && heads.len() >= 2 {
+            out.push((heads, true));
         }
     }
     out

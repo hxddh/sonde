@@ -199,11 +199,19 @@ pub fn each_record(
     Ok(())
 }
 
-/// A record as the viewer has it: with its short target.
+/// A record as the viewer has it: with its short target, and what its
+/// summary says of it besides (a 2xx failure, a part's number, a listing's
+/// prefix), as the app's rows have them.
 fn shared_record(r: &reqlog::Record) -> Value {
     let mut v = serde_json::to_value(r).unwrap_or(Value::Null);
-    if let Value::Object(m) = &mut v {
-        m.insert("target".into(), Value::String(r.summary().target));
+    if let Value::Object(m) = &mut v
+        && let Ok(Value::Object(summary)) = serde_json::to_value(r.summary())
+    {
+        for k in ["target", "errorIn2xx", "part", "prefix"] {
+            if let Some(x) = summary.get(k) {
+                m.insert(k.into(), x.clone());
+            }
+        }
     }
     v
 }

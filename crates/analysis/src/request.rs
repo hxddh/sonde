@@ -21,6 +21,9 @@ pub struct Attempt {
     /// before sending this one (its backoff, to the µs); none for the first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<f64>,
+    /// A 2xx whose body said it failed: a failure, as its 5xx would be.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub error_in_2xx: bool,
 }
 
 /// The attempts of the SDK call `target` was one of, in order (its
@@ -58,6 +61,7 @@ pub fn attempts<'a>(
                 injected: r.rare().injected.is_some(),
                 start_ms: (at - first) as f64 / 1000.0,
                 wait_ms,
+                error_in_2xx: r.is_error_in_2xx(),
             }
         })
         .collect()
@@ -120,6 +124,22 @@ fn ranged(r: &Record) -> Option<(u64, u64, u64)> {
     (a <= b && b < size).then_some((a, b, size))
 }
 
+/// The bytes a ranged read read, of its object of `size`: none for one that
+/// failed (an error, an answer cut short), and to the end of what came when
+/// its body was shorter than its `Content-Range` said. The one rule of
+/// [`read_again`] and [`coverage`].
+fn ranged_read(r: &Record) -> Option<(u64, u64, u64)> {
+    if r.is_error() {
+        return None;
+    }
+    let (a, b, size) = ranged(r)?;
+    match r.response_bytes.get() {
+        Some(0) => None,
+        Some(n) => Some((a, b.min(a.saturating_add(n - 1)), size)),
+        None => Some((a, b, size)),
+    }
+}
+
 /// Bytes read again across a run: of each object (by its size: one
 /// written again is another), what its reads took past each byte's first
 /// (ranges that overlap, the object read whole twice). A read that failed
@@ -133,7 +153,7 @@ pub(crate) fn read_again(records: &[Record]) -> u64 {
         }
         r.bucket.as_deref()?;
         r.key.as_deref()?;
-        match ranged(r) {
+        match ranged_read(r) {
             Some(x) => Some(x),
             None if header(r.request_headers(), "range").is_none() && r.status == Some(200) => {
                 let n = r.response_bytes.get().filter(|&n| n > 0)?;
@@ -182,7 +202,7 @@ pub fn coverage<'a>(
     let reads: Vec<(u64, u64)> = records
         .into_iter()
         .filter(|r| (r.bucket.as_deref(), r.key.as_deref()) == place)
-        .filter_map(ranged)
+        .filter_map(ranged_read)
         .filter(|&(_, _, s)| s == size)
         .map(|(a, b, _)| (a, b))
         .collect();
@@ -241,6 +261,12 @@ pub fn coverage<'a>(
         spans,
         this: (a, b),
     })
+}
+
+/// A ranged read's first and last byte and its object's size, as its
+/// answer placed them ([`ranged`]): what the findings compare ranges by.
+pub(crate) fn placed(r: &Record) -> Option<(u64, u64, u64)> {
+    ranged(r)
 }
 
 #[cfg(test)]
@@ -345,6 +371,26 @@ mod tests {
         let mut failed = whole(2);
         failed.status = Some(503);
         assert_eq!(read_again(&[whole(1), failed]), 0);
+    }
+
+    /// One rule for what a ranged read read (34.8): an errored or cut 206
+    /// read nothing, in the bytes read again and in the coverage alike, and
+    /// a body shorter than its `Content-Range` read only what came.
+    #[test]
+    fn a_failed_or_short_ranged_read_counts_as_what_it_read() {
+        let mut cut = range(2, 0, 99, 1000);
+        cut.rare_mut().transport_error = Some("reset".into());
+        let run = [range(1, 0, 99, 1000), cut, range(3, 500, 599, 1000)];
+        assert_eq!(read_again(&run), 0);
+        let c = coverage(&run[0], &run).unwrap();
+        assert_eq!((c.reads, c.read_bytes, c.again), (2, 200, 0));
+        // 100 bytes said, 40 came: 0-39
+        let mut short = range(2, 0, 99, 1000);
+        short.response_bytes = Some(40).into();
+        let run = [range(1, 20, 59, 1000), short];
+        assert_eq!(read_again(&run), 20);
+        let c = coverage(&run[0], &run).unwrap();
+        assert_eq!((c.read_bytes, c.once, c.again), (80, 40, 20));
     }
 
     /// Tens of thousands of reads of one object: a few hundred stretches,
