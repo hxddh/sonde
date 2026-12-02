@@ -18,7 +18,7 @@ import { analysis } from "../analysis";
 import { pagedOperations } from "../paged";
 import { api } from "../native";
 import { applyDemoFix, isDemoJob } from "../demo";
-import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
+import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, notify, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
 import type { Diagnosis, LogLine, Observation, RunInfo, RunView, StatusPick } from "../types";
 import { CompareView, ReplayDialog } from "../ui/compare";
 import { iconSvg } from "../ui/icon";
@@ -528,8 +528,10 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     const e = view() ? source.episode(i) : null;
     if (!e || !layoutFormat(e)) return;
     try {
-      const root = layoutRoot(e, api.runs.records(props.path, e.records.slice(0, 64)).map((r) => r.target));
+      const root = layoutRoot(e, api.runs.records(props.path, e.records.slice(0, 64)));
+      // no folder of its log among its requests: said, not a press that does nothing
       if (root) openInBuckets("layouts", root.bucket, root.root);
+      else notify(t("runs.layoutRootNotFound", { format: layoutFormat(e)! }), { kind: "info" });
     } catch (err) {
       report(err);
     }

@@ -1244,7 +1244,8 @@ pub fn billed(r: &Record) -> bool {
         .find(|h| h.name.eq_ignore_ascii_case("x-sonde-store-status"))
         .and_then(|h| h.value.parse::<u16>().ok())
         .or(r.status);
-    reached_store(r) && !store_status.is_some_and(|s| s >= 500)
+    // a 2xx whose body is an `<Error>` for the 5xx it stands for (D-453)
+    reached_store(r) && !store_status.is_some_and(|s| s >= 500) && !crate::episode::a_5xx_in_2xx(r)
 }
 
 /// What one request costs: its price, and the bytes it read when they
@@ -1280,6 +1281,8 @@ pub fn request_price(r: &Record, prices: &RequestPrices) -> f64 {
 fn tone(r: &Record) -> u8 {
     match r.status {
         _ if is_miss(r) => 1,
+        // a 2xx whose body said it failed is a failure, as the store's
+        _ if r.is_error_in_2xx() => 3,
         Some(s) if (200..400).contains(&s) => 0,
         Some(s) if (400..500).contains(&s) => 2,
         _ => 3,
@@ -4044,6 +4047,22 @@ mod injected {
             Header::new("x-sonde-store-status", "200"),
         ];
         assert!(billed(&lost) && price(&lost, &prices) > 0.0);
+        // a 200 whose body is an `<Error>` stands for the 5xx it says (D-453):
+        // an InternalError or one with no code is not billed, another code is
+        let in_2xx = |code: Option<&str>| {
+            let mut r = put(200);
+            r.rare_mut().error_body = Some(match code {
+                Some(c) => format!("<Error><Code>{c}</Code></Error>"),
+                None => "<Error></Error>".into(),
+            });
+            r
+        };
+        assert!(!billed(&in_2xx(Some("InternalError"))));
+        assert!(!billed(&in_2xx(Some("ServiceUnavailable"))));
+        assert!(!billed(&in_2xx(None)));
+        assert!(billed(&in_2xx(Some("AccessDenied"))));
+        assert_eq!(tone(&in_2xx(Some("InternalError"))), 3);
+        assert_eq!(tone(&put(200)), 0);
         // nor its body's bytes, nor its count (34.5.0 counted both)
         let mut get = put(503);
         (get.method, get.kind) = ("GET".into(), "GetObject".into());

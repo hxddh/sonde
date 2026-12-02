@@ -172,6 +172,12 @@ export interface RecordSummary {
   firstByteMs?: number;
   /** The fault scenario that answered it, not the store. */
   injected?: string;
+  /** A 2xx whose body was S3's `<Error>`: a failure (34.8). */
+  errorIn2xx?: boolean;
+  /** An UploadPart's `partNumber` (34.8). */
+  part?: number;
+  /** A listing's `prefix`: where in the bucket it looked (34.8). */
+  prefix?: string;
 }
 
 export interface RequestRecord extends RecordSummary {
@@ -571,6 +577,8 @@ export interface Attempt {
   startMs?: number;
   /** The wait after the attempt before it ended until this one was sent (its backoff); none for the first. */
   waitMs?: number;
+  /** A 2xx whose body was S3's `<Error>`: a failure (34.8). */
+  errorIn2xx?: boolean;
 }
 
 /** How the ranged reads of one object covered it: its size, how many read it, their bytes in all, what was read

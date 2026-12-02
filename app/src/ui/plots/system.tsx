@@ -346,7 +346,7 @@ export type Outcome = (typeof OUTCOME_TONES)[number];
 /** Each outcome's colour token (its `TONE[t].fill` without the `bg-`): for a colour scale. */
 export const OUTCOME_TOKEN: Record<Outcome, string> = { ok: "bar", miss: "status-miss", client: "status-client", fail: "status-server", injected: "status-injected" };
 /** A request's outcome in a chart: its status's, or (a fault scenario answered it, not the store) the injected one. */
-export const toneOf = (x: { id?: number; status?: number | null }, injected?: Set<number>): Outcome => (x.id !== undefined && injected?.has(x.id) ? "injected" : statusTone(x.status ?? null));
+export const toneOf = (x: { id?: number; status?: number | null; errorIn2xx?: boolean }, injected?: Set<number>): Outcome => (x.id !== undefined && injected?.has(x.id) ? "injected" : statusTone(x.status ?? null, x.errorIn2xx));
 /** The legend's entry for requests a scenario answered, when a run has any. */
 export const injectedLegend = (ids?: number[]): LegendItem[] => (ids?.length ? [{ label: t("plots.injected"), swatch: TONE.injected.fill }] : []);
 export const tones = () => ({ type: "ordinal" as const, domain: [...OUTCOME_TONES, "dim"], range: [...OUTCOME_TONES.map((x) => token(OUTCOME_TOKEN[x] as never) as unknown as string), token("bar-track" as never) as unknown as string] });
@@ -486,7 +486,8 @@ export function nearest(rows: { tMs: number }[], at: number | null): number | nu
   return best;
 }
 
-export const statusTone = (s: number | null): Outcome => (s === null || s >= 500 ? "fail" : s === 404 ? "miss" : s >= 400 ? "client" : "ok");
+/** A status as an outcome; `failed`: a 2xx whose body was S3's `<Error>`, a failure as its 5xx would be. */
+export const statusTone = (s: number | null, failed?: boolean): Outcome => (s === null || s >= 500 || failed ? "fail" : s === 404 ? "miss" : s >= 400 ? "client" : "ok");
 
 // --- a map of areas: which areas have room for their words ---------------------------
 
