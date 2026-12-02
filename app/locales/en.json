@@ -1866,5 +1866,6 @@
  "history.heldFindings.one": "1 finding known",
  "history.heldBaseline": "baseline",
  "history.copyInit": "Copy sonde check --init",
- "history.copyCi": "Copy CI step"
+ "history.copyCi": "Copy CI step",
+ "history.ciHidden": "Replace each … in run with the secret it hid (a repository secret: ${{ secrets.NAME }})"
 }

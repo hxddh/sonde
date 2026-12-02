@@ -196,14 +196,14 @@ fn init_project(
             format!(
                 "# The program this file is for: its name, and what its command runs ({}).",
                 // (on one line: a command's line break would end the comment, and
-                // what follows it would be read as TOML)
-                header
-                    .command
-                    .as_deref()
-                    .unwrap_or_default()
-                    .chars()
-                    .map(|c| if c.is_control() { ' ' } else { c })
-                    .collect::<String>()
+                // what follows it would be read as TOML; its secrets hidden: the
+                // file is committed)
+                sonde_analysis::program::scrub_command(
+                    header.command.as_deref().unwrap_or_default()
+                )
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>()
             ),
             "[program]".to_string(),
             format!(
@@ -251,14 +251,20 @@ fn init_project(
         .unwrap_or_else(|| "<your command>".into());
     let run_args = super::record::store_args(header);
     let uses = action_line();
+    // what a committed file may hold: a variable set to a secret read from
+    // the repository's secrets, any other secret hidden (`…`)
+    let ci = sonde_analysis::program::ci_command(&command);
     if a.format == Format::Json {
         let mut doc = serde_json::json!({
             "wrote": path.to_string_lossy(),
             "maxRequests": max_requests,
             "findings": known,
-            "command": command,
-            "uses": uses.trim().trim_start_matches("- uses: "),
+            "command": ci.run,
+            "uses": uses,
         });
+        if !ci.secrets.is_empty() {
+            doc["secrets"] = ci.secrets.clone().into();
+        }
         if let Some(r) = &run_args {
             doc["runArgs"] = r.clone().into();
         }
@@ -295,34 +301,47 @@ fn init_project(
         return Ok(0);
     }
     eprintln!("  no trials: `sonde run --trial` tries the program under faults");
-    let run_line = format!("          run: {command}");
     let mut step = vec![
         String::new(),
         "In GitHub Actions, the sonde action records the program, checks it against".into(),
         "the base branch's run and keeps one comment on the pull request (docs/ci.md):".into(),
         String::new(),
-        uses.clone(),
-        "        with:".into(),
-        run_line,
     ];
-    if let Some(r) = &run_args {
-        step.push(format!("          run-args: {r}"));
-    }
+    step.extend(
+        sonde_analysis::program::ci_step(&uses, &ci, run_args.as_deref())
+            .into_iter()
+            .map(|l| format!("      {l}")),
+    );
     step.push(String::new());
     eprintln!("{}", step.join("\n"));
+    if !ci.secrets.is_empty() {
+        eprintln!(
+            "  env: reads {} from the repository's secrets: add {} there (Settings > Secrets and variables > Actions)",
+            ci.secrets.join(", "),
+            if ci.secrets.len() == 1 { "it" } else { "them" },
+        );
+    }
+    if ci.hidden {
+        eprintln!(
+            "  the command held a secret, hidden as `…`: replace each `…` in run: with a secret (${{{{ secrets.NAME }}}})"
+        );
+    }
     let store = run_args.map(|r| format!("{r} ")).unwrap_or_default();
-    eprintln!("Elsewhere: `sonde run {store}-- {command}`, then `sonde check -f markdown`.");
+    eprintln!(
+        "Elsewhere: `sonde run {store}-- {}`, then `sonde check -f markdown`.",
+        sonde_analysis::program::scrub_command(&command)
+    );
     Ok(0)
 }
 
-/// The workflow step's `uses:` line: the action at this sonde's major
-/// version (`hxddh/sonde@v20` for 20.x), the tag each release moves.
+/// The action at this sonde's major version (`hxddh/sonde@v20` for 20.x),
+/// the tag each release moves: the workflow step's `uses`.
 fn action_line() -> String {
     let major = env!("CARGO_PKG_VERSION")
         .split('.')
         .next()
         .unwrap_or_default();
-    format!("      - uses: hxddh/sonde@v{major}")
+    format!("hxddh/sonde@v{major}")
 }
 
 /// The runs of `key` up to `upto` (oldest first, 30 at most), each with

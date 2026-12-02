@@ -911,7 +911,7 @@ export interface ProgramHistory {
   /** The `sonde.toml` that holds the program and what its `[check]` holds it to; null: none does (absent before 34.7). */
   project?: HeldBy | null;
   /** The GitHub Action's step for the program, and the command that writes a `sonde.toml` from this run. */
-  ci?: { step: string; init: string } | null;
+  ci?: { step: string; init: string; /** a secret is left `…` in the step, to be replaced with one (absent before 34.8) */ hidden?: boolean } | null;
 }
 
 /** A program's `sonde.toml` (`Runs.history`'s `project`): where it is (under the home folder from `~`) and its

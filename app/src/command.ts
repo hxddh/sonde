@@ -96,22 +96,24 @@ export function exactText(text: string): string {
   return out;
 }
 
-/** Whether a shell runs something to make this value: a command or process substitution (`$(…)`, backticks,
- * `<(…)`) outside single quotes. Such a value is code, not a secret. */
+/** Whether a shell runs something to make this value: a value that is a command or process substitution (`$(…)`,
+ * backticks, `<(…)`), in double quotes or none. Such a value is code, not a secret; text before one
+ * (`SECRET$(whoami)`) is not, nor one in single quotes. As program.rs's `runs_code`. */
 function runsCode(value: string): boolean {
-  let quote: string | null = null;
-  for (let i = 0; i < value.length; i++) {
-    const c = value[i];
-    if (quote === "'") {
-      if (c === "'") quote = null;
-      continue;
-    }
-    if (c === "\\") i++;
-    else if (c === '"') quote = quote ? null : '"';
-    else if (c === "'" && !quote) quote = "'";
-    else if (c === "`" || ((c === "$" || c === "<" || c === ">") && value[i + 1] === "(")) return true;
+  const v = value.startsWith('"') ? value.slice(1) : value;
+  return ["$(", "`", "<(", ">("].some((c) => v.startsWith(c));
+}
+
+/** The quote a word is quoted whole in, and what is in it: one pair from its first character to its last (`'a b'`),
+ * not pieces that start and end with one (`'--pass''word=x'`). As program.rs's `quoted_whole`. */
+function quotedWhole(w: string): [string, string] | null {
+  const q = w[0];
+  if (q !== "'" && q !== '"') return null;
+  for (let i = 1; i < w.length; i++) {
+    if (w[i] === "\\" && q === '"') i++;
+    else if (w[i] === q) return i === w.length - 1 ? [q, w.slice(1, i)] : null;
   }
-  return false;
+  return null;
 }
 
 /** An option (`--api-key`, `-password`) whose name says it holds a secret. A bare `--key` is an object's key
@@ -161,7 +163,8 @@ function hiddenValue(plain: string, header: boolean): string | null {
 
 /** `value` written as `w` was: in its quotes, or in single ones when it has a space and `w` was not quoted whole. */
 function quotedAs(w: string, value: string): string {
-  for (const q of ["'", '"']) if (w.length >= 2 && w.startsWith(q) && w.endsWith(q)) return `${q}${value}${q}`;
+  const whole = quotedWhole(w);
+  if (whole) return `${whole[0]}${value}${whole[0]}`;
   return /\s/.test(value) ? `'${value}'` : value;
 }
 
@@ -214,11 +217,25 @@ function scrubPresigned(w: string): string {
 
 /** `scheme://user:password@host` with the password hidden. */
 function scrubUserinfo(w: string): string {
-  // (the authority to its last `@`, ending where a path, a query or another URL in a list starts: as program.rs)
-  return w.replace(/(:\/\/)([^/?#\s,;]*)@/g, (all, sep: string, info: string) => {
-    const at = info.indexOf(":");
-    return at < 0 ? all : `${sep}${info.slice(0, at)}:…@`;
-  });
+  // the user's part runs to the last `@` before a path, a query or a fragment (a password may hold `;`, `,`, a space
+  // or an `@`); the host past it to a `,`, `;` or space, where a second URL in the same word starts: as program.rs
+  let out = "";
+  let rest = w;
+  for (let i = rest.indexOf("://"); i >= 0; i = rest.indexOf("://")) {
+    out += rest.slice(0, i + 3);
+    const tail = rest.slice(i + 3);
+    const p = tail.search(/[/?#]/);
+    const pathAt = p < 0 ? tail.length : p;
+    const infoEnd = tail.slice(0, pathAt).lastIndexOf("@") + 1;
+    const h = tail.slice(infoEnd, pathAt).search(/[,; ]/);
+    const hostEnd = h < 0 ? pathAt : infoEnd + h;
+    const authority = tail.slice(0, hostEnd);
+    const at = authority.lastIndexOf("@");
+    const info = at < 0 ? "" : authority.slice(0, at);
+    out += info.includes(":") ? `${info.slice(0, info.indexOf(":"))}:…${authority.slice(at)}` : authority;
+    rest = tail.slice(hostEnd);
+  }
+  return out + rest;
 }
 
 /** A word with any secret in it hidden: a variable's value, an option that
@@ -237,19 +254,20 @@ function scrubWord(word: string, command = false, depth = 0): string {
     const name = word.slice(0, eq);
     if (ASSIGNMENT.test(word) || namesSecret(name)) return `${name}=…`;
   }
-  for (const q of ["'", '"']) {
-    if (word.length >= 2 && word.startsWith(q) && word.endsWith(q)) {
-      let inner = word.slice(1, -1);
-      const at = inner.indexOf("=");
-      const name = inner.slice(0, at);
-      if (!command && at > 0 && (ASSIGNMENT.test(inner) || namesSecret(name)) && !runsCode(inner.slice(at + 1))) return `${q}${name}=…${q}`;
-      // (a quoted command in a quoted command is read as one this deep: past it, a word is a word)
-      // (one word quoted is no command: a URL's `&` is its query's)
-      // (one word quoted is no command; but a shell's script is one, spaces or none: `sh -c 'TOKEN=a;./x'`)
-      if (depth >= NESTED_MOST || (!command && !/\s/.test(inner))) break;
+  const whole = quotedWhole(word);
+  if (whole) {
+    const q = whole[0];
+    let inner = whole[1];
+    const at = inner.indexOf("=");
+    const name = inner.slice(0, at);
+    if (!command && at > 0 && (ASSIGNMENT.test(inner) || namesSecret(name)) && !runsCode(inner.slice(at + 1))) return `${q}${name}=…${q}`;
+    // (a quoted command in a quoted command is read as one this deep: past it, a word is a word)
+    // (one word quoted is no command; but a shell's script is one, spaces or none: `sh -c 'TOKEN=a;./x'`)
+    if (depth < NESTED_MOST && (command || /\s/.test(inner))) {
       if (q === '"') inner = inner.replace(/\\\\/g, "\u0000").replace(/\\"/g, '"').replace(/\u0000/g, "\\");
-      const scrubbed = scrubAt(inner, depth + 1);
-      if (scrubbed !== exactText(inner.trim())) return `${q}${q === '"' ? scrubbed.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : scrubbed}${q}`;
+      const scrubbed = scrubAt(inner.trim(), depth + 1);
+      // (its URLs read whole too: `'https://me:pw@h/a b?X-Amz-Signature=…'`)
+      if (scrubbed !== inner.trim()) return scrubPresigned(scrubUserinfo(`${q}${q === '"' ? scrubbed.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : scrubbed}${q}`));
     }
   }
   if (!command && /['"\\]/.test(word)) {
@@ -258,6 +276,11 @@ function scrubWord(word: string, command = false, depth = 0): string {
     // (a value that is a command, quoted, is shown; text before one is not)
     const code = ["$(", "`", "<(", ">("].some((c) => plain.slice(at + 1).startsWith(c));
     if (at > 0 && !code && (ASSIGNMENT.test(plain) || namesSecret(plain.slice(0, at)))) return `${plain.slice(0, at)}=…`;
+    // a URL's secrets in the word the pieces make (`'https://h/k?X-Amz-Signature='abc`)
+    if (!whole) {
+      const scrubbed = scrubPresigned(scrubUserinfo(plain));
+      if (scrubbed !== plain) return quotedAs(word, scrubbed);
+    }
   }
   return scrubPresigned(scrubUserinfo(word));
 }
@@ -282,13 +305,14 @@ export function commandLine(command: string): string {
  * tooltip or a notification shows. Never what stands beside the button that
  * runs the command: that is `exactText` of all of it. */
 export function scrubCommand(command: string): string {
-  return scrubAt(command, 0);
+  // (read as the shell reads it, a line break or a tab between words; written out once hidden)
+  return exactText(scrubAt(command.trim(), 0));
 }
 
 /** How deep a quoted command in a quoted command is read as one (program.rs's `NESTED_MOST`). */
 const NESTED_MOST = 3;
 
-function scrubAt(command: string, depth: number): string {
+function scrubAt(text: string, depth: number): string {
   let out = "";
   let i = 0;
   // the word after a shell's `-c` (`-c`, `-lc`, `-ce`) is a command of its own; another program's `-c` takes an
@@ -300,7 +324,6 @@ function scrubAt(command: string, depth: number): string {
   // the word after `-H`/`--header` and `-u`/`--user` (curl's)
   let afterHeader = false;
   let afterUser = false;
-  const text = exactText(command.trim());
   while (i < text.length) {
     // a word starts here: an assignment's value runs to the word's end, quotes included
     if (/\s/.test(text[i]) || ";|&".includes(text[i])) {
@@ -328,12 +351,14 @@ function scrubAt(command: string, depth: number): string {
     afterHeader = afterUser = false;
     // a header's or a user's secret, or `--header=…`, `--user=…`: hidden as its word
     let held = !hide && (header || user) ? hiddenValue(unquoted(word), header) : null;
+    // (an option quoted is the option: `'-H' 'Authorization: …'`)
+    const plain = unquoted(word);
     if (!hide && held === null) {
-      afterHeader = word === "-H" || word === "--header";
-      afterUser = word === "-u" || word === "--user";
-      const plain = unquoted(word);
-      for (const [option, isHeader] of [["--header=", true], ["--user=", false]] as const) {
-        const v = !command && plain.startsWith(option) ? hiddenValue(plain.slice(option.length), isHeader) : null;
+      afterHeader = plain === "-H" || plain === "--header";
+      afterUser = plain === "-u" || plain === "--user";
+      // `--header=…`, and the value given with its option: `-H'Authorization: …'`, `-uuser:…`
+      for (const [option, isHeader] of [["--header=", true], ["--user=", false], ["-H", true], ["-u", false]] as const) {
+        const v: string | null = !command && held === null && plain.startsWith(option) ? hiddenValue(plain.slice(option.length), isHeader) : null;
         if (v !== null) held = option + v;
       }
     }
@@ -348,7 +373,7 @@ function scrubAt(command: string, depth: number): string {
     // a shell option's argument (`-o pipefail`) is still the shell's
     if (shellArg) shellArg = false;
     else if (shell && ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"].includes(word)) shellArg = true;
-    else if (!hide && !word.startsWith("-") && !command && !ASSIGNMENT.test(word)) shell = /^(sh|bash|zsh|dash|ksh)$/.test(word.split(/[/\\]/).pop() ?? "");
+    else if (!hide && !word.startsWith("-") && !command && !ASSIGNMENT.test(word)) shell = /^(sh|bash|zsh|dash|ksh)$/.test(plain.split(/[/\\]/).pop() ?? ""); // (`'/bin/bash'` is bash)
     out += hide ? "…" : scrubWord(word, command, depth);
     i = j;
   }

@@ -222,7 +222,8 @@ fn held_by(
 /// The GitHub Action's step that records a run's program and checks it, as
 /// `sonde check --init` prints it (docs/ci.md): the action at this sonde's
 /// major version, the program's own command and the store it ran against;
-/// and the command that writes a `sonde.toml` from the run. `{ step, init }`;
+/// and the command that writes a `sonde.toml` from the run. `{ step, init,
+/// hidden }` (`hidden`: a secret is left `…` in the step, to replace);
 /// null for a run of no program of its own (an import, a replay).
 fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
     // a program's run only: an import's loop is the next import, a
@@ -261,16 +262,13 @@ fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
             sonde_analysis::program::shell_join(&[e.into()])
         )),
     };
-    let mut step = vec![
-        format!("- uses: hxddh/sonde@v{major}"),
-        "  with:".to_string(),
-        format!("    run: {command}"),
-    ];
-    if let Some(r) = store {
-        step.push(format!("    run-args: {r}"));
-    }
+    // (as `check --init` writes it: no secret, one line whatever it holds)
+    let ci = sonde_analysis::program::ci_command(&command);
+    let step =
+        sonde_analysis::program::ci_step(&format!("hxddh/sonde@v{major}"), &ci, store.as_deref());
     json!({
         "step": step.join("\n"),
+        "hidden": ci.hidden,
         "init": format!("sonde check {} --init", sonde_analysis::program::shell_join(&[path.into()])),
     })
 }
@@ -3222,10 +3220,24 @@ mod tests {
         let ci = ci_of(&h, "r.sonde");
         assert!(
             ci["step"].as_str().unwrap().ends_with(
-                "run-args: --url ${{ vars.S3_URL }} --path-style --ca-file certs/ca.pem"
+                "run-args: \"--url ${{ vars.S3_URL }} --path-style --ca-file certs/ca.pem\""
             ),
             "{ci}"
         );
+        assert_eq!(ci["hidden"], false, "{ci}");
+        // a secret is the repository's, or hidden to be replaced: never written
+        h.command = Some("AWS_SECRET_ACCESS_KEY=abc python etl.py --password=x".into());
+        let ci = ci_of(&h, "r.sonde");
+        let step = ci["step"].as_str().unwrap();
+        assert!(
+            step.contains("    run: \"python etl.py --password=…\"\n")
+                && step.contains(
+                    "\n  env:\n    AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}"
+                )
+                && !step.contains("abc"),
+            "{step}"
+        );
+        assert_eq!(ci["hidden"], true, "{ci}");
         for import in [
             "logs of s3://b/logs/",
             "imported from x.log",

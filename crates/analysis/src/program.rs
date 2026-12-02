@@ -419,11 +419,19 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
             {
                 return quoted_as(&w, &v);
             }
-            after_header = ["-H", "--header"].contains(&w.as_str());
-            after_user = ["-u", "--user"].contains(&w.as_str());
+            // (an option quoted is the option: `'-H' 'Authorization: …'`)
+            let plain = unquoted(&w);
+            after_header = ["-H", "--header"].contains(&plain.as_str());
+            after_user = ["-u", "--user"].contains(&plain.as_str());
             if !command {
-                let plain = unquoted(&w);
-                for (option, header) in [("--header=", true), ("--user=", false)] {
+                // `--header=…`, and the value given with its option:
+                // `-H'Authorization: …'`, `-uuser:…`
+                for (option, header) in [
+                    ("--header=", true),
+                    ("--user=", false),
+                    ("-H", true),
+                    ("-u", false),
+                ] {
                     if let Some(v) = plain
                         .strip_prefix(option)
                         .and_then(|v| hidden_value(v, header))
@@ -448,7 +456,8 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
                 shell_arg = true;
             } else if !w.starts_with('-') && !command && !is_assignment(&w) {
                 // the program a word goes to: the last word not an option
-                let base = w.rsplit(['/', '\\']).next().unwrap_or(&w);
+                // (`'/bin/bash'` is bash)
+                let base = plain.rsplit(['/', '\\']).next().unwrap_or(&plain);
                 shell = ["sh", "bash", "zsh", "dash", "ksh"].contains(&base);
             }
             scrub_word(&w, command, depth)
@@ -456,32 +465,30 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
         .collect()
 }
 
-/// Whether a shell runs something to make this value: a command or process
-/// substitution (`$(…)`, backticks, `<(…)`) outside single quotes. Such a
-/// value is code, not a secret, and is shown (as the app's `runsCode`); a
-/// word quoted in pieces is hidden whole all the same ([`scrub_word`]).
+/// Whether a shell runs something to make this value: a value that is a
+/// command or process substitution (`$(…)`, backticks, `<(…)`), in double
+/// quotes or none. Such a value is code, not a secret, and is shown (as the
+/// app's `runsCode`); text before one (`SECRET$(whoami)`) is not, nor one in
+/// single quotes, where the shell runs nothing.
 fn runs_code(value: &str) -> bool {
-    let b = value.as_bytes();
-    let mut quote: Option<u8> = None;
-    let mut i = 0;
-    while i < b.len() {
-        let c = b[i];
-        if quote == Some(b'\'') {
-            if c == b'\'' {
-                quote = None;
-            }
-        } else if c == b'\\' {
-            i += 1;
-        } else if c == b'"' {
-            quote = if quote.is_some() { None } else { Some(b'"') };
-        } else if c == b'\'' && quote.is_none() {
-            quote = Some(b'\'');
-        } else if c == b'`' || (matches!(c, b'$' | b'<' | b'>') && b.get(i + 1) == Some(&b'(')) {
-            return true;
+    let v = value.strip_prefix('"').unwrap_or(value);
+    ["$(", "`", "<(", ">("].iter().any(|c| v.starts_with(c))
+}
+
+/// The quote a word is quoted whole in, and what is in it: one pair from
+/// its first character to its last (`'a b'`, `"a \"b\""`), not pieces that
+/// start and end with one (`'--pass''word=x'`).
+fn quoted_whole(w: &str) -> Option<(char, &str)> {
+    let q = w.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+    let mut chars = w.char_indices().skip(1);
+    while let Some((i, c)) = chars.next() {
+        if c == '\\' && q == '"' {
+            chars.next();
+        } else if c == q {
+            return (i + 1 == w.len()).then(|| (q, &w[1..i]));
         }
-        i += 1;
     }
-    false
+    None
 }
 
 /// A shell word as the program receives it: its quotes taken away and
@@ -522,10 +529,8 @@ fn hidden_value(plain: &str, header: bool) -> Option<String> {
 /// `value` written as `w` was: in its quotes, or in single ones when it has
 /// a space and `w` was not quoted whole.
 fn quoted_as(w: &str, value: &str) -> String {
-    for q in ['\'', '"'] {
-        if w.len() >= 2 && w.starts_with(q) && w.ends_with(q) {
-            return format!("{q}{value}{q}");
-        }
+    if let Some((q, _)) = quoted_whole(w) {
+        return format!("{q}{value}{q}");
     }
     if value.contains(char::is_whitespace) {
         format!("'{value}'")
@@ -605,9 +610,8 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
     {
         return format!("{name}=…");
     }
-    for q in ['\'', '"'] {
-        if w.len() >= 2 && w.starts_with(q) && w.ends_with(q) {
-            let inner = &w[1..w.len() - 1];
+    if let Some((q, inner)) = quoted_whole(w) {
+        'whole: {
             if !command
                 && let Some((name, value)) = inner.split_once('=')
                 && (is_assignment(inner) || names_secret(name))
@@ -618,7 +622,7 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
             // (one word quoted is no command, a URL's `&` its query's; but
             // a shell's script is one, spaces or none: `sh -c 'TOKEN=a;./x'`)
             if depth >= NESTED_MOST || (!command && !inner.contains(char::is_whitespace)) {
-                break;
+                break 'whole;
             }
             // a command in double quotes is read as the shell reads it, its
             // escaped quotes quotes (`sh -c "etl --password=\"my secret\""`)
@@ -637,7 +641,8 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
                 } else {
                     scrubbed
                 };
-                return format!("{q}{scrubbed}{q}");
+                // (its URLs read whole too: `'https://me:pw@h/a b?X-Amz-Signature=…'`)
+                return scrub_presigned(&scrub_userinfo(&format!("{q}{scrubbed}{q}")));
             }
         }
     }
@@ -652,6 +657,14 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
         {
             return format!("{name}=…");
         }
+        // a URL's secrets in the word the pieces make
+        // (`'https://h/k?X-Amz-Signature='abc`)
+        if quoted_whole(w).is_none() {
+            let scrubbed = scrub_presigned(&scrub_userinfo(&plain));
+            if scrubbed != plain {
+                return quoted_as(w, &scrubbed);
+            }
+        }
     }
     scrub_presigned(&scrub_userinfo(w))
 }
@@ -663,11 +676,16 @@ fn scrub_userinfo(w: &str) -> String {
     while let Some(i) = rest.find("://") {
         let (head, tail) = rest.split_at(i + 3);
         out.push_str(head);
-        // (a second URL in the same word ends this one's authority: its
-        // `://` is not this one's path)
-        let host_end = tail
-            .find(['/', '?', '#', ' ', ',', ';'])
-            .unwrap_or(tail.len());
+        // the user's part runs to the last `@` before a path, a query or a
+        // fragment (a password may hold `;`, `,`, a space or an `@`); the
+        // host past it to a `,`, `;` or space, where a second URL in the
+        // same word starts (`a://u:p@h1,b://…`)
+        let path_at = tail.find(['/', '?', '#']).unwrap_or(tail.len());
+        let info_end = tail[..path_at].rfind('@').map_or(0, |at| at + 1);
+        let host_end = info_end
+            + tail[info_end..path_at]
+                .find([',', ';', ' '])
+                .unwrap_or(path_at - info_end);
         let authority = &tail[..host_end];
         match authority.rsplit_once('@') {
             Some((info, host)) if info.contains(':') => {
@@ -680,6 +698,103 @@ fn scrub_userinfo(w: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// A program's command as a CI step runs it (`sonde check --init`, the
+/// app's Copy CI step): what may be written in a file that is committed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiCommand {
+    /// The step's `run`: the command with the variables it set to a secret
+    /// taken out, and any other secret hidden (`…`).
+    pub run: String,
+    /// The variables taken out: the step's `env`, each from the
+    /// repository's secret of its name.
+    pub secrets: Vec<String>,
+    /// Whether `run` holds a secret hidden (`…`): one to replace with a
+    /// secret before the step runs.
+    pub hidden: bool,
+}
+
+/// `command` as a CI step runs it ([`CiCommand`]): a variable it sets
+/// first whose name names a secret (`AWS_SECRET_ACCESS_KEY=…`), or whose
+/// value holds a URL's password or signature, is read from the
+/// repository's secrets; the others stay. Any other secret is hidden as
+/// [`scrub_command`] hides it.
+pub fn ci_command(command: &str) -> CiCommand {
+    let command = command.trim();
+    let words = shell_words(command);
+    let leading = words.iter().take_while(|w| is_assignment(w)).count();
+    let (mut kept, mut secrets) = (Vec::<String>::new(), Vec::<String>::new());
+    let mut rest = command;
+    // (variables set for a command that follows: `A=1; ./x` sets none for it)
+    if words.get(leading).is_some_and(|w| !is_separator(w)) {
+        for w in &words[..leading] {
+            // a word is kept as it was typed: the rest starts with it
+            let Some(after) = rest.strip_prefix(w.as_str()) else {
+                break;
+            };
+            let (name, value) = w.split_once('=').unwrap_or((w, ""));
+            let plain = unquoted(value);
+            let secret = !runs_code(value)
+                && (names_secret(&format!("-{name}"))
+                    || scrub_presigned(&scrub_userinfo(&plain)) != plain);
+            if !secret {
+                kept.push(w.clone());
+            } else if !secrets.iter().any(|s| s == name) {
+                secrets.push(name.to_string());
+            }
+            rest = after.trim_start();
+        }
+    }
+    let scrubbed = scrub_command(rest);
+    let hidden = scrubbed != shell_words(rest).join(" ");
+    let mut run = kept.join(" ");
+    if !run.is_empty() && !rest.is_empty() {
+        run.push(' ');
+    }
+    run.push_str(if hidden { &scrubbed } else { rest });
+    CiCommand {
+        run,
+        secrets,
+        hidden,
+    }
+}
+
+/// The GitHub Action's step that records and checks a program (`uses` the
+/// action, `hxddh/sonde@v34`), its lines from `- uses:`: `run` and
+/// `run-args` written as YAML's double-quoted strings, on one line
+/// whatever they hold, and an `env` of the secrets taken out of `run`.
+pub fn ci_step(uses: &str, ci: &CiCommand, run_args: Option<&str>) -> Vec<String> {
+    let mut step = vec![
+        format!("- uses: {uses}"),
+        "  with:".to_string(),
+        format!("    run: {}", yaml_quoted(&ci.run)),
+    ];
+    if let Some(r) = run_args {
+        step.push(format!("    run-args: {}", yaml_quoted(r)));
+    }
+    if !ci.secrets.is_empty() {
+        step.push("  env:".into());
+        step.extend(
+            ci.secrets
+                .iter()
+                .map(|s| format!("    {s}: ${{{{ secrets.{s} }}}}")),
+        );
+    }
+    step
+}
+
+/// `text` as a YAML double-quoted string: JSON's string, which YAML reads
+/// as one, with what YAML does not print escaped too.
+fn yaml_quoted(text: &str) -> String {
+    serde_json::to_string(text)
+        .unwrap_or_default()
+        .chars()
+        .map(|c| match c as u32 {
+            0x7f..=0x84 | 0x86..=0x9f | 0xfffe | 0xffff => format!("\\u{:04x}", c as u32),
+            _ => c.to_string(),
+        })
+        .collect()
 }
 
 /// A command as one line a shell runs as it was given: each argument quoted
@@ -3388,6 +3503,155 @@ mod command_tests {
         );
         // a word with no password after `-u` is as it was (`python -u x.py`)
         assert_eq!(scrub_command("python -u etl.py"), "python -u etl.py");
+    }
+
+    /// 34.8.0's review: secrets that still showed (app/tests/desktop.test.tsx
+    /// holds `scrubCommand` to the same cases).
+    #[test]
+    fn secrets_past_a_line_break_a_quote_or_a_url_are_hidden() {
+        for (c, scrubbed) in [
+            // a line break or a tab is a space between words
+            ("./x\n--password=hunter2", "./x --password=…"),
+            (
+                "TOKEN=a ./x\nPASSWORD=hunter2 ./y",
+                "TOKEN=… ./x PASSWORD=… ./y",
+            ),
+            ("etl --token\nabc", "etl --token …"),
+            (
+                "/bin/bash -c './x\nTOKEN=abc ./y'",
+                "/bin/bash -c './x TOKEN=… ./y'",
+            ),
+            ("./x\t--password=hunter2", "./x --password=…"),
+            // a quoted URL with a space and a signature
+            (
+                "curl 'https://me:pw@h/a b?X-Amz-Signature=abc'",
+                "curl 'https://me:…@h/a b?X-Amz-Signature=…'",
+            ),
+            // a password with `;`, `,` or a space in it; a list of URLs
+            (
+                "app '--url=https://me:p;w@h/'",
+                "app '--url=https://me:…@h/'",
+            ),
+            ("app --url=https://me:p,w@h/", "app --url=https://me:…@h/"),
+            ("app 'https://me:p,w@h/'", "app 'https://me:…@h/'"),
+            ("app 'https://me:p w@h/'", "app 'https://me:…@h/'"),
+            (
+                "app a://u:p@h1/,b://u2:p2@h2/",
+                "app a://u:…@h1/,b://u2:…@h2/",
+            ),
+            // a URL in pieces
+            (
+                "curl 'https://h/k?X-Amz-Signature='SECRET",
+                "curl https://h/k?X-Amz-Signature=…",
+            ),
+            // curl's options attached or quoted
+            (
+                "curl -H'Authorization: AWS4 Signature=abc' u",
+                "curl '-HAuthorization: …' u",
+            ),
+            ("curl -uuser:pw u", "curl -uuser:… u"),
+            (
+                "curl '--header' 'X-Api-Key: k' u",
+                "curl '--header' 'X-Api-Key: …' u",
+            ),
+            (
+                "curl '-H' 'Authorization: Bearer k' u",
+                "curl '-H' 'Authorization: …' u",
+            ),
+            // a shell named in quotes
+            (
+                "'/bin/bash' -c './x;TOKEN=abc'",
+                "'/bin/bash' -c './x ; TOKEN=…'",
+            ),
+            // text before a command is a secret's
+            ("KEY=SECRET$(whoami) ./x", "KEY=… ./x"),
+            ("TOKEN=abc$(true)", "TOKEN=…"),
+            // a word in pieces that starts and ends with a quote: its value whole
+            ("app '--pass''word=my SECRET'", "app --password=…"),
+        ] {
+            assert_eq!(scrub_command(c), scrubbed, "{c:?}");
+        }
+    }
+
+    /// The line a step's `run:` is on: a JSON string (which YAML reads as
+    /// its double-quoted one), and the command it holds.
+    fn run_of(step: &[String]) -> String {
+        let line = step
+            .iter()
+            .find_map(|l| l.strip_prefix("    run: "))
+            .unwrap();
+        serde_json::from_str(line).unwrap()
+    }
+
+    /// 34.8.0's review: `check --init` and Copy CI step wrote the command
+    /// as it was, secrets and all, as YAML's plain text (`a: b` a mapping,
+    /// ` #` a comment, a line break a key of its own).
+    #[test]
+    fn a_ci_step_holds_its_command_as_one_string_and_no_secret() {
+        for c in [
+            "etl --where='a: b'",
+            "etl 'a #b'",
+            "'my prog' --x",
+            "*x",
+            "./x\n    run-args: --demo",
+            "{a: 1}",
+        ] {
+            let ci = ci_command(c);
+            assert_eq!((ci.run.as_str(), ci.hidden), (c, false), "{c:?}");
+            let step = ci_step("hxddh/sonde@v34", &ci, Some("--demo"));
+            assert_eq!(
+                step,
+                [
+                    "- uses: hxddh/sonde@v34".to_string(),
+                    "  with:".into(),
+                    format!("    run: {}", serde_json::to_string(c).unwrap()),
+                    "    run-args: \"--demo\"".into(),
+                ],
+                "{c:?}"
+            );
+            assert_eq!(run_of(&step), c);
+        }
+        // a variable set to a secret is the repository's secret; one that
+        // is none stays
+        let ci = ci_command("AWS_PROFILE=ci AWS_SECRET_ACCESS_KEY=abc ./etl --day 1");
+        assert_eq!(
+            ci,
+            CiCommand {
+                run: "AWS_PROFILE=ci ./etl --day 1".into(),
+                secrets: vec!["AWS_SECRET_ACCESS_KEY".into()],
+                hidden: false,
+            }
+        );
+        assert_eq!(
+            ci_step("hxddh/sonde@v34", &ci, None),
+            [
+                "- uses: hxddh/sonde@v34",
+                "  with:",
+                "    run: \"AWS_PROFILE=ci ./etl --day 1\"",
+                "  env:",
+                "    AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}",
+            ]
+        );
+        assert_eq!(ci_command("AWS_SECRET_ACCESS_KEY=abc ./etl").run, "./etl");
+        let url = ci_command("DB=postgres://me:pw@db/x ./etl");
+        assert_eq!(
+            (url.run.as_str(), &url.secrets[..]),
+            ("./etl", &["DB".to_string()][..])
+        );
+        // any other secret hidden, to be replaced
+        let ci = ci_command("./etl --password=x");
+        assert_eq!((ci.run.as_str(), ci.hidden), ("./etl --password=…", true));
+        assert!(!run_of(&ci_step("a", &ci, None)).contains("=x"));
+        // a value a command makes is the command's; set for no command, hidden
+        let ci = ci_command("TOKEN=$(cat t) ./etl");
+        assert_eq!(
+            (ci.run.as_str(), ci.secrets.len()),
+            ("TOKEN=$(cat t) ./etl", 0)
+        );
+        let ci = ci_command("TOKEN=abc; ./etl");
+        assert!(ci.hidden && !ci.run.contains("abc"), "{ci:?}");
+        // what YAML does not print is escaped
+        assert_eq!(yaml_quoted("a\u{7f}\u{85}b"), "\"a\\u007f\u{85}b\"");
     }
 
     #[test]
