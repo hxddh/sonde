@@ -265,6 +265,9 @@ fn init_project(
         if !ci.secrets.is_empty() {
             doc["secrets"] = ci.secrets.clone().into();
         }
+        if ci.hidden {
+            doc["hidden"] = true.into();
+        }
         if let Some(r) = &run_args {
             doc["runArgs"] = r.clone().into();
         }
@@ -323,7 +326,7 @@ fn init_project(
     }
     if ci.hidden {
         eprintln!(
-            "  the command held a secret, hidden as `…`: replace each `…` in run: with a secret (${{{{ secrets.NAME }}}})"
+            "  the command held a secret, hidden as `…`: replace each `…` in run: with $NAME and add NAME: ${{{{ secrets.NAME }}}} under env: (a secret written into run: is kept in the run sonde uploads)"
         );
     }
     let store = run_args.map(|r| format!("{r} ")).unwrap_or_default();

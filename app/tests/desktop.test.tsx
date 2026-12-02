@@ -277,6 +277,7 @@ test("a command keeps its secrets out and its Windows paths whole; sonde's own r
   expect(scrubCommand("curl -H 'X-Api-Key: k1' -H 'X-Auth-Token: t1' -H 'Accept: */*' u")).toBe("curl -H 'X-Api-Key: …' -H 'X-Auth-Token: …' -H 'Accept: */*' u");
   expect(scrubCommand("curl -u me:hunter2 --user=you:pw https://h/")).toBe("curl -u me:… --user=you:… https://h/");
   expect(scrubCommand("python -u etl.py")).toBe("python -u etl.py");
+  for (const c of ["./bench -url=http://localhost:9000", "./x -upstream=a:b", "docker run -u1000:1000 img"]) expect(scrubCommand(c)).toBe(c);
   // secrets that still showed (34.8.0, as program.rs): past a line break or a tab, a quoted URL with a space, a
   // password with `;`, `,` or a space, a URL in pieces, curl's options attached or quoted, a shell named in quotes,
   // text before a command, a word in pieces that starts and ends with a quote

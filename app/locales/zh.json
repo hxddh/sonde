@@ -1879,5 +1879,5 @@
  "history.heldBaseline": "基线",
  "history.copyInit": "复制 sonde check --init",
  "history.copyCi": "复制 CI 步骤",
- "history.ciHidden": "把 run 中每个 … 换回它隐去的机密（仓库机密：${{ secrets.NAME }}）"
+ "history.ciHidden": "把 run 中每个 … 换成 $NAME，并在 env 下加上 NAME: ${{ secrets.NAME }}（直接写进 run 的机密会留在 sonde 上传的运行文件里）"
 }

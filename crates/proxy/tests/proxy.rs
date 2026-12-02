@@ -614,6 +614,26 @@ async fn the_store_is_asked_for_an_uncompressed_answer() {
         "{:?}",
         r.request_headers()
     );
+    // an object's own bytes are asked as the program asked them (a store
+    // may decode one stored gzipped for a client that did not ask)
+    let (date, auth) = signed(
+        &proxy,
+        "GET",
+        "/data/k.txt",
+        &[],
+        &[("accept-encoding", "gzip")],
+        sigv4::EMPTY_SHA256,
+    );
+    web()
+        .get(format!("{}/data/k.txt", proxy.url()))
+        .header("x-amz-content-sha256", sigv4::EMPTY_SHA256)
+        .header("x-amz-date", date)
+        .header("accept-encoding", "gzip")
+        .header("authorization", auth)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(up.encodings.lock().last().map(String::as_str), Some("gzip"));
 }
 
 /// A large signed body goes on as it comes, in pieces of any size: without

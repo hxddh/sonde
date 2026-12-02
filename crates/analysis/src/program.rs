@@ -517,9 +517,13 @@ fn unquoted(w: &str) -> String {
 /// where [`reqlog::redact::redact_header`] hides its value, or where its
 /// name names one as an option's would (`X-Api-Key`, `X-Auth-Token`).
 fn hidden_value(plain: &str, header: bool) -> Option<String> {
-    let (name, _) = plain.split_once(':')?;
+    let (name, rest) = plain.split_once(':')?;
     if !header {
-        return Some(format!("{name}:…"));
+        // `user:password`, not a flag's own value (`-url=http://…`,
+        // `-u1000:1000`, a user and group)
+        let digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+        let user = !name.contains(['=', '/']) && !rest.starts_with("//");
+        return (user && !(digits(name) && digits(rest))).then(|| format!("{name}:…"));
     }
     let n = name.trim();
     (reqlog::redact::redact_header(n, "x") != "x" || names_secret(&format!("-{n}")))
@@ -716,9 +720,9 @@ pub struct CiCommand {
 }
 
 /// `command` as a CI step runs it ([`CiCommand`]): a variable it sets
-/// first whose name names a secret (`AWS_SECRET_ACCESS_KEY=…`), or whose
-/// value holds a URL's password or signature, is read from the
-/// repository's secrets; the others stay. Any other secret is hidden as
+/// first is read from the repository's secrets unless it is a setting
+/// ([`plain_setting`]) or its value a number or a yes or no, and holds no
+/// URL's password or signature. Any other secret is hidden as
 /// [`scrub_command`] hides it.
 pub fn ci_command(command: &str) -> CiCommand {
     let command = command.trim();
@@ -735,9 +739,13 @@ pub fn ci_command(command: &str) -> CiCommand {
             };
             let (name, value) = w.split_once('=').unwrap_or((w, ""));
             let plain = unquoted(value);
+            // a value made by a command is not one; one known to be plain
+            // stays; any other may be (`DB_PASS`, a webhook's URL, a
+            // connection string): read from the repository's secrets
             let secret = !runs_code(value)
                 && (names_secret(&format!("-{name}"))
-                    || scrub_presigned(&scrub_userinfo(&plain)) != plain);
+                    || scrub_presigned(&scrub_userinfo(&plain)) != plain
+                    || !(plain_setting(name) || plain_value(&plain)));
             if !secret {
                 kept.push(w.clone());
             } else if !secrets.iter().any(|s| s == name) {
@@ -760,6 +768,47 @@ pub fn ci_command(command: &str) -> CiCommand {
     }
 }
 
+/// A variable whose value is a setting, not a secret: a region, a
+/// profile, an endpoint, a bucket, a level of logging, a runtime's own.
+fn plain_setting(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "AWS_REGION",
+        "AWS_DEFAULT_REGION",
+        "AWS_PROFILE",
+        "LOG_LEVEL",
+        "RUST_LOG",
+        "RUST_BACKTRACE",
+        "PYTHONPATH",
+        "PYTHONUNBUFFERED",
+        "NODE_ENV",
+        "NODE_OPTIONS",
+        "JAVA_OPTS",
+        "TZ",
+        "LANG",
+        "PATH",
+        "HOME",
+        "DEBUG",
+        "CI",
+    ];
+    const ENDS: &[&str] = &[
+        "_REGION",
+        "_ENDPOINT",
+        "_ENDPOINT_URL",
+        "_BUCKET",
+        "_PREFIX",
+        "_LEVEL",
+    ];
+    let n = name.to_ascii_uppercase();
+    NAMES.contains(&n.as_str()) || ENDS.iter().any(|e| n.ends_with(e)) || n.starts_with("LC_")
+}
+
+/// A value no secret is: a number, a yes or no.
+fn plain_value(value: &str) -> bool {
+    let v = value.to_ascii_lowercase();
+    (!v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        || ["true", "false", "yes", "no", "on", "off"].contains(&v.as_str())
+}
+
 /// The GitHub Action's step that records and checks a program (`uses` the
 /// action, `hxddh/sonde@v34`), its lines from `- uses:`: `run` and
 /// `run-args` written as YAML's double-quoted strings, on one line
@@ -768,7 +817,11 @@ pub fn ci_step(uses: &str, ci: &CiCommand, run_args: Option<&str>) -> Vec<String
     let mut step = vec![
         format!("- uses: {uses}"),
         "  with:".to_string(),
-        format!("    run: {}", yaml_quoted(&ci.run)),
+        // (a `${{` the command holds is written as GitHub's literal one)
+        format!(
+            "    run: {}",
+            yaml_quoted(&ci.run.replace("${{", "${{ '${{' }}"))
+        ),
     ];
     if let Some(r) = run_args {
         step.push(format!("    run-args: {}", yaml_quoted(r)));
@@ -3503,6 +3556,14 @@ mod command_tests {
         );
         // a word with no password after `-u` is as it was (`python -u x.py`)
         assert_eq!(scrub_command("python -u etl.py"), "python -u etl.py");
+        // a single-dash flag that starts with u is no user (34.8.0's review)
+        for c in [
+            "./bench -url=http://localhost:9000",
+            "./x -upstream=a:b",
+            "docker run -u1000:1000 img",
+        ] {
+            assert_eq!(scrub_command(c), c);
+        }
     }
 
     /// 34.8.0's review: secrets that still showed (app/tests/desktop.test.tsx
@@ -3650,6 +3711,28 @@ mod command_tests {
         );
         let ci = ci_command("TOKEN=abc; ./etl");
         assert!(ci.hidden && !ci.run.contains("abc"), "{ci:?}");
+        // a variable not known to be a setting is the repository's secret,
+        // whatever its name (34.8.0's review); a setting or a number stays
+        for c in [
+            "DB_PASS=hunter2 ./etl",
+            "SLACK_WEBHOOK=https://hooks.slack.com/services/T0/B0/xyz ./etl",
+            "AZURE_STORAGE_CONNECTION_STRING='a=b;AccountKey=k' ./etl",
+            "GH_PAT=ghp_x ./etl",
+        ] {
+            let ci = ci_command(c);
+            assert_eq!(ci.run, "./etl", "{c}");
+            assert_eq!(ci.secrets.len(), 1, "{c}");
+        }
+        let ci = ci_command("AWS_REGION=eu-west-1 WORKERS=4 DRY_RUN=true ./etl");
+        assert_eq!(
+            (ci.run.as_str(), ci.secrets.len()),
+            ("AWS_REGION=eu-west-1 WORKERS=4 DRY_RUN=true ./etl", 0)
+        );
+        // a `${{` of the command is no expression of GitHub's
+        let ci = ci_command("./etl --tmpl '${{ x }}'");
+        let step = ci_step("a", &ci, Some("--url ${{ vars.S3_URL }}"));
+        assert_eq!(step[2], "    run: \"./etl --tmpl '${{ '${{' }} x }}'\"");
+        assert_eq!(step[3], "    run-args: \"--url ${{ vars.S3_URL }}\"");
         // what YAML does not print is escaped
         assert_eq!(yaml_quoted("a\u{7f}\u{85}b"), "\"a\\u007f\u{85}b\"");
     }

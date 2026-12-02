@@ -19,14 +19,16 @@ follows a run as it is stopped or written again. Nothing stable is removed or re
 
 ### Changed
 
-- `sonde check --init` and the app's Copy CI step write no secret of the command: a secret variable is read from the
-  repository's secrets (`env:`), any other is written `…` to replace; the command is one quoted YAML string, so
-  `a: b`, ` #` or a line break no longer breaks the workflow. `check --init -f json` gains `secrets`.
+- `sonde check --init` and the app's Copy CI step write no secret of the command: a variable it sets is read from
+  the repository's secrets (`env:`) unless it is a plain setting, any other secret is written `…` to replace with
+  `$NAME`; the command is one quoted YAML string, so `a: b`, ` #` or a line break no longer breaks the workflow.
+  `check --init -f json` gains `secrets` and `hidden`.
 - Stop opens the run on its operations and findings, said to be partial; while a run grows the Time pane's charts
   keep their places.
 - `obs.rangeagain` counts the same bytes however they were asked (`bytes=-8`, then its offsets); `obs.hot` counts
   HEADs asked again of an object read by range (DuckDB: `enable_http_metadata_cache`).
-- The proxy asks the store for uncompressed answers, so compressed listings and errors are read.
+- The proxy asks the store for uncompressed answers (an object's bytes as the program asked them), so compressed
+  listings and errors are read.
 
 ### Fixed
 
@@ -52,12 +54,13 @@ follows a run as it is stopped or written again. Nothing stable is removed or re
 - 新增：跟随用 `-o` 写出的运行（或从别处打开的文件）：文件重写后原地重新读取；正在筛选或查看请求时，改为提示“重新读取”。
 - 新增：按调用位置筛选：程序的代码行（或导入日志的请求者）可从分组、发现中的代码行或请求检查器筛选操作，Esc 或 ✕
   清除，与其他筛选一致。
-- 变更：`sonde check --init` 与应用的“复制 CI 步骤”不再写出命令中的机密：机密变量改从仓库机密读取（`env:`），其余机密写作
-  `…` 待替换；命令写成一个带引号的 YAML 字符串，`a: b`、` #` 或换行不再破坏工作流。`check --init -f json` 新增 `secrets`。
+- 变更：`sonde check --init` 与应用的“复制 CI 步骤”不再写出命令中的机密：命令设置的变量除普通设置外改从仓库机密读取
+  （`env:`），其余机密写作 `…`，待替换为 `$NAME`；命令写成一个带引号的 YAML 字符串，`a: b`、` #` 或换行不再破坏工作流。
+  `check --init -f json` 新增 `secrets` 与 `hidden`。
 - 变更：停止后，运行直接显示其操作与发现，并注明为部分运行；运行进行中，时间面板的图表保持原位。
 - 变更：`obs.rangeagain` 按实际字节判断同一范围（先 `bytes=-8`、再按偏移读取也算再次读取）；`obs.hot` 现在也统计按范围
   读取的对象被反复 HEAD 的情况（DuckDB：`enable_http_metadata_cache`）。
-- 变更：代理向存储请求不压缩的应答，压缩的列举结果与错误也能被读取。
+- 变更：代理向存储请求不压缩的应答（对象本身的字节仍按程序的要求），压缩的列举结果与错误也能被读取。
 - 修复：应用与 sonde 隐去命令中更多机密：换行或制表符之后、带空格的引号 URL 中、含 `,` 或空格的密码、curl 的 `-H'…'`、
   `-uuser:pw` 与带引号的选项、带引号的 shell 名之后，以及 `$(…)` 之前。
 - 修复：正文为 S3 `<Error>` 的 200 单独成为失败的一行（99 个正常的 200 不再显示为 100 个失败），使用失败的颜色；代表 5xx

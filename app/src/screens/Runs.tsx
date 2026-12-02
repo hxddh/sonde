@@ -725,8 +725,9 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   }
   const followTimer = setInterval(() => {
     if (away() || !untracked(follows)) return;
+    // (a view of a file still written carries no version: the finished file is another)
     const v = untracked(view);
-    if (!v?.stamp) return;
+    if (!v) return;
     let now: { stamp: string; complete: boolean } | null = null;
     try {
       now = api.runs.stamp(props.path);
@@ -734,7 +735,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       return;
     }
     // (gone: the pane says so when it is next read; the same as shown, or as asked for already: nothing)
-    if (!now || now.stamp === v.stamp || now.stamp === asked) return void (seen = null);
+    if (!now || now.stamp === (v.stamp ?? null) || now.stamp === asked) return void (seen = null);
     // written again, whole, and still so a moment later: another version to read
     if (!now.complete || now.stamp !== seen) return void (seen = now.stamp);
     seen = null;

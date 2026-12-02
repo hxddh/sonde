@@ -1369,7 +1369,9 @@ const DROP_REQUEST: &[&str] = &[
 /// What the store is asked to encode its answer in: nothing. A gzip or br
 /// answer would hide its listing's keys, its `<Error>` and its body's
 /// error from sonde (it decodes none); the program gets the same answer,
-/// uncompressed. Sonde signs what it sends, so the header is its own.
+/// uncompressed. Sonde signs what it sends, so the header is its own. A
+/// GetObject keeps the program's (an object's bytes are not read, and a
+/// store may decode one stored gzipped for a client that did not ask).
 const IDENTITY: (&str, &str) = ("accept-encoding", "identity");
 
 const DROP_RESPONSE: &[&str] = &[
@@ -2049,7 +2051,17 @@ async fn handle(
         .filter(|(k, _)| !DROP_REQUEST.contains(&k.to_ascii_lowercase().as_str()))
         .cloned()
         .collect();
-    out.push((IDENTITY.0.into(), IDENTITY.1.into()));
+    // an object's own bytes as the program asked them (a store may decode
+    // one stored gzipped when not asked for it): sonde reads no object's
+    // body; any other answer plain
+    let asked = app_headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(IDENTITY.0))
+        .filter(|_| record.kind == "GetObject");
+    match asked {
+        Some(h) => out.push(h.clone()),
+        None => out.push((IDENTITY.0.into(), IDENTITY.1.into())),
+    }
     let moved = Moved::default();
     // what becomes of the program's body on its way: a body that is not the
     // one its headers said fails the request as the program's own mistake

@@ -3121,7 +3121,7 @@ fn check_init_writes_no_secret_of_the_command() {
     let text = stderr(&c);
     assert!(
         text.contains("          run: \"sh get.sh --password=… '--where=a: b'\"\n")
-            && text.contains("replace each `…` in run: with a secret"),
+            && text.contains("replace each `…` in run: with $NAME and add NAME: ${{ secrets.NAME }} under env:"),
         "{text}"
     );
     let toml = std::fs::read_to_string(t.path().join("sonde.toml")).unwrap();
@@ -3137,6 +3137,7 @@ fn check_init_writes_no_secret_of_the_command() {
         doc["command"], "sh get.sh --password=… '--where=a: b'",
         "{doc}"
     );
+    assert_eq!(doc["hidden"], true, "{doc}");
 }
 
 /// The program that reads one hour's partition, as an hourly job does.

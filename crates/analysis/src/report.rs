@@ -262,6 +262,7 @@ impl Redactor {
             // a version, an ETag, a call, a caller's place, a body's hash: an
             // id, or one that names a file and line
             "x-amz-version-id"
+            | "x-amz-copy-source-version-id"
             | "amz-sdk-invocation-id"
             | "x-sonde-caller"
             | "x-sonde-body-sha256" => self.token(value),

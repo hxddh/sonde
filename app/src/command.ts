@@ -156,7 +156,13 @@ const SECRET_HEADERS = new Set([
 function hiddenValue(plain: string, header: boolean): string | null {
   const at = plain.indexOf(":");
   if (at < 0) return null;
-  if (!header) return `${plain.slice(0, at)}:…`;
+  if (!header) {
+    // `user:password`, not a flag's own value (`-url=http://…`, `-u1000:1000`, a user and group)
+    const [name, rest] = [plain.slice(0, at), plain.slice(at + 1)];
+    const digits = (t: string) => /^\d+$/.test(t);
+    const user = !/[=/]/.test(name) && !rest.startsWith("//");
+    return user && !(digits(name) && digits(rest)) ? `${name}:…` : null;
+  }
   const name = plain.slice(0, at).trim();
   return SECRET_HEADERS.has(name.toLowerCase()) || namesSecret(`-${name}`) ? `${name}: …` : null;
 }

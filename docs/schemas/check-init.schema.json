@@ -38,6 +38,10 @@
         "type": "string"
       }
     },
+    "hidden": {
+      "type": "boolean",
+      "description": "Present (true) when `command` holds a secret hidden (`…`): replace each with `$NAME` and add `NAME: ${{ secrets.NAME }}` to the step's `env` before it runs. Absent otherwise (34.8)."
+    },
     "runArgs": {
       "type": "string",
       "description": "The step's `run-args`: the store as the run was told it (`--demo`, `-e NAME`, `--url URL`). Absent for a run of no endpoint."

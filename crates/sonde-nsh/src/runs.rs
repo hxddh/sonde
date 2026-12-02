@@ -709,8 +709,12 @@ fn analysis_stamped(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Stamp), 
 fn view_of(path: &str) -> Result<JsonValue, String> {
     let (s, a, at) = analysis_stamped(path)?;
     let mut view = a.view(path, &s.header);
-    // the version of the file it is of: given back with every page asked of it
-    view.insert("stamp".into(), json!(stamp_text(&at)));
+    // the version of the file it is of, given back with every page asked of
+    // it: a finished run's (compressed) only, as one still written grows
+    // between a view and its pages (34.8.0's review)
+    if sonde_analysis::run::is_compressed(Path::new(path)) {
+        view.insert("stamp".into(), json!(stamp_text(&at)));
+    }
     // the SDK that sent most of its requests ("boto3 1.34"), for the header
     view.insert(
         "sdk".into(),
@@ -765,24 +769,10 @@ fn stretch_of(
     json!({ "summary": to_json(summary), "profile": to_json(profile), "signals": to_json(signals) })
 }
 
-/// Whether a run's file of `len` bytes is whole: compressed (a finished
-/// run), or ending on a complete line (one written as it goes, between
-/// two records).
+/// Whether a run's file of `len` bytes is whole: compressed, a finished
+/// run (one still written is not followed until it ends).
 fn whole(path: &Path, len: u64) -> bool {
-    use std::io::{Read, Seek, SeekFrom};
-    if len == 0 {
-        return false;
-    }
-    if sonde_analysis::run::is_compressed(path) {
-        return true;
-    }
-    let mut last = [0u8; 1];
-    std::fs::File::open(path)
-        .and_then(|mut f| {
-            f.seek(SeekFrom::Start(len - 1))?;
-            f.read_exact(&mut last)
-        })
-        .is_ok_and(|_| last[0] == b'\n')
+    len > 0 && sonde_analysis::run::is_compressed(path)
 }
 
 /// A page's query as the interface sends it.
@@ -2242,8 +2232,8 @@ impl Runs {
     }
 
     /// The version of a run's file there now (`stamp`, as a view carries
-    /// it) and whether it is whole (`complete`: compressed, a finished run;
-    /// or ending on a complete line): what the app polls to follow a file
+    /// it) and whether it is whole (`complete`: compressed, a finished
+    /// run): what the app polls to follow a file
     /// another program writes (`sonde run -o`), a stat and a byte or two,
     /// never the file read. Null when there is no such file.
     pub fn stamp(path: String) -> JsonValue {

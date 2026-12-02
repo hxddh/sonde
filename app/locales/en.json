@@ -1879,5 +1879,5 @@
  "history.heldBaseline": "baseline",
  "history.copyInit": "Copy sonde check --init",
  "history.copyCi": "Copy CI step",
- "history.ciHidden": "Replace each … in run with the secret it hid (a repository secret: ${{ secrets.NAME }})"
+ "history.ciHidden": "Replace each … in run with $NAME and add NAME: ${{ secrets.NAME }} under env (a secret written into run would be kept in the run sonde uploads)"
 }
