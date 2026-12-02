@@ -56,9 +56,10 @@ export function episodeTone(e: Pick<EpisodeRow, "outcome" | "miss" | "notFound" 
   return "ok";
 }
 
-/** A request's status as a status color. */
-export function statusTone(s: number | null): StatusTone {
-  if (s === null) return "fail";
+/** A request's status as a status color; `failed`: a 2xx whose body was S3's `<Error>` (its code), a failure as its
+ * 5xx would be. */
+export function statusTone(s: number | null, failed?: boolean): StatusTone {
+  if (s === null || failed) return "fail";
   if (s === 404) return "miss";
   if (s >= 500) return "fail";
   if (s >= 400) return "client";
@@ -71,9 +72,11 @@ export function statusTone(s: number | null): StatusTone {
  * an answer). A request a fault scenario answered (`injected`: its name) is
  * in the injected tone whatever it looked like, and says so to a screen reader:
  * the store is not blamed for it. */
-export function StatusMark(props: { status: number | null; text?: string; injected?: string | null; /** S3's code for it, where known */ code?: string | null }) {
-  // a key that is not there is a lookup (a miss); a bucket that is not there is a mistake, as the errors count it
-  const tone = () => (props.status === 404 && props.code === "NoSuchBucket" ? "client" : statusTone(props.status));
+export function StatusMark(props: { status: number | null; text?: string; injected?: string | null; /** S3's code for it, where known */ code?: string | null; /** a 2xx whose body said it failed, where its code is not at hand */ failed?: boolean }) {
+  // a key that is not there is a lookup (a miss); a bucket that is not there is a mistake, as the errors count it;
+  // a 2xx with S3's code is an `<Error>` in a 200: a failure
+  const failed = () => !!props.failed || (props.status !== null && props.status < 300 && !!props.code);
+  const tone = () => (props.status === 404 && props.code === "NoSuchBucket" ? "client" : statusTone(props.status, failed()));
   const code = () => props.text ?? (props.status === null ? "—" : `${props.status}`);
   return (
     <View class="flex-row items-center gap-2" accessibilityLabel={props.injected ? `${code()}, ${t("plots.injected")}` : undefined}>
@@ -311,17 +314,19 @@ export function sharedFolder(keys: string[]): string {
 }
 
 /** The folders of a table's log its root is above, by the formats Buckets' Layouts decodes, the likeliest first. */
-const LAYOUT_DIRS = { SlateDB: ["manifest", "wal", "compacted", "compactions", "checkpoints"], Iceberg: ["metadata", "data"] } as const;
+const LAYOUT_DIRS = { SlateDB: ["manifest", "wal", "compacted", "compactions", "checkpoints", "gc"], Iceberg: ["metadata", "data"] } as const;
 /** An operation of a table Layouts decodes (SlateDB, Iceberg): its format; else null. */
 export const layoutFormat = (e: Pick<EpisodeRow, "format">) => (e.format === "SlateDB" || e.format === "Iceberg" ? e.format : null);
 /** The bucket and root (with its slash; "" at the bucket's) of the table an operation's requests went to, from
- * their targets: what is above its log's folder. */
-export function layoutRoot(e: Pick<EpisodeRow, "format">, targets: string[]): { bucket: string; root: string } | null {
+ * their targets (a listing's: its bucket and its prefix): what is above its log's folder. */
+export function layoutRoot(e: Pick<EpisodeRow, "format">, targets: (string | Pick<RecordSummary, "target" | "prefix">)[]): { bucket: string; root: string } | null {
   const f = layoutFormat(e);
   if (!f) return null;
   for (const d of LAYOUT_DIRS[f])
-    for (const target of targets) {
-      const { bucket, key } = placeOf(target);
+    for (const x of targets) {
+      const { bucket, key: k } = placeOf(typeof x === "string" ? x : x.target);
+      // a listing names its bucket alone: where it looked is its prefix
+      const key = typeof x !== "string" && !k && x.prefix ? x.prefix : k;
       // (where the log's folder starts in `/key`: in the key, the slash before it, so the root keeps its slash)
       const at = `/${key}`.indexOf(`/${d}/`);
       if (bucket && at >= 0) return { bucket, root: key.slice(0, at) };
@@ -956,7 +961,7 @@ export function OperationView(props: { episode: EpisodeRow; shared: string[]; ro
     <View style={{ height: rowHeight(ROW.twoLine) }}>
       <ListRow divided first={i() === 0} testID={`op-request-${i()}`} label={`${r().kind} ${r().target}`} onPress={() => props.onRecord(r().id)} class="flex-1 py-0" trailing={<><Text class="text-small tabular-nums text-muted-foreground">{duration(r().latencyMs)}</Text><Icon name="chevron-right" size={ICON.small} /></>}>
         <View class={WIDTH.status}>
-          <StatusMark status={r().status} injected={r().injected} />
+          <StatusMark status={r().status} injected={r().injected} failed={r().errorIn2xx} />
         </View>
         <View class="min-w-0 flex-1">
           <View class="flex-row items-center gap-2">

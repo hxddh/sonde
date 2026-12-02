@@ -232,7 +232,8 @@ export function failuresSaid(s: Signals, range?: [number, number] | null, of: Si
   if (n === 0) return [t("signal.noErrors"), again].filter(Boolean).join("; ");
   const when = first === last ? t("failures.at", { t: duration(slotMs(s, first)) }) : t("failures.between", { a: duration(slotMs(s, first)), b: duration(slotMs(s, last + 1)) });
   // what they were: one answer, or every one sonde's own (the statuses are of the whole, or of the stretch reckoned)
-  const failing = of.statuses.filter((x) => x.status === null || (x.status >= 400 && x.status !== 404));
+  // (a 2xx whose body was an `<Error>` failed too: it is named by its code)
+  const failing = of.statuses.filter((x) => x.status === null || (x.status >= 400 && x.status !== 404) || (x.status < 300 && x.code != null));
   const all = of.errors;
   const whole = failing.reduce((k, x) => k + x.count, 0) === all.count;
   const what = all.counts.injected === all.count ? t("failures.bySonde") : whole && failing.length === 1 ? calledOf(failing[0]) : null;
@@ -263,13 +264,14 @@ export function errorRateSaid(s: Signals, range?: [number, number] | null): stri
   return t("errorRate.text", { pct: percent(failed / Math.max(all, 1)), peak: percent(worst.share), at: duration(slotMs(s, worst.i)) });
 }
 
-/** The run's answers, one row a status: an answer that came with S3's code and the same status that came with none
- * (a HEAD's 404 has no body to carry one) are one row, under the code; two codes of one status stay two rows. `bare`:
- * the row holds answers that came with no code, besides its code's. */
+/** The run's answers, one row a status: a failed answer that came with S3's code and the same status that came with
+ * none (a HEAD's 404 has no body to carry one) are one row, under the code; two codes of one status stay two rows, and a
+ * 2xx whose body was an `<Error>` never takes in the plain 2xx (34.8). `bare`: the row holds answers that came with no
+ * code, besides its code's. */
 export function statusRows(s: Signals): (Status & { bare?: boolean })[] {
   const out: (Status & { bare?: boolean })[] = [];
   for (const x of s.statuses) {
-    const same = out.filter((o) => o.status === x.status && x.status !== null);
+    const same = out.filter((o) => o.status === x.status && x.status !== null && x.status >= 400);
     const codes = new Set([...same.map((o) => o.code), x.code].filter((c) => c != null));
     // the codeless joins the one coded row of its status (and a coded one joins a codeless row); two codes stay apart
     const into = codes.size <= 1 && same.length === 1 ? same[0] : null;

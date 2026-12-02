@@ -559,6 +559,80 @@ async fn a_control_document_framed_unsigned_is_read_as_the_document_it_holds() {
     .await;
 }
 
+/// A batch of deletes near 4 MiB, framed `aws-chunked`: its payload is
+/// held to the 4 MiB a control document is read to, not its framed length
+/// (34.7 refused one whose framing took it past 4 MiB under no-delete, its
+/// keys unread).
+#[tokio::test]
+async fn a_batch_near_four_mib_framed_is_judged_by_its_payload() {
+    bounded(async {
+        let store = MiniS3::start(true).await;
+        let target = S3Client::new(
+            ClientConfig::new("target", &store.url, "eu-west-1").unwrap(),
+            Arc::new(StaticProvider(Some(Credentials::new(
+                "AKID", "secret", None,
+            )))),
+            RequestLog::default(),
+        )
+        .unwrap();
+        let log = RequestLog::default();
+        let proxy = Proxy::start(
+            target,
+            log.clone(),
+            ProxyConfig {
+                policy: sonde_proxy::Policy::NoDelete,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let extra = [
+            ("content-length", "1".to_string()),
+            ("if-none-match", "*".to_string()),
+        ];
+        let mut req =
+            head(&proxy, "PUT", "/data/tmp/made", "UNSIGNED-PAYLOAD", &extra).into_bytes();
+        req.push(b'x');
+        let answer = exchange(&proxy, &req, Then::Waits).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        // the run's own key, and room to the edge of 4 MiB
+        let head_doc = "<Delete><Object><Key>tmp/made</Key></Object>";
+        let tail = "</Delete>";
+        let pad = (4 << 20) - 64 - head_doc.len() - tail.len();
+        let doc = format!("{head_doc}{}{tail}", " ".repeat(pad));
+        let body = framed(doc.as_bytes(), UNSIGNED_TRAILER, true);
+        assert!(body.len() > 4 << 20, "framed past 4 MiB");
+        let extra = [
+            ("content-encoding", "aws-chunked".to_string()),
+            ("x-amz-decoded-content-length", doc.len().to_string()),
+            ("x-amz-trailer", "x-amz-checksum-crc32".to_string()),
+            ("content-length", body.len().to_string()),
+        ];
+        let mut req = head(&proxy, "POST", "/data?delete", UNSIGNED_TRAILER, &extra).into_bytes();
+        req.extend(body);
+        let answer = exchange(&proxy, &req, Then::Waits).await;
+        assert!(
+            !answer.contains("sonde refused"),
+            "{}",
+            &answer[..answer.len().min(600)]
+        );
+        assert_eq!(store.sent("POST").len(), 1, "sent on");
+        let r = log
+            .snapshot()
+            .into_iter()
+            .find(|r| r.kind == "DeleteObjects")
+            .unwrap();
+        // (read as the document: its framing is not on the record)
+        let kept = r.rare().request_body.clone().unwrap_or_default();
+        assert!(
+            kept.starts_with(head_doc),
+            "{}",
+            &kept[..kept.len().min(80)]
+        );
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_control_document_framed_unsigned_sent_http_chunked_is_held_as_one_sent_with_a_length() {
     bounded(async {

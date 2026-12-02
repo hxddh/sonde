@@ -93,7 +93,7 @@ function Statuses(props: { signals: Signals; /** the answer chosen, and a press 
         onSelect={props.onSelect ? (i) => props.onSelect!(i === null || i === chosen() || !all()[i] ? null : pickOf(all()[i])) : undefined}
         cell={(c) =>
           c.column === 0 ? (
-            <StatusMark status={c.text === "—" ? null : Number(c.text)} code={c.cells[1]} />
+            <StatusMark status={c.text === "—" ? null : Number(c.text)} code={c.cells[1] === (REASON[Number(c.text)] ?? t("statuses.unnamed")) ? null : c.cells[1]} />
           ) : injected() && c.column === 3 && c.text !== count(0) ? (
             // answers that were sonde's own, not the store's: marked by their tone's dot
             <View class="flex-1 flex-row items-center justify-end gap-1">

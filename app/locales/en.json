@@ -1822,6 +1822,7 @@
  "runs.tookBetween": "took %{a} – %{b}",
  "runs.tookOver": "took over %{a}",
  "runs.openLayout": "Open %{format} in Layouts",
+ "runs.layoutRootNotFound": "No %{format} table root found among its requests",
  "attempts.title": "Attempts of this SDK call",
  "attempts.open": "Open request #%{id}, attempt %{n}",
  "attempts.attempt": "Attempt %{n}",

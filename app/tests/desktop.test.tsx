@@ -1148,3 +1148,29 @@ test("34.7: an operation's time to the µs, a request's moment from the run's st
   expect(datesIn("7 (v2, 2026-12-01 07:04:06)")).not.toContain("2026-12-01 07:04:06");
   expect(datesIn("no date here")).toBe("no date here");
 });
+
+test("34.8: a 2xx with S3's <Error> is a failure, not an OK", async () => {
+  const { statusRows, failuresSaid, stragglersOf } = await import("../src/ui/plots");
+  const { statusTone: tone } = await import("../src/ui/plots/system");
+  const { statusTone, layoutRoot } = await import("../src/ui/runview");
+  const sig = (x: object) => x as unknown as Signals;
+  const st = (status: number | null, code: string | null, count: number) => ({ status, code, count, injected: 0, firstMs: 0, lastMs: 0 });
+  // 99 plain 200s and one 200 InternalError are two rows, the plain ones not taken in
+  const rows = statusRows(sig({ statuses: [st(200, null, 99), st(200, "InternalError", 1), st(404, "NoSuchKey", 3), st(404, null, 2)] }));
+  expect(rows.map((r) => [r.status, r.code, r.count, !!r.bare])).toEqual([[200, null, 99, false], [200, "InternalError", 1, false], [404, "NoSuchKey", 5, true]]);
+  // the failures say what they were: the 2xx failure by its code
+  const s = sig({ binMs: 100, startMs: 0, statuses: [st(200, null, 99), st(200, "InternalError", 1)], errors: { series: [1], retries: [0], count: 1, counts: { injected: 0 } } });
+  expect(failuresSaid(s)).toContain("200 InternalError");
+  // its tone a failure's, where its status alone says OK
+  expect([statusTone(200), statusTone(200, true), tone(200, true), tone(503)]).toEqual(["ok", "fail", "fail", "fail"]);
+  // a part's time: its last stored attempt, never a fast 503 or a 200 with an <Error>
+  const part = (id: number, latencyMs: number, n: number, status = 200, errorIn2xx = false) => ({ id, latencyMs, kind: "UploadPart", time: `2026-11-07T00:00:0${id}Z`, endpoint: "e", method: "PUT", target: "b/k", status, retries: 0, requestId: null, part: n, errorIn2xx });
+  const late = stragglersOf([part(1, 5, 1, 503), part(2, 5, 2, 503), part(3, 6, 3, 503), part(4, 100, 1), part(5, 110, 2), part(6, 120, 3), part(7, 400, 4), part(8, 2, 4, 200, true)]);
+  expect([...late.keys()]).toEqual([7]);
+  // fewer than three parts stored: none said
+  expect(stragglersOf([part(1, 5, 1, 503), part(2, 5, 1, 503), part(3, 400, 1), part(4, 100, 2)]).size).toBe(0);
+  // a table's root: SlateDB's gc folder, and a listing by its prefix
+  expect(layoutRoot({ format: "SlateDB" }, ["slate/db/gc/00001.boundary"])).toEqual({ bucket: "slate", root: "db/" });
+  expect(layoutRoot({ format: "SlateDB" }, [{ target: "slate", prefix: "db/manifest/" }])).toEqual({ bucket: "slate", root: "db/" });
+  expect(layoutRoot({ format: "SlateDB" }, [{ target: "slate" }])).toBe(null);
+});

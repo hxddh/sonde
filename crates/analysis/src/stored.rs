@@ -69,7 +69,7 @@ fn total_of(r: &Record) -> Option<u64> {
 }
 
 /// `bucket/key` of a copy's source.
-fn copy_source(r: &Record) -> Option<(String, String)> {
+pub(crate) fn copy_source(r: &Record) -> Option<(String, String)> {
     let src = request(r, "x-amz-copy-source")?;
     let src = percent_encoding::percent_decode_str(src.split('?').next().unwrap_or(""))
         .decode_utf8_lossy()

@@ -95,14 +95,14 @@ function Attempts(props: { path: string; at: number; onRecord: (id: number) => v
                     // the one shown: marked, not pressed
                     <View class={`flex-row items-center gap-1 rounded-(--radius-sm) px-1 py-1 ${SELECTED}`} testID={`attempt-${i()}`}>
                       <Text class={`tabular-nums ${TEXT.small}`}>{`#${a().id}`}</Text>
-                      <StatusMark status={a().status} injected={a().injected ? "injected" : null} />
+                      <StatusMark status={a().status} injected={a().injected ? "injected" : null} failed={a().errorIn2xx} />
                     </View>
                   }
                 >
                   <Pressable label={t("attempts.open", { id: `${a().id}`, n: a().attempt })} tip={t("attempts.attempt", { n: a().attempt })} onPress={() => props.onRecord(a().id)} testID={`attempt-${i()}`}>
                     <View class="flex-row items-center gap-1">
                       <Text class={`tabular-nums ${TEXT.small}`}>{`#${a().id}`}</Text>
-                      <StatusMark status={a().status} injected={a().injected ? "injected" : null} />
+                      <StatusMark status={a().status} injected={a().injected ? "injected" : null} failed={a().errorIn2xx} />
                     </View>
                   </Pressable>
                 </If>
@@ -180,7 +180,7 @@ function KeyHistory(props: { path: string; bucket: string; keyName: string; at: 
                 }
               >
                 <View class={WIDTH.status}>
-                  <StatusMark status={x().status} injected={x().injected} />
+                  <StatusMark status={x().status} injected={x().injected} failed={x().errorIn2xx} />
                 </View>
                 <Text class={`min-w-0 flex-1 ${TEXT.small} line-clamp-1`}>{x().kind}</Text>
                 <Text class={`shrink-0 ${TEXT.time}`}>{clock(x().time, "ms")}</Text>

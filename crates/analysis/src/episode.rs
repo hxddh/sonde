@@ -997,10 +997,16 @@ pub(crate) fn retryable(r: &Record) -> bool {
     r.rare().transport_error.is_some()
         || r.status.is_some_and(status_owes_retry)
         || code_of(r).is_some_and(|c| CODES_OWE_RETRY.contains(&c))
-        // a 2xx whose body is an `<Error>` stands for the 5xx it says: the
-        // SDKs send a Complete or a copy again on an InternalError
-        || (r.is_error_in_2xx()
-            && code_of(r).is_none_or(|c| c == "InternalError" || c == "ServiceUnavailable"))
+        // the SDKs send a Complete or a copy again on an InternalError
+        || a_5xx_in_2xx(r)
+}
+
+/// Whether a 2xx whose body is an `<Error>` stands for a 5xx: its code is
+/// InternalError or ServiceUnavailable, or it named none (D-453). The
+/// retries and the bill ([`crate::profile::billed`]) both ask this.
+pub(crate) fn a_5xx_in_2xx(r: &Record) -> bool {
+    r.is_error_in_2xx()
+        && code_of(r).is_none_or(|c| c == "InternalError" || c == "ServiceUnavailable")
 }
 
 /// A request repeated after a retryable failure. A retried write of a

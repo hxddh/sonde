@@ -39,6 +39,8 @@ const REAL_SECRET: &str = "real-secret-only-sonde-knows";
 struct Upstream {
     objects: Mutex<HashMap<String, (Vec<u8>, Vec<(String, String)>)>>,
     calls: Mutex<Vec<String>>,
+    /// The `Accept-Encoding` each request came with ("" for none).
+    encodings: Mutex<Vec<String>>,
     /// A bucket in another region, as AWS has it: a request signed for any
     /// other is redirected with `x-amz-bucket-region`.
     elsewhere: Mutex<Option<(String, String)>>,
@@ -141,6 +143,13 @@ async fn serve(
     up.calls
         .lock()
         .push(format!("{} {}", parts.method, parts.uri));
+    up.encodings.lock().push(
+        parts
+            .headers
+            .get("accept-encoding")
+            .map_or("", |v| v.to_str().unwrap())
+            .to_string(),
+    );
     if let Err(why) = verify(&parts, &sigv4::sha256_hex(&body)) {
         return Ok(Response::builder()
             .status(403)
@@ -178,12 +187,11 @@ async fn serve(
             let mut data = body.to_vec();
             if parts.headers["x-amz-content-sha256"] == "STREAMING-UNSIGNED-PAYLOAD-TRAILER" {
                 let d = sonde_proxy::chunked::decode(&body).expect("aws-chunked");
-                let said: usize = parts.headers["x-amz-decoded-content-length"]
-                    .to_str()
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                assert_eq!(d.payload.len(), said, "the decoded length said");
+                // (the decoded length, where the program said one)
+                if let Some(said) = parts.headers.get("x-amz-decoded-content-length") {
+                    let said: usize = said.to_str().unwrap().parse().unwrap();
+                    assert_eq!(d.payload.len(), said, "the decoded length said");
+                }
                 // what S3 needs to read it as framing, not as the object
                 let h = |k: &str| parts.headers.get(k).map_or("", |v| v.to_str().unwrap());
                 assert!(h("content-encoding").contains("aws-chunked"), "{parts:?}");
@@ -529,6 +537,83 @@ async fn an_unsigned_chunked_upload_counts_its_payload() {
     assert_eq!(data, b"0123456789abcde");
     let r = &log.list(&reqlog::Filter::default(), 1)[0];
     assert_eq!(r.request_bytes, Some(15));
+}
+
+/// One that says no payload length (`x-amz-decoded-content-length`) but
+/// has a `Content-Length` is held to its framing all the same, and its
+/// record counts its payload (34.7 sent it as a plain body: its framing
+/// unchecked, its record the framed length).
+#[tokio::test]
+async fn an_unsigned_chunked_upload_without_its_decoded_length_is_still_measured() {
+    let (proxy, _app, log, up) = setup(Policy::Allow).await;
+    let sha = "STREAMING-UNSIGNED-PAYLOAD-TRAILER";
+    let send = |path: &'static str, body: &'static str| {
+        let (date, auth) = signed(&proxy, "PUT", path, &[], &[], sha);
+        web()
+            .put(format!("{}{path}", proxy.url()))
+            .header("x-amz-content-sha256", sha)
+            .header("x-amz-date", date)
+            .header("content-encoding", "aws-chunked")
+            .header("x-amz-trailer", "x-amz-checksum-crc32")
+            .header("content-length", body.len())
+            .header("authorization", auth)
+            .body(body)
+            .send()
+    };
+    let body = "f\r\n0123456789abcde\r\n0\r\nx-amz-checksum-crc32:Ufg6kA==\r\n\r\n";
+    let resp = send("/data/n", body).await.unwrap();
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    let (data, _) = up.objects.lock().get("/data/n").cloned().unwrap();
+    assert_eq!(data, b"0123456789abcde");
+    let r = &log.list(&reqlog::Filter::default(), 1)[0];
+    assert_eq!(r.request_bytes, Some(15));
+    // framing that does not read: refused, the store given none of it whole
+    let bad = "zz\r\n0123456789abcde\r\n0\r\n\r\n";
+    let resp = send("/data/bad", bad).await.unwrap();
+    assert_eq!(resp.status(), 400);
+    assert!(resp.text().await.unwrap().contains("InvalidRequest"));
+    assert!(!up.objects.lock().contains_key("/data/bad"));
+}
+
+/// The store is asked for an answer in no encoding, whatever the program
+/// accepts: a gzip listing would hide its keys from sonde (it decodes
+/// none). The program's own header stays on its record.
+#[tokio::test]
+async fn the_store_is_asked_for_an_uncompressed_answer() {
+    let (proxy, _app, log, up) = setup(Policy::Allow).await;
+    let query = vec![("list-type".to_string(), "2".to_string())];
+    let (date, auth) = signed(
+        &proxy,
+        "GET",
+        "/data",
+        &query,
+        &[("accept-encoding", "gzip, br")],
+        sigv4::EMPTY_SHA256,
+    );
+    let resp = web()
+        .get(format!("{}/data?list-type=2", proxy.url()))
+        .header("x-amz-content-sha256", sigv4::EMPTY_SHA256)
+        .header("x-amz-date", date)
+        .header("accept-encoding", "gzip, br")
+        .header("authorization", auth)
+        .send()
+        .await
+        .unwrap();
+    // signed again by sonde, its own header in it: the store took it
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    assert_eq!(
+        up.encodings.lock().last().map(String::as_str),
+        Some("identity")
+    );
+    let r = &log.list(&reqlog::Filter::default(), 1)[0];
+    assert!(
+        r.request_headers()
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("accept-encoding")
+                && h.value.as_ref() == "gzip, br"),
+        "{:?}",
+        r.request_headers()
+    );
 }
 
 /// A large signed body goes on as it comes, in pieces of any size: without

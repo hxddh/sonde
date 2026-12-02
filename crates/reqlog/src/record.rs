@@ -568,6 +568,17 @@ pub struct RecordSummary {
     /// injected failure or delay): the row is marked, not the store blamed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub injected: Option<String>,
+    /// A 2xx whose body said it failed ([`Record::is_error_in_2xx`]): its
+    /// mark takes a failure's tone, not a success's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub error_in_2xx: bool,
+    /// An UploadPart's `partNumber`: its retries told from its siblings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<u32>,
+    /// A listing's `prefix`: where in the bucket it looked (its target is
+    /// the bucket alone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
 }
 
 /// Operations whose body is a small control document (XML or JSON) rather
@@ -767,6 +778,12 @@ impl Record {
             _ => String::from("/"),
         };
         let x = self.rare();
+        let query = |name: &str| {
+            self.query()
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+        };
         RecordSummary {
             id: self.id,
             time: self.time,
@@ -780,6 +797,14 @@ impl Record {
             request_id: x.request_id.clone(),
             first_byte_ms: self.first_byte_ms.get(),
             injected: x.injected.clone(),
+            error_in_2xx: self.is_error_in_2xx(),
+            part: query("partNumber").and_then(|v| v.parse().ok()),
+            prefix: self
+                .kind
+                .starts_with("List")
+                .then(|| query("prefix"))
+                .flatten()
+                .map(str::to_string),
         }
     }
 }

@@ -1822,6 +1822,7 @@
  "runs.tookBetween": "耗时 %{a} – %{b}",
  "runs.tookOver": "耗时超过 %{a}",
  "runs.openLayout": "在布局中打开 %{format}",
+ "runs.layoutRootNotFound": "在其请求中未找到 %{format} 表的根目录",
  "attempts.title": "这次 SDK 调用的各次尝试",
  "attempts.open": "打开请求 #%{id}（第 %{n} 次尝试）",
  "attempts.attempt": "第 %{n} 次尝试",

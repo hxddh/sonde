@@ -9,6 +9,7 @@ import { t } from "../i18n";
 import type { Header, RequestRecord } from "../types";
 import { Back, Disclosure, KeyValue, Notice, Title, TYPE, TEXT } from "./kit";
 import { StatusMark } from "./runview";
+import { s3Code } from "../operations";
 import { scenarioLabel } from "../trials";
 
 /** An XML document as code, read-only: the S3 error's code marked where it stands. */
@@ -128,7 +129,7 @@ export function RecordView(props: { record: RequestRecord; onBack?: () => void; 
           <Back onPress={() => props.onBack?.()} testID="record-back" />
         </If>
         <View class="flex-row items-center gap-2">
-          <StatusMark status={r().status} text={r().status === null ? t("requests.transport") : undefined} injected={r().injected} />
+          <StatusMark status={r().status} text={r().status === null ? t("requests.transport") : undefined} injected={r().injected} code={s3Code(r().errorBody)} />
           <Title>{r().kind}</Title>
         </View>
         <Text class={`font-mono ${TEXT.captionSize} leading-4 text-muted-foreground`}>{`${r().method} ${r().url}`}</Text>
