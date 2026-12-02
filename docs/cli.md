@@ -181,10 +181,11 @@ each checked as code against its SDK, [tools/fix-check](../tools/fix-check/READM
 
 | Kind | Found when | Fix |
 |---|---|---|
-| `obs.hot` | a key read 10 times or more between its writes, each stretch answered the same (found, whole, one ETag), saving 1% of the run's requests or cost | keep what was read: for the run, or until the program's own write when it writes the key after reading it (the fix then drops its copy on each write) |
+| `obs.hot` | a key read 10 times or more between its writes, each stretch answered the same (found, whole, one ETag), saving 1% of the run's requests or cost; of a key read by range, its HEADs alone when it is asked with HEAD again (its reads ranged, one ETag and size; a HEAD paired with the GET after it is `obs.headget`'s) | keep what was read: for the run, or until the program's own write when it writes the key after reading it (the fix then drops its copy on each write); of HEADs, what HEAD said (DuckDB: `enable_http_metadata_cache`) |
 | `obs.listed` | a prefix listed (and answered) 5 times or more with nothing written under it between | list once |
 | `obs.crawl` | 20 prefixes or more each listed fewer than 5 times (partition discovery, a tree walked folder by folder), saving 1% of the run's requests or cost (one finding of the run, `obs.crawl|<bucket>`) | a manifest, or the table format's metadata |
-| `obs.rangeagain` | the same byte range of an object read 10 times or more past its first read with nothing written to it between (a Parquet footer read by each query), saving 1% of the run's requests or cost (one finding of the run) | keep each range once read (until the program's own write of the object, as `obs.hot`) |
+| `obs.rangeagain` | the same bytes of an object (however the range was written: `bytes=-8` and the offsets it answered are one) read 10 times or more past its first read with nothing written to it between (a Parquet footer read by each query), saving 1% of the run's requests or cost (one finding of the run) | keep each range once read (until the program's own write of the object, as `obs.hot`) |
+| `obs.nearranges` | 10 ranged reads or more each under 1 MiB of one object in one pass over it (each read within 2 s of the one before), in groups of 3 or more whose next begins within 1 MiB of the last, a group spanning at most 8 MiB and skipping no more bytes than it reads (columns pruned far apart are no group), saving 1% of the run's requests or cost; ranges `obs.rangeagain` counts are not counted again. The saving is the group's requests past its first, their round trips, not their bytes (one finding of the run) | read each group in one request (object_store's `get_ranges`; one range from the first byte to the last, sliced) |
 | `obs.wholeread` | objects of 1 MiB or more read whole that the run also reads by range (evidence it uses parts), what they read past their ranges 16 MiB or more and a tenth of the run's bytes out; saves bytes, and egress when charged (one finding of the run) | read the ranges used |
 | `obs.smallreads` | 500 objects or more under 1 MiB each read whole one GET each, a fifth of the run's requests; the saving is the GETs left once they are shards of 64 MiB, not their bytes, which the shards still read, nor the time those bytes took to move (one finding of the run) | pack into larger files: JSONL for records, tar for media |
 | `obs.headget` | HEAD then GET of the same object, 3 times or more | GET alone |
@@ -210,7 +211,7 @@ finds it there). No SDK code is offered for a program that does not call the SDK
 |---|---|---|
 | SlateDB (`Db`, a writer; `DbReader`) | the manifest listed or read again and again, more often than its default | `manifest_poll_interval`: `1s` (`Settings`, `SlateDb.toml`) or `10s` (`DbReaderOptions`), with the period seen |
 | SlateDB | small WAL files, flushed more often than every 500 ms | `flush_interval = 1s` (a write waits up to it to be durable) |
-| DuckDB | HEAD before GET | `SET enable_http_metadata_cache = true` |
+| DuckDB | HEAD before GET; a file asked with HEAD again and again while read by range | `SET enable_http_metadata_cache = true` |
 | DuckDB | a file read again and again | `SET enable_external_file_cache = true` (1.3+, on by default there) |
 | rclone | HEAD before GET; small files in parts; throttled | `--s3-no-head-object`; `--s3-upload-cutoff 200Mi`; `--tpslimit` half the peak a second |
 | s5cmd | throttled with many in flight | `--numworkers` under the count throttled |

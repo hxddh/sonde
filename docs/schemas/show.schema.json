@@ -475,6 +475,7 @@
             "obs.small",
             "obs.hot",
             "obs.rangeagain",
+            "obs.nearranges",
             "obs.wholeread",
             "obs.smallreads",
             "obs.listed",
