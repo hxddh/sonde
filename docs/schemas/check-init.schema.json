@@ -29,7 +29,14 @@
     },
     "command": {
       "type": "string",
-      "description": "The program's command, as the run recorded it: the step's `run`."
+      "description": "The step's `run`: the program's command as the run recorded it, but a variable it set to a secret (in `secrets`) taken out, and any other secret hidden (`…`, to be replaced with a secret before the step runs)."
+    },
+    "secrets": {
+      "type": "array",
+      "description": "The variables the command set to a secret, taken out of `command`: the step's `env`, each from the repository's secret of its name (`${{ secrets.NAME }}`). Absent when none (34.8).",
+      "items": {
+        "type": "string"
+      }
     },
     "runArgs": {
       "type": "string",

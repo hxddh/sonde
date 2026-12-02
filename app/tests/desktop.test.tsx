@@ -277,6 +277,32 @@ test("a command keeps its secrets out and its Windows paths whole; sonde's own r
   expect(scrubCommand("curl -H 'X-Api-Key: k1' -H 'X-Auth-Token: t1' -H 'Accept: */*' u")).toBe("curl -H 'X-Api-Key: …' -H 'X-Auth-Token: …' -H 'Accept: */*' u");
   expect(scrubCommand("curl -u me:hunter2 --user=you:pw https://h/")).toBe("curl -u me:… --user=you:… https://h/");
   expect(scrubCommand("python -u etl.py")).toBe("python -u etl.py");
+  // secrets that still showed (34.8.0, as program.rs): past a line break or a tab, a quoted URL with a space, a
+  // password with `;`, `,` or a space, a URL in pieces, curl's options attached or quoted, a shell named in quotes,
+  // text before a command, a word in pieces that starts and ends with a quote
+  for (const [c, scrubbed] of [
+    ["./x\n--password=hunter2", "./x⟨U+000A⟩--password=…"],
+    ["TOKEN=a ./x\nPASSWORD=hunter2 ./y", "TOKEN=… ./x⟨U+000A⟩PASSWORD=… ./y"],
+    ["etl --token\nabc", "etl --token⟨U+000A⟩…"],
+    ["/bin/bash -c './x\nTOKEN=abc ./y'", "/bin/bash -c './x⟨U+000A⟩TOKEN=… ./y'"],
+    ["./x\t--password=hunter2", "./x⟨U+0009⟩--password=…"],
+    ["curl 'https://me:pw@h/a b?X-Amz-Signature=abc'", "curl 'https://me:…@h/a b?X-Amz-Signature=…'"],
+    ["app '--url=https://me:p;w@h/'", "app '--url=https://me:…@h/'"],
+    ["app --url=https://me:p,w@h/", "app --url=https://me:…@h/"],
+    ["app 'https://me:p,w@h/'", "app 'https://me:…@h/'"],
+    ["app 'https://me:p w@h/'", "app 'https://me:…@h/'"],
+    ["app a://u:p@h1/,b://u2:p2@h2/", "app a://u:…@h1/,b://u2:…@h2/"],
+    ["curl 'https://h/k?X-Amz-Signature='SECRET", "curl https://h/k?X-Amz-Signature=…"],
+    ["curl -H'Authorization: AWS4 Signature=abc' u", "curl '-HAuthorization: …' u"],
+    ["curl -uuser:pw u", "curl -uuser:… u"],
+    ["curl '--header' 'X-Api-Key: k' u", "curl '--header' 'X-Api-Key: …' u"],
+    ["curl '-H' 'Authorization: Bearer k' u", "curl '-H' 'Authorization: …' u"],
+    ["'/bin/bash' -c './x;TOKEN=abc'", "'/bin/bash' -c './x;TOKEN=…'"],
+    ["KEY=SECRET$(whoami) ./x", "KEY=… ./x"],
+    ["TOKEN=abc$(true)", "TOKEN=…"],
+    ["app '--pass''word=my SECRET'", "app --password=…"],
+  ])
+    expect(scrubCommand(c)).toBe(scrubbed);
   // quotes in quotes thousands deep are read no deeper than a few: no stack exhausted
   expect(scrubCommand(`'"'`.repeat(10000)).length).toBe(30000);
   expect(programOf("C:\\Python\\python.exe C:\\work\\etl.py")).not.toBeNull();

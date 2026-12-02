@@ -40,7 +40,8 @@ its times alone (requests one after another).
 To start, `sonde check RUN --init` writes a `sonde.toml` from a run, its findings known by count
 (`[check.findings]`, but a fault such as a read written back, which fails until fixed): a pull request that adds a
 finding, or more of one, fails, with no baseline yet; one that fixes a finding is told to tighten it. It prints this
-step with the run's own command and store.
+step with the run's own command and store, as quoted strings; a variable the command sets to a secret is read from
+the repository's secrets (`env:`), and any other secret is written `…`, to replace (the app's Copy CI step alike).
 
 | Step | Does |
 |---|---|

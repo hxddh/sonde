@@ -202,6 +202,12 @@ export function bytesLine(run: RunPoint | undefined, base: RunPoint | null | und
   return moved > 1 << 20 && moved > a / 10 ? [t("history.bytesRead", { a: bytes(a), b: bytes(b) })] : [];
 }
 
+/** The CI step Copy CI step copies: with a secret left `…` in its command, a YAML comment over it that says to
+ * replace it (the step itself writes none: a variable set to one is the repository's secret, in its `env`). */
+export function ciStep(ci: { step: string; hidden?: boolean }): string {
+  return ci.hidden ? `# ${t("history.ciHidden")}\n${ci.step}` : ci.step;
+}
+
 /** The CI loop in a line: the `sonde.toml` that holds the program and what it holds it to, its limits by their own
  * names ("Held by ~/proj/sonde.toml · max-errors 2 · max-waiting 2 s · baseline"), or that none does. */
 export function heldSaid(p: HeldBy | null | undefined, /** the program has a baseline run */ baseline: boolean): string {
@@ -247,7 +253,7 @@ function Verdicts(props: { h: ProgramHistory; path: string }) {
         </If>
         {/* the step that makes CI write that comment: the GitHub Action, with the program's command */}
         <If when={props.h.ci}>
-          {(ci) => <Button small variant="ghost" icon="copy" label={t("history.copyCi")} onPress={() => copy(ci().step)} testID="history-copy-ci" />}
+          {(ci) => <Button small variant="ghost" icon="copy" label={t("history.copyCi")} onPress={() => copy(ciStep(ci()))} testID="history-copy-ci" />}
         </If>
       </Notice>
       <If when={open()}>
@@ -392,7 +398,7 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
       const x = h.error() ? null : h();
       const ci = x?.ci;
       if (!x || !ci) return [];
-      return [{ id: "history-copy-ci", label: t("history.copyCi"), icon: "copy" as const, run: () => copy(ci.step) }, ...(!x.project ? [{ id: "history-copy-init", label: t("history.copyInit"), icon: "copy" as const, run: () => copy(ci.init) }] : [])];
+      return [{ id: "history-copy-ci", label: t("history.copyCi"), icon: "copy" as const, run: () => copy(ciStep(ci)) }, ...(!x.project ? [{ id: "history-copy-init", label: t("history.copyInit"), icon: "copy" as const, run: () => copy(ci.init) }] : [])];
     },
   );
   const isBase = () => h()?.baseline === props.path;
