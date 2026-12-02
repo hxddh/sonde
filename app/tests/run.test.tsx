@@ -1170,8 +1170,14 @@ async function openWritten(app: Awaited<ReturnType<typeof demo>>, command: strin
   await runCommand(app);
   await runView(app);
   await place(app, "runs");
-  await app.waitFor(`text:${program}`, { timeout: 10000 });
-  await app.press(`text:${program}`);
+  // (dated months ago, below the day's runs: the tests share one data folder, so the list may need scrolling to it)
+  const row = `id:run-list >> text:${program}`;
+  for (let n = 0; n < 30 && !app.shows(row); n++) {
+    await app.scroll("id:run-list", 800);
+    await app.wait(100);
+  }
+  await app.waitFor(row, { timeout: 10000 });
+  await app.press(row);
 }
 
 test("a run another program writes with -o is followed: written again, the run shown is read again in place", async () => {
