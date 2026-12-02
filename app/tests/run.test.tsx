@@ -1184,9 +1184,11 @@ test("a run another program writes with -o is followed: written again, the run s
   const app = await demo();
   await openWritten(app, followCommand("follow-agent.sonde", runText(20, "python follow_agent.py", "2026-05-01T09:00:00Z"), runText(45, "python follow_agent.py", "2026-05-01T09:05:00Z"), 14), "follow_agent.py");
   await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
-  // the agent runs its program again, writing the same file: the run shown follows it, nothing pressed
-  await app.waitFor("label:/^Requests: 45(,|$)/", { timeout: 30000 });
-  expect(app.shows("id:run-changed")).toBe(false);
+  // the agent runs its program again, writing the same file: the run shown follows it, nothing pressed (read again in
+  // place, not a notice: were one said, what kept the pane from rest is named)
+  await app.waitUntil(() => app.shows("label:/^Requests: 45(,|$)/") || app.shows("id:run-changed"), { timeout: 30000 });
+  const open = ["clear-filter", "inspector", "split-table", "compare", "operation-detail", "record-detail"].filter((id) => app.shows(`id:${id}`));
+  expect(app.shows("id:run-changed") ? `a notice, not a reload; open: ${open.join(", ") || "nothing named"}` : "read again").toBe("read again");
   // its operations are the new file's, a page and an operation alike
   await app.press("id:operations >> text:/data\\/part-0003/ >> nth=0");
   await app.waitFor("id:operation-detail");
