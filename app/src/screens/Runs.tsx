@@ -16,7 +16,7 @@ import { count, duration, moments } from "../format";
 import { t } from "../i18n";
 import { analysis } from "../analysis";
 import { pagedOperations } from "../paged";
-import { api } from "../native";
+import { api, asError } from "../native";
 import { applyDemoFix, isDemoJob } from "../demo";
 import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, notify, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
 import type { Diagnosis, LogLine, Observation, RunInfo, RunView, StatusPick } from "../types";
@@ -37,17 +37,19 @@ import { ConfirmRunDialog } from "../ui/external";
 import type { Confirmed } from "../types";
 import { SinceRun, sinceLastOf, statesOf } from "../ui/fixloop";
 import { type GroupBy, GROUP_BY, SplitTable } from "../ui/split";
-import { latencyWords, statusWords, TimePane } from "../ui/profile";
+import { callerWords, latencyWords, statusWords, TimePane } from "../ui/profile";
 import type { SignalId } from "../signals";
 import { RunShape, SHAPE_STRIP, TICK_ROOM, faultMoments, began } from "../ui/plots";
 import { RecordDetail } from "../ui/request";
 import { type Range, rangeOnOpen, rangeParam, shownRange } from "../range";
-import { busy, lastRun, recordingPath, running, runAgain, stop, stoppable } from "../run";
+import { busy, lastRun, recordingPath, running, runAgain, stop, stoppable, stoppedRun } from "../run";
 import { NewRun, NoRequests, ProgramTerminal } from "./Run";
 
 type Pane = "operations" | "output" | "time" | "runs";
 
 const program = programOf;
+/** How often a run's file written by another program (`sonde run -o`, an agent's) is looked at: a stat, never a read. */
+const FOLLOW_MS = 1500;
 
 /** How many operations "Copy operations as a table" takes: what a paste into a sheet or a ticket holds well. */
 const COPY_ROWS = 20000;
@@ -82,6 +84,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const status = signal<StatusPick | null>(null);
   const latency = signal<[number, number | null] | null>(null);
   const prefix = signal<string | null>(null);
+  // a caller chosen (Group by's row, a finding's line of code, a request's): the operations it sent a request of
+  const caller = signal<string | null>(null);
   const compareWith = signal<string | null>(null);
   const replaying = signal(false);
   const tryingFaults = signal(false);
@@ -97,11 +101,13 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   let opsRef: DataTableRef | undefined;
   let outRef: DataTableRef | undefined;
 
-  // read again as it grows, and when a trial of it ends (what broke is among its findings)
-  const read = analysis(() => props.path, () => `${props.tick()}:${trialsKept()}`);
+  // its file written again by another program (`-o`) and read again here: each time, one more
+  const reloads = signal(0);
+  // read again as it grows, when a trial of it ends (what broke is among its findings), and when its file is another
+  const read = analysis(() => props.path, () => `${props.tick()}:${trialsKept()}:${reloads()}`);
   const view = read.view;
-  // the run against its program's run before: its findings' states, what was fixed
-  const since = sinceLastOf(() => props.path, () => recordingPath() === props.path);
+  // the run against its program's run before: its findings' states, what was fixed (read again with the file)
+  const since = sinceLastOf(() => props.path, () => recordingPath() === props.path, reloads);
   // a trial's run: the clean run it is judged against, for the Time pane to draw it over
   const clean = analysis(() => view()?.trial?.clean ?? null);
   // the program's budget, for the Time pane's lines: read once per run shown
@@ -110,7 +116,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const box = signal({ w: 1000, h: 760 });
   // its output, read off the interface's thread (a large run is read whole the first time), again as it grows
   const linesRead = resource(
-    computed(() => `${props.tick()}\n${props.path}`),
+    computed(() => `${props.tick()}:${reloads()}\n${props.path}`),
     async () => {
       const path = untracked(() => props.path);
       // (read while the program still ran: more may come)
@@ -133,6 +139,10 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const live = () => recordingPath() === props.path;
   // a run opens on its operations; a program running now on its Output, its terminal
   const pane = signal<Pane>(untracked(live) ? "output" : "operations");
+  // Stop pressed on it: what it did up to then, to diagnose — its operations and findings, not its terminal
+  effect(() => {
+    if (!live() && stoppedRun() === props.path) untracked(() => batch(() => (pane() === "output" && pane.set("operations"), stoppedRun.set(null))));
+  });
   // a run with no output (a program that ended having printed nothing) has no Output to stay on: once its lines are
   // read after it ended (not before: a read while it ran, or one under way as it ends, says nothing of its last lines)
   effect(() => {
@@ -183,7 +193,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
 
   // its operations: the first page with the view, the rest in pages as the table scrolls,
   // sorted and narrowed where they are kept (a run of a hundred thousand is never whole here)
-  const source = pagedOperations(() => props.path, view);
+  // (each ask names the version of the file the view is of: one written again since is refused, and read again)
+  const source = pagedOperations(() => props.path, view, { stamp: () => (live() ? null : (view()?.stamp ?? null)), onChanged: () => fileMoved() });
   // the operation chosen, whole (every request's id): read once per choice, and again when the run is
   const episode = computed(() => {
     const i = op();
@@ -246,10 +257,11 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     const st = status();
     const lat = latency();
     const pre = prefix();
-    // a finding, a slice, a kind, an answer, a latency or a prefix chosen narrows the operations: they show, not their groups
-    if (f !== null || w || k !== null || st || lat || pre !== null) untracked(() => groupBy.set("none"));
+    const by = caller();
+    // a finding, a slice, a kind, an answer, a latency, a prefix or a caller chosen narrows the operations: they show, not their groups
+    if (f !== null || w || k !== null || st || lat || pre !== null || by !== null) untracked(() => groupBy.set("none"));
     untracked(() => {
-      const { finding: _, slice: __, kind: ___, failed: ____, status: _st, latency: _lat, prefix: _pre, ...kept } = source.query();
+      const { finding: _, slice: __, kind: ___, failed: ____, status: _st, latency: _lat, prefix: _pre, caller: _by, ...kept } = source.query();
       source.ask({
         ...kept,
         ...(f === null ? {} : { finding: f }),
@@ -259,9 +271,13 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
         ...(st ? { status: st } : {}),
         ...(lat ? { latency: lat } : {}),
         ...(pre === null ? {} : { prefix: pre }),
+        ...(by === null ? {} : { caller: by }),
       });
     });
   });
+  /** A caller pressed (Group by's row, a finding's line, a request's): the operations it sent a request of, on
+   * Operations; pressed again, let go. */
+  const chooseCaller = (place: string) => batch(() => (caller.set(caller() === place ? null : place), pane() !== "output" && pane.set("operations")));
 
   const chooseOperation = (i: number) => {
     // the inspector opening moves the table over, smoothly
@@ -441,7 +457,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
             void source
               .first(COPY_ROWS)
               .then(({ rows, total }) => copy(operationsText(v, rows), total > rows.length ? t("runs.copiedFirst", { n: rows.length, of: total }) : undefined))
-              .catch(report);
+              // (a file written again since: the pane reads it again, or says so)
+              .catch((e) => void (asError(e).kind !== "changed" && report(e)));
         },
       },
       // a run written elsewhere (`-o`) is listed and opened here, never renamed or removed: its file is its writer's
@@ -458,13 +475,13 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
         </If>
       }
     >
-      {(r) => <RecordDetail path={props.path} record={r()} onBack={() => rec.set(null)} onRecord={chooseRequest} runStart={view()?.span?.start} />}
+      {(r) => <RecordDetail path={props.path} record={r()} onBack={() => rec.set(null)} onRecord={chooseRequest} runStart={view()?.span?.start} onCaller={chooseCaller} caller={caller()} />}
     </If>
   );
 
   let opsAnchor: ViewRef | undefined;
   // Group by, from the operations' title: each operation, or the operations split by a dimension
-  const groupTo = (g: GroupBy) => batch(() => (g !== "none" && (filter.set(null), stretch.set(null), kind.set(null), status.set(null), latency.set(null), prefix.set(null)), groupBy.set(g)));
+  const groupTo = (g: GroupBy) => batch(() => (g !== "none" && (filter.set(null), stretch.set(null), kind.set(null), status.set(null), latency.set(null), prefix.set(null), caller.set(null)), groupBy.set(g)));
   const groupMenu = () => GROUP_BY.map((g) => ({ label: t(`split.by.${g}`), checked: groupBy() === g, onSelect: () => groupTo(g) }));
   // (each part is given the view as an accessor and reads it where it draws: a live run's
   // pane is not rebuilt each second, so a stretch zoomed to or a finding chosen stays)
@@ -569,6 +586,10 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       // (a run a sonde.toml can hold: a file imported or a replay is held to no expect)
       onExpect={heldByCheck(view()!.header.command) ? (o) => copy(`expect = { ${JSON.stringify(o.identity)} = ${JSON.stringify(t("expect.reason"))} }`, t("expect.copied")) : undefined}
       onOpenCode={(place) => api.runs.openCode(props.path, place).catch(report)}
+      // a line of the program (an imported log's requester): the operations it sent
+      onCaller={chooseCaller}
+      caller={caller()}
+      requesters={!!view()!.requesters}
       // the demo's job: its fix applied to its code, and run again
       onApply={isDemoJob(view()) ? () => void applyDemoFix() : undefined}
     />
@@ -580,7 +601,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     </If>
   );
   const body = (v: () => RunView) => {
-    if (pane() === "time") return <TimePane view={v()} groupBy={groupBy() === "none" ? null : (groupBy() as Exclude<GroupBy, "none">)} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} status={status()} onStatus={(x) => batch(() => (status.set(x), x !== null && pane.set("operations")))} latency={latency()} onLatency={(x) => batch(() => (latency.set(x), x !== null && pane.set("operations")))} prefix={prefix()} onPrefix={(x) => batch(() => (prefix.set(x), x !== null && pane.set("operations")))} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} />;
+    if (pane() === "time") return <TimePane view={v()} live={live()} groupBy={groupBy() === "none" ? null : (groupBy() as Exclude<GroupBy, "none">)} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} status={status()} onStatus={(x) => batch(() => (status.set(x), x !== null && pane.set("operations")))} latency={latency()} onLatency={(x) => batch(() => (latency.set(x), x !== null && pane.set("operations")))} prefix={prefix()} onPrefix={(x) => batch(() => (prefix.set(x), x !== null && pane.set("operations")))} onCaller={chooseCaller} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} />;
     if (pane() === "runs" && !v().trial) return <HistoryPane path={props.path} onOpen={open} onTrials={(only) => batch(() => { trialOnly.set(only); tryingFaults.set(true); })} />;
     // a run that ended having sent nothing, whichever way it was opened: how to point its program at sonde
     if (!live() && v().operationsTotal === 0) return <NoRequests command={v().header.command ?? ""} endpoint={v().header.endpoint} last={lastRun()?.path === props.path ? lastRun() : null} />;
@@ -602,7 +623,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
         {strip(v)}
         {findings(v)}
         <If when={groupBy() !== "none"} else={operations(v)}>
-          <SplitTable path={props.path} by={groupBy() as Exclude<GroupBy, "none">} onKind={(k) => kind.set(k)} />
+          <SplitTable path={props.path} by={groupBy() as Exclude<GroupBy, "none">} onKind={(k) => kind.set(k)} onCaller={chooseCaller} />
         </If>
       </View>
     );
@@ -655,7 +676,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const picked = () => {
     const st = status();
     const lat = latency();
-    return [kind(), st ? statusWords(st) : null, lat ? latencyWords(lat) : null, prefix()].filter((x): x is string => !!x);
+    const by = caller();
+    return [kind(), st ? statusWords(st) : null, lat ? latencyWords(lat) : null, prefix(), by !== null ? callerWords(by, !!view()?.requesters) : null].filter((x): x is string => !!x);
   };
   const filterNote = () => {
     const v = view();
@@ -669,13 +691,65 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     return [...by, failedIn() ? t("runs.failedOnly") : null, w ? `+${duration(w[0])} – +${duration(w[1])}` : null, of].filter(Boolean).join(" · ");
   };
   /** Lets go of everything that narrows the operations: the chip's ✕, Escape, the palette. */
-  const clearFilter = () => batch(() => (filter.set(null), stretch.set(null), kind.set(null), failedIn.set(null), status.set(null), latency.set(null), prefix.set(null)));
+  const clearFilter = () => batch(() => (filter.set(null), stretch.set(null), kind.set(null), failedIn.set(null), status.set(null), latency.set(null), prefix.set(null), caller.set(null)));
   const filtered = () => filterNote() !== null;
   // Escape lets it go where nothing else has Escape: no dialog, no inspector, no comparison open
   const escapes = () => filtered() && !inspecting() && !compareWith() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
   // (heard wherever the focus is, before a focused view's own Escape, and passed on to it: on Linux the keyboard
   // rests in a field, FocusRest, when no other has it, and the operations table may have it as a pane opens)
   keymap.bind("escape", () => void (untracked(escapes) && clearFilter()), { when: "always", passThrough: true, overFocused: true });
+
+  // A run's file another program writes (`sonde run -o`, an agent's; any file opened from elsewhere), followed: its
+  // version looked at every second or so while the window is there (a stat, never a read), and once it is another
+  // that has stayed so and is whole, the run read again in place — where the reader is at rest; else said, with
+  // its Reload. (The app's own run, recorded now, grows by its tick; one it finished does not change.)
+  const follows = () => !live() && (!!view()?.external || !!info()?.elsewhere || !info());
+  /** Nothing chosen, narrowed, grouped or open over the run: reading it again moves nothing under its reader. */
+  const atRest = () => !filtered() && !inspecting() && groupBy() === "none" && !compareWith() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
+  /** The file is another than the view's, and not read again yet: said, with its Reload. */
+  const moved = signal(false);
+  // the version asked for last, and one seen once, waiting to be seen again (a file still being written moves on)
+  let asked: string | null = null;
+  let seen: string | null = null;
+  const reload = () =>
+    batch(() => {
+      moved.set(false);
+      reloads.set(reloads() + 1);
+    });
+  function fileMoved(now?: string) {
+    untracked(() => {
+      if (now !== undefined) asked = now;
+      if (atRest()) reload();
+      else moved.set(true);
+    });
+  }
+  const followTimer = setInterval(() => {
+    if (away() || !untracked(follows)) return;
+    const v = untracked(view);
+    if (!v?.stamp) return;
+    let now: { stamp: string; complete: boolean } | null = null;
+    try {
+      now = api.runs.stamp(props.path);
+    } catch {
+      return;
+    }
+    // (gone: the pane says so when it is next read; the same as shown, or as asked for already: nothing)
+    if (!now || now.stamp === v.stamp || now.stamp === asked) return void (seen = null);
+    // written again, whole, and still so a moment later: another version to read
+    if (!now.complete || now.stamp !== seen) return void (seen = now.stamp);
+    seen = null;
+    fileMoved(now.stamp);
+  }, FOLLOW_MS);
+  cleanup(() => clearInterval(followTimer));
+  // read again: what was asked for is what is shown, and nothing waits to be said
+  effect(() => {
+    const v = view();
+    if (v?.stamp && v.stamp === asked) untracked(() => moved.set(false));
+  });
+  // the reader back at rest (the filter let go, the inspector closed) with a newer file waiting: read it now
+  effect(() => {
+    if (moved() && atRest()) untracked(reload);
+  });
   // (a run's own window has no palette)
   if (!props.inWindow)
     offerCommands(
@@ -705,6 +779,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // how the program ended, where that is news: stopped, or an exit other than 0 (the run it ran as)
   const exitNote = () => (
     <If when={lastRun()?.path === props.path && (lastRun()!.killed || lastRun()!.exit !== 0) ? lastRun() : null}>
+      {/* (stopped: a partial run, what the program did up to Stop) */}
       {(r) => <Notice testID="run-exit" tone="warn" text={r().killed ? t("run.stoppedNote") : t("run.exitNote", { code: `${r().exit ?? "?"}` })} />}
     </If>
   );
@@ -716,6 +791,12 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
         <RunHeader view={v()} actions={actions} onSignal={showSignal}>
           {trialNote(v)}
           {exitNote()}
+          {/* its file written again by another program while the reader was at something: said, with the way to read it */}
+          <If when={moved()}>
+            <Notice testID="run-changed" icon="refresh-cw" text={t("runs.changedNote")}>
+              <Button small variant="outline" icon="refresh-cw" label={t("runs.reload")} onPress={reload} testID="run-reload" />
+            </Notice>
+          </If>
           {/* what changed since the program's run before, in a sentence, on every pane; Compare opens the
               two side by side */}
           <If when={!v().trial}>

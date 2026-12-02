@@ -488,9 +488,28 @@ static CACHE: std::sync::LazyLock<Mutex<std::collections::HashMap<PathBuf, Cache
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 static USE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn stamp(path: &Path) -> Result<(u64, Option<std::time::SystemTime>), String> {
+/// A version of a run's file: its length and when it was last written.
+type Stamp = (u64, Option<std::time::SystemTime>);
+
+fn stamp(path: &Path) -> Result<Stamp, String> {
     let m = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((m.len(), m.modified().ok()))
+}
+
+/// A [`Stamp`] as the interface holds it (`"<len>:<ns>"`): the version of
+/// the file a view was read from, given back with each page asked of it.
+fn stamp_text(s: &Stamp) -> String {
+    let ns =
+        s.1.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+    format!("{}:{ns}", s.0)
+}
+
+/// The refusal of a page or an operation asked of a version of the file
+/// that is no longer there (`kind: "changed"`): another program wrote the
+/// file again since its view was read. The interface reads the view again.
+fn changed(path: &str) -> String {
+    json!({ "kind": "changed", "message": format!("{path} changed since it was read") }).to_string()
 }
 
 /// A run past this size on disk is kept lean: about two hundred
@@ -551,6 +570,11 @@ fn record_from_file(path: &Path, s: &RunFile, id: u64) -> Result<Option<reqlog::
 }
 
 fn cached_run(path: &str) -> Result<(Arc<RunFile>, bool), String> {
+    cached_stamped(path).map(|(s, lean, _)| (s, lean))
+}
+
+/// [`cached_run`], with the version of the file it is of.
+fn cached_stamped(path: &str) -> Result<(Arc<RunFile>, bool, Stamp), String> {
     let p = Path::new(path);
     let now = stamp(p)?;
     let used = USE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -562,7 +586,7 @@ fn cached_run(path: &str) -> Result<(Arc<RunFile>, bool), String> {
         match cache.get_mut(p) {
             Some(c) if c.stamp == now => {
                 c.used = used;
-                return Ok((c.run.clone(), c.lean));
+                return Ok((c.run.clone(), c.lean, now));
             }
             // a live recording that grew: read only what it appended (taken
             // out of the cache so that, unshared, it grows without a copy)
@@ -628,14 +652,37 @@ fn cached_run(path: &str) -> Result<(Arc<RunFile>, bool), String> {
             analysis: None,
         },
     );
-    Ok((run, lean))
+    Ok((run, lean, now))
 }
 
 /// A run and what it amounts to (its operations, findings, signals),
 /// worked out once per version of the file: every view of it, and every
 /// page of its operations, is a look at this.
 fn analysis_of(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>), String> {
-    let s = open_run(path)?;
+    analysis_stamped(path).map(|(s, a, _)| (s, a))
+}
+
+/// [`analysis_of`] the version of the file a view was read from (`stamp`,
+/// [`stamp_text`]; none: whatever is there now, a live run's): refused as
+/// [`changed`] once the file is another, so a page is never of a newer
+/// file than the view it is shown under.
+fn analysis_at(path: &str, at: Option<&str>) -> Result<(Arc<RunFile>, Arc<Analysis>), String> {
+    // (asked first: a file written again is not read whole only to be refused)
+    if let Some(want) = at
+        && stamp_text(&stamp(Path::new(path))?) != want
+    {
+        return Err(changed(path));
+    }
+    let (s, a, now) = analysis_stamped(path)?;
+    match at {
+        Some(want) if stamp_text(&now) != want => Err(changed(path)),
+        _ => Ok((s, a)),
+    }
+}
+
+/// [`analysis_of`], with the version of the file it is of.
+fn analysis_stamped(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Stamp), String> {
+    let (s, _, now) = cached_stamped(path)?;
     let p = Path::new(path);
     if let Some(a) = CACHE
         .lock()
@@ -643,7 +690,7 @@ fn analysis_of(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>), String> {
         .filter(|c| Arc::ptr_eq(&c.run, &s))
         .and_then(|c| c.analysis.clone())
     {
-        return Ok((s, a));
+        return Ok((s, a, now));
     }
     let a = Arc::new(Analysis::of(
         &s,
@@ -654,14 +701,16 @@ fn analysis_of(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>), String> {
     {
         c.analysis = Some(a.clone());
     }
-    Ok((s, a))
+    Ok((s, a, now))
 }
 
 /// What [`Runs::view`] returns: the totals, the findings and the first
 /// page of operations, built from the analysis kept.
 fn view_of(path: &str) -> Result<JsonValue, String> {
-    let (s, a) = analysis_of(path)?;
+    let (s, a, at) = analysis_stamped(path)?;
     let mut view = a.view(path, &s.header);
+    // the version of the file it is of: given back with every page asked of it
+    view.insert("stamp".into(), json!(stamp_text(&at)));
     // the SDK that sent most of its requests ("boto3 1.34"), for the header
     view.insert(
         "sdk".into(),
@@ -714,6 +763,26 @@ fn stretch_of(
         )
     });
     json!({ "summary": to_json(summary), "profile": to_json(profile), "signals": to_json(signals) })
+}
+
+/// Whether a run's file of `len` bytes is whole: compressed (a finished
+/// run), or ending on a complete line (one written as it goes, between
+/// two records).
+fn whole(path: &Path, len: u64) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    if len == 0 {
+        return false;
+    }
+    if sonde_analysis::run::is_compressed(path) {
+        return true;
+    }
+    let mut last = [0u8; 1];
+    std::fs::File::open(path)
+        .and_then(|mut f| {
+            f.seek(SeekFrom::Start(len - 1))?;
+            f.read_exact(&mut last)
+        })
+        .is_ok_and(|_| last[0] == b'\n')
 }
 
 /// A page's query as the interface sends it.
@@ -2109,21 +2178,36 @@ impl Runs {
 
     /// A range of a run's operations, sorted and narrowed as the table
     /// asks: `{ total, offset, rows }`.
-    pub async fn episodes(path: String, query: JsonValue) -> Result<JsonValue, String> {
+    /// `stamp`, here and in what follows: the view's (`stamp`), so that a
+    /// file written again since is refused (`kind: "changed"`), not read
+    /// as though it were the one shown; none for a run still recorded.
+    pub async fn episodes(
+        path: String,
+        query: JsonValue,
+        stamp: Option<String>,
+    ) -> Result<JsonValue, String> {
         let q = query_of(query)?;
-        tokio::task::spawn_blocking(move || Ok(analysis_of(&path)?.1.page(&q)))
+        tokio::task::spawn_blocking(move || Ok(analysis_at(&path, stamp.as_deref())?.1.page(&q)))
             .await
             .map_err(err_msg)?
     }
 
     /// One operation, with every one of its requests' ids.
-    pub fn episode(path: String, index: f64) -> Result<JsonValue, String> {
-        Ok(to_json(analysis_of(&path)?.1.episode(index as usize)))
+    pub fn episode(path: String, index: f64, stamp: Option<String>) -> Result<JsonValue, String> {
+        Ok(to_json(
+            analysis_at(&path, stamp.as_deref())?
+                .1
+                .episode(index as usize),
+        ))
     }
 
     /// The operation a request belongs to (its index).
-    pub fn episode_of(path: String, record_id: f64) -> Result<Option<f64>, String> {
-        Ok(analysis_of(&path)?
+    pub fn episode_of(
+        path: String,
+        record_id: f64,
+        stamp: Option<String>,
+    ) -> Result<Option<f64>, String> {
+        Ok(analysis_at(&path, stamp.as_deref())?
             .1
             .episode_of(record_id as u64)
             .map(|i| i as f64))
@@ -2131,19 +2215,43 @@ impl Runs {
 
     /// The row the table shows an operation at under a query; -1 when the
     /// query leaves it out.
-    pub fn episode_row(path: String, query: JsonValue, index: f64) -> Result<f64, String> {
-        Ok(analysis_of(&path)?
+    pub fn episode_row(
+        path: String,
+        query: JsonValue,
+        index: f64,
+        stamp: Option<String>,
+    ) -> Result<f64, String> {
+        Ok(analysis_at(&path, stamp.as_deref())?
             .1
             .row_of(&query_of(query)?, index as usize)
             .map_or(-1.0, |r| r as f64))
     }
 
     /// The operations running at a moment (an output line's), else the nearest.
-    pub fn episodes_at(path: String, time: String) -> Result<JsonValue, String> {
+    pub fn episodes_at(
+        path: String,
+        time: String,
+        stamp: Option<String>,
+    ) -> Result<JsonValue, String> {
         let at = chrono::DateTime::parse_from_rfc3339(&time)
             .map_err(err_msg)?
             .with_timezone(&chrono::Utc);
-        Ok(to_json(analysis_of(&path)?.1.episodes_at(at)))
+        Ok(to_json(
+            analysis_at(&path, stamp.as_deref())?.1.episodes_at(at),
+        ))
+    }
+
+    /// The version of a run's file there now (`stamp`, as a view carries
+    /// it) and whether it is whole (`complete`: compressed, a finished run;
+    /// or ending on a complete line): what the app polls to follow a file
+    /// another program writes (`sonde run -o`), a stat and a byte or two,
+    /// never the file read. Null when there is no such file.
+    pub fn stamp(path: String) -> JsonValue {
+        let p = Path::new(&path);
+        let Ok(now) = stamp(p) else {
+            return JsonValue::Null;
+        };
+        json!({ "stamp": stamp_text(&now), "complete": whole(p, now.0) })
     }
 
     /// A range of the operations a finding is about (the view lists the first).
@@ -4039,24 +4147,30 @@ mod tests {
         assert_eq!(query_of(JsonValue::Null).unwrap(), Default::default());
         assert!(query_of(json!({ "sort": "colour" })).is_err());
         assert_eq!(
-            Runs::episode(p.clone(), 700.0).unwrap()["records"],
+            Runs::episode(p.clone(), 700.0, None).unwrap()["records"],
             json!([701])
         );
-        assert_eq!(Runs::episode(p.clone(), 7000.0).unwrap(), JsonValue::Null);
-        assert_eq!(Runs::episode_of(p.clone(), 701.0).unwrap(), Some(700.0));
-        assert_eq!(Runs::episode_of(p.clone(), 7001.0).unwrap(), None);
+        assert_eq!(
+            Runs::episode(p.clone(), 7000.0, None).unwrap(),
+            JsonValue::Null
+        );
+        assert_eq!(
+            Runs::episode_of(p.clone(), 701.0, None).unwrap(),
+            Some(700.0)
+        );
+        assert_eq!(Runs::episode_of(p.clone(), 7001.0, None).unwrap(), None);
         let backwards = json!({ "descending": true });
         assert_eq!(
-            Runs::episode_row(p.clone(), backwards.clone(), 0.0).unwrap(),
+            Runs::episode_row(p.clone(), backwards.clone(), 0.0, None).unwrap(),
             1199.0
         );
         assert_eq!(
-            Runs::episode_row(p.clone(), json!({ "failed": true }), 0.0).unwrap(),
+            Runs::episode_row(p.clone(), json!({ "failed": true }), 0.0, None).unwrap(),
             -1.0
         );
-        let at = Runs::episodes_at(p.clone(), "2023-11-14T22:13:20.050Z".into()).unwrap();
+        let at = Runs::episodes_at(p.clone(), "2023-11-14T22:13:20.050Z".into(), None).unwrap();
         assert_eq!(at, json!([0]), "the first request was under way then");
-        assert!(Runs::episodes_at(p.clone(), "then".into()).is_err());
+        assert!(Runs::episodes_at(p.clone(), "then".into(), None).is_err());
     }
 
     #[test]
@@ -4131,6 +4245,65 @@ mod tests {
         assert_eq!(b["summary"]["requests"], 2, "grown: analysed again");
         assert_eq!(b["operationsTotal"], 2);
         assert!(Arc::ptr_eq(&open_run(&p).unwrap(), &open_run(&p).unwrap()));
+    }
+
+    /// [`Runs::episodes`], as its blocking part answers it.
+    fn page_now(path: &str, stamp: Option<&str>) -> Result<JsonValue, String> {
+        Ok(analysis_at(path, stamp)?.1.page(&Default::default()))
+    }
+
+    #[test]
+    fn a_page_of_a_file_written_again_since_its_view_is_refused_as_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.sonde");
+        many(&path, 30);
+        sonde_analysis::run::compress(&path).unwrap();
+        let p = path.to_string_lossy().into_owned();
+        let v = view_of(&p).unwrap();
+        let at = v["stamp"].as_str().unwrap().to_string();
+        // the bridge's stamp is the view's while the file stands, and the file is whole
+        let now = Runs::stamp(p.clone());
+        assert_eq!(now["stamp"], json!(at));
+        assert_eq!(now["complete"], true);
+        assert!(Runs::stamp(dir.path().join("none.sonde").to_string_lossy().into()).is_null());
+        // asked of the version the view is of: answered
+        assert_eq!(
+            Runs::episode(p.clone(), 3.0, Some(at.clone())).unwrap()["records"],
+            json!([4])
+        );
+        assert_eq!(
+            Runs::episode_of(p.clone(), 4.0, Some(at.clone())).unwrap(),
+            Some(3.0)
+        );
+        // another program writes the file again (`sonde run -o`, an agent's): another run
+        std::fs::remove_file(&path).unwrap();
+        many(&path, 12);
+        sonde_analysis::run::compress(&path).unwrap();
+        assert_ne!(Runs::stamp(p.clone())["stamp"], json!(at));
+        // a page, an operation, a request's operation, a row, a moment: refused, never the new file's
+        let refused = |r: Result<JsonValue, String>| {
+            let e: JsonValue = serde_json::from_str(&r.expect_err("refused")).unwrap();
+            assert_eq!(e["kind"], "changed", "{e}");
+        };
+        refused(Runs::episode(p.clone(), 3.0, Some(at.clone())));
+        refused(Runs::episode_of(p.clone(), 4.0, Some(at.clone())).map(|x| json!(x)));
+        refused(
+            Runs::episode_row(p.clone(), JsonValue::Null, 0.0, Some(at.clone())).map(|x| json!(x)),
+        );
+        refused(Runs::episodes_at(
+            p.clone(),
+            "2023-11-14T22:13:20.050Z".into(),
+            Some(at.clone()),
+        ));
+        refused(page_now(&p, Some(&at)));
+        // the view read again is of the new file, and its pages are answered
+        let again = view_of(&p).unwrap();
+        assert_eq!(again["operationsTotal"], 12);
+        let fresh = again["stamp"].as_str().unwrap();
+        assert_ne!(fresh, at);
+        assert_eq!(page_now(&p, Some(fresh)).unwrap()["total"], 12);
+        // a live run's pages (no stamp) are of whatever is there
+        assert_eq!(page_now(&p, None).unwrap()["total"], 12);
     }
     /// A run of `command` in `dir` (a runs directory) with these
     /// records, and the trial of it under `scenario` in `dir/trials`.

@@ -1080,3 +1080,123 @@ test("a run opened from a file starts nothing until its command, shown whole, is
   await app.waitUntil(() => runs() === before + 2, { timeout: 30000 });
   await runView(app);
 }, 120000);
+
+test("Stop is to diagnose: the stopped run turns from its terminal to its operations, said to be partial", async () => {
+  const app = await demo();
+  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -o /dev/null $AWS_ENDPOINT_URL/demo/README.md";
+  // (it prints: its Output has lines to stay on, so only Stop turns the pane)
+  await app.type("id:run-command", `for i in $(seq 200); do echo part $i; ${get}; sleep 0.2; done`);
+  await runCommand(app);
+  await app.waitFor("id:run-terminal", { timeout: 15000 });
+  await app.waitFor("id:run-summary", { timeout: 10000 });
+  await app.wait(1500);
+  await app.press("id:run-stop");
+  await app.waitFor("id:run-stop", { state: "gone", timeout: 15000 });
+  // what it did up to Stop: its findings and operations; its Output still a tab away
+  await app.waitFor("id:operations", { timeout: 10000 });
+  expect(app.shows("id:run-terminal")).toBe(false);
+  expect(app.shows("id:output")).toBe(false);
+  await app.waitFor("text:Stopped before the program ended: a partial run, what it did up to Stop", { timeout: 10000 });
+  await app.waitUntil(() => app.enabled("id:run-pane-mode-output"), { timeout: 10000 });
+}, 90000);
+
+/** A run's text with a line of code named on each request (`x-sonde-caller`): odd ids from one line, even from another. */
+const withCallers = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => {
+      if (!line.includes('"requestHeaders"')) return line;
+      const r = JSON.parse(line);
+      r.requestHeaders.push({ name: "x-sonde-caller", value: r.id % 2 ? "etl.py:12 read_part" : "etl.py:30 check_part" });
+      return JSON.stringify(r);
+    })
+    .join("\n");
+
+test("a caller narrows the operations through the one chip: Group by's row, a request's line; Escape lets go", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "callers.sonde", withCallers(runText(40, "python etl.py", "2026-04-01T10:00:00Z")));
+  // a row of Group by's "Code line" pressed: that caller's operations, said on the chip
+  await app.press("id:group-by");
+  await app.chooseMenuItem("Code line");
+  await app.waitFor("id:split-table", { timeout: 10000 });
+  await app.press("id:split-table >> text:etl.py:12 read_part");
+  await app.waitFor("id:operations");
+  await app.waitFor("text:/^From etl\\.py:12 read_part · 20 of \\d+ operations$/", { timeout: 5000 });
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
+  // a request's inspector says who sent it, in one line: pressed, the same narrowing
+  await app.press("id:operations >> text:/data\\/part-0002/ >> nth=0");
+  await app.waitFor("id:operation-detail");
+  await app.press("id:op-request-0");
+  await app.waitFor("id:record-caller", { timeout: 5000 });
+  expect(app.shows("id:record-caller >> text:etl.py:30 check_part")).toBe(true);
+  await app.press("id:record-caller");
+  await app.waitFor("text:/^From etl\\.py:30 check_part · 20 of \\d+ operations$/", { timeout: 5000 });
+  await app.press("id:clear-filter");
+  await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
+  // a run whose requests named no caller has nothing to press
+  await importRun(app, "no-callers.sonde", runText(10, "python plain.py", "2026-04-01T11:00:00Z"));
+  await app.press("id:operations >> text:/data\\/part-0002/ >> nth=0");
+  await app.waitFor("id:operation-detail");
+  await app.press("id:op-request-0");
+  await app.waitFor("id:record-detail");
+  expect(app.shows("id:record-caller")).toBe(false);
+});
+
+/** A command for the command bar that does what an agent's `sonde run -o` does twice: writes a run outside the runs
+ * folder (listed there, `elsewhere`), sends the demo one request so its own run ends and is kept, and `after` seconds
+ * later — from a process of its own, the program long ended — writes the file again with the next run, whole (written
+ * beside it at once, then moved over it). (A test cannot write files itself.) */
+function followCommand(name: string, first: string, then: string, after: number): string {
+  const lines = (text: string) => text.trimEnd().split("\n").map((l) => `'${l}'`).join(" ");
+  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -o /dev/null $AWS_ENDPOINT_URL/demo/README.md";
+  return [
+    `d="$SONDE_DATA_DIR/out" && mkdir -p "$d" "$SONDE_DATA_DIR/runs" && f="$(cd "$d" && pwd -P)/${name}"`,
+    `printf '%s\\n' ${lines(first)} > "$f"`,
+    `printf '%s\\n' ${lines(then)} > "$f.next"`,
+    `printf '{"name":"%s","set":"elsewhere","value":true}\\n' "$f" >> "$SONDE_DATA_DIR/runs/.index.jsonl"`,
+    `(nohup sh -c 'sleep ${after}; mv "$0.next" "$0"' "$f" </dev/null >/dev/null 2>&1 &)`,
+    get,
+  ].join(" && ");
+}
+
+/** Runs `command` from the command bar on the demo, then opens the run it wrote elsewhere, by its program's name. */
+async function openWritten(app: Awaited<ReturnType<typeof demo>>, command: string, program: string) {
+  await app.type("id:run-command", command);
+  await runCommand(app);
+  await runView(app);
+  await place(app, "runs");
+  await app.waitFor(`text:${program}`, { timeout: 10000 });
+  await app.press(`text:${program}`);
+}
+
+test("a run another program writes with -o is followed: written again, the run shown is read again in place", async () => {
+  const app = await demo();
+  await openWritten(app, followCommand("follow-agent.sonde", runText(20, "python follow_agent.py", "2026-05-01T09:00:00Z"), runText(45, "python follow_agent.py", "2026-05-01T09:05:00Z"), 14), "follow_agent.py");
+  await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
+  // the agent runs its program again, writing the same file: the run shown follows it, nothing pressed
+  await app.waitFor("label:/^Requests: 45(,|$)/", { timeout: 30000 });
+  expect(app.shows("id:run-changed")).toBe(false);
+  // its operations are the new file's, a page and an operation alike
+  await app.press("id:operations >> text:/data\\/part-0003/ >> nth=0");
+  await app.waitFor("id:operation-detail");
+}, 120000);
+
+test("a run written again while the reader has it narrowed says so, with its Reload, and is not moved under them", async () => {
+  const app = await demo();
+  await openWritten(app, followCommand("follow-narrowed.sonde", runText(20, "python narrowed.py", "2026-05-02T09:00:00Z"), runText(30, "python narrowed.py", "2026-05-02T09:05:00Z"), 14), "narrowed.py");
+  await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
+  // a kind of request chosen (Group by's row): the operations narrowed, said on the chip
+  await app.press("id:group-by");
+  await app.chooseMenuItem("Kind of request");
+  await app.waitFor("id:split-table", { timeout: 10000 });
+  await app.press("id:split-table >> text:GetObject");
+  await app.waitFor("id:clear-filter", { timeout: 5000 });
+  await app.waitFor("id:run-changed", { timeout: 30000 });
+  expect(app.shows("label:/^Requests: 20(,|$)/")).toBe(true);
+  expect(app.shows("id:clear-filter")).toBe(true);
+  // Reload: the new file, read in place
+  await app.press("id:run-reload");
+  await app.waitFor("label:/^Requests: 30(,|$)/", { timeout: 10000 });
+  await app.waitFor("id:run-changed", { state: "gone", timeout: 5000 });
+}, 120000);

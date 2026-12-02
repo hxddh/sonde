@@ -19,7 +19,7 @@ import { StatusMark } from "./runview";
 /** How many of a key's requests the inspector lists around the one shown. */
 const AROUND = 12;
 
-export function RecordDetail(props: { path: string; record: RequestRecord; onBack?: () => void; /** another request of the key pressed */ onRecord: (id: number) => void; /** the run's start: the request's moment said from it */ runStart?: string | null }) {
+export function RecordDetail(props: { path: string; record: RequestRecord; onBack?: () => void; /** another request of the key pressed */ onRecord: (id: number) => void; /** the run's start: the request's moment said from it */ runStart?: string | null; /** its caller pressed: the operations it sent; `caller` the one chosen */ onCaller?: (place: string) => void; caller?: string | null }) {
   const r = () => props.record;
   const copyAs = (kind: "cli" | "curl") => {
     const text = api.runs.copy(props.path, r().id, kind);
@@ -30,6 +30,8 @@ export function RecordDetail(props: { path: string; record: RequestRecord; onBac
       record={r()}
       onBack={props.onBack}
       runStart={props.runStart}
+      onCaller={props.onCaller}
+      caller={props.caller}
       actions={
         <>
           <Button small variant="outline" icon="copy" label={t("requests.copyCli")} onPress={() => copyAs("cli")} testID="copy-cli" />
