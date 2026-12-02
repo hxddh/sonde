@@ -70,6 +70,10 @@ pub struct Query {
     /// Only the operations with a request under this prefix: a row of the
     /// run's prefixes (`other`: the rest), or a stretch's.
     pub prefix: Option<String>,
+    /// Only the operations with a request from this caller: the place in
+    /// the program's code its `x-sonde-caller` named, or an imported log's
+    /// requester ([`sonde_proxy::callers::caller`]).
+    pub caller: Option<String>,
 }
 
 /// A row of the run's statuses, as a query names it.
@@ -138,6 +142,13 @@ pub struct Analysis {
     folder_at: Vec<u32>,
     folder_ids: Vec<u32>,
     folder_names: Vec<String>,
+    /// The operations each caller sent a request of (the place its
+    /// `x-sonde-caller` named, an imported log's requester), in order: a
+    /// map, not bits, so no caller past the 63rd is folded into another.
+    callers: std::collections::HashMap<String, Vec<u32>>,
+    /// Its callers are an imported log's requesters (no request named a
+    /// place in code): said "requester", not "caller".
+    requesters: bool,
     /// The first operation's start and the last end.
     span: Option<(DateTime<Utc>, DateTime<Utc>)>,
     /// The order last asked for: the next page of it does not sort again.
@@ -296,6 +307,8 @@ impl Analysis {
         let mut folder_of: std::collections::HashMap<(&str, &str), u32> = Default::default();
         let mut folder_at: Vec<u32> = Vec::with_capacity(episodes.len() + 1);
         let mut folder_ids: Vec<u32> = Vec::new();
+        let mut callers: std::collections::HashMap<String, Vec<u32>> = Default::default();
+        let (mut placed, mut requested) = (false, false);
         for (i, e) in episodes.iter().enumerate() {
             folder_at.push(folder_ids.len() as u32);
             let mine = folder_ids.len();
@@ -331,6 +344,16 @@ impl Analysis {
                 });
                 if !folder_ids[mine..].contains(&id) {
                     folder_ids.push(id);
+                }
+                if let Some(c) = sonde_proxy::callers::caller(r) {
+                    match r.rare().requester.as_deref() == Some(c.as_str()) {
+                        true => requested = true,
+                        false => placed = true,
+                    }
+                    let ops = callers.entry(c).or_default();
+                    if ops.last() != Some(&(i as u32)) {
+                        ops.push(i as u32);
+                    }
                 }
             }
         }
@@ -370,6 +393,8 @@ impl Analysis {
             folder_at,
             folder_ids,
             folder_names,
+            callers,
+            requesters: requested && !placed,
             span,
             order: Mutex::new(None),
         }
@@ -466,9 +491,19 @@ impl Analysis {
                 })
                 .collect()
         });
+        // a caller no request named narrows to nothing
+        let caller: Option<&[u32]> = key
+            .caller
+            .as_deref()
+            .map(|c| self.callers.get(c).map_or(&[][..], Vec::as_slice));
         let keep = |i: &u32| {
             let e = &eps[*i as usize];
             let at = *i as usize;
+            if let Some(ops) = caller
+                && ops.binary_search(i).is_err()
+            {
+                return false;
+            }
             if key.failed && *e.outcome() == Outcome::Ok {
                 return false;
             }
@@ -647,6 +682,9 @@ impl Analysis {
         v.insert("month".into(), to(&self.month));
         v.insert("injected".into(), json!(self.injected));
         v.insert("sdk".into(), json!(self.sdk));
+        if self.requesters {
+            v.insert("requesters".into(), json!(true));
+        }
         v.insert("operations".into(), Value::Array(first));
         v.insert("operationsTotal".into(), json!(self.episodes.len()));
         v.insert(
@@ -724,6 +762,56 @@ mod tests {
         );
         // (each row's `tookMs` is as long as its figure: a few bytes either way)
         assert!(big.abs_diff(little) <= PAGE * 4, "{big} against {little}");
+    }
+
+    #[test]
+    fn a_caller_narrows_to_the_operations_it_sent_and_a_requester_is_said_so() {
+        let mut s = run(300);
+        // two places in the code, every third request from the second; the rest name none
+        for r in &mut s.records {
+            let place = match r.id % 3 {
+                0 => "etl/load.py:212 read_manifest",
+                1 => "etl/load.py:40 main",
+                _ => continue,
+            };
+            r.lists_mut()
+                .request_headers
+                .push(reqlog::Header::new("x-sonde-caller", place));
+        }
+        let a = Analysis::of(&s, &RequestPrices::default());
+        let q = |json: Value| -> Query { serde_json::from_value(json).unwrap() };
+        let first = a.page(&q(json!({ "caller": "etl/load.py:212 read_manifest" })));
+        assert_eq!(first["total"], 100);
+        assert!(
+            first["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["records"][0].as_u64().unwrap() % 3 == 0)
+        );
+        assert_eq!(
+            a.page(&q(json!({ "caller": "etl/load.py:40 main" })))["total"],
+            100
+        );
+        // with another narrowing, both hold
+        let both = a.page(&q(
+            json!({ "caller": "etl/load.py:40 main", "kind": "PutObject" }),
+        ));
+        assert!(both["total"].as_u64().unwrap() > 0 && both["total"].as_u64().unwrap() < 100);
+        // a caller no request named: nothing
+        assert_eq!(a.page(&q(json!({ "caller": "nowhere.py:1" })))["total"], 0);
+        assert!(a.view("p", &s.header).get("requesters").is_none());
+        // an imported log's requester: the same narrowing, said as one
+        let mut log = run(20);
+        for r in &mut log.records {
+            r.rare_mut().requester = Some(format!("arn:aws:iam::1:user/u{}", r.id % 2));
+        }
+        let a = Analysis::of(&log, &RequestPrices::default());
+        assert_eq!(
+            a.page(&q(json!({ "caller": "arn:aws:iam::1:user/u1" })))["total"],
+            10
+        );
+        assert_eq!(a.view("p", &log.header)["requesters"], true);
     }
 
     #[test]

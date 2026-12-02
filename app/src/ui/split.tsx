@@ -3,7 +3,8 @@
 // table of groups the Time pane has by kind (`GroupTable`), and one sentence
 // on where the slow and the costly requests are. Read off the interface's
 // thread (`Runs.split`). A kind of request chosen narrows the operations
-// to it.
+// to it, and so does a caller (a line of the program, an imported log's
+// requester).
 
 import { resource, Text, View } from "nsh";
 import { t } from "../i18n";
@@ -12,14 +13,14 @@ import { api } from "../native";
 import type { Split, SplitBy } from "../types";
 import { Icon } from "./icon";
 import { Await } from "./kit";
-import { GroupTable, groupRows } from "./profile";
+import { callerOfRow, GroupTable, groupRows } from "./profile";
 
 export type GroupBy = SplitBy | "none";
 export const GROUP_BY: GroupBy[] = ["none", "kind", "prefix", "size", "caller", "sdk", "status", "key"];
 
 /** The split: its sentence, then a row a group. By kind of request, a row
  * pressed is that kind's operations (`onKind`). */
-export function SplitTable(props: { path: string; by: SplitBy; onKind?: (kind: string) => void }) {
+export function SplitTable(props: { path: string; by: SplitBy; onKind?: (kind: string) => void; /** by caller, a row pressed: that caller's operations */ onCaller?: (place: string) => void }) {
   const split = resource(
     () => [props.path, props.by] as const,
     ([p, by]): Promise<Split> => api.runs.split(p, by),
@@ -54,7 +55,13 @@ export function SplitTable(props: { path: string; by: SplitBy; onKind?: (kind: s
                       const k = kindOf(s(), name);
                       if (k) props.onKind!(k);
                     }
-                  : undefined
+                  : // (a run whose requests named no caller has no row to press)
+                    s().by === "caller" && props.onCaller && s().rows.some((r) => callerOfRow(s(), r.key || "—"))
+                    ? (name) => {
+                        const c = callerOfRow(s(), name);
+                        if (c) props.onCaller!(c);
+                      }
+                    : undefined
               }
             />
           </View>

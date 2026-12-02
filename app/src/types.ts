@@ -551,6 +551,9 @@ export interface EpisodeQuery {
   latency?: [number, number | null];
   /** Only the operations with a request under this prefix (a row of the prefixes; `other`: the rest). */
   prefix?: string;
+  /** Only the operations with a request from this caller: the place in the code its `x-sonde-caller` named, or an
+   * imported log's requester. */
+  caller?: string;
 }
 
 /** A row of a run's statuses, as a query names it. */
@@ -1097,6 +1100,11 @@ export interface RunView {
    * elsewhere): its command is someone else's, shown whole and confirmed before Run again or a trial runs it.
    * Decided in Rust from where the file is, never from what it says. */
   external?: boolean;
+  /** The version of its file the view was read from (its length and when it was written): given back with every
+   * page asked of it, which is refused (`kind: "changed"`) once the file is another. A shared page has none. */
+  stamp?: string;
+  /** Its callers are an imported log's requesters (no request named a place in code): said "requester". */
+  requesters?: boolean;
   path: string;
   header: { endpoint: string; url: string; region: string; created: string; command?: string | null; cwd?: string | null; git?: GitStamp | null; /** a trial's run: the scenario its requests met */ scenario?: string | null };
   summary: RunSummary;

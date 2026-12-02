@@ -15,7 +15,7 @@ import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signa
 import type { Operations } from "../operations";
 import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, Observation, RecordSummary, RunView } from "../types";
 import { Icon } from "./icon";
-import { titleCells, BARE_TABLE, Badge, Button, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, popupMenu, Pressable, ROW, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
+import { titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, popupMenu, Pressable, ROW, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
 import { rememberedSize } from "./sizes";
 
 import { commandLine, exactText, ranCommand } from "../command";
@@ -360,13 +360,16 @@ export function alsoOf(v: Pick<RunView, "observations">, d: Diagnosis): string[]
   return d.rest && d.serial !== undefined ? [...also, say([d.rest], "")].filter(Boolean) : also;
 }
 
+/** A caller's operations asked for, in words (a control's name): a line of the program's, an imported log's requester's. */
+export const callerAsk = (place: string, requester: boolean) => t(requester ? "runs.requesterOperations" : "runs.callerOperations", { place });
+
 /** The fix's SDK: the program's own, as its requests' user agent named it (the finding's, else the run's). */
 const ownSdk = (o: Observation | undefined, v: Pick<RunView, "sdk">) => sdkOfAgent(o?.sdk ?? v.sdk ?? undefined);
 
 /** A diagnosis in the inspector: what was found and what it saves, why, the lines of code that sent it, and the
  * fix for the program's own SDK (the others behind a small menu), its acts at the end — Apply, where the app can
  * (the demo's job), the one primary. */
-export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: FindingState | null; onOpenCode?: (place: string) => void; onExpect?: (o: Observation) => void; onStore?: (o: Observation) => void; onApply?: (o: Observation) => void }) {
+export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: FindingState | null; onOpenCode?: (place: string) => void; onExpect?: (o: Observation) => void; onStore?: (o: Observation) => void; onApply?: (o: Observation) => void; /** a caller pressed (its ⊟ beside a line of code; on a shared page, its row): its operations; `caller` the one chosen */ onCaller?: (place: string) => void; caller?: string | null; /** its callers are an imported log's requesters */ requesters?: boolean }) {
   const o = () => headOf(props.view, props.diagnosis)!;
   const fixes = () => o().fixes ?? [];
   // another SDK than the program's own, chosen from the menu for this diagnosis
@@ -406,11 +409,24 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
         <View testID="fix-callers" class="gap-1">
           <Each of={callers()} key={(c) => c.place}>
             {(c) => (
-              // a shared page cannot open the code: the place is said, not offered (a row that does nothing on a press)
-              <ListRow label={props.onOpenCode ? t("fix.openCode", { place: c().place }) : c().place} disabled={!props.onOpenCode} onPress={() => props.onOpenCode?.(c().place)} trailing={<Text class={`tabular-nums ${TEXT.meta}`}>{t("run.bandRequests", { n: c().requests })}</Text>}>
-                <Icon name="file" size={ICON.small} />
-                <Text class={`min-w-0 flex-1 font-mono text-small line-clamp-1 ${props.onOpenCode ? "text-primary" : "text-foreground"}`}>{c().place}</Text>
-              </ListRow>
+              // a press opens the code; its operations are the press beside it (a shared page, which opens no code: the row's own)
+              <View class="flex-row items-center gap-1">
+                <View class="min-w-0 flex-1">
+                  <ListRow
+                    label={props.onOpenCode ? t("fix.openCode", { place: c().place }) : props.onCaller ? callerAsk(c().place, !!props.requesters) : c().place}
+                    disabled={!props.onOpenCode && !props.onCaller}
+                    selected={!props.onOpenCode && !!props.onCaller && props.caller === c().place}
+                    onPress={() => (props.onOpenCode ? props.onOpenCode(c().place) : props.onCaller?.(c().place))}
+                    trailing={<Text class={`tabular-nums ${TEXT.meta}`}>{t("run.bandRequests", { n: c().requests })}</Text>}
+                  >
+                    <Icon name={props.requesters ? "key-round" : "file"} size={ICON.small} />
+                    <Text class={`min-w-0 flex-1 font-mono text-small line-clamp-1 ${props.onOpenCode ? "text-primary" : "text-foreground"}`}>{c().place}</Text>
+                  </ListRow>
+                </View>
+                <If when={props.onOpenCode && props.onCaller}>
+                  <IconButton icon="list-filter" label={callerAsk(c().place, !!props.requesters)} selected={props.caller === c().place} onPress={() => props.onCaller!(c().place)} testID="fix-caller-filter" />
+                </If>
+              </View>
             )}
           </Each>
         </View>

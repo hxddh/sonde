@@ -7,8 +7,10 @@ import { Editor, type EditorDiagnostic } from "nsh/base";
 import { count, date, duration, transfer } from "../format";
 import { t } from "../i18n";
 import type { Header, RequestRecord } from "../types";
-import { Back, Disclosure, KeyValue, Notice, Title, TYPE, TEXT } from "./kit";
-import { StatusMark } from "./runview";
+import { Back, Disclosure, ICON, KeyValue, ListRow, Notice, Title, TYPE, TEXT } from "./kit";
+import { Icon } from "./icon";
+import { callerOf } from "../operations";
+import { callerAsk, StatusMark } from "./runview";
 import { scenarioLabel } from "../trials";
 
 /** An XML document as code, read-only: the S3 error's code marked where it stands. */
@@ -101,8 +103,11 @@ export function recordTime(time: string, runStart?: string | null): string {
 }
 
 /** A request in full: status, timing, ids, then its parts: error, query, headers. */
-export function RecordView(props: { record: RequestRecord; onBack?: () => void; actions?: JSX.Element; /** the app's own, under the actions: the key's other requests */ more?: JSX.Element; /** the run's start (its first operation's): the request's moment is said from it too */ runStart?: string | null }) {
+export function RecordView(props: { record: RequestRecord; onBack?: () => void; actions?: JSX.Element; /** the app's own, under the actions: the key's other requests */ more?: JSX.Element; /** the run's start (its first operation's): the request's moment is said from it too */ runStart?: string | null; /** its caller pressed (the line of the program, an imported log's requester): the operations it sent; `caller` the one chosen */ onCaller?: (place: string) => void; caller?: string | null }) {
   const r = () => props.record;
+  /** Who sent it, as the run's callers are named: its line of the program, else an imported log's requester. */
+  const from = () => callerOf(r());
+  const requested = () => !!r().requester && from() === r().requester;
   const facts = (): [string, string][] =>
     [
       [t("column.time"), recordTime(r().time, props.runStart)],
@@ -135,6 +140,15 @@ export function RecordView(props: { record: RequestRecord; onBack?: () => void; 
       </View>
       <If when={props.actions}>
         <View class="flex-row flex-wrap gap-2">{props.actions}</View>
+      </If>
+      {/* who sent it, one quiet line: a press is the operations it sent (where the run has callers at all) */}
+      <If when={props.onCaller ? from() : null}>
+        {(place) => (
+          <ListRow testID="record-caller" label={callerAsk(place(), requested())} selected={props.caller === place()} onPress={() => props.onCaller!(place())} trailing={<Icon name="list-filter" size={ICON.small} />}>
+            <Icon name={requested() ? "key-round" : "file"} size={ICON.small} />
+            <Text class={`min-w-0 flex-1 font-mono ${TEXT.small} line-clamp-1`} style={{ textOverflow: "ellipsis-middle" }}>{place()}</Text>
+          </ListRow>
+        )}
       </If>
       {props.more}
       {/* sonde answered it in the store's place: the store is not to blame for what it says */}

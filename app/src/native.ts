@@ -73,15 +73,20 @@ export const api = {
     /** The requests that started in a stretch of it (ms from its first request's start), reckoned as a run of their own: what the Time pane's charts not drawn over time read while a stretch is chosen. Off the interface's thread. */
     stretch: async (path: string, fromMs: number, toMs: number) => (await Runs.stretch(path, fromMs, toMs)) as T.Stretch,
     /** A range of its operations, sorted and narrowed as the table asks. */
-    episodes: async (path: string, query: T.EpisodeQuery) => (await Runs.episodes(path, query)) as T.EpisodePage,
+    /** `stamp`, here and in the four that follow: the view's (`RunView.stamp`), so that a file written again since
+     * is refused (`kind: "changed"`) rather than read as the one shown; null for a run still recorded. */
+    episodes: async (path: string, query: T.EpisodeQuery, stamp: string | null = null) => (await Runs.episodes(path, query, stamp)) as T.EpisodePage,
     /** One operation by its index, with every one of its requests' ids. */
-    episode: (path: string, index: number) => Runs.episode(path, index) as T.EpisodeRow | null,
+    episode: (path: string, index: number, stamp: string | null = null) => Runs.episode(path, index, stamp) as T.EpisodeRow | null,
     /** The operation a request belongs to. */
-    episodeOf: (path: string, recordId: number) => Runs.episodeOf(path, recordId),
+    episodeOf: (path: string, recordId: number, stamp: string | null = null) => Runs.episodeOf(path, recordId, stamp),
     /** The row the table shows an operation at under a query; -1 where the query leaves it out. */
-    episodeRow: (path: string, query: T.EpisodeQuery, index: number) => Runs.episodeRow(path, query, index),
+    episodeRow: (path: string, query: T.EpisodeQuery, index: number, stamp: string | null = null) => Runs.episodeRow(path, query, index, stamp),
     /** The operations running at a moment (at most 200), else the nearest one. */
-    episodesAt: (path: string, time: string) => Runs.episodesAt(path, time) as number[],
+    episodesAt: (path: string, time: string, stamp: string | null = null) => Runs.episodesAt(path, time, stamp) as number[],
+    /** The version of a run's file there now, as a view's `stamp` says it, and whether the file is whole (a finished
+     * run, or one ending on a complete line): a stat, never a read. Null where there is no file. */
+    stamp: (path: string) => Runs.stamp(path) as { stamp: string; complete: boolean } | null,
     /** A range of the operations a finding is about (a view lists its first 200). */
     observationEpisodes: (path: string, observation: number, offset: number, limit: number) => Runs.observationEpisodes(path, observation, offset, limit) as number[],
     records: (path: string, ids: number[]) => Runs.records(path, ids) as T.RecordSummary[],

@@ -73,6 +73,26 @@ export function s3Code(body: string | null | undefined): string | null {
   return code && code.length <= 64 && /^[A-Za-z0-9._]+$/.test(code) ? code : null;
 }
 
+/** A header's value as the hook writes it, read as written: `\xXX`, `\uXXXX` and `\UXXXXXXXX` are the characters
+ * they name (Rust's `callers::unescape`). */
+const unescape = (v: string) =>
+  v.replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))/g, (all, x?: string, u?: string, w?: string) => {
+    const code = Number.parseInt(x ?? u ?? w ?? "", 16);
+    try {
+      return String.fromCodePoint(code);
+    } catch {
+      return all;
+    }
+  });
+
+/** Who sent a request, as Rust names its caller (`callers::caller`): the place in the program's code its
+ * `x-sonde-caller` header says, else an imported log's requester; null when neither says. */
+export function callerOf(r: Pick<RequestRecord, "requestHeaders" | "requester">): string | null {
+  const h = r.requestHeaders?.find((x) => x.name.toLowerCase() === "x-sonde-caller")?.value.trim();
+  if (h) return [...unescape(h)].slice(0, 200).join("");
+  return r.requester ?? null;
+}
+
 /** A request's folder with its bucket, as Rust names it (`profile::folder_of`): `b/logs/2026/`. */
 const folderOf = (r: Pick<RequestRecord, "bucket" | "key">) => {
   const b = r.bucket ?? "";
@@ -82,7 +102,7 @@ const folderOf = (r: Pick<RequestRecord, "bucket" | "key">) => {
 };
 
 /** A whole run's operations, answered from memory as the bridge answers a paged one: the same order (ties by index),
- * the same narrowing. What narrows by an operation's requests (a kind, a status, a latency, a prefix) reads them
+ * the same narrowing. What narrows by an operation's requests (a kind, a status, a latency, a prefix, a caller) reads them
  * from `records` (a shared page holds every one). A prefix is the longest of the run's prefixes a request's folder
  * is under, "other" where it is under none (Rust counts by the groups behind the rows, which a page does not hold:
  * a folder folded under one row and shown under another may differ). */
@@ -119,6 +139,10 @@ export function wholeOperations(view: () => RunView, records?: () => Map<number,
       const rowOf = (f: string) => rows.filter((x) => f.startsWith(x)).sort((a, b) => b.length - a.length)[0] ?? "other";
       const under = rows.includes(want) || want === "other" ? (f: string) => rowOf(f) === want : (f: string) => f.startsWith(want);
       list = list.filter((i) => sent(i, (r) => under(folderOf(r))));
+    }
+    if (q.caller !== undefined) {
+      const want = q.caller;
+      list = list.filter((i) => sent(i, (r) => callerOf(r) === want));
     }
     const text = q.text?.trim().toLowerCase();
     if (text) list = list.filter((i) => `${all()[i].title ?? ""} ${all()[i].notes.join(" ")}`.toLowerCase().includes(text));
