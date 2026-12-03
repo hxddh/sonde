@@ -105,15 +105,15 @@ for (const v of variants) {
     // points off each run). The board builds a chart as it comes near, so it is reached, not measured.
     const align = async (chart: string) => {
       // (to its top: a drag moves a few points a frame, so a few long ones)
-      for (let n = 0; n < 6; n++) await app.scroll("id:time-pane", -1500);
-      await app.wait(800);
-      for (let n = 0; n < 80 && !app.shows(chart); n++) {
-        await app.scroll("id:time-pane", 120);
-        await app.wait(200);
+      for (let n = 0; n < 3; n++) await app.scroll("id:time-pane", -1500);
+      await app.wait(500);
+      for (let n = 0; n < 50 && !app.shows(chart); n++) {
+        await app.scroll("id:time-pane", 200);
+        await app.wait(150);
       }
-      await app.wait(800);
+      await app.wait(500);
       await app.hover(chart);
-      await app.wait(800);
+      await app.wait(500);
     };
     const charts = async (name: string) => {
       await app.wait(1500);
