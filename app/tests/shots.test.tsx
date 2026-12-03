@@ -99,19 +99,21 @@ for (const v of variants) {
     // a screen of charts: its data arrives after the figures, and a loaded machine may not have drawn its marks yet
     // (a blank chart in CI's 32.0 pictures): the pointer passed over the board, which draws the window again, then
     // pictures taken until two in a row are the same
-    // a chart a header's figure or a hover brought into view, put at one place in the pane: where a scroll ends
-    // otherwise depends on when the board measured the cards above it (34.8.0: a picture a few points off each run)
-    // (in small steps, measured again after each: one long drag carries the board past it, as a flick does)
-    const align = async (chart: string, top = 12) => {
-      for (let n = 0; n < 30; n++) {
-        const c = app.layout(chart);
-        const pane = app.layout("id:time-pane");
-        if (!c || !pane) return;
-        const by = Math.round(c.y - pane.y - top);
-        if (Math.abs(by) < 2) return;
-        await app.scroll("id:time-pane", Math.max(-80, Math.min(80, by)));
-        await app.wait(250);
+    // a chart a header's figure brought into view, reached the same way each run: from the pane's top, in steps of
+    // a few points with the board let settle between them, then hovered (the board brings a hovered chart into view).
+    // Where a scroll ends otherwise depends on when the board measured the cards above it (34.8.0: a picture a few
+    // points off each run). The board builds a chart as it comes near, so it is reached, not measured.
+    const align = async (chart: string) => {
+      // (to its top: a drag moves a few points a frame, so a few long ones)
+      for (let n = 0; n < 6; n++) await app.scroll("id:time-pane", -1500);
+      await app.wait(800);
+      for (let n = 0; n < 80 && !app.shows(chart); n++) {
+        await app.scroll("id:time-pane", 120);
+        await app.wait(200);
       }
+      await app.wait(800);
+      await app.hover(chart);
+      await app.wait(800);
     };
     const charts = async (name: string) => {
       await app.wait(1500);
@@ -341,8 +343,6 @@ for (const v of variants) {
     await app.wait(700);
     // (the committed run has a large object: its first byte against the rest has a chart; the board builds it as it
     // comes into view)
-    await reach(app, "id:chart-firstByte");
-    await app.hover("id:chart-firstByte");
     await align("id:chart-firstByte");
     await charts("02d-first-byte");
 
