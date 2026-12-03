@@ -99,6 +99,19 @@ for (const v of variants) {
     // a screen of charts: its data arrives after the figures, and a loaded machine may not have drawn its marks yet
     // (a blank chart in CI's 32.0 pictures): the pointer passed over the board, which draws the window again, then
     // pictures taken until two in a row are the same
+    // a chart a header's figure or a hover brought into view, put at one place in the pane: where a scroll ends
+    // otherwise depends on when the board measured the cards above it (34.8.0: a picture a few points off each run)
+    const align = async (chart: string, top = 12) => {
+      for (let n = 0; n < 4; n++) {
+        const c = app.layout(chart);
+        const pane = app.layout("id:time-pane");
+        if (!c || !pane) return;
+        const by = Math.round(c.y - pane.y - top);
+        if (Math.abs(by) < 2) return;
+        await app.scroll("id:time-pane", by);
+        await app.wait(300);
+      }
+    };
     const charts = async (name: string) => {
       await app.wait(1500);
       await app.hover("id:time-pane").catch(() => {});
@@ -321,6 +334,7 @@ for (const v of variants) {
     await app.press("id:signal-errors");
     await app.waitFor("id:time-pane");
     await app.wait(900);
+    await align("id:chart-errors");
     await charts("02c-errors");
     await app.press("id:signal-latency");
     await app.wait(700);
@@ -328,6 +342,7 @@ for (const v of variants) {
     // comes into view)
     await reach(app, "id:chart-firstByte");
     await app.hover("id:chart-firstByte");
+    await align("id:chart-firstByte");
     await charts("02d-first-byte");
 
     await go("runs");
