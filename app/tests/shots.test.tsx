@@ -101,15 +101,16 @@ for (const v of variants) {
     // pictures taken until two in a row are the same
     // a chart a header's figure or a hover brought into view, put at one place in the pane: where a scroll ends
     // otherwise depends on when the board measured the cards above it (34.8.0: a picture a few points off each run)
+    // (in small steps, measured again after each: one long drag carries the board past it, as a flick does)
     const align = async (chart: string, top = 12) => {
-      for (let n = 0; n < 4; n++) {
+      for (let n = 0; n < 30; n++) {
         const c = app.layout(chart);
         const pane = app.layout("id:time-pane");
         if (!c || !pane) return;
         const by = Math.round(c.y - pane.y - top);
         if (Math.abs(by) < 2) return;
-        await app.scroll("id:time-pane", by);
-        await app.wait(300);
+        await app.scroll("id:time-pane", Math.max(-80, Math.min(80, by)));
+        await app.wait(250);
       }
     };
     const charts = async (name: string) => {
