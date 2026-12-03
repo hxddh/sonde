@@ -1147,7 +1147,7 @@ test("a caller narrows the operations through the one chip: Group by's row, a re
  * folder (listed there, `elsewhere`), sends the demo one request so its own run ends and is kept, and `after` seconds
  * later — from a process of its own, the program long ended — writes the file again with the next run, whole (written
  * beside it at once, then moved over it). (A test cannot write files itself.) */
-function followCommand(name: string, first: string, then: string, after: number): string {
+function followCommand(name: string, first: string, then: string, program: string): string {
   const lines = (text: string) => text.trimEnd().split("\n").map((l) => `'${l}'`).join(" ");
   const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -o /dev/null $AWS_ENDPOINT_URL/demo/README.md";
   return [
@@ -1159,7 +1159,9 @@ function followCommand(name: string, first: string, then: string, after: number)
     // without it can be lost to the app compacting the index meanwhile)
     `l='{"name":"'"$f"'","set":"elsewhere","value":true}' && i="$SONDE_DATA_DIR/runs/.index.jsonl"`,
     `if command -v flock >/dev/null; then flock "$SONDE_DATA_DIR/runs/.index.lock" sh -c 'printf "%s\\n" "$0" >> "$1"' "$l" "$i"; else printf '%s\\n' "$l" >> "$i"; fi`,
-    `(nohup sh -c 'sleep ${after}; mv "$0.next" "$0"' "$f" </dev/null >/dev/null 2>&1 &)`,
+    // written again once the app has read it (the fix loop notes its program's findings as its view is made), not
+    // after a fixed time: a slow machine opens the view later than a fast one (34.8.0: CI's run never saw it moved)
+    `(nohup sh -c 'n=0; until grep -q "\\"name\\":\\"$1\\",\\"set\\":\\"findings\\"" "$2" 2>/dev/null || [ $n -ge 240 ]; do sleep 0.5; n=$((n+1)); done; sleep 3; mv "$0.next" "$0"' "$f" ${program} "$i" </dev/null >/dev/null 2>&1 &)`,
     get,
   ].join(" && ");
 }
@@ -1182,7 +1184,7 @@ async function openWritten(app: Awaited<ReturnType<typeof demo>>, command: strin
 
 test("a run another program writes with -o is followed: written again, the run shown is read again in place", async () => {
   const app = await demo();
-  await openWritten(app, followCommand("follow-agent.sonde", runText(20, "python follow_agent.py", "2026-05-01T09:00:00Z"), runText(45, "python follow_agent.py", "2026-05-01T09:05:00Z"), 14), "follow_agent.py");
+  await openWritten(app, followCommand("follow-agent.sonde", runText(20, "python follow_agent.py", "2026-05-01T09:00:00Z"), runText(45, "python follow_agent.py", "2026-05-01T09:05:00Z"), "follow_agent"), "follow_agent.py");
   await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
   // the agent runs its program again, writing the same file: the run shown follows it, nothing pressed (read again in
   // place, not a notice: were one said, what kept the pane from rest is named)
@@ -1196,7 +1198,7 @@ test("a run another program writes with -o is followed: written again, the run s
 
 test("a run written again while the reader has it narrowed says so, with its Reload, and is not moved under them", async () => {
   const app = await demo();
-  await openWritten(app, followCommand("follow-narrowed.sonde", runText(20, "python narrowed.py", "2026-05-02T09:00:00Z"), runText(30, "python narrowed.py", "2026-05-02T09:05:00Z"), 14), "narrowed.py");
+  await openWritten(app, followCommand("follow-narrowed.sonde", runText(20, "python narrowed.py", "2026-05-02T09:00:00Z"), runText(30, "python narrowed.py", "2026-05-02T09:05:00Z"), "narrowed"), "narrowed.py");
   await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
   // a kind of request chosen (Group by's row): the operations narrowed, said on the chip
   await app.press("id:group-by");

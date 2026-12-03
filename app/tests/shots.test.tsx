@@ -99,6 +99,22 @@ for (const v of variants) {
     // a screen of charts: its data arrives after the figures, and a loaded machine may not have drawn its marks yet
     // (a blank chart in CI's 32.0 pictures): the pointer passed over the board, which draws the window again, then
     // pictures taken until two in a row are the same
+    // a chart a header's figure brought into view, reached the same way each run: from the pane's top, in steps of
+    // a few points with the board let settle between them, then hovered (the board brings a hovered chart into view).
+    // Where a scroll ends otherwise depends on when the board measured the cards above it (34.8.0: a picture a few
+    // points off each run). The board builds a chart as it comes near, so it is reached, not measured.
+    const align = async (chart: string) => {
+      // (to its top: a drag moves a few points a frame, so a few long ones)
+      for (let n = 0; n < 3; n++) await app.scroll("id:time-pane", -1500);
+      await app.wait(500);
+      for (let n = 0; n < 50 && !app.shows(chart); n++) {
+        await app.scroll("id:time-pane", 200);
+        await app.wait(150);
+      }
+      await app.wait(500);
+      await app.hover(chart);
+      await app.wait(500);
+    };
     const charts = async (name: string) => {
       await app.wait(1500);
       await app.hover("id:time-pane").catch(() => {});
@@ -321,13 +337,13 @@ for (const v of variants) {
     await app.press("id:signal-errors");
     await app.waitFor("id:time-pane");
     await app.wait(900);
+    await align("id:chart-errors");
     await charts("02c-errors");
     await app.press("id:signal-latency");
     await app.wait(700);
     // (the committed run has a large object: its first byte against the rest has a chart; the board builds it as it
     // comes into view)
-    await reach(app, "id:chart-firstByte");
-    await app.hover("id:chart-firstByte");
+    await align("id:chart-firstByte");
     await charts("02d-first-byte");
 
     await go("runs");
