@@ -107,12 +107,15 @@ for (const v of variants) {
       // (to its top: a drag moves a few points a frame, so a few long ones)
       for (let n = 0; n < 3; n++) await app.scroll("id:time-pane", -1500);
       await app.wait(500);
-      for (let n = 0; n < 50 && !app.shows(chart); n++) {
+      // (built is not drawn: a small window has a chart built just below its edge, which a hover fails on)
+      for (let n = 0; n < 50; n++) {
+        if (app.shows(chart)) {
+          await app.wait(300);
+          if (await app.hover(chart).then(() => true, () => false)) break;
+        }
         await app.scroll("id:time-pane", 200);
         await app.wait(150);
       }
-      await app.wait(500);
-      await app.hover(chart);
       await app.wait(500);
     };
     const charts = async (name: string) => {
