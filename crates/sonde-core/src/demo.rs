@@ -102,7 +102,7 @@ fn etag(data: &[u8]) -> String {
 
 impl State {
     fn seeded() -> State {
-        let now = Utc::now();
+        let now = sonde_fmt::clock::now();
         let mut s = State::default();
         let mut demo = Bucket {
             versioning: Some("Enabled"),
@@ -468,7 +468,7 @@ fn handle(state: &Mutex<State>, line: &str, headers: &[(String, String)], body: 
         for (name, b) in &st.buckets {
             out.push_str(&format!(
                 "<Bucket><Name>{name}</Name><CreationDate>{}</CreationDate></Bucket>",
-                ts(b.created.unwrap_or_else(Utc::now))
+                ts(b.created.unwrap_or_else(sonde_fmt::clock::now))
             ));
         }
         out.push_str("</Buckets></ListAllMyBucketsResult>");
@@ -478,7 +478,7 @@ fn handle(state: &Mutex<State>, line: &str, headers: &[(String, String)], body: 
     // too (one there already answers 200, as us-east-1 does for its owner)
     if method == "PUT" && key.is_empty() && q.is_empty() {
         st.buckets.entry(bucket.clone()).or_insert_with(|| Bucket {
-            created: Some(Utc::now()),
+            created: Some(sonde_fmt::clock::now()),
             ..Default::default()
         });
         return (200, vec![("location".into(), format!("/{bucket}"))], vec![]);
@@ -488,7 +488,7 @@ fn handle(state: &Mutex<State>, line: &str, headers: &[(String, String)], body: 
     }
     let seq_id = st.next();
     let b = st.buckets.get_mut(&bucket).unwrap();
-    let now = Utc::now();
+    let now = sonde_fmt::clock::now();
     if key.is_empty() {
         return match (method, ()) {
             ("GET", _) if q.contains_key("versioning") => xml(format!(
@@ -894,7 +894,7 @@ fn find(b: &Bucket, key: &str, version: Option<&String>) -> Result<(Vec<u8>, Ver
                 Version {
                     id: "null".into(),
                     data: None,
-                    time: Utc::now() - Duration::minutes((b.synthetic - i) as i64),
+                    time: sonde_fmt::clock::now() - Duration::minutes((b.synthetic - i) as i64),
                     class: "STANDARD",
                 },
             ));
@@ -935,7 +935,7 @@ fn list_v2(bucket: &str, b: &Bucket, q: &BTreeMap<String, String>) -> Resp {
         .or_else(|| q.get("start-after").cloned())
         .unwrap_or_default();
     let url = q.get("encoding-type").is_some_and(|e| e == "url");
-    let now = Utc::now();
+    let now = sonde_fmt::clock::now();
     let mut contents = vec![];
     let mut prefixes: Vec<String> = vec![];
     let mut last_key = String::new();

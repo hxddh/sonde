@@ -339,15 +339,31 @@ jobs:
         with: { name: sdk-runs, path: "runs/*.sonde", if-no-files-found: ignore }
 
   ui:
-    runs-on: ubuntu-24.04
+    # the app's tests, headless (scripts/ui-tests.sh). Linux on every change;
+    # macOS and Windows where the tours run (main, a pull request that changes
+    # the app, the nightly, by hand): informational there, as their tours are
+    # (scripts/release-wait.sh: a release is not held by them)
+    needs: app-changed
+    if: ${{ !cancelled() && needs.app-changed.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON((github.event_name != 'pull_request' || needs.app-changed.outputs.app == 'true') && '[{"os":"ubuntu-24.04","name":"linux"},{"os":"macos-26","name":"macos"},{"os":"windows-latest","name":"windows"}]' || '[{"os":"ubuntu-24.04","name":"linux"}]') }}
+    name: ui (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    # (Git's bash on Windows, as the tour's job)
+    defaults:
+      run: { shell: bash }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       # the app's crate (app/.nsh/rust) is written by nsh as it builds: made
       # first, so that the key is the same at every restore
       - run: mkdir -p app/.nsh/rust
+      # (saved by Linux's; macOS and Windows read what their tours' first part saves)
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { shared-key: app, save-if: "${{ github.ref == 'refs/heads/main' }}", workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
+        with: { shared-key: app, save-if: "${{ github.ref == 'refs/heads/main' && matrix.name == 'linux' }}", workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
       - uses: ./.github/actions/nsh
       - run: scripts/ui-tests.sh
 
@@ -375,9 +391,9 @@ jobs:
     # the app on a real window — GTK under Xvfb, AppKit, Win32: every place,
     # wide and at the least size, light and dark, English and Chinese — kept
     # as an artifact, the visual record of each build. Linux on every change;
-    # macOS and Windows on main's runs too (a release waits for them), on a
-    # pull request that changes the app (app-changed), the nightly and by
-    # hand. The tour's variants run side by side (a job each on Linux, two
+    # macOS and Windows on main's runs too, on a pull request that changes the
+    # app (app-changed), the nightly and by hand. A release is held by Linux's
+    # tour and pictures; macOS's and Windows' inform (scripts/release-wait.sh). The tour's variants run side by side (a job each on Linux, two
     # halves on macOS and Windows); shots-check holds them.
     needs: app-changed
     if: ${{ !cancelled() && needs.app-changed.result != 'failure' }}

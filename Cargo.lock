@@ -2734,6 +2734,7 @@ dependencies = [
 name = "sonde-fmt"
 version = "34.8.0"
 dependencies = [
+ "chrono",
  "serde_json",
 ]
 
@@ -2756,6 +2757,7 @@ dependencies = [
  "serde_json",
  "sonde-analysis",
  "sonde-core",
+ "sonde-fmt",
  "sonde-proxy",
  "tempfile",
  "tokio",

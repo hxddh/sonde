@@ -3,6 +3,7 @@
 
 import { effect, List, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { DatePicker, DiffView, TextView } from "nsh/base";
+import { now } from "../clock";
 import { bytes, count, date, day, duration, factor, hm } from "../format";
 import { t } from "../i18n";
 import { say } from "../phrases";
@@ -25,7 +26,7 @@ export const STANDING = { survived: "ok", degraded: "warn", broke: "fail", untes
 /** When a verdict was given: its time of day where that is today, else its day and time. */
 const moment = (at: string) => {
   const d = new Date(at);
-  return !Number.isNaN(d.getTime()) && d.toDateString() === new Date().toDateString() ? hm(at) : date(at);
+  return !Number.isNaN(d.getTime()) && d.toDateString() === new Date(now()).toDateString() ? hm(at) : date(at);
 };
 
 /** A scenario's verdicts over the program's runs, in a few words, when there are two or more: how many of
@@ -431,7 +432,7 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
     const keep = x.runs.map((r) => within(r.created));
     return { ...x, runs: x.runs.filter((_, i) => keep[i]), commits: x.commits?.filter((_, i) => keep[i]) };
   };
-  const daysAgo = (k: number) => localDay(Date.now() - k * 86400000);
+  const daysAgo = (k: number) => localDay(now() - k * 86400000);
   // a picker's day is a local one: read at noon, so no zone moves it to the day before
   const rangeText = () => {
     const r = range();

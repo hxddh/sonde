@@ -1991,7 +1991,7 @@ pub fn load_with_history(run: &std::path::Path, program: Option<&str>) -> Vec<Tr
 fn day(at: chrono::DateTime<chrono::Utc>) -> String {
     use chrono::Datelike;
     let local = at.with_timezone(&chrono::Local);
-    if local.year() == chrono::Local::now().year() {
+    if local.year() == sonde_fmt::clock::now().with_timezone(&chrono::Local).year() {
         local.format("%-d %b").to_string()
     } else {
         local.format("%-d %b %Y").to_string()

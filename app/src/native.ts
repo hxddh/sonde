@@ -35,6 +35,8 @@ export const api = {
   settings: () => Sonde.settings() as T.Settings,
   saveSettings: (s: T.Settings) => Sonde.saveSettings(s),
   paths: () => Sonde.paths() as Record<string, string>,
+  /** `SONDE_NOW` (RFC 3339) where a test fixes the clock times are said against, else null (`clock.ts`). */
+  fixedNow: () => (Sonde as unknown as { fixedNow(): string | null }).fixedNow(),
   buckets: async (ep: string) => (await Sonde.buckets(ep)) as T.BucketEntry[],
   objectDetail: async (ep: string, b: string, k: string, v?: string | null) => (await Sonde.objectDetail(ep, b, k, v ?? null)) as T.ObjectDetail,
   presign: (ep: string, b: string, k: string, secs: number) => Sonde.presign(ep, b, k, secs, null),
