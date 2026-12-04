@@ -136,6 +136,15 @@ impl Lock {
                         std::thread::sleep(std::time::Duration::from_millis(50));
                     }
                 }
+                // (Windows: a lock another just let go of is still being
+                // deleted, and opening it anew is denied for that moment)
+                Err(e)
+                    if cfg!(windows)
+                        && e.kind() == std::io::ErrorKind::PermissionDenied
+                        && since.elapsed() <= LOCK_STALE =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
                 Err(e) => return Err(format!("{}: {e}", path.display())),
             }
         }

@@ -50,6 +50,8 @@ fits a store. Nothing stable is removed or redefined.
 - `check --init` after the tour writes the folder's program, not the tour's; naming the tour's run is refused.
 - Commands hide a secret after `--password= `, after a header named alone, and in a shell script quoted in pieces or
   not at all.
+- On Windows, sonde started twice at once no longer fails making its local TLS certificate ("Access is denied" on its
+  lock while the other let go of it).
 
 ### 中文
 
@@ -75,6 +77,7 @@ fits a store. Nothing stable is removed or redefined.
   并以固定的“现在”（`SONDE_NOW`）为准；命令行与应用按同一组共享用例隐藏命令中的机密。
 - 修复：运行导览后，`check --init` 写入的是当前文件夹的程序而非导览的；指定导览的运行会被拒绝。
 - 修复：命令中隐藏以下位置的机密：`--password= ` 之后、单独给出名称的请求头之后，以及分段引用或未加引号的 shell 脚本中。
+- 修复：在 Windows 上同时启动两个 sonde 时，生成本地 TLS 证书不再失败（另一个进程释放锁的瞬间出现“拒绝访问”）。
 
 ## [34.8.0] - 2026-12-02
 
