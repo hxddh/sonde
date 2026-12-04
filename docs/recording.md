@@ -193,12 +193,13 @@ and a path that names no bucket are no policy's.
 
 GET and HEAD answered 404 are **not found**, not errors. Errors: other 4xx/5xx, transport failures, refused requests.
 
-## Production traffic: access logs, CloudTrail, HAR
+## Production traffic: access logs, CloudTrail, HAR, traces
 
 ```sh
 sonde import access.log      # S3 server access log
 sonde import trail.json      # CloudTrail data events ({"Records": …} or one per line)
 sonde import browser.har     # a HAR; gzip read directly
+sonde import trace.json      # OpenTelemetry spans, OTLP JSON (a document, or one a line)
 sonde import s3://logs/s3/  # where a store writes its logs: what arrived since the last import
 ```
 
@@ -208,6 +209,10 @@ Each becomes a run, read like a recording; the app opens them too (Open, or drop
   are skipped and counted.
 - CloudTrail keeps upload id, part, listing page and version; HAR keeps headers (secrets masked).
 - A 404 `NoSuchBucket` is an error; a missing key is a lookup.
+- A trace's requests are an AWS SDK's S3 calls (`rpc.system` `aws-api`, `rpc.service` `S3`), as its OpenTelemetry
+  instrumentation names them; other spans (the program's own, the HTTP client's under a call, other services') are
+  counted and left out. Where its `code.*` attributes say, a call's place in the program is its caller, as a recording's.
+  OTLP protobuf is not read: export JSON (the Collector's `file` exporter, or `otlphttp` with `encoding: json`).
 - A file or folder is read as a stream and written as it is read: a CloudTrail file or a HAR of several GiB takes
   some tens of MiB to import ([performance](dev/performance.md#import)), and disk beside the run for its requests
   until it is written.
@@ -217,6 +222,7 @@ Each becomes a run, read like a recording; the app opens them too (Open, or drop
 | Access log | total and first byte | requester | yes |
 | CloudTrail | none (no latency charts, nor findings of requests one after another) | IAM identity | yes |
 | HAR | total | — | yes |
+| OpenTelemetry trace | total | the code (`code.*`), else `service.name` | when the span says (`user_agent.original`) |
 
 ## Operations, not requests
 

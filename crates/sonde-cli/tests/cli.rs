@@ -1508,6 +1508,31 @@ fn every_command_takes_a_run_by_its_name_and_says_where_it_looked() {
     assert!(stderr(&o).contains("nosuchdir"), "{}", stderr(&o));
 }
 
+/// An OpenTelemetry trace: the SDK's S3 calls are the run, each where the
+/// program made it; the spans of anything else are said to be left out.
+#[test]
+fn an_imported_trace_is_its_s3_calls_where_the_program_made_them() {
+    let t = tempfile::tempdir().unwrap();
+    let trace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../analysis/tests/import/otlp.json");
+    let out = t.path().join("trace.sonde");
+    let o = sonde(
+        t.path(),
+        &[
+            "import",
+            trace.to_str().unwrap(),
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let err = stderr(&o);
+    assert!(err.contains("9 requests"), "{err}");
+    assert!(err.contains("2 spans left out"), "{err}");
+    assert!(!err.contains("s3://BUCKET"), "{err}");
+    let shown = stdout(&sonde(t.path(), &["show", out.to_str().unwrap()]));
+    assert!(shown.contains("etl.py:19"), "{shown}");
+}
+
 /// 20.0 compared two imports of one log as "two different programs" and
 /// then "the same … findings", with a waiting `show` says is not known.
 #[test]

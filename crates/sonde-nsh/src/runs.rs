@@ -935,7 +935,7 @@ fn import_in(dir: &Path, name: &str, text: &str) -> Result<String, String> {
     // the same file opened again is the run it made, not a copy
     let digest = format!("{:016x}", fnv1a(text.as_bytes()));
     keep_import(dir, name, &digest, |path, stem| {
-        // production traffic: an access log, CloudTrail events, a HAR
+        // production traffic: an access log, CloudTrail events, a HAR, a trace
         if sonde_analysis::import::detect(text).is_some() {
             sonde_analysis::import::import(text, stem)
                 .and_then(|(_, run)| sonde_analysis::import::save(&run, path).map_err(err_msg))

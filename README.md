@@ -17,7 +17,7 @@ out, what it cost, and whether the program survives when the store misbehaves.
 | **Gate CI** | `sonde check` fails a job over its budget or its baseline; the GitHub Action (`hxddh/sonde@v34`) keeps one PR comment with what changed and a link to the report ([ci](docs/ci.md)). |
 | **Why slow, why costly** | `show --by kind\|prefix\|size\|caller\|key` splits the table and says where the slow and costly requests are. |
 | **Compare and replay** | `show --since` another run, or `replay` a run on another store to see where answers differ. |
-| **Import** | S3 access logs, CloudTrail and HAR files read the same way. |
+| **Import** | S3 access logs, CloudTrail, HAR files and OpenTelemetry traces read the same way. |
 | **Look at stores** | Browse buckets, find incomplete uploads, run 52 compatibility probes on an endpoint (50 run; two need a bucket of their own) (`endpoints test --probes`), decode table layouts. |
 
 A desktop app (macOS, Linux, Windows) and a CLI, in English and Chinese.
