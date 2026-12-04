@@ -78,6 +78,8 @@ Outputs: `passed` (`true`/`false`), `file` (the run's), `report-url`, `comment-u
 ```markdown
 ### sonde: over its baseline ❌
 
+[The report](https://github.com/o/r/actions/runs/1/artifacts/2): the run and what changed, on one page
+
 **Against the baseline**
 
 - **requests 52 → 72 (+38%)**, past the 57 it may use
@@ -91,12 +93,15 @@ Outputs: `passed` (`true`/`false`), `file` (the run's), `report-url`, `comment-u
 
 - 20 objects were checked with HEAD and then read with GET: the GET alone answers both — `etl.py:19 load`
 
-[The report](https://github.com/o/r/actions/runs/1/artifacts/2)
+<details><summary>The fix, and how to see it work</summary>
+…
+</details>
 ```
 
 | Part | When |
 |---|---|
 | Heading | Always: the verdict, as every format closes. |
+| The report | With `SONDE_REPORT_URL` set: its link, under the heading. |
 | `> ❌ The program failed` | the run's program exited other than 0 (kept with the run): its status, and the first request the recording policy refused, if one was. |
 | Since | Over the baseline for several runs (needs the runs, so local history; not in a fresh runner). |
 | `> ⚠️ no baseline yet` | A baseline asked for and none found. |
@@ -109,8 +114,9 @@ Outputs: `passed` (`true`/`false`), `file` (the run's), `report-url`, `comment-u
 | Warnings now | A finding the baseline had as a note, a warning in this run (a baseline always holds the run to no new warning). |
 | Trials | Those that broke or degraded; the survived counted. |
 | Expected | Findings `[check] expect` keeps on purpose, each with its reason (said here, not as new). |
+| Tighten the budget | A run that sent fewer requests (or failed less) than its baseline, within a `max-requests` (`max-errors`) of its budget it is well under: the value it may be held to now, with a tenth of room as `check --init` gives. |
+| The fix, and how to see it work | Each finding the change brought (new, past `[check.findings]`, a warning now; three at most), folded: its line, the fix for the program's SDK (its engine's setting first), then the command that records it again, `sonde run --verdict …` ([exit codes](cli.md#exit-codes)), its secrets hidden. |
 | Findings | Without a baseline: the run's first five findings, folded. |
-| The report | With `SONDE_REPORT_URL` set. |
 
 ## Elsewhere
 

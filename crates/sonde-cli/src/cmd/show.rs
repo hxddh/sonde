@@ -804,6 +804,9 @@ fn since_json(
         return serde_json::Value::Null;
     };
     let mut v = serde_json::to_value(s).unwrap_or_default();
+    // in a word, as `run --verdict` exits with it (`--since` names a run of
+    // its own choosing: the same reading)
+    v["verdict"] = sonde_analysis::fixloop::verdict(Some(s)).label().into();
     if let Some(c) = v.get_mut("change").and_then(|c| c.as_object_mut()) {
         for k in ["findings", "resolved", "appeared", "latency"] {
             c.remove(k);

@@ -257,6 +257,9 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
   // what it relies on, and how that store answered; each store's request cost
   await app.waitFor("id:compare-relies");
   expect(app.shows("text:/^What curl relies on, and how .* answers$/")).toBe(true);
+  // and whether it fits that store, in a line
+  await app.waitFor("id:compare-fit");
+  expect(app.shows("text:/^(Fits|Runs on|Won't run as it is on) .+/")).toBe(true);
   expect(app.shows("text:/^Request cost: \\S+ USD.* on .+ → \\S+ USD/")).toBe(true);
   // one view: the answers, before and after, and the transcripts on demand
   await app.waitFor("id:run-change", { timeout: 10000 });
@@ -268,6 +271,60 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
   // the same workload's latency on both stores, kind by kind
   expect(app.shows("id:store-latency")).toBe(true);
   expect(app.shows("text:Were the same requests slower on one store?")).toBe(true);
+});
+
+test("a setting's fix made in the program's own file: the line shown, written on a yes, undone, and the program run again", async () => {
+  const app = await demo();
+  const { api } = await import("../src/native");
+  const { cwd } = await import("../src/run");
+  // a DuckDB job in a folder of its own, whose settings file sets the cache off on its second line; then its HEAD
+  // before each GET, of three objects
+  cwd.set(api.paths().data);
+  const curl = (args: string) => `curl -s -A duckdb/v1.1.0 --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY ${args}`;
+  const keys = ["a", "b", "c"].map((k) => `$AWS_ENDPOINT_URL/demo/duckdb-job/${k}.parquet`);
+  const settings = "mkdir -p duckdb-job && printf '%s\\n' '-- settings of the job' 'SET enable_http_metadata_cache = false;' > duckdb-job/settings.sql";
+  const job = [settings, ...keys.map((u) => curl(`-X PUT --data x -o /dev/null ${u}`)), ...keys.flatMap((u) => [curl(`-I -o /dev/null ${u}`), curl(`-o /dev/null ${u}`)])].join("; ");
+  await app.type("id:run-command", job);
+  await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
+  await app.press("id:run-start");
+  await runView(app);
+  const path = api.runs.list().find((r) => r.command === job)!.path;
+  const identity = (await api.runs.view(path)).observations.find((o) => o.identity?.startsWith("obs.headget"))!.identity!;
+  const plan = () => api.runs.fixPlan(path, identity);
+  expect((await plan())?.before).toBe("SET enable_http_metadata_cache = false;");
+  const runs = api.runs.list().length;
+  // the finding's Apply names the line it changes, and changes nothing until it is shown and confirmed
+  await app.press("text:/checked with HEAD/");
+  await app.waitFor("text:Change duckdb-job/settings.sql:2…", { timeout: 10000 });
+  await app.press("id:finding-apply");
+  await app.waitFor("id:fix-edit-dialog");
+  expect(app.shows("id:fix-edit-diff")).toBe(true);
+  await app.press("id:fix-edit-cancel");
+  await app.waitFor("id:fix-edit-dialog", { state: "gone" });
+  expect((await plan())?.after).toBe("SET enable_http_metadata_cache = true;");
+  // made: that line is the fix's (no edit is left to make), the file kept first
+  await app.press("id:finding-apply");
+  await app.waitFor("id:fix-edit-dialog");
+  await app.press("id:fix-edit-make");
+  await app.waitFor("id:fix-edit-made");
+  expect(app.shows("text:/^duckdb-job\\/settings\\.sql:2 changed \\(the file as it was: .*fix-backups.*settings\\.sql\\)/")).toBe(true);
+  expect(await plan()).toBe(null);
+  // undone with a press
+  await app.press("id:fix-edit-undo");
+  await app.waitFor("text:duckdb-job/settings.sql:2 is as it was.");
+  expect((await plan())?.before).toBe("SET enable_http_metadata_cache = false;");
+  await app.press("id:fix-edit-close");
+  await app.waitFor("id:fix-edit-dialog", { state: "gone" });
+  // made again, and the program run again: its new run opens, saying what changed since this one
+  await app.waitFor("text:Change duckdb-job/settings.sql:2…", { timeout: 10000 });
+  await app.press("id:finding-apply");
+  await app.waitFor("id:fix-edit-dialog");
+  await app.press("id:fix-edit-make");
+  await app.waitFor("id:fix-edit-made");
+  await app.press("id:fix-edit-again");
+  await app.waitUntil(() => api.runs.list().length === runs + 1, { timeout: 60000 });
+  await runView(app);
+  cwd.set("");
 });
 
 test("runs are looked after: renamed, found, deleted, dropped on the window", async () => {

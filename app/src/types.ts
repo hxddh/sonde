@@ -362,6 +362,15 @@ export interface Relied {
   summaryText?: CorePhrase[];
 }
 
+/** Whether a program fits a store, by what it relies on: the verdict in a line, and each reliance that does not pass
+ * (a replay's `fit`). */
+export interface StoreFit {
+  fit: "fits" | "caveats" | "breaks";
+  says: string;
+  saysText?: CorePhrase[];
+  reasons: { probe: string; verdict: Verdict; says: string; saysText?: CorePhrase[] }[];
+}
+
 export interface Detection {
   format: string;
   root: string;
@@ -621,6 +630,17 @@ export interface EngineSetting {
   value: string;
   /** `file:line` in the program's folder that sets it now, when sonde found one. */
   where?: string;
+}
+
+/** One line of the program's own file, as a setting's fix changes it (`Runs.fixPlan`); `backup`, once made, the file as
+ * it was. */
+export interface FixEdit {
+  file: string;
+  place: string;
+  line: number;
+  before: string;
+  after: string;
+  backup?: string;
 }
 
 /** A finding's fix: code for an SDK, or (`config`) a store's or an engine's setting. */

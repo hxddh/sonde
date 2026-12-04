@@ -11,7 +11,7 @@ import { core, say } from "../phrases";
 import { verdictLabel, verdictTone } from "../labels";
 import { api } from "../native";
 import { endpoint, endpoints, go, reading, report, runsChanged } from "../store";
-import type { LatencyChange, Profile, Relied, RunInfo } from "../types";
+import type { CorePhrase, LatencyChange, Profile, Relied, RunInfo, StoreFit } from "../types";
 import { Icon } from "./icon";
 import { titleCells, DOT, TONE, Actions, Await, Back, Badge, Button, Card, Check, Choice, Disclosure, Empty, Heading, ICON, Modal, Muted, Notice, PageHeader, Row, ROW, rowHeight, TABLE, Title, TYPE, EMPHASIS, SURFACE, COLUMN, WIDTH, TEXT } from "./kit";
 import { RunChangeView } from "./runchange";
@@ -30,15 +30,27 @@ interface Comparison {
 /** A store's request cost for a run, at its vendor's prices. */
 type StoreCost = { endpoint: string; amount: number; currency: string };
 
-type Answers = { comparison: Comparison; a: string; b: string; latency?: LatencyChange[]; endpoints?: [string, string]; relies?: Relied[]; cost?: StoreCost[] };
+type Answers = { comparison: Comparison; a: string; b: string; latency?: LatencyChange[]; endpoints?: [string, string]; relies?: Relied[]; fit?: StoreFit | null; cost?: StoreCost[] };
 
 const storeName = (id: string) => endpoints().find((e) => e.id === id)?.name ?? id;
 
+/** A phrase's store by the name the reader gave it, not its id. */
+const named = (text: CorePhrase[] | undefined) => text?.map((p) => (p.args?.store ? { ...p, args: { ...p.args, store: storeName(p.args.store) } } : p));
+
 /** "What etl relies on, and how rfs answers": a row a probe that matches what the run used, with its verdict. */
-function Relies(props: { relied: Relied[]; program: string; store: string }) {
+function Relies(props: { relied: Relied[]; fit?: StoreFit | null; program: string; store: string }) {
   return (
     <View class="gap-2" testID="compare-relies">
       <Heading>{t("relies.title", { program: props.program, store: props.store })}</Heading>
+      {/* the verdict in a line: whether the program fits the store, and why not */}
+      <If when={props.fit}>
+        {(f) => (
+          <View class="gap-1" testID="compare-fit">
+            <Notice tone={f().fit === "fits" ? "info" : f().fit === "caveats" ? "warn" : "error"} icon={f().fit === "fits" ? "check" : undefined} text={core(named(f().saysText), f().says)} />
+            <Each of={f().reasons}>{(r) => <Muted class="text-small">{core(named(r().saysText), r().says)}</Muted>}</Each>
+          </View>
+        )}
+      </If>
       <Card pad="none">
         <Each of={props.relied}>
           {(r, i) => (
@@ -159,7 +171,7 @@ function ComparePair(props: { a: string; b: string; onClose: () => void }) {
       <If when={d.cost?.length === 2 ? d.cost : null}>
         {(c) => <Text class={TEXT.note} testID="compare-cost">{t("compare.costStores", { a: money(c()[0].amount, c()[0].currency), x: storeName(c()[0].endpoint), b: money(c()[1].amount, c()[1].currency), y: storeName(c()[1].endpoint) })}</Text>}
       </If>
-      <If when={d.relies?.length ? d.relies : null}>{(r) => <Relies relied={r()} program={program()} store={storeName(d.endpoints?.[1] ?? "")} />}</If>
+      <If when={d.relies?.length ? d.relies : null}>{(r) => <Relies relied={r()} fit={d.fit} program={program()} store={storeName(d.endpoints?.[1] ?? "")} />}</If>
       <If when={d.latency?.length}>
         <Chart title={t("latency.title")} text={t("latency.hint")}>
           <StoreLatency changes={d.latency!} names={d.endpoints ?? ["A", "B"]} />

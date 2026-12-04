@@ -197,6 +197,15 @@
         "unsaved": {
           "type": "string",
           "description": "Why the program's kept findings were not read or written, when so (the runs folder's `.index.jsonl` could not be written): the run is compared all the same."
+        },
+        "verdict": {
+          "enum": [
+            "better",
+            "same",
+            "worse",
+            "unclear"
+          ],
+          "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0): better (a finding fixed or less, or the time down past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up past the noise), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed)."
         }
       },
       "description": "The run against its program's run before it, or against the run `--since` names, as `show` says it under \"since …\": `program`, `previous`, `change` (the figures), `findings` (each with its `state`: fixed, less, more, new, open; a trial's finding against the program's trial before: fixed, new, open); or `failed` (the exit code of a run that failed: not compared), or `empty` (true: the run recorded no request, nothing reached sonde; not compared). Null when nothing was compared (a program's first run: its findings, all new, are the plan), and for a run that is no run of a program with no `--since`."

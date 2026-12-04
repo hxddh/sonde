@@ -35,6 +35,9 @@
             "items": {
               "$ref": "#/$defs/relied"
             }
+          },
+          "fit": {
+            "$ref": "#/$defs/fit"
           }
         },
         "required": [
@@ -150,6 +153,77 @@
         "count",
         "example",
         "conditions"
+      ]
+    },
+    "fit": {
+      "type": "object",
+      "description": "Whether the program fits the store, by what it relies on (absent when it relies on nothing a probe checks): a verdict line and the reasons for it.",
+      "properties": {
+        "fit": {
+          "type": "string",
+          "enum": [
+            "fits",
+            "caveats",
+            "breaks"
+          ],
+          "description": "fits: everything holds; caveats: a feature is answered otherwise or was not checked; breaks: a feature fails or is not supported (it will not run as it is)."
+        },
+        "says": {
+          "type": "string",
+          "description": "The verdict in a line."
+        },
+        "saysText": {
+          "type": "array",
+          "description": "Display text, not stable.",
+          "items": {
+            "$ref": "#/$defs/phrase"
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "description": "Each reliance that does not pass, the worst first: why, and the setting that changes it where one does.",
+          "items": {
+            "$ref": "#/$defs/fitReason"
+          }
+        }
+      },
+      "required": [
+        "fit",
+        "says",
+        "reasons"
+      ]
+    },
+    "fitReason": {
+      "type": "object",
+      "properties": {
+        "probe": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "fail",
+            "differs",
+            "unsupported",
+            "error",
+            "skipped"
+          ]
+        },
+        "says": {
+          "type": "string"
+        },
+        "saysText": {
+          "type": "array",
+          "description": "Display text, not stable.",
+          "items": {
+            "$ref": "#/$defs/phrase"
+          }
+        }
+      },
+      "required": [
+        "probe",
+        "verdict",
+        "says"
       ]
     },
     "latencyChange": {

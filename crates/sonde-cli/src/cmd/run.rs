@@ -75,6 +75,12 @@ pub struct RunArgs {
     /// With -o: write over the file if it is there (else a run refuses it).
     #[arg(long, requires = "out")]
     force: bool,
+    /// Exit with the verdict against the program's run before, not the
+    /// command's status: 0 better, 1 worse, 3 the same, 5 not told (a first
+    /// run, a command or workload that changed, nothing recorded). The
+    /// command's own status when it failed.
+    #[arg(long, conflicts_with_all = ["trial", "faults", "listen"])]
+    verdict: bool,
     /// The command, after `--` (none with --demo: the tour; none with --listen).
     #[arg(
         required_unless_present_any = ["demo", "listen"],
@@ -340,6 +346,8 @@ struct Ran {
     wall_ms: f64,
     /// The signal sonde was sent while it ran.
     signal: Option<i32>,
+    /// Against the program's run before (a run of its own, not a trial's).
+    verdict: Option<sonde_analysis::fixloop::Verdict>,
 }
 
 pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> {
@@ -359,6 +367,11 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     }
     if let Some(addr) = a.listen {
         return listen(s, &a.rec, addr, a.allow_remote).await;
+    }
+    if a.verdict && a.command.is_empty() {
+        return Err(super::usage(
+            "--verdict is said of a run of your program against its run before: give the command after --",
+        ));
     }
     // `--demo` alone: the tour
     if a.demo && a.command.is_empty() {
@@ -430,7 +443,15 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     let clean = run_once(s, a, None, &ctx).await?;
     let (file, code) = (clean.file.clone(), clean.code);
     if !trying {
-        return Ok(if clean.signal == Some(15) { 143 } else { code });
+        // the program's own failure first: no verdict is read of it
+        return Ok(match (clean.signal, clean.verdict) {
+            (Some(15), _) => 143,
+            (None, Some(v)) if a.verdict && code == 0 => {
+                eprintln!("verdict: {} (exit {})", v.label(), v.exit_code());
+                v.exit_code()
+            }
+            _ => code,
+        });
     }
     // a trial is read against a run that worked, to its end
     if let Some(signal) = clean.signal {
@@ -939,6 +960,7 @@ async fn run_once(
     if let Some(lost) = started.writer.not_written() {
         eprintln!("sonde: {lost}");
     }
+    let mut verdict = None;
     if under.is_none() {
         // read before it is put in its place: this run's, whatever another does
         let mut run = RunFile::open_lean(&started.path).map_err(|e| anyhow::anyhow!(e))?;
@@ -974,6 +996,7 @@ async fn run_once(
                 super::fixloop::since_last(s, &started.path, &run.header, &run.records, &analysis)
             })
             .flatten();
+        verdict = Some(sonde_analysis::fixloop::verdict(since.as_ref()));
         // a trial's clean run: its head line, then the verdicts (its plan
         // is `show`'s); a run again: what changed
         print_summary_of(
@@ -1049,6 +1072,7 @@ async fn run_once(
         code,
         wall_ms,
         signal,
+        verdict,
     })
 }
 

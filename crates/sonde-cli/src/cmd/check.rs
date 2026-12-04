@@ -523,7 +523,8 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     let file = match &a.file {
         Some(f) => super::runs::resolve(s, f),
         None => {
-            let (file, why) = super::record::which_run(s, project_name.as_deref())?;
+            // (`--init` writes the folder's program's step: never the tour's)
+            let (file, why) = super::record::which_run_of(s, project_name.as_deref(), !a.init)?;
             // (the run is named first in what check writes: its path, not again)
             eprintln!("checking {why}");
             file
@@ -661,6 +662,13 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             eprintln!(
                 "this run is no program's ({}): a sonde.toml made of it would hold no later run. To check production each day, import its logs where they are delivered (`sonde import s3://BUCKET/PREFIX -e E`): each import is a run of program `logs of s3://…`, and `check --init` on one holds the next",
                 header.command.as_deref().unwrap_or("no command")
+            );
+            return Ok(64);
+        }
+        // the tour's job is sonde's own, played in sonde: no step runs it
+        if header.command.as_deref() == Some(super::demo::TOUR) {
+            eprintln!(
+                "this run is the tour's (sonde's own job): a sonde.toml made of it would hold your program to it. Record your program first: `sonde run -- <command>` (`--demo` for the built-in store), then `sonde check --init`"
             );
             return Ok(64);
         }
@@ -1098,6 +1106,27 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         let report_url = std::env::var("SONDE_REPORT_URL")
             .ok()
             .filter(|u| !u.trim().is_empty());
+        // the command a person runs to see a fix work: no `-o` beside CI's
+        // own file, the verdict its exit, its secrets hidden
+        let again = super::show::verify_of(
+            s,
+            &s.paths().runs().join("run.sonde"),
+            &header,
+            &trials,
+            || {
+                sonde_analysis::run::RunFile::open_lean(&file)
+                    .ok()
+                    .and_then(|r| sonde_analysis::trial_plan::of(&r).ok())
+                    .is_some_and(|p| p.shares_place)
+            },
+        )
+        .map(|v| match v.strip_prefix("sonde run ") {
+            Some(rest) if v.contains(" -- ") && !v.contains("--fault") => {
+                format!("sonde run --verdict {rest}")
+            }
+            _ => v,
+        })
+        .map(|v| sonde_analysis::program::scrub_command(&v));
         print!(
             "{}",
             sonde_analysis::program::check_comment(
@@ -1112,6 +1141,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                     report_url: report_url.as_deref(),
                     failed: failed.map(|code| (code, run.0.refused.as_deref())),
                     points: Some((&run.0, base.as_ref().map(|b| &b.0))),
+                    verify: again.as_deref(),
                 }
             )
         );

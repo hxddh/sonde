@@ -411,6 +411,34 @@
    "in": "sh -c 'psql \t DB=postgres://u:S18@db/x --user=me:S8 --user=me:S8'",
    "rust": "sh -c 'psql DB=… --user=me:… --user=me:…'",
    "app": "sh -c 'psql ⟨U+0009⟩ DB=… --user=me:… --user=me:…'"
+  },
+  {
+   "in": "./x --password= S41 --day 2",
+   "out": "./x --password=… … --day 2"
+  },
+  {
+   "in": "bash -lc '--pass''word=S42'",
+   "out": "bash -lc --password=…"
+  },
+  {
+   "in": "bash -lc -H\"Authorization: S43\"",
+   "out": "bash -lc '-HAuthorization: …'"
+  },
+  {
+   "in": "curl --header x-amz-security-token: S44 https://h/k",
+   "out": "curl --header x-amz-security-token: … https://h/k"
+  },
+  {
+   "in": "curl -Hx-amz-security-token: S45 https://h/k",
+   "out": "curl -Hx-amz-security-token: … https://h/k"
+  },
+  {
+   "in": "bash -c --user=me:S46",
+   "out": "bash -c --user=me:…"
+  },
+  {
+   "in": "sh -c 'cd x && '\"TOKEN=S47\"' ./y'",
+   "out": "sh -c 'cd x && TOKEN=… ./y'"
   }
  ]
 }

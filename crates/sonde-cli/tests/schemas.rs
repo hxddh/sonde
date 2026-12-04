@@ -378,6 +378,46 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
         "only a batch delete is said in words, and the run replayed here sends none",
     ),
     (
+        "replay",
+        "/$defs/fitReason/properties/probe",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay",
+        "/$defs/fitReason/properties/verdict",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay",
+        "/$defs/fitReason/properties/says",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay",
+        "/$defs/fitReason/properties/saysText",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/probe",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/verdict",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/says",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/saysText",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
         "endpoints-test",
         "/properties/identity/properties/Arn",
         "who the credentials are is STS's to say, and only an AWS endpoint has one: none here",
@@ -1303,11 +1343,29 @@ async fn every_json_output_is_as_its_schema_says() {
     // findings known by count and its own command; `check` then fails on a
     // finding it does not know
     {
-        // (the tour ran elsewhere: its project is the one named)
+        // (the tour ran elsewhere: its project is the one named). The tour's
+        // own run is no program's (refused, 34.9.0): its job as one is
+        let job = b.path("job.sonde");
+        let o = tokio::process::Command::new(env!("CARGO_BIN_EXE_sonde"))
+            .current_dir(b.path("data/tour"))
+            .env("SONDE_CONFIG_DIR", b.path("config"))
+            .env("SONDE_DATA_DIR", b.path("data"))
+            .args(["run", "--demo", "-o", job.to_str().unwrap(), "--"])
+            .arg(env!("CARGO_BIN_EXE_sonde"))
+            .args(["demo-job", "export.py"])
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .unwrap();
+        assert_eq!(o.status.code(), Some(0));
         let toml_path = b.path("sonde.toml");
         let config = toml_path.to_str().unwrap();
+        let job = job.to_str().unwrap();
         let init = b
-            .json(&["check", s, "--config", config, "--init", "-f", "json"], 0)
+            .json(
+                &["check", job, "--config", config, "--init", "-f", "json"],
+                0,
+            )
             .await;
         holds("check-init", &init);
         assert_eq!(init["runArgs"], "--demo", "{init}");
