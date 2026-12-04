@@ -27,6 +27,9 @@ url="https://github.com/$REPO/actions/workflows/ci.yml"
 # time is held only past several times what it takes), action, record and
 # integration.
 INFORMATIONAL='^(shots \((macos|windows), [^)]*\)|shots-check \((macos|windows)\)|ui \((macos|windows)\)|timed|ui-perf)$'
+# decisive jobs that may be skipped on main by design (app-changed is a pull request's alone);
+# any other decisive job skipped (a run cancelled before it began) holds the release
+CONDITIONAL='^(app-changed)$'
 started=$SECONDS
 red_since=
 
@@ -49,7 +52,8 @@ while :; do
       # (one line per job: its conclusion, then its name)
       held="$(while read -r c name; do
         [ -n "$name" ] || continue
-        if ! [[ "$name" =~ $INFORMATIONAL ]] && [ "$c" != success ] && [ "$c" != skipped ]; then echo "$name: $c"; fi
+        if ! [[ "$name" =~ $INFORMATIONAL ]] && [ "$c" != success ] &&
+          ! { [ "$c" = skipped ] && [[ "$name" =~ $CONDITIONAL ]]; }; then echo "$name: $c"; fi
       done <<<"$jobs")"
       [ -z "$held" ] || while read -r h; do holding+="  run $id: $h"$'\n'; done <<<"$held"
       if [ -n "$jobs" ] && [ -z "$held" ]; then

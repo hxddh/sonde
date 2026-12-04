@@ -71,6 +71,11 @@ is "it names the decisive one only" "$(grep -c -e 'shots-check (linux): failure'
 is "the Linux UI tests and a new job hold it" \
   "$(waits "5 completed failure" "failure ui (linux);cancelled a new job")" "1 2 "
 is "it names both" "$(grep -c -e 'run 5: ui (linux): failure' -e 'run 5: a new job: cancelled' "$t/said")" 2
+is "a decisive job skipped (a run cancelled before it began) holds it" \
+  "$(waits "5 completed cancelled" "success lint;skipped shots-check (linux);skipped app-changed")" "1 2 "
+is "it names the skipped one only" "$(grep -c -e 'shots-check (linux): skipped' -e 'app-changed: skipped' "$t/said")" 1
+is "a pull request's job skipped on main does not" \
+  "$(waits "5 completed failure" "success lint;skipped app-changed;failure ui (macos)")" "0 2 5"
 is "a decisive job re-run green is taken" \
   "$(RERUN=1 waits "5 completed failure" "failure unit (macos-26)" "5 in_progress null" "5 completed failure" "success unit (macos-26);failure shots (macos, 2)")" "0 5 5"
 is "a run whose jobs the API did not list is not taken" "$(waits "5 completed failure" "!")" "1 2 "
