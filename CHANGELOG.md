@@ -2,6 +2,78 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [34.9.0] - 2026-12-04
+
+sonde says first what limits a run, how sure each figure is, and what a fix would leave; the app changes a setting's
+line for you and proves it with the next run; OpenTelemetry traces are a source, and replay says whether a program
+fits a store. Nothing stable is removed or redefined.
+
+### Added
+
+- **What limits a run**: `show`, `run` and the app's run header open with one verdict (round trips one after another,
+  waiting on the store, concurrency, transfer, throttling, failures, the program) and its share of the time, or say
+  they cannot tell. `show -f json` gains `limit`.
+- **Replayed time**: each finding's time is beside a modelled range of the run without its requests (`simulated`,
+  `predicted.low`/`high`); the next comparable run weighs that prediction against the time measured
+  (`since.change.calibration`).
+- **What a figure rests on**: JSON estimates carry `basis` (measured, derived, modelled).
+- **The slowest requests and busy prefixes**: where the slowest 1% spent their time (first byte, transfer, failures,
+  new connections; `tail`), and how far a busy prefix is from S3's per-prefix rates (`headroom`, modelled).
+- **A ledger by caller**: each line of the program's requests, bytes, time, cost and findings (`ledger`;
+  `show --all`; a card in the Time pane).
+- **Change a setting from the app**: a finding whose fix is an engine setting set on a line of a settings file in
+  the program's folder offers "Change FILE:LINE…": the edit shown as a diff, written only on a yes, the file kept and
+  undoable, then Run again, whose since says whether it worked. Code is never edited.
+- `sonde run --verdict` exits 0 better, 3 same, 1 worse, 5 cannot tell against the program's run before;
+  `show -f json` gains `since.verdict`.
+- `sonde import` reads OpenTelemetry traces (OTLP JSON, one document or one per line, gzipped or not): an SDK's S3
+  calls, each with the line of the program that made it.
+- Replay ends with whether the program fits the store (fits, caveats, won't run as it is) and why, with the setting
+  that changes it (newer AWS SDKs' checksums: `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`); `fit` in replay JSON
+  and in the app's Compare.
+
+### Changed
+
+- A finding's time reads "attributed", not "saves"; a busy prefix is a hint of a hot partition, not proof.
+- The PR comment links the report under its heading, folds each new finding's fix with the `sonde run --verdict`
+  command that checks it, and offers a tighter budget when a run beats its baseline.
+- Recording keeps up under many requests at once: the run's file is written on a thread of its own, in batches at
+  most 50 ms apart (a crash loses at most that). Findings are made by one detector per kind, in the order they always
+  were: nothing they say changes.
+- Internal: a release waits only for its decisive CI jobs; UI tests also run on macOS and Windows, as information;
+  the tour and the app's tests wait for what they check, against a fixed now (`SONDE_NOW`); the CLI and the app hide
+  a command's secrets against one shared set of cases.
+
+### Fixed
+
+- `check --init` after the tour writes the folder's program, not the tour's; naming the tour's run is refused.
+- Commands hide a secret after `--password= `, after a header named alone, and in a shell script quoted in pieces or
+  not at all.
+
+### 中文
+
+- 新增：运行受什么限制：`show`、`run` 和应用的运行标题首先给出一个判定（逐个往返、等待存储、并发、传输、限流、失败、程序本身）
+  及其所占时间比例，无法判断时如实说明。`show -f json` 新增 `limit`。
+- 新增：重放时间：每个发现的时间旁附去掉其请求后重放本次运行的模型估算范围（`simulated`、`predicted.low`/`high`）；下一次
+  可比的运行会把该预测与实测时间对照（`since.change.calibration`）。
+- 新增：JSON 中的估算注明依据（`basis`：实测、推导、模型）。
+- 新增：最慢请求的时间去向（首字节、传输、失败、新连接；`tail`），以及繁忙前缀距 S3 每前缀速率还有多远（`headroom`，模型估算）。
+- 新增：按调用方的账目：程序每一行代码的请求、字节、时间、费用和发现（`ledger`；`show --all`；时间面板中的卡片）。
+- 新增：在应用中修改设置：若发现的修复是程序文件夹中某个设置文件某一行的引擎设置，应用会提供“修改 文件:行…”：先以差异显示改动，
+  确认后才写入，保留原文件且可撤销，然后可再次运行，由下一次运行说明是否奏效。从不修改代码。
+- 新增：`sonde run --verdict` 按与程序上一次运行相比的结果退出：0 更好、3 相同、1 更差、5 无法判断；`show -f json` 新增 `since.verdict`。
+- 新增：`sonde import` 可读取 OpenTelemetry 追踪（OTLP JSON，单个文档或每行一个，可压缩）：SDK 的 S3 调用，以及发起每个调用的代码行。
+- 新增：重放最后给出程序是否适合该存储（适合、有保留、按现状无法运行）及原因，并给出改变结果的设置（较新 AWS SDK 的校验和：
+  `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`）；重放 JSON 新增 `fit`，应用的比较页也会显示。
+- 变更：发现的时间改称“归因”而非“节省”；繁忙前缀只是热分区的迹象，而非证明。
+- 变更：PR 评论在标题下链接报告，把每个新发现的修复及验证它的 `sonde run --verdict` 命令折叠在一起，并在运行优于基线时建议收紧预算。
+- 变更：并发请求多时录制也跟得上：运行文件由独立线程按批写入，每批间隔不超过 50 毫秒（崩溃最多丢失这段）。各项发现现由按类划分的
+  检测器给出，顺序与以往相同，结论不变。
+- 变更（内部）：发布只等待决定性的 CI 任务；界面测试也在 macOS 和 Windows 上运行，仅供参考；界面巡览和应用测试等待所检查的条件，
+  并以固定的“现在”（`SONDE_NOW`）为准；命令行与应用按同一组共享用例隐藏命令中的机密。
+- 修复：运行导览后，`check --init` 写入的是当前文件夹的程序而非导览的；指定导览的运行会被拒绝。
+- 修复：命令中隐藏以下位置的机密：`--password= ` 之后、单独给出名称的请求头之后，以及分段引用或未加引号的 shell 脚本中。
+
 ## [34.8.0] - 2026-12-02
 
 No secret in a committed CI step, figures right through `share --redact`, ranges read one by one found, and the app
