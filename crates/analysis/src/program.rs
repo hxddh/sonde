@@ -2066,6 +2066,10 @@ pub struct Comment<'a> {
     /// The run's figures, and its baseline's: what it went through to
     /// pass (retries, throttled requests) is said from them.
     pub points: Option<(&'a RunPoint, Option<&'a RunPoint>)>,
+    /// The command that records the program again with its verdict
+    /// (`sonde run --verdict … -- CMD`), its secrets hidden: said with the
+    /// fixes, folded.
+    pub verify: Option<&'a str>,
 }
 
 /// What a run went through to pass, in a line, when it went through any or
@@ -2171,6 +2175,16 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
             "❌"
         }
     );
+    // the whole report, one press from the head
+    if let Some(url) = m.report_url {
+        // a link as given, its parentheses kept from ending it
+        md.push_str(&format!(
+            "\n[The report]({}): the run and what changed, on one page\n",
+            url.replace('(', "%28")
+                .replace(')', "%29")
+                .replace(' ', "%20")
+        ));
+    }
     if let Some((code, why)) = m.failed {
         md.push_str(&format!("\n> ❌ **The program failed** (exit {code})"));
         match why {
@@ -2397,6 +2411,19 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
     if let Some(t) = loose_line(&c.loose) {
         md.push_str(&format!("\n{}\n", md_text(&t)));
     }
+    // better than its baseline: its budget, held closer
+    if let Some(line) = m.points.and_then(|(run, base)| ratchet_line(c, run, base?)) {
+        md.push_str(&format!("\n{line}\n"));
+    }
+    // what the change brought, each with its fix, and how to see it work
+    let mut acted: Vec<&str> = c.findings.iter().map(|g| g.text.as_str()).collect();
+    if let Some(ch) = m.change {
+        acted.extend(ch.appeared.iter().map(|f| f.text.as_str()));
+    }
+    acted.extend(c.new_warnings.iter().map(String::as_str));
+    let mut seen = std::collections::HashSet::new();
+    acted.retain(|t| !kept(t) && seen.insert(*t));
+    md.push_str(&fixes_md(&acted, m.findings, m.verify));
     // kept on purpose: each with why, for a reviewer and an agent to leave
     if !c.expected.is_empty() {
         md.push_str("\n**Expected** (sonde.toml)\n\n");
@@ -2423,16 +2450,105 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
         }
         md.push_str("\n</details>\n");
     }
-    if let Some(url) = m.report_url {
-        // a link as given, its parentheses kept from ending it
-        md.push_str(&format!(
-            "\n[The report]({})\n",
-            url.replace('(', "%28")
-                .replace(')', "%29")
-                .replace(' ', "%20")
+    md
+}
+
+/// What a pull request acts on, folded: each finding it brought (new, grown
+/// past `[check.findings]`, a warning now), at most three, with the line
+/// that sent it and the fix for the program's SDK (its engine's setting
+/// first); then the command that records it again and exits with the
+/// verdict. Nothing when it brought none.
+fn fixes_md(acted: &[&str], findings: &[Observation], verify: Option<&str>) -> String {
+    let mut items = String::new();
+    for text in acted.iter().take(3) {
+        let Some(o) = findings.iter().find(|f| f.text == *text) else {
+            continue;
+        };
+        let Some(fix) = crate::fixes::for_sdk(&o.fixes, o.sdk.as_deref())
+            .or_else(|| o.fixes.iter().find(|f| f.setting.is_some()))
+        else {
+            continue;
+        };
+        items.push_str(&format!("- {}", md_text(text)));
+        if let Some(c) = o.callers.first() {
+            items.push_str(&format!(
+                " — `{}`",
+                c.place.replace('`', "'").replace(['\n', '\r'], " ")
+            ));
+        }
+        let lang = match fix.sdk {
+            "config" => "",
+            "rust-aws" => "rust",
+            l => l,
+        };
+        // a fence its code cannot close
+        let fence = if fix.code.contains("```") {
+            "````"
+        } else {
+            "```"
+        };
+        items.push_str(&format!(
+            "\n\n  {fence}{lang}\n{}\n  {fence}\n\n",
+            fix.code
+                .lines()
+                .map(|l| format!("  {l}"))
+                .collect::<Vec<_>>()
+                .join("\n")
         ));
     }
+    if items.is_empty() {
+        return String::new();
+    }
+    let mut md =
+        format!("\n<details><summary>The fix, and how to see it work</summary>\n\n{items}");
+    if let Some(v) = verify {
+        let fence = if v.contains("```") { "````" } else { "```" };
+        md.push_str(&format!(
+            "Then record it again{}:\n\n{fence}sh\n{}\n{fence}\n",
+            if v.contains("--verdict") {
+                " (it exits 0 better than the run before, 3 the same, 1 worse)"
+            } else {
+                ""
+            },
+            v.replace(['\n', '\r'], " ")
+        ));
+    }
+    md.push_str("\n</details>\n");
     md
+}
+
+/// The budget a run that did better than its baseline may be held to now:
+/// each of its budget's `max-requests` and `max-errors` its figures are
+/// under with room (a tenth, as `check --init` gives), when it sent fewer
+/// or failed less than the baseline. A line, or none.
+fn ratchet_line(c: &Check, run: &RunPoint, base: &RunPoint) -> Option<String> {
+    let mut tighter = Vec::new();
+    for v in c.verdicts.iter().filter(|v| v.against == "budget" && v.ok) {
+        let (key, now, was, to) = match v.what {
+            "requests" => (
+                "max-requests",
+                run.requests as f64,
+                base.requests as f64,
+                (run.requests as f64 * 1.1).ceil(),
+            ),
+            "errors" => (
+                "max-errors",
+                run.errors as f64,
+                base.errors as f64,
+                run.errors as f64,
+            ),
+            _ => continue,
+        };
+        if now < was && to < v.limit {
+            tighter.push(format!("`{key} = {to:.0}` (now {:.0})", v.limit));
+        }
+    }
+    (!tighter.is_empty()).then(|| {
+        format!(
+            "**Tighten the budget**: this run did better than its baseline; sonde.toml may hold the next ones to {}",
+            tighter.join(", ")
+        )
+    })
 }
 
 #[cfg(test)]
@@ -2598,6 +2714,7 @@ mod tests {
                 findings: &oa,
                 change: Some(&ch),
                 points: Some((&pa, Some(&pb))),
+                verify: None,
                 ..Default::default()
             },
         );

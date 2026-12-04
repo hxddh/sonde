@@ -2936,6 +2936,7 @@ impl Runs {
                         currency: &rp.currency,
                         findings: &rob,
                         points: Some((&rp, baseline.as_ref().map(|b| &b.0))),
+                        verify: None,
                         ..Default::default()
                     },
                 );

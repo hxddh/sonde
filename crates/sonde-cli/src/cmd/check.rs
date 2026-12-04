@@ -1106,6 +1106,27 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         let report_url = std::env::var("SONDE_REPORT_URL")
             .ok()
             .filter(|u| !u.trim().is_empty());
+        // the command a person runs to see a fix work: no `-o` beside CI's
+        // own file, the verdict its exit, its secrets hidden
+        let again = super::show::verify_of(
+            s,
+            &s.paths().runs().join("run.sonde"),
+            &header,
+            &trials,
+            || {
+                sonde_analysis::run::RunFile::open_lean(&file)
+                    .ok()
+                    .and_then(|r| sonde_analysis::trial_plan::of(&r).ok())
+                    .is_some_and(|p| p.shares_place)
+            },
+        )
+        .map(|v| match v.strip_prefix("sonde run ") {
+            Some(rest) if v.contains(" -- ") && !v.contains("--fault") => {
+                format!("sonde run --verdict {rest}")
+            }
+            _ => v,
+        })
+        .map(|v| sonde_analysis::program::scrub_command(&v));
         print!(
             "{}",
             sonde_analysis::program::check_comment(
@@ -1120,6 +1141,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                     report_url: report_url.as_deref(),
                     failed: failed.map(|code| (code, run.0.refused.as_deref())),
                     points: Some((&run.0, base.as_ref().map(|b| &b.0))),
+                    verify: again.as_deref(),
                 }
             )
         );

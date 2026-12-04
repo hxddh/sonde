@@ -41,7 +41,9 @@ case "$1" in
     [ -z "${FAKE_EXEC:-}" ] || { shift; SONDE_UNDER=1 "$@" || true; }
     exit "${FAKE_RUN_EXIT:-0}" ;;
   check) printf '%s\n' "${SONDE_REPORT_URL:-}" >"$FAKE/sonde.report-url"
-    echo "### sonde: within budget ✅"; exit "${FAKE_CHECK:-0}" ;;
+    echo "### sonde: within budget ✅"
+    [ -z "${FAKE_CHECK_MD:-}" ] || cat "$FAKE_CHECK_MD"
+    exit "${FAKE_CHECK:-0}" ;;
   show) [ -z "${FAKE_SHOW_OUT:-}" ] || printf '%s\n' "$FAKE_SHOW_OUT"; exit "${FAKE_SHOW:-0}" ;;
   share) while [ $# -gt 0 ]; do [ "$1" = -o ] && echo page >"$2"; shift; done ;;
 esac
@@ -370,6 +372,31 @@ FAKE_COMMENT=99 step comment
 is "a comment there: it is edited" "$(output url)" "https://github.test/repos/o/r/issues/comments/99"
 SONDE_COMMENT=false FAKE_COMMENT=99 step comment
 is "comment: false writes none" "$(output url)" ""
+# the fix and the command that sees it work, folded, reach the pull request as
+# sonde wrote them: fences, backticks, `$` and the line breaks kept
+cat >"$t/check.md" <<'MD'
+
+<details><summary>The fix, and how to see it work</summary>
+
+- 3 objects were checked with HEAD and then read with GET — `etl.py:18 load`
+
+  ```python
+  obj = s3.get_object(Bucket=b, Key=k)
+  ```
+
+Then record it again (it exits 0 better than the run before, 3 the same, 1 worse):
+
+```sh
+sonde run --verdict --url "$S3_URL" -- python etl.py
+```
+
+</details>
+
+**Tighten the budget**: this run did better than its baseline; sonde.toml may hold the next ones to `max-requests = 10` (now 100)
+MD
+FAKE_CHECK_MD="$t/check.md" step comment >/dev/null
+is "the fix and its command reach the comment as written" "$(tail -n +3 "$t/body")" "$(cat "$t/check.md")"
+is "the summary has them too" "$(grep -c '<details><summary>The fix' "$t/summary")" 1
 
 # the verdict: the program's status first, then the check's
 SONDE_EXIT=0 SONDE_PASSED=true step verdict

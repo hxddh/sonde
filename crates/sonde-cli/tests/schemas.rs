@@ -1277,7 +1277,10 @@ async fn every_json_output_is_as_its_schema_says() {
         let config = toml_path.to_str().unwrap();
         let job = job.to_str().unwrap();
         let init = b
-            .json(&["check", job, "--config", config, "--init", "-f", "json"], 0)
+            .json(
+                &["check", job, "--config", config, "--init", "-f", "json"],
+                0,
+            )
             .await;
         holds("check-init", &init);
         assert_eq!(init["runArgs"], "--demo", "{init}");

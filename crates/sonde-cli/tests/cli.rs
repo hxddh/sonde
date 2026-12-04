@@ -4743,6 +4743,69 @@ fn run_verdict_exits_with_the_change_since_the_run_before() {
     assert_eq!(o.status.code(), Some(64));
 }
 
+/// The pull request's comment carries the report's link at its head, each
+/// finding the change brought with its fix and the command that sees it
+/// work (its verdict the exit), folded; a run better than its baseline is
+/// told the budget it may be held to now.
+#[test]
+fn the_comment_folds_the_fix_and_its_verdict_and_tightens_a_budget_bettered() {
+    let t = tempfile::tempdir().unwrap();
+    demo_run(t.path());
+    let tour = t.path().join("data/tour");
+    let record = |from: &str, file: &str| {
+        std::fs::copy(tour.join(from), t.path().join("job.py")).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+            .args(["run", "--demo", "-o", file, "--"])
+            .arg(env!("CARGO_BIN_EXE_sonde"))
+            .args(["demo-job", "job.py"])
+            .current_dir(t.path())
+            .env("SONDE_CONFIG_DIR", t.path().join("config"))
+            .env("SONDE_DATA_DIR", t.path().join("data"))
+            .no_aws(t.path())
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    };
+    record("export-fixed.py", "fixed.sonde");
+    record("export.py", "unfixed.sonde");
+    let md = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+            .args(args)
+            .args(["--max-requests", "100", "-f", "markdown"])
+            .current_dir(t.path())
+            .env("SONDE_CONFIG_DIR", t.path().join("config"))
+            .env("SONDE_DATA_DIR", t.path().join("data"))
+            .env("SONDE_REPORT_URL", "https://x.test/r")
+            .no_aws(t.path())
+            .output()
+            .unwrap();
+        stdout(&o)
+    };
+    let worse = md(&["check", "unfixed.sonde", "--baseline", "fixed.sonde"]);
+    let head: Vec<&str> = worse.lines().take(3).collect();
+    assert!(
+        head[2].starts_with("[The report](https://x.test/r)"),
+        "{worse}"
+    );
+    let fold = worse
+        .split_once("<details><summary>The fix, and how to see it work</summary>")
+        .map(|(_, f)| f)
+        .unwrap_or_else(|| panic!("{worse}"));
+    assert!(fold.contains("`job.py:"), "{fold}");
+    assert!(fold.contains("```python\n"), "{fold}");
+    assert!(fold.contains("s3.get_object("), "{fold}");
+    assert!(fold.contains("sonde run --verdict --demo -- "), "{fold}");
+    assert!(!fold.contains(" -o "), "{fold}");
+    assert!(!worse.contains("Tighten the budget"), "{worse}");
+    let better = md(&["check", "fixed.sonde", "--baseline", "unfixed.sonde"]);
+    assert!(
+        better.contains("**Tighten the budget**")
+            && better.contains("`max-requests = 10` (now 100)"),
+        "{better}"
+    );
+    assert!(!better.contains("<details><summary>The fix"), "{better}");
+}
+
 /// 34.9.0: after the tour, `check --init` in the folder wrote the tour's
 /// step (`run: "sonde run --demo"`, `run-args: "--demo"`): the folder's own
 /// program's is written, and the tour's run named is refused.
