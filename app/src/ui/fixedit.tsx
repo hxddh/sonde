@@ -1,7 +1,7 @@
 // A finding's setting fix made in the program's own file: the one line, shown as a diff first, written only on a yes
-// (the file kept first, the change undone with a press while the line stands); then the program run again, its new
-// run saying, finding by finding, what changed since this one. Only an exact edit is offered (Rust's `fixedit`): a
-// line of a settings file that sets the key, its value made the fix's.
+// (nothing of the file copied; the change undone with a press while the line stands, by the number Rust gave the edit);
+// then the program run again, its new run saying, finding by finding, what changed since this one. Only an exact edit
+// is offered (Rust's `fixedit`): the one line of the folder's settings files that sets the key, its value made the fix's.
 
 import { signal } from "nsh";
 import { TextView } from "nsh/base";
@@ -33,7 +33,7 @@ export function FixEditDialog(props: { edit: FixEdit | null; path: string; ident
     if (!e) return;
     busy.set(true);
     try {
-      made.set(await api.runs.fixApply(props.path, props.identity, e.before, e.after));
+      made.set(await api.runs.fixApply(props.path, props.identity, e));
     } catch (x) {
       report(x);
     } finally {
@@ -42,9 +42,9 @@ export function FixEditDialog(props: { edit: FixEdit | null; path: string; ident
   };
   const undo = () => {
     const e = made();
-    if (!e) return;
+    if (e?.id === undefined) return;
     try {
-      api.runs.fixUndo(e);
+      api.runs.fixUndo(e.id);
       undone.set(true);
     } catch (x) {
       report(x);
@@ -60,7 +60,7 @@ export function FixEditDialog(props: { edit: FixEdit | null; path: string; ident
         classes={{ codeBlock: "rounded-(--radius) border-0 bg-muted/60 font-mono text-small", codeBlockCode: "px-3 py-2" }}
       />
       <If when={made()}>
-        {(m) => <Notice testID="fix-edit-made" tone="info" icon={undone() ? "undo-2" : "check"} text={undone() ? t("fixEdit.undone", { place: place() }) : t("fixEdit.made", { place: place(), backup: m().backup ?? "" })} />}
+        {() => <Notice testID="fix-edit-made" tone="info" icon={undone() ? "undo-2" : "check"} text={undone() ? t("fixEdit.undone", { place: place() }) : t("fixEdit.made", { place: place() })} />}
       </If>
       <If
         when={made()}

@@ -704,6 +704,14 @@ fn analysis_stamped(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Stamp), 
     Ok((s, a, now))
 }
 
+/// The edits [`Runs::fix_apply`] made, by the number it gave back: what
+/// [`Runs::fix_undo`] undoes (the file, its line, the line before and after;
+/// nothing else of the file is kept).
+static FIXES: std::sync::LazyLock<
+    Mutex<std::collections::HashMap<u32, sonde_analysis::fixedit::Edit>>,
+> = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+static FIX_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// The edit of a run's finding (by its identity) that its setting fix
 /// makes in the folder it ran in, when one is exact; none for a run
 /// recorded elsewhere.
@@ -3134,47 +3142,50 @@ impl Runs {
     }
 
     /// Makes the edit [`Runs::fix_plan`] showed, only if it is still the
-    /// one shown (`before`, `after`): the file kept first under the data
-    /// folder's `fix-backups/`. `{ file, place, line, before, after, backup }`.
+    /// one shown: the same file, line, before and after planned now, and
+    /// that line of the file still the before. Nothing of the file is kept:
+    /// the edit itself is, here, for [`Runs::fix_undo`] by the `id` given
+    /// back. `{ id, file, place, line, before, after }`.
     pub async fn fix_apply(
         path: String,
         identity: String,
+        file: String,
+        line: u32,
         before: String,
         after: String,
     ) -> Result<JsonValue, String> {
         tokio::task::spawn_blocking(move || {
             let e = edit_of(&path, &identity)?
-                .filter(|e| e.before == before && e.after == after)
+                .filter(|e| {
+                    e.file == Path::new(&file)
+                        && e.line == line as usize
+                        && e.before == before
+                        && e.after == after
+                })
                 .ok_or_else(|| {
                     err_msg("the file has changed since the edit was shown: not edited")
                 })?;
-            let backup =
-                sonde_analysis::fixedit::apply(&e, &sonde().paths().data_dir.join("fix-backups"))
-                    .map_err(err_msg)?;
+            sonde_analysis::fixedit::apply(&e).map_err(err_msg)?;
+            let id = FIX_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            FIXES.lock().insert(id, e.clone());
             let mut v = to_json(&e);
-            v["backup"] = json!(backup);
+            v["id"] = json!(id);
             Ok(v)
         })
         .await
         .map_err(err_msg)?
     }
 
-    /// Undoes an edit [`Runs::fix_apply`] made, while its line is still the
-    /// one written.
-    pub fn fix_undo(
-        file: String,
-        line: u32,
-        before: String,
-        after: String,
-    ) -> Result<bool, String> {
-        let e = sonde_analysis::fixedit::Edit {
-            file: PathBuf::from(file),
-            place: String::new(),
-            line: line as usize,
-            before,
-            after,
-        };
+    /// Undoes the edit [`Runs::fix_apply`] made and numbered `id`, while its
+    /// line is still the one written; an edit not made here is refused.
+    pub fn fix_undo(id: u32) -> Result<bool, String> {
+        let e = FIXES
+            .lock()
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| err_msg("no such edit was made here: not undone"))?;
         sonde_analysis::fixedit::undo(&e).map_err(err_msg)?;
+        FIXES.lock().remove(&id);
         Ok(true)
     }
 

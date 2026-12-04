@@ -302,13 +302,33 @@ test("a setting's fix made in the program's own file: the line shown, written on
   await app.press("id:fix-edit-cancel");
   await app.waitFor("id:fix-edit-dialog", { state: "gone" });
   expect((await plan())?.after).toBe("SET enable_http_metadata_cache = true;");
-  // made: that line is the fix's (no edit is left to make), the file kept first
+  // an edit other than the one shown (another line, another file) is refused, the file as it was
+  const shown = (await plan())!;
+  for (const e of [{ ...shown, line: shown.line + 1 }, { ...shown, file: `${shown.file}.x` }]) {
+    let made = true;
+    try {
+      await api.runs.fixApply(path, identity, e);
+    } catch {
+      made = false;
+    }
+    expect(made).toBe(false);
+  }
+  expect((await plan())?.before).toBe("SET enable_http_metadata_cache = false;");
+  // made: that line is the fix's (no edit is left to make), nothing of the file copied
   await app.press("id:finding-apply");
   await app.waitFor("id:fix-edit-dialog");
   await app.press("id:fix-edit-make");
   await app.waitFor("id:fix-edit-made");
-  expect(app.shows("text:/^duckdb-job\\/settings\\.sql:2 changed \\(the file as it was: .*fix-backups.*settings\\.sql\\)/")).toBe(true);
+  expect(app.shows("text:/^duckdb-job\\/settings\\.sql:2 changed\\. Run the program again/")).toBe(true);
   expect(await plan()).toBe(null);
+  // an undo of an edit not made here is refused
+  let refused = false;
+  try {
+    api.runs.fixUndo(987654);
+  } catch {
+    refused = true;
+  }
+  expect(refused).toBe(true);
   // undone with a press
   await app.press("id:fix-edit-undo");
   await app.waitFor("text:duckdb-job/settings.sql:2 is as it was.");
