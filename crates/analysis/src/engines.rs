@@ -500,18 +500,23 @@ const LOCATE_FILES: usize = 4000;
 const LOCATE_BYTES: u64 = 512 * 1024;
 const LOCATE_DEPTH: usize = 5;
 
-/// Where in the folder the program ran in (`cwd`) a setting is set now,
-/// as `file:line` relative to it: the first line naming its key (or one of
-/// its other spellings), in a file a person edits. Folders a build or an
-/// install fills (`target`, `node_modules`, a virtualenv, a hidden one) are
-/// not looked in.
-pub fn locate(cwd: &Path, s: &Setting) -> Option<String> {
-    let names: Vec<&str> = std::iter::once(s.key.as_str())
-        .chain(s.also.iter().copied())
-        .collect();
+/// Whether a file is a copy kept beside the one read (`config.example.toml`,
+/// `app.yaml.dist`, `x.bak`): never where a setting is set.
+pub fn example_file(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["example", "sample", "template", ".dist", ".bak"]
+        .iter()
+        .any(|w| n.contains(w))
+}
+
+/// Each file a person edits in the folder the program ran in (`cwd`): its
+/// path, that path relative to `cwd`, and its text. Not in folders a build
+/// or an install fills (`target`, `node_modules`, a virtualenv, a hidden
+/// one), not an example's copy ([`example_file`]), not a large one; at most
+/// [`LOCATE_FILES`] looked at.
+pub(crate) fn each_file(cwd: &Path, mut f: impl FnMut(&Path, String, &str)) {
     let mut stack = vec![(cwd.to_path_buf(), 0usize)];
     let mut seen = 0usize;
-    let mut found: Option<(String, u32)> = None;
     while let Some((dir, depth)) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;
@@ -533,12 +538,16 @@ pub fn locate(cwd: &Path, s: &Setting) -> Option<String> {
                 }
                 continue;
             }
-            if !t.is_file() || name.ends_with(".sonde") || name.ends_with(".jsonl") {
+            if !t.is_file()
+                || name.ends_with(".sonde")
+                || name.ends_with(".jsonl")
+                || example_file(&name)
+            {
                 continue;
             }
             seen += 1;
             if seen > LOCATE_FILES {
-                return found.map(|(f, l)| format!("{f}:{l}"));
+                return;
             }
             if e.metadata().map_or(true, |m| m.len() > LOCATE_BYTES) {
                 continue;
@@ -546,28 +555,94 @@ pub fn locate(cwd: &Path, s: &Setting) -> Option<String> {
             let Ok(text) = std::fs::read_to_string(e.path()) else {
                 continue;
             };
-            let Some(line) = text
-                .lines()
-                .position(|l| names.iter().any(|n| names_key(l, n)))
-            else {
-                continue;
-            };
             let rel = e
                 .path()
                 .strip_prefix(cwd)
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
                 .unwrap_or(name);
-            // the shallowest file, then by name: the same answer every time
-            let better = match &found {
-                None => true,
-                Some((f, _)) => (rel.matches('/').count(), &rel) < (f.matches('/').count(), f),
-            };
-            if better {
-                found = Some((rel, line as u32 + 1));
-            }
+            f(&e.path(), rel, &text);
         }
     }
-    found.map(|(f, l)| format!("{f}:{l}"))
+}
+
+/// Whether `path` is SQL, where `--` begins a comment.
+pub(crate) fn sql_file(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("sql"))
+}
+
+/// Where in the folder the program ran in (`cwd`) a setting is set now,
+/// as `file:line` relative to it, in a file a person edits ([`each_file`]):
+/// a line that sets its key (or one of its other spellings, [`sets_key`])
+/// before one that only names it, then the shallowest file, then by name.
+pub fn locate(cwd: &Path, s: &Setting) -> Option<String> {
+    let names: Vec<&str> = std::iter::once(s.key.as_str())
+        .chain(s.also.iter().copied())
+        .collect();
+    let mut found: Option<(bool, usize, String, usize)> = None;
+    each_file(cwd, |path, rel, text| {
+        let sql = sql_file(path);
+        let sets = text
+            .lines()
+            .position(|l| names.iter().any(|n| sets_key(l, n, sql).is_some()))
+            .map(|l| (l, true));
+        let Some((line, sets)) = sets.or_else(|| {
+            text.lines()
+                .position(|l| names.iter().any(|n| names_key(l, n)))
+                .map(|l| (l, false))
+        }) else {
+            return;
+        };
+        // the same answer every time
+        let this = (!sets, rel.matches('/').count(), rel, line + 1);
+        if found.as_ref().is_none_or(|f| this < *f) {
+            found = Some(this);
+        }
+    });
+    found.map(|(_, _, f, l)| format!("{f}:{l}"))
+}
+
+/// Where on `line` the value `key` is set to begins, when the line sets it:
+/// its first word (after indentation and an `export `, a `SET `, a YAML
+/// list's `- ` or a flag's `--`) is the key, whole (`.`, `-` and `_` belong
+/// to a word: not `wal.flush_interval`, not `flush_interval_ms`), then `=`,
+/// `:` or a space. A comment (`#`, `;`, `//`, SQL's `--`) sets nothing; a
+/// flag alone on its line sets it, its value the line's end.
+pub fn sets_key(line: &str, key: &str, sql: bool) -> Option<usize> {
+    let gap = |s: &str| s.len() - s.trim_start_matches([' ', '\t']).len();
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let mut i = gap(line);
+    let t = &line[i..];
+    if key.is_empty()
+        || t.starts_with('#')
+        || t.starts_with(';')
+        || t.starts_with("//")
+        || (sql && t.starts_with("--"))
+    {
+        return None;
+    }
+    for p in ["export ", "SET ", "set ", "- "] {
+        if line[i..].starts_with(p) {
+            i += p.len();
+            i += gap(&line[i..]);
+            break;
+        }
+    }
+    if !sql && !key.starts_with("--") && line[i..].starts_with("--") {
+        i += 2;
+    }
+    if !line[i..].starts_with(key) {
+        return None;
+    }
+    let end = i + key.len();
+    let space = gap(&line[end..]);
+    let v = end + space;
+    match line[v..].chars().next() {
+        Some('=' | ':') => Some(v + 1 + gap(&line[v + 1..])),
+        None => Some(v),
+        Some(_) if space > 0 => Some(v),
+        Some(_) => None,
+    }
 }
 
 /// Whether a line names `key` as a word of its own: not `flush_interval`

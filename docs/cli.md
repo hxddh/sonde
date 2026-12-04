@@ -213,10 +213,13 @@ engine's own setting, its value, and the `file:line` in the program's folder tha
 finds it there). No SDK code is offered for a program that does not call the SDK itself.
 
 In the app, when `where` is a line of a settings file (TOML, YAML, INI, properties, `.env`, SQL, a shell script) that
-sets the key to another value, the finding's *Change FILE:LINE…* shows that line's edit as a diff and writes it only on
-confirm: that line alone, the file kept first under the data folder's `fix-backups/`, with Undo while the line stands,
-then Run again, whose run says what changed since. Code, comments and other lines are never edited, nor a run recorded
-elsewhere's folder. The CLI edits nothing: an agent sets `key` to `value` at `where` itself, and `run --verdict` says
+sets the key to another plain value, and the only line of the folder's settings files that sets it, the finding's
+*Change FILE:LINE…* shows that line's edit as a diff and writes it only on confirm, only as shown: that line alone, with
+Undo while the line stands (nothing of the file is copied: the app keeps the line before and after), then Run again,
+whose run says what changed since. A line sets the key when the key is its first word (after `export `, `SET `, a
+YAML `- ` or `--`). A key set in two sections or two files, in a string, a comment, a list or an expression, in an
+example's copy (`example`, `sample`, `template`, `.dist`, `.bak` in its name), in code, or a run recorded elsewhere's
+folder is never edited: its fix stays advice. The CLI edits nothing: an agent sets `key` to `value` at `where` itself, and `run --verdict` says
 whether it worked.
 
 | Engine | Finding | Setting |

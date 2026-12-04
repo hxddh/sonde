@@ -123,10 +123,11 @@ export const api = {
     /** A finding's setting fix as an edit of one line of the program's own file; null where it is no exact edit. Off
      * the interface's thread. */
     fixPlan: async (path: string, identity: string) => (await Runs.fixPlan(path, identity)) as T.FixEdit | null,
-    /** The edit made, only as it was shown (`before`, `after`); the file kept first. */
-    fixApply: async (path: string, identity: string, before: string, after: string) => (await Runs.fixApply(path, identity, before, after)) as T.FixEdit,
-    /** The edit undone, while its line is still the one written. */
-    fixUndo: (e: T.FixEdit) => Runs.fixUndo(e.file, e.line, e.before, e.after) as boolean,
+    /** The edit made, only as it was shown (its file, line, before and after) and while that line is still the before; its
+     * `id` undoes it. Nothing of the file is kept. */
+    fixApply: async (path: string, identity: string, e: T.FixEdit) => (await Runs.fixApply(path, identity, e.file, e.line, e.before, e.after)) as T.FixEdit,
+    /** The edit made here by `fixApply` undone, while its line is still the one written. */
+    fixUndo: (id: number) => Runs.fixUndo(id) as boolean,
     /** The commands a folder likely runs, the likeliest first (none when nothing is found). */
     suggest: async (cwd: string) => (await Runs.suggest(cwd)) as T.SuggestedCommand[],
     openCode: (run: string, place: string) => Runs.openCode(run, place) as Promise<void>,

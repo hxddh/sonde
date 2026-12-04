@@ -22,8 +22,9 @@ fits a store. Nothing stable is removed or redefined.
 - **A ledger by caller**: each line of the program's requests, bytes, time, cost and findings (`ledger`;
   `show --all`; a card in the Time pane).
 - **Change a setting from the app**: a finding whose fix is an engine setting set on a line of a settings file in
-  the program's folder offers "Change FILE:LINE…": the edit shown as a diff, written only on a yes, the file kept and
-  undoable, then Run again, whose since says whether it worked. Code is never edited.
+  the program's folder offers "Change FILE:LINE…": the edit shown as a diff, written only on a yes and only as shown,
+  undoable while the line stands (nothing of the file is copied), then Run again, whose since says whether it worked.
+  Only the one line that sets the key; code is never edited.
 - `sonde run --verdict` exits 0 better, 3 same, 1 worse, 5 cannot tell against the program's run before;
   `show -f json` gains `since.verdict`.
 - `sonde import` reads OpenTelemetry traces (OTLP JSON, one document or one per line, gzipped or not): an SDK's S3
@@ -60,7 +61,8 @@ fits a store. Nothing stable is removed or redefined.
 - 新增：最慢请求的时间去向（首字节、传输、失败、新连接；`tail`），以及繁忙前缀距 S3 每前缀速率还有多远（`headroom`，模型估算）。
 - 新增：按调用方的账目：程序每一行代码的请求、字节、时间、费用和发现（`ledger`；`show --all`；时间面板中的卡片）。
 - 新增：在应用中修改设置：若发现的修复是程序文件夹中某个设置文件某一行的引擎设置，应用会提供“修改 文件:行…”：先以差异显示改动，
-  确认后才写入，保留原文件且可撤销，然后可再次运行，由下一次运行说明是否奏效。从不修改代码。
+  确认后才按所示写入，只要该行未变即可撤销（不复制文件内容），然后可再次运行，由下一次运行说明是否奏效。只修改设置该键的那一行；
+  从不修改代码。
 - 新增：`sonde run --verdict` 按与程序上一次运行相比的结果退出：0 更好、3 相同、1 更差、5 无法判断；`show -f json` 新增 `since.verdict`。
 - 新增：`sonde import` 可读取 OpenTelemetry 追踪（OTLP JSON，单个文档或每行一个，可压缩）：SDK 的 S3 调用，以及发起每个调用的代码行。
 - 新增：重放最后给出程序是否适合该存储（适合、有保留、按现状无法运行）及原因，并给出改变结果的设置（较新 AWS SDK 的校验和：

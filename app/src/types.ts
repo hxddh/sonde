@@ -632,15 +632,15 @@ export interface EngineSetting {
   where?: string;
 }
 
-/** One line of the program's own file, as a setting's fix changes it (`Runs.fixPlan`); `backup`, once made, the file as
- * it was. */
+/** One line of the program's own file, as a setting's fix changes it (`Runs.fixPlan`); `id`, once made, what undoes it
+ * (`Runs.fixUndo`). */
 export interface FixEdit {
   file: string;
   place: string;
   line: number;
   before: string;
   after: string;
-  backup?: string;
+  id?: number;
 }
 
 /** A finding's fix: code for an SDK, or (`config`) a store's or an engine's setting. */
