@@ -9,8 +9,9 @@ worked. Two commands, no prompts, JSON on stdout.
 sonde run -o before.sonde -- python3 etl.py      # record (add --demo for the built-in store, no account)
 sonde show before.sonde -f json                  # read: diagnoses[0] is the change to make
 # apply diagnoses[0].fix (its setting, or its code) at diagnoses[0].at[].file:line
-sonde run -o before-2.sonde -- python3 etl.py    # recorded again: run `verify`, which writes beside it
-sonde show before-2.sonde -f json               # since.findings[].state: did it work?
+sonde run --verdict -o before-2.sonde -- python3 etl.py   # recorded again (`verify`, which writes beside it):
+                                                        # exit 0 better, 1 worse, 3 the same, 5 not told
+sonde show before-2.sonde -f json               # since.findings[].state: what moved
 ```
 
 `run` leaves stdout to the program and prints its summary on stderr; read `show -f json`, not text (text may change
@@ -31,7 +32,7 @@ From `show -f json` ([schema](schemas/show.schema.json)):
 | `diagnoses[].identities`, `expected`, `id` | Its findings' identities (the same finding across runs); `expected`: those the project keeps on purpose (`[check] expect` in `sonde.toml`), by identity, each with why: leave them alone, do not "fix" them. `id`: the same diagnosis across runs. |
 | `verify` | The command that records the program again, in `run.cwd`, as it was run (its store, with `--path-style` and `--ca-file` for a `--url`; `--policy`, `--tls`; `-o` beside it), with `--fault S` for each scenario of its last trial that did not survive: run it after the change. |
 | `signals` | The figures behind the app's charts: failures by kind (`errors.throttled`, `client`, `server`, `transport`, `injected`), `errors.retries` (by the SDK's attempt header where it sends one), `errors.gaveUp` (what `check`'s `max-errors` counts; `summary.errors` counts every failed attempt), the most in flight and when, the wait for the first byte against the rest by kind, body sizes and MiB/s, every status and when, each prefix's busiest second against S3's limit. |
-| `since.findings[].state` | Against the program's run before (or the run `--since RUN` names), by counts: `fixed`, `less`, `more`, `new`, `open` (a `trial` finding: against the program's trial before); joined to a diagnosis by `identity`. A fixed or less one has `savedRequests` (its own requests the run did not send) beside `predicted` (as its plan said it), and `savedText`. The run's time is the run's: `since.change.wallMs`, with `withinNoise` when it moved by no more than the program's runs vary (`noiseMs`, [the band](cli.md#the-fix-loop)): not told from noise, run it again. `since` is null on a program's first run. |
+| `since.findings[].state` | Against the program's run before (or the run `--since RUN` names), by counts: `fixed`, `less`, `more`, `new`, `open` (a `trial` finding: against the program's trial before); joined to a diagnosis by `identity`. A fixed or less one has `savedRequests` (its own requests the run did not send) beside `predicted` (as its plan said it), and `savedText`. The run's time is the run's: `since.change.wallMs`, with `withinNoise` when it moved by no more than the program's runs vary (`noiseMs`, [the band](cli.md#the-fix-loop)): not told from noise, run it again. `since.verdict` says it in a word (`better`, `same`, `worse`, `unclear`), as `run --verdict` exits. `since` is null on a program's first run. |
 | `since.change.commandChanged`, `workloadChanged` | The command changed, or the workload grew or shrank ([cli.md](cli.md)): what moved is not counted as a fix. Check the job did the same work. |
 | `since.change.left` | There only when the run leaves other objects in the store than the run before: `fewer`, `more`, `absent` (of a kind it no longer writes at all) and one `key`. After a fix that only changes how the program reads, its presence means the fix changed what the program writes: look before keeping it. It says which objects stand, not what is in them. |
 | `trials[]` | Verdicts under faults (`sonde run --trial -- …`): `standing` is `survived`, `degraded`, `broke`, `untested` or `refused` ([trials](trials.md)). What did not survive is a diagnosis (kind `trial`): why, the request and `at[]`, and the `fix` for the SDK. |
@@ -50,6 +51,7 @@ and every operation; it is large on a large run.
 | Code | |
 |---|---|
 | `run` | the program's own exit code; 64 a usage error; 70 when the command cannot start |
+| `run --verdict` | against the program's run before: 0 better, 1 worse, 3 the same, 5 not told; the program's own code when it failed |
 | `show` | 0; 64 no such run; 65 not a run |
 | `check` | 0 within budget; 1 over budget or baseline, a new warning, a trial broke, or the program failed |
 | `run --trial` | 1 when a trial broke |

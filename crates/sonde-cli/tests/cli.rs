@@ -4687,6 +4687,62 @@ fn check_init_holds_its_own_program_and_a_failed_run_tightens_nothing() {
     assert!(!all.contains("tighten"), "{all}");
 }
 
+/// `run --verdict` exits with the run against the program's run before:
+/// 5 a first run (nothing to tell), 3 the same, 0 better (its finding
+/// fixed), 1 worse (back again); `show -f json` says it in `since.verdict`.
+/// The program's own failure is its own status.
+#[test]
+fn run_verdict_exits_with_the_change_since_the_run_before() {
+    let t = tempfile::tempdir().unwrap();
+    demo_run(t.path());
+    let tour = t.path().join("data/tour");
+    let job = t.path().join("job.py");
+    let record = |from: &str, file: &str| {
+        std::fs::copy(tour.join(from), &job).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+            .args(["run", "--demo", "--verdict", "-o", file, "--"])
+            .arg(env!("CARGO_BIN_EXE_sonde"))
+            .args(["demo-job", "job.py"])
+            .current_dir(t.path())
+            .env("SONDE_CONFIG_DIR", t.path().join("config"))
+            .env("SONDE_DATA_DIR", t.path().join("data"))
+            .no_aws(t.path())
+            .output()
+            .unwrap();
+        (o.status.code(), stderr(&o))
+    };
+    let verdict = |file: &str| {
+        let o = sonde_in(t.path(), t.path(), &["show", file, "-f", "json"]);
+        let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+        j["since"]["verdict"].clone()
+    };
+    let (code, err) = record("export.py", "a.sonde");
+    assert_eq!(code, Some(5), "{err}");
+    assert!(err.contains("verdict: unclear"), "{err}");
+    assert_eq!(record("export.py", "b.sonde").0, Some(3));
+    assert_eq!(verdict("b.sonde"), "same");
+    assert_eq!(record("export-fixed.py", "c.sonde").0, Some(0));
+    assert_eq!(verdict("c.sonde"), "better");
+    assert_eq!(record("export.py", "d.sonde").0, Some(1));
+    assert_eq!(verdict("d.sonde"), "worse");
+    // the program's failure is its own exit, no verdict read of it
+    let o = sonde_in(
+        t.path(),
+        t.path(),
+        &["run", "--demo", "--verdict", "--", "sh", "-c", "exit 7"],
+    );
+    assert_eq!(o.status.code(), Some(7));
+    // said of a program's run: not of the tour, nor of a trial
+    let o = sonde_in(t.path(), t.path(), &["run", "--demo", "--verdict"]);
+    assert_eq!(o.status.code(), Some(64));
+    let o = sonde_in(
+        t.path(),
+        t.path(),
+        &["run", "--demo", "--verdict", "--trial", "--", "true"],
+    );
+    assert_eq!(o.status.code(), Some(64));
+}
+
 /// 34.9.0: after the tour, `check --init` in the folder wrote the tour's
 /// step (`run: "sonde run --demo"`, `run-args: "--demo"`): the folder's own
 /// program's is written, and the tour's run named is refused.
