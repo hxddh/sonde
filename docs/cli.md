@@ -210,6 +210,13 @@ When a finding's requests are an engine's (its table format's files) or a tool's
 engine's own setting, its value, and the `file:line` in the program's folder that sets it now (`where`, when sonde
 finds it there). No SDK code is offered for a program that does not call the SDK itself.
 
+In the app, when `where` is a line of a settings file (TOML, YAML, INI, properties, `.env`, SQL, a shell script) that
+sets the key to another value, the finding's *Change FILE:LINE…* shows that line's edit as a diff and writes it only on
+confirm: that line alone, the file kept first under the data folder's `fix-backups/`, with Undo while the line stands,
+then Run again, whose run says what changed since. Code, comments and other lines are never edited, nor a run recorded
+elsewhere's folder. The CLI edits nothing: an agent sets `key` to `value` at `where` itself, and `run --verdict` says
+whether it worked.
+
 | Engine | Finding | Setting |
 |---|---|---|
 | SlateDB (`Db`, a writer; `DbReader`) | the manifest listed or read again and again, more often than its default | `manifest_poll_interval`: `1s` (`Settings`, `SlateDb.toml`) or `10s` (`DbReaderOptions`), with the period seen |

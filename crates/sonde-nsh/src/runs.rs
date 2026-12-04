@@ -704,6 +704,31 @@ fn analysis_stamped(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Stamp), 
     Ok((s, a, now))
 }
 
+/// The edit of a run's finding (by its identity) that its setting fix
+/// makes in the folder it ran in, when one is exact; none for a run
+/// recorded elsewhere.
+fn edit_of(path: &str, identity: &str) -> Result<Option<sonde_analysis::fixedit::Edit>, String> {
+    if origin(path) == Origin::Elsewhere {
+        return Ok(None);
+    }
+    let s = open_run(path)?;
+    let Some(cwd) = s
+        .header
+        .cwd
+        .as_deref()
+        .and_then(|d| sonde_analysis::code::local_dir(Path::new(d)))
+    else {
+        return Ok(None);
+    };
+    let obs =
+        sonde_analysis::episode::observations_of(&s.header, &s.records, &episodes(&s.records));
+    Ok(obs
+        .iter()
+        .find(|o| o.identity == identity)
+        .and_then(|o| o.fixes.iter().find_map(|f| f.setting.as_ref()))
+        .and_then(|st| sonde_analysis::fixedit::plan(&cwd, st)))
+}
+
 /// What [`Runs::view`] returns: the totals, the findings and the first
 /// page of operations, built from the analysis kept.
 fn view_of(path: &str) -> Result<JsonValue, String> {
@@ -3095,6 +3120,62 @@ impl Runs {
     /// the fixed code sends.
     pub fn demo_fix() -> Result<bool, String> {
         write_tour(&sonde_core::tour::fixed_job()).map(|_| true)
+    }
+
+    /// A finding's setting fix as an edit of the program's own file: the
+    /// one line where its folder sets the key now, and that line with the
+    /// fix's value (`{ file, place, line, before, after }`); null where it is
+    /// no exact edit ([`sonde_analysis::fixedit::plan`]), or the run was
+    /// recorded elsewhere (its folder is not this machine's to change).
+    pub async fn fix_plan(path: String, identity: String) -> Result<JsonValue, String> {
+        tokio::task::spawn_blocking(move || Ok(to_json(edit_of(&path, &identity)?)))
+            .await
+            .map_err(err_msg)?
+    }
+
+    /// Makes the edit [`Runs::fix_plan`] showed, only if it is still the
+    /// one shown (`before`, `after`): the file kept first under the data
+    /// folder's `fix-backups/`. `{ file, place, line, before, after, backup }`.
+    pub async fn fix_apply(
+        path: String,
+        identity: String,
+        before: String,
+        after: String,
+    ) -> Result<JsonValue, String> {
+        tokio::task::spawn_blocking(move || {
+            let e = edit_of(&path, &identity)?
+                .filter(|e| e.before == before && e.after == after)
+                .ok_or_else(|| {
+                    err_msg("the file has changed since the edit was shown: not edited")
+                })?;
+            let backup =
+                sonde_analysis::fixedit::apply(&e, &sonde().paths().data_dir.join("fix-backups"))
+                    .map_err(err_msg)?;
+            let mut v = to_json(&e);
+            v["backup"] = json!(backup);
+            Ok(v)
+        })
+        .await
+        .map_err(err_msg)?
+    }
+
+    /// Undoes an edit [`Runs::fix_apply`] made, while its line is still the
+    /// one written.
+    pub fn fix_undo(
+        file: String,
+        line: u32,
+        before: String,
+        after: String,
+    ) -> Result<bool, String> {
+        let e = sonde_analysis::fixedit::Edit {
+            file: PathBuf::from(file),
+            place: String::new(),
+            line: line as usize,
+            before,
+            after,
+        };
+        sonde_analysis::fixedit::undo(&e).map_err(err_msg)?;
+        Ok(true)
     }
 
     /// The commands `cwd` likely runs (a Makefile's targets, package.json's

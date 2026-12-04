@@ -19,7 +19,8 @@ import { pagedOperations } from "../paged";
 import { api, asError } from "../native";
 import { applyDemoFix, isDemoJob } from "../demo";
 import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, notify, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
-import type { Diagnosis, LogLine, Observation, RunInfo, RunView, StatusPick } from "../types";
+import type { Diagnosis, FixEdit, LogLine, Observation, RunInfo, RunView, StatusPick } from "../types";
+import { FixEditDialog } from "../ui/fixedit";
 import { CompareView, ReplayDialog } from "../ui/compare";
 import { iconSvg } from "../ui/icon";
 import { Await, BREAK, Button, Empty, IconButton, More, Notice, PanelHeader, popupMenu, Recoverable, Segmented, RunSkeleton, SidePanel, SIZES, SPLIT_HANDLE, SPLIT_GAP, PANE, windowFace, glideLayout } from "../ui/kit";
@@ -169,6 +170,33 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     const i = filter();
     return v && i !== null ? (diagnosesOf(v)[i] ?? null) : null;
   };
+  // the chosen finding's setting fix, where it is one exact edit of a file in the program's folder (Rust says none for
+  // a run recorded elsewhere; the demo's Apply changes its code)
+  // (read again once an edit is closed: the file is not what it was)
+  const edits = signal(0);
+  const editKey = computed(() => {
+    const v = view();
+    const d = diagnosis();
+    const o = v && d ? headOf(v, d) : undefined;
+    return v && o?.identity && !v.external && !isDemoJob(v) && o.fixes?.some((f) => f.setting?.where) ? JSON.stringify([edits(), props.path, o.identity]) : "";
+  });
+  const editPlan = resource(editKey, async () => {
+    const key = untracked(editKey);
+    if (!key) return null;
+    const [, path, identity] = JSON.parse(key) as [number, string, string];
+    try {
+      const edit = await api.runs.fixPlan(path, identity);
+      return edit ? { key, identity, edit } : null;
+    } catch {
+      return null;
+    }
+  });
+  const edit = () => {
+    const p = editPlan();
+    return p && p.key === editKey() ? p : null;
+  };
+  // the edit asked for: shown, then made or not
+  const editing = signal<{ identity: string; edit: FixEdit } | null>(null);
   /** The finding whose operations the chosen diagnosis narrows the table to: its headline, when it has any. */
   const narrowedTo = (): number | null => {
     const v = view();
@@ -590,8 +618,10 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       onCaller={chooseCaller}
       caller={caller()}
       requesters={!!view()!.requesters}
-      // the demo's job: its fix applied to its code, and run again
-      onApply={isDemoJob(view()) ? () => void applyDemoFix() : undefined}
+      // the demo's job: its fix applied to its code, and run again; a setting set in a file of the program's folder:
+      // that line, shown first
+      onApply={isDemoJob(view()) ? () => void applyDemoFix() : edit() ? () => editing.set({ identity: edit()!.identity, edit: edit()!.edit }) : undefined}
+      applyLabel={isDemoJob(view()) ? undefined : t("fixEdit.open", { place: edit()?.edit.place ?? "" })}
     />
   );
   /** When: the run's requests over its time, full width, the findings' numbers where they begin; a press picks a slice. */
@@ -828,7 +858,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const roomy = () => box().w >= BREAK.inspector;
   const inspecting = () => !!(episode() || record() || diagnosis());
   /** The inspector shows a diagnosis's Apply (the demo's job): the screen's one primary. */
-  const applying = () => !episode() && !record() && !!diagnosis() && isDemoJob(view()) && !!headOf(view()!, diagnosis()!)?.fixes?.length;
+  const applying = () => !episode() && !record() && !!diagnosis() && ((isDemoJob(view()) && !!headOf(view()!, diagnosis()!)?.fixes?.length) || !!edit());
   const inspectorTitle = () => (record() ? t("inspector.request") : episode() ? t("inspector.operation") : diagnosis() ? t("fix.title") : t("inspector.operation"));
   // the findings a line each, the one chosen in full, so the operations keep the room; a tall window has it for both
   const dense = () => box().h < BREAK.tall;
@@ -891,6 +921,14 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
           </If>
         )}
       </If>
+      <FixEditDialog
+        edit={editing()?.edit ?? null}
+        path={props.path}
+        identity={editing()?.identity ?? ""}
+        onClose={() => batch(() => (editing.set(null), edits.set(edits() + 1)))}
+        // the program again, its run saying what changed since this one: the finding fixed, or not
+        onRunAgain={() => (running() ? busy() : void again(null))}
+      />
       <If when={askAgain()}>
         {(ask) => (
           <ConfirmRunDialog

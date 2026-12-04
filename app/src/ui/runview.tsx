@@ -374,7 +374,7 @@ const ownSdk = (o: Observation | undefined, v: Pick<RunView, "sdk">) => sdkOfAge
 /** A diagnosis in the inspector: what was found and what it saves, why, the lines of code that sent it, and the
  * fix for the program's own SDK (the others behind a small menu), its acts at the end — Apply, where the app can
  * (the demo's job), the one primary. */
-export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: FindingState | null; onOpenCode?: (place: string) => void; onExpect?: (o: Observation) => void; onStore?: (o: Observation) => void; onApply?: (o: Observation) => void; /** a caller pressed (its ⊟ beside a line of code; on a shared page, its row): its operations; `caller` the one chosen */ onCaller?: (place: string) => void; caller?: string | null; /** its callers are an imported log's requesters */ requesters?: boolean }) {
+export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: FindingState | null; onOpenCode?: (place: string) => void; onExpect?: (o: Observation) => void; onStore?: (o: Observation) => void; onApply?: (o: Observation) => void; /** Apply's words, where they are not the demo's ("Apply and run again") */ applyLabel?: string; /** a caller pressed (its ⊟ beside a line of code; on a shared page, its row): its operations; `caller` the one chosen */ onCaller?: (place: string) => void; caller?: string | null; /** its callers are an imported log's requesters */ requesters?: boolean }) {
   const o = () => headOf(props.view, props.diagnosis)!;
   const fixes = () => o().fixes ?? [];
   // another SDK than the program's own, chosen from the menu for this diagnosis
@@ -458,10 +458,10 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
         )}
       </If>
       {/* what can be done with it, at its end: the demo's fix made in its code and the job run again (the loop in one
-          press), the store's side where it has one, or no change: a habit kept on purpose, which sonde check expects */}
+          press), a setting's made in the program's file (shown first), the store's side where it has one, or no change: a habit kept on purpose, which sonde check expects */}
       <View class="flex-row flex-wrap items-center gap-2">
         <If when={props.onApply && fixes().length}>
-          <Button small variant="primary" icon="play" label={t("fix.apply")} onPress={() => props.onApply?.(o())} testID="finding-apply" />
+          <Button small variant="primary" icon="play" label={props.applyLabel ?? t("fix.apply")} onPress={() => props.onApply?.(o())} testID="finding-apply" />
         </If>
         <StoreFixButton o={o()} onStore={props.onStore} />
         <ExpectButton o={o()} onExpect={props.onExpect} />
