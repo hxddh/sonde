@@ -221,12 +221,15 @@ for (const v of variants) {
     };
     const fixture = () => openRow("nightly-report.sh", "./nightly-report.sh");
 
+    // (the first screen is Welcome in every variant, but the window can show the list of runs a moment before it,
+    // while the app reads its folders: a picture at rest is no proof of it; its demo button is)
+    await app.waitFor("id:welcome-demo", { timeout: 30000 });
     await shot("01-welcome");
     // the demo, in one press: its job run, its run open on its first diagnosis, its fix in the inspector (the line that
     // sent it, the code for the program's own SDK, Apply)
     // (on Windows the real cursor moves on a focus change and can cancel a simulated press: pressed again only while
     // the welcome is still there and its button is not at work, as openRow does)
-    const took = () => !app.shows("id:welcome") || !app.enabled("id:welcome-demo");
+    const took = () => !app.shows("id:welcome-demo") || !app.enabled("id:welcome-demo");
     for (let n = 0; n < 4 && !took(); n++) {
       await app.press("id:welcome-demo");
       await app.waitUntil(took, { timeout: 4000 }).catch(() => {});
