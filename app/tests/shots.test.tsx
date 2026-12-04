@@ -601,10 +601,6 @@ for (const v of variants) {
     await shot("06-palette");
     await app.type("id:palette-command", "nightly");
     await shot("06b-palette-search");
-    // the next variant starts as a first launch does, on Welcome: the demo store this one added is removed (with an
-    // endpoint saved, the app opens on the runs, and Welcome is only a frame before the endpoints are read)
-    const { api } = await import("../src/native");
-    for (const e of api.endpoints()) api.removeEndpoint(e.id);
     // a whole tour of the app: minutes on a slow runner, not seconds
     // (seven minutes: a macOS runner takes nearly five for a half of the tour, a hang still fails)
   }, 420000);
