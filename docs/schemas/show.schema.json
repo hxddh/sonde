@@ -226,6 +226,30 @@
         }
       ]
     },
+    "limit": {
+      "description": "What limits the run (34.9.0); null for a run that sent nothing.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/limit"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tail": {
+      "$ref": "#/$defs/tail"
+    },
+    "headroom": {
+      "type": "array",
+      "description": "The busiest prefixes' headroom, nearest throttling first (3 at most); absent when none has 20 requests, or the run's times are not known.",
+      "items": {
+        "$ref": "#/$defs/headroom"
+      }
+    },
+    "ledger": {
+      "$ref": "#/$defs/ledger"
+    },
     "diagnoses": {
       "type": "array",
       "description": "The plan: findings that share a root cause are one diagnosis, with one saving and one fix (its headline finding's). What is wrong first (a warning that saves nothing: a lost update, a trial that broke), then those that save the most time, then money, then requests; the rest after: the first is the next step. Each finding is in one diagnosis.",
@@ -528,6 +552,10 @@
         },
         "sdk": {
           "type": "string"
+        },
+        "simulated": {
+          "$ref": "#/$defs/range",
+          "description": "The time the run replayed without its requests is shorter by: the moments only they were in flight (`low`) to their part of the waiting (`high`, `savesMs`). Absent when it saves no time."
         }
       },
       "required": [
@@ -792,6 +820,19 @@
           "items": {
             "type": "string"
           }
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "`derived`: the run's requests counted, its waiting attributed."
+        },
+        "simulated": {
+          "$ref": "#/$defs/range",
+          "description": "The time the run replayed without the findings' requests is shorter by: the moments only they were in flight (`low`) to the waiting saved (`high`). Absent when its times are not known."
         }
       },
       "required": [
@@ -802,7 +843,8 @@
         "currency",
         "findings",
         "ofFindings",
-        "counted"
+        "counted",
+        "basis"
       ]
     },
     "trial": {
@@ -1582,6 +1624,9 @@
               "description": "One of them (an absent one first), its bucket and key read without what changes from run to run (`b/out/part-{n}.json`)."
             }
           }
+        },
+        "calibration": {
+          "$ref": "#/$defs/calibration"
         }
       },
       "required": [
@@ -1609,6 +1654,14 @@
         },
         "cost": {
           "type": "number"
+        },
+        "low": {
+          "type": "number",
+          "description": "With `high`: the modelled range of the time it saves, as the plan said it (`simulated`); absent when not known (kept before 34.9.0)."
+        },
+        "high": {
+          "type": "number",
+          "description": "See `low`."
         }
       },
       "required": [
@@ -1776,6 +1829,19 @@
         "fix": {
           "$ref": "#/$defs/fix",
           "description": "The change to make, for the SDK that sent its requests (an engine's: its `setting`). Absent when none is known."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What `savesMs`, `savesCost` and `savesRequests` rest on: `derived` (the requests counted, the waiting attributed). Absent when it saves nothing."
+        },
+        "simulated": {
+          "$ref": "#/$defs/range",
+          "description": "The time the run replayed without its requests is shorter by: the moments only they were in flight (`low`) to their part of the waiting (`high`, `savesMs`). Absent when it saves no time."
         }
       },
       "required": [
@@ -2228,6 +2294,381 @@
         "sizes",
         "statuses",
         "prefixes"
+      ]
+    },
+    "range": {
+      "type": "object",
+      "description": "A modelled figure as a range, the least first ([how](../cli.md#what-limits-a-run)).",
+      "properties": {
+        "low": {
+          "type": "number"
+        },
+        "high": {
+          "type": "number"
+        },
+        "basis": {
+          "const": "modelled",
+          "description": "What the figure rests on: always `modelled` here."
+        }
+      },
+      "required": [
+        "low",
+        "high",
+        "basis"
+      ]
+    },
+    "limit": {
+      "type": "object",
+      "description": "What limits the run: the one thing most of its time went to and its share of the run's time ([how](../cli.md#what-limits-a-run)).",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "program",
+            "firstByte",
+            "roundTrips",
+            "concurrency",
+            "transfer",
+            "throttled",
+            "failed",
+            "unknown"
+          ],
+          "description": "`program` (no request in flight), `firstByte` (waiting for answers to start), `roundTrips` (that, about one request at a time: their count is the limit), `concurrency` (that, with the client's most in flight nearly all the time: requests queue), `transfer` (moving bodies), `throttled` (503 SlowDown, 429), `failed` (other failed attempts); `unknown` when it cannot be told (`why`)."
+        },
+        "share": {
+          "type": "number",
+          "description": "Its share of the run's time, 0 to 1."
+        },
+        "ms": {
+          "type": "number",
+          "description": "Its time."
+        },
+        "wallMs": {
+          "type": "number",
+          "description": "The run's time: the program's where sonde ran it, else its requests' span."
+        },
+        "second": {
+          "type": "string",
+          "enum": [
+            "program",
+            "firstByte",
+            "transfer",
+            "throttled",
+            "failed"
+          ],
+          "description": "The next, when no one limit stands out (the first under half of the run's time, this within a tenth of it). Absent otherwise."
+        },
+        "why": {
+          "type": "string",
+          "enum": [
+            "untimed",
+            "nothing"
+          ],
+          "description": "With `unknown`: the run's times are to the second (an imported log's), or none of its time is accounted for."
+        },
+        "parts": {
+          "type": "object",
+          "description": "The run's time by what it went to, each request's part of the waiting split by what it did.",
+          "properties": {
+            "programMs": {
+              "type": "number",
+              "description": "No request in flight."
+            },
+            "firstByteMs": {
+              "type": "number",
+              "description": "Requests that went well, up to their first byte (all of their time where the run does not say when it came)."
+            },
+            "transferMs": {
+              "type": "number",
+              "description": "Requests that went well, after their first byte."
+            },
+            "throttledMs": {
+              "type": "number",
+              "description": "Requests throttled."
+            },
+            "failedMs": {
+              "type": "number",
+              "description": "Other failed attempts."
+            }
+          },
+          "required": [
+            "programMs",
+            "firstByteMs",
+            "transferMs",
+            "throttledMs",
+            "failedMs"
+          ]
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "`derived`: each request's part of the waiting, from the times recorded."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "kind",
+        "share",
+        "ms",
+        "wallMs",
+        "parts",
+        "basis",
+        "text"
+      ]
+    },
+    "tail": {
+      "type": "object",
+      "description": "Where the slowest requests' time went: the slowest hundredth (5 at least) of a run of 50 requests or more, each one's own time split. Absent for fewer, or a run whose times are not known.",
+      "properties": {
+        "requests": {
+          "type": "integer",
+          "description": "How many."
+        },
+        "thresholdMs": {
+          "type": "number",
+          "description": "The fastest of them."
+        },
+        "ms": {
+          "type": "number",
+          "description": "Their time, added up."
+        },
+        "firstByteMs": {
+          "type": "number",
+          "description": "Of it, up to their first byte: the connection, TLS and the store's own time (not timed apart)."
+        },
+        "transferMs": {
+          "type": "number",
+          "description": "Moving their bodies."
+        },
+        "failedMs": {
+          "type": "number",
+          "description": "Attempts throttled or failed, whole."
+        },
+        "unsplitMs": {
+          "type": "number",
+          "description": "Of requests that went well whose first byte is not recorded."
+        },
+        "newConnections": {
+          "type": "integer",
+          "description": "How many of them opened a new connection; absent for a run that says nothing of its connections."
+        },
+        "medianMs": {
+          "type": "number",
+          "description": "The run's median request, beside them."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "`measured`."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "requests",
+        "thresholdMs",
+        "ms",
+        "firstByteMs",
+        "transferMs",
+        "failedMs",
+        "unsplitMs",
+        "medianMs",
+        "basis",
+        "text"
+      ]
+    },
+    "headroom": {
+      "type": "object",
+      "description": "How far a busy prefix (a key's folder, three levels at most; 20 requests or more) is from throttling, as a multiple of its load. A busy prefix hints at a hot partition (S3 partitions keys as it sees fit, and does not say how); it does not prove one.",
+      "properties": {
+        "prefix": {
+          "type": "string"
+        },
+        "requests": {
+          "type": "integer",
+          "description": "Its requests."
+        },
+        "of": {
+          "type": "string",
+          "enum": [
+            "reads",
+            "writes"
+          ],
+          "description": "Which is nearer its limit."
+        },
+        "peakPerSecond": {
+          "type": "integer",
+          "description": "The most of them started in any one second."
+        },
+        "meanPerSecond": {
+          "type": "number",
+          "description": "Their mean over the seconds it was busy."
+        },
+        "reference": {
+          "type": "number",
+          "description": "The rate it is held to: S3's documented one for a prefix (5,500 reads, 3,500 writes a second), or, throttled already, the fewest of them started in the second up to a throttle there."
+        },
+        "throttled": {
+          "type": "integer",
+          "description": "Its requests the store throttled (503 SlowDown, 429)."
+        },
+        "scale": {
+          "$ref": "#/$defs/range",
+          "description": "The multiple of its load throttling would start at: `reference` over its busiest second (`low`) and over its mean second (`high`); throttled already, the rate it was throttled at over its busiest second, to 1."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "prefix",
+        "requests",
+        "of",
+        "peakPerSecond",
+        "meanPerSecond",
+        "reference",
+        "throttled",
+        "scale",
+        "text"
+      ]
+    },
+    "ledger": {
+      "type": "object",
+      "description": "Who in the program sent what: each place in its code (an imported log's requester), the busiest 12, most waiting first. Absent when no request names one.",
+      "properties": {
+        "callers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "place": {
+                "type": "string",
+                "description": "`file:line function`, or the requester."
+              },
+              "requests": {
+                "type": "integer"
+              },
+              "bytesUp": {
+                "type": "integer",
+                "description": "Bytes sent."
+              },
+              "bytesDown": {
+                "type": "integer",
+                "description": "Bytes read (not an error's body)."
+              },
+              "waitedMs": {
+                "type": "number",
+                "description": "Their part of the waiting: attributed, a moment with eight requests in flight an eighth each's."
+              },
+              "errors": {
+                "type": "integer",
+                "description": "Failed requests (a miss is none)."
+              },
+              "cost": {
+                "type": "number",
+                "description": "In the run's currency."
+              },
+              "findings": {
+                "type": "integer",
+                "description": "Findings that name it among their callers."
+              }
+            },
+            "required": [
+              "place",
+              "requests",
+              "bytesUp",
+              "bytesDown",
+              "waitedMs",
+              "errors",
+              "cost",
+              "findings"
+            ]
+          }
+        },
+        "cut": {
+          "type": "boolean",
+          "description": "More places sent requests than `callers` lists (`show --by caller` splits them all)."
+        },
+        "requesters": {
+          "type": "boolean",
+          "description": "True: an imported log's requesters, not places in code. Absent otherwise."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "`measured` (each row's `waitedMs` is attributed)."
+        }
+      },
+      "required": [
+        "callers",
+        "cut",
+        "basis"
+      ]
+    },
+    "calibration": {
+      "type": "object",
+      "description": "How the time the findings fixed were predicted to save compares with what the run's time moved by. Absent unless both runs are of one program with the same command and workload, neither failed, and a finding fixed was predicted to save time.",
+      "properties": {
+        "findings": {
+          "type": "integer",
+          "description": "The findings fixed that were predicted to save time."
+        },
+        "predictedMs": {
+          "type": "number",
+          "description": "Their attributed time, added up (`derived`)."
+        },
+        "predicted": {
+          "$ref": "#/$defs/range",
+          "description": "Their modelled ranges, added up (a finding kept before 34.9.0: its attributed time for both ends)."
+        },
+        "measuredMs": {
+          "type": "number",
+          "description": "What the run's time moved by, the earlier run's less the later's (`measured`; below 0, slower)."
+        },
+        "noiseMs": {
+          "type": "number",
+          "description": "How much the program's runs vary, when known."
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "within",
+            "under",
+            "over",
+            "noise"
+          ],
+          "description": "`within` the range (give or take the noise), `under` it (saved less than predicted), `over` it, or `noise`: the change is within the runs' noise."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "findings",
+        "predictedMs",
+        "predicted",
+        "measuredMs",
+        "verdict",
+        "text"
       ]
     }
   }

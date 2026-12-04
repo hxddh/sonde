@@ -389,6 +389,18 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             field(&mut w, "cost", json!(prof.cost))?;
             field(&mut w, "month", json!(analysis.month))?;
             field(&mut w, "time", json!(analysis.time))?;
+            // what limits it, its slowest requests, its prefixes' headroom,
+            // who sent what (34.9.0: each absent when there is none to say)
+            field(&mut w, "limit", json!(analysis.limit))?;
+            if let Some(t) = &analysis.tail {
+                field(&mut w, "tail", json!(t))?;
+            }
+            if !analysis.headroom.is_empty() {
+                field(&mut w, "headroom", json!(analysis.headroom))?;
+            }
+            if let Some(l) = &analysis.ledger {
+                field(&mut w, "ledger", json!(l))?;
+            }
             field(&mut w, "whatIf", json!(analysis.what_if))?;
             let diagnoses: Vec<Value> = analysis
                 .diagnoses

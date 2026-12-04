@@ -132,12 +132,46 @@ fn diagnosis_full(
     head: &Observation,
     color: bool,
 ) -> Vec<String> {
-    finding_lines(
+    let mut out = finding_lines(
         head,
         Some(&d.saving_text),
         &also_of(a, d),
         a.sdk.as_deref(),
         color,
+    );
+    // the run replayed without its requests, under its saving
+    if let Some(line) = replayed(d.simulated.as_ref(), a) {
+        let at = out
+            .iter()
+            .position(|l| l.contains("saving: "))
+            .map_or(1, |i| i + 1);
+        out.insert(at, paint(&format!("    {line}"), "2", color));
+    }
+    out
+}
+
+/// The run replayed without some requests ([`sonde_analysis::depth::Range`]
+/// of the time it saves), as the run's time it would take: `replayed
+/// without them: the run in 4.2 s–4.9 s, not 6.1 s (modelled)`. None when
+/// it is not known, or under a millisecond.
+pub(super) fn replayed(r: Option<&sonde_analysis::depth::Range>, a: &Analysis) -> Option<String> {
+    let r = r.filter(|r| r.high >= 1.0)?;
+    let wall = a
+        .time
+        .as_ref()
+        .map_or(a.summary.wall_ms(), |t| t.wall_ms)
+        .max(a.profile.waiting_ms);
+    let after = |saved: f64| ms_text((wall - saved).max(0.0));
+    Some(
+        sonde_analysis::phrase::p(
+            "sim.run",
+            &[
+                ("a", after(r.high)),
+                ("b", after(r.low)),
+                ("wall", ms_text(wall)),
+            ],
+        )
+        .en(),
     )
 }
 
@@ -499,6 +533,10 @@ pub(super) fn since_lines(
         out.push(paint(&format!("  {}", uncounted_line(&why)), "33", color));
     }
     out.push(format!("  {}", figures_line(c)));
+    // what the fixes were predicted to save, against what was measured
+    if let Some(k) = &c.calibration {
+        out.push(paint(&format!("  {}", k.text), "2", color));
+    }
     if let Some(l) = &c.left {
         out.push(paint(&format!("  {}", left_line(l)), "33", color));
     }
@@ -668,6 +706,7 @@ pub(super) fn since_other(
         c.appeared.clear();
         c.findings.clear();
     }
+    c.calibration = sonde_analysis::depth::calibrate(&c, &c.findings);
     SinceLast {
         program: ka.unwrap_or_default(),
         failed: None,

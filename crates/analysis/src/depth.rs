@@ -1,0 +1,1101 @@
+//! A run read past its findings: what limits it ([`limit`]), where its
+//! slowest requests' time went ([`tail`]), how far its busiest prefixes are
+//! from S3's documented rate ([`headroom`]), who in the program sent what
+//! ([`ledger`]), the time a run without some requests is left with when its
+//! timeline is replayed ([`alone_ms`]), and how a fix's prediction compared
+//! with what the run after it measured ([`calibrate`]).
+//!
+//! Each figure says what it rests on ([`MEASURED`], [`DERIVED`],
+//! [`MODELLED`]): a count or a time the run recorded; one worked out from
+//! those (a request's part of the waiting); or one a model of the run gives,
+//! said as a range (docs/cli.md#what-limits-a-run).
+
+use reqlog::Record;
+use serde::Serialize;
+
+use crate::phrase::{Phrase, p, plural};
+use crate::profile::{Profile, end_us, start_us};
+
+/// What the run recorded.
+pub const MEASURED: &str = "measured";
+/// Worked out from what the run recorded (a request's part of the waiting).
+pub const DERIVED: &str = "derived";
+/// What a model of the run gives: a range, never a point.
+pub const MODELLED: &str = "modelled";
+
+/// A modelled figure as a range, the least first.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Range {
+    pub low: f64,
+    pub high: f64,
+    pub basis: &'static str,
+}
+
+impl Range {
+    /// Time saved, in ms, to a tenth: `low` never above `high`, neither
+    /// under 0.
+    pub fn ms(low: f64, high: f64) -> Range {
+        let r = |v: f64| (v.max(0.0) * 10.0).round() / 10.0;
+        Range {
+            low: r(low.min(high)),
+            high: r(high),
+            basis: MODELLED,
+        }
+    }
+}
+
+// --- the replay ---
+
+/// The places of a run's requests in the order they started (none when
+/// they are in that order already) and ended: what every replay of the run
+/// sweeps, made once ([`crate::fixes::Reckoning`]).
+pub(crate) struct Orders {
+    by_start: Option<Vec<u32>>,
+    by_end: Vec<u32>,
+}
+
+fn ends_at(r: &Record) -> i64 {
+    end_us(r).max(start_us(r))
+}
+
+impl Orders {
+    pub(crate) fn of(records: &[Record]) -> Orders {
+        let n = records.len() as u32;
+        let mut by_end: Vec<u32> = (0..n).collect();
+        by_end.sort_by_key(|&i| ends_at(&records[i as usize]));
+        let by_start = (!records.is_sorted_by_key(start_us)).then(|| {
+            let mut o: Vec<u32> = (0..n).collect();
+            o.sort_by_key(|&i| start_us(&records[i as usize]));
+            o
+        });
+        Orders { by_start, by_end }
+    }
+}
+
+/// Sweeps a run's timeline, moment by moment: `at(dt, kept, gone, share)`
+/// for each stretch of `dt` µs with requests in flight, `kept` of them
+/// staying and `gone` going, the parts of them that go added (`share`). A
+/// request goes when `part` gives it more than 0 (all of it, 1; its round
+/// trip alone, the part of its time before its first byte). A request
+/// that took no time is in no moment.
+fn sweep(
+    records: &[Record],
+    o: &Orders,
+    part: &dyn Fn(usize) -> f64,
+    at: &mut dyn FnMut(f64, i64, i64, f64),
+) {
+    let n = records.len();
+    let start_at = |a: usize| o.by_start.as_ref().map_or(a, |v| v[a] as usize);
+    let live = |i: usize| ends_at(&records[i]) > start_us(&records[i]);
+    let (mut a, mut kept, mut gone, mut share, mut last) = (0usize, 0i64, 0i64, 0f64, i64::MIN);
+    let mut step = |t: i64, kept: i64, gone: i64, share: f64, last: &mut i64| {
+        if *last != i64::MIN && t > *last && kept + gone > 0 {
+            at((t - *last) as f64, kept, gone, share);
+        }
+        *last = (*last).max(t);
+    };
+    for &e in &o.by_end {
+        let e = e as usize;
+        if !live(e) {
+            continue;
+        }
+        let end = ends_at(&records[e]);
+        while a < n && start_us(&records[start_at(a)]) < end {
+            let i = start_at(a);
+            a += 1;
+            if !live(i) {
+                continue;
+            }
+            step(start_us(&records[i]), kept, gone, share, &mut last);
+            match part(i) {
+                f if f > 0.0 => (gone, share) = (gone + 1, share + f),
+                _ => kept += 1,
+            }
+        }
+        step(end, kept, gone, share, &mut last);
+        match part(e) {
+            f if f > 0.0 => {
+                gone -= 1;
+                share = if gone == 0 { 0.0 } else { share - f };
+            }
+            _ => kept -= 1,
+        }
+    }
+}
+
+/// The run replayed without the requests `part` takes away, as recorded
+/// otherwise: every other request where and as long as it was, the program
+/// waiting for what it waited for. What goes is the moments only those
+/// requests were in flight (of each such moment, the mean of their parts:
+/// a request whose bytes are read still loses its round trip alone), in
+/// ms: the least the run is shorter by. A moment shared with a request
+/// that stays stays whole (the most is each request's part of every
+/// moment, [`crate::profile::waits_ms`]).
+pub(crate) fn alone_ms(records: &[Record], o: &Orders, part: &dyn Fn(usize) -> f64) -> f64 {
+    let mut out = 0.0;
+    sweep(records, o, part, &mut |dt, kept, gone, share| {
+        if kept == 0 && gone > 0 {
+            out += dt * (share / gone as f64).min(1.0);
+        }
+    });
+    out / 1000.0
+}
+
+/// The time with at least `k` requests in flight, in ms.
+fn at_least_ms(records: &[Record], o: &Orders, k: i64) -> f64 {
+    let mut out = 0.0;
+    sweep(records, o, &|_| 0.0, &mut |dt, kept, _, _| {
+        if kept >= k {
+            out += dt;
+        }
+    });
+    out / 1000.0
+}
+
+// --- what limits a run ---
+
+/// The run's time by what it went to, in ms: what [`Limit`] chooses among.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Parts {
+    /// No request in flight: the program's own work.
+    pub program_ms: f64,
+    /// Waiting for answers to start (requests that went well; where the
+    /// run does not say when their first byte came, all of their time).
+    pub first_byte_ms: f64,
+    /// Moving bodies, after their first byte.
+    pub transfer_ms: f64,
+    /// Requests the store refused to slow the program down (503 SlowDown, 429).
+    pub throttled_ms: f64,
+    /// Other failed attempts (5xx, 4xx but misses, no answer).
+    pub failed_ms: f64,
+}
+
+/// What limits a run: the one thing most of its time went to, and its
+/// share of the run's time. Each request's part of the waiting
+/// ([`crate::profile::waits_ms`]) is split by what it did: waiting for its
+/// first byte, moving its body, being throttled, failing; the time with
+/// none in flight is the program's own. Waiting for first bytes is read
+/// further: about one request at a time over many (`roundTrips`: their
+/// count is the limit), or the client's most at once in flight for most of
+/// it (`concurrency`: requests queued behind its pool).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limit {
+    /// `program`, `firstByte`, `roundTrips`, `concurrency`, `transfer`,
+    /// `throttled`, `failed`; `unknown` when it cannot be told (`why`).
+    pub kind: &'static str,
+    /// Its share of the run's time, 0 to 1.
+    pub share: f64,
+    pub ms: f64,
+    pub wall_ms: f64,
+    /// The next one, when it is near (no one limit stands out).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<&'static str>,
+    pub parts: Parts,
+    pub basis: &'static str,
+    pub phrases: Vec<Phrase>,
+    pub text: String,
+}
+
+/// A request throttled by the store (or by a trial's fault in its place:
+/// the program was slowed all the same).
+fn is_throttle(r: &Record) -> bool {
+    matches!(r.status, Some(503 | 429))
+        || r.rare()
+            .error_body
+            .as_deref()
+            .is_some_and(|b| b.contains("<Code>SlowDown</Code>"))
+}
+
+/// Under this share the limit named is one among others: a second within
+/// [`NEAR`] of it is named too.
+const STANDS_OUT: f64 = 0.5;
+const NEAR: f64 = 0.1;
+/// About one request at a time.
+const ONE_AT_A_TIME: f64 = 1.5;
+/// Of the waiting with the client's most in flight (nine tenths of its
+/// peak, four at least), what says its pool is full: requests queue.
+const QUEUED: f64 = 0.5;
+
+/// What limits the run ([`Limit`]); none when it sent nothing. `waits` is
+/// each request's part of the waiting, `orders` its timeline's; a run whose
+/// times are to the second (an imported log's) is `unknown`.
+pub(crate) fn limit(
+    records: &[Record],
+    waits: &[f64],
+    orders: Option<&Orders>,
+    profile: &Profile,
+    summary: &crate::summary::Summary,
+    header: &crate::run::RunHeader,
+) -> Option<Limit> {
+    if records.is_empty() {
+        return None;
+    }
+    let wall_ms = summary.wall_ms().max(profile.waiting_ms);
+    let (Some(orders), false, true) = (orders, header.whole_seconds, profile.timed) else {
+        let t = p("limit.untimed", &[]);
+        return Some(Limit {
+            kind: "unknown",
+            share: 0.0,
+            ms: 0.0,
+            wall_ms,
+            second: None,
+            why: Some("untimed"),
+            parts: Parts::default(),
+            basis: DERIVED,
+            text: t.en(),
+            phrases: vec![t],
+        });
+    };
+    let mut parts = Parts {
+        program_ms: (wall_ms - profile.waiting_ms).max(0.0),
+        ..Parts::default()
+    };
+    let mut unsplit = 0.0;
+    for (r, &w) in records.iter().zip(waits) {
+        if is_throttle(r) {
+            parts.throttled_ms += w;
+        } else if crate::summary::is_failure(r) {
+            parts.failed_ms += w;
+        } else {
+            match r.first_byte_ms.get() {
+                Some(first) if r.latency_ms > 0.0 => {
+                    let f = (first / r.latency_ms).clamp(0.0, 1.0);
+                    parts.first_byte_ms += w * f;
+                    parts.transfer_ms += w * (1.0 - f);
+                }
+                _ => {
+                    parts.first_byte_ms += w;
+                    unsplit += w;
+                }
+            }
+        }
+    }
+    let mut ranked = [
+        ("program", parts.program_ms),
+        ("firstByte", parts.first_byte_ms),
+        ("transfer", parts.transfer_ms),
+        ("throttled", parts.throttled_ms),
+        ("failed", parts.failed_ms),
+    ];
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let (top, ms) = ranked[0];
+    let share = |ms: f64| if wall_ms > 0.0 { ms / wall_ms } else { 0.0 };
+    let pct = |ms: f64| ((share(ms) * 100.0).round() as usize).min(100).to_string();
+    let time = sonde_fmt::duration;
+    let n = records.len();
+    let mut kind = top;
+    let mut phrase = match top {
+        "program" => p("limit.program", &[("pct", pct(ms)), ("time", time(ms))]),
+        "transfer" => {
+            let bytes = summary.bytes_up + summary.bytes_down;
+            let rate = if ms > 0.0 {
+                sonde_fmt::bytes((bytes as f64 * 1000.0 / ms) as u64)
+            } else {
+                "—".into()
+            };
+            p(
+                "limit.transfer",
+                &[
+                    ("pct", pct(ms)),
+                    ("size", sonde_fmt::bytes(bytes)),
+                    ("rate", rate),
+                ],
+            )
+        }
+        "throttled" => p("limit.throttled", &[("pct", pct(ms)), ("time", time(ms))]),
+        "failed" => p("limit.failed", &[("pct", pct(ms)), ("time", time(ms))]),
+        _ => {
+            let median = time(profile.p50_ms);
+            let peak = profile.peak_in_flight as i64;
+            let full = (peak - peak / 10).max(4);
+            let queued = || {
+                peak >= 4
+                    && profile.waiting_ms > 0.0
+                    && at_least_ms(records, orders, full) >= QUEUED * profile.waiting_ms
+            };
+            if n >= crate::signals::FEW && profile.mean_in_flight < ONE_AT_A_TIME {
+                kind = "roundTrips";
+                p(
+                    "limit.roundTrips",
+                    &[
+                        ("pct", pct(ms)),
+                        ("n", n.to_string()),
+                        ("s", plural(n)),
+                        ("median", median),
+                    ],
+                )
+            } else if queued() {
+                kind = "concurrency";
+                p(
+                    "limit.concurrency",
+                    &[
+                        ("pct", pct(ms)),
+                        ("k", profile.peak_in_flight.to_string()),
+                        ("median", median),
+                    ],
+                )
+            } else if unsplit * 2.0 > ms {
+                p("limit.store", &[("pct", pct(ms)), ("median", median)])
+            } else {
+                p("limit.firstByte", &[("pct", pct(ms)), ("median", median)])
+            }
+        }
+    };
+    if ms <= 0.0 {
+        kind = "unknown";
+        phrase = p("limit.nothing", &[]);
+    }
+    let mut phrases = vec![phrase];
+    // no one limit: the next is said beside it
+    let (next, next_ms) = ranked[1];
+    let second = (kind != "unknown"
+        && share(ms) < STANDS_OUT
+        && next_ms > 0.0
+        && share(next_ms) >= share(ms) - NEAR)
+        .then_some(next);
+    if let Some(next) = second {
+        let key = match next {
+            "program" => "limit.and.program",
+            "firstByte" => "limit.and.firstByte",
+            "transfer" => "limit.and.transfer",
+            "throttled" => "limit.and.throttled",
+            _ => "limit.and.failed",
+        };
+        phrases.push(p(key, &[("pct", pct(next_ms))]));
+    }
+    if header.endpoint == "demo" {
+        phrases.push(p("time.indicative", &[]));
+    }
+    let round = |v: f64| (v * 10.0).round() / 10.0;
+    Some(Limit {
+        kind,
+        share: (share(ms) * 1000.0).round() / 1000.0,
+        ms: round(ms),
+        wall_ms: round(wall_ms),
+        second,
+        why: (kind == "unknown").then_some("nothing"),
+        parts: Parts {
+            program_ms: round(parts.program_ms),
+            first_byte_ms: round(parts.first_byte_ms),
+            transfer_ms: round(parts.transfer_ms),
+            throttled_ms: round(parts.throttled_ms),
+            failed_ms: round(parts.failed_ms),
+        },
+        basis: DERIVED,
+        text: crate::phrase::en(&phrases),
+        phrases,
+    })
+}
+
+// --- the slowest requests ---
+
+/// Where the slowest requests' time went: the slowest hundredth (five at
+/// least) of a run of [`TAIL_RUN`] or more, each request's own time split
+/// into waiting for its first byte (the connection, TLS and the store's
+/// own time: sonde does not time them apart), moving its body, and failing
+/// (an attempt throttled or failed, whole).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tail {
+    pub requests: usize,
+    /// The fastest of them.
+    pub threshold_ms: f64,
+    /// Their time, added up, and its parts.
+    pub ms: f64,
+    pub first_byte_ms: f64,
+    pub transfer_ms: f64,
+    pub failed_ms: f64,
+    /// Of requests that went well whose first byte is not recorded.
+    pub unsplit_ms: f64,
+    /// How many of them opened a new connection, when the run says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_connections: Option<usize>,
+    /// The run's median request, beside them.
+    pub median_ms: f64,
+    pub basis: &'static str,
+    pub phrases: Vec<Phrase>,
+    pub text: String,
+}
+
+/// The fewest requests a run's tail is read of.
+pub const TAIL_RUN: usize = 50;
+const TAIL_LEAST: usize = 5;
+
+/// The run's tail ([`Tail`]); none for fewer than [`TAIL_RUN`] requests,
+/// or a run whose times are not known.
+pub fn tail(records: &[Record], profile: &Profile, timed: bool) -> Option<Tail> {
+    use crate::signals::took_ms;
+    let n = records.len();
+    if !timed || !profile.timed || n < TAIL_RUN {
+        return None;
+    }
+    let k = (n / 100).max(TAIL_LEAST);
+    let mut order: Vec<u32> = (0..n as u32).collect();
+    order.select_nth_unstable_by(k - 1, |a, b| {
+        took_ms(&records[*b as usize]).total_cmp(&took_ms(&records[*a as usize]))
+    });
+    order.truncate(k);
+    let (mut ms, mut first, mut transfer, mut failed, mut unsplit) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let mut threshold = f64::INFINITY;
+    let mut opened = 0;
+    for &i in &order {
+        let r = &records[i as usize];
+        let t = took_ms(r);
+        threshold = threshold.min(t);
+        ms += t;
+        opened += r.opened_connection() as usize;
+        if is_throttle(r) || crate::summary::is_failure(r) {
+            failed += t;
+            continue;
+        }
+        match r.first_byte_ms.get() {
+            Some(f) => {
+                let f = f.clamp(0.0, t);
+                first += f;
+                transfer += t - f;
+            }
+            None => unsplit += t,
+        }
+    }
+    let marks = records.iter().any(|r| r.opened_connection());
+    let pct = |v: f64| match ms > 0.0 {
+        true => ((v * 100.0 / ms).round() as usize).to_string(),
+        false => "0".into(),
+    };
+    let time = sonde_fmt::duration;
+    let mut phrases = vec![p(
+        "tail.split",
+        &[
+            ("n", k.to_string()),
+            ("at", time(threshold)),
+            ("median", time(profile.p50_ms)),
+            ("fb", pct(first)),
+            ("tr", pct(transfer)),
+            ("fa", pct(failed)),
+        ],
+    )];
+    if unsplit > 0.0 {
+        phrases.push(p("tail.unsplit", &[("pct", pct(unsplit))]));
+    }
+    if marks && opened > 0 {
+        phrases.push(p("tail.connections", &[("c", opened.to_string())]));
+    }
+    let round = |v: f64| (v * 10.0).round() / 10.0;
+    Some(Tail {
+        requests: k,
+        threshold_ms: round(threshold),
+        ms: round(ms),
+        first_byte_ms: round(first),
+        transfer_ms: round(transfer),
+        failed_ms: round(failed),
+        unsplit_ms: round(unsplit),
+        new_connections: marks.then_some(opened),
+        median_ms: round(profile.p50_ms),
+        basis: MEASURED,
+        text: crate::phrase::en(&phrases),
+        phrases,
+    })
+}
+
+// --- how far a prefix is from throttling ---
+
+/// How far a busy prefix (a key's folder, three levels at most) is from
+/// throttling, as a multiple of its load: S3's documented rate for one
+/// prefix ([`crate::profile::READS_PER_PREFIX`], `WRITES_PER_PREFIX`) over
+/// its busiest second (`scale.low`: bursts like it grown) and over its mean
+/// second while busy (`scale.high`: its steady rate grown). Of a prefix the
+/// store throttled already, the rate it throttled at stands for the
+/// documented one (`scale.high` 1). S3 partitions keys as it sees fit and
+/// does not say how; a busy prefix hints at a hot partition, it is no proof
+/// of one: modelled.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Headroom {
+    pub prefix: String,
+    pub requests: usize,
+    /// `reads` or `writes`: the nearer its limit.
+    pub of: &'static str,
+    /// The most started in any one second, and the mean of the seconds it was busy.
+    pub peak_per_second: usize,
+    pub mean_per_second: f64,
+    /// The rate it is held to: S3's documented one, or what it was throttled at.
+    pub reference: f64,
+    /// Requests the store throttled there.
+    pub throttled: usize,
+    /// The multiple of its load throttling would start at.
+    pub scale: Range,
+    pub phrases: Vec<Phrase>,
+    pub text: String,
+}
+
+/// The fewest requests a prefix is weighed with.
+const HEADROOM_LEAST: usize = 20;
+/// The prefixes said, nearest throttling first.
+pub const HEADROOM_SAID: usize = 3;
+
+/// The busiest prefixes' headroom ([`Headroom`]), nearest throttling
+/// first; none for a run whose times are not known.
+pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
+    use crate::profile::{
+        READS_PER_PREFIX, WRITES_PER_PREFIX, is_read, peak_second, prefix_named, prefix_parts,
+    };
+    use std::collections::HashMap;
+    if !timed {
+        return Vec::new();
+    }
+    // reads, writes, the moments of throttles there
+    type Times = (Vec<i64>, Vec<i64>, Vec<i64>);
+    let mut per: HashMap<(&str, &str), Times> = HashMap::new();
+    for r in records {
+        let e = per.entry(prefix_parts(r)).or_default();
+        let t = start_us(r);
+        if is_read(r) {
+            e.0.push(t);
+        } else {
+            e.1.push(t);
+        }
+        if crate::profile::throttled(r) {
+            e.2.push(t);
+        }
+    }
+    let mut out: Vec<Headroom> = Vec::new();
+    for (place, (mut reads, mut writes, throttles)) in per {
+        let requests = reads.len() + writes.len();
+        if requests < HEADROOM_LEAST {
+            continue;
+        }
+        reads.sort_unstable();
+        writes.sort_unstable();
+        let busy = |t: &[i64]| -> (usize, f64) {
+            let mut seconds: Vec<i64> = t.iter().map(|us| us.div_euclid(1_000_000)).collect();
+            seconds.dedup();
+            let mean = t.len() as f64 / seconds.len().max(1) as f64;
+            (peak_second(t), mean)
+        };
+        let (pr, mr) = busy(&reads);
+        let (pw, mw) = busy(&writes);
+        let (of, peak, mean, documented, times) =
+            if pr as f64 / READS_PER_PREFIX as f64 >= pw as f64 / WRITES_PER_PREFIX as f64 {
+                ("reads", pr, mr, READS_PER_PREFIX as f64, &reads)
+            } else {
+                ("writes", pw, mw, WRITES_PER_PREFIX as f64, &writes)
+            };
+        if peak == 0 {
+            continue;
+        }
+        let prefix = prefix_named(place.0, place.1);
+        let round = |v: f64| (v * 100.0).round() / 100.0;
+        let (reference, scale, phrase) = match throttles.is_empty() {
+            true => {
+                let scale = Range {
+                    low: round(documented / peak as f64),
+                    high: round(documented / mean.max(1e-9)),
+                    basis: MODELLED,
+                };
+                let key = match of {
+                    "reads" => "headroom.reads",
+                    _ => "headroom.writes",
+                };
+                let t = p(
+                    key,
+                    &[
+                        ("prefix", prefix.clone()),
+                        ("limit", sonde_fmt::count(documented as u64)),
+                        ("low", fmt_scale(scale.low)),
+                        ("high", fmt_scale(scale.high)),
+                    ],
+                );
+                (documented, scale, t)
+            }
+            false => {
+                // what it was throttled at: the fewest of its kind started in
+                // the second up to a throttle there
+                let at = throttles
+                    .iter()
+                    .map(|t| {
+                        let to = times.partition_point(|x| x <= t);
+                        let from = times.partition_point(|x| *x <= t - 1_000_000);
+                        to - from
+                    })
+                    .min()
+                    .unwrap_or(peak)
+                    .max(1) as f64;
+                let scale = Range {
+                    low: round((at / peak as f64).min(1.0)),
+                    high: 1.0,
+                    basis: MODELLED,
+                };
+                let t = p(
+                    "headroom.throttled",
+                    &[
+                        ("prefix", prefix.clone()),
+                        ("n", throttles.len().to_string()),
+                        ("rate", sonde_fmt::count(at as u64)),
+                        ("low", fmt_scale(scale.low)),
+                    ],
+                );
+                (at, scale, t)
+            }
+        };
+        out.push(Headroom {
+            prefix,
+            requests,
+            of,
+            peak_per_second: peak,
+            mean_per_second: round(mean),
+            reference,
+            throttled: throttles.len(),
+            scale,
+            text: phrase.en(),
+            phrases: vec![phrase],
+        });
+    }
+    out.sort_by(|a, b| {
+        a.scale
+            .low
+            .total_cmp(&b.scale.low)
+            .then(a.prefix.cmp(&b.prefix))
+    });
+    out.truncate(HEADROOM_SAID);
+    out
+}
+
+/// A multiple of a load: `0.5`, `1.6`, `42`, `3,500`.
+fn fmt_scale(v: f64) -> String {
+    if v >= 100.0 {
+        sonde_fmt::count(v.round() as u64)
+    } else if v >= 10.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.1}")
+    }
+}
+
+/// Whether a prefix's headroom is near enough to say in a summary: it was
+/// throttled, or a burst ten times its busiest second would be.
+pub fn near(h: &Headroom) -> bool {
+    h.throttled > 0 || h.scale.low < 10.0
+}
+
+// --- who sent what ---
+
+/// The requests each place in the program's code sent (an imported log's
+/// requester: `requesters`), with what they cost: requests, bytes each way,
+/// their part of the waiting (attributed: a moment with eight in flight is
+/// an eighth each's), failures, money, and the findings that name it among
+/// their callers. The busiest [`crate::profile::CALLERS`], most waiting
+/// first; `cut` when there were more.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ledger {
+    pub callers: Vec<LedgerRow>,
+    pub cut: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub requesters: bool,
+    pub basis: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerRow {
+    pub place: String,
+    pub requests: usize,
+    pub bytes_up: u64,
+    pub bytes_down: u64,
+    /// Attributed ([`DERIVED`]).
+    pub waited_ms: f64,
+    pub errors: usize,
+    pub cost: f64,
+    pub findings: usize,
+}
+
+/// The run's ledger by caller ([`Ledger`]); none when no request names one.
+pub fn ledger(
+    profile: &Profile,
+    findings: &[crate::episode::Observation],
+    requesters: bool,
+) -> Option<Ledger> {
+    if profile.callers.is_empty() {
+        return None;
+    }
+    let callers = profile
+        .callers
+        .iter()
+        .map(|c| LedgerRow {
+            place: c.place.clone(),
+            requests: c.requests,
+            bytes_up: c.bytes_up,
+            bytes_down: c.bytes_down,
+            waited_ms: (c.waited_ms * 10.0).round() / 10.0,
+            errors: c.errors,
+            cost: c.cost,
+            findings: findings
+                .iter()
+                .filter(|o| o.callers.iter().any(|x| x.place == c.place))
+                .count(),
+        })
+        .collect();
+    Some(Ledger {
+        callers,
+        cut: profile.callers_cut,
+        requesters,
+        basis: MEASURED,
+    })
+}
+
+// --- a prediction against what was measured ---
+
+/// How the time the findings a later run fixed were predicted to save
+/// compares with what the run's time moved by: their attributed time and
+/// modelled ranges added up, against the change measured (the earlier
+/// run's time less the later's), within the program's run-to-run noise.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Calibration {
+    /// The findings fixed that were predicted to save time.
+    pub findings: usize,
+    /// Their attributed time ([`DERIVED`]) and modelled range, added up.
+    pub predicted_ms: f64,
+    pub predicted: Range,
+    /// The run's time moved by, earlier less later ([`MEASURED`]): below 0, slower.
+    pub measured_ms: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noise_ms: Option<f64>,
+    /// `within` the range (and its noise), `under` it (saved less than
+    /// predicted), `over` it, or `noise` (the change is within the runs'
+    /// noise: not told apart).
+    pub verdict: &'static str,
+    pub phrases: Vec<Phrase>,
+    pub text: String,
+}
+
+/// The calibration of a change ([`Calibration`]): none unless both runs are
+/// of one program with the same command and workload, neither failed, and
+/// a finding fixed was predicted to save time.
+pub fn calibrate(
+    c: &crate::profile::RunChange,
+    findings: &[crate::fixloop::FindingChange],
+) -> Option<Calibration> {
+    use crate::fixloop::State;
+    if !c.same_program
+        || c.failed.is_some()
+        || c.command_changed.is_some()
+        || c.workload_changed.is_some()
+        || c.requests.0 == 0
+        || c.requests.1 == 0
+    {
+        return None;
+    }
+    let fixed: Vec<&crate::fixloop::Saving> = findings
+        .iter()
+        .filter(|f| f.state == State::Fixed && f.predicted.ms > 0.0)
+        .map(|f| &f.predicted)
+        .collect();
+    if fixed.is_empty() {
+        return None;
+    }
+    let ms: f64 = fixed.iter().map(|s| s.ms).sum();
+    // (a finding kept before 34.9.0 has no range: its attributed time is both ends)
+    let low: f64 = fixed
+        .iter()
+        .map(|s| if s.high > 0.0 { s.low } else { s.ms })
+        .sum();
+    let high: f64 = fixed
+        .iter()
+        .map(|s| if s.high > 0.0 { s.high } else { s.ms })
+        .sum();
+    let predicted = Range::ms(low, high);
+    let measured = c.wall_ms.0 - c.wall_ms.1;
+    let noise = c.noise_ms.unwrap_or(0.0);
+    let verdict = if c.within_noise {
+        "noise"
+    } else if measured < predicted.low - noise {
+        "under"
+    } else if measured > predicted.high + noise {
+        "over"
+    } else {
+        "within"
+    };
+    let time = sonde_fmt::duration;
+    let n = fixed.len();
+    let mut phrases = vec![p(
+        if measured >= 0.0 {
+            "calib.less"
+        } else {
+            "calib.more"
+        },
+        &[
+            ("n", n.to_string()),
+            ("s", plural(n)),
+            ("low", time(predicted.low)),
+            ("high", time(predicted.high)),
+            ("ms", time(ms)),
+            ("measured", time(measured.abs())),
+        ],
+    )];
+    phrases.push(p(
+        match verdict {
+            "noise" => "calib.noise",
+            "under" => "calib.under",
+            "over" => "calib.over",
+            _ => "calib.within",
+        },
+        &[],
+    ));
+    Some(Calibration {
+        findings: n,
+        predicted_ms: (ms * 10.0).round() / 10.0,
+        predicted,
+        measured_ms: (measured * 10.0).round() / 10.0,
+        noise_ms: c.noise_ms,
+        verdict,
+        text: crate::phrase::en(&phrases),
+        phrases,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::DateTime;
+
+    fn rec(id: u64, at_ms: i64, ms: f64, first: Option<f64>) -> Record {
+        let mut r = Record {
+            id,
+            time: DateTime::from_timestamp_millis(1_700_000_000_000 + at_ms).unwrap(),
+            method: "GET".into(),
+            kind: "GetObject".into(),
+            bucket: Some("b".into()),
+            key: Some(format!("in/k{id}").into()),
+            status: Some(200),
+            latency_ms: ms,
+            response_bytes: Some(1000).into(),
+            ..Default::default()
+        };
+        r.first_byte_ms = first.into();
+        r
+    }
+
+    fn header() -> crate::run::RunHeader {
+        let mut h =
+            crate::run::RunHeader::new("e", "https://e", "r", Some("python3 etl.py".into()));
+        h.program_ms = None;
+        h
+    }
+
+    #[test]
+    fn a_replay_takes_away_only_the_moments_its_requests_were_alone() {
+        // 0–100 ms one request alone; 100–200 two at once; 200–300 the second alone
+        let records = vec![rec(1, 0, 200.0, None), rec(2, 100, 200.0, None)];
+        let o = Orders::of(&records);
+        // without the first: its first 100 ms alone go, the 100 shared stay
+        let first = alone_ms(&records, &o, &|i| (i == 0) as u8 as f64);
+        assert!((first - 100.0).abs() < 1e-6, "{first}");
+        // without both: all 300 ms
+        assert!((alone_ms(&records, &o, &|_| 1.0) - 300.0).abs() < 1e-6);
+        // without the first's round trip alone (a third of its time), its alone moments a third each
+        let part = alone_ms(&records, &o, &|i| if i == 0 { 1.0 / 3.0 } else { 0.0 });
+        assert!((part - 100.0 / 3.0).abs() < 1e-6, "{part}");
+        // and no more than its part of the waiting (150 ms: 100 alone, half of 100)
+        let waits = crate::profile::waits_ms(&records);
+        assert!(first <= waits[0] + 1e-6);
+        // out of order, the same
+        let swapped = vec![records[1].clone(), records[0].clone()];
+        let o = Orders::of(&swapped);
+        let again = alone_ms(&swapped, &o, &|i| (i == 1) as u8 as f64);
+        assert!((again - 100.0).abs() < 1e-6, "{again}");
+        // a request that took no time is in no moment
+        let zero = vec![rec(1, 0, 0.0, None), rec(2, 0, 10.0, None)];
+        let o = Orders::of(&zero);
+        assert!((alone_ms(&zero, &o, &|_| 1.0) - 10.0).abs() < 1e-6);
+    }
+
+    fn profile_of(records: &[Record]) -> Profile {
+        crate::profile::profile(records, &crate::profile::RequestPrices::default())
+    }
+
+    fn limit_of(records: &[Record], program_ms: Option<f64>) -> Limit {
+        let mut h = header();
+        h.program_ms = program_ms;
+        let prof = profile_of(records);
+        let s = crate::summary::summarize_run(records, &h);
+        let waits = crate::profile::waits_ms(records);
+        let o = Orders::of(records);
+        limit(records, &waits, Some(&o), &prof, &s, &h).unwrap()
+    }
+
+    #[test]
+    fn a_run_of_requests_one_after_another_is_limited_by_its_round_trips() {
+        // 30 requests, one at a time, each 20 ms, its first byte at 18 ms
+        let records: Vec<Record> = (0..30)
+            .map(|i| rec(i + 1, i as i64 * 21, 20.0, Some(18.0)))
+            .collect();
+        let l = limit_of(&records, None);
+        assert_eq!(l.kind, "roundTrips");
+        assert!(l.share > 0.8, "{l:?}");
+        assert!(l.text.contains("30 requests"), "{}", l.text);
+        assert_eq!(l.basis, DERIVED);
+        // the program's own time, when most of it is
+        let l = limit_of(&records, Some(10_000.0));
+        assert_eq!(l.kind, "program");
+        assert!(l.share > 0.9);
+    }
+
+    #[test]
+    fn bodies_moving_are_a_limit_of_transfer() {
+        let records: Vec<Record> = (0..30)
+            .map(|i| rec(i + 1, i as i64 * 101, 100.0, Some(5.0)))
+            .collect();
+        let l = limit_of(&records, None);
+        assert_eq!(l.kind, "transfer");
+        assert!(l.parts.transfer_ms > l.parts.first_byte_ms);
+    }
+
+    #[test]
+    fn a_full_pool_is_the_clients_concurrency() {
+        // eight at once, always, in waves: the pool never empties
+        let records: Vec<Record> = (0..80)
+            .map(|i| rec(i + 1, (i / 8) as i64 * 50, 50.0, Some(45.0)))
+            .collect();
+        let l = limit_of(&records, None);
+        assert_eq!(l.kind, "concurrency", "{l:?}");
+        assert!(l.text.contains("8 requests at once"), "{}", l.text);
+    }
+
+    #[test]
+    fn throttles_and_failures_are_their_own_limits_and_a_close_second_is_named() {
+        let mut records: Vec<Record> = (0..30)
+            .map(|i| rec(i + 1, i as i64 * 21, 20.0, Some(18.0)))
+            .collect();
+        for r in records.iter_mut().take(14) {
+            r.status = Some(503);
+        }
+        let l = limit_of(&records, None);
+        assert_eq!(l.kind, "roundTrips");
+        assert_eq!(l.second, Some("throttled"), "{l:?}");
+        assert_eq!(l.phrases[1].key, "limit.and.throttled");
+        for r in records.iter_mut().take(20) {
+            r.status = Some(503);
+        }
+        assert_eq!(limit_of(&records, None).kind, "throttled");
+    }
+
+    #[test]
+    fn an_untimed_run_says_it_cannot_tell() {
+        let records = vec![rec(1, 0, 10.0, None)];
+        let mut h = header();
+        h.whole_seconds = true;
+        let prof = profile_of(&records);
+        let s = crate::summary::summarize_run(&records, &h);
+        let l = limit(&records, &[10.0], None, &prof, &s, &h).unwrap();
+        assert_eq!((l.kind, l.why), ("unknown", Some("untimed")));
+        assert!(limit(&[], &[], None, &prof, &s, &h).is_none());
+    }
+
+    #[test]
+    fn the_tail_says_where_its_time_went() {
+        let mut records: Vec<Record> = (0..100)
+            .map(|i| rec(i + 1, i as i64 * 21, 20.0, Some(10.0)))
+            .collect();
+        // the five slowest: four waited long for a first byte, one failed
+        for (j, r) in records.iter_mut().take(5).enumerate() {
+            r.latency_ms = 500.0;
+            r.first_byte_ms = Some(450.0).into();
+            if j == 0 {
+                r.status = Some(500);
+            }
+        }
+        let t = tail(&records, &profile_of(&records), true).unwrap();
+        assert_eq!(t.requests, 5);
+        assert_eq!(t.threshold_ms, 500.0);
+        assert_eq!(t.failed_ms, 500.0);
+        assert_eq!(t.first_byte_ms, 1800.0);
+        assert_eq!(t.transfer_ms, 200.0);
+        assert_eq!(t.new_connections, None);
+        assert!(t.text.contains("72%"), "{}", t.text);
+        assert!(tail(&records[..40], &profile_of(&records[..40]), true).is_none());
+        assert!(tail(&records, &profile_of(&records), false).is_none());
+    }
+
+    #[test]
+    fn a_prefix_is_weighed_against_s3s_documented_rate_and_what_throttled_it() {
+        // 100 reads over 10 seconds, 25 in the busiest
+        let mut records: Vec<Record> = (0..100)
+            .map(|i| {
+                let at = if i < 25 {
+                    i * 10
+                } else {
+                    1000 + (i - 25) * 120
+                };
+                rec(i as u64 + 1, at, 5.0, None)
+            })
+            .collect();
+        let h = headroom(&records, true);
+        assert_eq!(h.len(), 1);
+        assert_eq!((h[0].prefix.as_str(), h[0].of), ("b/in/", "reads"));
+        assert_eq!(h[0].peak_per_second, 25);
+        assert_eq!(h[0].scale.low, 220.0);
+        assert!(h[0].scale.high > h[0].scale.low);
+        assert_eq!(h[0].scale.basis, MODELLED);
+        assert!(!near(&h[0]));
+        // throttled in its busiest second, at 20 a second
+        records[19].status = Some(503);
+        let h = headroom(&records, true);
+        assert_eq!(h[0].throttled, 1);
+        assert_eq!(h[0].reference, 20.0);
+        assert_eq!((h[0].scale.low, h[0].scale.high), (0.8, 1.0));
+        assert!(near(&h[0]));
+        assert!(h[0].text.contains("throttled"), "{}", h[0].text);
+        assert!(headroom(&records, false).is_empty());
+    }
+
+    #[test]
+    fn the_ledger_says_what_each_caller_sent_and_which_findings_name_it() {
+        let mut records: Vec<Record> = (0..6)
+            .map(|i| rec(i + 1, i as i64 * 100, 50.0, Some(10.0)))
+            .collect();
+        for (i, r) in records.iter_mut().enumerate() {
+            let place = if i < 4 {
+                "etl/load.py:12 read"
+            } else {
+                "etl/load.py:30 put"
+            };
+            r.lists_mut().request_headers.push(reqlog::Header::new(
+                sonde_proxy::callers::CALLER_HEADER,
+                place,
+            ));
+            if i >= 4 {
+                r.method = "PUT".into();
+                r.kind = "PutObject".into();
+                r.request_bytes = Some(300).into();
+                r.response_bytes = None.into();
+            }
+        }
+        records[5].status = Some(500);
+        let prof = profile_of(&records);
+        let mut o = crate::detect::said("warn", p("limit.untimed", &[]), vec![]);
+        o.callers = vec![sonde_proxy::callers::Caller::at(
+            "etl/load.py:12 read".into(),
+            4,
+        )];
+        let l = ledger(&prof, &[o], false).unwrap();
+        assert_eq!((l.cut, l.requesters, l.basis), (false, false, MEASURED));
+        let read = &l.callers[0];
+        assert_eq!(read.place, "etl/load.py:12 read");
+        assert_eq!(
+            (read.requests, read.bytes_down, read.bytes_up),
+            (4, 4000, 0)
+        );
+        assert_eq!((read.waited_ms, read.errors, read.findings), (200.0, 0, 1));
+        let put = &l.callers[1];
+        assert_eq!(
+            (put.requests, put.bytes_up, put.errors, put.findings),
+            (2, 600, 1, 0)
+        );
+        assert!(ledger(&profile_of(&records[..0]), &[], false).is_none());
+    }
+}

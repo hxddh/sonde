@@ -675,6 +675,11 @@ pub(super) fn print_summary_of(
     if says == Says::Head {
         return;
     }
+    // what limits it, first: the one thing most of its time went to (a run
+    // timed to the second says why it cannot tell on its time line, below)
+    if let Some(l) = a.limit.as_ref().filter(|l| l.why != Some("untimed")) {
+        say(format!("  {}", paint(&l.text, "1", color)));
+    }
     // a run again, against the program's run before: what changed
     let changes = (says == Says::Changes)
         .then_some(since)
@@ -733,6 +738,21 @@ pub(super) fn print_summary_of(
         .count();
     if let Some(w) = a.what_if.as_ref().filter(|_| saving > 1) {
         say(paint(&w.line(a.month.as_ref()), "32", color));
+        if let Some(line) = super::fixloop::replayed(w.simulated.as_ref(), a) {
+            say(paint(&format!("  {line}"), "2", color));
+        }
+    }
+    // where the slowest requests' time went (--all), and a prefix near
+    // throttling (each one with --all)
+    if all && let Some(t) = &a.tail {
+        say(format!("  {}", t.text));
+    }
+    for h in a
+        .headroom
+        .iter()
+        .filter(|h| all || sonde_analysis::depth::near(h))
+    {
+        say(paint(&format!("  {}", h.text), "33", color));
     }
     // (shares of under a cent nobody acts on: no cost column)
     let priced = p.cost.amount >= sonde_analysis::program::CENT
@@ -743,6 +763,13 @@ pub(super) fn print_summary_of(
     // percentile of each kind's two or three is no help ([`FEW_KINDS`])
     if all || s.requests >= FEW_KINDS {
         for line in kinds_table(p, all, header.whole_seconds, priced) {
+            say(line);
+        }
+    }
+    // who in the program sent what (--all: one table by default), with two
+    // callers or more
+    if let Some(l) = a.ledger.as_ref().filter(|l| all && l.callers.len() > 1) {
+        for line in ledger_table(l, priced, &p.cost.currency) {
             say(line);
         }
     }
@@ -804,6 +831,56 @@ pub(super) fn print_summary_of(
         };
         say(paint(&next, "2", color));
     }
+}
+
+/// The run's ledger by caller ([`sonde_analysis::depth::Ledger`]) as a
+/// table: requests, bytes each way, their part of the waiting (attributed),
+/// errors, cost from a cent, the findings that name each.
+fn ledger_table(l: &sonde_analysis::depth::Ledger, priced: bool, currency: &str) -> Vec<String> {
+    let rows: Vec<Vec<String>> = l
+        .callers
+        .iter()
+        .map(|c| {
+            let mut row = vec![
+                c.place.clone(),
+                output::grouped(c.requests as u64),
+                [(c.bytes_up, "↑"), (c.bytes_down, "↓")]
+                    .iter()
+                    .filter(|(n, _)| *n > 0)
+                    .map(|(n, way)| format!("{} {way}", human_bytes(*n)))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                output::duration(c.waited_ms),
+                match c.errors {
+                    0 => String::new(),
+                    n => output::grouped(n as u64),
+                },
+            ];
+            if priced {
+                row.push(money_text(c.cost, currency));
+            }
+            row.push(match c.findings {
+                0 => String::new(),
+                n => n.to_string(),
+            });
+            row
+        })
+        .collect();
+    let who = if l.requesters { "requester" } else { "caller" };
+    let mut heads = vec![who, "requests", "bytes", "time (attributed)", "errors"];
+    if priced {
+        heads.push("cost");
+    }
+    heads.push("findings");
+    let mut out = vec![String::new()];
+    out.extend(output::table(&heads, &rows).lines().map(String::from));
+    if l.cut {
+        out.push(format!(
+            "  the busiest {} of more (`show --by caller` splits them all)",
+            l.callers.len()
+        ));
+    }
+    out
 }
 
 /// What sonde refused of a run's requests, each reason a line: said by a run

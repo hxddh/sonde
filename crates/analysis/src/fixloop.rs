@@ -75,9 +75,21 @@ impl State {
 #[serde(rename_all = "camelCase")]
 pub struct Saving {
     pub requests: usize,
+    /// Attributed: its requests' part of the waiting.
     pub ms: f64,
     #[serde(default)]
     pub cost: f64,
+    /// The time the run replayed without them is shorter by, the least and
+    /// the most ([`crate::depth::alone_ms`]): modelled, 0 when not known
+    /// (kept before 34.9.0).
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub low: f64,
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub high: f64,
+}
+
+fn is_zero_f(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl Saving {
@@ -87,6 +99,8 @@ impl Saving {
             requests: o.saves_requests,
             ms: o.saves_ms,
             cost: o.saves_cost,
+            low: o.simulated.map_or(0.0, |r| r.low),
+            high: o.simulated.map_or(0.0, |r| r.high),
         }
     }
 
@@ -855,6 +869,7 @@ impl Program {
                 && t.predicted.ms > c.predicted.ms
             {
                 c.predicted.ms = t.predicted.ms;
+                (c.predicted.low, c.predicted.high) = (t.predicted.low, t.predicted.high);
                 if c.saved.is_some() || c.saved_requests.is_some() {
                     c.saved = None;
                     c.saved_text = None;
@@ -1380,6 +1395,7 @@ pub fn since_last(
     let change = change.map(|mut c| {
         within_noise(&mut c, noise);
         c.findings = findings.clone();
+        c.calibration = crate::depth::calibrate(&c, &findings);
         c.appeared = said(&findings, &[State::New]);
         c.resolved = said(&findings, &[State::Fixed]);
         c.same_program = true;

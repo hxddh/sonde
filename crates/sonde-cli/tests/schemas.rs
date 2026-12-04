@@ -363,6 +363,11 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
         "no run recorded here has requests one after another that join another finding's diagnosis",
     ),
     (
+        "show",
+        "/$defs/calibration/properties/noiseMs",
+        "no program here has runs enough to know its noise: depth.rs's calibrate tests hold it",
+    ),
+    (
         "replay",
         "/$defs/relied/properties/seenText",
         "only a batch delete is said in words, and the run replayed here sends none",
@@ -858,6 +863,46 @@ async fn every_json_output_is_as_its_schema_says() {
             "show-by",
             &b.json(&["show", t, "--by", "kind", "-f", "json"], 0).await,
         );
+    }
+    // no one limit: round trips and throttling near even; a tail of new
+    // connections (34.9.0)
+    {
+        use reqlog::Sink;
+        let even = b.path("even.sonde");
+        let header = sonde_analysis::run::RunHeader::new(
+            "adhoc",
+            "http://127.0.0.1:9",
+            "us-east-1",
+            Some("python3 etl.py".into()),
+        );
+        let t0 = chrono::Utc::now();
+        let w = sonde_analysis::run::RunWriter::create(&even, &header).unwrap();
+        for i in 0..50u64 {
+            let mut r = reqlog::Record {
+                id: i + 1,
+                time: t0 + chrono::Duration::milliseconds(i as i64 * 21),
+                method: "GET".into(),
+                kind: "GetObject".into(),
+                bucket: Some("b".into()),
+                key: Some(format!("k{i}").into()),
+                status: Some(if i < 23 { 503 } else { 200 }),
+                latency_ms: 20.0,
+                ..Default::default()
+            };
+            r.first_byte_ms = Some(18.0).into();
+            r.lists_mut()
+                .response_headers
+                .push(reqlog::Header::new(reqlog::CONN_HEADER, reqlog::CONN_NEW));
+            w.write(&r);
+        }
+        w.flush().unwrap();
+        drop(w);
+        let shown = b
+            .json(&["show", even.to_str().unwrap(), "-f", "json"], 0)
+            .await;
+        assert_eq!(shown["limit"]["second"], "throttled", "{}", shown["limit"]);
+        assert_eq!(shown["tail"]["newConnections"], 5, "{}", shown["tail"]);
+        holds("show", &shown);
     }
     holds(
         "show",

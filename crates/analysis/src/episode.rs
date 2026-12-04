@@ -1542,6 +1542,11 @@ pub struct Observation {
     /// expect`): leave it ([`crate::program::mark_expected`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected: Option<String>,
+    /// The time the run replayed without its requests is shorter by, the
+    /// least and the most (`saves_ms`, attributed, is the most): modelled
+    /// ([`crate::depth::alone_ms`]). None when it saves no time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simulated: Option<crate::depth::Range>,
 }
 
 /// `n` of `total` as a whole percent, rounded: one rule for every share a

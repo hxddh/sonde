@@ -2369,6 +2369,7 @@ pub fn findings(trials: &[Trial]) -> Vec<crate::episode::Observation> {
                 kind: TRIAL.to_string(),
                 saves_cost: 0.0,
                 expected: None,
+                simulated: None,
             })
         })
         .collect()

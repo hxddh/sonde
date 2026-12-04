@@ -85,6 +85,12 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         o.impact = serial;
         // (said as time of the run once that is known: `fixes::rank_by_saving`)
         o.saves_ms = (saved * 10.0).round() / 10.0;
+        // replayed at half as many at once (a smaller pool, or a store
+        // slower with more in flight), its waves twice as many: the least
+        o.simulated = Some(crate::depth::Range::ms(
+            (waiting - 2.0 * fast).max(0.0),
+            o.saves_ms,
+        ));
         o.timed_ids = chained;
         out.push(o);
     }
