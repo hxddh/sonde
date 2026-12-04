@@ -941,6 +941,17 @@ pub(super) fn not_drained(grace: std::time::Duration) -> String {
 /// named to be read. Runs written elsewhere (`-o`) that the runs folder
 /// lists are runs like its own. The run, and which it is in words.
 pub fn which_run(s: &Sonde, name: Option<&str>) -> anyhow::Result<(PathBuf, String)> {
+    which_run_of(s, name, true)
+}
+
+/// [`which_run`], the tour's runs (`sonde run --demo`, sonde's own job)
+/// taken only when `tour`: `check --init` writes the step of the folder's
+/// own program, never the tour's.
+pub fn which_run_of(
+    s: &Sonde,
+    name: Option<&str>,
+    tour: bool,
+) -> anyhow::Result<(PathBuf, String)> {
     let dir = s.paths().runs();
     let here = std::env::current_dir().ok();
     let here = here.as_ref().map(|h| h.canonicalize().unwrap_or(h.clone()));
@@ -962,6 +973,9 @@ pub fn which_run(s: &Sonde, name: Option<&str>) -> anyhow::Result<(PathBuf, Stri
         let Some(h) = sonde_analysis::run::read_header(&p).filter(|h| h.is_recording()) else {
             continue;
         };
+        if !tour && h.command.as_deref() == Some(super::demo::TOUR) {
+            continue;
+        }
         let key = sonde_analysis::program::key_of(&h).unwrap_or_else(|| "proxy".into());
         keep(&mut any, h.created, &p, &key);
         if let Some(n) = name

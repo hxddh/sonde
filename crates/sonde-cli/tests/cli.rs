@@ -781,11 +781,17 @@ fn a_projects_sonde_toml_is_its_budget_and_markdown_is_a_pr_comment() {
 #[test]
 fn check_init_writes_a_budget_the_run_passes_and_github_annotates_it() {
     let t = tempfile::tempdir().unwrap();
-    assert_eq!(sonde(t.path(), &["run", "--demo"]).status.code(), Some(0));
+    let run = job_run(t.path());
     let cfg = t.path().join("sonde.toml");
     let c = sonde(
         t.path(),
-        &["check", "--init", "--config", cfg.to_str().unwrap()],
+        &[
+            "check",
+            run.to_str().unwrap(),
+            "--init",
+            "--config",
+            cfg.to_str().unwrap(),
+        ],
     );
     assert_eq!(
         c.status.code(),
@@ -1694,11 +1700,17 @@ fn a_commands_help_lists_the_formats_it_writes_and_the_options_it_uses() {
 #[test]
 fn check_init_leaves_the_limits_of_time_for_a_person_to_set() {
     let t = tempfile::tempdir().unwrap();
-    demo_run(t.path());
+    let run = job_run(t.path());
     let cfg = t.path().join("sonde.toml");
     let c = sonde(
         t.path(),
-        &["check", "--init", "--config", cfg.to_str().unwrap()],
+        &[
+            "check",
+            run.to_str().unwrap(),
+            "--init",
+            "--config",
+            cfg.to_str().unwrap(),
+        ],
     );
     assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
     let text = std::fs::read_to_string(&cfg).unwrap();
@@ -1725,6 +1737,28 @@ fn check_init_leaves_the_limits_of_time_for_a_person_to_set() {
     let c = sonde(t.path(), &["check", "--config", cfg.to_str().unwrap()]);
     assert_eq!(c.status.code(), Some(64), "{}", stderr(&c));
     assert!(stderr(&c).contains("sonde.toml"), "{}", stderr(&c));
+}
+
+/// The tour's job as a program's run (`job`, the app's demo): written with
+/// `-o` beside it, where it is.
+fn job_run(dirs: &Path) -> std::path::PathBuf {
+    demo_run(dirs);
+    std::fs::copy(dirs.join("data/tour/export.py"), dirs.join("job.py")).unwrap();
+    let file = dirs.join("job.sonde");
+    let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+        .args(["run", "--demo", "-o"])
+        .arg(&file)
+        .arg("--")
+        .arg(env!("CARGO_BIN_EXE_sonde"))
+        .args(["demo-job", "job.py"])
+        .current_dir(dirs)
+        .env("SONDE_CONFIG_DIR", dirs.join("config"))
+        .env("SONDE_DATA_DIR", dirs.join("data"))
+        .no_aws(dirs)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    file
 }
 
 /// The demo's run, and where it is.
@@ -4651,6 +4685,59 @@ fn check_init_holds_its_own_program_and_a_failed_run_tightens_nothing() {
     assert_ne!(ck.status.code(), Some(0));
     let all = format!("{}{}", stdout(&ck), stderr(&ck));
     assert!(!all.contains("tighten"), "{all}");
+}
+
+/// 34.9.0: after the tour, `check --init` in the folder wrote the tour's
+/// step (`run: "sonde run --demo"`, `run-args: "--demo"`): the folder's own
+/// program's is written, and the tour's run named is refused.
+#[test]
+fn check_init_after_the_tour_writes_the_folders_program_not_the_tours() {
+    let t = tempfile::tempdir().unwrap();
+    let a = t.path().join("a");
+    std::fs::create_dir_all(&a).unwrap();
+    let r = sonde_in(
+        t.path(),
+        &a,
+        &[&["run", "--demo", "--"][..], &one_request(&a)].concat(),
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    // the tour, later, from the same folder
+    let tour = sonde_in(t.path(), &a, &["run", "--demo"]);
+    assert_eq!(tour.status.code(), Some(0), "{}", stderr(&tour));
+    let init = sonde_in(t.path(), &a, &["check", "--init"]);
+    assert_eq!(init.status.code(), Some(0), "{}", stderr(&init));
+    let text = std::fs::read_to_string(a.join("sonde.toml")).unwrap();
+    assert!(text.contains("name = \"get\""), "{text}");
+    assert!(
+        !stdout(&init).contains("sonde run --demo\""),
+        "{}",
+        stdout(&init)
+    );
+    // the tour alone: nothing of the folder's to write
+    let b = t.path().join("b");
+    std::fs::create_dir_all(&b).unwrap();
+    assert_eq!(
+        sonde_in(t.path(), &b, &["run", "--demo"]).status.code(),
+        Some(0)
+    );
+    let init = sonde_in(t.path(), &b, &["check", "--init"]);
+    assert_eq!(init.status.code(), Some(64), "{}", stdout(&init));
+    assert!(!b.join("sonde.toml").exists());
+    // the tour's run named: refused, said why
+    let runs = sonde(t.path(), &["runs", "-f", "json"]);
+    let list: serde_json::Value = serde_json::from_str(&stdout(&runs)).unwrap();
+    let tour_run = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["program"] == "tour")
+        .and_then(|r| r["path"].as_str())
+        .unwrap()
+        .to_string();
+    let init = sonde_in(t.path(), &b, &["check", &tour_run, "--init"]);
+    assert_eq!(init.status.code(), Some(64));
+    assert!(stderr(&init).contains("tour"), "{}", stderr(&init));
+    assert!(!b.join("sonde.toml").exists());
 }
 
 /// A finding that grew past what `[check.findings]` knows is said in CI on

@@ -523,7 +523,8 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     let file = match &a.file {
         Some(f) => super::runs::resolve(s, f),
         None => {
-            let (file, why) = super::record::which_run(s, project_name.as_deref())?;
+            // (`--init` writes the folder's program's step: never the tour's)
+            let (file, why) = super::record::which_run_of(s, project_name.as_deref(), !a.init)?;
             // (the run is named first in what check writes: its path, not again)
             eprintln!("checking {why}");
             file
@@ -661,6 +662,13 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             eprintln!(
                 "this run is no program's ({}): a sonde.toml made of it would hold no later run. To check production each day, import its logs where they are delivered (`sonde import s3://BUCKET/PREFIX -e E`): each import is a run of program `logs of s3://…`, and `check --init` on one holds the next",
                 header.command.as_deref().unwrap_or("no command")
+            );
+            return Ok(64);
+        }
+        // the tour's job is sonde's own, played in sonde: no step runs it
+        if header.command.as_deref() == Some(super::demo::TOUR) {
+            eprintln!(
+                "this run is the tour's (sonde's own job): a sonde.toml made of it would hold your program to it. Record your program first: `sonde run -- <command>` (`--demo` for the built-in store), then `sonde check --init`"
             );
             return Ok(64);
         }
