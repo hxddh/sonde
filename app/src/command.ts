@@ -167,6 +167,12 @@ function hiddenValue(plain: string, header: boolean): string | null {
   return SECRET_HEADERS.has(name.toLowerCase()) || namesSecret(`-${name}`) ? `${name}: …` : null;
 }
 
+/** Whether a header's word ends at its name (`x-api-key:`): its value is the next word. As program.rs's `no_value`. */
+function noValue(plain: string): boolean {
+  const at = plain.indexOf(":");
+  return at >= 0 && plain.slice(at + 1).trim() === "";
+}
+
 /** `value` written as `w` was: in its quotes, or in single ones when it has a space and `w` was not quoted whole. */
 function quotedAs(w: string, value: string): string {
   const whole = quotedWhole(w);
@@ -352,6 +358,9 @@ function scrubAt(text: string, depth: number): string {
     }
     const word = text.slice(i, j);
     const command = afterC;
+    // a shell's script quoted whole is read as a command; one in pieces of quotes, or not quoted
+    // (`-lc '--pass''word=x'`, `-c --user=me:x`), first as the word it makes
+    const script = command && quotedWhole(word) !== null;
     const hide: boolean = afterSecret && !word.startsWith("-");
     const [header, user] = [afterHeader, afterUser];
     afterHeader = afterUser = false;
@@ -359,28 +368,43 @@ function scrubAt(text: string, depth: number): string {
     let held = !hide && (header || user) ? hiddenValue(unquoted(word), header) : null;
     // (an option quoted is the option: `'-H' 'Authorization: …'`)
     const plain = unquoted(word);
+    // a header whose value is the next word (`-H x-api-key: …`): the word as it is, the next hidden
+    let nameOnly = held !== null && header && noValue(plain);
     if (!hide && held === null) {
       afterHeader = plain === "-H" || plain === "--header";
       afterUser = plain === "-u" || plain === "--user";
       // `--header=…`, and the value given with its option: `-H'Authorization: …'`, `-uuser:…`
       for (const [option, isHeader] of [["--header=", true], ["--user=", false], ["-H", true], ["-u", false]] as const) {
-        const v: string | null = !command && held === null && plain.startsWith(option) ? hiddenValue(plain.slice(option.length), isHeader) : null;
-        if (v !== null) held = option + v;
+        const v: string | null = !script && held === null && plain.startsWith(option) ? hiddenValue(plain.slice(option.length), isHeader) : null;
+        if (v !== null) {
+          held = option + v;
+          nameOnly = isHeader && noValue(plain.slice(option.length));
+        }
       }
     }
     if (held !== null) {
-      afterSecret = afterC = false;
-      out += quotedAs(word, held);
+      afterC = false;
+      afterSecret = nameOnly;
+      if (nameOnly) afterHeader = afterUser = false;
+      out += nameOnly ? word : quotedAs(word, held);
       i = j;
       continue;
     }
-    afterSecret = !hide && !word.includes("=") && namesSecret(unquoted(word));
+    // an option that names a secret, its value the next word: `--token abc`, `--password= abc`
+    afterSecret = !hide && ((!word.includes("=") && namesSecret(plain)) || (/^[^=]+=$/.test(plain) && namesSecret(plain.slice(0, -1))));
     afterC = !hide && shell && /^-[A-Za-z]*c[A-Za-z]*$/.test(word);
     // a shell option's argument (`-o pipefail`) is still the shell's
     if (shellArg) shellArg = false;
     else if (shell && ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"].includes(word)) shellArg = true;
     else if (!hide && !word.startsWith("-") && !command && !ASSIGNMENT.test(word)) shell = /^(sh|bash|zsh|dash|ksh)$/.test(plain.split(/[/\\]/).pop() ?? ""); // (`'/bin/bash'` is bash)
-    out += hide ? "…" : scrubWord(word, command, depth);
+    let said = hide ? "…" : scrubWord(word, script, depth);
+    // a script in pieces of quotes that hides nothing as a word: read as the shell reads it (`-c 'cd x && 'TOKEN=a' ./y'`)
+    if (command && !script && !hide && said === word && depth < NESTED_MOST && /['"\\]/.test(word)) {
+      const inner = unquoted(word);
+      const scrubbed = scrubAt(inner.trim(), depth + 1);
+      if (scrubbed !== inner.trim()) said = quotedAs(word, scrubbed);
+    }
+    out += said;
     i = j;
   }
   return out;

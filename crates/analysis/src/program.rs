@@ -406,6 +406,10 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
         .into_iter()
         .map(|w| {
             let command = std::mem::take(&mut after_c);
+            // a shell's script quoted whole is read as a command; one in
+            // pieces of quotes, or not quoted (`-lc '--pass''word=x'`,
+            // `-c --user=me:x`), first as the word it makes
+            let script = command && quoted_whole(&w).is_some();
             let hide = std::mem::take(&mut after_secret)
                 && !w.starts_with('-')
                 && ![";", "|", "||", "&", "&&"].contains(&w.as_str());
@@ -417,13 +421,18 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
             if (header || user)
                 && let Some(v) = hidden_value(&unquoted(&w), header)
             {
+                // a header whose value is the next word (`-H x-api-key: …`)
+                if header && no_value(&unquoted(&w)) {
+                    after_secret = true;
+                    return w;
+                }
                 return quoted_as(&w, &v);
             }
             // (an option quoted is the option: `'-H' 'Authorization: …'`)
             let plain = unquoted(&w);
             after_header = ["-H", "--header"].contains(&plain.as_str());
             after_user = ["-u", "--user"].contains(&plain.as_str());
-            if !command {
+            if !script {
                 // `--header=…`, and the value given with its option:
                 // `-H'Authorization: …'`, `-uuser:…`
                 for (option, header) in [
@@ -436,11 +445,20 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
                         .strip_prefix(option)
                         .and_then(|v| hidden_value(v, header))
                     {
+                        if header && no_value(&plain[option.len()..]) {
+                            (after_secret, after_header, after_user) = (true, false, false);
+                            return w;
+                        }
                         return quoted_as(&w, &format!("{option}{v}"));
                     }
                 }
             }
-            after_secret = !w.contains('=') && names_secret(&unquoted(&w));
+            // an option that names a secret, its value the next word:
+            // `--token abc`, `--password= abc`
+            after_secret = (!w.contains('=') && names_secret(&plain))
+                || plain
+                    .strip_suffix('=')
+                    .is_some_and(|n| !n.contains('=') && names_secret(n));
             let flags = w.len() >= 2
                 && w.starts_with('-')
                 && !w.starts_with("--")
@@ -460,9 +478,32 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
                 let base = plain.rsplit(['/', '\\']).next().unwrap_or(&plain);
                 shell = ["sh", "bash", "zsh", "dash", "ksh"].contains(&base);
             }
-            scrub_word(&w, command, depth)
+            let said = scrub_word(&w, script, depth);
+            // a script in pieces of quotes that hides nothing as a word:
+            // read as the shell reads it (`-c 'cd x && 'TOKEN=a' ./y'`)
+            if command
+                && !script
+                && said == w
+                && depth < NESTED_MOST
+                && w.contains(['\'', '"', '\\'])
+            {
+                let inner = unquoted(&w);
+                let scrubbed = scrub_at(&inner, depth + 1);
+                if scrubbed != shell_words(&inner).join(" ") {
+                    return quoted_as(&w, &scrubbed);
+                }
+            }
+            said
         })
         .collect()
+}
+
+/// Whether a header's word ends at its name (`x-api-key:`): its value is
+/// the next word.
+fn no_value(plain: &str) -> bool {
+    plain
+        .split_once(':')
+        .is_some_and(|(_, v)| v.trim().is_empty())
 }
 
 /// Whether a shell runs something to make this value: a value that is a
