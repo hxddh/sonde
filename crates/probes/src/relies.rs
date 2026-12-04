@@ -275,9 +275,191 @@ fn verdicts(relies: &[Reliance], run: &Run, catalog: &[ProbeMeta]) -> Vec<Relied
         .collect()
 }
 
+/// Whether a program fits a store, by what it relies on: everything holds,
+/// it runs with caveats (a feature answered otherwise, or not checked), or
+/// it will not run as it is (a feature fails or is not there).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Fits {
+    Fits,
+    Caveats,
+    Breaks,
+}
+
+/// The verdict on a store in a line, and the reasons for it: a reliance
+/// that does not pass, the worst first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fit {
+    pub fit: Fits,
+    pub says: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub says_text: Vec<Phrase>,
+    pub reasons: Vec<FitReason>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FitReason {
+    pub probe: String,
+    pub verdict: Verdict,
+    pub says: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub says_text: Vec<Phrase>,
+}
+
+/// A checksum newer AWS SDKs send unasked (CRC32 on every upload since
+/// early 2025, trailing on a streamed one): a setting of the SDK's, not the
+/// program's code, stops it.
+fn sent_by_default(probe: &str) -> bool {
+    probe == "checksum.trailing"
+        || ["crc32", "crc32c", "crc64nvme"]
+            .iter()
+            .any(|a| probe.starts_with(&format!("checksum.{a}.")))
+}
+
+/// Whether the program fits `store`, by its [`Relied`]: none when it relies
+/// on nothing a probe checks.
+pub fn fit(relied: &[Relied], store: &str) -> Option<Fit> {
+    if relied.is_empty() {
+        return None;
+    }
+    let rank = |v: Verdict| match v {
+        Verdict::Fail | Verdict::Unsupported => 0,
+        Verdict::Differs => 1,
+        Verdict::Error | Verdict::Skipped => 2,
+        Verdict::Pass => 3,
+    };
+    let mut not: Vec<&Relied> = relied
+        .iter()
+        .filter(|r| r.verdict != Verdict::Pass)
+        .collect();
+    not.sort_by_key(|r| rank(r.verdict));
+    let fits = match not.first().map(|r| rank(r.verdict)) {
+        None => Fits::Fits,
+        Some(0) => Fits::Breaks,
+        Some(_) => Fits::Caveats,
+    };
+    let of = relied.len();
+    let line = match fits {
+        Fits::Fits => ph!("fit.fits", store = store),
+        Fits::Caveats => ph!("fit.caveats", store = store, n = not.len(), of = of),
+        Fits::Breaks => ph!(
+            "fit.breaks",
+            store = store,
+            n = not.iter().filter(|r| rank(r.verdict) == 0).count(),
+            of = of
+        ),
+    };
+    let reasons = not
+        .iter()
+        .map(|r| {
+            let mut text = vec![ph!(
+                "fit.reason",
+                probe = r.on.probe,
+                kind = r.on.kind,
+                requests = r.on.requests
+            )];
+            let broken = rank(r.verdict) == 0;
+            if broken && sent_by_default(&r.on.probe) {
+                text.push(ph!("fit.checksum"));
+            } else if broken && r.on.probe.starts_with("cond.") {
+                text.push(ph!("fit.conditional"));
+            } else if rank(r.verdict) == 2 {
+                text.push(ph!("fit.unchecked"));
+            } else if !r.summary_text.is_empty() {
+                text.extend(r.summary_text.iter().cloned());
+            } else {
+                text.push(raw(if r.summary.is_empty() {
+                    r.verdict.label().to_string()
+                } else {
+                    r.summary.clone()
+                }));
+            }
+            FitReason {
+                probe: r.on.probe.clone(),
+                verdict: r.verdict,
+                says: en(&text),
+                says_text: text,
+            }
+        })
+        .collect();
+    Some(Fit {
+        fit: fits,
+        says: en(std::slice::from_ref(&line)),
+        says_text: vec![line],
+        reasons,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn relied(probe: &str, verdict: Verdict) -> Relied {
+        Relied {
+            on: Reliance {
+                probe: probe.into(),
+                kind: "PutObject".into(),
+                requests: 3,
+                seen: String::new(),
+                seen_text: Vec::new(),
+            },
+            title: String::new(),
+            title_text: Vec::new(),
+            verdict,
+            summary: "answered 501 NotImplemented".into(),
+            summary_text: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_store_fits_breaks_or_has_caveats_by_the_worst_of_what_the_program_relies_on() {
+        assert_eq!(fit(&[], "r2"), None);
+        let all = fit(&[relied("range.bounds", Verdict::Pass)], "r2").unwrap();
+        assert_eq!((all.fit, all.reasons.len()), (Fits::Fits, 0));
+        assert!(all.says.contains("r2"), "{}", all.says);
+        let some = fit(
+            &[
+                relied("range.bounds", Verdict::Skipped),
+                relied("list.start-after", Verdict::Differs),
+                relied("range.multi", Verdict::Pass),
+            ],
+            "r2",
+        )
+        .unwrap();
+        assert_eq!(some.fit, Fits::Caveats);
+        // the worst first: what differs, then what was not checked
+        let ids: Vec<&str> = some.reasons.iter().map(|r| r.probe.as_str()).collect();
+        assert_eq!(ids, ["list.start-after", "range.bounds"]);
+        assert!(some.says.contains("2 of the 3"), "{}", some.says);
+        assert!(
+            some.reasons[0].says.contains("answered 501"),
+            "{}",
+            some.reasons[0].says
+        );
+        // a checksum the SDK sends unasked: the setting that stops it
+        let bad = fit(
+            &[
+                relied("cond.put-if-none-match", Verdict::Unsupported),
+                relied("checksum.crc32.single", Verdict::Fail),
+                relied("range.bounds", Verdict::Differs),
+            ],
+            "gcs",
+        )
+        .unwrap();
+        assert_eq!(bad.fit, Fits::Breaks);
+        assert!(bad.says.contains("2 of the 3"), "{}", bad.says);
+        let says = |id: &str| &bad.reasons.iter().find(|r| r.probe == id).unwrap().says;
+        assert!(
+            says("checksum.crc32.single")
+                .contains("AWS_REQUEST_CHECKSUM_CALCULATION=when_required"),
+            "{}",
+            says("checksum.crc32.single")
+        );
+        assert!(says("cond.put-if-none-match").contains("PutObject ×3"));
+        assert!(!sent_by_default("checksum.sha256.single"));
+    }
 
     fn rec(kind: &str, headers: &[(&str, &str)]) -> Record {
         let mut r = Record {

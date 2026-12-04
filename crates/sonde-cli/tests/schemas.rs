@@ -373,6 +373,46 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
         "only a batch delete is said in words, and the run replayed here sends none",
     ),
     (
+        "replay",
+        "/$defs/fitReason/properties/probe",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay",
+        "/$defs/fitReason/properties/verdict",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay",
+        "/$defs/fitReason/properties/says",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay",
+        "/$defs/fitReason/properties/saysText",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/probe",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/verdict",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/says",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/saysText",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
         "endpoints-test",
         "/properties/identity/properties/Arn",
         "who the credentials are is STS's to say, and only an AWS endpoint has one: none here",

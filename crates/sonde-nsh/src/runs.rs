@@ -2667,6 +2667,10 @@ impl Runs {
                 .iter()
                 .find_map(|p| sonde_analysis::index::get(Path::new(p)).relies)
                 .unwrap_or_else(|| json!([]));
+            // and whether it fits that store, in a line
+            let fit = serde_json::from_value::<Vec<probes::relies::Relied>>(relies.clone())
+                .ok()
+                .and_then(|r| probes::relies::fit(&r, &sb.header.endpoint));
             let cost = |s: &RunFile| {
                 let c = sonde_analysis::profile::profile(&s.records, &price(s)).cost;
                 json!({ "endpoint": s.header.endpoint, "amount": c.amount, "currency": c.currency })
@@ -2675,6 +2679,7 @@ impl Runs {
                 "latency": latency,
                 "endpoints": [&sa.header.endpoint, &sb.header.endpoint],
                 "relies": relies,
+                "fit": fit,
                 "cost": [cost(&sa), cost(&sb)],
                 "comparison": replay::compare(&sa.records, &sb.records, &[]),
                 "a": replay::transcript(&sa.records),

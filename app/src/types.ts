@@ -362,6 +362,15 @@ export interface Relied {
   summaryText?: CorePhrase[];
 }
 
+/** Whether a program fits a store, by what it relies on: the verdict in a line, and each reliance that does not pass
+ * (a replay's `fit`). */
+export interface StoreFit {
+  fit: "fits" | "caveats" | "breaks";
+  says: string;
+  saysText?: CorePhrase[];
+  reasons: { probe: string; verdict: Verdict; says: string; saysText?: CorePhrase[] }[];
+}
+
 export interface Detection {
   format: string;
   root: string;

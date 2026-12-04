@@ -294,7 +294,10 @@ Re-enacted (a run holds no object data):
 Then what the program relies on: only the [probes](probes.md) that match features its requests used (checksum
 algorithms and types, conditional headers, ranges, multipart, DeleteObjects size, SSE-C, presigned URLs, paged
 listings), run against that store under `sonde-probe/` of the first bucket (removed after, audited), each with its
-verdict. Last, each store's request cost at its vendor's prices. `endpoints test --probes` runs the whole catalogue.
+verdict, and the verdict on the store in a line: it fits (all of it holds), runs with caveats (a feature answered
+otherwise, or not checked), or won't run as it is (a feature fails or is not there), each reason under it with the
+setting that changes it where one does (a checksum newer AWS SDKs send unasked:
+`AWS_REQUEST_CHECKSUM_CALCULATION=when_required`). Last, each store's request cost at its vendor's prices. `endpoints test --probes` runs the whole catalogue.
 
 ```
 ✗ PutObject   recorded 412 PreconditionFailed → replay 200   ×1   e.g. data/log/0001.json  (if-none-match: *)
@@ -304,6 +307,7 @@ cost  0.00026 USD on rfs → 0.00023 USD on r2 (requests, at each store's prices
 What etl relies on, and how r2 answers
   ✓ pass  checksum.crc32.mpu-composite  CreateMultipartUpload ×1
   ✓ pass  cond.put-if-none-match        PutObject ×1
+Fits r2: everything the program relies on holds there.
 ```
 
 Tested: the SlateDB, pyiceberg, delta-rs and boto3 runs replay with no difference on RustFS and Ceph RGW 16.2.5, and
