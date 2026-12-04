@@ -32,10 +32,8 @@ fn attributes(list: &Value) -> Vec<(&str, String)> {
                 }
             } else if let Some(b) = v["boolValue"].as_bool() {
                 b.to_string()
-            } else if let Some(d) = v["doubleValue"].as_f64() {
-                d.to_string()
             } else {
-                return None;
+                v["doubleValue"].as_f64()?.to_string()
             };
             Some((key, text))
         })
