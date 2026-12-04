@@ -4889,9 +4889,8 @@ fn check_init_after_the_tour_writes_the_folders_program_not_the_tours() {
 #[test]
 fn a_grown_finding_is_annotated_on_its_line_with_what_to_do() {
     let t = tempfile::tempdir().unwrap();
-    demo_run(t.path());
-    // the tour's first run: the job before its fix, with its findings
-    let first = tour_runs(t.path())[1].clone();
+    // the tour's job before its fix, run as a program's: its findings
+    let first = job_run(t.path()).to_string_lossy().into_owned();
     let cfg = t.path().join("sonde.toml");
     let init = sonde(
         t.path(),
