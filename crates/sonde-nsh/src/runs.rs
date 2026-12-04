@@ -4222,6 +4222,8 @@ mod tests {
             ..Default::default()
         };
         w.write(&rec(1));
+        // (written on the writer's thread: in the file once flushed)
+        w.flush().unwrap();
         let p = path.to_string_lossy().into_owned();
         let a = analysis_of(&p).unwrap().1;
         assert!(
@@ -4231,6 +4233,7 @@ mod tests {
         assert_eq!(a.summary.requests, 1);
         assert_eq!(view_of(&p).unwrap()["summary"]["requests"], 1);
         w.write(&rec(2));
+        w.flush().unwrap();
         let b = view_of(&p).unwrap();
         assert_eq!(b["summary"]["requests"], 2, "grown: analysed again");
         assert_eq!(b["operationsTotal"], 2);

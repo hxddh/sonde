@@ -67,7 +67,8 @@ The proxy (`sonde-proxy`) re-signs each request, answers in the store's place un
 |---|---|
 | `trial.rs` | a clean run, then one per scenario, each judged against the clean run (verdicts in the index, `trials/`); what did not survive is a finding of the clean run (`trial\|<scenario>`) |
 | `trial_plan.rs` | what a trial of a recorded run would try, said before it runs (the app's plan) |
-| `episode.rs` | requests → operations and findings |
+| `episode.rs` | requests → operations, and the findings' shape |
+| `detect/` | the findings: one detector per family, run in one order (`DETECTORS`) over what is read once (`Ctx`) |
 | `signals.rs` | rate, errors, latency, bytes, in flight, in one pass |
 | `program.rs` | a run's figures against a budget (`sonde.toml`) or a baseline: `sonde check`, the app's history |
 | `fixloop.rs` | a finding across a program's runs: fixed (gone at any threshold; the run's time and cost saved, against its noise: `spread_ms`), less, more, new, open, by counts (`count_moved`); kept per program in the runs folder's `.index.jsonl` |

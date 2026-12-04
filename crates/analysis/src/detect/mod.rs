@@ -1,0 +1,556 @@
+//! The findings of a run ([`crate::episode::observations`]), each family of
+//! them a detector of its own: a function of what a run's records and
+//! operations are ([`Ctx`], built once) to the findings it makes.
+//!
+//! [`DETECTORS`] runs them in order, and the order is part of what they say:
+//! findings that weigh the same keep the order they were found in, and one
+//! detector leaves out what one before it claimed ([`Claims`]: the reads
+//! `obs.rangeagain` counts are not `obs.nearranges`'). What several read
+//! (the run's writes, the HEADs paired with a GET, the renames) is found
+//! once, the first time one asks ([`Ctx::writes`], [`Ctx::headget`],
+//! [`Ctx::renamed`]). A new analysis is a new detector, in its place in the
+//! list.
+
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use chrono::{DateTime, Utc};
+use reqlog::Record;
+
+use crate::episode::{
+    COALESCED, CRAWL, Episode, IDLE, MANY_CONNECTIONS, NEAR, NEAR_GROUP, NEAR_READS, Observation,
+    Owners, RecordsById, SHARD, SMALL, SMALL_READ, Shape, THROTTLED_SHARE, WHOLE_READ,
+    backoff_tries, common_folder, end_of, folder_of, header, human, is_write, later_page,
+    opened_alone, query, response_header, sent_by_sdk, share_pct, sondes_fault,
+};
+use crate::phrase::{Phrase, p, plural};
+use crate::summary::is_miss;
+use sonde_proxy::part::{Format, part_of};
+
+mod connections;
+mod deletes;
+mod headget;
+mod hot;
+mod listed;
+mod polled;
+mod ranges;
+mod rename;
+mod rmw;
+mod serial;
+mod small;
+mod throttled;
+mod unfinished;
+
+use headget::HeadGet;
+
+/// A detector: adds the findings of one kind it makes of a run, leaving
+/// out what one before it claimed. (Added to the run's, not returned: a
+/// detector's findings at any threshold are many, and held once.)
+pub(crate) type Detect = fn(&Ctx, &mut Claims, &mut Vec<Observation>);
+
+/// Every detector, by the name of what it finds, in the order they run.
+/// The order holds: findings that weigh the same stay in it, and
+/// - `hot` leaves out the HEADs `headget` pairs with a GET (found first,
+///   by [`Ctx::headget`], whatever the place of `headget` here);
+/// - `rangeagain` claims the reads it counts, which `nearranges` leaves out;
+/// - `deletes` leaves out the deletes of `rename` ([`Ctx::renamed`]).
+pub(crate) const DETECTORS: &[(&str, Detect)] = &[
+    ("unfinished", unfinished::unfinished),
+    ("orphans", unfinished::orphans),
+    ("small", small::puts),
+    ("small.parts", small::parts),
+    ("hot", hot::hot),
+    ("listed", listed::listed),
+    ("rangeagain", ranges::again),
+    ("wholeread", ranges::whole),
+    ("smallreads", small::reads),
+    ("nearranges", ranges::near),
+    ("crawl", listed::crawl),
+    ("headget", headget::headget),
+    ("rename", rename::rename),
+    ("markers", rename::markers),
+    ("deletes", deletes::deletes),
+    ("rmw", rmw::rmw),
+    ("polled", polled::polled),
+    ("connections", connections::connections),
+    ("throttled", throttled::throttled),
+    ("prefixrate", throttled::prefixrate),
+    ("serial", serial::serial),
+];
+
+/// What a detector leaves to another after it: the reads `obs.rangeagain`
+/// counts (those it saves, and the first of each range it keeps).
+#[derive(Default)]
+pub(crate) struct Claims {
+    pub ranges: HashSet<u64>,
+}
+
+/// A run as its detectors read it: its records and operations, each record
+/// by its id, which operation it is in, what it costs; and, found the first
+/// time one asks, what several detectors read.
+pub(crate) struct Ctx<'a> {
+    pub records: &'a [Record],
+    pub episodes: &'a [Episode],
+    /// at any threshold ([`crate::episode::traces`])
+    pub any: bool,
+    /// each record by its id: read once, for every finding that names requests
+    pub by_id: RecordsById<'a>,
+    /// which episode each record belongs to
+    owner: Owners,
+    pub total: usize,
+    prices: crate::profile::RequestPrices,
+    pub run_cost: f64,
+    batches: &'a OnceCell<Vec<(usize, Vec<reqlog::Deleted>)>>,
+    writes: OnceCell<Writes<'a>>,
+    headget: OnceCell<HeadGet>,
+    renamed: OnceCell<(Vec<u64>, Vec<u64>)>,
+}
+
+/// The run's writes by bucket ([`writes_by_bucket`]), and each bucket's by
+/// key, then time (by place): where a key's are.
+pub(crate) struct Writes<'a> {
+    pub writes: HashMap<&'a str, Vec<(Order, &'a str)>>,
+    pub by_key: HashMap<&'a str, Vec<u32>>,
+}
+
+impl<'a> Ctx<'a> {
+    /// The run's batch deletes are kept in `batches` (the run's writes name
+    /// their keys), empty until a detector asks for the writes.
+    pub(crate) fn new(
+        records: &'a [Record],
+        episodes: &'a [Episode],
+        any: bool,
+        batches: &'a OnceCell<Vec<(usize, Vec<reqlog::Deleted>)>>,
+    ) -> Ctx<'a> {
+        let by_id = RecordsById::of(records);
+        let owner = Owners::of(episodes);
+        let total = records.len().max(1);
+        // what a finding that saves requests must save to be one: 1% of the
+        // run's requests, or of its cost (at S3's prices: what is a share of
+        // cost does not hang on the store)
+        let prices = crate::profile::RequestPrices::default();
+        let run_cost: f64 = records
+            .iter()
+            .map(|r| crate::profile::price(r, &prices))
+            .sum();
+        Ctx {
+            records,
+            episodes,
+            any,
+            by_id,
+            owner,
+            total,
+            prices,
+            run_cost,
+            batches,
+            writes: OnceCell::new(),
+            headget: OnceCell::new(),
+            renamed: OnceCell::new(),
+        }
+    }
+
+    /// A threshold, or the least that is still the pattern.
+    pub(crate) fn at(&self, normal: usize, least: usize) -> usize {
+        if self.any { least } else { normal }
+    }
+
+    /// The most findings of one kind said.
+    pub(crate) fn most(&self) -> usize {
+        self.at(3, usize::MAX)
+    }
+
+    /// The episodes of these records, each once, in order.
+    pub(crate) fn of_records(&self, ids: &mut dyn Iterator<Item = u64>) -> Vec<usize> {
+        ids.filter_map(|id| self.owner.get(id).map(|i| i as usize))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    pub(crate) fn of_episodes(&self, f: &dyn Fn(&Episode) -> bool) -> Vec<usize> {
+        self.episodes
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| f(e))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub(crate) fn cost_of(&self, ids: &[u64]) -> f64 {
+        ids.iter()
+            .filter_map(|id| self.by_id.get(id))
+            .map(|r| crate::profile::price(r, &self.prices))
+            .sum()
+    }
+
+    /// Whether what a finding saves is worth one: 1% of the run's requests
+    /// or of its cost.
+    pub(crate) fn worth(&self, saved: &[u64]) -> bool {
+        saved.len() * 100 >= self.total
+            || (self.run_cost > 0.0 && self.cost_of(saved) * 100.0 >= self.run_cost)
+    }
+
+    pub(crate) fn requests_of(&self, eps: &[usize]) -> usize {
+        eps.iter()
+            .map(|&i| self.episodes[i].requests())
+            .sum::<usize>()
+    }
+
+    /// A record by its place in `records`: where it is (bucket, key).
+    pub(crate) fn place(&self, i: &u32) -> (Option<&'a str>, Option<&'a str>) {
+        let r = &self.records[*i as usize];
+        (r.bucket.as_deref(), r.key.as_deref())
+    }
+
+    /// The run's writes: what tells a read that would answer the same again
+    /// from one whose answer changed in between.
+    pub(crate) fn writes(&self) -> &Writes<'a> {
+        self.writes.get_or_init(|| {
+            let cell: &'a OnceCell<_> = self.batches;
+            let batches = cell.get_or_init(|| batch_deletes(self.records));
+            let writes = writes_by_bucket(self.records, batches);
+            // each bucket's writes by key, then time (by place): where a key's are
+            let by_key: HashMap<&str, Vec<u32>> = writes
+                .iter()
+                .map(|(b, w)| {
+                    let mut at: Vec<u32> = (0..w.len() as u32).collect();
+                    at.sort_unstable_by_key(|i| {
+                        let (when, key) = w[*i as usize];
+                        (key, when)
+                    });
+                    (*b, at)
+                })
+                .collect();
+            Writes { writes, by_key }
+        })
+    }
+
+    /// HEAD, then GET of the same object ([`headget::scan`]).
+    pub(crate) fn headget(&self) -> &HeadGet {
+        self.headget.get_or_init(|| headget::scan(self))
+    }
+
+    /// Copies out of `_temporary/` and the deletes of what they copied
+    /// ([`rename::renamed_from_temporary`]).
+    pub(crate) fn renamed(&self) -> &(Vec<u64>, Vec<u64>) {
+        self.renamed
+            .get_or_init(|| rename::renamed_from_temporary(self.records))
+    }
+}
+
+fn said(level: &'static str, t: Phrase, episodes: Vec<usize>) -> Observation {
+    Observation {
+        level,
+        text: t.en(),
+        phrases: vec![t],
+        episodes,
+        impact: 0,
+        saving: None,
+        saving_text: None,
+        saves_requests: 0,
+        saves_ms: 0.0,
+        saves_bytes: 0,
+        saved_ids: Vec::new(),
+        kept_ids: Vec::new(),
+        keeps_bytes: false,
+        timed_ids: Vec::new(),
+        fixes: Vec::new(),
+        callers: Vec::new(),
+        sdk: None,
+        identity: String::new(),
+        kind: String::new(),
+        saves_cost: 0.0,
+        expected: None,
+    }
+}
+
+/// A finding that is likely a problem.
+fn warn(t: Phrase, episodes: Vec<usize>) -> Observation {
+    said("warn", t, episodes)
+}
+
+/// A finding to know of.
+fn info(t: Phrase, episodes: Vec<usize>) -> Observation {
+    said("info", t, episodes)
+}
+
+/// The findings of a run ([`crate::episode::observations`]), or at `any`
+/// threshold ([`crate::episode::traces`]): each detector's in turn, then
+/// sorted, named and told their fixes.
+pub(crate) fn observations_at(
+    records: &[Record],
+    episodes: &[Episode],
+    any: bool,
+) -> Vec<Observation> {
+    let batches = OnceCell::new();
+    let ctx = Ctx::new(records, episodes, any, &batches);
+    let mut claims = Claims::default();
+    let mut out = Vec::new();
+    for (_, detect) in DETECTORS {
+        detect(&ctx, &mut claims, &mut out);
+    }
+    finish(&ctx, out)
+}
+
+/// The findings of all detectors in order, the most telling first, each
+/// with its fixes, callers and engine.
+fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
+    let (records, episodes, any, by_id) = (ctx.records, ctx.episodes, ctx.any, &ctx.by_id);
+    // the most telling first: warnings, then by the requests they bear on
+    out.sort_by(|a, b| {
+        (b.level == "warn")
+            .cmp(&(a.level == "warn"))
+            .then(b.impact.cmp(&a.impact))
+    });
+    // two of a run's findings that read the same once what changes between
+    // runs is taken out (`t00/`, `t01/`) stay two, by their keys as they were
+    crate::profile::name_findings(&mut out, &[]);
+    for o in &mut out {
+        // a trace is only told apart from a finding: no fix, no callers
+        if any {
+            continue;
+        }
+        // who in the program sent its requests
+        let rs: Vec<&Record> = o
+            .episodes
+            .iter()
+            .filter_map(|&i| episodes.get(i))
+            .flat_map(|e| e.records.iter().filter_map(|id| by_id.get(id)))
+            .collect();
+        if let Some(first) = o.phrases.first() {
+            // requests at once by those one after another, not all of their operations'
+            let timed: Vec<&Record> = o.timed_ids.iter().filter_map(|id| by_id.get(id)).collect();
+            let of = if timed.is_empty() { &rs } else { &timed };
+            // what is read again and written by the program itself after
+            // its first read: its copy is kept until the write, not for
+            // the run (a copy kept past it answers what the write replaced)
+            let rewritten = matches!(first.key, "obs.hot" | "obs.rangeagain")
+                && written_after_first_read(
+                    o.kept_ids
+                        .iter()
+                        .chain(&o.saved_ids)
+                        .filter_map(|id| by_id.get(id)),
+                    &ctx.writes().writes,
+                    &ctx.writes().by_key,
+                );
+            o.fixes = crate::fixes::for_finding(first.key, of, rewritten);
+        }
+        (o.callers, o.sdk) = sonde_proxy::callers::of(&rs);
+        // the engine's own setting, where its requests are an engine's
+        let formats: Vec<(Option<Format>, usize)> = o
+            .episodes
+            .iter()
+            .filter_map(|&i| episodes.get(i))
+            .map(|e| (e.format, e.records.len()))
+            .collect();
+        let engine = crate::engines::engine_of(&rs, &formats);
+        crate::engines::apply(o, engine, &rs, records);
+    }
+    out
+}
+
+/// The writes of a run by bucket, each with when it was sent and the key
+/// it changed (a PUT, a copy onto it, a part, a completion, a delete, each
+/// key a DeleteObjects names), in order: what tells a read that would answer
+/// the same again from one whose answer changed in between.
+fn writes_by_bucket<'a>(
+    records: &'a [Record],
+    batches: &'a [(usize, Vec<reqlog::Deleted>)],
+) -> std::collections::HashMap<&'a str, Vec<(Order, &'a str)>> {
+    // (each bucket's list made at its size: its writes counted first)
+    let mut counts: std::collections::HashMap<&str, usize> = Default::default();
+    for r in records.iter().filter(|r| !crate::profile::is_read(r)) {
+        if let Some(b) = r.bucket.as_deref() {
+            *counts.entry(b).or_default() += 1;
+        }
+    }
+    let mut out: std::collections::HashMap<&str, Vec<(Order, &str)>> = counts
+        .into_iter()
+        .map(|(b, n)| (b, Vec::with_capacity(n)))
+        .collect();
+    for r in records.iter().filter(|r| !crate::profile::is_read(r)) {
+        let Some(b) = r.bucket.as_deref() else {
+            continue;
+        };
+        let at = order_of(r);
+        let w = out.entry(b).or_default();
+        if let Some(k) = r.key.as_deref() {
+            w.push((at, k));
+        }
+    }
+    for (i, keys) in batches {
+        let r = &records[*i];
+        if let Some(w) = r.bucket.as_deref().and_then(|b| out.get_mut(b)) {
+            w.extend(keys.iter().map(|(k, _)| (order_of(r), k.as_str())));
+        }
+    }
+    for w in out.values_mut() {
+        w.sort_unstable();
+    }
+    out
+}
+
+/// The objects each DeleteObjects names, by the request's place in `records`.
+fn batch_deletes(records: &[Record]) -> Vec<(usize, Vec<reqlog::Deleted>)> {
+    records
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind == "DeleteObjects")
+        .filter_map(|(i, r)| {
+            let keys = reqlog::deleted_objects(r.rare().request_body.as_deref()?);
+            (!keys.is_empty()).then_some((i, keys))
+        })
+        .collect()
+}
+
+/// When a request was sent, as requests are ordered: its time in
+/// nanoseconds, then its id.
+type Order = (i64, u64);
+
+fn order_of(r: &Record) -> Order {
+    (r.time.timestamp_nanos_opt().unwrap_or(i64::MAX), r.id)
+}
+
+/// Whether a write that `changes` sits strictly between `first` and `last`.
+fn written_between(
+    writes: &[(Order, &str)],
+    first: Order,
+    last: Order,
+    changes: impl Fn(&str) -> bool,
+) -> bool {
+    let from = writes.partition_point(|(at, _)| *at <= first);
+    writes[from..]
+        .iter()
+        .take_while(|(at, _)| *at < last)
+        .any(|(_, k)| changes(k))
+}
+
+/// Whether the program wrote any object of `reads` (a finding's: those a
+/// copy kept would answer, and each stretch's first) after its first read
+/// of it: a PUT, a copy onto it, a completed upload, a delete, a batch
+/// delete that names it (`writes` and, by key, `by_key`). Such a key's reads
+/// are counted stretch by stretch ([`unchanging`]), and a copy of it is one
+/// to drop on each write, never one kept for the run.
+fn written_after_first_read<'a>(
+    reads: impl Iterator<Item = &'a Record>,
+    writes: &std::collections::HashMap<&str, Vec<(Order, &str)>>,
+    by_key: &std::collections::HashMap<&str, Vec<u32>>,
+) -> bool {
+    let mut first: std::collections::HashMap<(&str, &str), Order> = Default::default();
+    for r in reads {
+        let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
+            continue;
+        };
+        let at = order_of(r);
+        first
+            .entry((b, k))
+            .and_modify(|f| *f = at.min(*f))
+            .or_insert(at);
+    }
+    first.into_iter().any(|((b, k), read)| {
+        let (Some(w), Some(at)) = (writes.get(b), by_key.get(b)) else {
+            return false;
+        };
+        // the key's writes, in time order: the last is the one to look at
+        let to = at.partition_point(|i| w[*i as usize].1 <= k);
+        to.checked_sub(1)
+            .map(|i| w[at[i] as usize])
+            .is_some_and(|(when, key)| key == k && when > read)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(id: u64, at_ms: i64, method: &str, op: &str, key: &str) -> Record {
+        Record {
+            id,
+            time: DateTime::from_timestamp_millis(1_700_000_000_000 + at_ms).unwrap(),
+            method: method.into(),
+            kind: op.into(),
+            bucket: Some("b".into()),
+            key: Some(key.into()),
+            status: Some(200),
+            latency_ms: 5.0,
+            response_bytes: Some(10).into(),
+            ..Default::default()
+        }
+    }
+
+    /// Runs one detector alone, by its name in [`DETECTORS`].
+    fn alone(name: &str, records: &[Record], any: bool) -> Vec<Observation> {
+        let episodes = crate::episode::episodes(records);
+        let batches = OnceCell::new();
+        let ctx = Ctx::new(records, &episodes, any, &batches);
+        let (_, detect) = DETECTORS.iter().find(|(n, _)| *n == name).unwrap();
+        let mut out = Vec::new();
+        detect(&ctx, &mut Claims::default(), &mut out);
+        out
+    }
+
+    #[test]
+    fn each_detector_is_named_once() {
+        let names: HashSet<&str> = DETECTORS.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names.len(), DETECTORS.len());
+        let at = |n: &str| DETECTORS.iter().position(|(m, _)| *m == n).unwrap();
+        // what one claims, the other after it leaves out
+        assert!(at("rangeagain") < at("nearranges"));
+        assert!(at("rename") < at("deletes"));
+    }
+
+    #[test]
+    fn a_detector_is_run_alone() {
+        // a HEAD, then a GET of the same object, three times
+        let records: Vec<Record> = (0..3)
+            .flat_map(|i| {
+                let key = format!("in/{i}");
+                [
+                    rec(2 * i + 1, 1000 * i as i64, "HEAD", "HeadObject", &key),
+                    rec(2 * i + 2, 1000 * i as i64 + 10, "GET", "GetObject", &key),
+                ]
+            })
+            .collect();
+        let found = alone("headget", &records, false);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].phrases[0].key, "obs.headget");
+        assert_eq!(found[0].saved_ids, vec![1, 3, 5]);
+        // no other detector finds it: the run's whole findings are its alone
+        let all = observations_at(&records, &crate::episode::episodes(&records), false);
+        assert_eq!(all.len(), 1);
+        assert!(alone("hot", &records, false).is_empty());
+    }
+
+    #[test]
+    fn a_range_read_again_is_not_counted_as_near_ones_too() {
+        // the same ten ranges of one object read again: `obs.rangeagain`'s,
+        // and `obs.nearranges` finds them alone, but not after it
+        let records: Vec<Record> = (0..20u64)
+            .map(|i| {
+                let mut r = rec(i + 1, i as i64 * 10, "GET", "GetObject", "t/f.parquet");
+                let at = (i % 10) * 100;
+                r.lists_mut().request_headers = vec![reqlog::Header {
+                    name: "Range".into(),
+                    value: format!("bytes={}-{}", at, at + 99).into(),
+                }];
+                r
+            })
+            .collect();
+        let episodes = crate::episode::episodes(&records);
+        let batches = OnceCell::new();
+        let ctx = Ctx::new(&records, &episodes, true, &batches);
+        let near = |claims: &mut Claims| {
+            let mut out = Vec::new();
+            ranges::near(&ctx, claims, &mut out);
+            out
+        };
+        assert!(!near(&mut Claims::default()).is_empty());
+        let mut claims = Claims::default();
+        let mut again = Vec::new();
+        ranges::again(&ctx, &mut claims, &mut again);
+        assert!(!again.is_empty());
+        assert!(!claims.ranges.is_empty());
+        let after = near(&mut claims);
+        assert!(after.is_empty(), "{after:?}");
+    }
+}

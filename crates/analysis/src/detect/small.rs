@@ -1,0 +1,252 @@
+use super::ranges::{gets, place_of, ranged};
+use super::*;
+
+/// Small objects written one PUT each, many to a folder (`obs.small`).
+pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+    let records = ctx.records;
+    let any = ctx.any;
+    let total = ctx.total;
+    let run_cost = ctx.run_cost;
+    // small objects written one PUT each, many to a folder: the small-file
+    // problem (each a write's price, and a request to read it back). Written
+    // as objects of [`SMALL`] or more, a folder's PUTs are as few as its bytes
+    // fill. One key written again and again is no small file
+    // (by key: a folder's keys side by side, no set of them made; their
+    // names beside them, sorted without reaching into the records)
+    let mut smalls: Vec<(&str, &str, u32)> = records
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            r.kind == "PutObject"
+                && !r.is_error()
+                && r.request_bytes.get().is_some_and(|b| b < SMALL)
+        })
+        .filter_map(|(i, r)| Some((r.bucket.as_deref()?, r.key.as_deref()?, i as u32)))
+        // a directory marker is its own finding
+        .filter(|(_, k, _)| !k.ends_with('/'))
+        .collect();
+    fn folder<'a>(s: &(&'a str, &'a str, u32)) -> (&'a str, &'a str) {
+        (s.0, folder_of(s.1))
+    }
+    // by bucket and folder first: `out/000` and `out/000/meta` sort side by
+    // side by key, which would split `out/`'s objects into ones
+    smalls.sort_unstable_by(|a, b| folder(a).cmp(&folder(b)).then(a.cmp(b)));
+    let (mut put_ids, mut put_saved, mut put_bytes) = (Vec::new(), Vec::new(), 0u64);
+    let mut written_to: Option<String> = None;
+    let mut put_buckets: Vec<&str> = Vec::new();
+    for g in smalls.chunk_by(|a, b| folder(a) == folder(b)) {
+        // each key's first write: one key written again and again is no
+        // small file, and the finding counts objects, not PUTs
+        let firsts: Vec<u32> = g.chunk_by(|a, b| a.1 == b.1).map(|k| k[0].2).collect();
+        let keys = firsts.len();
+        let bytes: u64 = firsts
+            .iter()
+            .filter_map(|i| records[*i as usize].request_bytes.get())
+            .sum();
+        let keep = (bytes.div_ceil(SMALL) as usize).max(1);
+        if keys < 2 || keys <= keep {
+            continue;
+        }
+        let ids: Vec<u64> = firsts.iter().map(|i| records[*i as usize].id).collect();
+        put_saved.extend_from_slice(&ids[keep..]);
+        put_ids.extend(ids);
+        put_bytes += bytes;
+        let (b, dir) = folder(&g[0]);
+        written_to = Some(common_folder(written_to, &format!("{b}/{dir}")));
+        put_buckets.push(b);
+    }
+    drop(smalls);
+    put_ids.sort_unstable();
+    put_saved.sort_unstable();
+    // many, a fifth of what the run's requests cost or more
+    let puts_found = if any {
+        !put_saved.is_empty()
+    } else {
+        put_ids.len() >= 50 && ctx.cost_of(&put_ids) * 5.0 >= run_cost && ctx.worth(&put_saved)
+    };
+    // two findings of one kind: each is fixed on its own
+    if puts_found {
+        out.push(
+            info(
+                p(
+                    "obs.small",
+                    &[
+                        ("n", put_ids.len().to_string()),
+                        ("size", human(put_bytes)),
+                        (
+                            "prefix",
+                            written_to.filter(|d| !d.is_empty()).unwrap_or("/".into()),
+                        ),
+                    ],
+                ),
+                ctx.of_records(&mut put_ids.iter().copied()),
+            )
+            .weigh(put_ids.len(), put_saved.len(), total)
+            .saving_of(put_saved)
+            // packed, the same bytes are uploaded in fewer writes
+            .keeping_bytes()
+            .across(put_buckets),
+        );
+    }
+}
+
+/// Small files uploaded in parts (`obs.small.parts`).
+pub(super) fn parts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+    let records = ctx.records;
+    let total = ctx.total;
+    let by_id = &ctx.by_id;
+    // the uploads in parts, each by its upload id: its parts stored (a part
+    // retried is one part, its bytes those of its last answered upload),
+    // whether it completed, its requests
+    type Upload<'a> = (HashMap<&'a str, u64>, bool, Vec<u64>);
+    let mut uploads: HashMap<&str, Upload> = HashMap::new();
+    for r in records {
+        if let Some(id) = query(r, "uploadId") {
+            let u = uploads.entry(id).or_default();
+            if r.kind == "UploadPart" && !r.is_error() {
+                u.0.insert(
+                    query(r, "partNumber").unwrap_or(""),
+                    r.request_bytes.get().unwrap_or(0),
+                );
+            }
+            u.1 |= r.kind == "CompleteMultipartUpload" && !r.is_error();
+            u.2.push(r.id);
+        }
+    }
+    // each upload began with a CreateMultipartUpload (`?uploads`, no upload
+    // id): the creates of a key go to its uploads in order, each the earliest
+    // left before the upload's first part
+    let mut uploads: Vec<(usize, u64, bool, Vec<u64>)> = uploads
+        .into_values()
+        .map(|(parts, done, ids)| (parts.len(), parts.values().sum(), done, ids))
+        .collect();
+    {
+        use std::collections::VecDeque;
+        let at = &by_id;
+        let mut creates: HashMap<(Option<&str>, Option<&str>), VecDeque<&Record>> = HashMap::new();
+        let mut sorted: Vec<&Record> = records
+            .iter()
+            .filter(|r| r.kind == "CreateMultipartUpload" && !r.is_error())
+            .collect();
+        sorted.sort_by_key(|r| (r.time, r.id));
+        for r in sorted {
+            creates
+                .entry((r.bucket.as_deref(), r.key.as_deref()))
+                .or_default()
+                .push_back(r);
+        }
+        let mut order: Vec<(chrono::DateTime<chrono::Utc>, usize)> = uploads
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| {
+                let first =
+                    u.3.iter()
+                        .filter_map(|id| at.get(id))
+                        .min_by_key(|r| (r.time, r.id))?;
+                Some((first.time, i))
+            })
+            .collect();
+        order.sort();
+        for (t, i) in order {
+            let Some(first) = uploads[i]
+                .3
+                .iter()
+                .filter_map(|id| at.get(id))
+                .min_by_key(|r| (r.time, r.id))
+            else {
+                continue;
+            };
+            if let Some(q) = creates.get_mut(&(first.bucket.as_deref(), first.key.as_deref()))
+                && q.front().is_some_and(|c| c.time <= t)
+            {
+                let c = q.pop_front().expect("a create in front");
+                uploads[i].3.push(c.id);
+            }
+        }
+    }
+    let small: Vec<&(usize, u64, bool, Vec<u64>)> = uploads
+        .iter()
+        .filter(|(parts, bytes, done, _)| *done && *parts == 1 && *bytes < 5 * 1024 * 1024)
+        .collect();
+    // small files uploaded in parts: 3 requests where 1 PUT would do
+    let parts_found = small.len() >= ctx.at(3, 1);
+    let parts_ids: Vec<u64> = small.iter().flat_map(|u| u.3.iter().copied()).collect();
+    // one PUT for each: the rest of each upload's requests go
+    let parts_saved: Vec<u64> = parts_ids
+        .iter()
+        .copied()
+        .filter(|id| by_id.get(id).is_some_and(|r| r.kind != "UploadPart"))
+        .collect();
+    if parts_found {
+        out.push(
+            info(
+                p("obs.small.parts", &[("n", small.len().to_string())]),
+                ctx.of_records(&mut parts_ids.iter().copied()),
+            )
+            .weigh(parts_ids.len(), parts_saved.len(), total)
+            .saving_of(parts_saved),
+        );
+    }
+}
+
+/// Many small objects each read whole (`obs.smallreads`).
+pub(super) fn reads(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+    let records = ctx.records;
+    let any = ctx.any;
+    let total = ctx.total;
+    // many small objects each read whole: an ML loader over images, one
+    // GET a sample. Sharded into files of [`SHARD`], as many reads as
+    // their bytes fill (a key read again is `obs.hot`'s: each key once)
+    // (by index: a run's objects each read once are as many reads)
+    let place = |i: &u32| place_of(&records[*i as usize]);
+    let mut small: Vec<u32> = gets(records)
+        .filter(|(_, r)| {
+            !ranged(r)
+                && query(r, "partNumber").is_none()
+                && r.response_bytes.get().is_some_and(|b| b < SMALL_READ)
+        })
+        .map(|(i, _)| i as u32)
+        .collect();
+    small.sort_unstable_by_key(|i| (place(i), *i));
+    small.dedup_by(|a, b| place(a) == place(b));
+    let small_bytes: u64 = small
+        .iter()
+        .map(|&i| records[i as usize].response_bytes.get().unwrap_or(0))
+        .sum();
+    let keep = (small_bytes.div_ceil(SHARD) as usize).max(1);
+    let found = if any {
+        small.len() > keep
+    } else {
+        small.len() >= 500 && small.len() * 5 >= total && small.len() > keep
+    };
+    if found {
+        let mut ids: Vec<u64> = small.iter().map(|&i| records[i as usize].id).collect();
+        ids.sort_unstable();
+        let saved = ids[keep..].to_vec();
+        let under = small.iter().fold(None, |u, i| {
+            let (b, k) = place(i);
+            Some(common_folder(u, &format!("{b}/{k}")))
+        });
+        out.push(
+            info(
+                p(
+                    "obs.smallreads",
+                    &[
+                        ("n", small.len().to_string()),
+                        ("size", human(small_bytes)),
+                        (
+                            "prefix",
+                            under.filter(|u| !u.is_empty()).unwrap_or("/".into()),
+                        ),
+                    ],
+                ),
+                ctx.of_records(&mut ids.iter().copied()),
+            )
+            .weigh(ids.len(), saved.len(), total)
+            .saving_of(saved)
+            // the shards hold every sample: as many bytes are read
+            .keeping_bytes()
+            .across(small.iter().map(|i| place(i).0)),
+        );
+    }
+}

@@ -17,7 +17,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use reqlog::{Record, Sink};
+use reqlog::Record;
 use serde::Deserialize;
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
@@ -560,13 +560,13 @@ impl Spool {
             self.failed = Some(std::io::Error::other("more requests than an import holds"));
             return;
         }
-        writer.write(&r);
         self.index.push((r.time, self.written));
         self.written += 1;
         if source == Source::AccessLog {
             self.ids
                 .push(r.rare().request_id.as_deref().map_or(0, id_hash));
         }
+        writer.write_owned(r);
     }
 
     fn add(&mut self, input: Input) -> Result<(), String> {
@@ -917,7 +917,7 @@ impl Sealed {
                 r.time = *time;
                 r.id = i as u64 + 1;
                 r.rare_mut().endpoint = endpoint.as_str().into();
-                w.write(&r);
+                w.write_owned(r);
             }
             w.flush()?;
             if let Some(why) = w.not_written() {

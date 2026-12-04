@@ -181,8 +181,9 @@ and a path that names no bucket are no policy's.
 
 ## A run's file
 
-- JSON lines: a header, then a record per completed request ([format](dev/run-format.md)), redacted. A crash
-  or a full disk loses at most a torn last line, which is skipped.
+- JSON lines: a header, then a record per completed request ([format](dev/run-format.md)), redacted, written in
+  batches at most 50 ms apart. A crash loses at most the last 50 ms and a torn last line, which is skipped; a full
+  disk, a torn last line.
 - In `<data>/runs/` ([`sonde runs prune`](cli.md#read-a-run)), or `-o FILE`. Gzipped in place when finished (about
   a tenth; still `.sonde`); a live one stays plain (the app reads only what was appended).
 
