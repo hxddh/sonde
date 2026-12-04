@@ -2,6 +2,7 @@
 // follow the app's language and the user's clock (12 or 24 hours).
 
 import { localeSettings } from "nsh";
+import { now } from "./clock";
 import { lang, t } from "./i18n";
 
 /** The locale to write dates and numbers in: the app's language, the user's region where it matches. */
@@ -196,7 +197,7 @@ export function duration(v: number, as: "measured" | "age" | "counter" = "measur
 }
 
 /** How long ago a moment was, as an age: "now", "5 min", "3 h", "86 d". */
-export const since = (iso: string | null | undefined): number => (iso ? Date.now() - new Date(iso).getTime() : Number.NaN);
+export const since = (iso: string | null | undefined): number => (iso ? now() - new Date(iso).getTime() : Number.NaN);
 
 /** A share as people read it: whole percents, "<1%" for a sliver, "0%" for none. */
 export function percent(fraction: number): string {

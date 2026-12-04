@@ -17,15 +17,24 @@ cleanup() {
   printf '{ "max": "", "os": "" }\n' > tests/shots.env.json
 }
 trap cleanup EXIT
-export SONDE_CONFIG_DIR="$tmp/config" SONDE_DATA_DIR="$tmp/data"
+# Each variant's config and data are fresh (fresh_dirs, below): a variant after another would otherwise open on the
+# other's endpoints, not on Welcome as a first launch does.
 # committed runs, for the screens that draw measured figures (times,
 # latencies, a trial's run over its clean run, two runs compared): the same
 # picture each time, where the tour's own runs would measure anew
-mkdir -p "$SONDE_DATA_DIR/runs"
-cp -R tests/fixtures/runs/. "$SONDE_DATA_DIR/runs/"
+fresh_dirs() {
+  rm -rf "$tmp/config" "$tmp/data"
+  export SONDE_CONFIG_DIR="$tmp/config" SONDE_DATA_DIR="$tmp/data"
+  mkdir -p "$SONDE_DATA_DIR/runs"
+  cp -R tests/fixtures/runs/. "$SONDE_DATA_DIR/runs/"
+}
 unset AWS_PROFILE AWS_SESSION_TOKEN AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE
 # (a run the tour makes outside a repository would carry CI's commit: the same picture on every commit)
 unset GITHUB_SHA GITHUB_HEAD_REF GITHUB_REF_NAME
+# the now its times are said against, still (crates/fmt/src/clock.rs, app/src/clock.ts): the demo store's objects
+# and uploads dated from it, a day called today, an age; the committed runs a month before it. (The tour's own runs
+# are recorded at the system's time: their times of day differ each run.)
+export SONDE_NOW=2026-12-01T12:00:00Z
 export AWS_ACCESS_KEY_ID=AKIDSONDEUITEST AWS_SECRET_ACCESS_KEY=sonde-ui-test-secret \
   AWS_CONFIG_FILE="$tmp/aws-config" AWS_SHARED_CREDENTIALS_FILE="$tmp/aws-credentials" \
   AWS_EC2_METADATA_DISABLED=true
@@ -65,7 +74,22 @@ fi
 # what the tour is told of this machine (its largest window, its system): a file, as its VM has no environment
 printf '{ "max": "%s", "os": "%s" }\n' "${SONDE_SHOT_MAX:-}" "$target" > tests/shots.env.json
 mkdir -p shots
-nsh test tests/shots.test.tsx --target "$target" ${SHOTS_FILTER:+--filter "$SHOTS_FILTER"}
+# a half (CI's "part 1") or the whole tour, a variant at a time (tests/shots.test.tsx's variants by their part)
+case "${SHOTS_FILTER:-}" in
+  "part 1") variants="wide min" ;;
+  "part 2") variants="dark zh" ;;
+  "") variants="wide min dark zh" ;;
+  *) variants="" ;;
+esac
+if [ -n "$variants" ]; then
+  for v in $variants; do
+    fresh_dirs
+    nsh test tests/shots.test.tsx --target "$target" --filter "shots $v "
+  done
+else
+  fresh_dirs
+  nsh test tests/shots.test.tsx --target "$target" --filter "$SHOTS_FILTER"
+fi
 if [ -n "${SONDE_SHOTS:-}" ]; then mkdir -p "$SONDE_SHOTS" && cp shots/*.png "$SONDE_SHOTS/"; fi
 ls "${SONDE_SHOTS:-shots}"
 # SONDE_README=1: the README's pictures (docs/images) from this tour, so they are of this version's screens

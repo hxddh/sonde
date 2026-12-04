@@ -71,6 +71,8 @@ fn a_streamed_import_writes_the_run_the_import_in_memory_writes() {
         ("trail.json", 5),
         ("trail.jsonl", 4),
         ("page.har", 4),
+        ("otlp.json", 9),
+        ("otlp.jsonl", 6),
     ] {
         let bytes = std::fs::read(sample(name)).unwrap();
         let zipped = dir.path().join(format!("{name}.gz"));
@@ -110,6 +112,8 @@ fn a_streamed_import_writes_the_run_the_import_in_memory_writes() {
         names(dir.path()),
         [
             "access.log.gz",
+            "otlp.json.gz",
+            "otlp.jsonl.gz",
             "page.har.gz",
             "trail.json.gz",
             "trail.jsonl.gz"
@@ -134,6 +138,22 @@ fn a_streamed_import_writes_the_run_the_import_in_memory_writes() {
         !text.contains("0123abcd") && !text.contains("Signature=abcdef"),
         "{text}"
     );
+    // a trace: the SDK's S3 calls, not the HTTP client's spans under them
+    // nor another service's; where in the program each was made
+    let trace = streamed(&sample("otlp.json"), "sample", &a).unwrap();
+    assert_eq!(trace.source, import::Source::Otlp);
+    assert_eq!((trace.malformed, trace.other_services), (1, 2));
+    let run = sonde_analysis::run::RunFile::open(&a).unwrap();
+    let kinds: Vec<_> = run.records.iter().map(|r| r.kind.to_string()).collect();
+    assert_eq!(kinds[..2], ["HeadObject", "GetObject"], "{kinds:?}");
+    assert!(run.records.iter().any(|r| r.status == Some(404)
+        && r.rare().error_body.as_deref() == Some("<Error><Code>NoSuchKey</Code></Error>")));
+    assert!(run.records.iter().any(|r| r.status.is_none()));
+    let text = text_of_run(&a);
+    assert!(text.contains("etl.py:19 load"), "{text}");
+    assert!(!text.contains("Signature=abcdef"), "{text}");
+    let lines = streamed(&sample("otlp.jsonl"), "sample", &a).unwrap();
+    assert_eq!((lines.malformed, lines.other_services), (1, 0));
 }
 
 #[test]

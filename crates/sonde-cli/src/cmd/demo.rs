@@ -119,6 +119,8 @@ async fn play(
     let ran = began.1.elapsed().as_secs_f64() * 1000.0;
     let file = started.path.clone();
     drop(app);
+    // all of it in the file before it is finished (the log holds the writer)
+    let _ = started.writer.flush();
     drop(started);
     let _ = sonde_analysis::run::finish(&file, Some((began.0, ran)));
     if rec.out.is_some() {

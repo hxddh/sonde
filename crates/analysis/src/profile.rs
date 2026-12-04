@@ -279,6 +279,9 @@ pub fn latency_bucket(ms: f64) -> i32 {
 pub struct CallerStat {
     pub place: String,
     pub requests: usize,
+    /// The bytes they sent and read.
+    pub bytes_up: u64,
+    pub bytes_down: u64,
     pub waited_ms: f64,
     pub errors: usize,
     pub cost: f64,
@@ -1526,7 +1529,12 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
                     .filter(|r| given_up.contains(&(**r as *const Record)))
                     .count(),
                 bytes_up: rs.iter().map(|r| r.request_bytes.get().unwrap_or(0)).sum(),
-                bytes_down: rs.iter().map(|r| r.response_bytes.get().unwrap_or(0)).sum(),
+                // (as the run's own: an error's body is no object's)
+                bytes_down: rs
+                    .iter()
+                    .filter(|r| !r.is_error())
+                    .map(|r| r.response_bytes.get().unwrap_or(0))
+                    .sum(),
                 cost: rs.iter().map(|r| price(r)).sum(),
             };
             (g, rs)
@@ -1740,6 +1748,13 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         .map(|(place, rs)| CallerStat {
             waited_ms: place_waited.get(&place).copied().unwrap_or(0.0) / 1000.0,
             requests: rs.len(),
+            bytes_up: rs.iter().map(|r| r.request_bytes.get().unwrap_or(0)).sum(),
+            // (as the run's own: an error's body is no object's)
+            bytes_down: rs
+                .iter()
+                .filter(|r| !r.is_error())
+                .map(|r| r.response_bytes.get().unwrap_or(0))
+                .sum(),
             errors: rs.iter().filter(|r| r.is_error() && !is_miss(r)).count(),
             cost: rs.iter().map(|r| price(r)).sum(),
             place,
@@ -2013,6 +2028,10 @@ pub struct RunChange {
     /// fewer on purpose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left: Option<LeftChange>,
+    /// How the time the findings fixed were predicted to save compares
+    /// with what the run's time moved by ([`crate::depth::calibrate`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration: Option<crate::depth::Calibration>,
 }
 
 /// What a run leaves in the store that the run before did not, and the
@@ -3198,6 +3217,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
             absent: d.absent,
             key: d.an_absent.or(d.a_missing).or(d.an_extra),
         }),
+        calibration: None,
     }
 }
 
@@ -3314,6 +3334,7 @@ mod tests {
             kind: String::new(),
             saves_cost: 0.0,
             expected: None,
+            simulated: None,
         };
         let mut two = vec![listed("b/t00/"), listed("b/t01/")];
         name_findings(&mut two, &[]);
@@ -3396,6 +3417,7 @@ mod tests {
             kind: String::new(),
             saves_cost: 0.0,
             expected: None,
+            simulated: None,
         };
         // a prefix near its rate, reads or writes, is a throttling of it
         // (a prefix is said near one of the two, the nearer)

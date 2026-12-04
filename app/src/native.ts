@@ -35,6 +35,8 @@ export const api = {
   settings: () => Sonde.settings() as T.Settings,
   saveSettings: (s: T.Settings) => Sonde.saveSettings(s),
   paths: () => Sonde.paths() as Record<string, string>,
+  /** `SONDE_NOW` (RFC 3339) where a test fixes the clock times are said against, else null (`clock.ts`). */
+  fixedNow: () => (Sonde as unknown as { fixedNow(): string | null }).fixedNow(),
   buckets: async (ep: string) => (await Sonde.buckets(ep)) as T.BucketEntry[],
   objectDetail: async (ep: string, b: string, k: string, v?: string | null) => (await Sonde.objectDetail(ep, b, k, v ?? null)) as T.ObjectDetail,
   presign: (ep: string, b: string, k: string, secs: number) => Sonde.presign(ep, b, k, secs, null),
@@ -118,6 +120,14 @@ export const api = {
     demoJob: () => Runs.demoJob() as { command: string; cwd: string },
     /** The demo job's finding fixed in its file, as a person would change the code. */
     demoFix: () => Runs.demoFix() as boolean,
+    /** A finding's setting fix as an edit of one line of the program's own file; null where it is no exact edit. Off
+     * the interface's thread. */
+    fixPlan: async (path: string, identity: string) => (await Runs.fixPlan(path, identity)) as T.FixEdit | null,
+    /** The edit made, only as it was shown (its file, line, before and after) and while that line is still the before; its
+     * `id` undoes it. Nothing of the file is kept. */
+    fixApply: async (path: string, identity: string, e: T.FixEdit) => (await Runs.fixApply(path, identity, e.file, e.line, e.before, e.after)) as T.FixEdit,
+    /** The edit made here by `fixApply` undone, while its line is still the one written. */
+    fixUndo: (id: number) => Runs.fixUndo(id) as boolean,
     /** The commands a folder likely runs, the likeliest first (none when nothing is found). */
     suggest: async (cwd: string) => (await Runs.suggest(cwd)) as T.SuggestedCommand[],
     openCode: (run: string, place: string) => Runs.openCode(run, place) as Promise<void>,

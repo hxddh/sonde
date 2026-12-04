@@ -10,13 +10,14 @@
 
 import { batch, computed, effect, type JSX, List, type ListRef, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { t } from "../i18n";
-import { costColumn, count, duration, percent } from "../format";
+import { bytes, costColumn, count, duration, percent } from "../format";
 import { FEW, handful, kindStats, type SignalId, signalsOf } from "../signals";
 import { type Range, slicesOf } from "../range";
 import type { ChartRows } from "../csv";
-import type { ProjectBudget, RunView, Signals, Split, SplitBy, StatusPick, Stretch } from "../types";
+import type { Ledger, ProjectBudget, RunView, Signals, Split, SplitBy, StatusPick, Stretch } from "../types";
 import { Await, Button, DOT, Heading, Notice, Options, Title, EMPHASIS, SimpleTable, TEXT, TONE } from "./kit";
 import { findingMarks, StatusMark } from "./runview";
+import { say } from "../phrases";
 import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows } from "./plots";
 
 /** A cent of the run's currency: under it, a run's cost has no shape over time worth a chart. */
@@ -175,6 +176,31 @@ export function GroupTable(props: { rows: GroupRow[]; title: string; currency: s
         <ChartNote testID={props.testID ? `${props.testID}-few` : undefined}>{t("byOp.few", { n: FEW })}</ChartNote>
       </If>
     </View>
+  );
+}
+
+/** Who in the program sent what (crates/analysis/src/depth.rs's ledger): each line of the program (an imported
+ * log's requester) with its requests, bytes each way, its time (attributed: a moment with eight in flight, an eighth
+ * each's), errors, cost and the findings that name it. */
+export function LedgerTable(props: { ledger: Ledger; currency: string; onSelect?: (place: string | null) => void }) {
+  const costs = () => costColumn(props.ledger.callers.map((c) => c.cost), props.currency);
+  const priced = () => props.ledger.callers.some((c) => c.cost > 0);
+  const way = (up: number, down: number) => [up ? `↑ ${bytes(up)}` : "", down ? `↓ ${bytes(down)}` : ""].filter(Boolean).join(" ") || "—";
+  const columns = () => [props.ledger.requesters ? t("requests.requester") : t("split.by.caller"), t("column.requests"), t("ledger.bytes"), t("ledger.time"), t("byOp.errors"), ...(priced() ? [t("column.costIn", { unit: costs().unit })] : []), t("ledger.findings")];
+  const rows = () => props.ledger.callers.map((c, i) => [c.place, count(c.requests), way(c.bytesUp, c.bytesDown), duration(c.waitedMs), c.errors ? count(c.errors) : "—", ...(priced() ? [costs().figures[i]] : []), c.findings ? count(c.findings) : "—"]);
+  return (
+    <SimpleTable
+      bare
+      testID="ledger"
+      label={t("ledger.title")}
+      columns={columns()}
+      rows={rows()}
+      max={8}
+      end={columns().map((_, c) => c).slice(1)}
+      fill={0}
+      ranked={3}
+      onSelect={props.onSelect ? (i) => props.onSelect!(i === null ? null : (props.ledger.callers[i]?.place ?? null)) : undefined}
+    />
   );
 }
 
@@ -553,7 +579,8 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       how: () => t("profile.spentHint"),
       body: () => <TimeSpent profile={pa()} />,
     },
-    { id: "distribution", group: "latency", stretched: true, when: () => !!p().latency?.length, title: () => t("dist.title"), text: () => distSaid(pa()), how: () => t("dist.hint"), body: () => <Distribution profile={pa()} selected={props.latency} onSelect={props.onLatency} /> },
+    // (the run's slowest requests, split, beside it: of the whole run)
+    { id: "distribution", group: "latency", stretched: true, when: () => !!p().latency?.length, title: () => t("dist.title"), text: () => [distSaid(pa()), !sel() && props.view.tail ? say(props.view.tail.phrases, props.view.tail.text) : ""].filter(Boolean).join(" · "), how: () => t("dist.hint"), body: () => <Distribution profile={pa()} selected={props.latency} onSelect={props.onLatency} /> },
     {
       // the wait for the first byte against the rest: only where a first byte was timed
       id: "firstByte",
@@ -604,7 +631,8 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       stretched: true,
       when: () => p().prefixes.some((x) => x.prefix !== "other"),
       title: () => t("prefixUse.title"),
-      text: () => prefixSaid(pa()),
+      // and the busiest prefix's headroom, modelled, of the whole run
+      text: () => [prefixSaid(pa()), !sel() && props.view.headroom?.length ? say(props.view.headroom[0].phrases, props.view.headroom[0].text) : ""].filter(Boolean).join(" · "),
       how: () => t("prefixUse.hint"),
       body: () => <PrefixUse profile={pa()} rates={sa().prefixes} selected={props.prefix} onSelect={props.onPrefix} />,
     },
@@ -622,6 +650,17 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       legend: () => costTimeLegend(zp()),
       rows: () => ({ columns: ["ms", "requests", "transfer", "storage_a_month"], rows: zp().rate.map((b, i) => [slotMs(zp(), i), b.requestsCost ?? 0, b.transferCost ?? 0, b.storageCost ?? 0]) }),
       body: () => <CostOverTime profile={zp()} range={zr()} focus={focus} />,
+    },
+    {
+      // who in the program sent what: with two callers or more (of the whole run; a row, its operations)
+      id: "ledger",
+      group: "where",
+      wide: true,
+      when: () => (props.view.ledger?.callers.length ?? 0) > 1,
+      title: () => t(props.view.ledger?.requesters ? "ledger.titleRequesters" : "ledger.title"),
+      text: () => [t("ledger.text", { place: props.view.ledger!.callers[0].place, time: duration(props.view.ledger!.callers[0].waitedMs) }), stretch() ? t("time.ofWhole") : ""].filter(Boolean).join(" · "),
+      how: () => t("ledger.hint"),
+      body: () => <LedgerTable ledger={props.view.ledger!} currency={p().cost.currency} onSelect={props.onCaller ? (place) => place && props.onCaller!(place) : undefined} />,
     },
     { id: "cost", group: "where", stretched: true, when: () => sig().cost.kinds.some((x) => x.cost > 0), title: () => t("costBy.title"), text: () => costSaid(sa(), sel() ? null : p().cost), how: () => t("costBy.hint"), body: () => <CostBy signals={sa()} /> },
     { id: "heat", group: "where", zooms: true, when: () => !!p().heat?.length, title: () => t("heat.title"), text: () => heatSaid(zp(), zr()), how: () => t("heat.hint"), legend: () => heatLegend(zp().heat.filter((c) => !zr() || (c.bin >= zr()![0] && c.bin <= zr()![1])).map((c) => c.n)), body: () => <Heat profile={zp()} range={zr()} /> },

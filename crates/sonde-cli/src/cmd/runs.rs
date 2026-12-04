@@ -569,7 +569,12 @@ pub async fn import(s: &Arc<Sonde>, a: &ImportArgs) -> anyhow::Result<i32> {
             }
         );
     }
-    if imported.other_services > 0 {
+    if imported.other_services > 0 && source == sonde_analysis::import::Source::Otlp {
+        eprintln!(
+            "  {} left out: not the SDK's calls to S3 (the program's own, an HTTP client's, other services')",
+            output::count(imported.other_services, "span")
+        );
+    } else if imported.other_services > 0 {
         eprintln!(
             "  {} left out: other services', not S3's",
             output::count(imported.other_services, "event")
@@ -582,7 +587,7 @@ pub async fn import(s: &Arc<Sonde>, a: &ImportArgs) -> anyhow::Result<i32> {
     eprintln!(
         "{}",
         match source {
-            sonde_analysis::import::Source::Har => format!(
+            sonde_analysis::import::Source::Har | sonde_analysis::import::Source::Otlp => format!(
                 "next: `sonde show {shown} --by prefix` says where its requests went and what they cost"
             ),
             _ => format!(

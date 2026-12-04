@@ -362,6 +362,15 @@ export interface Relied {
   summaryText?: CorePhrase[];
 }
 
+/** Whether a program fits a store, by what it relies on: the verdict in a line, and each reliance that does not pass
+ * (a replay's `fit`). */
+export interface StoreFit {
+  fit: "fits" | "caveats" | "breaks";
+  says: string;
+  saysText?: CorePhrase[];
+  reasons: { probe: string; verdict: Verdict; says: string; saysText?: CorePhrase[] }[];
+}
+
 export interface Detection {
   format: string;
   root: string;
@@ -623,6 +632,17 @@ export interface EngineSetting {
   where?: string;
 }
 
+/** One line of the program's own file, as a setting's fix changes it (`Runs.fixPlan`); `id`, once made, what undoes it
+ * (`Runs.fixUndo`). */
+export interface FixEdit {
+  file: string;
+  place: string;
+  line: number;
+  before: string;
+  after: string;
+  id?: number;
+}
+
 /** A finding's fix: code for an SDK, or (`config`) a store's or an engine's setting. */
 export interface Fix {
   sdk: "python" | "java" | "go" | "js" | "rust" | "rust-aws" | "config";
@@ -688,6 +708,55 @@ export interface WhatIf {
   cost: [number, number];
   currency: string;
   findings: number;
+  /** What it rests on: the requests counted, the waiting attributed (34.9). */
+  basis?: Basis;
+  /** What the run replayed without the findings' requests is shorter by, modelled (34.9). */
+  simulated?: ModelRange;
+}
+
+/** What a figure rests on: counted or timed, reckoned from those by a rule, or a model of what would happen. */
+export type Basis = "measured" | "derived" | "modelled";
+
+/** A modelled figure as a range, the least first. */
+export interface ModelRange {
+  low: number;
+  high: number;
+  basis: "modelled";
+}
+
+/** What limits a run: the one thing most of its time went to, and its share (crates/analysis/src/depth.rs). */
+export interface Limit {
+  kind: "program" | "firstByte" | "roundTrips" | "concurrency" | "transfer" | "throttled" | "failed" | "unknown";
+  share: number;
+  ms: number;
+  wallMs: number;
+  second?: string;
+  why?: "untimed" | "nothing";
+  phrases: Phrase[];
+  text: string;
+}
+
+/** Where the slowest requests' time went. */
+export interface Tail {
+  requests: number;
+  phrases: Phrase[];
+  text: string;
+}
+
+/** How far a busy prefix is from throttling, as a multiple of its load: modelled. */
+export interface Headroom {
+  prefix: string;
+  throttled: number;
+  scale: ModelRange;
+  phrases: Phrase[];
+  text: string;
+}
+
+/** Who in the program sent what: each place in its code (an imported log's requester). */
+export interface Ledger {
+  callers: { place: string; requests: number; bytesUp: number; bytesDown: number; waitedMs: number; errors: number; cost: number; findings: number }[];
+  cut: boolean;
+  requesters?: boolean;
 }
 
 export interface RunSummary {
@@ -1133,6 +1202,11 @@ export interface RunView {
   diagnoses?: Diagnosis[];
   /** Where the program's time went (a program's run only). */
   time?: TimeAccount | null;
+  /** What limits it (34.9); null for a run that sent nothing. */
+  limit?: Limit | null;
+  tail?: Tail;
+  headroom?: Headroom[];
+  ledger?: Ledger;
   sharedNotes: string[];
 }
 
@@ -1146,6 +1220,10 @@ export interface Diagnosis {
   savesMs?: number;
   savesCost?: number;
   savesRequests?: number;
+  /** What its savings rest on (34.9): the requests counted, the waiting attributed. */
+  basis?: Basis;
+  /** What the run replayed without its requests is shorter by, modelled (34.9). */
+  simulated?: ModelRange;
   saving?: Phrase[];
   savingText?: string;
   /** The requests one after another, said as the rest of the change ("and send the other 87 requests 8 at once"). */

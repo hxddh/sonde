@@ -75,9 +75,21 @@ impl State {
 #[serde(rename_all = "camelCase")]
 pub struct Saving {
     pub requests: usize,
+    /// Attributed: its requests' part of the waiting.
     pub ms: f64,
     #[serde(default)]
     pub cost: f64,
+    /// The time the run replayed without them is shorter by, the least and
+    /// the most ([`crate::depth::alone_ms`]): modelled, 0 when not known
+    /// (kept before 34.9.0).
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub low: f64,
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub high: f64,
+}
+
+fn is_zero_f(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl Saving {
@@ -87,6 +99,8 @@ impl Saving {
             requests: o.saves_requests,
             ms: o.saves_ms,
             cost: o.saves_cost,
+            low: o.simulated.map_or(0.0, |r| r.low),
+            high: o.simulated.map_or(0.0, |r| r.high),
         }
     }
 
@@ -855,6 +869,7 @@ impl Program {
                 && t.predicted.ms > c.predicted.ms
             {
                 c.predicted.ms = t.predicted.ms;
+                (c.predicted.low, c.predicted.high) = (t.predicted.low, t.predicted.high);
                 if c.saved.is_some() || c.saved_requests.is_some() {
                     c.saved = None;
                     c.saved_text = None;
@@ -1185,6 +1200,75 @@ pub fn spread_ms(times: &[f64]) -> Option<f64> {
     Some((band.max(least) * 10.0).round() / 10.0)
 }
 
+/// A run against the program's run before, in a word: what `run --verdict`
+/// exits with and `since.verdict` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    /// A finding fixed or less, or the time down past the program's noise;
+    /// nothing worse.
+    Better,
+    /// Every finding as it was, the time within noise or not known to move.
+    Same,
+    /// A finding new or more (a kind of failure too), or the time up past
+    /// the noise.
+    Worse,
+    /// Not compared: a first run, a run that failed or recorded nothing, a
+    /// command or a workload that changed.
+    Unclear,
+}
+
+impl Verdict {
+    pub fn label(self) -> &'static str {
+        match self {
+            Verdict::Better => "better",
+            Verdict::Same => "same",
+            Verdict::Worse => "worse",
+            Verdict::Unclear => "unclear",
+        }
+    }
+
+    /// The exit code `run --verdict` gives it: 0 better, 1 worse (as a
+    /// failed `check`), 3 the same, 5 not told (docs/cli.md#exit-codes).
+    pub fn exit_code(self) -> i32 {
+        match self {
+            Verdict::Better => 0,
+            Verdict::Worse => 1,
+            Verdict::Same => 3,
+            Verdict::Unclear => 5,
+        }
+    }
+}
+
+/// The verdict of a run against the program's run before ([`Verdict`]):
+/// by its findings' states, then by its time where the program's runs say
+/// how much it varies (a time moved by no more than that is noise). Worse
+/// wins over better: a fix that adds a finding is no fix yet.
+pub fn verdict(s: Option<&SinceLast>) -> Verdict {
+    let Some(s) = s else {
+        return Verdict::Unclear;
+    };
+    let Some(c) = s.change.as_ref().filter(|_| s.failed.is_none() && !s.empty) else {
+        return Verdict::Unclear;
+    };
+    if s.previous.is_none() || c.command_changed.is_some() || c.workload_changed.is_some() {
+        return Verdict::Unclear;
+    }
+    let any = |states: &[State]| s.findings.iter().any(|f| states.contains(&f.state));
+    // the time, where the program's runs say how much it varies
+    let moved = c
+        .noise_ms
+        .filter(|_| !c.within_noise)
+        .map(|_| c.wall_ms.1.total_cmp(&c.wall_ms.0));
+    if any(&[State::New, State::More]) || moved == Some(std::cmp::Ordering::Greater) {
+        Verdict::Worse
+    } else if any(&[State::Fixed, State::Less]) || moved == Some(std::cmp::Ordering::Less) {
+        Verdict::Better
+    } else {
+        Verdict::Same
+    }
+}
+
 /// Says whether the run's wall time moved by no more than the program's
 /// runs vary (`noise`, ms: [`spread_ms`]): then what moved is not told
 /// from noise, and no time is said saved.
@@ -1380,6 +1464,7 @@ pub fn since_last(
     let change = change.map(|mut c| {
         within_noise(&mut c, noise);
         c.findings = findings.clone();
+        c.calibration = crate::depth::calibrate(&c, &findings);
         c.appeared = said(&findings, &[State::New]);
         c.resolved = said(&findings, &[State::Fixed]);
         c.same_program = true;

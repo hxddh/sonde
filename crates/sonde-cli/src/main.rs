@@ -7,7 +7,9 @@
 //! | 0 | done, nothing to report |
 //! | 1 | a probe failed (a guarantee broke), or the check found a problem |
 //! | 2 | probes behaved differently from AWS (no failure), a replay answered differently |
+//! | 3 | `run --verdict`: the same as the program's run before (0 better, 1 worse) |
 //! | 4 | findings worth attention (stale uploads, a missing lifecycle rule, layout warnings) |
+//! | 5 | `run --verdict`: not told against the program's run before |
 //! | 64 | usage error |
 //! | 65 | a run (or another file given to read) is not what it should be |
 //! | 70 | the operation failed (connection, credentials, permissions) |

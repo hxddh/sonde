@@ -1,5 +1,6 @@
 //! Run files (`.sonde`): one JSON header line, then one redacted record
-//! per line. Written as requests happen, so a crash keeps what came before.
+//! per line. Written as requests happen, a batch at most every
+//! [`FLUSH_EVERY`], so a crash keeps all but the last moment.
 //! The format is a contract (docs/dev/run-format.md): a field may be added
 //! within a version, and readers pass over fields they do not know; a change
 //! that would mislead an older reader is a new [`VERSION`], which that reader
@@ -8,9 +9,11 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use reqlog::{Record, Sink};
 use serde::{Deserialize, Serialize};
 
@@ -234,13 +237,65 @@ struct LogLine {
     log: LogChunk,
 }
 
-/// Appends records to a run file. A write that fails is not retried, and
-/// nothing is written after it (the file may end in part of a line: that
-/// line is its last, torn, as a killed recorder's is): the first error is
-/// kept, and the requests not written are counted, for the recording's end
-/// to say ([`RunWriter::not_written`]).
+/// Appends records to a run file. Each record is redacted, turned to JSON
+/// and written on a thread of the writer's own, in batches: what comes in
+/// within [`FLUSH_EVERY`] (at most [`BATCH_LINES`] lines, [`BATCH_BYTES`])
+/// is one write, so a request never waits on the disk, and a crash loses at
+/// most that batch (the file may end in part of a line: its last, torn, as
+/// a killed recorder's is). [`RunWriter::flush`] waits for all sent before
+/// it; dropped, the writer writes what is left. A write that fails is not
+/// retried, and nothing is written after it: the first error is kept, and
+/// the requests not written are counted, for the recording's end to say
+/// ([`RunWriter::not_written`]).
 pub struct RunWriter {
-    out: Mutex<Out>,
+    /// The file and what was not written to it: the writer thread's while
+    /// it writes a batch.
+    out: Arc<Mutex<Out>>,
+    queue: Arc<Queue>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// How long a record waits at most before it is written: what a live
+/// reader of the file (the app) may lag behind the recording, and what a
+/// crash may lose.
+pub const FLUSH_EVERY: Duration = Duration::from_millis(50);
+/// The most lines a batch holds, and the most bytes of them.
+pub const BATCH_LINES: usize = 1024;
+pub const BATCH_BYTES: usize = 1 << 20;
+/// The most records sent and not yet taken by the writer: one sent faster
+/// than the disk takes them waits for it (as it did for each write), and
+/// the records are not held in memory.
+const QUEUED: usize = 2 * BATCH_LINES;
+
+enum Job {
+    Record(Box<Record>),
+    Log(LogLine),
+    /// Write all sent before it and flush, then say how the flush went.
+    Flush(std::sync::mpsc::SyncSender<std::io::Result<()>>),
+}
+
+/// What is sent to the writer thread. A sender wakes it only when it waits
+/// for a batch's first line, a flush is asked or a batch is full: one
+/// wake a batch, not one a record.
+struct Queue {
+    jobs: Mutex<Jobs>,
+    /// The writer thread waits here for work.
+    work: Condvar,
+    /// A sender waits here for room.
+    room: Condvar,
+}
+
+#[derive(Default)]
+struct Jobs {
+    sent: Vec<Job>,
+    /// The writer waits for a batch's first line.
+    idle: bool,
+    /// A flush was asked: the batch is written now.
+    now: bool,
+    /// Dropped: what is left is written, and the thread ends.
+    closed: bool,
+    /// The thread ended: nothing sent is written.
+    gone: bool,
 }
 
 struct Out {
@@ -250,23 +305,289 @@ struct Out {
     why: Option<String>,
 }
 
-impl Out {
-    /// Writes one line; an error is kept, the first one, and ends the writing.
-    fn line(&mut self, value: &impl Serialize) -> bool {
-        if self.why.is_some() {
-            return false;
+/// Lines turned to JSON, to be written in one.
+#[derive(Default)]
+struct Batch {
+    buf: Vec<u8>,
+    /// Where each line ends in `buf`, and whether it is a request's.
+    ends: Vec<(usize, bool)>,
+    /// A line that could not be turned to JSON: why. It and the requests
+    /// after it in the batch are not written (`lost`).
+    stop: Option<String>,
+    lost: u64,
+}
+
+impl Batch {
+    fn add(&mut self, value: &impl Serialize, request: bool) {
+        if self.stop.is_some() {
+            self.lost += request as u64;
+            return;
         }
-        let written = serde_json::to_writer(&mut self.file, value)
-            .map_err(std::io::Error::from)
-            .and_then(|()| self.file.write_all(b"\n"))
-            .and_then(|()| self.file.flush());
-        match written {
-            Ok(()) => true,
+        let from = self.buf.len();
+        match serde_json::to_writer(&mut self.buf, value) {
+            Ok(()) => {
+                self.buf.push(b'\n');
+                self.ends.push((self.buf.len(), request));
+            }
             Err(e) => {
-                self.why.get_or_insert_with(|| e.to_string());
-                false
+                self.buf.truncate(from);
+                self.stop = Some(e.to_string());
+                self.lost += request as u64;
             }
         }
+    }
+
+    fn full(&self) -> bool {
+        self.ends.len() >= BATCH_LINES || self.buf.len() >= BATCH_BYTES
+    }
+}
+
+impl Out {
+    /// Writes a batch in one, and flushes it; an error is kept, the first
+    /// one, and ends the writing: the requests not wholly written are
+    /// counted.
+    fn write(&mut self, b: &mut Batch) {
+        let batch = std::mem::take(b);
+        if self.why.is_some() {
+            self.lost += batch.ends.iter().filter(|(_, r)| *r).count() as u64 + batch.lost;
+            return;
+        }
+        let mut done = 0;
+        let mut failed = None;
+        while done < batch.buf.len() {
+            match self.file.write(&batch.buf[done..]) {
+                Ok(0) => {
+                    failed = Some(std::io::Error::from(std::io::ErrorKind::WriteZero));
+                    break;
+                }
+                Ok(n) => done += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        if failed.is_none() {
+            failed = self.file.flush().err();
+        }
+        if let Some(e) = failed {
+            // what reached the file: not what still waits in its buffer,
+            // which is let go (nothing is written after an error)
+            let written = done - self.file.buffer().len().min(done);
+            let file = std::mem::replace(
+                &mut self.file,
+                BufWriter::new(Box::new(std::io::sink()) as Box<dyn Write + Send>),
+            );
+            self.file = BufWriter::new(file.into_parts().0);
+            let not = batch.ends.iter().filter(|(end, r)| *r && *end > written);
+            self.lost += not.count() as u64 + batch.lost;
+            self.why = Some(e.to_string());
+        } else if let Some(why) = batch.stop {
+            self.lost += batch.lost;
+            self.why = Some(why);
+        }
+    }
+}
+
+impl Queue {
+    /// Hands a job to the writer thread: whether it took it.
+    fn send(&self, job: Job) -> bool {
+        let mut q = self.jobs.lock();
+        while q.sent.len() >= QUEUED && !q.gone {
+            self.room.wait(&mut q);
+        }
+        if q.gone {
+            return false;
+        }
+        let flush = matches!(job, Job::Flush(_));
+        q.sent.push(job);
+        q.now |= flush;
+        if q.idle || flush || q.sent.len() == BATCH_LINES {
+            q.idle = false;
+            self.work.notify_one();
+        }
+        true
+    }
+
+    /// The jobs of the next batch: what is sent within [`FLUSH_EVERY`] of
+    /// its first, or until a flush is asked or a batch is full. None once
+    /// the writer is dropped and all is taken.
+    fn batch(&self) -> Option<Vec<Job>> {
+        let mut q = self.jobs.lock();
+        while q.sent.is_empty() && !q.closed {
+            q.idle = true;
+            self.work.wait(&mut q);
+        }
+        q.idle = false;
+        if q.sent.is_empty() {
+            return None;
+        }
+        let until = Instant::now() + FLUSH_EVERY;
+        while !q.closed && !q.now && q.sent.len() < BATCH_LINES {
+            if self.work.wait_until(&mut q, until).timed_out() {
+                break;
+            }
+        }
+        q.now = false;
+        let jobs = std::mem::take(&mut q.sent);
+        self.room.notify_all();
+        Some(jobs)
+    }
+}
+
+/// Ends the writer thread's part, however it ends: a sender no longer
+/// waits for it, and a flush asked of it is answered (as not taken).
+/// Requests still queued (the thread having panicked) are counted lost.
+struct Gone<'a>(&'a Queue, &'a Mutex<Out>);
+
+impl Drop for Gone<'_> {
+    fn drop(&mut self) {
+        let mut q = self.0.jobs.lock();
+        q.gone = true;
+        let left = q
+            .sent
+            .drain(..)
+            .filter(|j| matches!(j, Job::Record(_)))
+            .count();
+        if left > 0 {
+            self.1.lock().lost += left as u64;
+        }
+        self.0.room.notify_all();
+    }
+}
+
+/// The writer thread: a batch at a time, until the writer is dropped.
+fn write_batches(queue: Arc<Queue>, out: Arc<Mutex<Out>>) {
+    let _gone = Gone(&queue, &out);
+    let mut batch = Batch::default();
+    while let Some(jobs) = queue.batch() {
+        for job in jobs {
+            match job {
+                // the one way a request gets into a run's file, whoever made
+                // the record (the recording, a replay, an importer): never
+                // unredacted
+                Job::Record(r) if r.is_redacted() => batch.add(&r, true),
+                Job::Record(r) => batch.add(&r.redacted(), true),
+                Job::Log(l) => batch.add(&l, false),
+                Job::Flush(ack) => {
+                    let mut out = out.lock();
+                    out.write(&mut batch);
+                    let _ = ack.send(out.file.flush());
+                }
+            }
+            if batch.full() {
+                out.lock().write(&mut batch);
+            }
+        }
+        out.lock().write(&mut batch);
+    }
+    let _ = out.lock().file.flush();
+}
+
+impl RunWriter {
+    pub fn create(path: &Path, header: &RunHeader) -> std::io::Result<RunWriter> {
+        let mut out =
+            BufWriter::new(Box::new(reqlog::private::create(path)?) as Box<dyn Write + Send>);
+        serde_json::to_writer(&mut out, header)?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+        let out = Arc::new(Mutex::new(Out {
+            file: out,
+            lost: 0,
+            why: None,
+        }));
+        let queue = Arc::new(Queue {
+            jobs: Mutex::new(Jobs::default()),
+            work: Condvar::new(),
+            room: Condvar::new(),
+        });
+        let thread = std::thread::Builder::new()
+            .name("sonde-run-writer".into())
+            .spawn({
+                let (queue, out) = (queue.clone(), out.clone());
+                move || write_batches(queue, out)
+            })?;
+        Ok(RunWriter {
+            out,
+            queue,
+            thread: Some(thread),
+        })
+    }
+
+    /// What the recording lost: "N requests not written: <why>", or none.
+    /// The program's output that was not written is not counted, but its
+    /// error is said when no request was lost. (All sent before it is
+    /// written first.)
+    pub fn not_written(&self) -> Option<String> {
+        let _ = self.flush();
+        let out = self.out.lock();
+        let why = out.why.as_deref()?;
+        Some(match out.lost {
+            0 => format!("the program's output was not all written: {why}"),
+            1 => format!("1 request not written: {why}"),
+            n => format!("{n} requests not written: {why}"),
+        })
+    }
+
+    /// [`Sink::write`] of a record the caller lets go: not copied.
+    pub fn write_owned(&self, record: Record) {
+        self.send(Job::Record(Box::new(record)));
+    }
+
+    /// Appends a chunk of the program's output.
+    pub fn write_log(&self, text: &str) {
+        self.send(Job::Log(LogLine {
+            log: LogChunk {
+                time: Utc::now(),
+                text: text.to_string(),
+            },
+        }));
+    }
+
+    /// Writes all sent before it, and flushes the file.
+    pub fn flush(&self) -> std::io::Result<()> {
+        let (ack, flushed) = std::sync::mpsc::sync_channel(1);
+        if self.send(Job::Flush(ack))
+            && let Ok(done) = flushed.recv()
+        {
+            return done;
+        }
+        self.out.lock().file.flush()
+    }
+
+    /// Hands a job to the writer thread. One it could not take (it
+    /// stopped) is a request not written.
+    fn send(&self, job: Job) -> bool {
+        let request = matches!(job, Job::Record(_));
+        if self.queue.send(job) {
+            return true;
+        }
+        let mut out = self.out.lock();
+        out.lost += request as u64;
+        out.why
+            .get_or_insert_with(|| "the run's writer stopped".into());
+        false
+    }
+}
+
+impl Drop for RunWriter {
+    /// Writes what is left, and waits for it.
+    fn drop(&mut self) {
+        self.queue.jobs.lock().closed = true;
+        self.queue.work.notify_one();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Sink for RunWriter {
+    /// The one way a request gets into a run's file, whoever made the
+    /// record (the recording, a replay, an importer): never unredacted
+    /// (redacted on the writer's thread).
+    fn write(&self, record: &Record) {
+        self.send(Job::Record(Box::new(record.clone())));
     }
 }
 
@@ -294,68 +615,6 @@ pub fn fresh_path(dir: &Path, stem: &str) -> std::path::PathBuf {
 pub fn unreserve(path: &Path) {
     if std::fs::metadata(path).is_ok_and(|m| m.len() == 0) {
         let _ = std::fs::remove_file(path);
-    }
-}
-
-impl RunWriter {
-    pub fn create(path: &Path, header: &RunHeader) -> std::io::Result<RunWriter> {
-        let mut out =
-            BufWriter::new(Box::new(reqlog::private::create(path)?) as Box<dyn Write + Send>);
-        serde_json::to_writer(&mut out, header)?;
-        out.write_all(b"\n")?;
-        out.flush()?;
-        Ok(RunWriter {
-            out: Mutex::new(Out {
-                file: out,
-                lost: 0,
-                why: None,
-            }),
-        })
-    }
-
-    /// What the recording lost: "N requests not written: <why>", or none.
-    /// The program's output that was not written is not counted, but its
-    /// error is said when no request was lost.
-    pub fn not_written(&self) -> Option<String> {
-        let out = self.out.lock();
-        let why = out.why.as_deref()?;
-        Some(match out.lost {
-            0 => format!("the program's output was not all written: {why}"),
-            1 => format!("1 request not written: {why}"),
-            n => format!("{n} requests not written: {why}"),
-        })
-    }
-
-    /// Appends a chunk of the program's output.
-    pub fn write_log(&self, text: &str) {
-        self.out.lock().line(&LogLine {
-            log: LogChunk {
-                time: Utc::now(),
-                text: text.to_string(),
-            },
-        });
-    }
-
-    pub fn flush(&self) -> std::io::Result<()> {
-        self.out.lock().file.flush()
-    }
-}
-
-impl Sink for RunWriter {
-    /// The one way a request gets into a run's file, whoever made the
-    /// record (the recording, a replay, an importer): never unredacted.
-    fn write(&self, record: &Record) {
-        let redacted;
-        let record = if record.is_redacted() {
-            record
-        } else {
-            redacted = record.clone().redacted();
-            &redacted
-        };
-        let mut out = self.out.lock();
-        if !out.line(record) {
-            out.lost += 1;
-        }
     }
 }
 
@@ -1372,6 +1631,75 @@ mod tests {
         }
         let said = w.not_written().unwrap();
         assert!(said.starts_with("3 requests not written: "), "{said}");
+    }
+
+    /// Requests written from many threads at once: each in the file once,
+    /// whole, in some order, with the program's output between them.
+    #[test]
+    fn many_writers_at_once_leave_every_record_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.sonde");
+        let w = RunWriter::create(&path, &RunHeader::new("e", "u", "r", None)).unwrap();
+        let (threads, each) = (16u64, 2_000u64);
+        std::thread::scope(|s| {
+            for t in 0..threads {
+                let w = &w;
+                s.spawn(move || {
+                    for i in 0..each {
+                        let mut r = Record {
+                            id: t * each + i + 1,
+                            kind: "GetObject".into(),
+                            ..Default::default()
+                        };
+                        // some larger than a batch's buffer of lines
+                        if i % 500 == 0 {
+                            r.rare_mut().request_body = Some("x".repeat(100_000));
+                        }
+                        w.write(&r);
+                        if i % 400 == 0 {
+                            w.write_log(&format!("thread {t} at {i}\n"));
+                        }
+                    }
+                });
+            }
+        });
+        w.flush().unwrap();
+        // read while the writer is still open, as the app reads a live run
+        let run = RunFile::open(&path).unwrap();
+        let mut ids: Vec<u64> = run.records.iter().map(|r| r.id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=threads * each).collect::<Vec<_>>());
+        assert_eq!(run.logs.len() as u64, threads * each.div_ceil(400));
+        assert_eq!(w.not_written(), None);
+    }
+
+    /// What is sent is written within a moment, flushed or not; dropped,
+    /// the writer writes all it was sent; a finished run holds all of it.
+    #[test]
+    fn what_is_sent_is_written_soon_and_all_of_it_at_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.sonde");
+        let w = RunWriter::create(&path, &RunHeader::new("e", "u", "r", None)).unwrap();
+        let rec = |id| Record {
+            id,
+            kind: "GetObject".into(),
+            ..Default::default()
+        };
+        w.write(&rec(1));
+        // a live reader sees it without a flush, within the batch's time
+        let seen = std::time::Instant::now();
+        while RunFile::open(&path).unwrap().records.is_empty() {
+            assert!(seen.elapsed() < Duration::from_secs(10), "never written");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for id in 2..=5_000 {
+            w.write(&rec(id));
+        }
+        drop(w);
+        finish(&path, None).unwrap();
+        let run = RunFile::open(&path).unwrap();
+        let ids: std::collections::BTreeSet<u64> = run.records.iter().map(|r| r.id).collect();
+        assert_eq!(ids, (1..=5_000).collect());
     }
 
     /// A disk full for a moment, in the middle of a line: that line is the

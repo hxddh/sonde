@@ -5,6 +5,7 @@
 import { batch, cleanup, Clipboard, computed, type JSX, keymap, lifecycle, Picker, signal, untracked, type ViewRef } from "nsh";
 import { rangeOf, rangeOnOpen } from "./range";
 import { api, asError } from "./native";
+import { fixNow } from "./clock";
 import { language, t } from "./i18n";
 import { bytes } from "./format";
 import { core, endpointName } from "./phrases";
@@ -233,6 +234,8 @@ export function openExample() {
 }
 
 export function init() {
+  // (a test's fixed clock, the tour's: null on the system's)
+  fixNow(api.fixedNow());
   try {
     refreshSettings();
     refreshEndpoints();

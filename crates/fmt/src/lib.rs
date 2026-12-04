@@ -18,7 +18,9 @@
 //! on the exact value, so `1.25` is `1.3` here as in the app.
 //!
 //! [`words`]: what Rust says in English, from the app's locale file.
+//! [`clock`]: the now a time is said against.
 
+pub mod clock;
 pub mod words;
 
 const UNITS: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];

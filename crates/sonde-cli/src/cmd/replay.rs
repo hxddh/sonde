@@ -183,20 +183,26 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
         store_cost(s, &ep, replayed.as_ref().map_or(&[][..], |r| &r.records)),
     ];
     match a.format {
-        Format::Json => output::print_json(&serde_json::json!({
-            "plan": plan,
-            "run": path,
-            "comparison": c,
-            "relies": relied,
-            "cost": costs,
-            "removed": run.removed,
-            "removedVersions": run.removed_versions,
-            "remaining": run.remaining,
-            "remainingObjects": run.remaining_objects,
-            "remainingVersions": run.remaining_versions,
-            "remainingMarkers": run.remaining_markers,
-            "unabortedUploads": run.unaborted_uploads,
-        })),
+        Format::Json => {
+            let mut doc = serde_json::json!({
+                "plan": plan,
+                "run": path,
+                "comparison": c,
+                "relies": relied,
+                "cost": costs,
+                "removed": run.removed,
+                "removedVersions": run.removed_versions,
+                "remaining": run.remaining,
+                "remainingObjects": run.remaining_objects,
+                "remainingVersions": run.remaining_versions,
+                "remainingMarkers": run.remaining_markers,
+                "unabortedUploads": run.unaborted_uploads,
+            });
+            if let Some(fit) = probes::relies::fit(&relied, &ep) {
+                doc["fit"] = serde_json::json!(fit);
+            }
+            output::print_json(&doc)
+        }
         _ => {
             let out = std::io::stdout().is_terminal();
             print_comparison(&c, out);
@@ -328,13 +334,19 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
         let doc = serde_json::json!({
             "plan": plan,
             "cost": costs,
-            "stores": stores.iter().map(|(id, path, c, p, relied)| serde_json::json!({
-                "endpoint": id,
-                "run": path,
-                "comparison": c,
-                "latency": sonde_analysis::profile::latency_changes(&before, p),
-                "relies": relied,
-            })).collect::<Vec<_>>(),
+            "stores": stores.iter().map(|(id, path, c, p, relied)| {
+                let mut store = serde_json::json!({
+                    "endpoint": id,
+                    "run": path,
+                    "comparison": c,
+                    "latency": sonde_analysis::profile::latency_changes(&before, p),
+                    "relies": relied,
+                });
+                if let Some(fit) = probes::relies::fit(relied, id) {
+                    store["fit"] = serde_json::json!(fit);
+                }
+                store
+            }).collect::<Vec<_>>(),
         });
         output::print_json(&doc);
     } else {
@@ -497,23 +509,16 @@ pub(super) fn relies_lines(
         }
         out.push(line);
     }
-    // the verdict in a line: how much of it holds here, and the first that does not
-    let broken: Vec<&probes::relies::Relied> = relied
-        .iter()
-        .filter(|r| matches!(r.verdict, Verdict::Fail | Verdict::Differs))
-        .collect();
-    out.push(match broken.first() {
-        None => format!("All of it holds on {endpoint}."),
-        Some(first) => format!(
-            "{} of {} {} not hold on {endpoint}, first {} ({} ×{}): the program's requests that rely on it would be answered otherwise.",
-            broken.len(),
-            relied.len(),
-            if broken.len() == 1 { "does" } else { "do" },
-            first.on.probe,
-            first.on.kind,
-            first.on.requests,
-        ),
-    });
+    // the verdict in a line: whether it fits the store, and why not
+    if let Some(fit) = probes::relies::fit(relied, endpoint) {
+        let tone = match fit.fit {
+            probes::relies::Fits::Fits => "32",
+            probes::relies::Fits::Caveats => "33",
+            probes::relies::Fits::Breaks => "31",
+        };
+        out.push(paint(&fit.says, tone, color));
+        out.extend(fit.reasons.iter().map(|r| format!("  - {}", r.says)));
+    }
     out
 }
 

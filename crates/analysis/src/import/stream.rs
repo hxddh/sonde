@@ -17,7 +17,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use reqlog::{Record, Sink};
+use reqlog::Record;
 use serde::Deserialize;
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
@@ -560,13 +560,13 @@ impl Spool {
             self.failed = Some(std::io::Error::other("more requests than an import holds"));
             return;
         }
-        writer.write(&r);
         self.index.push((r.time, self.written));
         self.written += 1;
         if source == Source::AccessLog {
             self.ids
                 .push(r.rare().request_id.as_deref().map_or(0, id_hash));
         }
+        writer.write_owned(r);
     }
 
     fn add(&mut self, input: Input) -> Result<(), String> {
@@ -584,7 +584,7 @@ impl Spool {
         if head.is_empty() {
             return Err(format!("{EMPTY}: the file is empty"));
         }
-        let source = detect(&head).ok_or("not an S3 server access log, CloudTrail file or HAR")?;
+        let source = detect(&head).ok_or(super::NOT_A_SOURCE)?;
         match self.source {
             Some(first) if first != source => {
                 return Err(format!("{} among {} files", source.a(), first.name()));
@@ -596,6 +596,7 @@ impl Spool {
             Source::AccessLog => self.access_log(input),
             Source::CloudTrail => self.cloudtrail(input, &head),
             Source::Har => self.har(input),
+            Source::Otlp => self.otlp(input),
         };
         match read {
             Ok(()) => {
@@ -704,6 +705,54 @@ impl Spool {
         Ok(())
     }
 
+    /// An OpenTelemetry trace, as [`super::otlp::read`] reads it: one
+    /// document, or one a line (the Collector's file exporter), a line read
+    /// at a time.
+    fn otlp(&mut self, input: Input) -> Result<(), Refused> {
+        let mark = self.mark();
+        let (reader, _) = input.open()?;
+        let mut de = serde_json::Deserializer::from_reader(reader);
+        match Value::deserialize(&mut de).and_then(|doc| de.end().map(|()| doc)) {
+            Ok(doc) => {
+                let records = super::otlp::spans(
+                    &doc,
+                    &mut self.malformed,
+                    &mut self.other_services,
+                    &mut self.hosts,
+                );
+                for r in records {
+                    self.push(Source::Otlp, r);
+                }
+                return Ok(());
+            }
+            Err(e) if e.is_io() => return Err(Refused::Read(e.into())),
+            Err(_) => {}
+        }
+        self.back_to(mark);
+        let (mut reader, _) = input.open()?;
+        let mut long = 0;
+        each_line(&mut reader, &mut long, |line| {
+            for l in line.lines().filter(|l| !l.trim().is_empty()) {
+                match serde_json::from_str::<Value>(l) {
+                    Ok(doc) => {
+                        let records = super::otlp::spans(
+                            &doc,
+                            &mut self.malformed,
+                            &mut self.other_services,
+                            &mut self.hosts,
+                        );
+                        for r in records {
+                            self.push(Source::Otlp, r);
+                        }
+                    }
+                    Err(_) => self.malformed += 1,
+                }
+            }
+        })?;
+        self.malformed += long;
+        Ok(())
+    }
+
     /// A HAR, as [`super::har`] reads it: the entries of its `log`.
     fn har(&mut self, input: Input) -> Result<(), Refused> {
         let (reader, _) = input.open()?;
@@ -739,9 +788,7 @@ impl Spool {
     /// The import of everything added, ready to be written: an error when
     /// there is nothing in it to write.
     pub fn seal(self, name: &str) -> Result<Sealed, String> {
-        let source = self
-            .source
-            .ok_or("not an S3 server access log, CloudTrail file or HAR")?;
+        let source = self.source.ok_or(super::NOT_A_SOURCE)?;
         if self.index.is_empty() {
             return Err(format!("{EMPTY}: no S3 requests in this {}", source.name()));
         }
@@ -917,7 +964,7 @@ impl Sealed {
                 r.time = *time;
                 r.id = i as u64 + 1;
                 r.rare_mut().endpoint = endpoint.as_str().into();
-                w.write(&r);
+                w.write_owned(r);
             }
             w.flush()?;
             if let Some(why) = w.not_written() {

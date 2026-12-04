@@ -781,11 +781,17 @@ fn a_projects_sonde_toml_is_its_budget_and_markdown_is_a_pr_comment() {
 #[test]
 fn check_init_writes_a_budget_the_run_passes_and_github_annotates_it() {
     let t = tempfile::tempdir().unwrap();
-    assert_eq!(sonde(t.path(), &["run", "--demo"]).status.code(), Some(0));
+    let run = job_run(t.path());
     let cfg = t.path().join("sonde.toml");
     let c = sonde(
         t.path(),
-        &["check", "--init", "--config", cfg.to_str().unwrap()],
+        &[
+            "check",
+            run.to_str().unwrap(),
+            "--init",
+            "--config",
+            cfg.to_str().unwrap(),
+        ],
     );
     assert_eq!(
         c.status.code(),
@@ -1502,6 +1508,31 @@ fn every_command_takes_a_run_by_its_name_and_says_where_it_looked() {
     assert!(stderr(&o).contains("nosuchdir"), "{}", stderr(&o));
 }
 
+/// An OpenTelemetry trace: the SDK's S3 calls are the run, each where the
+/// program made it; the spans of anything else are said to be left out.
+#[test]
+fn an_imported_trace_is_its_s3_calls_where_the_program_made_them() {
+    let t = tempfile::tempdir().unwrap();
+    let trace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../analysis/tests/import/otlp.json");
+    let out = t.path().join("trace.sonde");
+    let o = sonde(
+        t.path(),
+        &[
+            "import",
+            trace.to_str().unwrap(),
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let err = stderr(&o);
+    assert!(err.contains("9 requests"), "{err}");
+    assert!(err.contains("2 spans left out"), "{err}");
+    assert!(!err.contains("s3://BUCKET"), "{err}");
+    let shown = stdout(&sonde(t.path(), &["show", out.to_str().unwrap()]));
+    assert!(shown.contains("etl.py:19"), "{shown}");
+}
+
 /// 20.0 compared two imports of one log as "two different programs" and
 /// then "the same … findings", with a waiting `show` says is not known.
 #[test]
@@ -1694,11 +1725,17 @@ fn a_commands_help_lists_the_formats_it_writes_and_the_options_it_uses() {
 #[test]
 fn check_init_leaves_the_limits_of_time_for_a_person_to_set() {
     let t = tempfile::tempdir().unwrap();
-    demo_run(t.path());
+    let run = job_run(t.path());
     let cfg = t.path().join("sonde.toml");
     let c = sonde(
         t.path(),
-        &["check", "--init", "--config", cfg.to_str().unwrap()],
+        &[
+            "check",
+            run.to_str().unwrap(),
+            "--init",
+            "--config",
+            cfg.to_str().unwrap(),
+        ],
     );
     assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
     let text = std::fs::read_to_string(&cfg).unwrap();
@@ -1725,6 +1762,28 @@ fn check_init_leaves_the_limits_of_time_for_a_person_to_set() {
     let c = sonde(t.path(), &["check", "--config", cfg.to_str().unwrap()]);
     assert_eq!(c.status.code(), Some(64), "{}", stderr(&c));
     assert!(stderr(&c).contains("sonde.toml"), "{}", stderr(&c));
+}
+
+/// The tour's job as a program's run (`job`, the app's demo): written with
+/// `-o` beside it, where it is.
+fn job_run(dirs: &Path) -> std::path::PathBuf {
+    demo_run(dirs);
+    std::fs::copy(dirs.join("data/tour/export.py"), dirs.join("job.py")).unwrap();
+    let file = dirs.join("job.sonde");
+    let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+        .args(["run", "--demo", "-o"])
+        .arg(&file)
+        .arg("--")
+        .arg(env!("CARGO_BIN_EXE_sonde"))
+        .args(["demo-job", "job.py"])
+        .current_dir(dirs)
+        .env("SONDE_CONFIG_DIR", dirs.join("config"))
+        .env("SONDE_DATA_DIR", dirs.join("data"))
+        .no_aws(dirs)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    file
 }
 
 /// The demo's run, and where it is.
@@ -2424,15 +2483,18 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
         "{first}"
     );
     for said in [
+        // what limits it, first
+        "\n  limited by round trips one after another: 65% of the run's time in 91 requests, about one at a time (median 3.3 ms)\n  first request to last 739 ms",
         "  first request to last 739 ms: your program's own 250 ms (34%) · waiting on the store 489 ms (91 requests, median 3.3 ms)",
         // sent at once saves more than dropping the HEADs: its own change, first
         "! 85 requests ran one after another for 587 ms",
-        "    saving: ≈273 ms of 739 ms (37%)",
+        "    saving: ≈273 ms of 739 ms attributed (37%)",
+        "    replayed without them: the run in 466 ms–590 ms, not 739 ms (modelled)",
         "    at etl.py:14 <module> (20 requests)",
         "    fix for boto3:",
         "      with ThreadPoolExecutor(8) as pool:",
-        "the GET alone answers both · ≈65 ms of 739 ms (9%) (at etl.py:19 <module>)",
-        " · ≈50 ms of 739 ms (7%) (at etl.py:33 <module>)",
+        "the GET alone answers both · ≈65 ms of 739 ms attributed (9%) (at etl.py:19 <module>)",
+        " · ≈50 ms of 739 ms attributed (7%) (at etl.py:33 <module>)",
     ] {
         assert!(first.contains(said), "no {said:?} in:\n{first}");
     }
@@ -2444,6 +2506,17 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
         "{first}"
     );
     assert!(!first.contains("since the run before"), "{first}");
+    assert!(!first.contains("time (attributed)"), "{first}");
+    // with --all, who in the program sent what, and where the slowest went
+    let all = stdout(&sonde(t.path(), &["show", runs[0], "--all"]));
+    for said in [
+        "caller              requests  bytes                time (attributed)  errors  findings",
+        "etl.py:29 <module>  7         24.0 MiB ↑ 611 B ↓   164 ms",
+        "etl.py:22 <module>  20        40.0 KiB ↓           68 ms                      2",
+        "  the slowest 5 requests (",
+    ] {
+        assert!(all.contains(said), "no {said:?} in:\n{all}");
+    }
     assert!(shown[1].contains("since the run before (etl-1-base)"));
     let third = &shown[2];
     assert!(
@@ -4653,14 +4726,185 @@ fn check_init_holds_its_own_program_and_a_failed_run_tightens_nothing() {
     assert!(!all.contains("tighten"), "{all}");
 }
 
+/// `run --verdict` exits with the run against the program's run before:
+/// 5 a first run (nothing to tell), 3 the same, 0 better (its finding
+/// fixed), 1 worse (back again); `show -f json` says it in `since.verdict`.
+/// The program's own failure is its own status.
+#[test]
+fn run_verdict_exits_with_the_change_since_the_run_before() {
+    let t = tempfile::tempdir().unwrap();
+    demo_run(t.path());
+    let tour = t.path().join("data/tour");
+    let job = t.path().join("job.py");
+    let record = |from: &str, file: &str| {
+        std::fs::copy(tour.join(from), &job).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+            .args(["run", "--demo", "--verdict", "-o", file, "--"])
+            .arg(env!("CARGO_BIN_EXE_sonde"))
+            .args(["demo-job", "job.py"])
+            .current_dir(t.path())
+            .env("SONDE_CONFIG_DIR", t.path().join("config"))
+            .env("SONDE_DATA_DIR", t.path().join("data"))
+            .no_aws(t.path())
+            .output()
+            .unwrap();
+        (o.status.code(), stderr(&o))
+    };
+    let verdict = |file: &str| {
+        let o = sonde_in(t.path(), t.path(), &["show", file, "-f", "json"]);
+        let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+        j["since"]["verdict"].clone()
+    };
+    let (code, err) = record("export.py", "a.sonde");
+    assert_eq!(code, Some(5), "{err}");
+    assert!(err.contains("verdict: unclear"), "{err}");
+    assert_eq!(record("export.py", "b.sonde").0, Some(3));
+    assert_eq!(verdict("b.sonde"), "same");
+    assert_eq!(record("export-fixed.py", "c.sonde").0, Some(0));
+    assert_eq!(verdict("c.sonde"), "better");
+    assert_eq!(record("export.py", "d.sonde").0, Some(1));
+    assert_eq!(verdict("d.sonde"), "worse");
+    // the program's failure is its own exit, no verdict read of it
+    let o = sonde_in(
+        t.path(),
+        t.path(),
+        &["run", "--demo", "--verdict", "--", "sh", "-c", "exit 7"],
+    );
+    assert_eq!(o.status.code(), Some(7));
+    // said of a program's run: not of the tour, nor of a trial
+    let o = sonde_in(t.path(), t.path(), &["run", "--demo", "--verdict"]);
+    assert_eq!(o.status.code(), Some(64));
+    let o = sonde_in(
+        t.path(),
+        t.path(),
+        &["run", "--demo", "--verdict", "--trial", "--", "true"],
+    );
+    assert_eq!(o.status.code(), Some(64));
+}
+
+/// The pull request's comment carries the report's link at its head, each
+/// finding the change brought with its fix and the command that sees it
+/// work (its verdict the exit), folded; a run better than its baseline is
+/// told the budget it may be held to now.
+#[test]
+fn the_comment_folds_the_fix_and_its_verdict_and_tightens_a_budget_bettered() {
+    let t = tempfile::tempdir().unwrap();
+    demo_run(t.path());
+    let tour = t.path().join("data/tour");
+    let record = |from: &str, file: &str| {
+        std::fs::copy(tour.join(from), t.path().join("job.py")).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+            .args(["run", "--demo", "-o", file, "--"])
+            .arg(env!("CARGO_BIN_EXE_sonde"))
+            .args(["demo-job", "job.py"])
+            .current_dir(t.path())
+            .env("SONDE_CONFIG_DIR", t.path().join("config"))
+            .env("SONDE_DATA_DIR", t.path().join("data"))
+            .no_aws(t.path())
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    };
+    record("export-fixed.py", "fixed.sonde");
+    record("export.py", "unfixed.sonde");
+    let md = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+            .args(args)
+            .args(["--max-requests", "100", "-f", "markdown"])
+            .current_dir(t.path())
+            .env("SONDE_CONFIG_DIR", t.path().join("config"))
+            .env("SONDE_DATA_DIR", t.path().join("data"))
+            .env("SONDE_REPORT_URL", "https://x.test/r")
+            .no_aws(t.path())
+            .output()
+            .unwrap();
+        stdout(&o)
+    };
+    let worse = md(&["check", "unfixed.sonde", "--baseline", "fixed.sonde"]);
+    let head: Vec<&str> = worse.lines().take(3).collect();
+    assert!(
+        head[2].starts_with("[The report](https://x.test/r)"),
+        "{worse}"
+    );
+    let fold = worse
+        .split_once("<details><summary>The fix, and how to see it work</summary>")
+        .map(|(_, f)| f)
+        .unwrap_or_else(|| panic!("{worse}"));
+    assert!(fold.contains("`job.py:"), "{fold}");
+    assert!(fold.contains("```python\n"), "{fold}");
+    assert!(fold.contains("s3.get_object("), "{fold}");
+    assert!(fold.contains("sonde run --verdict --demo -- "), "{fold}");
+    assert!(!fold.contains(" -o "), "{fold}");
+    assert!(!worse.contains("Tighten the budget"), "{worse}");
+    let better = md(&["check", "fixed.sonde", "--baseline", "unfixed.sonde"]);
+    assert!(
+        better.contains("**Tighten the budget**")
+            && better.contains("`max-requests = 10` (now 100)"),
+        "{better}"
+    );
+    assert!(!better.contains("<details><summary>The fix"), "{better}");
+}
+
+/// 34.9.0: after the tour, `check --init` in the folder wrote the tour's
+/// step (`run: "sonde run --demo"`, `run-args: "--demo"`): the folder's own
+/// program's is written, and the tour's run named is refused.
+#[test]
+fn check_init_after_the_tour_writes_the_folders_program_not_the_tours() {
+    let t = tempfile::tempdir().unwrap();
+    let a = t.path().join("a");
+    std::fs::create_dir_all(&a).unwrap();
+    let r = sonde_in(
+        t.path(),
+        &a,
+        &[&["run", "--demo", "--"][..], &one_request(&a)].concat(),
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    // the tour, later, from the same folder
+    let tour = sonde_in(t.path(), &a, &["run", "--demo"]);
+    assert_eq!(tour.status.code(), Some(0), "{}", stderr(&tour));
+    let init = sonde_in(t.path(), &a, &["check", "--init"]);
+    assert_eq!(init.status.code(), Some(0), "{}", stderr(&init));
+    let text = std::fs::read_to_string(a.join("sonde.toml")).unwrap();
+    assert!(text.contains("name = \"get\""), "{text}");
+    assert!(
+        !stdout(&init).contains("sonde run --demo\""),
+        "{}",
+        stdout(&init)
+    );
+    // the tour alone: nothing of the folder's to write
+    let b = t.path().join("b");
+    std::fs::create_dir_all(&b).unwrap();
+    assert_eq!(
+        sonde_in(t.path(), &b, &["run", "--demo"]).status.code(),
+        Some(0)
+    );
+    let init = sonde_in(t.path(), &b, &["check", "--init"]);
+    assert_eq!(init.status.code(), Some(64), "{}", stdout(&init));
+    assert!(!b.join("sonde.toml").exists());
+    // the tour's run named: refused, said why
+    let runs = sonde(t.path(), &["runs", "-f", "json"]);
+    let list: serde_json::Value = serde_json::from_str(&stdout(&runs)).unwrap();
+    let tour_run = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["program"] == "tour")
+        .and_then(|r| r["path"].as_str())
+        .unwrap()
+        .to_string();
+    let init = sonde_in(t.path(), &b, &["check", &tour_run, "--init"]);
+    assert_eq!(init.status.code(), Some(64));
+    assert!(stderr(&init).contains("tour"), "{}", stderr(&init));
+    assert!(!b.join("sonde.toml").exists());
+}
+
 /// A finding that grew past what `[check.findings]` knows is said in CI on
 /// the line of code that sent it, as that, and with what to do.
 #[test]
 fn a_grown_finding_is_annotated_on_its_line_with_what_to_do() {
     let t = tempfile::tempdir().unwrap();
-    demo_run(t.path());
-    // the tour's first run: the job before its fix, with its findings
-    let first = tour_runs(t.path())[1].clone();
+    // the tour's job before its fix, run as a program's: its findings
+    let first = job_run(t.path()).to_string_lossy().into_owned();
     let cfg = t.path().join("sonde.toml");
     let init = sonde(
         t.path(),

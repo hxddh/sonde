@@ -86,7 +86,8 @@ test("a program that sends sonde nothing on the demo's store: that alone, as `so
   expect(app.shows("text:/^Credentials must be the ones sonde set/")).toBe(false);
   // not kept: said, and the command bar takes its place, still saying why
   await app.waitFor("text:/will not be kept/", { timeout: 5000 });
-  await app.wait(9000);
+  // (and once the notice has gone, at its own time: what the window shows after it)
+  await app.waitFor("text:/will not be kept/", { state: "gone", timeout: 20000 });
   expect(app.shows("id:run-pane")).toBe(false);
   expect(app.shows("id:run-command")).toBe(true);
   expect(app.shows("id:run-no-requests")).toBe(true);
@@ -256,6 +257,9 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
   // what it relies on, and how that store answered; each store's request cost
   await app.waitFor("id:compare-relies");
   expect(app.shows("text:/^What curl relies on, and how .* answers$/")).toBe(true);
+  // and whether it fits that store, in a line
+  await app.waitFor("id:compare-fit");
+  expect(app.shows("text:/^(Fits|Runs on|Won't run as it is on) .+/")).toBe(true);
   expect(app.shows("text:/^Request cost: \\S+ USD.* on .+ → \\S+ USD/")).toBe(true);
   // one view: the answers, before and after, and the transcripts on demand
   await app.waitFor("id:run-change", { timeout: 10000 });
@@ -267,6 +271,80 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
   // the same workload's latency on both stores, kind by kind
   expect(app.shows("id:store-latency")).toBe(true);
   expect(app.shows("text:Were the same requests slower on one store?")).toBe(true);
+});
+
+test("a setting's fix made in the program's own file: the line shown, written on a yes, undone, and the program run again", async () => {
+  const app = await demo();
+  const { api } = await import("../src/native");
+  const { cwd } = await import("../src/run");
+  // a DuckDB job in a folder of its own, whose settings file sets the cache off on its second line; then its HEAD
+  // before each GET, of three objects
+  cwd.set(api.paths().data);
+  const curl = (args: string) => `curl -s -A duckdb/v1.1.0 --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY ${args}`;
+  const keys = ["a", "b", "c"].map((k) => `$AWS_ENDPOINT_URL/demo/duckdb-job/${k}.parquet`);
+  const settings = "mkdir -p duckdb-job && printf '%s\\n' '-- settings of the job' 'SET enable_http_metadata_cache = false;' > duckdb-job/settings.sql";
+  const job = [settings, ...keys.map((u) => curl(`-X PUT --data x -o /dev/null ${u}`)), ...keys.flatMap((u) => [curl(`-I -o /dev/null ${u}`), curl(`-o /dev/null ${u}`)])].join("; ");
+  await app.type("id:run-command", job);
+  await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
+  await app.press("id:run-start");
+  await runView(app);
+  const path = api.runs.list().find((r) => r.command === job)!.path;
+  const identity = (await api.runs.view(path)).observations.find((o) => o.identity?.startsWith("obs.headget"))!.identity!;
+  const plan = () => api.runs.fixPlan(path, identity);
+  expect((await plan())?.before).toBe("SET enable_http_metadata_cache = false;");
+  const runs = api.runs.list().length;
+  // the finding's Apply names the line it changes, and changes nothing until it is shown and confirmed
+  await app.press("text:/checked with HEAD/");
+  await app.waitFor("text:Change duckdb-job/settings.sql:2…", { timeout: 10000 });
+  await app.press("id:finding-apply");
+  await app.waitFor("id:fix-edit-dialog");
+  expect(app.shows("id:fix-edit-diff")).toBe(true);
+  await app.press("id:fix-edit-cancel");
+  await app.waitFor("id:fix-edit-dialog", { state: "gone" });
+  expect((await plan())?.after).toBe("SET enable_http_metadata_cache = true;");
+  // an edit other than the one shown (another line, another file) is refused, the file as it was
+  const shown = (await plan())!;
+  for (const e of [{ ...shown, line: shown.line + 1 }, { ...shown, file: `${shown.file}.x` }]) {
+    let made = true;
+    try {
+      await api.runs.fixApply(path, identity, e);
+    } catch {
+      made = false;
+    }
+    expect(made).toBe(false);
+  }
+  expect((await plan())?.before).toBe("SET enable_http_metadata_cache = false;");
+  // made: that line is the fix's (no edit is left to make), nothing of the file copied
+  await app.press("id:finding-apply");
+  await app.waitFor("id:fix-edit-dialog");
+  await app.press("id:fix-edit-make");
+  await app.waitFor("id:fix-edit-made");
+  expect(app.shows("text:/^duckdb-job\\/settings\\.sql:2 changed\\. Run the program again/")).toBe(true);
+  expect(await plan()).toBe(null);
+  // an undo of an edit not made here is refused
+  let refused = false;
+  try {
+    api.runs.fixUndo(987654);
+  } catch {
+    refused = true;
+  }
+  expect(refused).toBe(true);
+  // undone with a press
+  await app.press("id:fix-edit-undo");
+  await app.waitFor("text:duckdb-job/settings.sql:2 is as it was.");
+  expect((await plan())?.before).toBe("SET enable_http_metadata_cache = false;");
+  await app.press("id:fix-edit-close");
+  await app.waitFor("id:fix-edit-dialog", { state: "gone" });
+  // made again, and the program run again: its new run opens, saying what changed since this one
+  await app.waitFor("text:Change duckdb-job/settings.sql:2…", { timeout: 10000 });
+  await app.press("id:finding-apply");
+  await app.waitFor("id:fix-edit-dialog");
+  await app.press("id:fix-edit-make");
+  await app.waitFor("id:fix-edit-made");
+  await app.press("id:fix-edit-again");
+  await app.waitUntil(() => api.runs.list().length === runs + 1, { timeout: 60000 });
+  await runView(app);
+  cwd.set("");
 });
 
 test("runs are looked after: renamed, found, deleted, dropped on the window", async () => {
@@ -318,6 +396,9 @@ test("a run's time: where it went, and two runs before and after", async () => {
   // the shape of the run beside its figures (the example's: the run shown before it goes first)
   await app.waitFor("id:run-shape", { timeout: 10000 });
   expect(app.shows("label:/^Waiting on the store .* of .*; up to 8 requests in flight/")).toBe(true);
+  // what limits it, first: the one thing most of its time went to, and its share
+  expect(app.shows("id:run-limit")).toBe(true);
+  expect(app.shows("text:/^Limited by .*\\d+% of the run's time/")).toBe(true);
   // the header's figures in one line, the four signals and in flight, each said with what it counts; a press opens
   // the signal's chart on the Time pane, its detail where the pointer rests
   for (const id of ["rate", "errors", "latency", "bytes", "inFlight"]) expect(app.shows(`id:signal-${id}`)).toBe(true);
@@ -371,8 +452,8 @@ test("a run's time: where it went, and two runs before and after", async () => {
   }
   // the operations sort by how long they took
   await app.press("id:run-pane-mode-operations");
+  await app.waitFor("id:operations", { timeout: 5000 });
   // compared with another run: before and after
-  await app.wait(500);
   await runAction(app, "Compare…");
   // another program's runs are under their own heading, and say so once compared
   const run = app.menu()!.map((m) => m.label).find((l) => l.startsWith("Other programs > curl"))!;
@@ -485,10 +566,13 @@ test("run again from a run: the program after a change, the newest run, shown as
   expect(app.shows("text:/^Time .*: your program's own .* · waiting on the store [^(·]*$/")).toBe(true);
   expect(app.shows("text:/indicative/")).toBe(false);
   await app.waitFor("id:run-again", { timeout: 10000 });
+  const { api } = await import("../src/native");
+  const before = api.runs.list().length;
   await app.press("id:run-again");
   // it ran as the newest run, and its own view stays once it ended: no comparison opened in its place
-  await app.wait(500);
+  await app.waitUntil(() => api.runs.list().length > before, { timeout: 10000 });
   await app.waitUntil(() => !app.shows("id:run-0 >> label:Live") && app.shows("id:run-again"), { timeout: 30000 });
+  // (a while for what would open one: nothing marks that nothing opened)
   await app.wait(1500);
   expect(app.shows("id:compare")).toBe(false);
   expect(app.shows("id:run-pane")).toBe(true);
@@ -563,9 +647,9 @@ test("quitting ends the program being recorded and leaves its run a finished fil
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   await app.waitFor("id:run-terminal", { timeout: 10000 });
-  // (its request is answered before it prints; a moment for the record to be written)
+  // (its request is answered before it prints; its record written: its operation shown)
   await app.waitFor("text:fetched", { timeout: 10000 });
-  await app.wait(500);
+  await app.waitFor("text:/GetObject demo\\/README\\.md/", { timeout: 10000 });
   expect(app.shows("id:run-stop")).toBe(true);
   // what `Application.on("quit")` runs: the system waits 200 ms for it
   const { api } = await import("../src/native");
@@ -717,7 +801,7 @@ test("the least window keeps what a run is: its command, its sentence and its fi
   for (const id of ["rate", "errors", "latency", "bytes", "inFlight"]) expect(app.shows(`id:signal-${id}`)).toBe(true);
   // History too
   await app.press("id:run-pane-mode-runs");
-  await app.wait(300);
+  await app.waitUntil(() => app.shows("id:history-pane") || app.shows("text:/^One run so far/"), { timeout: 10000 });
   expect(app.shows("id:run-story")).toBe(true);
 });
 
@@ -827,7 +911,7 @@ test("a run with output keeps its strip on Operations; its Output lines the outp
   await app.press("id:inspector-close");
   // scrolled, the header stays as it was
   await app.scroll("id:output", 1500);
-  await app.wait(300);
+  await app.waitUntil(() => app.shows("id:run-story") || app.shows("id:run-summary"), { timeout: 5000 }).catch(() => {});
   expect(app.shows("id:run-story") || app.shows("id:run-summary")).toBe(true);
 }, 120000);
 
@@ -870,7 +954,7 @@ test("a trial is at work as a program is: the pill, one thing at a time, and Sto
   await runView(app);
   // (ended: its header settles on Run again)
   await app.waitFor("id:run-again", { timeout: 10000 });
-  await app.wait(500);
+  await app.waitUntil(() => app.enabled("id:run-again") && (app.viewStyle("id:run-again")?.backgroundColor ?? null) !== null, { timeout: 5000 }).catch(() => {});
   // (Run again, the run's one primary while nothing is at work)
   const primary = app.viewStyle("id:run-again")?.backgroundColor ?? null;
   expect(primary).not.toBe(null);
@@ -910,13 +994,14 @@ test("a run that ends while another is shown says so in a toast; the one shown s
 
 test("a refused start keeps the run before as it was, and a refusal for something at work is said in the app's words", async () => {
   const app = await demo();
-  const { lastRun, start } = await import("../src/run");
+  const { lastRun, running, start } = await import("../src/run");
   const { errorTitle } = await import("../src/store");
   const before = { exit: 0, path: "/nowhere/before.sonde", command: "true", killed: false, endpoint: "demo" };
   lastRun.set(before);
   // an endpoint sonde does not know: the start is refused, and nothing it said before is unsaid
+  // (at work from the press; refused, at work no longer)
   start("true", "no-such-endpoint");
-  await app.wait(1500);
+  await app.waitUntil(() => running() === null, { timeout: 10000 });
   expect(lastRun()).toEqual(before);
   // what the bridge says while something is at work
   expect(errorTitle({ kind: "busy", message: "something is at work: stop it first" })).toBe("Something is at work: stop it first");
@@ -1026,6 +1111,7 @@ test("a run opened from a file starts nothing until its command, shown whole, is
   expect(app.shows("id:running-pill")).toBe(false);
   await app.press("id:external-run-cancel");
   await app.waitFor("id:external-run", { state: "gone", timeout: 5000 });
+  // (a while for what would start: nothing marks that nothing started)
   await app.wait(500);
   expect(app.shows("id:running-pill")).toBe(false);
   expect(runs()).toBe(before);
@@ -1075,7 +1161,8 @@ test("a run opened from a file starts nothing until its command, shown whole, is
   expect(api.runs.trialPlan(newest).external).toBe(false);
   await app.waitFor("id:run-again", { timeout: 10000 });
   await app.press("id:run-again");
-  await app.wait(500);
+  // (it asks, or it runs: whichever it did)
+  await app.waitUntil(() => app.shows("id:external-run") || runs() === before + 2, { timeout: 30000 });
   expect(app.shows("id:external-run")).toBe(false);
   await app.waitUntil(() => runs() === before + 2, { timeout: 30000 });
   await runView(app);
@@ -1089,7 +1176,8 @@ test("Stop is to diagnose: the stopped run turns from its terminal to its operat
   await runCommand(app);
   await app.waitFor("id:run-terminal", { timeout: 15000 });
   await app.waitFor("id:run-summary", { timeout: 10000 });
-  await app.wait(1500);
+  // (something done to stop: its requests among its operations)
+  await app.waitFor("text:/GetObject demo\\/README\\.md/", { timeout: 15000 });
   await app.press("id:run-stop");
   await app.waitFor("id:run-stop", { state: "gone", timeout: 15000 });
   // what it did up to Stop: its findings and operations; its Output still a tab away
@@ -1176,7 +1264,8 @@ async function openWritten(app: Awaited<ReturnType<typeof demo>>, command: strin
   const row = `id:run-list >> text:${program}`;
   for (let n = 0; n < 30 && !app.shows(row); n++) {
     await app.scroll("id:run-list", 800);
-    await app.wait(100);
+    // (the rows it brought drawn)
+    await app.waitFor(row, { timeout: 100 }).catch(() => {});
   }
   await app.waitFor(row, { timeout: 10000 });
   await app.press(row);

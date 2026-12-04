@@ -4,6 +4,7 @@
 // palette (the toolbar's button shows only while sonde is at work).
 
 import { cleanup, effect, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { now } from "../clock";
 import { count, date, duration, since } from "../format";
 import { t } from "../i18n";
 import { core } from "../phrases";
@@ -62,10 +63,10 @@ function Jobs() {
   const refresh = throttled(() => jobs.set(api.jobs()), 200);
   cleanup(api.on("jobs", refresh));
   // "3 min ago" follows the clock while the panel is open
-  const now = signal(Date.now());
-  const clockTick = setInterval(() => now.set(Date.now()), 30000);
+  const tick = signal(now());
+  const clockTick = setInterval(() => tick.set(now()), 30000);
   cleanup(() => clearInterval(clockTick));
-  const age = (started: string) => (now(), duration(since(started), "age"));
+  const age = (started: string) => (tick(), duration(since(started), "age"));
   return (
     <If when={jobs().length > 0} else={<Empty icon="timer" text={t("jobs.none")} />}>
       <Scroll class="flex-1" contentClass="pb-4">

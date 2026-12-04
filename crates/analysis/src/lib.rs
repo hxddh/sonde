@@ -11,8 +11,11 @@
 //! `sonde-proxy`'s.
 
 pub mod code;
+pub mod depth;
+mod detect;
 pub mod engines;
 pub mod episode;
+pub mod fixedit;
 pub mod fixes;
 pub mod fixloop;
 pub mod import;

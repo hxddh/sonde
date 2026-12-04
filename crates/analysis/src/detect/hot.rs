@@ -1,0 +1,188 @@
+use super::*;
+
+/// The same key read again and again, the same each time (`obs.hot`, `obs.hot.head`).
+pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+    let records = ctx.records;
+    let any = ctx.any;
+    let total = ctx.total;
+    // the HEADs `obs.headget` pairs with a GET are its own
+    let paired = &ctx.headget().paired;
+    let Writes { writes, by_key } = ctx.writes();
+    let place = |i: &u32| ctx.place(i);
+    // the same key read again and again, and the same each time: what a
+    // cache would answer as the store did (counted by the records' own
+    // names: only a hot key's is written out)
+    // each key's reads side by side (sorted by place, in the records' order
+    // within a key): no list is made of each
+    let mut reads: Vec<u32> = (0..records.len() as u32)
+        .filter(|i| {
+            let r = &records[*i as usize];
+            (r.method == "GET" || r.method == "HEAD") && r.bucket.is_some() && r.key.is_some()
+        })
+        .collect();
+    reads.sort_by(|a, b| place(a).cmp(&place(b)));
+    // each stretch of a key's reads between its writes on its own: a cache
+    // the program keeps answers each stretch from its first read (and is
+    // told of its own writes). A key is a finding when its stretches that
+    // would be answered the same hold at least 10 reads and what a cache
+    // saves is at least 1% of the run's requests or of its cost
+    // A key read by range and asked with HEAD again and again: its HEADs
+    // alone, each stretch's answered by what its first said (a HEAD paired
+    // with the GET after it is `obs.headget`'s)
+    let mut hot: Vec<(String, Vec<u64>, Vec<u64>, Vec<u64>, bool)> = Vec::new();
+    for group in reads.chunk_by(|a, b| place(a) == place(b)) {
+        if group.len() < ctx.at(10, 2) {
+            continue;
+        }
+        let stretches = unchanging(records, group, writes, by_key);
+        let heads = !stretches.is_empty() && stretches.iter().all(|s| s.1);
+        let stretches: Vec<Vec<u64>> = stretches
+            .into_iter()
+            .map(|(mut s, heads)| {
+                if heads {
+                    s.retain(|id| !paired.contains(id));
+                }
+                s
+            })
+            .filter(|s| s.len() >= 2)
+            .collect();
+        let n: usize = stretches.iter().map(Vec::len).sum();
+        // a cache reads each stretch once
+        let again: Vec<u64> = stretches
+            .iter()
+            .flat_map(|s| s[1..].iter().copied())
+            .collect();
+        let enough = if any {
+            !again.is_empty()
+        } else {
+            n >= 10 && ctx.worth(&again)
+        };
+        if enough {
+            let (Some(b), Some(k)) = place(&group[0]) else {
+                continue;
+            };
+            let firsts: Vec<u64> = stretches
+                .iter()
+                .filter_map(|s| s.first().copied())
+                .collect();
+            hot.push((format!("{b}/{k}"), stretches.concat(), again, firsts, heads));
+        }
+    }
+    drop(reads);
+    hot.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+    for (k, ids, again, firsts, heads) in hot.into_iter().take(ctx.most()) {
+        let n = ids.len();
+        out.push(
+            info(
+                p(
+                    if heads { "obs.hot.head" } else { "obs.hot" },
+                    &[
+                        ("key", k),
+                        ("n", n.to_string()),
+                        ("pct", share_pct(n, total).to_string()),
+                    ],
+                ),
+                ctx.of_records(&mut ids.into_iter()),
+            )
+            .weigh(n, again.len(), total)
+            .saving_of(again)
+            .keeping(firsts),
+        );
+    }
+}
+
+/// The stretches of one key's reads (`group`, by place) between its writes
+/// (`writes` and, by key, `by_key`) that a copy kept from each stretch's
+/// first read would answer as the store did, each the ids of its reads, of
+/// two reads or more: each read found (no miss), whole (no range or part:
+/// those are the parallel reading of one object), and of one ETag where the
+/// store said it. A miss is not kept by a cache (an exception is not cached;
+/// a key polled for appears), so a stretch with one is none. A read that
+/// failed otherwise (throttled, a 500) said nothing of the key: it is
+/// counted in its stretch and judges nothing (a cache would not have sent
+/// it). A stretch whose other reads are ranged, of one ETag and one size
+/// (as their Content-Range says it), is its HEADs alone, of two or more
+/// (`true` beside it): what HEAD said kept.
+fn unchanging(
+    records: &[Record],
+    group: &[u32],
+    writes: &std::collections::HashMap<&str, Vec<(Order, &str)>>,
+    by_key: &std::collections::HashMap<&str, Vec<u32>>,
+) -> Vec<(Vec<u64>, bool)> {
+    let Some(r) = group.first().map(|i| &records[*i as usize]) else {
+        return Vec::new();
+    };
+    let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
+        return Vec::new();
+    };
+    // the key's writes, in time order
+    let of_key: &[u32] = match (writes.get(b), by_key.get(b)) {
+        (Some(w), Some(at)) => {
+            let from = at.partition_point(|i| w[*i as usize].1 < k);
+            let to = at.partition_point(|i| w[*i as usize].1 <= k);
+            &at[from..to]
+        }
+        _ => &[],
+    };
+    let w = writes.get(b);
+    // each read's stretch: how many of the key's writes were sent before it
+    let mut reads: Vec<(usize, Order, &Record)> = group
+        .iter()
+        .map(|i| &records[*i as usize])
+        .map(|r| {
+            let at = order_of(r);
+            let stretch = w.map_or(0, |w| of_key.partition_point(|i| w[*i as usize].0 < at));
+            (stretch, at, r)
+        })
+        .collect();
+    reads.sort_by_key(|(s, at, _)| (*s, *at));
+    let mut out = Vec::new();
+    for stretch in reads.chunk_by(|a, b| a.0 == b.0) {
+        if stretch.len() < 2 {
+            continue;
+        }
+        // (a read that failed judges nothing)
+        let answered = || {
+            stretch
+                .iter()
+                .filter(|(_, _, r)| !crate::summary::is_failure(r))
+        };
+        let kept = answered().find_map(|(_, _, r)| response_header(r, "etag"));
+        let same = answered().next().is_some()
+            && answered().all(|(_, _, r)| {
+                let etag = response_header(r, "etag");
+                header(r, "range").is_none()
+                    && query(r, "partNumber").is_none()
+                    && !is_miss(r)
+                    && (etag.is_none() || etag == kept)
+            });
+        if same {
+            out.push((stretch.iter().map(|(_, _, r)| r.id).collect(), false));
+            continue;
+        }
+        // a key read by range (or part) and asked with HEAD again: what a
+        // HEAD said (its size, its ETag) is kept as a cache keeps a read,
+        // when its other reads are ranged and all of them say one object
+        // (one ETag where said, one size where a Content-Range says it)
+        let head = |r: &Record| r.method == "HEAD";
+        let size_of = |r: &Record| crate::request::placed(r).map(|(.., size)| size);
+        let size = answered().find_map(|(_, _, r)| size_of(r));
+        let heads_alone = answered().any(|(_, _, r)| head(r))
+            && answered().all(|(_, _, r)| {
+                let etag = response_header(r, "etag");
+                (head(r) || header(r, "range").is_some() || query(r, "partNumber").is_some())
+                    && !is_miss(r)
+                    && (etag.is_none() || etag == kept)
+                    && size_of(r).is_none_or(|s| Some(s) == size)
+            });
+        let heads: Vec<u64> = stretch
+            .iter()
+            .filter(|(_, _, r)| head(r))
+            .map(|(_, _, r)| r.id)
+            .collect();
+        if heads_alone && heads.len() >= 2 {
+            out.push((heads, true));
+        }
+    }
+    out
+}

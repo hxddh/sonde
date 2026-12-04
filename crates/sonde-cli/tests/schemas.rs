@@ -363,6 +363,11 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
         "no run recorded here has requests one after another that join another finding's diagnosis",
     ),
     (
+        "show",
+        "/$defs/calibration/properties/noiseMs",
+        "no program here has runs enough to know its noise: depth.rs's calibrate tests hold it",
+    ),
+    (
         "replay",
         "/$defs/relied/properties/seenText",
         "only a batch delete is said in words, and the run replayed here sends none",
@@ -371,6 +376,46 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
         "replay-stores",
         "/$defs/relied/properties/seenText",
         "only a batch delete is said in words, and the run replayed here sends none",
+    ),
+    (
+        "replay",
+        "/$defs/fitReason/properties/probe",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay",
+        "/$defs/fitReason/properties/verdict",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay",
+        "/$defs/fitReason/properties/says",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay",
+        "/$defs/fitReason/properties/saysText",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/probe",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/verdict",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/says",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
+    ),
+    (
+        "replay-stores",
+        "/$defs/fitReason/properties/saysText",
+        "the store sonde plays here answers all a run relies on as AWS does: no reason against it (relies.rs's tests hold the reasons)",
     ),
     (
         "endpoints-test",
@@ -859,6 +904,46 @@ async fn every_json_output_is_as_its_schema_says() {
             &b.json(&["show", t, "--by", "kind", "-f", "json"], 0).await,
         );
     }
+    // no one limit: round trips and throttling near even; a tail of new
+    // connections (34.9.0)
+    {
+        use reqlog::Sink;
+        let even = b.path("even.sonde");
+        let header = sonde_analysis::run::RunHeader::new(
+            "adhoc",
+            "http://127.0.0.1:9",
+            "us-east-1",
+            Some("python3 etl.py".into()),
+        );
+        let t0 = chrono::Utc::now();
+        let w = sonde_analysis::run::RunWriter::create(&even, &header).unwrap();
+        for i in 0..50u64 {
+            let mut r = reqlog::Record {
+                id: i + 1,
+                time: t0 + chrono::Duration::milliseconds(i as i64 * 21),
+                method: "GET".into(),
+                kind: "GetObject".into(),
+                bucket: Some("b".into()),
+                key: Some(format!("k{i}").into()),
+                status: Some(if i < 23 { 503 } else { 200 }),
+                latency_ms: 20.0,
+                ..Default::default()
+            };
+            r.first_byte_ms = Some(18.0).into();
+            r.lists_mut()
+                .response_headers
+                .push(reqlog::Header::new(reqlog::CONN_HEADER, reqlog::CONN_NEW));
+            w.write(&r);
+        }
+        w.flush().unwrap();
+        drop(w);
+        let shown = b
+            .json(&["show", even.to_str().unwrap(), "-f", "json"], 0)
+            .await;
+        assert_eq!(shown["limit"]["second"], "throttled", "{}", shown["limit"]);
+        assert_eq!(shown["tail"]["newConnections"], 5, "{}", shown["tail"]);
+        holds("show", &shown);
+    }
     holds(
         "show",
         &b.json(&["show", s, "--requests", "-f", "json"], 0).await,
@@ -1258,11 +1343,29 @@ async fn every_json_output_is_as_its_schema_says() {
     // findings known by count and its own command; `check` then fails on a
     // finding it does not know
     {
-        // (the tour ran elsewhere: its project is the one named)
+        // (the tour ran elsewhere: its project is the one named). The tour's
+        // own run is no program's (refused, 34.9.0): its job as one is
+        let job = b.path("job.sonde");
+        let o = tokio::process::Command::new(env!("CARGO_BIN_EXE_sonde"))
+            .current_dir(b.path("data/tour"))
+            .env("SONDE_CONFIG_DIR", b.path("config"))
+            .env("SONDE_DATA_DIR", b.path("data"))
+            .args(["run", "--demo", "-o", job.to_str().unwrap(), "--"])
+            .arg(env!("CARGO_BIN_EXE_sonde"))
+            .args(["demo-job", "export.py"])
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .unwrap();
+        assert_eq!(o.status.code(), Some(0));
         let toml_path = b.path("sonde.toml");
         let config = toml_path.to_str().unwrap();
+        let job = job.to_str().unwrap();
         let init = b
-            .json(&["check", s, "--config", config, "--init", "-f", "json"], 0)
+            .json(
+                &["check", job, "--config", config, "--init", "-f", "json"],
+                0,
+            )
             .await;
         holds("check-init", &init);
         assert_eq!(init["runArgs"], "--demo", "{init}");

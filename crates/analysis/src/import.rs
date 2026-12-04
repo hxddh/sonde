@@ -1,5 +1,5 @@
 //! Traffic sonde did not record, read as a run: S3 server access logs,
-//! CloudTrail data events and HAR files. Production traffic gets the same
+//! CloudTrail data events, HAR files and OpenTelemetry traces (OTLP JSON). Production traffic gets the same
 //! operations, findings and charts as a recording, with no proxy in front of
 //! the program. What a source does not carry stays empty: CloudTrail has no
 //! latency, an access log no request headers.
@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::run::{RunFile, RunHeader};
 
+mod otlp;
 mod stream;
 pub use stream::{Saved, Sealed, Spool};
 
@@ -19,6 +20,8 @@ pub enum Source {
     AccessLog,
     CloudTrail,
     Har,
+    /// OpenTelemetry traces, OTLP JSON: an AWS SDK's S3 calls.
+    Otlp,
 }
 
 impl Source {
@@ -27,6 +30,7 @@ impl Source {
             Source::AccessLog => "S3 server access log",
             Source::CloudTrail => "CloudTrail",
             Source::Har => "HAR",
+            Source::Otlp => "OpenTelemetry trace",
         }
     }
 
@@ -36,6 +40,7 @@ impl Source {
             Source::AccessLog => "an S3 server access log",
             Source::CloudTrail => "a CloudTrail file",
             Source::Har => "a HAR",
+            Source::Otlp => "an OpenTelemetry trace",
         }
     }
 }
@@ -47,6 +52,9 @@ pub fn detect(text: &str) -> Option<Source> {
         let head: String = t.chars().take(4096).collect();
         if head.contains("\"format\":\"sonde-run\"") || head.contains("\"format\": \"sonde-run\"") {
             return None;
+        }
+        if otlp::is_otlp(&head) {
+            return Some(Source::Otlp);
         }
         if head.contains("\"Records\"") || head.contains("\"eventSource\"") {
             return Some(Source::CloudTrail);
@@ -65,6 +73,10 @@ pub fn detect(text: &str) -> Option<Source> {
         .map(|_| Source::AccessLog)
 }
 
+/// What a file that is none of the sources is said to be not.
+pub const NOT_A_SOURCE: &str =
+    "not an S3 server access log, CloudTrail file, HAR or OpenTelemetry trace (OTLP JSON)";
+
 /// An import: the run, and what of the source was left out of it.
 #[derive(Debug, Clone)]
 pub struct Imported {
@@ -78,7 +90,8 @@ pub struct Imported {
     /// A HAR's entries for other hosts (a page, its scripts, another
     /// service): no request to S3, and left out.
     pub other_hosts: usize,
-    /// CloudTrail events of other services than S3, left out.
+    /// CloudTrail events of other services than S3 (an OpenTelemetry
+    /// trace's spans of no S3 call), left out.
     pub other_services: usize,
 }
 
@@ -149,7 +162,7 @@ impl Parts {
         if text.trim().is_empty() {
             return Err(format!("{EMPTY}: the file is empty"));
         }
-        let source = detect(text).ok_or("not an S3 server access log, CloudTrail file or HAR")?;
+        let source = detect(text).ok_or(NOT_A_SOURCE)?;
         match self.source {
             Some(first) if first != source => {
                 return Err(format!("{} among {} files", source.a(), first.name()));
@@ -172,6 +185,12 @@ impl Parts {
                 &mut self.hosts,
             )?,
             Source::Har => har(text, &mut malformed, &mut self.other_hosts, &mut self.hosts)?,
+            Source::Otlp => otlp::read(
+                text,
+                &mut malformed,
+                &mut self.other_services,
+                &mut self.hosts,
+            ),
         };
         self.source = Some(source);
         self.records.extend(records);
@@ -182,9 +201,7 @@ impl Parts {
 
     /// The run of everything added, its records numbered in time order.
     pub fn finish(self, name: &str) -> Result<Imported, String> {
-        let source = self
-            .source
-            .ok_or("not an S3 server access log, CloudTrail file or HAR")?;
+        let source = self.source.ok_or(NOT_A_SOURCE)?;
         let mut records = self.records;
         let mut sources = self.sources;
         for r in &mut records {

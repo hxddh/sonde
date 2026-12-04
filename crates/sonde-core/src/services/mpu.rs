@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use futures::stream::{self, StreamExt};
 use s3raw::S3Error;
 use s3raw::xml::{self, LifecycleConfiguration};
@@ -237,7 +236,7 @@ pub async fn scan_inner(
     }
     let total = uploads.len() as u64;
     // 2. sum the parts of each, concurrently (the throttle bounds it)
-    let now = Utc::now();
+    let now = sonde_fmt::clock::now();
     let done = std::sync::atomic::AtomicU64::new(0);
     let rows: Vec<UploadRow> = stream::iter(uploads)
         .map(|u| {

@@ -6,6 +6,7 @@
 import { computed, type ContextMenuEvent, effect, type JSX, List, type ListRef, Text, untracked, View } from "nsh";
 import { isAvailable } from "nsh/desktop";
 import { DEMO_COMMAND, programOf, scrubCommand } from "../command";
+import { now } from "../clock";
 import { clock, day, hm } from "../format";
 import { t } from "../i18n";
 import type { RunInfo } from "../types";
@@ -18,7 +19,7 @@ const DAY = 86400000;
 const DAY_HEAD = 29;
 function dayLabel(iso: string): string {
   const d = new Date(iso);
-  const today = new Date();
+  const today = new Date(now());
   today.setHours(0, 0, 0, 0);
   // rounded: a day of 23 or 25 hours (a clock change) is still a day
   const diff = Math.round((today.getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / DAY);

@@ -26,16 +26,17 @@ function command(cmd: boolean, marker?: string) {
   // a pause first: a trial of it runs long enough to be seen running
   const pause = cmd ? "ping -n 3 127.0.0.1 >NUL" : "sleep 1.5";
   // its README read ten times (a finding: a key read again and again)
-  // (with a marker, a file in the temporary folder, it reads it ten times more on the first run and not again on the
-  // next: the same command, changed behaviour, as a program fixed between two runs — what "Since the run before" is
-  // about, the finding fixed; each shell's form does)
+  // (with a marker, a file in the tour's data folder, fresh each tour: it reads it ten times more on the first run and
+  // not again on the next: the same command, changed behaviour, as a program fixed between two runs — what "Since the
+  // run before" is about, the finding fixed; each shell's form does. Named by the variant, not the time: the command
+  // the pictures show is the same each tour)
   const read = `${curl} -o ${sink} ${url}/demo/README.md`;
   const again = cmd
     ? marker
-      ? `(if not exist %TEMP%\\${marker} (type nul > %TEMP%\\${marker} & for /L %i in (1,1,10) do @${read}))`
+      ? `(if not exist %SONDE_DATA_DIR%\\${marker} (type nul > %SONDE_DATA_DIR%\\${marker} & for /L %i in (1,1,10) do @${read}))`
       : `(for /L %i in (1,1,10) do @${read})`
     : marker
-      ? `(if [ -e /tmp/${marker} ]; then n=0; else n=10; touch /tmp/${marker}; fi; for i in $(seq $n); do ${read}; done)`
+      ? `(if [ -e "$SONDE_DATA_DIR/${marker}" ]; then n=0; else n=10; touch "$SONDE_DATA_DIR/${marker}"; fi; for i in $(seq $n); do ${read}; done)`
       : `for i in 1 2 3 4 5 6 7 8 9 10; do ${read}; done`;
   // a write whose refusal curl never hears (no -f): under faults it breaks
   const put = `${curl} -X PUT --data hello -o ${sink} ${url}/demo/tour/notes.txt && echo wrote notes.txt`;
@@ -90,10 +91,26 @@ for (const v of variants) {
     // the pointer rested where nothing shows a tip (the toolbar's middle), so the last press's button is no longer
     // under it: no tooltip in the picture (where a dialog covers the toolbar, it stays where it was)
     const rest = () => app.hover("id:toolbar").catch(() => {});
-    // (`hovered`: the picture is of what the pointer is over, a slice's tooltip)
+    // the window at rest: pictures taken until two in a row are the same (a tooltip gone, a list or a board laid out,
+    // a chart drawn), not a pause long enough on one machine and short on a loaded one. `take` pictures the window
+    // (the main one's, or Settings'); at most a few seconds: what never rests (a caret) is pictured as it is
+    const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+    const settle = async (take: () => Promise<Uint8Array> = () => app.screenshot()) => {
+      let was = await take();
+      for (let n = 0; n < 30; n++) {
+        // (the next look a few frames on)
+        await app.wait(100);
+        const now = await take();
+        if (same(now, was)) return;
+        was = now;
+      }
+    };
+    // (`hovered`: the picture is of what the pointer is over, a slice's tooltip, which shows once the pointer has
+    // rested on it for the tooltip's own delay: a duration the app lets pass, not a state to wait for)
     const shot = async (name: string, hovered = false) => {
       if (!hovered) await rest();
-      await app.wait(450);
+      else await app.wait(450);
+      await settle();
       await app.screenshot(`${dir}/${v.name}-${name}.png`);
     };
     // a screen of charts: its data arrives after the figures, and a loaded machine may not have drawn its marks yet
@@ -106,29 +123,23 @@ for (const v of variants) {
     const align = async (chart: string) => {
       // (to its top: a drag moves a few points a frame, so a few long ones)
       for (let n = 0; n < 3; n++) await app.scroll("id:time-pane", -1500);
-      await app.wait(500);
+      await settle();
       // (built is not drawn: a small window has a chart built just below its edge, which a hover fails on)
       for (let n = 0; n < 50; n++) {
         if (app.shows(chart)) {
-          await app.wait(300);
+          await settle();
           if (await app.hover(chart).then(() => true, () => false)) break;
         }
         await app.scroll("id:time-pane", 200);
-        await app.wait(150);
+        await settle();
       }
-      await app.wait(500);
+      await settle();
     };
+    // (its data comes after the figures with nothing on screen to say it is coming: the one pause the tour keeps
+    // before a picture, for a board's charts, as no state marks them asked for and not yet in)
     const charts = async (name: string) => {
       await app.wait(1500);
       await app.hover("id:time-pane").catch(() => {});
-      await rest();
-      let was = await app.screenshot();
-      for (let n = 0; n < 6; n++) {
-        await app.wait(400);
-        const now = await app.screenshot();
-        if (now.length === was.length && now.every((b, i) => b === was[i])) break;
-        was = now;
-      }
       await shot(name);
     };
     // The title bar's buttons are reached by their shortcuts: on macOS a
@@ -154,7 +165,8 @@ for (const v of variants) {
           return await app.chooseMenuItem(label);
         } catch (e) {
           if (n > 0) throw new Error(`choosing ${JSON.stringify(label)} from [${items.join(", ")}]: ${e}`);
-          await app.wait(500);
+          // (asked again once the menu that went is gone)
+          await app.waitUntil(() => !app.menu(), { timeout: 2000 }).catch(() => {});
         }
       }
     };
@@ -195,7 +207,7 @@ for (const v of variants) {
       if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
       for (let n = 0; n < 30 && !app.shows(`id:run-list >> text:${name}`); n++) await app.scroll("id:run-list", 800);
       await app.scroll("id:run-list", 800);
-      await app.wait(300);
+      await settle();
       // (its header says its command: the run shown is the one pressed; a press the list's settling undid, again)
       const shown = () => app.shows("id:run-summary") && app.texts().some((x) => x.includes(header));
       for (let n = 0; n < 4 && !shown(); n++) {
@@ -205,16 +217,19 @@ for (const v of variants) {
       await app.waitUntil(shown, { timeout: 10000 });
       if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
       for (let n = 0; n < 30 && !app.shows("id:run-0"); n++) await app.scroll("id:run-list", -800);
-      await app.wait(600);
+      await settle();
     };
     const fixture = () => openRow("nightly-report.sh", "./nightly-report.sh");
 
+    // (the first screen is Welcome in every variant, but the window can show the list of runs a moment before it,
+    // while the app reads its folders: a picture at rest is no proof of it; its demo button is)
+    await app.waitFor("id:welcome-demo", { timeout: 30000 });
     await shot("01-welcome");
     // the demo, in one press: its job run, its run open on its first diagnosis, its fix in the inspector (the line that
     // sent it, the code for the program's own SDK, Apply)
     // (on Windows the real cursor moves on a focus change and can cancel a simulated press: pressed again only while
     // the welcome is still there and its button is not at work, as openRow does)
-    const took = () => !app.shows("id:welcome") || !app.enabled("id:welcome-demo");
+    const took = () => !app.shows("id:welcome-demo") || !app.enabled("id:welcome-demo");
     for (let n = 0; n < 4 && !took(); n++) {
       await app.press("id:welcome-demo");
       await app.waitUntil(took, { timeout: 4000 }).catch(() => {});
@@ -249,7 +264,7 @@ for (const v of variants) {
     // the script said which machine: no second guess is owed
     const sure = os !== "";
     await app.clear("id:run-command");
-    const marker = `sonde-tour-${v.name}-${Date.now()}`;
+    const marker = `tour-${v.name}`;
     await enter(app, "id:run-command", command(cmd, marker));
     // (the button follows the field a frame later)
     await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
@@ -262,7 +277,9 @@ for (const v of variants) {
     };
     await ended();
     // (the other shell's form, should the sample not have said and the first have reached no store)
-    if (!sure && (await app.wait(1500), app.shows("id:run-no-requests"))) {
+    // (ended: its view, or what to point at sonde)
+    if (!sure) await app.waitUntil(() => app.shows("id:run-no-requests") || app.shows("id:run-summary"), { timeout: 10000 }).catch(() => {});
+    if (!sure && app.shows("id:run-no-requests")) {
       await app.press("id:nav-runs");
       await app.clear("id:run-command");
       await enter(app, "id:run-command", command(!cmd, marker));
@@ -308,10 +325,10 @@ for (const v of variants) {
       } else if (app.shows("id:history-pane")) {
         await app.scroll("id:history-pane", 300);
       }
-      await app.wait(500);
+      // (what is on screen next: the verdict to press, or the trial's run)
+      await app.waitUntil(() => app.shows("id:trial-note") || app.shows("id:trial-slowdown"), { timeout: 1000 }).catch(() => {});
     }
     await app.waitFor("id:trial-note", { timeout: 20000 });
-    await app.wait(600);
     await shot("02i-trial-run");
     // the run under faults over its clean run, on its Time pane: the committed run's slowdown trial, opened as the
     // tour's was, from the run's History
@@ -322,7 +339,6 @@ for (const v of variants) {
     await app.waitFor("id:trial-note", { timeout: 20000 });
     await app.press("id:run-pane-mode-time");
     await app.waitFor("id:time-pane");
-    await app.wait(900);
     await charts("02j-trial-time");
     await app.press("id:trial-open-clean");
     await app.waitFor("id:trial-note", { state: "gone", timeout: 20000 });
@@ -339,11 +355,9 @@ for (const v of variants) {
     await app.waitFor("id:run-summary", { timeout: 10000 });
     await app.press("id:signal-errors");
     await app.waitFor("id:time-pane");
-    await app.wait(900);
     await align("id:chart-errors");
     await charts("02c-errors");
     await app.press("id:signal-latency");
-    await app.wait(700);
     // (the committed run has a large object: its first byte against the rest has a chart; the board builds it as it
     // comes into view)
     await align("id:chart-firstByte");
@@ -352,12 +366,11 @@ for (const v of variants) {
     await go("runs");
     // (back on Operations: the example opens on the pane the run was left on, and has no History of its own)
     await app.press("id:run-pane-mode-operations");
-    await app.wait(500);
+    await app.waitFor("id:operations", { timeout: 10000 });
     const wal = v.lang ? "text:查找最新的 WAL：探测了编号 1–128" : "text:looked for the newest WAL: probed ids 1–128";
     // the example, from its one door after the welcome: the palette (read off the interface's thread: there once its
     // header is; the example opened from its row when the list's settling undid the press)
     await fromPalette("example", "Open the example", "打开示例");
-    await app.wait(900);
     // (a press the list's settling undid: the example opened from its row instead)
     if (!(await app.waitFor(wal, { timeout: 5000 }).then(() => true, () => false))) {
       await openRow("gen-slatedb", "gen-slatedb s3://slate");
@@ -400,9 +413,10 @@ for (const v of variants) {
     if (strip === "id:time-shape") {
       await app.press("id:run-pane-mode-time");
       await app.waitFor("id:time-pane");
-      await app.wait(900);
     }
     await app.waitFor(strip);
+    // (the shape drawn where it will stay: pressed where the picture shows it)
+    await settle();
     await app.hover(strip);
     await app.press(strip);
     await shot("03f-slice", true);
@@ -411,7 +425,6 @@ for (const v of variants) {
     await app.press("id:run-pane-mode-time");
     await app.waitFor("id:time-pane");
     // the board's charts draw themselves in: the picture is of them drawn
-    await app.wait(900);
     await charts("03g-time");
     // a slice chosen on the strip is the Time pane's too (its one chip): let go, the charts below are of the whole run
     // (the shape's middle may be a slice where no request began: then none was chosen)
@@ -434,10 +447,11 @@ for (const v of variants) {
     // (34.7: a run that cost under a cent has no such chart; the flows come after it)
     for (let i = 0; i < 40 && !app.shows("id:cost-time-chart") && !app.shows("id:flows-chart"); i++) {
       await app.scroll("id:time-pane", 300);
-      await app.wait(50);
+      // (the chart it brought built)
+      await app.waitUntil(() => app.shows("id:cost-time-chart") || app.shows("id:flows-chart"), { timeout: 50 }).catch(() => {});
     }
     if (app.shows("id:cost-time-chart")) {
-      await app.wait(500);
+      await settle();
       await app.hover("id:cost-over-time");
       await app.hover("id:cost-time-chart >> role:header");
       await app.scroll("id:time-pane", 60);
@@ -449,31 +463,28 @@ for (const v of variants) {
     await charts("03l-flows");
     // a signal pressed in the header brings its chart into view: latency's bands, then bytes each way
     await app.press("id:signal-latency");
-    await app.wait(700);
     await charts("03m-latency");
     // bytes, from the header's line of figures, the board at its top (should a narrow pane's line have no room for it,
     // the sidebar is put away for it, and taken back after; putting it away moves the board, so it goes back to its top)
     const top = async () => {
       await app.scroll("id:time-pane", -10000);
-      await app.wait(500);
+      await settle();
     };
     await top();
     const narrow = !app.shows("id:signal-bytes");
     if (narrow) {
       await app.keyboard.press("mod+b");
       await app.waitFor("id:sidebar", { state: "gone" });
-      await app.wait(600);
+      await settle();
       await top();
     }
     await app.waitFor("id:signal-bytes").catch(() => {
       throw new Error("the bytes signal is not in the run's header, the sidebar put away: its chart cannot be opened from it");
     });
     await app.press("id:signal-bytes");
-    await app.wait(700);
     await charts("03n-bytes");
     // (errors from the same header, before the sidebar comes back: its return lays the pane out anew)
     await app.press("id:signal-errors");
-    await app.wait(700);
     await charts("03o-errors");
     if (narrow) {
       await app.keyboard.press("mod+b");
@@ -493,7 +504,7 @@ for (const v of variants) {
     }
     await app.waitFor("id:run-change", { timeout: 10000 });
     // (the two runs' profiles arrive after the change: a picture taken at once showed the charts empty)
-    await app.wait(1500);
+    await app.waitFor("id:compare-by-kind", { timeout: 10000 });
     await charts("03p-compare");
     await app.press("id:compare-back");
 
@@ -511,12 +522,11 @@ for (const v of variants) {
     await shot("04-store");
     await app.press("id:bucket-demo");
     await app.waitFor("text:README.md", { timeout: 10000 });
-    // the cards fill in as their scans finish
-    await app.wait(2500);
+    // the cards fill in as their scans finish: once Activity's button (there while sonde is at work) has gone
+    await app.waitFor("id:activity-open", { state: "gone", timeout: 15000 });
     await shot("04b-objects");
     await app.press("text:README.md");
     await app.waitFor("id:object-detail");
-    await app.wait(600);
     await shot("04c-object");
     await app.press("id:store-section-multipart");
     await app.waitFor("id:lifecycle-verdict", { timeout: 10000 });
@@ -548,7 +558,6 @@ for (const v of variants) {
     // why the bucket is this big
     await app.press("id:store-section-capacity");
     await app.waitFor("id:du-findings", { timeout: 15000 });
-    await app.wait(600);
     await charts("04g-capacity");
     // a table format's layout, decoded (the bucket that holds some, then its Layouts section)
     await app.press("id:store-section-browse");
@@ -571,7 +580,7 @@ for (const v of variants) {
     const settings = async (name: string) => {
       // (the pointer off the button last pressed, onto the tabs' bar: no tooltip in the picture)
       await app.hover("id:settings-tabs").catch(() => {});
-      await app.wait(450);
+      await settle(() => app.window("settings").screenshot());
       await app.window("settings").screenshot(`${dir}/${v.name}-${name}.png`);
     };
     await app.keyboard.press("mod+,");
@@ -584,7 +593,6 @@ for (const v of variants) {
     await app.waitFor("id:endpoint-form");
     // the form is a card in place: there once its foot is
     await app.waitFor("id:ep-save");
-    await new Promise((r) => setTimeout(r, 500));
     await settings("05d-endpoint-form");
     await app.press("id:ep-cancel");
     await app.window("settings").pressClose();
