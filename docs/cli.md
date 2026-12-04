@@ -58,14 +58,14 @@ runs (by its name, else recorded in its folder or below): `check` of another's s
 |---|---|
 | `sonde runs [-f json]` | Runs, newest first, with those written elsewhere with `-o` (by their path; never pruned): program (name, else command; cut in the middle to the terminal's width), the client that sent its requests (from their user agents: `boto3`, `Lance`, `Iceberg (pyiceberg)`; two when each sent a tenth), requests, duration, errors, the program's exit code (blank when not known: `run --listen`, a replay, an import; a table leaves the column out when none is known), worst trial verdict. |
 | `sonde runs prune --keep N [--yes]` | Delete all but the newest N (baselines kept): a dry run (exit 4 when it would delete any), then `--yes`. |
-| `sonde show [FILE] [--since RUN] [--requests] [--errors] [--all] [--by DIM] [--app] [-f json]` | The summary, the whole plan (`run` says it on a program's first run): head line (requests, and operations when they are not nearly the requests; SDK, endpoint, duration, cost from a cent and [a month](#money-a-month), errors, not found); where the time went (`time 1.13 s: your program's own …`: the program's own, the round trips with their count and median, the bytes when moving them took most; said indicative on the demo store; a trial's requests sonde held or answered said apart; not for an import nor a run with no command, `--listen`); the diagnoses, what is wrong first (a warning that saves nothing: a lost update, a trial that broke), then those that save the most time, then money, then requests: a finding that shares a root cause with a diagnosis's headline (half of each one's objects the other's) is one with it, with one saving (time of the run, money beside it from a cent, a month's too) and one fix; requests one after another join the diagnosis that owns them (`and send the other N requests 8 at once`), unless at once saves more than its headline. The first in full (its saving, its other findings, code lines `at file:line`, the fix for the detected SDK), the others a line each with their first code line (`--all`: each in full); with two diagnoses or more, their total, `in all (N findings): …`; one table by kind of request (requests, errors, p95, waiting and its share, cost share from a cent; `*` under 20 requests when others have more; none for a run of fewer than 10 requests but with `--all`); the change since the program's run before. |
+| `sonde show [FILE] [--since RUN] [--requests] [--errors] [--all] [--by DIM] [--app] [-f json]` | The summary, the whole plan (`run` says it on a program's first run): head line (requests, and operations when they are not nearly the requests; SDK, endpoint, duration, cost from a cent and [a month](#money-a-month), errors, not found); where the time went (`time 1.13 s: your program's own …`: the program's own, the round trips with their count and median, the bytes when moving them took most; said indicative on the demo store; a trial's requests sonde held or answered said apart; not for an import nor a run with no command, `--listen`); the diagnoses, what is wrong first (a warning that saves nothing: a lost update, a trial that broke), then those that save the most time, then money, then requests: a finding that shares a root cause with a diagnosis's headline (half of each one's objects the other's) is one with it, with one saving (time of the run, money beside it from a cent, a month's too) and one fix; requests one after another join the diagnosis that owns them (`and send the other N requests 8 at once`), unless at once saves more than its headline. The first in full (its saving, its other findings, code lines `at file:line`, the fix for the detected SDK), the others a line each with their first code line (`--all`: each in full); with two diagnoses or more, their total, `in all (N findings): …`; one table by kind of request (requests, errors, p95, waiting and its share, cost share from a cent; `*` under 20 requests when others have more; none for a run of fewer than 10 requests but with `--all`); the change since the program's run before. First, [what limits the run](#what-limits-a-run); a busy prefix near throttling; with `--all`, the slowest requests and a table by caller. |
 | ↳ `--all` | Each operation on its line first; the table with p50 and max and every kind; the four signals (rate, errors, latency, bytes), first byte, cost and the prefixes past half of S3's request limit. |
 | ↳ `--requests` | Each request on its line, then the summary. Past 2,000 lines: the first and last hundred and a count (`--all` prints all). `-f json`: the requests whole, left out otherwise. |
 | ↳ `--errors` | Only the operations (or `--requests`) that failed, no summary (JSON: `operations`, `requests`; the summary stays the run's). |
 | ↳ `--since RUN` | The change since RUN in place of the run before: requests, waiting and cost; each kind of request that moved (unchanged ones counted); each finding fixed, less, more or new ([fix loop](#the-fix-loop)), read only (the program's kept findings are not changed). Two runs of different programs compare by figures only; a run that failed or recorded nothing, likewise (said). The endpoints named when they differ. `-f json`: `since`. |
 | ↳ `--by kind\|prefix\|size\|caller\|key` | The requests split instead of the table by kind: requests, errors and share, p50, p95, p99, waiting share (not for an imported log, whose waiting is not known), cost per group (most waiting first; past 12, `other`); `-f json` adds each group's bytes sent and read (`bytesUp`, `bytesDown`). `caller`: the code that sent them; an imported log's, who sent them (the access log's requester, the CloudTrail identity). `key`: each object (bucket/key; a listing, its prefix), the hot keys first. Size bands: `0 B`, `< 64 KiB`, `64 KiB-1 MiB`, `1-8 MiB`, `8 MiB+` (the larger of sent and received). Then one sentence: where the slow requests (the slowest tenth, at or over p90; 3 at least) concentrate, narrowed by prefix, size or kind when one holds most of them, and where the cost does (`80% of the slow requests (over 120 ms) are under b/wal/, over 8 MiB.`). A group is named when it holds half of them and 1.5× its share of the requests. `-f json`: [show-by](schemas/show-by.schema.json). |
 | ↳ `in all (N findings)` | The findings' total: the run recomputed without the requests they name (findings naming none are left out, and the line says which count). |
-| ↳ `-f json` | The answer, lean, its size not growing with the run: `run`, `summary`, `operationsTotal`, `waiting`, `cost`, `month`, `time`, `whatIf`, `diagnoses` (each with all an agent acts on: `kind`, `text`, `at` its code lines, the `fix` for the run's SDK, what it saves), `verify` (the command that records the program again, as it was run: `--url URL`, `-e`, a trial's `--same-place` and `--fault`s, and a run written with `-o` beside it under the next name), `signals` (retries, throttling and the store's other signals), `since` (null on a program's first run; each finding said once, in `since.findings`; the kinds and prefixes that moved with `--since`), `trials`. No display phrases; times to 0.1 ms, other figures to 6 significant digits. `--all` adds `findings` (each whole: its operations, each SDK's fix) and every operation; `--errors` the failed operations; `--requests` the requests, streamed. Every field: [show](schemas/show.schema.json); what an agent reads: [agents.md](agents.md). A trial's run says first that its faults were sonde's. |
+| ↳ `-f json` | The answer, lean, its size not growing with the run: `run`, `summary`, `operationsTotal`, `waiting`, `cost`, `month`, `time`, `limit`, `tail`, `headroom`, `ledger` ([what limits a run](#what-limits-a-run)), `whatIf`, `diagnoses` (each with all an agent acts on: `kind`, `text`, `at` its code lines, the `fix` for the run's SDK, what it saves), `verify` (the command that records the program again, as it was run: `--url URL`, `-e`, a trial's `--same-place` and `--fault`s, and a run written with `-o` beside it under the next name), `signals` (retries, throttling and the store's other signals), `since` (null on a program's first run; each finding said once, in `since.findings`; the kinds and prefixes that moved with `--since`), `trials`. No display phrases; times to 0.1 ms, other figures to 6 significant digits. `--all` adds `findings` (each whole: its operations, each SDK's fix) and every operation; `--errors` the failed operations; `--requests` the requests, streamed. Every field: [show](schemas/show.schema.json); what an agent reads: [agents.md](agents.md). A trial's run says first that its faults were sonde's. |
 | `sonde check [FILE] [options] [-f json\|markdown\|github]` | A run against a budget, a baseline and its trials. Exit 1 when its program failed, nothing reached sonde, over budget, over the baseline, or a trial broke. [Details](#sonde-check). |
 | `sonde share [[BEFORE] FILE] [--baseline FILE\|auto\|URL] [-o FILE [--force]] [--redact]` | One HTML file (default `./<run>.html`; refused when there unless `--force`, as every `-o` file is): the app's views read-only — figures, findings, operations, output, the Time pane with every chart, a request in full — the viewer and the run in the file, nothing fetched (it opens from a disk as from a web server); it holds what the run holds, so share it as you would the run. Titled by the program. Two runs, or `--baseline` (as `check` takes it): it opens on what changed (the app's Compare: figures before and after, kinds and prefixes that changed, the two over time, latency, findings gone and new). `--redact`: bucket and key names become tokens (same name, same token; layout names, extensions, dates and short or zero-padded numbers kept, [an id made of digits not](security.md#shared-runs)); only the headers analysis reads kept, what names a thing in them a token (a copy's source, a caller, a call id) and a user agent its SDK or engine alone; other headers, bodies, URLs, request ids, output, arguments and the compared run's file name dropped. |
 
@@ -173,8 +173,10 @@ never load half of one.
 ## Findings
 
 Each finding is one of these kinds (`kind` in JSON, what `[check] expect` names), with what it saves (requests, time,
-money a month), the line that sent it and the fix. The time a finding saves is its requests' part of the waiting: each
+money a month), the line that sent it and the fix. The time a finding saves is its requests' part of the waiting,
+attributed (`≈273 ms of 739 ms attributed`; `basis: derived` in JSON): each
 moment with requests in flight split evenly among them (alone, a request's own time; one of eight at once, an eighth); a poll saves none, its loop waiting as long. Requests whose bytes are read still, in fewer requests (`obs.smallreads`), save their round trips alone: each one's part up to its first byte, not the time its body took to arrive (all of it when the run does not say when the first byte came). Small files written as fewer (`obs.small`) save at most their whole waiting: a PUT's first byte comes once its body is sent, so its upload is not told apart (for objects under 64 KiB, a small part).
+Beside it, a modelled range of what the run would take without them ([replayed](#what-limits-a-run)).
 The findings' fix: the [engine's setting](#engine-settings) when an engine sent its
 requests, else the code for the SDK that sent them (boto3, Java, Go, JavaScript, Rust's object_store and AWS SDK;
 each checked as code against its SDK, [tools/fix-check](../tools/fix-check/README.md)):
@@ -221,6 +223,42 @@ finds it there). No SDK code is offered for a program that does not call the SDK
 
 Polars, pyiceberg and delta-rs (besides its `vacuum`) have no setting that acts on these findings, so they get none;
 nor do Hudi and Paimon yet.
+
+## What limits a run
+
+`show` (and `run`) says first what limits the run: the one thing most of its time went to, and its share
+(`limited by round trips one after another: 65% of the run's time in 91 requests, about one at a time`; `limit` in
+JSON). The run's time is split by each request's part of the waiting ([attributed](#findings)), each part split at
+its first byte: the program's own (no request in flight), waiting for first bytes, transfer, throttled, other
+failures. Waiting for first bytes over many requests about one at a time (under 1.5 in flight on average) is
+`roundTrips`; with the client at its most in flight (4 or more) half its waiting or more, `concurrency`. Under half
+of the run's time, and another within a tenth of it, both are said (`no one limit`). A run timed to the second (an
+imported log's) or with no time accounted for says it cannot tell.
+
+Figures say what they rest on (`basis` in JSON): `measured` (counted or timed: requests, bytes, a run's time),
+`derived` (from what was measured by a rule: the waiting attributed, a request's price) or `modelled` (a model of
+what would happen, as a range `low`–`high`).
+
+**Replayed** (modelled): the run replayed without a finding's requests, everything else as it was. It is shorter by
+at least the moments only those requests were in flight (`low`; of a request whose bytes are read still, its part up
+to its first byte) and at most their attributed part of the waiting (`high`): what ran beside them is assumed to take
+as long without them, the program's own time to stay, and the requests left not to move into the gaps. Requests one
+after another sent 8 at once: at least the waiting less twice the 8-at-once time (half the concurrency won), at most
+the attributed saving. `replayed without them: the run in 466 ms–590 ms, not 739 ms` (`simulated` in JSON).
+
+**The slowest** (`--all`; `tail` in JSON): of a run of 50 requests or more, the slowest hundredth (5 at least), their
+time split as measured: up to the first byte (the connection, TLS and the store's own time, not timed apart), transfer,
+failed attempts, and how many opened a new connection.
+
+**A busy prefix** (`headroom` in JSON): of a prefix with 20 requests or more, the multiple of its load at which it
+would reach S3's documented rate per prefix (5,500 reads, 3,500 writes a second): as its busiest second (`low`) to its
+steady rate (`high`); throttled already, the rate it was throttled at. Modelled: S3 partitions keys as it sees fit and
+does not say how, so a busy prefix hints at a hot partition, it does not prove one. Said when it is throttled or would
+be under 10× (each with `--all`).
+
+**Who sent what** (`--all`; `ledger` in JSON): each place in the program's code ([which code](#which-code-sent-a-request);
+an imported log's requester) with its requests, bytes each way, attributed time, errors, cost and the findings naming
+it: the busiest 12 (`show --by caller` splits them all).
 
 ## The fix loop
 
@@ -288,7 +326,10 @@ sonde is not fixed, and it is never the run before. Runs that end out of
 order (several at once) each add their findings; an older run changes nothing a newer one said.
 
 Measured, of a finding: of the requests it named, those the later run no longer sends (by kind and key:
-`savedRequests`); predicted: the time its plan said acting on it saves (`predicted.ms`).
+`savedRequests`); predicted: the time its plan said acting on it saves (`predicted.ms`, and its replayed range
+`predicted.low`–`high`). With fixes counted, the run's time moved is weighed against the prediction added up
+(`predicted 120 ms–273 ms less for the 1 finding fixed (273 ms attributed); measured 190 ms less: within the prediction`,
+`since.change.calibration` in JSON): within it, under, over, or within the runs' noise and not told apart.
 Each program's findings (open, less, fixed with its saving) and its last runs' times are kept in its runs folder's index (a run written with `-o` in the runs folder's, as `sonde runs` lists it: its runs before are found the same way with `-o` or without), brought up
 to date by `run`, `show` and the app when they read the program's newest run. `run`, `show` (`since` in JSON;
 `--since` too) and `check -f markdown` say a run's findings the same way.

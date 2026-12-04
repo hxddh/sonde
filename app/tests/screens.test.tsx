@@ -473,28 +473,34 @@ test("a run's plan: a diagnosis a line with the time it saves, its other finding
       ...(await view(path)),
       observations: [head, member, other],
       diagnoses: [
-        { id: "dx-1", findings: [0, 1], identities: [head.identity, member.identity], savesMs: 680, saving: [{ key: "obs.savesWall", args: { time: "680 ms", wall: "1.13 s", pct: "60" } }], savingText: "≈680 ms of 1.13 s (60%)" },
+        { id: "dx-1", findings: [0, 1], identities: [head.identity, member.identity], savesMs: 680, saving: [{ key: "obs.savesWall", args: { time: "680 ms", wall: "1.13 s", pct: "60" } }], savingText: "≈680 ms of 1.13 s attributed (60%)", basis: "derived", simulated: { low: 400, high: 680, basis: "modelled" } },
         { id: "dx-2", findings: [2], identities: [other.identity] },
       ],
       time: { wallMs: 1130, ownMs: 300, waitingMs: 830, phrases: [], text: "time 1.13 s: your program's own 300 ms (27%) · S3 round trips 830 ms (50 requests, median 4 ms)" },
+      limit: { kind: "roundTrips", share: 0.7, ms: 791, wallMs: 1130, phrases: [{ key: "limit.roundTrips", args: { pct: "70", n: "50", s: "s", median: "4 ms" } }], text: "limited by round trips one after another: 70% of the run's time in 50 requests, about one at a time (median 4 ms)" },
     }),
   };
   const app = await open("../App.tsx", { ...desktop, modules: { [NATIVE]: modules } });
   await openExample(app);
   await app.waitFor("id:observation-0", { timeout: 10000 });
-  // the run's sentence is its time account
+  // what limits it, said first; then the run's sentence, its time account
+  expect(app.shows("id:run-limit")).toBe(true);
+  expect(app.shows("text:/^Limited by round trips one after another: 70% of the run's time in 50 requests/")).toBe(true);
   expect(app.shows("text:/^Time 1\\.13 s: your program's own/")).toBe(true);
   // two diagnoses, not three findings: each a line, the first with the time it saves
   expect(app.shows("id:observation-1")).toBe(true);
   expect(app.shows("id:observation-2")).toBe(false);
   expect(app.shows("id:observation-saving-0")).toBe(true);
-  expect(app.shows("text:≈680\u00a0ms of 1.13\u00a0s (60%)")).toBe(true);
+  expect(app.shows("text:≈680\u00a0ms of 1.13\u00a0s attributed (60%)")).toBe(true);
   expect(app.shows("text:50 small objects read one by one")).toBe(false);
   // chosen: its other finding under it, its operations narrowed (the table's chip, the one place), its fix in the inspector
   await app.press("id:observation-0");
   await app.waitFor("id:inspector >> id:fix", { timeout: 10000 });
   expect(app.shows("id:diagnosis-also")).toBe(true);
   expect(app.shows("text:50 small objects read one by one")).toBe(true);
+  // beside the time attributed, the run replayed without them: modelled, a range
+  expect(app.shows("id:fix-replayed")).toBe(true);
+  expect(app.shows("text:/^Replayed without them: the run in 450\u00a0ms–730\u00a0ms, not 1\\.13\u00a0s \\(modelled\\)$/")).toBe(true);
   expect(app.shows("id:clear-filter")).toBe(true);
   // the program's own SDK's fix alone, the others behind a small menu
   expect(app.shows("id:fix-code >> text:/java fix/")).toBe(true);

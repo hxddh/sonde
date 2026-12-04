@@ -2424,15 +2424,18 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
         "{first}"
     );
     for said in [
+        // what limits it, first
+        "\n  limited by round trips one after another: 65% of the run's time in 91 requests, about one at a time (median 3.3 ms)\n  first request to last 739 ms",
         "  first request to last 739 ms: your program's own 250 ms (34%) · waiting on the store 489 ms (91 requests, median 3.3 ms)",
         // sent at once saves more than dropping the HEADs: its own change, first
         "! 85 requests ran one after another for 587 ms",
-        "    saving: ≈273 ms of 739 ms (37%)",
+        "    saving: ≈273 ms of 739 ms attributed (37%)",
+        "    replayed without them: the run in 466 ms–590 ms, not 739 ms (modelled)",
         "    at etl.py:14 <module> (20 requests)",
         "    fix for boto3:",
         "      with ThreadPoolExecutor(8) as pool:",
-        "the GET alone answers both · ≈65 ms of 739 ms (9%) (at etl.py:19 <module>)",
-        " · ≈50 ms of 739 ms (7%) (at etl.py:33 <module>)",
+        "the GET alone answers both · ≈65 ms of 739 ms attributed (9%) (at etl.py:19 <module>)",
+        " · ≈50 ms of 739 ms attributed (7%) (at etl.py:33 <module>)",
     ] {
         assert!(first.contains(said), "no {said:?} in:\n{first}");
     }
@@ -2444,6 +2447,17 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
         "{first}"
     );
     assert!(!first.contains("since the run before"), "{first}");
+    assert!(!first.contains("time (attributed)"), "{first}");
+    // with --all, who in the program sent what, and where the slowest went
+    let all = stdout(&sonde(t.path(), &["show", runs[0], "--all"]));
+    for said in [
+        "caller              requests  bytes                time (attributed)  errors  findings",
+        "etl.py:29 <module>  7         24.0 MiB ↑ 611 B ↓   164 ms",
+        "etl.py:22 <module>  20        40.0 KiB ↓           68 ms                      2",
+        "  the slowest 5 requests (",
+    ] {
+        assert!(all.contains(said), "no {said:?} in:\n{all}");
+    }
     assert!(shown[1].contains("since the run before (etl-1-base)"));
     let third = &shown[2];
     assert!(

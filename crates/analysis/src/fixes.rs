@@ -1119,6 +1119,14 @@ pub struct WhatIf {
     pub of_findings: usize,
     /// The kinds of the findings counted (`obs.hot`), as they are named.
     pub counted: Vec<String>,
+    /// What its figures rest on: the run's requests counted, its waiting
+    /// attributed ([`crate::depth::DERIVED`]).
+    pub basis: &'static str,
+    /// The time the run replayed without them is shorter by, the least and
+    /// the most (the waiting saved): modelled. None when its times are not
+    /// known or it saves no time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub simulated: Option<crate::depth::Range>,
 }
 
 /// A run's requests as its findings are weighed against them, worked out
@@ -1130,7 +1138,10 @@ pub struct Reckoning<'a> {
     /// Whether the run's times are known: an imported log's are to the second.
     pub timed: bool,
     pub(crate) by_id: crate::episode::RecordsById<'a>,
-    waits: Vec<f64>,
+    pub(crate) waits: Vec<f64>,
+    /// Its timeline's order, for a replay of it without some requests
+    /// ([`crate::depth::alone_ms`]): none when its times are not known.
+    pub(crate) orders: Option<crate::depth::Orders>,
 }
 
 impl<'a> Reckoning<'a> {
@@ -1144,7 +1155,30 @@ impl<'a> Reckoning<'a> {
                 true => crate::profile::waits_ms(records),
                 false => Vec::new(),
             },
+            orders: timed.then(|| crate::depth::Orders::of(records)),
         }
+    }
+
+    /// Of request `i`'s time, the part that goes with it: all of it, or of
+    /// one whose bytes are read still, its round trip ([`Reckoning::round_trip`]).
+    fn part(&self, i: usize, keeps_bytes: bool) -> f64 {
+        let r = &self.records[i];
+        match (keeps_bytes, r.first_byte_ms.get()) {
+            (true, Some(first)) if r.latency_ms > 0.0 => (first / r.latency_ms).clamp(0.0, 1.0),
+            _ => 1.0,
+        }
+    }
+
+    /// The least the run replayed without the requests at `gone` (their
+    /// places, sorted, each with the part of it that goes) is shorter by,
+    /// in ms ([`crate::depth::alone_ms`]): none when its times are not known.
+    fn replayed(&self, gone: &[(u32, f32)]) -> Option<f64> {
+        let orders = self.orders.as_ref()?;
+        let part = |i: usize| {
+            gone.binary_search_by_key(&(i as u32), |g| g.0)
+                .map_or(0.0, |at| gone[at].1 as f64)
+        };
+        Some(crate::depth::alone_ms(self.records, orders, &part))
     }
 
     /// The time the run saves without these requests: their parts of its
@@ -1220,6 +1254,20 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
                     false => r.waited(gone),
                 };
                 o.saves_ms = (ms.min(r.profile.waiting_ms) * 10.0).round() / 10.0;
+                // replayed without them: the moments they alone were in flight
+                let mut gone: Vec<(u32, f32)> = o
+                    .saved_ids
+                    .iter()
+                    .filter(|id| !kept.contains(id))
+                    .filter_map(|id| r.by_id.place(id))
+                    .map(|i| (i as u32, r.part(i, o.keeps_bytes) as f32))
+                    .collect();
+                gone.sort_unstable_by_key(|g| g.0);
+                gone.dedup_by_key(|g| g.0);
+                o.simulated = r
+                    .replayed(&gone)
+                    .filter(|_| o.saves_ms > 0.0)
+                    .map(|low| crate::depth::Range::ms(low, o.saves_ms));
             }
             if let Some(s) = time_saved(o.saves_ms, r.profile.wall_ms) {
                 o.saving_text = Some(s.en());
@@ -1288,6 +1336,14 @@ pub struct Diagnosis {
     pub saves_cost: f64,
     #[serde(skip_serializing_if = "is_zero_n")]
     pub saves_requests: usize,
+    /// What they rest on: the run's requests counted, its waiting
+    /// attributed ([`crate::depth::DERIVED`]); none when it saves nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub basis: Option<&'static str>,
+    /// The time the run replayed without its requests is shorter by, the
+    /// least and the most (`saves_ms`): modelled ([`what_if`]'s).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub simulated: Option<crate::depth::Range>,
     /// The saving said: time of the run, money beside it from a cent (a
     /// month's, when the run says its runs a month), else the requests.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1447,16 +1503,22 @@ pub fn diagnose(
         .zip(serial_of)
         .map(|(g, serial)| {
             let members: Vec<&Observation> = g.iter().map(|&i| &findings[i]).collect();
-            let (ms, cost, requests) = match members.as_slice() {
-                [one] => (one.saves_ms, one.saves_cost, one.saves_requests),
+            let (ms, cost, requests, simulated) = match members.as_slice() {
+                [one] => (
+                    one.saves_ms,
+                    one.saves_cost,
+                    one.saves_requests,
+                    one.simulated,
+                ),
                 _ => match what_if_of(r, &members, members.len()) {
                     Some(w) => (
                         w.waiting_ms
                             .map_or(0.0, |(a, b)| ((a - b) * 10.0).round() / 10.0),
                         ((w.cost.0 - w.cost.1) * 1e9).round() / 1e9,
                         w.requests.0 - w.requests.1,
+                        w.simulated,
                     ),
-                    None => (0.0, 0.0, 0),
+                    None => (0.0, 0.0, 0, None),
                 },
             };
             let mut ids: Vec<&str> = members.iter().map(|o| o.identity.as_str()).collect();
@@ -1507,6 +1569,8 @@ pub fn diagnose(
                 saves_ms: ms,
                 saves_cost: cost,
                 saves_requests: requests,
+                basis: (ms > 0.0 || cost > 0.0 || requests > 0).then_some(crate::depth::DERIVED),
+                simulated: simulated.filter(|_| timed),
                 saving: Vec::new(),
                 saving_text: String::new(),
                 rest: None,
@@ -1744,6 +1808,18 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
                 false => *w,
             })
             .sum::<f64>();
+    // the run replayed without them: the least it is shorter by
+    let mut least = timed
+        .then(|| {
+            let parts: Vec<(u32, f32)> = marks
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| gone(**m) && **m & TIMED != 0)
+                .map(|(i, m)| (i as u32, r.part(i, still_read(*m)) as f32))
+                .collect();
+            r.replayed(&parts)
+        })
+        .flatten();
     let is_gone = |id: &&u64| r.by_id.place(id).is_some_and(|i| gone(marks[i]));
     for o in saving.iter().filter(|o| timed && o.saves_requests == 0) {
         // its figure was reckoned with every one of its requests: those
@@ -1760,6 +1836,10 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
             continue;
         }
         waiting -= ms.min(waiting.max(0.0));
+        // (its own least, in the same part)
+        if let (Some(l), Some(own)) = (least.as_mut(), o.simulated) {
+            *l += own.low * ms / o.saves_ms.max(1e-9);
+        }
         counted.push(o);
     }
     // a finding that saves bytes alone (ranges read for a whole object):
@@ -1789,7 +1869,13 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
         .filter(|r| crate::profile::billed(r))
         .map(crate::profile::out_bytes)
         .sum();
+    let waiting = waiting.clamp(0.0, profile.waiting_ms);
+    let simulated = least
+        .filter(|_| profile.waiting_ms - waiting > 0.0)
+        .map(|low| crate::depth::Range::ms(low, profile.waiting_ms - waiting));
     Some(WhatIf {
+        simulated,
+        basis: crate::depth::DERIVED,
         requests: (records.len(), left().count()),
         bytes_out: (
             profile.cost.transfer.bytes,
@@ -1797,7 +1883,7 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
                 .saturating_sub(fewer_bytes)
                 .min(profile.cost.transfer.bytes),
         ),
-        waiting_ms: timed.then(|| (profile.waiting_ms, waiting.clamp(0.0, profile.waiting_ms))),
+        waiting_ms: timed.then_some((profile.waiting_ms, waiting)),
         cost: (profile.cost.amount, cost.clamp(0.0, profile.cost.amount)),
         currency: profile.cost.currency.clone(),
         findings: counted.len(),
@@ -2180,6 +2266,10 @@ mod tests {
         assert_eq!(w.requests, (9, 6));
         // 195 ms of waiting, of which the three HEADs were 6: not a third of it
         assert_eq!(w.waiting_ms, Some((195.0, 189.0)));
+        // each HEAD was alone in flight: replayed without them, the run is
+        // shorter by all of their time, as much as is attributed to them
+        assert_eq!(w.basis, crate::depth::DERIVED);
+        assert_eq!(w.simulated, Some(crate::depth::Range::ms(6.0, 6.0)));
         // three reads' price off: 3 × 0.0004 of 0.0174
         assert!((w.cost.0 - 0.0174).abs() < 1e-9, "{:?}", w.cost);
         assert!((w.cost.1 - 0.0162).abs() < 1e-9, "{:?}", w.cost);

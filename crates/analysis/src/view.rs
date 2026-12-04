@@ -125,6 +125,14 @@ pub struct Analysis {
     pub injected: Vec<u64>,
     /// Why the store was never reached, when it was not ([`crate::signals::unreachable`]).
     pub unreachable: Option<String>,
+    /// What limits it ([`crate::depth::limit`]).
+    pub limit: Option<crate::depth::Limit>,
+    /// Where its slowest requests' time went ([`crate::depth::tail`]).
+    pub tail: Option<crate::depth::Tail>,
+    /// How far its busiest prefixes are from throttling ([`crate::depth::headroom`]).
+    pub headroom: Vec<crate::depth::Headroom>,
+    /// What each caller sent and cost ([`crate::depth::ledger`]).
+    pub ledger: Option<crate::depth::Ledger>,
     /// Which operation each request belongs to.
     owner: crate::episode::Owners,
     /// The kinds of request each operation sent, as bits of `kind_names`
@@ -209,6 +217,8 @@ impl Analysis {
                     saves_ms: 0.0,
                     saves_cost: 0.0,
                     saves_requests: 0,
+                    basis: None,
+                    simulated: None,
                     saving: Vec::new(),
                     saving_text: String::new(),
                     rest: None,
@@ -359,7 +369,19 @@ impl Analysis {
         }
         folder_at.push(folder_ids.len() as u32);
         drop(folder_of);
+        let limit = crate::depth::limit(
+            records,
+            &reckoning.waits,
+            reckoning.orders.as_ref(),
+            &profile,
+            &summary,
+            header,
+        );
         drop(reckoning);
+        let tail = crate::depth::tail(records, &profile, timed);
+        let headroom = crate::depth::headroom(records, timed);
+        let requesters = requested && !placed;
+        let ledger = crate::depth::ledger(&profile, &observations, requesters);
         let time = crate::summary::time_account(records, &summary, &profile, header);
         let owner = crate::episode::Owners::of(&episodes);
         let span = episodes.iter().map(|e| e.start).min().and_then(|start| {
@@ -394,7 +416,11 @@ impl Analysis {
             folder_ids,
             folder_names,
             callers,
-            requesters: requested && !placed,
+            requesters,
+            limit,
+            tail,
+            headroom,
+            ledger,
             span,
             order: Mutex::new(None),
         }
@@ -680,6 +706,16 @@ impl Analysis {
         v.insert("diagnoses".into(), to(&self.diagnoses));
         v.insert("time".into(), to(&self.time));
         v.insert("month".into(), to(&self.month));
+        v.insert("limit".into(), to(&self.limit));
+        if let Some(t) = &self.tail {
+            v.insert("tail".into(), to(t));
+        }
+        if !self.headroom.is_empty() {
+            v.insert("headroom".into(), to(&self.headroom));
+        }
+        if let Some(l) = &self.ledger {
+            v.insert("ledger".into(), to(l));
+        }
         v.insert("injected".into(), json!(self.injected));
         v.insert("sdk".into(), json!(self.sdk));
         if self.requesters {

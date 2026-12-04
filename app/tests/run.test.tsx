@@ -318,6 +318,9 @@ test("a run's time: where it went, and two runs before and after", async () => {
   // the shape of the run beside its figures (the example's: the run shown before it goes first)
   await app.waitFor("id:run-shape", { timeout: 10000 });
   expect(app.shows("label:/^Waiting on the store .* of .*; up to 8 requests in flight/")).toBe(true);
+  // what limits it, first: the one thing most of its time went to, and its share
+  expect(app.shows("id:run-limit")).toBe(true);
+  expect(app.shows("text:/^Limited by .*\\d+% of the run's time/")).toBe(true);
   // the header's figures in one line, the four signals and in flight, each said with what it counts; a press opens
   // the signal's chart on the Time pane, its detail where the pointer rests
   for (const id of ["rate", "errors", "latency", "bytes", "inFlight"]) expect(app.shows(`id:signal-${id}`)).toBe(true);

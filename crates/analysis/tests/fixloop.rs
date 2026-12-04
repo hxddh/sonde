@@ -132,6 +132,36 @@ fn a_programs_findings_are_kept_open_fixed_and_new_again_over_its_runs() {
     let third = since(RUNS[2]);
     assert!(third.previous.as_deref().unwrap().ends_with(RUNS[1]));
     assert_eq!(state_of(&third.findings, "obs.headget"), State::Fixed);
+    // the time the fix was predicted to save, against the time the run moved by
+    // (the fixtures' runs vary by more than it moved: noise, not told apart)
+    let cal = third.change.as_ref().unwrap().calibration.as_ref().unwrap();
+    assert_eq!((cal.findings, cal.predicted_ms), (1, 97.0));
+    assert_eq!(cal.measured_ms, 173.4);
+    assert!(cal.noise_ms.is_some());
+    assert_eq!(cal.verdict, "noise");
+    assert!(cal.text.contains("not told apart"), "{}", cal.text);
+    // told apart, the time moved is weighed against the range
+    let mut c = third.change.clone().unwrap();
+    c.within_noise = false;
+    c.noise_ms = None;
+    let verdict = |c: &sonde_analysis::profile::RunChange| {
+        sonde_analysis::depth::calibrate(c, &c.findings)
+            .unwrap()
+            .verdict
+    };
+    assert_eq!(verdict(&c), "over");
+    c.wall_ms.1 = c.wall_ms.0 - cal.predicted.high;
+    assert_eq!(verdict(&c), "within");
+    c.wall_ms.1 = c.wall_ms.0 + 50.0;
+    assert_eq!(verdict(&c), "under");
+    assert!(
+        sonde_analysis::depth::calibrate(&c, &c.findings)
+            .unwrap()
+            .text
+            .contains("measured 50 ms more"),
+    );
+    c.command_changed = Some("--limit 200 → 20".into());
+    assert!(sonde_analysis::depth::calibrate(&c, &c.findings).is_none());
     let kept = fixloop::read(dir.path());
     let head = &kept["etl"].findings["obs.headget|etl-bucket/run/in/"];
     assert_eq!(head.state, State::Fixed);

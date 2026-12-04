@@ -13,7 +13,7 @@ import { episodeNotes, episodeTitle, observationSaving, observationText, observa
 import { Chart, stragglersOf, timed, Waterfall } from "./plots";
 import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signals";
 import type { Operations } from "../operations";
-import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, Observation, RecordSummary, RunView } from "../types";
+import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, ModelRange, Observation, RecordSummary, RunView } from "../types";
 import { Icon } from "./icon";
 import { titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, popupMenu, Pressable, ROW, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
 import { rememberedSize } from "./sizes";
@@ -176,6 +176,12 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
     // (the account says the program's time itself, and what came before its first request in its tooltip: said once)
     return account ? t(account.key === "time.account" ? "run.time" : "run.timeSpan", args()) + say(rest, "") : capital(say(x.phrases, x.text)) + programSaid(props.view.summary);
   };
+  // what limits it, first ([depth.rs]): a run timed to the second says it cannot tell in its story already
+  const limit = () => {
+    const l = props.view.limit;
+    // (the demo's times are indicative: the story's tooltip says it, once)
+    return l && l.why !== "untimed" ? capital(say(l.phrases.filter((p) => !ASIDE.includes(p.key)), l.text)) : "";
+  };
   const aside = () =>
     (props.view.time?.phrases ?? [])
       .filter((p) => ASIDE.includes(p.key))
@@ -210,7 +216,8 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
         </View>
         {props.actions?.()}
       </View>
-      {/* the run in a sentence: where its time went, whole */}
+      {/* what limits it, then the run in a sentence: where its time went, whole */}
+      <If when={limit()}>{(x) => <Text testID="run-limit" class="text-body leading-5 text-foreground">{x()}</Text>}</If>
       <If when={story()}>
         <View tooltip={aside() ? <Tip text={aside()} /> : undefined}>
           <Text testID="run-story" accessibilityLabel={[story(), aside()].filter(Boolean).join(". ")} class="text-body leading-5 text-foreground">{story()}</Text>
@@ -405,6 +412,8 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
           </View>
         )}
       </If>
+      {/* what the run replayed without them would take: modelled, beside the time attributed */}
+      <If when={saving() && replayedText(props.view, props.diagnosis.simulated)}>{(r) => <Text testID="fix-replayed" class={`tabular-nums ${TEXT.note}`}>{r()}</Text>}</If>
       <Each of={alsoOf(props.view, props.diagnosis)}>{(x) => <Text class={TEXT.note}>{x()}</Text>}</Each>
       <If when={observationWhy(o())}>{(why) => <Text testID="fix-why" class="text-small leading-snug text-muted-foreground">{why()}</Text>}</If>
       {/* the engine's setting, the one edit to make: before the code */}
@@ -511,6 +520,15 @@ export function whatIfText(v: RunView): string | null {
   return t("whatIf.text", { n: w.findings, a: count(w.requests[0]), b: count(w.requests[1]), wa: duration(w.waitingMs[0]), wb: duration(w.waitingMs[1]), cut });
 }
 
+/** The run replayed without some requests, modelled ([`ModelRange`]): "replayed without them: the run in 466 ms–590 ms,
+ * not 739 ms (modelled)"; null where it is not known. */
+export function replayedText(v: RunView, r: ModelRange | undefined): string | null {
+  const wall = v.limit?.wallMs ?? v.time?.wallMs;
+  if (!r || !wall) return null;
+  const args = { a: duration(Math.max(wall - r.high, 0)), b: duration(Math.max(wall - r.low, 0)), wall: duration(wall) };
+  return capital(say([{ key: "sim.run", args }], ""));
+}
+
 /** What stands out in a run — its core result, as a plan: a diagnosis a line, ranked by the time it saves, with what
  * acting on it saves; chosen, its other findings under it, and (`onSelect`) its operations narrowed and its fix in
  * the inspector. */
@@ -560,6 +578,7 @@ export function Diagnoses(props: { view: RunView; selected?: number | null; onSe
   // the open plan, and what acting on all of it saves when more than one diagnosis saves something
   const open = signal(true);
   const saving = () => list().filter((d) => diagnosisSaving(props.view, d)).length;
+  const replayed = () => replayedText(props.view, props.view.whatIf?.simulated);
   const row = (d: () => Diagnosis, i: () => number) => {
     const o = () => headOf(props.view, d())!;
     const chosen = () => props.selected === i();
@@ -626,7 +645,14 @@ export function Diagnoses(props: { view: RunView; selected?: number | null; onSe
             <If when={open() && room().shown < list().length}>
               <Text testID="observations-scroll" class={`shrink-0 tabular-nums ${TEXT.meta}`}>{t("obs.scrolls", { n: count(room().shown), of: count(list().length) })}</Text>
             </If>
-            <If when={saving() > 1 && whatIfText(props.view)}>{(w) => <Text testID="what-if" class={`min-w-0 flex-1 tabular-nums ${TEXT.note} line-clamp-1`}>{w()}</Text>}</If>
+            {/* what the run replayed without them would take, modelled, in its tooltip */}
+            <If when={saving() > 1 && whatIfText(props.view)}>
+              {(w) => (
+                <View class="min-w-0 flex-1" tooltip={replayed() ? <Tip text={replayed()!} /> : undefined}>
+                  <Text testID="what-if" accessibilityLabel={[w(), replayed()].filter(Boolean).join(". ")} class={`tabular-nums ${TEXT.note} line-clamp-1`}>{w()}</Text>
+                </View>
+              )}
+            </If>
           </>
         }
       >

@@ -936,6 +936,14 @@
         },
         "cost": {
           "type": "number"
+        },
+        "low": {
+          "type": "number",
+          "description": "With `high`: the modelled range of the time it saves, as the plan said it (`show -f json`'s `simulated`); absent when not known (kept before 34.9.0)."
+        },
+        "high": {
+          "type": "number",
+          "description": "See `low`."
         }
       },
       "required": [
