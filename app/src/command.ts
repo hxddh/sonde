@@ -365,11 +365,11 @@ function scrubAt(text: string, depth: number): string {
     const [header, user] = [afterHeader, afterUser];
     afterHeader = afterUser = false;
     // a header's or a user's secret, or `--header=…`, `--user=…`: hidden as its word
-    let held = !hide && (header || user) ? hiddenValue(unquoted(word), header) : null;
+    let held: string | null = !hide && (header || user) ? hiddenValue(unquoted(word), header) : null;
     // (an option quoted is the option: `'-H' 'Authorization: …'`)
     const plain = unquoted(word);
     // a header whose value is the next word (`-H x-api-key: …`): the word as it is, the next hidden
-    let nameOnly = held !== null && header && noValue(plain);
+    let nameOnly: boolean = held !== null && header && noValue(plain);
     if (!hide && held === null) {
       afterHeader = plain === "-H" || plain === "--header";
       afterUser = plain === "-u" || plain === "--user";
