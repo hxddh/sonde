@@ -81,7 +81,11 @@ export async function runView(app: App) {
 /** A run's command besides its one primary (Try under faults…, Compare… and its On another store…): behind its header's `⋯`,
  * by its words. */
 export async function runAction(app: App, label: string) {
-  await app.press("id:run-more");
+  // (the menu up before it is chosen from; pressed again if the header, settling, took the first press)
+  for (let n = 0; n < 2 && !app.menu(); n++) {
+    await app.press("id:run-more");
+    await app.waitUntil(() => !!app.menu(), { timeout: 2000 }).catch(() => {});
+  }
   await app.chooseMenuItem(label);
 }
 
@@ -111,8 +115,11 @@ export async function openDemo(app: App) {
   // the demo is among the endpoints, before it has started too: chosen, it starts (found by its own name: "demo"
   // finds every run on it too)
   await app.type("id:palette-command", "built-in");
-  if (await app.waitFor("id:palette-dialog >> text:Demo (built-in)", { timeout: 2000 }).then(() => true, () => false)) await app.press("id:palette-dialog >> text:Demo (built-in)");
-  await app.wait(300);
+  if (await app.waitFor("id:palette-dialog >> text:Demo (built-in)", { timeout: 2000 }).then(() => true, () => false)) {
+    await app.press("id:palette-dialog >> text:Demo (built-in)");
+    // (chosen, the palette closes)
+    await app.waitFor("id:palette-command", { state: "gone", timeout: 2000 }).catch(() => {});
+  }
   if (app.shows("id:palette-command")) await app.keyboard.press("escape");
 }
 
@@ -174,7 +181,8 @@ export async function language(app: App, to: "zh" | "en") {
 export async function reach(app: App, query: string) {
   for (let i = 0; i < 40 && !app.shows(query); i++) {
     await app.scroll("id:time-pane", 300);
-    await app.wait(50);
+    // (the chart it brought built)
+    await app.waitFor(query, { timeout: 50 }).catch(() => {});
   }
   await app.waitFor(query);
 }

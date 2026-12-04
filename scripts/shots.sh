@@ -26,6 +26,10 @@ cp -R tests/fixtures/runs/. "$SONDE_DATA_DIR/runs/"
 unset AWS_PROFILE AWS_SESSION_TOKEN AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE
 # (a run the tour makes outside a repository would carry CI's commit: the same picture on every commit)
 unset GITHUB_SHA GITHUB_HEAD_REF GITHUB_REF_NAME
+# the now its times are said against, still (crates/fmt/src/clock.rs, app/src/clock.ts): the demo store's objects
+# and uploads dated from it, a day called today, an age; the committed runs a month before it. (The tour's own runs
+# are recorded at the system's time: their times of day differ each run.)
+export SONDE_NOW=2026-12-01T12:00:00Z
 export AWS_ACCESS_KEY_ID=AKIDSONDEUITEST AWS_SECRET_ACCESS_KEY=sonde-ui-test-secret \
   AWS_CONFIG_FILE="$tmp/aws-config" AWS_SHARED_CREDENTIALS_FILE="$tmp/aws-credentials" \
   AWS_EC2_METADATA_DISABLED=true

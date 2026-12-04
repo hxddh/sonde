@@ -254,6 +254,13 @@ impl Sonde {
         })
     }
 
+    /// The moment the app says times against (a day called today, an age),
+    /// when a test fixes it with `SONDE_NOW` (the tour: `scripts/shots.sh`);
+    /// null on the system's clock. `app/src/clock.ts` reads it.
+    pub fn fixed_now() -> Option<String> {
+        sonde_fmt::clock::fixed_now()
+    }
+
     // --- browsing --------------------------------------------------------------
 
     /// The endpoint's buckets.

@@ -19,7 +19,9 @@ jobs:
   # Nothing is built here: CI's run of this very commit on main (its push,
   # the nightly or one by hand; never a pull request's) builds every file a
   # release ships, and runs the tours of every platform. The release waits
-  # for that run, is refused unless it is green, and publishes its builds.
+  # for that run, is refused unless its decisive jobs are green (the macOS and
+  # Windows tours and UI tests, and the timed jobs, inform: scripts/release-wait.sh),
+  # and publishes its builds.
   publish:
     runs-on: ubuntu-24.04
     # CI's run (about an hour on main) and the publishing after it

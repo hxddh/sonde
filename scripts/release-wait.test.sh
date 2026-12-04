@@ -8,8 +8,9 @@ t="$(mktemp -d)"
 trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/bin"
 # each call answers with the next line of $FAKE/answers (the last again when
-# they run out): runs as "id status conclusion", ";" between runs; "-" none;
-# "!" the API failing; "{...}" the API's JSON, through the script's own filter
+# they run out): runs as "id status conclusion", ";" between runs; a finished
+# run's jobs as "conclusion name", ";" between jobs; "-" none; "!" the API
+# failing; "{...}" the API's JSON, through the script's own filter
 cat >"$t/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 n=$(cat "$FAKE/n" 2>/dev/null || echo 0)
@@ -49,13 +50,30 @@ is "a green run is taken at once" "$(waits "5 completed success")" "0 1 5"
 is "a running one is waited for, through an API that fails once" \
   "$(waits "5 queued null" "5 in_progress null" "!" "5 completed success")" "0 4 5"
 is "a green run among failed ones is taken" "$(waits "5 completed failure;4 completed success")" "0 1 4"
-is "every run finished, none green: refused" "$(waits "5 completed failure;4 completed cancelled")" "1 1 "
+red="failure lint;success build / linux-x86_64"
+is "every run finished, none green: refused" \
+  "$(waits "5 completed failure;4 completed cancelled" "$red" "cancelled unit (macos-26)")" "1 3 "
 is "it says which" "$(grep -c 'actions/runs/5 failure' "$t/said")" 1
+is "and the jobs that hold it" "$(grep -c -e 'run 5: lint: failure' -e 'run 4: unit (macos-26): cancelled' "$t/said")" 2
 is "a failed run re-run green is taken" \
-  "$(RERUN=1 waits "5 completed failure" "5 in_progress null" "5 completed success")" "0 3 5"
+  "$(RERUN=1 waits "5 completed failure" "$red" "5 in_progress null" "5 completed success")" "0 4 5"
 is "it says it waits for the re-run" "$(grep -c 'waiting up to 1 minutes for a re-run' "$t/said")" 1
-is "a red run at the end of the wait is said as red" "$(RERUN=1 WAIT=0 waits "5 completed failure")" "1 1 "
+is "a red run at the end of the wait is said as red" "$(RERUN=1 WAIT=0 waits "5 completed failure" "$red")" "1 2 "
 is "it says it failed" "$(grep -c 'title=CI failed' "$t/said")" 1
+# red only where a platform informs: taken, and what they said is said
+told="success lint;success ui (linux);success shots-check (linux);failure shots (macos, 1);cancelled shots (windows, 2)"
+told+=";failure shots-check (macos);failure ui (windows);failure timed;skipped ui-perf;success build / macos-aarch64"
+is "a run red only in informational jobs is taken" "$(waits "5 completed failure" "$told")" "0 2 5"
+is "it says each, as not holding it" "$(grep -c 'title=Informational job::.*: \(failure\|cancelled\) (it does not hold a release)' "$t/said")" 5
+is "a decisive job red beside them holds it" \
+  "$(waits "5 completed failure" "failure shots-check (linux);failure shots (macos, 1)")" "1 2 "
+is "it names the decisive one only" "$(grep -c -e 'shots-check (linux): failure' -e 'shots (macos, 1): failure' "$t/said")" 1
+is "the Linux UI tests and a new job hold it" \
+  "$(waits "5 completed failure" "failure ui (linux);cancelled a new job")" "1 2 "
+is "it names both" "$(grep -c -e 'run 5: ui (linux): failure' -e 'run 5: a new job: cancelled' "$t/said")" 2
+is "a decisive job re-run green is taken" \
+  "$(RERUN=1 waits "5 completed failure" "failure unit (macos-26)" "5 in_progress null" "5 completed failure" "success unit (macos-26);failure shots (macos, 2)")" "0 5 5"
+is "a run whose jobs the API did not list is not taken" "$(waits "5 completed failure" "!")" "1 2 "
 is "no run of the commit: refused" "$(waits -)" "1 1 "
 is "it says how to make one" "$(grep -c 'run CI on it by hand' "$t/said")" 1
 is "a run that starts late is waited for" "$(START=1 waits - - "6 completed success")" "0 3 6"

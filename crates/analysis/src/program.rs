@@ -3521,116 +3521,67 @@ mod tests {
 mod command_tests {
     use super::*;
 
-    /// 34.7.0's review: a presigned URL's signature, a header's token and
-    /// curl's `-u user:password` were shown (app/tests/desktop.test.tsx
-    /// holds `scrubCommand` to the same cases).
-    #[test]
-    fn a_presigned_url_a_secret_header_and_a_users_password_are_hidden() {
-        let url = "https://b.s3.amazonaws.com/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261201%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Security-Token=FQoGZXIvYXdz&X-Amz-Signature=f0e8bdb87c96&x-id=GetObject";
-        assert_eq!(
-            scrub_command(&format!("curl -s '{url}' -o out")),
-            "curl -s 'https://b.s3.amazonaws.com/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA…LE/20261201/us-east-1/s3/aws4_request&X-Amz-Security-Token=…&X-Amz-Signature=…&x-id=GetObject' -o out"
-        );
-        assert_eq!(
-            scrub_command(
-                "curl \"https://h/k?AWSAccessKeyId=AKIAIOSFODNN7EXAMPLE&Signature=abc%3D&Expires=1\""
-            ),
-            "curl \"https://h/k?AWSAccessKeyId=AKIA…LE&Signature=…&Expires=1\""
-        );
-        // a query of no URL is no presigned one
-        assert_eq!(scrub_command("app a?Signature=x"), "app a?Signature=x");
-        assert_eq!(
-            scrub_command(
-                "curl -H 'Authorization: AWS4-HMAC-SHA256 Credential=AKID/x, Signature=abc' -H 'Content-Type: text/plain' --header=\"x-amz-security-token: tok\" u"
-            ),
-            "curl -H 'Authorization: …' -H 'Content-Type: text/plain' '--header=x-amz-security-token: …' u"
-        );
-        // a header named as a secret is one, whatever store's it is
-        assert_eq!(
-            scrub_command("curl -H 'X-Api-Key: k1' -H 'X-Auth-Token: t1' -H 'Accept: */*' u"),
-            "curl -H 'X-Api-Key: …' -H 'X-Auth-Token: …' -H 'Accept: */*' u"
-        );
-        assert_eq!(
-            scrub_command("curl -u me:hunter2 --user=you:pw https://h/"),
-            "curl -u me:… --user=you:… https://h/"
-        );
-        // a word with no password after `-u` is as it was (`python -u x.py`)
-        assert_eq!(scrub_command("python -u etl.py"), "python -u etl.py");
-        // a single-dash flag that starts with u is no user (34.8.0's review)
-        for c in [
-            "./bench -url=http://localhost:9000",
-            "./x -upstream=a:b",
-            "docker run -u1000:1000 img",
-        ] {
-            assert_eq!(scrub_command(c), c);
+    /// The commands both ways of hiding a secret are held to: this one and
+    /// the app's `scrubCommand` (app/src/command.ts), each case's `out`, or
+    /// its `rust` and `app` where they write it differently by design (the
+    /// app keeps a line break as itself, written out, and a script's spacing).
+    const CORPUS: &str = include_str!("../../../tests/scrub-corpus.json");
+
+    /// The words a shown command lets a reader see: what is not hidden,
+    /// apart from how it is quoted, spaced or written out (`⟨U+000A⟩`).
+    fn shown_words(text: &str) -> std::collections::BTreeSet<String> {
+        let mut plain = String::new();
+        let mut rest = text;
+        while let Some(at) = rest.find('⟨') {
+            plain.push_str(&rest[..at]);
+            plain.push(' ');
+            rest = rest[at..]
+                .find('⟩')
+                .map_or("", |e| &rest[at + e + '⟩'.len_utf8()..]);
         }
+        plain.push_str(rest);
+        plain
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(String::from)
+            .collect()
     }
 
-    /// 34.8.0's review: secrets that still showed (app/tests/desktop.test.tsx
-    /// holds `scrubCommand` to the same cases).
+    /// Every case of the corpus as it says, and no word shown here that the
+    /// app hides, or hidden here that the app shows: what one hides, the
+    /// other may not let a reader see (the app's tests hold it to the same,
+    /// from its side: app/tests/desktop.test.tsx).
     #[test]
-    fn secrets_past_a_line_break_a_quote_or_a_url_are_hidden() {
-        for (c, scrubbed) in [
-            // a line break or a tab is a space between words
-            ("./x\n--password=hunter2", "./x --password=…"),
-            (
-                "TOKEN=a ./x\nPASSWORD=hunter2 ./y",
-                "TOKEN=… ./x PASSWORD=… ./y",
-            ),
-            ("etl --token\nabc", "etl --token …"),
-            (
-                "/bin/bash -c './x\nTOKEN=abc ./y'",
-                "/bin/bash -c './x TOKEN=… ./y'",
-            ),
-            ("./x\t--password=hunter2", "./x --password=…"),
-            // a quoted URL with a space and a signature
-            (
-                "curl 'https://me:pw@h/a b?X-Amz-Signature=abc'",
-                "curl 'https://me:…@h/a b?X-Amz-Signature=…'",
-            ),
-            // a password with `;`, `,` or a space in it; a list of URLs
-            (
-                "app '--url=https://me:p;w@h/'",
-                "app '--url=https://me:…@h/'",
-            ),
-            ("app --url=https://me:p,w@h/", "app --url=https://me:…@h/"),
-            ("app 'https://me:p,w@h/'", "app 'https://me:…@h/'"),
-            ("app 'https://me:p w@h/'", "app 'https://me:…@h/'"),
-            (
-                "app a://u:p@h1/,b://u2:p2@h2/",
-                "app a://u:…@h1/,b://u2:…@h2/",
-            ),
-            // a URL in pieces
-            (
-                "curl 'https://h/k?X-Amz-Signature='SECRET",
-                "curl https://h/k?X-Amz-Signature=…",
-            ),
-            // curl's options attached or quoted
-            (
-                "curl -H'Authorization: AWS4 Signature=abc' u",
-                "curl '-HAuthorization: …' u",
-            ),
-            ("curl -uuser:pw u", "curl -uuser:… u"),
-            (
-                "curl '--header' 'X-Api-Key: k' u",
-                "curl '--header' 'X-Api-Key: …' u",
-            ),
-            (
-                "curl '-H' 'Authorization: Bearer k' u",
-                "curl '-H' 'Authorization: …' u",
-            ),
-            // a shell named in quotes
-            (
-                "'/bin/bash' -c './x;TOKEN=abc'",
-                "'/bin/bash' -c './x ; TOKEN=…'",
-            ),
-            // text before a command is a secret's
-            ("KEY=SECRET$(whoami) ./x", "KEY=… ./x"),
-            ("TOKEN=abc$(true)", "TOKEN=…"),
-            // a word in pieces that starts and ends with a quote: its value whole
-            ("app '--pass''word=my SECRET'", "app --password=…"),
-        ] {
-            assert_eq!(scrub_command(c), scrubbed, "{c:?}");
+    fn the_corpus_is_hidden_as_it_says_and_as_the_app_hides_it() {
+        let corpus: serde_json::Value =
+            serde_json::from_str(CORPUS).expect("tests/scrub-corpus.json");
+        let cases = corpus["cases"].as_array().expect("cases");
+        assert!(cases.len() > 50, "{} cases", cases.len());
+        for c in cases {
+            let input = c["in"].as_str().expect("in");
+            let (rust, app) = match c["out"].as_str() {
+                Some(out) => (out, out),
+                None => {
+                    let both = (
+                        c["rust"].as_str().expect("rust"),
+                        c["app"].as_str().expect("app"),
+                    );
+                    assert_ne!(
+                        both.0, both.1,
+                        "{input:?}: one `out` where both are the same"
+                    );
+                    both
+                }
+            };
+            let here = scrub_command(input);
+            assert_eq!(here, rust, "{input:?}");
+            let (mine, theirs) = (shown_words(&here), shown_words(app));
+            assert!(
+                mine == theirs,
+                "{input:?}: shown here only {:?}, in the app only {:?}",
+                mine.difference(&theirs).collect::<Vec<_>>(),
+                theirs.difference(&mine).collect::<Vec<_>>()
+            );
         }
     }
 
@@ -3737,25 +3688,18 @@ mod command_tests {
         assert_eq!(yaml_quoted("a\u{7f}\u{85}b"), "\"a\\u007f\u{85}b\"");
     }
 
+    /// What names a program, and what is said about one beside its hidden
+    /// command (the commands hidden: tests/scrub-corpus.json, above).
     #[test]
     fn a_secret_set_for_the_command_never_names_it() {
         let c = "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI env X=1 /usr/bin/python etl.py --day 1";
         assert_eq!(program_name(c).as_deref(), Some("python"));
-        let s = scrub_command(c);
-        assert!(!s.contains("wJalr"), "{s}");
-        assert_eq!(
-            s,
-            "AWS_SECRET_ACCESS_KEY=… env X=… /usr/bin/python etl.py --day 1"
-        );
+        assert!(!scrub_command(c).contains("wJalr"));
         assert_eq!(program_name("aws s3 ls").as_deref(), Some("aws"));
         assert_eq!(program_name("A=1 B=2"), None);
-        // quoted values are one word, and stay hidden whole
+        // quoted values are one word
         let q = r#"TOKEN="ab cd" SECRET='x y' ./app --flag "my file""#;
         assert_eq!(program_name(q).as_deref(), Some("app"));
-        assert_eq!(
-            scrub_command(q),
-            r#"TOKEN=… SECRET=… ./app --flag "my file""#
-        );
         assert_eq!(
             program_name("env -i X=1 python a.py").as_deref(),
             Some("python")
@@ -3771,49 +3715,9 @@ mod command_tests {
             Some("python")
         );
         assert_eq!(program_name("cd etl").as_deref(), Some("cd"));
-        // a secret given as the word after its option, or in a URL
-        assert_eq!(
-            scrub_command("app --token abc --password 'p w' --day 1 --api-key=k -v"),
-            "app --token … --password … --day 1 --api-key=… -v"
-        );
-        assert_eq!(
-            scrub_command(
-                "aws s3api get-object --bucket b --key logs/a.txt --sse-customer-key k out"
-            ),
-            "aws s3api get-object --bucket b --key logs/a.txt --sse-customer-key … out"
-        );
-        assert_eq!(
-            scrub_command("app --secret-file --day 1"),
-            "app --secret-file --day 1"
-        );
-        assert_eq!(
-            scrub_command("app --use-token && b"),
-            "app --use-token && b"
-        );
-        assert_eq!(
-            scrub_command("psql postgres://me:hunter2@db:5432/x --url=https://u:pw@h/p"),
-            "psql postgres://me:…@db:5432/x --url=https://u:…@h/p"
-        );
-        assert_eq!(
-            scrub_command("git clone https://me@h/r"),
-            "git clone https://me@h/r"
-        );
-        assert_eq!(
-            scrub_command("sh -c 'etl --token abc s3://b/k'"),
-            "sh -c 'etl --token … s3://b/k'"
-        );
-        // an argument with a space in it is quoted whole by a run's command
-        // (shell_join): its value is hidden to the closing quote; a quoted
-        // command given to a shell is still read as a command
-        assert_eq!(
-            scrub_command("app '--password=my secret' -v"),
-            "app '--password=…' -v"
-        );
-        assert_eq!(scrub_command("env 'TOKEN=a b' cmd"), "env 'TOKEN=…' cmd");
-        assert_eq!(
-            scrub_command(r#"app "--api-key=a b""#),
-            r#"app "--api-key=…""#
-        );
+        // a run's command quotes an argument with a space in it whole
+        // (shell_join), as each system's shell does: its value hidden to the
+        // closing quote
         assert_eq!(
             scrub_command(&shell_join(&["app".into(), "--password=my secret".into()])),
             if cfg!(windows) {
@@ -3822,85 +3726,6 @@ mod command_tests {
                 "app '--password=…'"
             }
         );
-        assert_eq!(
-            scrub_command("sh -c 'TOKEN=a python x.py'"),
-            "sh -c 'TOKEN=… python x.py'"
-        );
-        assert_eq!(
-            scrub_command("bash -lc 'etl --token abc'"),
-            "bash -lc 'etl --token …'"
-        );
-        assert_eq!(
-            scrub_command("python 'my script.py' '--where=a b'"),
-            "python 'my script.py' '--where=a b'"
-        );
-        // a word quoted in pieces is the word they make (34.5.1 kept these)
-        assert_eq!(
-            scrub_command("app '--password='secret -v"),
-            "app --password=… -v"
-        );
-        assert_eq!(
-            scrub_command(r#"app '--password=my '"secret" -v"#),
-            "app --password=… -v"
-        );
-        assert_eq!(scrub_command("app 'TOKEN'=abc"), "app TOKEN=…");
-        // escaped quotes in a double-quoted command are quotes to the shell
-        assert_eq!(
-            scrub_command(r#"sh -c "etl --password=\"my secret\"""#),
-            r#"sh -c "etl --password=…""#
-        );
-        assert_eq!(
-            scrub_command(r#"sh -c "TOKEN=\"a b\" python x.py""#),
-            r#"sh -c "TOKEN=… python x.py""#
-        );
-        // another program's `-c` is an option like any: its argument is one
-        assert_eq!(
-            scrub_command("etl -c '--password=my secret'"),
-            "etl -c '--password=…'"
-        );
-        // a shell's flags together, `c` among them, the script whole
-        assert_eq!(
-            scrub_command("sh -ce 'AWS_SECRET_ACCESS_KEY=xyz python3 job.py'"),
-            "sh -ce 'AWS_SECRET_ACCESS_KEY=… python3 job.py'"
-        );
-        assert_eq!(
-            scrub_command("bash -o pipefail -O extglob -c 'AWS_PROFILE=dev aws s3 ls'"),
-            "bash -o pipefail -O extglob -c 'AWS_PROFILE=… aws s3 ls'"
-        );
-        // two URLs in one word, and a password with an `@` in it
-        assert_eq!(
-            scrub_command("app --mirrors=https://u:p1@a,https://u:p2@b/x"),
-            "app --mirrors=https://u:…@a,https://u:…@b/x"
-        );
-        assert_eq!(
-            scrub_command("app https://u:pa@ss@host/x"),
-            "app https://u:…@host/x"
-        );
-        assert_eq!(
-            scrub_command("env X=1 /bin/bash -xec 'etl --token abc'"),
-            "env X=… /bin/bash -xec 'etl --token …'"
-        );
-        // a shell's script with no space in it is read as one (the 34.7.0
-        // review: these were shown whole)
-        assert_eq!(
-            scrub_command("bash -c 'AWS_SECRET_ACCESS_KEY=abc&&./etl'"),
-            "bash -c 'AWS_SECRET_ACCESS_KEY=… && ./etl'"
-        );
-        assert_eq!(
-            scrub_command("sh -c 'TOKEN=abc;./etl'"),
-            "sh -c 'TOKEN=… ; ./etl'"
-        );
-        assert_eq!(
-            scrub_command("sh -c '--password=hunter2'"),
-            "sh -c '--password=…'"
-        );
-        // a value a shell runs a command to make is the command, shown (as
-        // the app shows it); a word quoted in pieces is hidden whole
-        assert_eq!(
-            scrub_command(r#"app --password="$(pass show db)" -v"#),
-            r#"app --password="$(pass show db)" -v"#
-        );
-        assert_eq!(scrub_command("app '--token='secret$(x)"), "app --token=…");
         // quotes in quotes a hundred deep are read no deeper than a few: at
         // once (a fuzz find, 34.6.0: over 30 s)
         let nested = r#"""""""""""""""""""""""""""""""""""l""""""""""=""""""""""""""""""""""""""" """"""""""""#.repeat(20);

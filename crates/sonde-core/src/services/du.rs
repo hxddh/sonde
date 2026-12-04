@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use chrono::Utc;
 use s3raw::S3Error;
 use s3raw::ops::ListV2;
 use serde::{Deserialize, Serialize};
@@ -284,7 +283,7 @@ impl Accumulator {
             findings_text: vec![],
             cost_per_month,
             currency: prices.currency,
-            scanned_at: Utc::now().to_rfc3339(),
+            scanned_at: sonde_fmt::clock::now().to_rfc3339(),
             requests,
             versions_unknown: None,
         };
