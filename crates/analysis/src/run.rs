@@ -438,20 +438,28 @@ impl Queue {
 
 /// Ends the writer thread's part, however it ends: a sender no longer
 /// waits for it, and a flush asked of it is answered (as not taken).
-struct Gone<'a>(&'a Queue);
+/// Requests still queued (the thread having panicked) are counted lost.
+struct Gone<'a>(&'a Queue, &'a Mutex<Out>);
 
 impl Drop for Gone<'_> {
     fn drop(&mut self) {
         let mut q = self.0.jobs.lock();
         q.gone = true;
-        q.sent.clear();
+        let left = q
+            .sent
+            .drain(..)
+            .filter(|j| matches!(j, Job::Record(_)))
+            .count();
+        if left > 0 {
+            self.1.lock().lost += left as u64;
+        }
         self.0.room.notify_all();
     }
 }
 
 /// The writer thread: a batch at a time, until the writer is dropped.
 fn write_batches(queue: Arc<Queue>, out: Arc<Mutex<Out>>) {
-    let _gone = Gone(&queue);
+    let _gone = Gone(&queue, &out);
     let mut batch = Batch::default();
     while let Some(jobs) = queue.batch() {
         for job in jobs {

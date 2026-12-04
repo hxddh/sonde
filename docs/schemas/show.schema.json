@@ -2623,7 +2623,7 @@
             "derived",
             "modelled"
           ],
-          "description": "`measured` (each row's `waitedMs` is attributed)."
+          "description": "`derived`: counts and bytes are measured, each row's `waitedMs` is attributed."
         }
       },
       "required": [

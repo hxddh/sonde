@@ -1200,9 +1200,6 @@ pub fn spread_ms(times: &[f64]) -> Option<f64> {
     Some((band.max(least) * 10.0).round() / 10.0)
 }
 
-/// Says whether the run's wall time moved by no more than the program's
-/// runs vary (`noise`, ms: [`spread_ms`]): then what moved is not told
-/// from noise, and no time is said saved.
 /// A run against the program's run before, in a word: what `run --verdict`
 /// exits with and `since.verdict` says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1272,6 +1269,9 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
     }
 }
 
+/// Says whether the run's wall time moved by no more than the program's
+/// runs vary (`noise`, ms: [`spread_ms`]): then what moved is not told
+/// from noise, and no time is said saved.
 pub fn within_noise(c: &mut RunChange, noise: Option<f64>) {
     c.noise_ms = noise;
     c.within_noise = noise.is_some_and(|b| (c.wall_ms.0 - c.wall_ms.1).abs() <= b);

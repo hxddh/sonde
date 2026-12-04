@@ -743,7 +743,8 @@ pub fn ledger(
         callers,
         cut: profile.callers_cut,
         requesters,
-        basis: MEASURED,
+        // counts and bytes are measured; the time is each request's attributed part
+        basis: DERIVED,
     })
 }
 
@@ -1083,7 +1084,7 @@ mod tests {
             4,
         )];
         let l = ledger(&prof, &[o], false).unwrap();
-        assert_eq!((l.cut, l.requesters, l.basis), (false, false, MEASURED));
+        assert_eq!((l.cut, l.requesters, l.basis), (false, false, DERIVED));
         let read = &l.callers[0];
         assert_eq!(read.place, "etl/load.py:12 read");
         assert_eq!(
