@@ -40,10 +40,17 @@ TOLERANCE = 6
 # the demo's run is timed live: a loaded machine moves its milliseconds a
 # digit or two (the beats are fixed, the store's answers a millisecond late)
 DEMO_TOLERANCE = 12
+# the tour's own runs, shown on Operations (35.0: a run that ends with
+# findings opens there): each operation's clock time and the strip of its
+# requests over a few milliseconds are measured anew each tour
+LIVE_TOLERANCE = 30
+LIVE = ("-02b-ran", "-02i-trial-run")
 
 
 def tolerance(name: str) -> int:
-    """The cells a picture may differ by: more for the demo's live run."""
+    """The cells a picture may differ by: more for the demo's and the tour's live runs."""
+    if any(x in name for x in LIVE):
+        return LIVE_TOLERANCE
     return DEMO_TOLERANCE if "-01a-demo" in name or "-01b-demo" in name else TOLERANCE
 # the share of pixels past which a screen changed (and the difference that makes a pixel count)
 CHANGED_PCT = 0.5

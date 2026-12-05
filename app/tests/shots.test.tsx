@@ -134,6 +134,17 @@ for (const v of variants) {
         await settle();
       }
       await settle();
+      // (then at one place: its top a little under the pane's, wherever the last step left it, so a picture does not
+      // move by a step run to run (35.0's dark 02d))
+      const at = app.layout(chart);
+      const pane = app.layout("id:time-pane");
+      if (at && pane) {
+        const by = Math.round(at.y - pane.y - 24);
+        if (Math.abs(by) > 4) {
+          await app.scroll("id:time-pane", by);
+          await settle();
+        }
+      }
     };
     // (its data comes after the figures with nothing on screen to say it is coming: the one pause the tour keeps
     // before a picture, for a board's charts, as no state marks them asked for and not yet in)
