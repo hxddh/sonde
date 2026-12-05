@@ -418,20 +418,21 @@ for (const v of variants) {
     await app.press("id:inspector-close");
     // the operations narrowed to a kind of request (the example has no finding to narrow them: SlateDB rewrites what
     // it lists and probes keys that are not there)
-    // (Group by is the operations' title)
-    const groupBy = (label: string, zh: string) => chooseFrom(() => app.press("id:group-by"), v.lang ? zh : label);
-    await groupBy("Kind of request", "请求类型");
-    await app.waitFor("id:split-table", { timeout: 10000 });
-    await app.press("id:split-table >> text:PutObject");
+    // (a kind's row of the Time pane's table by kind)
+    await app.press("id:run-pane-mode-time");
+    await reach(app, "id:by-operation");
+    await app.press("id:by-operation >> text:PutObject");
     await app.waitFor("id:operations");
     await app.waitFor("id:clear-filter");
     await shot("03d-filtered");
     await app.press("id:clear-filter");
-    // why slow: the operations split by kind of request, and where the slow ones are, in a sentence
-    await groupBy("Kind of request", "请求类型");
-    await app.waitFor("id:split-table", { timeout: 10000 });
+    // why slow: Group by, in the one place it is, the table by kind's title: the requests by prefix
+    await app.press("id:run-pane-mode-time");
+    await reach(app, "id:group-by");
+    await chooseFrom(() => app.press("id:group-by"), v.lang ? "前缀" : "Prefix");
+    await reach(app, "id:by-group");
     await shot("03e-group-by");
-    await app.press("id:clear-group");
+    await app.press("id:run-pane-mode-operations");
     await app.waitFor("id:operations");
     // a slice pressed on the run's shape: on the strip over the operations, or, in a window too short for the
     // strip (under the kit's BREAK.short, 600, the operations keep its room), on the same shape on the Time pane

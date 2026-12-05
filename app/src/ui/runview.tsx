@@ -6,7 +6,6 @@
 
 import { Clipboard, computed, effect, type JSX, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
 import { DataTable, type DataTableRef, type DataTableSort, TextView } from "nsh/base";
-import type { MenuItem as MenuItemSpec } from "nsh/desktop";
 import { change, clock, count, date, duration, factor, middle, percent, shortKeys, transfer } from "../format";
 import { t } from "../i18n";
 import { episodeNotes, episodeTitle, observationSaving, observationText, observationWhy, said as saidArg, say } from "../phrases";
@@ -15,7 +14,7 @@ import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signa
 import type { Operations } from "../operations";
 import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, ModelRange, Observation, RecordSummary, RunChange, RunView, SinceLast } from "../types";
 import { Icon } from "./icon";
-import { titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, popupMenu, Pressable, ROW, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
+import { titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, Pressable, ROW, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
 import { rememberedSize } from "./sizes";
 
 import { commandLine, exactText, ranCommand } from "../command";
@@ -897,8 +896,6 @@ export function OperationsTable(props: {
   highlight?: number[];
   /** A run still being recorded: the table opens at its newest operation and stays at its end as more arrive, until the reader scrolls up (back at the end, it follows again). */
   follow?: boolean;
-  /** Group by's choices: the operation's title opens them (a menu of the system's) */
-  groupMenu?: () => MenuItemSpec[];
 }) {
   // the requests sonde answered in the store's place (a trial's): their operations in sonde's own tone
   const hurt = computed(() => new Set(props.view.injected ?? []));
@@ -1069,7 +1066,7 @@ export function OperationsTable(props: {
       classes={tableClasses}
       rowClasses={held().map((e) => (props.highlight?.includes(e.index) ? SELECTED : ""))}
       renderCell={cell}
-      renderHeaderCell={(h) => (props.groupMenu && columns()[h.column]?.key === "title" ? <GroupHead title={h.title} menu={props.groupMenu} /> : titleCells(columns)(h))}
+      renderHeaderCell={titleCells(columns)}
       rowSelectable
       sort={sort()}
       onSortChange={({ sort: next }) => sortBy(next)}
@@ -1081,21 +1078,6 @@ export function OperationsTable(props: {
     </View>
   );
   return grid();
-}
-
-/** The operations' title, as the way to Group by: a press opens its choices under it. */
-function GroupHead(props: { title: string; menu: () => MenuItemSpec[] }) {
-  let head: ViewRef | undefined;
-  return (
-    <View class="min-w-0 flex-1 flex-row items-center">
-      <Pressable ref={(r) => (head = r)} label={t("split.groupBy")} tip={t("split.groupBy")} onPress={() => void popupMenu(props.menu(), head)} testID="group-by">
-        <View class="flex-row items-center gap-1">
-          <Text class={`min-w-0 shrink ${TEXT.meta} line-clamp-1`}>{props.title}</Text>
-          <Icon name="chevron-down" size={ICON.small} tint="muted-foreground" />
-        </View>
-      </Pressable>
-    </View>
-  );
 }
 
 /** The program's output, one timed line per row. */

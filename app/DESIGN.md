@@ -222,7 +222,7 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
   the line that says what holds the program: shown whole as a diff, written on a yes, refused if the file changed
   since it was shown. A value arrives in its place; the layout does not change to make it. Operations is the same on every run (the strip, what stands out, the
   operations: every Time chart is kept); Output is the output beside the operations (its terminal, while the program
-  runs; the inspector comes in from the edge there); Group by is the operations' title, and says it is on over them.
+  runs; the inspector comes in from the edge there). Group by is in one place: the Time pane's table by kind.
 - **One settings width.** Settings and Endpoints are `FORM` wide, so their edges line up across the tabs.
 - **Tables fit their own width.** The operation's name takes the room the others leave; notes, then bars go as
   the table (not the window) narrows — from the end only: DataTable keeps a column's state by its place. A
@@ -420,9 +420,10 @@ constants): every constant a chart is drawn with is exported from `system.tsx` a
   over the clean run on one axis (the requests sent so far — a count, never a rate a few requests would leap — then the median latency), and a rule in the injected tone
   at every moment sonde answered in the store's place — on that chart, on the timeline and on the strip.
 - **By kind of request**: Latency opens with a table (`GroupTable`) — requests, error share, median, p95, p99, the
-  share of the waiting, the cost (its unit once, in its title) — the same component Group by draws, sortable, its last
-  columns going first where it is narrow, a row pressed the operations of that kind (on either pane). Group by on
-  another dimension adds that table beside it ("Which prefixes were slow or failed?"). A percentile of fewer than
+  share of the waiting, the cost (its unit once, in its title) — sortable, its last columns going first where it is
+  narrow, a row pressed the operations of that kind. Its title row is Group by: kind, prefix, code line, size or key,
+  the same table by that ("Which prefixes were slow or failed?"), a code line's row its operations through the
+  caller chip. A percentile of fewer than
   twenty requests is marked `~`. It stands on the Time pane, not over the operations:
   the Operations pane lists what the program did in order, and this is a reading of the same requests as
   figures, beside the charts it summarises.

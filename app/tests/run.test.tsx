@@ -790,32 +790,32 @@ test("what broke under faults is a finding of the run, its fix in the inspector;
   expect(app.shows("text:/^Broke in \\d+ of \\d+ runs, since /")).toBe(true);
 }, 180000);
 
-test("why slow: Group by splits the operations with a sentence; a request's inspector shows its key's history", async () => {
+test("why slow: Group by is the by-kind table's title, in one place; a request's inspector shows its key's history", async () => {
   const app = await open("../App.tsx", desktop);
   await openExample(app);
   await app.waitFor("id:run-summary", { timeout: 10000 });
-  // Group by is the operations' title: a press opens its choices
-  await app.press("id:group-by");
-  await app.chooseMenuItem("Kind of request");
-  await app.waitFor("id:split-table", { timeout: 10000 });
-  expect(app.shows("id:split-sentence")).toBe(true);
-  expect(app.shows("id:operations")).toBe(false);
-  // the Time pane's table, one component: its columns, the cost's unit once in its title
-  expect(app.shows("text:Kind of request")).toBe(true);
+  // the operations are never grouped: Group by is the Time pane's table by kind, its title a press away (35.0)
+  expect(app.shows("id:group-by")).toBe(false);
+  await app.press("id:run-pane-mode-time");
+  await reach(app, "id:by-operation");
+  expect(app.shows("label:Group by: Kind of request")).toBe(true);
   // (once the pane has its width: narrower, a table drops its last columns first)
   await app.waitFor("text:/^Cost \\(USD/", { timeout: 5000 });
-  // a kind pressed is its operations: select, inspect, act
-  await app.press("id:split-table >> text:PutObject");
+  // by prefix: the same table, its question its own
+  await app.press("id:group-by");
+  await app.chooseMenuItem("Prefix");
+  await app.waitFor("id:by-group", { timeout: 10000 });
+  expect(app.shows("text:Which prefixes were slow or failed?")).toBe(true);
+  expect(app.shows("id:by-operation")).toBe(false);
+  // back by kind, a kind pressed is its operations: select, inspect, act
+  await app.press("id:group-by");
+  await app.chooseMenuItem("Kind of request");
+  await app.waitFor("id:by-operation", { timeout: 10000 });
+  await app.press("id:by-operation >> text:PutObject");
   await app.waitFor("id:operations");
   await app.waitFor("text:/^PutObject · \\d+ of 34 operations$/");
   await app.press("id:clear-filter");
-  await app.press("id:group-by");
-  await app.chooseMenuItem("Prefix");
-  await app.waitFor("id:split-table", { timeout: 10000 });
-  // grouped, it says so over them; its ✕ is each operation again: the operations show
-  await app.press("id:clear-group");
-  await app.waitFor("id:operations");
-  expect(app.shows("id:split-table")).toBe(false);
+  await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
   // the hot key: every one of its requests, the one shown marked, another a press away
   await app.press("text:manifest 3 written");
   await app.waitFor("id:operation-detail");
@@ -1237,10 +1237,12 @@ test("a caller narrows the operations through the one chip: Group by's row, a re
   const app = await open("../App.tsx", desktop);
   await importRun(app, "callers.sonde", withCallers(runText(40, "python etl.py", "2026-04-01T10:00:00Z")));
   // a row of Group by's "Code line" pressed: that caller's operations, said on the chip
+  await app.press("id:run-pane-mode-time");
+  await reach(app, "id:group-by");
   await app.press("id:group-by");
   await app.chooseMenuItem("Code line");
-  await app.waitFor("id:split-table", { timeout: 10000 });
-  await app.press("id:split-table >> text:etl.py:12 read_part");
+  await app.waitFor("id:by-group", { timeout: 10000 });
+  await app.press("id:by-group >> text:etl.py:12 read_part");
   await app.waitFor("id:operations");
   await app.waitFor("text:/^From etl\\.py:12 read_part · 20 of \\d+ operations$/", { timeout: 5000 });
   await app.keyboard.press("escape");
@@ -1316,7 +1318,7 @@ posix("a run another program writes with -o is followed: written again, the run 
   // place, not a notice: were one said, what kept the pane from rest is named)
   // (as long as the writer may wait for the app to have read the file, and more: 41 seconds on a loaded runner)
   await app.waitUntil(() => app.shows("label:/^Requests: 45(,|$)/") || app.shows("id:run-changed"), { timeout: followed });
-  const open = ["clear-filter", "inspector", "split-table", "compare", "operation-detail", "record-detail"].filter((id) => app.shows(`id:${id}`));
+  const open = ["clear-filter", "inspector", "compare", "operation-detail", "record-detail"].filter((id) => app.shows(`id:${id}`));
   expect(app.shows("id:run-changed") ? `a notice, not a reload; open: ${open.join(", ") || "nothing named"}` : "read again").toBe("read again");
   // its operations are the new file's, a page and an operation alike
   await app.press("id:operations >> text:/data\\/part-0003/ >> nth=0");
@@ -1327,11 +1329,10 @@ posix("a run written again while the reader has it narrowed says so, with its Re
   const app = await demo();
   await openWritten(app, followCommand("follow-narrowed.sonde", runText(20, "python narrowed.py", "2026-05-02T09:00:00Z"), runText(30, "python narrowed.py", "2026-05-02T09:05:00Z"), "narrowed"), "narrowed.py");
   await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
-  // a kind of request chosen (Group by's row): the operations narrowed, said on the chip
-  await app.press("id:group-by");
-  await app.chooseMenuItem("Kind of request");
-  await app.waitFor("id:split-table", { timeout: 10000 });
-  await app.press("id:split-table >> text:GetObject");
+  // a kind of request chosen (the table by kind's row): the operations narrowed, said on the chip
+  await app.press("id:run-pane-mode-time");
+  await reach(app, "id:by-operation");
+  await app.press("id:by-operation >> text:GetObject");
   await app.waitFor("id:clear-filter", { timeout: 5000 });
   await app.waitFor("id:run-changed", { timeout: followed });
   expect(app.shows("label:/^Requests: 20(,|$)/")).toBe(true);

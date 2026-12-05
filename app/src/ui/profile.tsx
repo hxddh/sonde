@@ -8,14 +8,15 @@
 // `stretch`), saying so. A signal pressed in the run's header brings its
 // chart into view.
 
-import { batch, computed, effect, type JSX, List, type ListRef, resource, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, computed, effect, type JSX, List, type ListRef, resource, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { t } from "../i18n";
 import { bytes, costColumn, count, duration, percent } from "../format";
 import { FEW, handful, kindStats, type SignalId, signalsOf } from "../signals";
 import { type Range, slicesOf } from "../range";
 import type { ChartRows } from "../csv";
 import type { Ledger, ProjectBudget, RunView, Signals, Split, SplitBy, StatusPick, Stretch } from "../types";
-import { Await, Button, DOT, Heading, Notice, Options, Title, EMPHASIS, SimpleTable, TEXT, TONE } from "./kit";
+import { Await, Button, DOT, Heading, ICON, Notice, Options, popupMenu, Pressable, Title, EMPHASIS, SimpleTable, TEXT, TONE } from "./kit";
+import { Icon } from "./icon";
 import { findingMarks, StatusMark } from "./runview";
 import { say } from "../phrases";
 import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows } from "./plots";
@@ -42,6 +43,8 @@ interface ChartSpec {
   /** how to read it: the frame's info mark */
   how?: () => string;
   action?: () => JSX.Element;
+  /** a choice in its title row of what it is of (the by-kind table's dimension) */
+  menu?: () => JSX.Element;
   legend?: () => LegendItem[];
   testID?: string;
   /** not drawn over time: reckoned again for the stretch chosen (and its sentence says which stretch) */
@@ -218,6 +221,24 @@ export const groupRows = (s: Split): GroupRow[] =>
     cost: r.cost,
   }));
 
+/** What Group by splits the requests by, in the one place it is: the by-kind table's title. */
+const GROUP_BY = ["kind", "prefix", "caller", "size", "key"] as const satisfies readonly SplitBy[];
+type GroupBy = (typeof GROUP_BY)[number];
+
+/** The by-kind table's dimension, in its title row: the one shown, a press opens the others. */
+function GroupMenu(props: { by: GroupBy; onBy: (by: GroupBy) => void }) {
+  let head: ViewRef | undefined;
+  const items = () => GROUP_BY.map((g) => ({ label: t(`split.by.${g}`), checked: props.by === g, onSelect: () => props.onBy(g) }));
+  return (
+    <Pressable ref={(r) => (head = r)} label={`${t("split.groupBy")}: ${t(`split.by.${props.by}`)}`} tip={t("split.groupBy")} onPress={() => void popupMenu(items(), head)} testID="group-by">
+      <View class="flex-row items-center gap-1">
+        <Text class={`${TEXT.meta} line-clamp-1`}>{t(`split.by.${props.by}`)}</Text>
+        <Icon name="chevron-down" size={ICON.small} tint="muted-foreground" />
+      </View>
+    </Pressable>
+  );
+}
+
 /** The run by kind of request, as a reader of dashboards expects it first:
  * Rust's figures for each kind, and from where the time went, each kind's
  * share of the waiting and its cost. */
@@ -264,7 +285,7 @@ export const callerOfRow = (s: Split, name: string | null): string | null => {
 export const statusWords = (s: StatusPick) => [s.status === null ? t("statuses.noAnswer") : `${s.status}`, s.code].filter(Boolean).join(" ");
 
 /** The Time pane of a run. */
-export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** what Group by splits the operations by, and the split read (the app's bridge): the table of groups follows it */ groupBy?: SplitBy | null; splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch>; /** the run is still recorded: a chart once shown keeps its place until it ends, so the board does not jump as the run grows */ live?: boolean; /** Group by caller: a row pressed, that caller's operations */ onCaller?: (place: string) => void }) {
+export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** a split of the requests by a dimension (the app's bridge): with it, the by-kind table's title chooses what it is by */ splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch>; /** the run is still recorded: a chart once shown keeps its place until it ends, so the board does not jump as the run grows */ live?: boolean; /** Group by caller: a row pressed, that caller's operations */ onCaller?: (place: string) => void }) {
   const p = () => props.view.profile;
   // the four signals, as Rust counted them (an older share: what its profile holds of them)
   const sig = () => signalsOf(props.view)!;
@@ -343,11 +364,13 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
   /** a slice of what the timeline draws, as the run's (a stretch is picked in the run's slices) */
   const toRun = (i: number) => (fine() ? Math.min(p().rate.length - 1, sliceAt(p(), zp().rate[i]?.tMs ?? 0)) : i);
   const fromRun = (i: number | null) => (i === null || !fine() ? i : sliceAt(zp(), slotMs(p(), i)));
-  // Group by, as the Operations pane has it: the table of groups follows it (by kind of request, the default)
-  const grouped = () => (props.groupBy && props.groupBy !== "kind" && props.splitOf ? props.groupBy : null);
+  // Group by, in one place: the by-kind table's title chooses what it is by (kind of request, the default); by any
+  // other, the run's whole split where the groups are reckoned (the app's bridge; a shared page has kind alone)
+  const by = signal<GroupBy>("kind");
+  const grouped = () => (by() !== "kind" && props.splitOf ? by() : null);
   const split = resource(
     () => grouped(),
-    (by) => props.splitOf!(by),
+    (b) => props.splitOf!(b),
   );
   // when sonde answered in the store's place (a trial's run), on the timeline itself
   const faults = () => faultMoments(p(), props.view.injected);
@@ -466,42 +489,38 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
     },
     // --- latency: which kinds of request were slow, how long, where the time went
     {
-      // the run by kind of request: count, error share, median, p95, p99, waiting, cost — the table a reader of dashboards looks for
+      // the run by kind of request: count, error share, median, p95, p99, waiting, cost — the table a reader of
+      // dashboards looks for; its title chooses what it is by (a prefix, a line of the program, a size, a key): the
+      // same table, of the run's whole, read where the groups are reckoned (said so when a stretch is chosen)
       id: "operations",
       group: "latency",
       wide: true,
       stretched: true,
       when: () => kindStats(props.view).length > 0,
-      title: () => t("byOp.title"),
-      text: () => groupsSaid(kindStats(va()).map((o) => ({ name: o.kind, requests: o.count, errorShare: o.errorShare, p95Ms: o.p95Ms, few: o.few }))),
-      how: () => t("byOp.hint"),
-      body: () => <ByKind view={va()} selected={props.kind} onSelect={props.onKind} />,
-    },
-    {
-      // the same table, by what Group by splits the operations by (a prefix, a size, a line of the program…):
-      // the run's whole, read where the groups are reckoned (said so when a stretch is chosen)
-      id: "groups",
-      group: "latency",
-      wide: true,
-      when: () => !!grouped(),
-      title: () => t(`byGroup.${grouped()!}` as never),
-      text: () => [split() ? groupsSaid(groupRows(split()!)) : "", stretch() ? t("time.ofWhole") : ""].filter(Boolean).join(" · "),
-      how: () => t("byGroup.hint"),
+      title: () => (grouped() ? t(`byGroup.${grouped()!}` as never) : t("byOp.title")),
+      menu: props.splitOf ? () => <GroupMenu by={by()} onBy={(b) => by.set(b)} /> : undefined,
+      text: () =>
+        grouped()
+          ? [split() ? groupsSaid(groupRows(split()!)) : "", stretch() ? t("time.ofWhole") : ""].filter(Boolean).join(" · ")
+          : groupsSaid(kindStats(va()).map((o) => ({ name: o.kind, requests: o.count, errorShare: o.errorShare, p95Ms: o.p95Ms, few: o.few }))),
+      how: () => (grouped() ? t("byGroup.hint") : t("byOp.hint")),
       body: () => (
-        <Await loading={split.loading() && !split()} error={split.error()} retry={() => split.refetch()}>
-          <If when={split()}>
-            {(x) => (
-              <GroupTable
-                testID="by-group"
-                rows={groupRows(x())}
-                title={t(`split.by.${x().by}`)}
-                currency={x().currency}
-                // by caller, a row that names one: its operations (none named: nothing to press)
-                onSelect={props.onCaller && x().rows.some((r) => callerOfRow(x(), r.key || "—")) ? (name) => { const c = callerOfRow(x(), name); if (c) props.onCaller!(c); } : undefined}
-              />
-            )}
-          </If>
-        </Await>
+        <If when={grouped()} else={<ByKind view={va()} selected={props.kind} onSelect={props.onKind} />}>
+          <Await loading={split.loading() && !split()} error={split.error()} retry={() => split.refetch()}>
+            <If when={split()}>
+              {(x) => (
+                <GroupTable
+                  testID="by-group"
+                  rows={groupRows(x())}
+                  title={t(`split.by.${by()}`)}
+                  currency={x().currency}
+                  // by caller, a row that names one: its operations (none named: nothing to press)
+                  onSelect={props.onCaller && x().rows.some((r) => callerOfRow(x(), r.key || "—")) ? (name) => { const c = callerOfRow(x(), name); if (c) props.onCaller!(c); } : undefined}
+                />
+              )}
+            </If>
+          </Await>
+        </If>
       ),
     },
     {
@@ -758,7 +777,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
                           <Chart flat testID={c().testID ?? `chart-${c().id}`} title={c().title()} empty={t("time.waiting")} />
                         }
                       >
-                        <Chart flat testID={c().testID ?? `chart-${c().id}`} title={c().title()} text={said(c())} how={c().how?.()} action={c().action?.()} legend={c().legend?.()} empty={c().stretched ? noneHeld() : null}>
+                        <Chart flat testID={c().testID ?? `chart-${c().id}`} title={c().title()} text={said(c())} how={c().how?.()} action={c().action?.()} menu={c().menu?.()} legend={c().legend?.()} empty={c().stretched ? noneHeld() : null}>
                           {c().body()}
                         </Chart>
                       </If>

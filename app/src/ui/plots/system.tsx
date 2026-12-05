@@ -428,7 +428,7 @@ export function ChartNote(props: { children: JSX.Element; gutter?: boolean; test
  * own under the sentence), how to read it (`how`: the title opens it, in a popover); the plot, its `legend` at the
  * plot's left edge (`gutter` for a chart of rows), and `empty` said in the plot's room when there is nothing to
  * draw. */
-export function Chart(props: { title: string; text?: string; how?: string; action?: JSX.Element; /** a tile's figure, straight under its title: a row of them keeps its figures on one line, whatever their sentences */ figure?: JSX.Element; children?: JSX.Element; legend?: LegendItem[]; gutter?: boolean; empty?: string | null | false; testID?: string; class?: string; /** a board's chart (the Time pane): its fill without the card's edge, the board's sections parting the charts */ flat?: boolean }) {
+export function Chart(props: { title: string; text?: string; how?: string; action?: JSX.Element; /** a choice of what the chart is of (a table's dimension), in its title row: the title follows it */ menu?: JSX.Element; /** a tile's figure, straight under its title: a row of them keeps its figures on one line, whatever their sentences */ figure?: JSX.Element; children?: JSX.Element; legend?: LegendItem[]; gutter?: boolean; empty?: string | null | false; testID?: string; class?: string; /** a board's chart (the Time pane): its fill without the card's edge, the board's sections parting the charts */ flat?: boolean }) {
   return (
     <Card testID={props.testID} class={`group ${props.flat ? "border-transparent" : ""} ${props.class ?? ""}`}>
       <View class="gap-1">
@@ -440,6 +440,9 @@ export function Chart(props: { title: string; text?: string; how?: string; actio
             <View class="min-w-0 flex-1 flex-row">
               <HowTitle title={props.title} how={props.how!} text={props.text} testID={props.testID ? `${props.testID}-how` : undefined} />
             </View>
+          </If>
+          <If when={props.menu}>
+            <View class="shrink-0 flex-row items-center">{props.menu}</View>
           </If>
         </View>
         <If when={props.figure}>

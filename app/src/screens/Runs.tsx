@@ -37,7 +37,6 @@ import { TrialDialog, trialsKept } from "../ui/trial";
 import { ConfirmRunDialog } from "../ui/external";
 import type { Confirmed } from "../types";
 import { sinceLastOf, statesOf } from "../ui/fixloop";
-import { type GroupBy, GROUP_BY, SplitTable } from "../ui/split";
 import { callerWords, latencyWords, statusWords, TimePane } from "../ui/profile";
 import type { SignalId } from "../signals";
 import { RunShape, SHAPE_STRIP, TICK_ROOM, faultMoments, began } from "../ui/plots";
@@ -95,8 +94,6 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const trialOnly = signal<string[] | undefined>(undefined);
   // a run from elsewhere, asked to run again: its command and folder, asked about before anything starts
   const askAgain = signal<Confirmed | null>(null);
-  // Group by: each operation, or the operations split by a dimension
-  const groupBy = signal<GroupBy>("none");
   // a signal pressed in the header: the Time pane, on its chart
   const reveal = signal<{ id: SignalId; n: number } | null>(null);
   const showSignal = (id: SignalId) => batch(() => (reveal.set({ id, n: (reveal()?.n ?? 0) + 1 }), pane.set("time")));
@@ -297,8 +294,6 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     const lat = latency();
     const pre = prefix();
     const by = caller();
-    // a finding, a slice, a kind, an answer, a latency, a prefix or a caller chosen narrows the operations: they show, not their groups
-    if (f !== null || w || k !== null || st || lat || pre !== null || by !== null) untracked(() => groupBy.set("none"));
     untracked(() => {
       const { finding: _, slice: __, kind: ___, failed: ____, status: _st, latency: _lat, prefix: _pre, caller: _by, ...kept } = source.query();
       source.ask({
@@ -494,14 +489,11 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   );
 
   let opsAnchor: ViewRef | undefined;
-  // Group by, from the operations' title: each operation, or the operations split by a dimension
-  const groupTo = (g: GroupBy) => batch(() => (g !== "none" && (filter.set(null), stretch.set(null), kind.set(null), status.set(null), latency.set(null), prefix.set(null), caller.set(null)), groupBy.set(g)));
-  const groupMenu = () => GROUP_BY.map((g) => ({ label: t(`split.by.${g}`), checked: groupBy() === g, onSelect: () => groupTo(g) }));
   // (each part is given the view as an accessor and reads it where it draws: a live run's
   // pane is not rebuilt each second, so a stretch zoomed to or a finding chosen stays)
   const operations = (v: () => RunView) => (
     <View class="min-h-0 flex-1" ref={(r: ViewRef) => (opsAnchor = r)}>
-      <OperationsTable view={v()} source={source} onSelect={chooseOperation} onContextMenu={isAvailable ? operationMenu : undefined} groupMenu={groupMenu} ref={(r) => ((opsRef = r), showOperation())} highlight={opHighlight()} follow={props.others().some((x) => x.path === props.path && x.live)} />
+      <OperationsTable view={v()} source={source} onSelect={chooseOperation} onContextMenu={isAvailable ? operationMenu : undefined} ref={(r) => ((opsRef = r), showOperation())} highlight={opHighlight()} follow={props.others().some((x) => x.path === props.path && x.live)} />
     </View>
   );
   // the program's output: its terminal while it runs (a recording with no program: what to point one at), its lines
@@ -617,7 +609,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     </If>
   );
   const body = (v: () => RunView) => {
-    if (pane() === "time") return <TimePane view={v()} live={live()} groupBy={groupBy() === "none" ? null : (groupBy() as Exclude<GroupBy, "none">)} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} status={status()} onStatus={(x) => batch(() => (status.set(x), x !== null && pane.set("operations")))} latency={latency()} onLatency={(x) => batch(() => (latency.set(x), x !== null && pane.set("operations")))} prefix={prefix()} onPrefix={(x) => batch(() => (prefix.set(x), x !== null && pane.set("operations")))} onCaller={chooseCaller} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} />;
+    if (pane() === "time") return <TimePane view={v()} live={live()} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} status={status()} onStatus={(x) => batch(() => (status.set(x), x !== null && pane.set("operations")))} latency={latency()} onLatency={(x) => batch(() => (latency.set(x), x !== null && pane.set("operations")))} prefix={prefix()} onPrefix={(x) => batch(() => (prefix.set(x), x !== null && pane.set("operations")))} onCaller={chooseCaller} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} />;
     if (pane() === "runs" && !v().trial) return <HistoryPane path={props.path} onOpen={open} onTrials={(only) => batch(() => { trialOnly.set(only); tryingFaults.set(true); })} against={against() ?? since()?.previous ?? null} previous={since()?.previous ?? null} onAgainst={(p) => against.set(p)} />;
     // a run that ended having sent nothing, whichever way it was opened: how to point its program at sonde
     if (!live() && v().operationsTotal === 0) return <NoRequests command={v().header.command ?? ""} endpoint={v().header.endpoint} last={lastRun()?.path === props.path ? lastRun() : null} />;
@@ -638,9 +630,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       <View class="min-h-0 flex-1 gap-3">
         {strip(v)}
         {findings(v)}
-        <If when={groupBy() !== "none"} else={operations(v)}>
-          <SplitTable path={props.path} by={groupBy() as Exclude<GroupBy, "none">} onKind={(k) => kind.set(k)} onCaller={chooseCaller} />
-        </If>
+        {operations(v)}
       </View>
     );
   };
@@ -721,7 +711,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // its Reload. (The app's own run, recorded now, grows by its tick; one it finished does not change.)
   const follows = () => !live() && (!!view()?.external || !!info()?.elsewhere || !info());
   /** Nothing chosen, narrowed, grouped or open over the run: reading it again moves nothing under its reader. */
-  const atRest = () => !filtered() && !inspecting() && groupBy() === "none" && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
+  const atRest = () => !filtered() && !inspecting() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
   /** The file is another than the view's, and not read again yet: said, with its Reload. */
   const moved = signal(false);
   // the version asked for last, and one seen once, waiting to be seen again (a file still being written moves on)
@@ -820,13 +810,10 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       <View class="shrink-0 flex-row flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 pb-3 pt-3">
         {tabs()}
         <View class="flex-1" />
-        {/* what narrows the operations, said where they are; and how they are grouped, its ✕ the way back */}
+        {/* what narrows the operations, said where they are */}
         {/* (on the Time pane: what its presses narrowed the operations to, else the stretch of time) */}
         <If when={pane() === "operations" || pane() === "output" || (pane() === "time" && picked().length > 0)} else={<If when={pane() === "time"}>{timeChip()}</If>}>
           {chip()}
-          <If when={pane() === "operations" && groupBy() !== "none"}>
-            <Button small variant="outline" icon="x" label={`${t("split.groupBy")}: ${t(`split.by.${groupBy()}`)}`} tip={t("split.by.none")} onPress={() => groupBy.set("none")} testID="clear-group" />
-          </If>
         </If>
       </View>
       <View class="min-h-0 flex-1 px-4 pb-4 pt-3">
