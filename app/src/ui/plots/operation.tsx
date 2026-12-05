@@ -109,7 +109,9 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
           <If when={anyFirst()}>
             <Bar base="start" value="firstEnd" color="tone" cornerRadii={TIP.span} inactiveOpacity={INACTIVE} stagger={0.4} />
           </If>
-          <PlotAxis placement="left" format={(i) => tail(short(rows()[i]?.target ?? ""), GUTTER_CHARS - 2)} labelClass={`${AXIS_LABEL} font-mono ${TEXT.captionSize}`} />
+          {/* (in the face every axis name is in, which the gutter's characters are reckoned for: a mono key outgrew it
+              in Chinese, cut at its end as well as its start) */}
+          <PlotAxis placement="left" format={(i) => tail(short(rows()[i]?.target ?? ""), GUTTER_CHARS)} labelClass={AXIS_LABEL} />
           {/* from the operation's first request: lengths of time, on the one axis's ticks */}
           <TimeAxis domain={[0, end()]} lengths />
         </Plot>

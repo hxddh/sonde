@@ -34,7 +34,6 @@ function monthRows(r: DuReport): { label: string; value: number }[] {
 
 /** What each of the bucket's charts answers, in a sentence of its figures. */
 const share = (part: number, whole: number) => percent(whole > 0 ? part / whole : 0);
-const partsSaid = (r: DuReport) => t("du.partsText", { pct: share(r.current.bytes, r.totalBytes), size: bytes(r.current.bytes) });
 const biggest = <T,>(xs: T[], v: (x: T) => number) => [...xs].sort((a, b) => v(b) - v(a))[0];
 function classSaid(r: DuReport) {
   const top = biggest(r.byClass, (c) => c.current.bytes + c.noncurrent.bytes);
@@ -189,7 +188,8 @@ export function Capacity() {
                   <Stat label={t("du.costMonth")} value={money(r().costPerMonth, r().currency)} detail={t("du.cost")} />,
                 ]}
               />
-              <Chart title={t("du.parts")} text={partsSaid(r())}>
+              {/* (its legend says each part and its share: no sentence to say it again) */}
+              <Chart title={t("du.parts")}>
                 <StackBar
                   testID="du-stack"
                   // versions that could not be listed are not a part of nothing: left out, and said

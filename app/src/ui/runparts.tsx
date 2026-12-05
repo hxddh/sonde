@@ -2,7 +2,7 @@
 // observations, operations, an operation's requests, the program's output,
 // and recording without a program.
 
-import { signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import { t } from "../i18n";
 import { api } from "../native";
 import { copy, endpoint, endpoints, report } from "../store";
@@ -18,9 +18,13 @@ export type Policy = "allow" | "no-delete" | "read-only";
 
 /** Record… with no program: the endpoint it signs for and what the application may do, then Start (the
  * recording is a run like any other: it opens as the newest, and Stop is its own). */
+/** The Record… form open: its Start recording is then the place's one primary (the command bar's Run steps back). */
+export const recordOpen = signal(false);
+
 export function RecordPanel() {
   const policy = signal<Policy>("allow");
-  const open = signal(false);
+  const open = recordOpen;
+  cleanup(() => open.set(false));
   const start = async () => {
     const ep = endpoint();
     // a press with no endpoint says why, never a control that does nothing
@@ -56,8 +60,8 @@ export function RecordPanel() {
             />
           </View>
           <View class="flex-row gap-2">
-            {/* (the command bar's Run above is the place's one primary) */}
-            <Button small variant="outline" icon="radio" label={t("timeline.start")} onPress={start} testID="record-start" />
+            {/* the form's commit, its primary (the command bar's Run steps back while the form is open) */}
+            <Button small variant="primary" icon="radio" label={t("timeline.start")} onPress={start} testID="record-start" />
             <Button small variant="ghost" label={t("common.cancel")} onPress={() => open.set(false)} testID="record-cancel" />
           </View>
         </Row>

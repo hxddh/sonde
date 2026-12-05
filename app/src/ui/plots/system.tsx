@@ -428,7 +428,7 @@ export function ChartNote(props: { children: JSX.Element; gutter?: boolean; test
  * own under the sentence), how to read it (`how`: the title opens it, in a popover); the plot, its `legend` at the
  * plot's left edge (`gutter` for a chart of rows), and `empty` said in the plot's room when there is nothing to
  * draw. */
-export function Chart(props: { title: string; text?: string; how?: string; action?: JSX.Element; /** a tile's figure, straight under its title: a row of them keeps its figures on one line, whatever their sentences */ figure?: JSX.Element; children?: JSX.Element; legend?: LegendItem[]; gutter?: boolean; empty?: string | null | false; testID?: string; class?: string; /** a board's chart (the Time pane): its fill without the card's edge, the board's sections parting the charts */ flat?: boolean }) {
+export function Chart(props: { title: string; text?: string; how?: string; action?: JSX.Element; /** a choice of what the chart is of (a table's dimension), in its title row: the title follows it */ menu?: JSX.Element; /** a tile's figure, straight under its title: a row of them keeps its figures on one line, whatever their sentences */ figure?: JSX.Element; children?: JSX.Element; legend?: LegendItem[]; gutter?: boolean; empty?: string | null | false; testID?: string; class?: string; /** a board's chart (the Time pane): its fill without the card's edge, the board's sections parting the charts */ flat?: boolean }) {
   return (
     <Card testID={props.testID} class={`group ${props.flat ? "border-transparent" : ""} ${props.class ?? ""}`}>
       <View class="gap-1">
@@ -440,6 +440,9 @@ export function Chart(props: { title: string; text?: string; how?: string; actio
             <View class="min-w-0 flex-1 flex-row">
               <HowTitle title={props.title} how={props.how!} text={props.text} testID={props.testID ? `${props.testID}-how` : undefined} />
             </View>
+          </If>
+          <If when={props.menu}>
+            <View class="shrink-0 flex-row items-center">{props.menu}</View>
           </If>
         </View>
         <If when={props.figure}>
@@ -607,30 +610,6 @@ export const HEAT_RAMP = (): [string, string] => [token("heat-low" as never) as 
  * requests a cell holds), so a tone reads as a number. */
 export const heatLegend = (cells: number[]): LegendItem[] =>
   cells.length ? [{ label: t("heat.fewest", { n: count(Math.min(...cells)) }), swatch: "bg-heat-low" }, { label: t("heat.most", { n: count(Math.max(...cells)) }), swatch: "bg-heat-high" }] : [];
-
-/** The fewest slices a chart fitted to its marks shows (`fitted`). */
-const FIT_LEAST = 12;
-
-/** The slices a chart of a few marks over time shows when no stretch is
- * chosen: from a slice before its first mark to one after its last, never
- * fewer than `FIT_LEAST` (nor a fifth of the run). Two failures in a
- * run's last moment are two bars of a dozen slices, not two slivers at the
- * edge of a chart nine tenths empty. Null where that is (nearly) the whole
- * run: it shows the whole run, as every other chart does. */
-export function fitted(n: number, has: (i: number) => boolean): [number, number] | null {
-  let a = -1;
-  let b = -1;
-  for (let i = 0; i < n; i++) if (has(i)) (a = a < 0 ? i : a), (b = i);
-  const least = Math.max(FIT_LEAST, Math.ceil(n / 5));
-  if (a < 0 || n <= least) return null;
-  let lo = a - 1;
-  let hi = b + 1;
-  const short = least - (hi - lo + 1);
-  if (short > 0) (lo -= Math.ceil(short / 2)), (hi += Math.floor(short / 2));
-  if (lo < 0) (hi -= lo), (lo = 0);
-  if (hi > n - 1) (lo = Math.max(0, lo - (hi - (n - 1)))), (hi = n - 1);
-  return hi - lo + 1 >= n * 0.8 ? null : [lo, hi];
-}
 
 /** A stretch of the run's slices (a zoom), or all of them. */
 export const stretch = <T,>(rows: T[], range?: [number, number] | null): T[] => (range ? rows.slice(range[0], range[1] + 1) : rows);

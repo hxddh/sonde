@@ -9,11 +9,11 @@ import { say } from "../phrases";
 import type { FindingChange, Profile, RunChange } from "../types";
 import { Icon } from "./icon";
 import { Card, Empty, Heading, ICON, Notice, Row, WIDTH, TEXT } from "./kit";
-import { type FindingState, StateBadge } from "./runview";
+import { figuresSaid, type FindingState, savedText, StateBadge } from "./runview";
+
+export { figuresSaid, savedText };
 import { Chart, cost, DistributionCompare, PrefixChangeMap, RunBars, TrialOverClean, trialLegend, kindChangeSaid, prefixChangeSaid, latencyChangeSaid } from "./plots";
 
-/** What acting on a finding saved, measured, against the predicted ("saved 40 requests (predicted 42)"); null when nothing was measured. */
-export const savedText = (f: FindingChange): string | null => (f.saved ? say([f.saved], f.savedText ?? "") : (f.savedText ?? null));
 
 /** The findings that tell what changed: fixed first, then less, new, more (open ones say nothing new). */
 export const changedFindings = (findings: FindingChange[]): FindingChange[] => {
@@ -24,8 +24,6 @@ export const changedFindings = (findings: FindingChange[]): FindingChange[] => {
 /** A figure in two runs: "18 → 8", or one figure where both are the same (never "8 → 8"). */
 const pair = (a: string, b: string) => (a === b ? a : `${a} → ${b}`);
 
-/** The two runs' requests and how long each took: "18 → 8 requests, 325 → 185 ms" (the over-time chart's sentence). */
-export const figuresSaid = (c: RunChange): string => t("compare.figures", { requests: pair(count(c.requests[0]), count(c.requests[1])), took: pair(duration(c.wallMs[0]), duration(c.wallMs[1])) });
 
 /** What else moved, each "before → after": the waiting on the store, errors (where either run had any), the cost. */
 export function restSaid(c: RunChange): string {

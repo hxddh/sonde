@@ -256,9 +256,9 @@ export function PrefixUse(props: { profile: Profile; /** each prefix's busiest s
     const x = i === null ? null : rows()[i];
     if (x) props.onSelect?.(i === chosen() ? null : x.prefix);
   };
-  // at a bar's end: its requests, then its busiest second and how much of S3's limit that is
-  // (a run under a second has no second to be busiest in, nor a rate: its most in one, as a count)
-  const figure = (x: Profile["prefixes"][number]) => [count(x.requests), t(props.profile.wallMs < 1000 ? "prefixUse.peakBrief" : "prefixUse.peak", { n: count(x.peakPerSecond), pct: percent(share(x)) })].join(" · ");
+  // at a bar's end: its requests, then its busiest second (how near S3's limit the nearest came is said once, under
+  // the chart; each prefix's in its tooltip); a run under a second has no second to be busiest in: its count alone
+  const figure = (x: Profile["prefixes"][number]) => (props.profile.wallMs < 1000 ? count(x.requests) : [count(x.requests), t("prefixUse.peak", { n: count(x.peakPerSecond) })].join(" · "));
   const label = () => prefixSaid(props.profile);
   return (
     <If when={rows().length > 0}>

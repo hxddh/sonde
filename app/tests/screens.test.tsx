@@ -483,10 +483,11 @@ test("a run's plan: a diagnosis a line with the time it saves, its other finding
   const app = await open("../App.tsx", { ...desktop, modules: { [NATIVE]: modules } });
   await openExample(app);
   await app.waitFor("id:observation-0", { timeout: 10000 });
-  // what limits it, said first; then the run's sentence, its time account
+  // what limits it, in a few words of the run's one time, round trips by how many were in flight on average (the
+  // figures' "at once" is the most); its sentence and the time account whole, its tooltip
   expect(app.shows("id:run-limit")).toBe(true);
-  expect(app.shows("text:/^Limited by round trips one after another: 70% of the run's time in 50 requests/")).toBe(true);
-  expect(app.shows("text:/^Time 1\\.13 s: your program's own/")).toBe(true);
+  expect(app.shows("text:/^Limited by round trips, [\\d.]+ in flight on average \\(70% of 1\\.13\\ss\\)$/")).toBe(true);
+  expect(app.shows("label:/^Limited by round trips, .*Limited by round trips one after another: 70% of the run's time in 50 requests.*Time 1\\.13 s: your program's own/")).toBe(true);
   // two diagnoses, not three findings: each a line, the first with the time it saves
   expect(app.shows("id:observation-1")).toBe(true);
   expect(app.shows("id:observation-2")).toBe(false);

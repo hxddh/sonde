@@ -7,7 +7,7 @@ The app's own decisions on top of Native Shell's Design Guides
 ## The product
 
 One task: see what a program does to S3. Two places — **Runs** (with no run chosen, the command bar; a program
-started there is the newest run, on its Output: its terminal beside its operations as they arrive; what a run did, what stands out
+started there is the newest run, on its Output: its terminal beside its operations as they arrive, and once it ends with findings (or is stopped) on its Operations; what a run did, what stands out
 and how it stands against the run before, grouped, compared and replayed), **Buckets** (the store's side, in one row
 of sections: objects, size, incomplete uploads, layouts; an object's versions open from its inspector). The window has
 two columns and no more: the **sidebar** (the places, and under them the current place's own list — the runs, the
@@ -32,7 +32,8 @@ the next action; counts and chips support it, they do not replace it.
   under its name ("This run", "Objects", an object's name) with their shortcuts, and the shortcuts are bound while it
   shows. A dialog is for a short decision only.
 - **One door each.** A thing is reached one way per surface: recent runs from Runs' sidebar list and the palette's
-  "Recent runs"; the demo from the welcome and the palette's endpoints, the example from the palette; a new run from ⌘N (File ›
+  "Recent runs" (a run's row says what changed since its program's run before, "fixed 1 · −10 req", else its time;
+  the palette's says when first); the demo from the welcome and the palette's endpoints, the example from the palette; a new run from ⌘N (File ›
   New Run, the palette) or the sidebar's Runs pressed in Runs, and the command bar is Runs with no run chosen; Activity from the View menu, ⌘⇧A and the palette (the toolbar shows it only while sonde is at work);
   Buckets' sections from their row (and `⌥⌘1`–`⌥⌘4`, not while typing; a finding whose fix is one of them leads to
   the same section).
@@ -118,7 +119,7 @@ piece wraps one nsh export with the theme's tokens:
 | `Icon`, `IconTile`, `ICON` | `Image` (the icon's SVG, tinted by a token) | an icon; the one tile an icon stands in; an icon's three sizes |
 | `Notice` | — | the one banner: a note, a caution or what went wrong, with what can be done at its end |
 | `Await` | — | anything fetched, in its three states said truly: on its way, failed (why, Try again), there |
-| `PageHeader`, `SideHeader`, `Back` | — | the head of a page (without a title where the window's title bar says it), of a list in the sidebar (Buckets'), and the one way back |
+| `PageHeader`, `SideHeader`, `Back` | — | the head of a page (without a title where the window's title bar says it), of a list in the sidebar (Buckets', its buckets only: a prefix is the objects' own), and the one way back |
 | `Path` | `Text` | a path or key cut in its middle (the text's own `ellipsis-middle`), heard whole |
 | `TABLE`, `ROW`, `SimpleTable` | `DataTable` | every table's classes and row heights; rows of text, every row there (it scrolls past `max`), sorted by a press on a title, figures at their cell's end (`end`), one column taking the room the others leave (`fill`), a cell drawn its own way (`cell`) |
 | `Badge`, `Dot`, `KeyValue`, `Kbd`, `Empty`, `Loading` | — | display only; `Empty` is the one way to say nothing is here (`compact` inside a chart, a list or a card) |
@@ -178,9 +179,12 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
   run's pane — under `short` (600) the shape strip goes and the plan keeps to a line or two, from `tall` (880)
   its rows are not tightened. A pane measures itself (`onLayout`); nothing reads the focused window's size.
 - **A pane that narrows reflows by rule**, never by clipping:
-  - *one line of figures*: a run's header is its command, its sentence, then its **four signals — requests, errors,
-    median, bytes — and how many at once** in one line of quiet words ("172 requests · 0% errors · median 1.4 ms ·
-    71.5 KiB · 8 at once"), each opening its chart on the Time pane, its detail (p95 and p99, each way's bytes) in its
+  - *one headline, one line of figures*: a run's header is its command, **one headline** — the verdict in a few
+    words of the run's one time ("Limited by first bytes (58% of 576 ms)"; round trips say how many were in flight
+    on average), then how it stands since the run before ("since before: 1 fixed · 12 → 9 requests, 576 → 492 ms ›",
+    a press: History) — the sentences it folds (what limits it, where the time went, what changed) in its tooltips;
+    then its **four signals — requests, errors, median, bytes — and how many at once** in one line of quiet words
+    ("172 requests · 0% errors · median 1.4 ms · 71.5 KiB · up to 8 at once"), each opening its chart on the Time pane, its detail (p95 and p99, each way's bytes) in its
     tooltip; where and when it ran and its SDK are the title's tooltip and the first line of its `⋯`. The line wraps
     between figures, never inside one; nothing folds. A figure a log without times cannot give says "Not timed",
     never 0. **A short run says totals, not rates**: under a second, or under twenty requests, the figures read "9
@@ -193,7 +197,7 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
     and size stay; then Modified, Class, Parts. Ranked columns stand last, in rank order, because DataTable keeps a
     column's state by its place;
   - a diagnosis's words keep their width: what acting on it saves goes first (the inspector says it);
-  - a run's sentence wraps to two lines and is cut only at the second line's end;
+  - a run's headline wraps to two lines and is cut only at the second line's end; it is the same on every pane;
   - tiles (`Tiles`) go in rows of equal count, each as high as its row: four are four abreast or two and two,
     never three and one; five that do not fit go in rows as even as they can (three and two, not four and one). They never stand
     one per row in a pane 560 pt wide or more; under it each takes a line of its own — what it counts at its start,
@@ -201,8 +205,6 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
     tile is for tiles one per row only: abreast, a short pane keeps what each counts over its figure (`tight`);
     no label or heading breaks inside a word ("Request / s", "What / to / chan / ge"): what stands beside it
     goes to the next line;
-  - "Since the run before" (a sentence naming the finding that changed, its Compare a link) shows on every pane,
-    under the run's sentence;
   - commands at a row's end (`ActionRow`) stay in one row: the primary, and in rank order as many of the others
     as fit, the rest behind `⋯` by their words — never a row of unlabelled icons; they never wrap to a second line;
   - the plan is a diagnosis a line (its headline and the time it saves), its other findings under it once chosen;
@@ -213,10 +215,15 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
     (`axisName`), a path at its start (`tail`); an operation's name in a table is cut in its middle by the text
     itself (`ellipsis-middle`), never at its end.
 - **Nothing appears and goes.** What a place may show has its room from the start: a run's four tabs (Output is
-  dimmed for a run with none, History for a run that has none; neither goes). A value arrives in its place; the
-  layout does not change to make it. Operations is the same on every run (the strip, what stands out, the
+  dimmed for a run with none, History for a run that has none; neither goes). **History asks "did it work?"**: what
+  holds the program and whether this run passed (CI), what changed against the run before — or the baseline, or a
+  run a link asked for (a replay) — its charts inline, how it stood under faults, then the program's trends where
+  there are three runs or more (of two, the comparison says it). There is no page of its own for two runs. The
+  `sonde.toml` that `check --init` would write (or the change to the one there is) is "Write sonde.toml…" beside
+  the line that says what holds the program: shown whole as a diff, written on a yes, refused if the file changed
+  since it was shown. A value arrives in its place; the layout does not change to make it. Operations is the same on every run (the strip, what stands out, the
   operations: every Time chart is kept); Output is the output beside the operations (its terminal, while the program
-  runs; the inspector comes in from the edge there); Group by is the operations' title, and says it is on over them.
+  runs; the inspector comes in from the edge there). Group by is in one place: the Time pane's table by kind.
 - **One settings width.** Settings and Endpoints are `FORM` wide, so their edges line up across the tabs.
 - **Tables fit their own width.** The operation's name takes the room the others leave; notes, then bars go as
   the table (not the window) narrows — from the end only: DataTable keeps a column's state by its place. A
@@ -259,7 +266,8 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
   in three widths (narrow 420, default 600, wide 760) with a `PanelHeader`; they start
   below the title bar and close with Escape, the scrim or Close. The endpoint form is a
   card in place over the list, which stays under it (a sheet in the Settings window
-  would cover its tabs); while it is open its Save is the page's one primary.
+  would cover its tabs); while it is open its Save is the page's one primary. So is the Record… form's Start
+  recording: while it is open, the command bar's Run is an outline.
 - **Dialogs**: short decisions only (a typed confirmation, the replay target), over
   the scrim, in two widths: 480, and 640 for one that lists, centred in the room under the title bar and never over
   it. A dialog that lists (the trial's plan) is `steady`: at least 480 pt
@@ -280,7 +288,7 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
   typed confirmation, Start recording. Adding, opening, downloading and scanning again
   are outline or ghost.
 - `…` ends a command exactly when it asks something more before it acts: a dialog, a sheet, a menu or a window
-  that needs input (Add endpoint…, Compare…, On another store…, Rename…, Delete…). A command that
+  that needs input (Add endpoint…, On another store…, Rename…, Delete…). A command that
   acts at once, or only shows something, has none (Open in a window, Share as a web page, Versions, Measure, Show
   code change). A state has its verb as its label ("Clear baseline", not "Baseline ✓ — clear").
 - Secondary commands live in a visible menu (`⋯`) or a context menu, and every one has
@@ -288,8 +296,7 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
 - **One header pattern.** A run's header is its command (one line, regular mono, cut in its middle; where and when it
   ran in its tooltip), then one primary (Run again, an outline while a diagnosis's Apply shows in the inspector; Stop while its
   program runs) and `⋯` — where and when it ran
-  first, then Try under faults…, Compare… and On another store…, also in the palette's "This run"
-  ("Since the run before" keeps its own Compare link at its sentence's end). Every Buckets section opens on the same
+  first, then Try under faults… and On another store…, also in the palette's "This run". Every Buckets section opens on the same
   head (`ToolBar`): its scope (the bucket and prefix; its tab above it names the section), its actions at the end,
   each also in the palette and on its shortcut
   (`⇧⌘R` scans again everywhere); the title bar says the place only, and nothing repeats it.
@@ -324,7 +331,10 @@ constants): every constant a chart is drawn with is exported from `system.tsx` a
   one alone takes the row. **A chart shows what the run has**, and returns as soon as it has it: under twenty requests
   totals, never a rate or a percentile over time (no bands, no bytes a second, no kinds; the share that failed says
   "2 of 9 requests failed" and draws nothing); the kinds over time with two kinds or more; the cost over time from a
-  cent; lanes where two requests overlapped (else their sentence alone, "One request at a time"): 0 pt for nothing.
+  cent; lanes where two requests overlapped (else their sentence alone, "One request at a time"); the failures over
+  time where something failed (an error-free run's answers table says it); a table's column where a row has
+  something in it (no Errors column where none failed): 0 pt for nothing. The strip over the operations shows
+  wherever the timeline does (one rule, `hasTimeline`), and a chart over time zooms only to the run's one stretch.
 - **No hidden views**: a chart has no switch between views. A view of its own is a card of its own (the latencies as
   a grid, the requests by size, the bodies' speed by size, the prefixes by their busiest second); a view another
   chart already gives is not drawn twice (the kinds over time are the table by kind; the waiting by line of the
@@ -337,7 +347,7 @@ constants): every constant a chart is drawn with is exported from `system.tsx` a
   reckon, says "of the whole run". A slice or stretch where no request began does not become the stretch.
   A sentence that states a percentile of fewer than twenty requests carries the tile's mark ("· of only 8
   requests"), over the stretch it is of.
-- **One frame** (`Chart`), used by every chart — the Time pane's, Capacity's, Compare's, the trends, the
+- **One frame** (`Chart`), used by every chart — the Time pane's, Capacity's, History's comparison, the trends, the
   waterfall, the shared page: a card with the question as its title, a sentence that answers it
   (two lines at most, the whole of it in the title's popover), an act at the title's end (`action`: the timeline's let-go), the plot, its `legend`, and `empty` said in
   the plot's room. A card is as high as its content: a chart of two bars is not stretched to its neighbour's
@@ -415,9 +425,10 @@ constants): every constant a chart is drawn with is exported from `system.tsx` a
   over the clean run on one axis (the requests sent so far — a count, never a rate a few requests would leap — then the median latency), and a rule in the injected tone
   at every moment sonde answered in the store's place — on that chart, on the timeline and on the strip.
 - **By kind of request**: Latency opens with a table (`GroupTable`) — requests, error share, median, p95, p99, the
-  share of the waiting, the cost (its unit once, in its title) — the same component Group by draws, sortable, its last
-  columns going first where it is narrow, a row pressed the operations of that kind (on either pane). Group by on
-  another dimension adds that table beside it ("Which prefixes were slow or failed?"). A percentile of fewer than
+  share of the waiting, the cost (its unit once, in its title) — sortable, its last columns going first where it is
+  narrow, a row pressed the operations of that kind. Its title row is Group by: kind, prefix, code line, size or key,
+  the same table by that ("Which prefixes were slow or failed?"), a code line's row its operations through the
+  caller chip. A percentile of fewer than
   twenty requests is marked `~`. It stands on the Time pane, not over the operations:
   the Operations pane lists what the program did in order, and this is a reading of the same requests as
   figures, beside the charts it summarises.

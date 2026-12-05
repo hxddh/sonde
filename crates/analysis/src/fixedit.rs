@@ -220,14 +220,36 @@ pub fn undo(e: &Edit) -> Result<(), String> {
     replace(&e.file, &text).map_err(|x| format!("{}: {x}", e.file.display()))
 }
 
+/// Writes `text` as `file` whole, the same way an edit is made ([`replace`]):
+/// a file there already replaced in one step, a new one made so (`sonde.toml`
+/// from a run's History, shown first). Nothing is left half written.
+pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
+    replace(file, text)
+}
+
 /// Puts `text` in `file`'s place: written whole to a file of its own beside
 /// it (where a link leads: the link stays one), flushed to the disk, given
-/// the file's permissions, then renamed over it. A write that fails or is
-/// cut short (a full disk, a crash) leaves the file as it was.
+/// the file's permissions (a new file, the folder's usual), then renamed
+/// over it. A write that fails or is cut short (a full disk, a crash)
+/// leaves the file as it was (a new one: not there).
 fn replace(file: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    let file = std::fs::canonicalize(file)?;
-    let permissions = std::fs::metadata(&file)?.permissions();
+    let (file, permissions) = match std::fs::canonicalize(file) {
+        Ok(f) => {
+            let p = std::fs::metadata(&f)?.permissions();
+            (f, Some(p))
+        }
+        // a new file, in a folder there is
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let dir = file
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let name = file.file_name().ok_or(e)?;
+            (std::fs::canonicalize(dir)?.join(name), None)
+        }
+        Err(e) => return Err(e),
+    };
     let name = file
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -239,7 +261,9 @@ fn replace(file: &Path, text: &str) -> std::io::Result<()> {
             .create_new(true)
             .open(&beside)?;
         f.write_all(text.as_bytes())?;
-        f.set_permissions(permissions)?;
+        if let Some(p) = permissions {
+            f.set_permissions(p)?;
+        }
         f.sync_all()?;
         drop(f);
         std::fs::rename(&beside, &file)?;

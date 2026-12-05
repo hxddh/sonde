@@ -319,8 +319,8 @@ for (const v of variants) {
     await ranView().catch(() => {
       throw new Error("the tour's program reached no store in either shell's form: the run has no requests to show");
     });
-    // the run's own view, on its Output: its output beside its operations
-    await app.waitFor("id:output", { timeout: 10000 });
+    // the run's own view, ended with a finding: on its operations, as Stop opens one (its output a tab away)
+    await app.waitFor("id:observations", { timeout: 10000 });
     await charts("02b-ran");
     // run again from the command bar, the program fixed meanwhile (its config not read again):
     // what changed since the run before, the finding fixed with what it saved
@@ -420,20 +420,21 @@ for (const v of variants) {
     await app.press("id:inspector-close");
     // the operations narrowed to a kind of request (the example has no finding to narrow them: SlateDB rewrites what
     // it lists and probes keys that are not there)
-    // (Group by is the operations' title)
-    const groupBy = (label: string, zh: string) => chooseFrom(() => app.press("id:group-by"), v.lang ? zh : label);
-    await groupBy("Kind of request", "请求类型");
-    await app.waitFor("id:split-table", { timeout: 10000 });
-    await app.press("id:split-table >> text:PutObject");
+    // (a kind's row of the Time pane's table by kind)
+    await app.press("id:run-pane-mode-time");
+    await reach(app, "id:by-operation");
+    await app.press("id:by-operation >> text:PutObject");
     await app.waitFor("id:operations");
     await app.waitFor("id:clear-filter");
     await shot("03d-filtered");
     await app.press("id:clear-filter");
-    // why slow: the operations split by kind of request, and where the slow ones are, in a sentence
-    await groupBy("Kind of request", "请求类型");
-    await app.waitFor("id:split-table", { timeout: 10000 });
+    // why slow: Group by, in the one place it is, the table by kind's title: the requests by prefix
+    await app.press("id:run-pane-mode-time");
+    await reach(app, "id:group-by");
+    await chooseFrom(() => app.press("id:group-by"), v.lang ? "前缀" : "Prefix");
+    await reach(app, "id:by-group");
     await shot("03e-group-by");
-    await app.press("id:clear-group");
+    await app.press("id:run-pane-mode-operations");
     await app.waitFor("id:operations");
     // a slice pressed on the run's shape: on the strip over the operations, or, in a window too short for the
     // strip (under the kit's BREAK.short, 600, the operations keep its room), on the same shape on the Time pane
@@ -518,23 +519,17 @@ for (const v of variants) {
       await app.keyboard.press("mod+b");
       await app.waitFor("id:sidebar");
     }
-    // the same program run twice, before and after its fix: the committed run after it against the one before
+    // the same program run twice, before and after its fix: did it work? The committed run after it, on its History,
+    // against the one before (the headline's since pressed where it is shown, else the History tab)
     await fixture();
-    // (by "Since the run before"'s Compare where it is shown: the same two runs, and no menu opened from a menu, which
-    // macOS's test bridge lists but cannot choose from; else Compare's menu, the program's run before the fix)
-    if (app.shows("id:since-compare")) await app.press("id:since-compare");
-    else {
-      await act("compare-open", "Compare…", "对比…");
-      const labels = await menuItems();
-      const run = labels.find((l) => l.includes("nightly-report"));
-      if (!run) throw new Error(`Compare… offers no other run of nightly-report.sh (tests/fixtures/runs): ${labels.join(" | ")}`);
-      await chooseFrom(() => act("compare-open", "Compare…", "对比…"), run);
-    }
+    if (app.shows("id:since-run")) await app.press("id:since-run");
+    else await app.press("id:run-pane-mode-runs");
+    await app.waitFor("id:history-pane", { timeout: 10000 });
     await app.waitFor("id:run-change", { timeout: 10000 });
     // (the two runs' profiles arrive after the change: a picture taken at once showed the charts empty)
     await app.waitFor("id:compare-by-kind", { timeout: 10000 });
     await charts("03p-compare");
-    await app.press("id:compare-back");
+    await app.press("id:run-pane-mode-operations");
 
     // will it work on another store: On another store… (in ⋯) says what its replay would send first
     await app.waitFor("id:run-more", { timeout: 10000 });

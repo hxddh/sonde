@@ -455,6 +455,8 @@ export interface RunInfo {
   clients?: string[];
   /** Written outside the runs folder (`sonde run -o FILE`, an agent's): listed, opened, never renamed or removed here. */
   elsewhere?: boolean;
+  /** How many findings it had, once it has been read (its figures kept): the sidebar says what the next run fixed. */
+  findings?: number | null;
 }
 
 /** A phrase of what sonde says of a run: a key and its arguments (crates/analysis/src/phrase.rs); its words are
@@ -641,6 +643,15 @@ export interface FixEdit {
   before: string;
   after: string;
   id?: number;
+}
+
+/** The sonde.toml a run's History offers to write (`Runs.tomlPlan`): its file, said short, its text whole before (null:
+ * none there yet) and after. */
+export interface TomlPlan {
+  file: string;
+  place: string;
+  before: string | null;
+  after: string;
 }
 
 /** A finding's fix: code for an SDK, or (`config`) a store's or an engine's setting. */

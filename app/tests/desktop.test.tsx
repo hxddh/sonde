@@ -32,9 +32,9 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   expect(app.shows("id:fix-code")).toBe(true);
   expect(app.shows("id:finding-advice")).toBe(false);
   expect(app.shows("id:clear-filter")).toBe(true);
-  // the run's sentence is where its time went
+  // the run's headline, said whole, says where its time went
   // (its figures kept with their units: "350 ms" never parted at a line's end)
-  expect(app.shows("text:/^Time [\\d.]+\\u00a0m?s: your program's own /")).toBe(true);
+  expect(app.shows("label:/Time [\\d.]+\\u00a0m?s: your program's own /")).toBe(true);
   // the fix applied and the job run again: the finding fixed, its requests saved beside the time attributed to them
   // (or the time measured, or within the runs' noise)
   await app.press("id:finding-apply");
@@ -47,7 +47,11 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   await app.waitFor("text:/^Demo exited with /", { timeout: 15000 });
   expect(app.shows("id:screen-runs")).toBe(false);
   await app.press("id:nav-runs");
-  await app.waitFor("text:/^Since the run before: fixed: .* — (.* attributed\\)|.* less|.* more|within noise)/", { timeout: 20000 });
+  // (in the headline: short, and whole where the pointer rests)
+  await app.waitFor("text:/^since before: 1 fixed · /", { timeout: 20000 });
+  expect(app.shows("label:/^Since the run before: fixed: .* — (.* attributed\\)|.* less|.* more|within noise)/")).toBe(true);
+  // the sidebar's row says it too, in place of its time
+  expect(app.shows("id:run-0 >> id:run-note")).toBe(true);
   // (no finding left: its operations all shown, none narrowed away, no fix in an inspector)
   expect(app.shows("text:Nothing here yet")).toBe(false);
   expect(app.shows("id:fix")).toBe(false);
@@ -559,6 +563,17 @@ test("the sidebar says a run's seconds only where the same command started twice
   expect(twice.get("c")?.twin).toBe(false);
 });
 
+test("a run's row says what changed since its program's run before, in a few words; with nothing, its time", async () => {
+  const { changeNote } = await import("../src/ui/runlist");
+  // its findings fewer or more (where both are known), then its requests
+  expect(changeNote({ requests: 10, findings: 1 }, { requests: 20, findings: 2 })).toBe("fixed 1 · −10 req");
+  expect(changeNote({ requests: 1200, findings: 2 }, { requests: 100, findings: 1 })).toBe("new 1 · +1,100 req");
+  // a run not read yet: its requests alone; the same: nothing (its time is said); no run before: nothing
+  expect(changeNote({ requests: 12 }, { requests: 10, findings: 1 })).toBe("+2 req");
+  expect(changeNote({ requests: 10, findings: 0 }, { requests: 10, findings: 0 })).toBe("");
+  expect(changeNote({ requests: 10 }, undefined)).toBe("");
+});
+
 test("a live table follows its end until the reader goes up, and again once they are back", async () => {
   const { followsEnd } = await import("../src/ui/runview");
   // the first rows arrive: it opens at its end
@@ -1051,7 +1066,7 @@ test("34.7: chart answers say what the chart can truly tell", async () => {
   const sig = (x: object) => x as unknown as Signals;
   // bodies: the answer is of the bodies with content, the empty ones said apart
   const sizes = (response: { leBytes: number; count: number }[]) => sig({ sizes: { request: [], response: response.map((b) => ({ ...b, bytes: 0 })), throughput: [], mibPerSec: null } });
-  expect(sizesSaid(sizes([{ leBytes: 0, count: 300 }, { leBytes: 128, count: 100 }, { leBytes: 4096, count: 52 }]))).toBe(nb("Of 152 bodies with content, most ≤ 128 B (100); 300 empty"));
+  expect(sizesSaid(sizes([{ leBytes: 0, count: 300 }, { leBytes: 128, count: 100 }, { leBytes: 4096, count: 52 }]))).toBe(nb("Most bodies with content: ≤ 128 B (100 of 152); 300 requests had none"));
   expect(sizesSaid(sizes([{ leBytes: 128, count: 100 }]))).toBe(nb("Most bodies: ≤ 128 B (100)"));
   expect(sizesSaid(sizes([{ leBytes: 0, count: 9 }]))).toBe("Every body empty (9)");
   // a handful: how many of how many, never a share over time

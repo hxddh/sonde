@@ -4,7 +4,6 @@
 
 import { computed, effect, resource, setColorScheme, signal, Text, untracked, View } from "nsh";
 import { Command, Dialog } from "nsh/base";
-import { clock, date, day } from "../format";
 import { language, t } from "../i18n";
 import { areaLabel, sectionLabel } from "../labels";
 import { api } from "../native";
@@ -14,7 +13,7 @@ import { shownCommands, ACTIVITY_TABS, chooseBucket, endpoint, endpoints, go, ne
 import type { BucketEntry, RunInfo } from "../types";
 import { Icon, type IconName } from "./icon";
 import { BREAK, CONTROL, EMPHASIS, Empty, glass, HIGHLIGHT, Kbd, keyLabel, POPUP, PALETTE_SCRIM, ROWS, SURFACE, Row, TEXT } from "./kit";
-import { runsTold } from "./runlist";
+import { runsTold, runWhen } from "./runlist";
 import { scrubCommand } from "./runview";
 
 export const paletteOpen = signal(false);
@@ -72,7 +71,8 @@ function actions(buckets: BucketEntry[]): Action[] {
       group: t("palette.runs"),
       icon: "list-clock",
       keywords: [s.endpoint, s.name, ...(s.command ? [scrubCommand(s.command)] : [])],
-      hint: `${x?.twin ? `${day(s.created)} ${clock(s.created, "s")}` : date(s.created)} · ${s.endpoint} · ${t("run.bandRequests", { n: s.requests })}`,
+      // when it ran first (today: its time alone), so a hint cut at its end keeps it
+      hint: `${runWhen(s, !!x?.twin)} · ${s.endpoint} · ${t("run.bandRequests", { n: s.requests })}`,
       run: () => {
         openRun.set(s.path);
         go("runs");
