@@ -1996,8 +1996,10 @@ fn runs_are_listed_from_what_was_counted_in_the_folders_index() {
     // a dry run that would delete: 4, and nothing deleted
     let dry = sonde(t.path(), &["runs", "prune", "--keep", "0"]);
     assert_eq!(dry.status.code(), Some(4), "{}", stdout(&dry));
+    // (as the platform writes a path: `trials\NAME` on Windows)
     let named = format!(
-        "  with trials/{}",
+        "  with trials{}{}",
+        std::path::MAIN_SEPARATOR,
         trial.file_name().unwrap().to_string_lossy()
     );
     assert!(stdout(&dry).contains(&named), "{}", stdout(&dry));
