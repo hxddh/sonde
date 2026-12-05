@@ -286,7 +286,7 @@ test("a setting's fix made in the program's own file: the line shown, written on
   // a DuckDB job in a folder of its own, whose settings file sets the cache off on its second line; then its HEAD
   // before each GET, of three objects
   cwd.set(api.paths().data);
-  const curl = (args: string) => sh.curl(`-A duckdb/v1.1.0 ${args}`);
+  const curl = (args: string) => sh.curl(args, "duckdb/v1.1.0");
   const keys = ["a", "b", "c"].map((k) => sh.url(`demo/duckdb-job/${k}.parquet`));
   // (cmd.exe's echo writes each line up to the & after it: no space is left at its end)
   const settings = sh.cmd
@@ -303,8 +303,15 @@ test("a setting's fix made in the program's own file: the line shown, written on
   expect((await plan())?.before).toBe("SET enable_http_metadata_cache = false;");
   const runs = api.runs.list().length;
   // the finding's Apply names the line it changes, and changes nothing until it is shown and confirmed
-  await app.press("text:/checked with HEAD/");
-  await app.waitFor("text:Change duckdb-job/settings.sql:2…", { timeout: 10000 });
+  // (the finding there once the run's findings are drawn; pressed again should a press made as they settled not
+  // have opened it: one run in three on a loaded machine)
+  const change = "text:Change duckdb-job/settings.sql:2…";
+  await app.waitFor("text:/checked with HEAD/", { timeout: 10000 });
+  for (let n = 0; n < 4 && !app.shows(change); n++) {
+    await app.press("text:/checked with HEAD/");
+    await app.waitFor(change, { timeout: 5000 }).catch(() => {});
+  }
+  await app.waitFor(change, { timeout: 10000 });
   await app.press("id:finding-apply");
   await app.waitFor("id:fix-edit-dialog");
   expect(app.shows("id:fix-edit-diff")).toBe(true);

@@ -18,8 +18,9 @@ export interface Shell {
   temp(name: string): string;
   /** A request header for curl (`-H`), its value without spaces in cmd.exe's form. */
   header(name: string, value: string): string;
-  /** curl, signed with the keys sonde gives the program (its proxy refuses anything else), then `args`. */
-  curl(args: string): string;
+  /** curl, signed with the keys sonde gives the program (its proxy refuses anything else), then `args`; as `agent`
+   * (`-A`) when one is given. */
+  curl(args: string, agent?: string): string;
   /** The demo's store at `path` (`demo/README.md`). */
   url(path: string): string;
   /** A GET of the demo's `key`, its body dropped. */
@@ -42,7 +43,7 @@ export const pauseName = (s: Shell) => (s.cmd ? "ping" : "sleep");
 export function shell(cmd: boolean): Shell {
   const env = (name: string) => (cmd ? `%${name}%` : `$${name}`);
   const sink = cmd ? "NUL" : "/dev/null";
-  const curl = (args: string) => `curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u ${env("AWS_ACCESS_KEY_ID")}:${env("AWS_SECRET_ACCESS_KEY")} ${args}`;
+  const curl = (args: string, agent?: string) => `curl -s ${agent ? `-A ${agent} ` : ""}--aws-sigv4 aws:amz:us-east-1:s3 -u ${env("AWS_ACCESS_KEY_ID")}:${env("AWS_SECRET_ACCESS_KEY")} ${args}`;
   const url = (path: string) => `${env("AWS_ENDPOINT_URL")}/${path}`;
   const header = (name: string, value: string) => (cmd ? `-H ${name}:${value.replace(/ /g, "")}` : `-H '${name}: ${value}'`);
   const pause = (s: number) => (cmd ? `ping -n ${Math.max(1, Math.round(s)) + 1} 127.0.0.1 >NUL` : `sleep ${s}`);
