@@ -68,15 +68,41 @@ moves with a shared runner: it is said in the job's summary and fails only past 
 | --- | --- | --- | --- |
 | a million read and analysed (`show`) | 333–368 MiB, 8.4–9.1 s | 400 MiB | 45 s |
 | two runs of a million compared | 490–548 MiB, 20–21 s | 560 MiB | 120 s |
-| an outage of 300 thousand | 198–216 MiB, 1.7–2.0 s | 240 MiB | 30 s |
+| an outage of 300 thousand | 217–234 MiB, 3.6–3.8 s | 260 MiB | 30 s |
 | small multipart uploads, 300 thousand | 195–199 MiB, 1.9–2.0 s | 270 MiB | 30 s |
-| the app's first view of 100 thousand (records whole) | 217–221 MiB, 1.0–1.1 s | 250 MiB | 6 s |
+| the app's first view of 100 thousand (records whole) | 221–229 MiB, 1.7–2.1 s | 255 MiB | 6 s |
 | a sorted page of operations | 48–57 ms | | 1.5 s |
-| the Time pane of a million: its rows (bounded by its slices, under 2 MiB) and a tenth reckoned alone | 274–282 MiB, 3.5–3.9 s | 310 MiB | 45 s |
+| the Time pane of a million: its rows (bounded by its slices, under 2 MiB) and a tenth reckoned alone | 294–299 MiB, 6.9–7.8 s | 330 MiB | 45 s |
 | an import of a CloudTrail file of 300 thousand events (544 MiB of text, gzipped) | 18 MiB, 18 s | 32 MiB | 180 s |
 | a lean reading of 50 thousand requests and 200 MiB of the program's output | 40 MiB, 1.1 s | 64 MiB | 30 s |
+| a footer read again with a write between each two reads, 400 thousand (`show`) | 174–186 MiB, 2.8 s | 210 MiB | 12 s |
+| 20 thousand prefixes listed in turn with a write between each two listings, 400 thousand | 224–234 MiB, 3.7–3.8 s | 260 MiB | 15 s |
+| 200 thousand prefixes each listed twice, reckoned as the run before (its traces) | 306–315 MiB, 4.6–5.0 s | 350 MiB | 30 s |
+| an import of an OpenTelemetry trace of one document, 300 thousand spans (240 MiB of text) | 17 MiB, 6.3 s | 32 MiB | 120 s |
 
-The last two measured 2026-11-26 (33.0), once each, on a 4 vCPU container with other builds running beside it.
+The CloudTrail import and the lean reading measured 2026-11-26 (33.0), once each, on a 4 vCPU container with other
+builds running beside it. The outage, the first view, the Time pane and the last four measured 2026-12-05 (35.0) on
+the VM above, two or three runs each, with other builds running beside it (load 8–9): their times are longer than
+alone; the million and the two millions measured within their ranges above (340–348 MiB, 416 MiB). Each memory
+budget is a tenth over the top of its range.
+
+**What was quadratic** (34.9, the same VM, `sonde show -f json`, the findings the same byte for byte after): a
+run's reads asked whether their object was written between two times, and its listings whether a key under their
+prefix was, each by a scan of the bucket's writes; they are now a search of the writes by key, and every prefix
+answered at once by a sweep of the writes in time order (`Writes` in `crates/analysis/src/detect/mod.rs`).
+
+| `sonde show -f json` | 34.9 | 35.0 |
+| --- | --- | --- |
+| 200 thousand: a footer read again, a write between each two reads | 6.5 s, 88 MiB | 0.9–1.1 s, 96 MiB |
+| 400 thousand: the same | 29.4 s, 170 MiB | 2.0 s, 166–178 MiB |
+| 200 thousand: 20 thousand prefixes listed in turn, a write between each two | 15.7 s, 167 MiB | 1.7 s, 163 MiB |
+| 400 thousand: the same | 36.8 s, 322 MiB | 3.6 s, 310 MiB |
+| 400 thousand: 200 thousand prefixes each listed twice | 3.5 s, 425 MiB | 4.3 s, 291 MiB |
+| the same, `--since` itself (both runs reckoned, with their traces) | 17.9 s, 962 MiB | 12.0 s, 409 MiB |
+
+A listing of one prefix is an operation held in place as a GET is (35.0: before, two phrases behind a pointer, some
+600 bytes); and a run's findings at any threshold, what a finding of the run before is told apart from, are the
+thousand of a kind that weigh the most (before, every prefix listed twice was one, a KiB each).
 
 How:
 - **The record** (`reqlog::Record`, 96 bytes): its kind, method and bucket are interned `Name`s (2 bytes each); a
@@ -102,6 +128,9 @@ How:
 source is decompressed and parsed as it is read (an event or an entry at a time; a `Records` document, a HAR's
 `log.entries`, or lines), each request is written at once to a file beside the run to be, and the run is written
 from that file once the end of the source has said its order (by time), its numbers and the host most of it went to.
+An OpenTelemetry trace of one document is read a span at a time, with what its resource says (34.9 read it whole
+into one JSON value: 4,372 MiB for 300 thousand spans, 240 MB; 128 MiB in 35.0 with the summary after, as its JSON
+lines took).
 Its summary is then read lean, as `show` reads a run. 32.0 held the file's bytes, its text, its JSON document, its
 `Records` again and every record, then read the run whole for the summary: some ten times the file. The app's import
 and `import s3://` (many small files) still read each file whole.
