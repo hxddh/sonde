@@ -107,13 +107,12 @@ for (const v of variants) {
     };
     // the window held at the variant's size: on GTK it can shrink as the app lays itself out anew, a few dozen points
     // at a time (docs/dev/nsh-issues.md; 35.0's zh tours, down to 1024 × 564), and a size asked for comes a few frames
-    // later, so it is asked for until the window's picture is as large as its first
+    // later, so it is asked for until the window's picture is the variant's size (a few points less: Linux's picture is
+    // of the window's content, 1276 × 816 of 1280 × 820; a Retina one twice as large)
     const size = (png: Uint8Array) => {
       const at = (i: number) => ((png[i] << 24) | (png[i + 1] << 16) | (png[i + 2] << 8) | png[i + 3]) >>> 0;
       return [at(16), at(20)];
     };
-    await settle();
-    const full = size(await app.screenshot());
     // (a window just closed, Settings', can leave the host a moment without one to ask: the picture's own settle
     // waits for it, so a look that fails is left to it)
     const hold = async () => {
@@ -121,7 +120,7 @@ for (const v of variants) {
         const png = await app.screenshot().catch(() => null);
         if (!png) return;
         const [w, h] = size(png);
-        if (w >= full[0] - 2 && h >= full[1] - 2) return;
+        if (w >= width - 8 && h >= height - 8) return;
         await app.setViewport(width, height).catch(() => {});
         await settle().catch(() => {});
       }
@@ -649,10 +648,14 @@ for (const v of variants) {
     await app.press("id:ep-cancel");
     await app.window("settings").pressClose();
     // (the keyboard goes to the focused window, and a moment passes between Settings' closing and the main one's
-    // focus: "the window is gone" until then, 35.0's dark and zh tours)
+    // focus: "the window is gone" until then, 35.0's tours; past a second the toolbar's search is pressed instead,
+    // which takes no focus)
     for (let n = 0; ; n++) {
-      const pressed = await app.keyboard.press("mod+k").then(() => true, (e) => (n < 30 ? false : Promise.reject(e)));
-      if (pressed) break;
+      if (n === 10) {
+        await app.press("id:palette");
+        break;
+      }
+      if (await app.keyboard.press("mod+k").then(() => true, () => false)) break;
       await app.wait(100);
     }
     await app.waitFor("id:palette-command");
