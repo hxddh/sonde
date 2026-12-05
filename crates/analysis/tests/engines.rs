@@ -323,8 +323,8 @@ fn s5cmd_and_trino_are_told_theirs_when_throttled() {
     ));
     let (engine, key, value) = setting_of(of(&obs, "obs.throttled"));
     assert_eq!((engine.as_str(), key.as_str()), ("s5cmd", "--numworkers"));
-    let safe = of(&obs, "obs.throttled").phrases[0].args["safe"].to_string();
-    assert_eq!(value, safe);
+    // about half its most in flight (40): s5cmd's one knob on its rate
+    assert_eq!(value, "20");
     let obs = findings(&throttled(
         "aws-sdk-java/2.29.6 md/io#sync ua/2.1 os/Linux lang/java#23 app/Trino",
     ));

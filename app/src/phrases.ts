@@ -12,6 +12,13 @@ import type { CorePhrase, EpisodeRow, Observation, Phrase } from "./types";
  * kept with its unit as the app's own figures are ("346 ms" never parted at a line's end: [`UNIT_GAP`](./format.ts)). */
 export const said = (k: string, v: string) => `${grouped(k, v)}`.replace(/(\d) (?=(?:ms|s|min|h|B|KiB|MiB|GiB|TiB|PiB)(?![\w]))/g, `$1${UNIT_GAP}`);
 
+/** A range whose ends read the same said as one figure ("513 ms", not "513 ms–513 ms"), as Rust says it
+ * (`sonde_fmt::words::fill_with`): `%{a}–%{b}`, `%{a} – %{b}`, `%{lo} to %{hi}`. */
+function oneFigure(tpl: string, args: Record<string, string>): string {
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(args, k);
+  return tpl.replace(/%\{(\w+)\}(–| – | to )%\{(\w+)\}/g, (whole, a: string, _sep: string, b: string) => (has(a) && has(b) && said(a, args[a]) === said(b, args[b]) ? `%{${a}}` : whole));
+}
+
 /** `text` said from the locale's `<family>.<key>` words, each phrase filled with its arguments in one pass (an
  * argument's own `%{n}` is not read as a placeholder); `fallback` where a phrase has no words. */
 function sayFrom(family: "phrase" | "core", text: { key: string; args?: Record<string, string> }[] | undefined | null, fallback: string): string {
@@ -21,7 +28,7 @@ function sayFrom(family: "phrase" | "core", text: { key: string; args?: Record<s
     const tpl = words(`${family}.${p.key}`);
     if (tpl === null) return fallback;
     const args = p.args ?? {};
-    out += tpl.replace(/%\{(\w+)\}/g, (whole, k: string) => (Object.prototype.hasOwnProperty.call(args, k) ? said(k, args[k]) : whole));
+    out += oneFigure(tpl, args).replace(/%\{(\w+)\}/g, (whole, k: string) => (Object.prototype.hasOwnProperty.call(args, k) ? said(k, args[k]) : whole));
   }
   return out;
 }

@@ -1,9 +1,10 @@
-// Two runs side by side — a recording and its replay on another
-// endpoint, or any two — and the dialog that starts a replay (a run's
-// Compare › On another store…): its answers, what the program relies on
-// and how that store answers, and each store's request cost.
+// Two runs side by side, on a run's History — the run before or the
+// baseline, a recording and its replay on another endpoint — and the dialog
+// that starts a replay (a run's ⋯ › On another store…): its answers, what the
+// program relies on and how that store answers, and each store's request
+// cost.
 
-import { computed, effect, resource, Scroll, signal, Text, untracked, View } from "nsh";
+import { computed, effect, resource, signal, Text, untracked, View } from "nsh";
 import { DataTable, DiffView } from "nsh/base";
 import { bytes, change, clock, cost as money, count, date, day, dayRange, duration, hm, percent, rate, costParts } from "../format";
 import { t } from "../i18n";
@@ -13,7 +14,7 @@ import { api } from "../native";
 import { endpoint, endpoints, go, reading, report, runsChanged } from "../store";
 import type { CorePhrase, LatencyChange, Profile, Relied, RunInfo, StoreFit } from "../types";
 import { Icon } from "./icon";
-import { titleCells, DOT, TONE, Actions, Await, Back, Badge, Button, Card, Check, Choice, Disclosure, Empty, Heading, ICON, Modal, Muted, Notice, PageHeader, Row, ROW, rowHeight, TABLE, Title, TYPE, EMPHASIS, SURFACE, COLUMN, WIDTH, TEXT } from "./kit";
+import { titleCells, DOT, TONE, Actions, Await, Badge, Button, Card, Check, Choice, Disclosure, Empty, Heading, ICON, Modal, Muted, Notice, Row, ROW, rowHeight, TABLE, Title, TYPE, EMPHASIS, SURFACE, COLUMN, WIDTH, TEXT } from "./kit";
 import { RunChangeView } from "./runchange";
 import { StateBadge } from "./runview";
 import { fileName, runName } from "./manage";
@@ -70,9 +71,9 @@ function Relies(props: { relied: Relied[]; fit?: StoreFit | null; program: strin
   );
 }
 
-/** Two runs side by side, the earlier first: whichever was opened, a run is compared with the
- * one before it ("before → after"), never the other way round. */
-export function CompareView(props: { a: string; b: string; onClose: () => void }) {
+/** Two runs side by side, the earlier first: whichever was asked for, a run is compared with the one before it
+ * ("before → after"), never the other way round. Inline, on a run's History (its scroll is the pane's). */
+export function Comparison(props: { a: string; b: string }) {
   const created = (p: string) => {
     try {
       return api.runs.list().find((x) => x.path === p)?.created ?? "";
@@ -84,10 +85,10 @@ export function CompareView(props: { a: string; b: string; onClose: () => void }
     const [a, b] = [created(props.a), created(props.b)];
     return !!a && !!b && Date.parse(a) > Date.parse(b);
   };
-  return <ComparePair a={later() ? props.b : props.a} b={later() ? props.a : props.b} onClose={props.onClose} />;
+  return <ComparePair a={later() ? props.b : props.a} b={later() ? props.a : props.b} />;
 }
 
-function ComparePair(props: { a: string; b: string; onClose: () => void }) {
+function ComparePair(props: { a: string; b: string }) {
   // the runs there are, read once per pair: their names, and which one is a replay
   const listed = computed((): RunInfo[] => {
     props.a;
@@ -210,12 +211,9 @@ function ComparePair(props: { a: string; b: string; onClose: () => void }) {
     />
   );
   return (
-    <View class="flex-1 gap-3" testID="compare">
-      <View class="gap-1">
-        <Back onPress={props.onClose} testID="compare-back" />
-        <PageHeader title={title()} testID="compare-title" />
-      </View>
-      <Scroll class="min-h-0 flex-1" contentClass="gap-6 pb-4">
+    <View class="gap-6" testID="compare">
+      {/* the two runs, by their names and times */}
+      <Text testID="compare-title" class={`tabular-nums ${TEXT.note}`}>{title()}</Text>
         <If when={replayOf() && answers()}>{(d) => answersPart(d() as Answers)}</If>
         {/* the two runs in five tiles (each fact once), then what changed by kind, by prefix and in latency */}
         <Await loading={runs.loading()} error={runs.error()} retry={() => runs.refetch()}>
@@ -231,7 +229,6 @@ function ComparePair(props: { a: string; b: string; onClose: () => void }) {
             </Disclosure>
           )}
         </If>
-      </Scroll>
     </View>
   );
 }

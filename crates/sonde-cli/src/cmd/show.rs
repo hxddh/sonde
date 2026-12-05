@@ -402,19 +402,40 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 field(&mut w, "ledger", json!(l))?;
             }
             field(&mut w, "whatIf", json!(analysis.what_if))?;
-            let diagnoses: Vec<Value> = analysis
+            // each diagnosis and finding with its level, as `check` holds
+            // warnings (left out of the rest: [`LEFT_OUT`])
+            let leveled =
+                |w: &mut sonde_analysis::share::JsonOut<_>, key: &str, all: Vec<(Value, &str)>| {
+                    let mut v = Value::Array(
+                        all.into_iter()
+                            .map(|(mut v, level)| {
+                                lean(&mut v);
+                                if let Some(m) = v.as_object_mut() {
+                                    m.insert("level".into(), level.into());
+                                }
+                                v
+                            })
+                            .collect(),
+                    );
+                    crate::output::rounded(&mut v, key);
+                    w.field(key, &v)
+                };
+            let diagnoses: Vec<(Value, &str)> = analysis
                 .diagnoses
                 .iter()
-                .map(|d| diagnosis_json(d, &analysis, a.all, cwd))
+                .map(|d| (diagnosis_json(d, &analysis, a.all, cwd), d.level))
                 .collect();
-            field(&mut w, "diagnoses", json!(diagnoses))?;
+            leveled(&mut w, "diagnoses", diagnoses)?;
             if a.all {
-                let findings: Vec<Value> = analysis
+                let findings: Vec<(Value, &str)> = analysis
                     .observations
                     .iter()
-                    .map(|o| finding_json(o, cwd))
+                    .map(|o| {
+                        let warn = o.level == "warn" && o.expected.is_none();
+                        (finding_json(o, cwd), if warn { "warn" } else { "info" })
+                    })
                     .collect();
-                field(&mut w, "findings", json!(findings))?;
+                leveled(&mut w, "findings", findings)?;
             }
             w.field("verify", &verify)?;
             let moved = a.all || a.since.is_some();
@@ -623,7 +644,8 @@ pub fn summary_on_stderr(s: &Arc<Sonde>, file: &Path) -> anyhow::Result<i32> {
 
 /// What `show -f json` leaves out of every part, as display or as the
 /// same said twice: the phrases (their `text` beside them says it), a
-/// finding's requests and level, its saving as phrases (`savingText` says
+/// finding's requests, a level (but a diagnosis's and a finding's, as
+/// `check` holds warnings), its saving as phrases (`savingText` says
 /// it), the per-kind table `summary` repeats (`waiting.byKind` is the one),
 /// a kind's latencies added up.
 const LEFT_OUT: [&str; 6] = ["phrases", "impact", "level", "saving", "kinds", "sumMs"];
@@ -697,7 +719,8 @@ fn lean(v: &mut serde_json::Value) {
 /// said (`also`), why the project keeps any of them (`expected`, by
 /// identity), where (`at`: its head's callers, each with its line of code),
 /// what acting on it saves, and the `fix` for the SDK that sent its
-/// requests. `all` keeps its findings by place (`findings`, `serial`).
+/// requests; and each of its findings with its own `at` and `fix`
+/// (`members`). `all` keeps its findings by place (`findings`, `serial`).
 fn diagnosis_json(
     d: &sonde_analysis::fixes::Diagnosis,
     a: &Analysis,
@@ -735,11 +758,42 @@ fn diagnosis_json(
     if !at.is_empty() {
         m.insert("at".into(), at.into());
     }
-    let sdk = head.sdk.as_deref().or(a.sdk.as_deref());
-    if let Some(fix) = sonde_analysis::fixes::for_sdk(&head.fixes, sdk) {
+    if let Some(fix) = fix_of(head, a) {
         m.insert("fix".into(), serde_json::json!(fix));
     }
+    // every finding of it with its own lines and fix: acting on the
+    // headline alone leaves the others (35.0)
+    let members: Vec<serde_json::Value> = d
+        .findings
+        .iter()
+        .filter_map(|&i| a.observations.get(i))
+        .map(|o| {
+            let mut x = serde_json::json!({
+                "identity": o.identity,
+                "kind": o.kind,
+                "text": o.text,
+            });
+            let at = callers_json(o, cwd);
+            if !at.is_empty() {
+                x["at"] = at.into();
+            }
+            if let Some(fix) = fix_of(o, a) {
+                x["fix"] = serde_json::json!(fix);
+            }
+            x
+        })
+        .collect();
+    m.insert("members".into(), members.into());
     v
+}
+
+/// A finding's fix for the SDK that sent its requests (the run's, when its
+/// own do not say).
+fn fix_of<'a>(
+    o: &'a sonde_analysis::episode::Observation,
+    a: &Analysis,
+) -> Option<&'a sonde_analysis::fixes::Fix> {
+    sonde_analysis::fixes::for_sdk(&o.fixes, o.sdk.as_deref().or(a.sdk.as_deref()))
 }
 
 /// A finding as `show --all -f json` writes it: whole, every operation and

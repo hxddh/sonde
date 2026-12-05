@@ -6,8 +6,12 @@
 //! ([`crate::engines::sets_key`]) to a plain value of its own, and only
 //! where that line is the one place the folder sets it: a key set in two
 //! sections, two files, code, a comment, a string, a list or an expression
-//! is no edit, its fix advice only. Nothing of the file is kept: an edit is
-//! undone from its two lines, only while the line is still the one written.
+//! is no edit, its fix advice only; so is a folder too large to be looked
+//! through whole ([`crate::engines::each_file`]'s files), where a second
+//! place may be among the files not looked at. Nothing of the file is kept:
+//! an edit is undone from its two lines, only while the line is still the
+//! one written. The file is written whole beside itself and put in its
+//! place (its permissions kept): never left half written.
 
 use std::path::{Path, PathBuf};
 
@@ -70,7 +74,8 @@ fn setting_lines<'a>(
 /// What `s`'s fix changes in the folder the program ran in (`cwd`): its
 /// line at `s.at`, the value after its key replaced. None where that is no
 /// exact edit: the line does not set the key, or is not the only place the
-/// folder's settings files set it.
+/// folder's settings files set it, or the folder has more files than are
+/// looked through ([`each_file`]), so that it cannot be told.
 pub fn plan(cwd: &Path, s: &Setting) -> Option<Edit> {
     let at = s.at.as_deref()?;
     let (rel, n) = at.rsplit_once(':')?;
@@ -101,12 +106,13 @@ pub fn plan(cwd: &Path, s: &Setting) -> Option<Edit> {
     }
     // and the one file of the folder that sets it
     let mut elsewhere = false;
-    each_file(cwd, |path, _, other| {
+    let whole = each_file(cwd, |path, _, other| {
         if !elsewhere && path != file && settings_file(path) {
             elsewhere = setting_lines(other, &names, sql_file(path)).any(|s| s);
         }
     });
-    if elsewhere {
+    // (a folder not looked through whole may set it in a file not looked at)
+    if elsewhere || !whole {
         return None;
     }
     let before = text.split('\n').nth(n - 1)?;
@@ -205,13 +211,74 @@ fn swapped(file: &Path, n: usize, from: &str, to: &str) -> Result<String, String
 /// file is copied: `e` itself is what [`undo`] needs.
 pub fn apply(e: &Edit) -> Result<(), String> {
     let text = swapped(&e.file, e.line, &e.before, &e.after)?;
-    std::fs::write(&e.file, text).map_err(|x| format!("{}: {x}", e.file.display()))
+    replace(&e.file, &text).map_err(|x| format!("{}: {x}", e.file.display()))
 }
 
 /// Undoes `e`: its line back as it was, while it is still the one written.
 pub fn undo(e: &Edit) -> Result<(), String> {
     let text = swapped(&e.file, e.line, &e.after, &e.before)?;
-    std::fs::write(&e.file, text).map_err(|x| format!("{}: {x}", e.file.display()))
+    replace(&e.file, &text).map_err(|x| format!("{}: {x}", e.file.display()))
+}
+
+/// Writes `text` as `file` whole, the same way an edit is made ([`replace`]):
+/// a file there already replaced in one step, a new one made so (`sonde.toml`
+/// from a run's History, shown first). Nothing is left half written.
+pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
+    replace(file, text)
+}
+
+/// Puts `text` in `file`'s place: written whole to a file of its own beside
+/// it (where a link leads: the link stays one), flushed to the disk, given
+/// the file's permissions (a new file, the folder's usual), then renamed
+/// over it. A write that fails or is cut short (a full disk, a crash)
+/// leaves the file as it was (a new one: not there).
+fn replace(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let (file, permissions) = match std::fs::canonicalize(file) {
+        Ok(f) => {
+            let p = std::fs::metadata(&f)?.permissions();
+            (f, Some(p))
+        }
+        // a new file, in a folder there is
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let dir = file
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let name = file.file_name().ok_or(e)?;
+            (std::fs::canonicalize(dir)?.join(name), None)
+        }
+        Err(e) => return Err(e),
+    };
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let beside = file.with_file_name(format!(".{name}.sonde-edit.{}", std::process::id()));
+    let written = (|| {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&beside)?;
+        f.write_all(text.as_bytes())?;
+        if let Some(p) = permissions {
+            f.set_permissions(p)?;
+        }
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&beside, &file)?;
+        // (the rename itself kept: the folder flushed too, where it can be)
+        if let Some(dir) = file.parent()
+            && let Ok(d) = std::fs::File::open(dir)
+        {
+            let _ = d.sync_all();
+        }
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
 }
 
 #[cfg(test)]
@@ -554,5 +621,56 @@ mod tests {
             );
         }
         assert!(plan(dir.path(), &s).is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_puts_the_whole_file_in_place_its_permissions_and_links_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let real = outside.path();
+        let file = real.join("slatedb.toml");
+        std::fs::write(&file, "[db]\nflush_interval = \"100ms\"\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        // the folder's own file a link to it
+        std::os::unix::fs::symlink(&file, dir.path().join("slatedb.toml")).unwrap();
+        let s = setting("flush_interval", "1s", &[], "slatedb.toml:2");
+        let e = plan(dir.path(), &s).unwrap();
+        apply(&e).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "[db]\nflush_interval = \"1s\"\n"
+        );
+        let link = std::fs::symlink_metadata(dir.path().join("slatedb.toml")).unwrap();
+        assert!(link.file_type().is_symlink(), "the link stays a link");
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+        // nothing left beside it
+        assert_eq!(std::fs::read_dir(real).unwrap().count(), 1);
+        undo(&e).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "[db]\nflush_interval = \"100ms\"\n"
+        );
+    }
+
+    #[test]
+    fn a_folder_too_large_to_look_through_whole_is_no_edit() {
+        // the one file that sets it, among more files than are looked at:
+        // a second place may be among those not looked at
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("a.toml"),
+            "[db]\nflush_interval = \"100ms\"\n",
+        )
+        .unwrap();
+        let s = setting("flush_interval", "1s", &[], "a.toml:2");
+        assert!(plan(dir.path(), &s).is_some());
+        let many = dir.path().join("src");
+        std::fs::create_dir(&many).unwrap();
+        for i in 0..crate::engines::LOCATE_FILES {
+            std::fs::write(many.join(format!("m{i:05}.py")), "").unwrap();
+        }
+        assert_eq!(plan(dir.path(), &s), None);
     }
 }

@@ -216,12 +216,16 @@ pub struct Episode {
 enum Said {
     /// One request that went through and says nothing more: `{op}
     /// {bucket}/{key}`, of its record's own names, and the size it wrote
-    /// (the operation's bytes up) when `sized`.
+    /// (the operation's bytes up) when `sized`. A listing of a bucket under
+    /// a prefix (`listed`) holds the prefix in `key`, and says it after:
+    /// a run of many prefixes each listed is an operation a listing, held
+    /// in place as a GET is (35.0: before, its two phrases a KiB each).
     Request {
         op: reqlog::Name,
         bucket: Option<reqlog::Name>,
         key: Option<reqlog::Text>,
         sized: bool,
+        listed: bool,
     },
     /// Any other, behind a pointer.
     More(Box<More>),
@@ -341,8 +345,28 @@ impl Episode {
                 bucket,
                 key,
                 sized,
+                listed: false,
             } => {
                 let mut t = vec![request_phrase(*op, *bucket, key.as_deref())];
+                if *sized {
+                    t.push(p("size", &[("size", human(self.bytes_up))]));
+                }
+                t
+            }
+            Said::Request {
+                op,
+                bucket,
+                key,
+                sized,
+                listed: true,
+            } => {
+                let mut t = vec![
+                    request_phrase(*op, *bucket, None),
+                    p(
+                        "request.prefix",
+                        &[("prefix", key.as_deref().unwrap_or("").to_string())],
+                    ),
+                ];
                 if *sized {
                     t.push(p("size", &[("size", human(self.bytes_up))]));
                 }
@@ -355,7 +379,10 @@ impl Episode {
     /// Whether its title says the phrase `key` (asked without making it).
     pub fn title_says(&self, key: &str) -> bool {
         match &self.said {
-            Said::Request { .. } => key == "request",
+            Said::Request { listed: false, .. } => key == "request",
+            Said::Request { sized, .. } => {
+                key == "request" || key == "request.prefix" || (*sized && key == "size")
+            }
             Said::More(m) => m.title.iter().any(|p| p.key == key),
         }
     }
@@ -732,8 +759,23 @@ fn single(r: &Record) -> Episode {
         bucket: r.bucket,
         key: r.key.clone(),
         sized,
+        listed: false,
     };
-    if let Some(x) = query(r, "prefix").filter(|x| !x.is_empty()) {
+    let prefix = r
+        .query()
+        .iter()
+        .find(|(k, _)| k == "prefix")
+        .map(|(_, v)| v)
+        .filter(|v| !v.is_empty());
+    if let (Some(x), None) = (prefix, &r.key) {
+        title = Said::Request {
+            op: r.kind,
+            bucket: r.bucket,
+            key: Some(x.clone()),
+            sized,
+            listed: true,
+        };
+    } else if let Some(x) = prefix {
         let mut said = vec![
             request_phrase(r.kind, r.bucket, r.key.as_deref()),
             p("request.prefix", &[("prefix", x.to_string())]),
@@ -1543,8 +1585,9 @@ pub struct Observation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected: Option<String>,
     /// The time the run replayed without its requests is shorter by, the
-    /// least and the most (`saves_ms`, attributed, is the most): modelled
-    /// ([`crate::depth::alone_ms`]). None when it saves no time.
+    /// least and the most, its chains of requests timed again: modelled
+    /// ([`crate::depth::Chains`]). None when it saves no time, or the
+    /// chains cannot be told (`saves_ms`, attributed, stands alone).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub simulated: Option<crate::depth::Range>,
 }
@@ -1988,6 +2031,13 @@ pub fn traces_of(
 fn of_header(header: &crate::run::RunHeader, mut out: Vec<Observation>) -> Vec<Observation> {
     // where the program's folder sets each engine setting now
     crate::engines::locate_all(&mut out, header.cwd.as_deref());
+    // times that say little (the demo store's): a finding of them alone is
+    // no warning (a slower runner would find more of it)
+    if crate::summary::indicative(header) {
+        for o in out.iter_mut().filter(|o| crate::program::by_time_alone(o)) {
+            o.level = "info";
+        }
+    }
     if !header.whole_seconds {
         return out;
     }

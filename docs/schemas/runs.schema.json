@@ -46,6 +46,7 @@
         "type": "integer"
       },
       "seconds": {
+        "description": "From its first request to the end of its last, in seconds: the requests' span, not the run's time where sonde ran the program (`programMs`, what `took` says).",
         "type": "number"
       },
       "programMs": {

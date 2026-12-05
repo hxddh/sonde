@@ -15,6 +15,16 @@ pub const FILE: &str = "export.py";
 /// hidden `demo-job`.
 pub const COMMAND: &str = "sonde demo-job export.py";
 
+/// The command a CLI tour's runs say they ran (`sonde run --demo` with no
+/// program of its own).
+pub const RUN_DEMO: &str = "sonde run --demo";
+
+/// Whether a run's command is a tour's (the app's job, or the CLI's
+/// `sonde run --demo`): sonde's own, so no `sonde.toml` is made of it.
+pub fn is_tour(command: Option<&str>) -> bool {
+    command.is_some_and(|c| c.trim() == COMMAND || c.trim() == RUN_DEMO)
+}
+
 /// The name the job's runs are kept under, so that a run of it fixed is
 /// compared with the one before.
 pub const PROGRAM: &str = "tour";
@@ -229,5 +239,17 @@ mod tests {
         assert!(line(&fixed, n).contains("s3.get_object"), "{at}");
         // the command names the file
         assert!(COMMAND.ends_with(FILE));
+    }
+}
+
+#[cfg(test)]
+mod tour_command_tests {
+    /// Both tours are sonde's own (35.0's review: the app refused only its job).
+    #[test]
+    fn both_tours_are_told() {
+        assert!(super::is_tour(Some(super::COMMAND)));
+        assert!(super::is_tour(Some(" sonde run --demo ")));
+        assert!(!super::is_tour(Some("sonde run --demo -- python etl.py")));
+        assert!(!super::is_tour(None));
     }
 }

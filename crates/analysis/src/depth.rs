@@ -2,7 +2,7 @@
 //! slowest requests' time went ([`tail`]), how far its busiest prefixes are
 //! from S3's documented rate ([`headroom`]), who in the program sent what
 //! ([`ledger`]), the time a run without some requests is left with when its
-//! timeline is replayed ([`alone_ms`]), and how a fix's prediction compared
+//! chains of requests are timed again ([`Chains`]), and how a fix's prediction compared
 //! with what the run after it measured ([`calibrate`]).
 //!
 //! Each figure says what it rests on ([`MEASURED`], [`DERIVED`],
@@ -123,22 +123,164 @@ fn sweep(
     }
 }
 
-/// The run replayed without the requests `part` takes away, as recorded
-/// otherwise: every other request where and as long as it was, the program
-/// waiting for what it waited for. What goes is the moments only those
-/// requests were in flight (of each such moment, the mean of their parts:
-/// a request whose bytes are read still loses its round trip alone), in
-/// ms: the least the run is shorter by. A moment shared with a request
-/// that stays stays whole (the most is each request's part of every
-/// moment, [`crate::profile::waits_ms`]).
-pub(crate) fn alone_ms(records: &[Record], o: &Orders, part: &dyn Fn(usize) -> f64) -> f64 {
-    let mut out = 0.0;
-    sweep(records, o, part, &mut |dt, kept, gone, share| {
-        if kept == 0 && gone > 0 {
-            out += dt * (share / gone as f64).min(1.0);
+/// No request: a chain's first has no one before it on its chain.
+const NONE: u32 = u32::MAX;
+
+/// A run's requests as chains of dependency, inferred once from what the
+/// records say ([`Chains::replayed`]). A program's worker sends a request
+/// when the one before it is answered and its own work after it is done: a
+/// request follows, on its chain, a request answered before it started (an
+/// earlier attempt of the same SDK invocation, `amz-sdk-invocation-id`,
+/// first); a chain is opened only when none is free, so there are as many
+/// as the most in flight at once. Which free chain it follows is told two
+/// ways, the one answered last (a worker that just finished) and the one
+/// free longest (a pool's idle workers in turn): where they disagree, the
+/// chains are ambiguous. A chain's first request follows the request
+/// answered last before it started (what opened the worker), and a request
+/// started with none in flight follows all before it.
+pub(crate) struct Chains {
+    /// The requests' places in the order they started.
+    order: Vec<u32>,
+    /// Of each place, the request answered last before it started, and
+    /// whether none was in flight then.
+    after: Vec<u32>,
+    quiet: Vec<bool>,
+    /// Of each place, the request before it on its chain, the two ways (the
+    /// second none when they agree).
+    ways: [Vec<u32>; 2],
+}
+
+/// Of a run replayed without some requests, the two ways' savings apart by
+/// more than half the most (and a millisecond): the chains cannot be told.
+const AMBIGUOUS: f64 = 0.5;
+
+impl Chains {
+    pub(crate) fn of(records: &[Record], o: &Orders) -> Chains {
+        use std::collections::{BTreeSet, HashMap};
+        let n = records.len();
+        let order: Vec<u32> = o
+            .by_start
+            .clone()
+            .unwrap_or_else(|| (0..n as u32).collect());
+        let (mut after, mut quiet, mut done) = (vec![NONE; n], vec![false; n], vec![false; n]);
+        let (mut e, mut last_end) = (0usize, i64::MIN);
+        for &i in &order {
+            let i = i as usize;
+            let s = start_us(&records[i]);
+            while e < n && ends_at(&records[o.by_end[e] as usize]) <= s {
+                e += 1;
+            }
+            // (one answered as it started, at the same instant, is not yet seen)
+            after[i] = o.by_end[..e]
+                .iter()
+                .rev()
+                .take(8)
+                .find(|&&j| done[j as usize])
+                .copied()
+                .unwrap_or(NONE);
+            quiet[i] = last_end != i64::MIN && last_end <= s;
+            last_end = last_end.max(ends_at(&records[i]));
+            done[i] = true;
         }
-    });
-    out / 1000.0
+        let way = |longest_free: bool| -> Vec<u32> {
+            let mut pred = vec![NONE; n];
+            // each chain by when its last request was answered, and that request
+            let mut chains: BTreeSet<(i64, u32)> = BTreeSet::new();
+            let (mut end, mut last): (Vec<i64>, Vec<u32>) = (Vec::new(), Vec::new());
+            let mut invocation: HashMap<&str, u32> = HashMap::new();
+            for &i in &order {
+                let r = &records[i as usize];
+                let s = start_us(r);
+                let inv = r.header("amz-sdk-invocation-id");
+                let free = |c: &u32| end[*c as usize] <= s;
+                let pick = inv
+                    .and_then(|v| invocation.get(v).copied())
+                    .filter(free)
+                    .or_else(|| match longest_free {
+                        false => chains.range(..=(s, u32::MAX)).next_back().map(|c| c.1),
+                        true => chains.first().filter(|c| c.0 <= s).map(|c| c.1),
+                    });
+                let c = match pick {
+                    Some(c) => {
+                        chains.remove(&(end[c as usize], c));
+                        pred[i as usize] = last[c as usize];
+                        c
+                    }
+                    None => {
+                        end.push(0);
+                        last.push(NONE);
+                        end.len() as u32 - 1
+                    }
+                };
+                end[c as usize] = ends_at(r);
+                last[c as usize] = i;
+                chains.insert((ends_at(r), c));
+                if let Some(v) = inv {
+                    invocation.insert(v, c);
+                }
+            }
+            pred
+        };
+        let best = way(false);
+        let other = way(true);
+        let other = if other == best { Vec::new() } else { other };
+        Chains {
+            order,
+            after,
+            quiet,
+            ways: [best, other],
+        }
+    }
+
+    /// The run replayed without the requests `part` takes away (all of a
+    /// request, 1; its round trip alone, the part before its first byte):
+    /// each chain timed again, a request starting as long after the one it
+    /// follows as it did (the program's own work between requests kept),
+    /// what it took less the part that goes. What the run's last answer
+    /// comes earlier by, in ms, the two ways, the least first: no more
+    /// requests at once than the chains, the most the run had in flight.
+    /// None when the two ways are too far apart to say ([`AMBIGUOUS`]).
+    pub(crate) fn replayed(
+        &self,
+        records: &[Record],
+        part: &dyn Fn(usize) -> f64,
+    ) -> Option<(f64, f64)> {
+        let one = self.retimed(records, &self.ways[0], part);
+        let two = match self.ways[1].is_empty() {
+            true => one,
+            false => self.retimed(records, &self.ways[1], part),
+        };
+        let (low, high) = (one.min(two), one.max(two));
+        (high - low <= (AMBIGUOUS * high).max(1.0)).then_some((low, high))
+    }
+
+    fn retimed(&self, records: &[Record], pred: &[u32], part: &dyn Fn(usize) -> f64) -> f64 {
+        let mut new_end = vec![0f64; records.len()];
+        let (mut last_new, mut last_end) = (f64::MIN, i64::MIN);
+        for &i in &self.order {
+            let i = i as usize;
+            let r = &records[i];
+            let (s, e) = (start_us(r), ends_at(r));
+            let from = match pred[i] {
+                NONE => self.after[i],
+                p => p,
+            };
+            // started with none in flight, it waited for all before it: the
+            // program's own work since the last answer is what it follows
+            let at = match (self.quiet[i], from) {
+                (true, _) => last_new + (s - last_end) as f64,
+                (false, NONE) => s as f64,
+                (false, f) => new_end[f as usize] + (s - ends_at(&records[f as usize])) as f64,
+            };
+            new_end[i] = at + (e - s) as f64 * (1.0 - part(i).clamp(0.0, 1.0));
+            last_new = last_new.max(new_end[i]);
+            last_end = last_end.max(e);
+        }
+        match last_end {
+            i64::MIN => 0.0,
+            _ => ((last_end as f64 - last_new) / 1000.0).max(0.0),
+        }
+    }
 }
 
 /// The time with at least `k` requests in flight, in ms.
@@ -367,9 +509,7 @@ pub(crate) fn limit(
         };
         phrases.push(p(key, &[("pct", pct(next_ms))]));
     }
-    if header.endpoint == "demo" {
-        phrases.push(p("time.indicative", &[]));
-    }
+    // (the demo store's times are said indicative once, on the time line)
     let round = |v: f64| (v * 10.0).round() / 10.0;
     Some(Limit {
         kind,
@@ -508,8 +648,10 @@ pub fn tail(records: &[Record], profile: &Profile, timed: bool) -> Option<Tail> 
 /// prefix ([`crate::profile::READS_PER_PREFIX`], `WRITES_PER_PREFIX`) over
 /// its busiest second (`scale.low`: bursts like it grown) and over its mean
 /// second while busy (`scale.high`: its steady rate grown). Of a prefix the
-/// store throttled already, the rate it throttled at stands for the
-/// documented one (`scale.high` 1). S3 partitions keys as it sees fit and
+/// store throttled already ([`THROTTLES_LEAST`] times or more), the rate it
+/// throttled at stands for the documented one (`scale.high` 1): the median,
+/// over its throttles, of the requests of the throttled one's kind started
+/// in the second up to it ([`throttled_rate`]). S3 partitions keys as it sees fit and
 /// does not say how; a busy prefix hints at a hot partition, it is no proof
 /// of one: modelled.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -517,7 +659,7 @@ pub fn tail(records: &[Record], profile: &Profile, timed: bool) -> Option<Tail> 
 pub struct Headroom {
     pub prefix: String,
     pub requests: usize,
-    /// `reads` or `writes`: the nearer its limit.
+    /// `reads` or `writes`: the kind most throttled; else the nearer its limit.
     pub of: &'static str,
     /// The most started in any one second, and the mean of the seconds it was busy.
     pub peak_per_second: usize,
@@ -547,23 +689,27 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
     if !timed {
         return Vec::new();
     }
-    // reads, writes, the moments of throttles there
-    type Times = (Vec<i64>, Vec<i64>, Vec<i64>);
+    // reads, writes, the moments of throttles of each there
+    type Times = (Vec<i64>, Vec<i64>, Vec<i64>, Vec<i64>);
     let mut per: HashMap<(&str, &str), Times> = HashMap::new();
     for r in records {
         let e = per.entry(prefix_parts(r)).or_default();
         let t = start_us(r);
+        let throttled = crate::profile::throttled(r);
         if is_read(r) {
             e.0.push(t);
+            if throttled {
+                e.2.push(t);
+            }
         } else {
             e.1.push(t);
-        }
-        if crate::profile::throttled(r) {
-            e.2.push(t);
+            if throttled {
+                e.3.push(t);
+            }
         }
     }
     let mut out: Vec<Headroom> = Vec::new();
-    for (place, (mut reads, mut writes, throttles)) in per {
+    for (place, (mut reads, mut writes, read_throttles, write_throttles)) in per {
         let requests = reads.len() + writes.len();
         if requests < HEADROOM_LEAST {
             continue;
@@ -578,29 +724,59 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
         };
         let (pr, mr) = busy(&reads);
         let (pw, mw) = busy(&writes);
-        let (of, peak, mean, documented, times) =
-            if pr as f64 / READS_PER_PREFIX as f64 >= pw as f64 / WRITES_PER_PREFIX as f64 {
-                ("reads", pr, mr, READS_PER_PREFIX as f64, &reads)
-            } else {
-                ("writes", pw, mw, WRITES_PER_PREFIX as f64, &writes)
-            };
+        let nearer_reads =
+            pr as f64 / READS_PER_PREFIX as f64 >= pw as f64 / WRITES_PER_PREFIX as f64;
+        // throttled: of the kind most throttled, each throttle weighed
+        // against requests of its own kind; else the nearer its limit
+        let reads_of = match (read_throttles.len(), write_throttles.len()) {
+            (0, 0) => nearer_reads,
+            (r, w) => r > w || (r == w && nearer_reads),
+        };
+        let (of, peak, mean, documented, times, throttles) = match reads_of {
+            true => (
+                "reads",
+                pr,
+                mr,
+                READS_PER_PREFIX as f64,
+                &reads,
+                &read_throttles,
+            ),
+            false => (
+                "writes",
+                pw,
+                mw,
+                WRITES_PER_PREFIX as f64,
+                &writes,
+                &write_throttles,
+            ),
+        };
         if peak == 0 {
             continue;
         }
+        let throttled = read_throttles.len() + write_throttles.len();
         let prefix = prefix_named(place.0, place.1);
-        let round = |v: f64| (v * 100.0).round() / 100.0;
-        let (reference, scale, phrase) = match throttles.is_empty() {
-            true => {
+        let at = throttled_rate(
+            &mut throttles
+                .iter()
+                .map(|t| started_in_second(times, *t))
+                .collect::<Vec<_>>(),
+        );
+        let (reference, scale, phrases) = match at {
+            None => {
                 let scale = Range {
-                    low: round(documented / peak as f64),
-                    high: round(documented / mean.max(1e-9)),
+                    low: scale_round(documented / peak as f64),
+                    high: scale_round(documented / mean.max(1e-9)),
                     basis: MODELLED,
                 };
-                let key = match of {
-                    "reads" => "headroom.reads",
-                    _ => "headroom.writes",
+                // its busiest second and its steady rate alike: one figure
+                let one = fmt_scale(scale.low) == fmt_scale(scale.high);
+                let key = match (of, one) {
+                    ("reads", false) => "headroom.reads",
+                    ("reads", true) => "headroom.reads.one",
+                    (_, false) => "headroom.writes",
+                    (_, true) => "headroom.writes.one",
                 };
-                let t = p(
+                let mut phrases = vec![p(
                     key,
                     &[
                         ("prefix", prefix.clone()),
@@ -608,24 +784,16 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
                         ("low", fmt_scale(scale.low)),
                         ("high", fmt_scale(scale.high)),
                     ],
-                );
-                (documented, scale, t)
+                )];
+                // throttled, too few times to say at what rate
+                if throttled > 0 {
+                    phrases.push(p("headroom.throttled.few", &[("n", throttled.to_string())]));
+                }
+                (documented, scale, phrases)
             }
-            false => {
-                // what it was throttled at: the fewest of its kind started in
-                // the second up to a throttle there
-                let at = throttles
-                    .iter()
-                    .map(|t| {
-                        let to = times.partition_point(|x| x <= t);
-                        let from = times.partition_point(|x| *x <= t - 1_000_000);
-                        to - from
-                    })
-                    .min()
-                    .unwrap_or(peak)
-                    .max(1) as f64;
+            Some(at) => {
                 let scale = Range {
-                    low: round((at / peak as f64).min(1.0)),
+                    low: scale_round((at as f64 / peak as f64).min(1.0)),
                     high: 1.0,
                     basis: MODELLED,
                 };
@@ -633,12 +801,13 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
                     "headroom.throttled",
                     &[
                         ("prefix", prefix.clone()),
-                        ("n", throttles.len().to_string()),
+                        ("n", throttled.to_string()),
                         ("rate", sonde_fmt::count(at as u64)),
+                        ("s", plural(at)),
                         ("low", fmt_scale(scale.low)),
                     ],
                 );
-                (at, scale, t)
+                (at as f64, scale, vec![t])
             }
         };
         out.push(Headroom {
@@ -646,12 +815,12 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
             requests,
             of,
             peak_per_second: peak,
-            mean_per_second: round(mean),
+            mean_per_second: (mean * 100.0).round() / 100.0,
             reference,
-            throttled: throttles.len(),
+            throttled,
             scale,
-            text: phrase.en(),
-            phrases: vec![phrase],
+            text: crate::phrase::en(&phrases),
+            phrases,
         });
     }
     out.sort_by(|a, b| {
@@ -664,14 +833,80 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
     out
 }
 
-/// A multiple of a load: `0.5`, `1.6`, `42`, `3,500`.
+/// The fewest throttles a rate they came at is said from: one retried in
+/// a quiet second says nothing of the rate the store refuses.
+pub const THROTTLES_LEAST: usize = 3;
+
+/// Of `times` (µs, sorted: the starts of one prefix's requests of one
+/// kind), those started in the second up to `t`, the one at `t` included.
+pub(crate) fn started_in_second(times: &[i64], t: i64) -> usize {
+    let to = times.partition_point(|x| *x <= t);
+    let from = times.partition_point(|x| *x <= t - 1_000_000);
+    (to - from).max(1)
+}
+
+/// The rate throttles came at, of the rates at each ([`started_in_second`]
+/// of its own prefix and kind): their median, robust to a throttle or two
+/// alone in a quiet second. None under [`THROTTLES_LEAST`].
+pub(crate) fn throttled_rate(rates: &mut [usize]) -> Option<usize> {
+    if rates.len() < THROTTLES_LEAST {
+        return None;
+    }
+    rates.sort_unstable();
+    let n = rates.len();
+    Some(match n % 2 {
+        1 => rates[n / 2],
+        _ => (rates[n / 2 - 1] + rates[n / 2]).div_ceil(2),
+    })
+}
+
+/// The rate a run's throttles came at ([`throttled_rate`]), each against
+/// the requests of its own kind (reads, writes) at its own prefix.
+pub(crate) fn throttles_rate(records: &[Record], is: &dyn Fn(&Record) -> bool) -> Option<usize> {
+    use crate::profile::{is_read, prefix_parts};
+    let mut per: std::collections::HashMap<((&str, &str), bool), (Vec<i64>, Vec<i64>)> =
+        Default::default();
+    for r in records {
+        let e = per.entry((prefix_parts(r), is_read(r))).or_default();
+        e.0.push(start_us(r));
+        if is(r) {
+            e.1.push(start_us(r));
+        }
+    }
+    let mut rates = Vec::new();
+    for (mut times, throttles) in per.into_values() {
+        if throttles.is_empty() {
+            continue;
+        }
+        times.sort_unstable();
+        rates.extend(throttles.iter().map(|t| started_in_second(&times, *t)));
+    }
+    throttled_rate(&mut rates)
+}
+
+/// A multiple of a load as it is said and kept alike: two places under 1
+/// (`0.04`), one under 10 (`1.6`), whole from 10 (`42`).
+fn scale_round(v: f64) -> f64 {
+    if v >= 10.0 {
+        v.round()
+    } else if v >= 1.0 {
+        (v * 10.0).round() / 10.0
+    } else {
+        (v * 100.0).round() / 100.0
+    }
+}
+
+/// A multiple of a load ([`scale_round`]): `0.04`, `1.6`, `42`, `3,500`.
 fn fmt_scale(v: f64) -> String {
+    let v = scale_round(v);
     if v >= 100.0 {
-        sonde_fmt::count(v.round() as u64)
+        sonde_fmt::count(v as u64)
     } else if v >= 10.0 {
         format!("{v:.0}")
-    } else {
+    } else if v >= 1.0 {
         format!("{v:.1}")
+    } else {
+        format!("{v:.2}")
     }
 }
 
@@ -767,8 +1002,9 @@ pub struct Calibration {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub noise_ms: Option<f64>,
     /// `within` the range (and its noise), `under` it (saved less than
-    /// predicted), `over` it, or `noise` (the change is within the runs'
-    /// noise: not told apart).
+    /// predicted), `over` it, `noise` (the change is within the runs'
+    /// noise: not told apart), or `unknown` (no noise band is known: it
+    /// cannot be told, and nothing is said).
     pub verdict: &'static str,
     pub phrases: Vec<Phrase>,
     pub text: String,
@@ -800,18 +1036,44 @@ pub fn calibrate(
         return None;
     }
     let ms: f64 = fixed.iter().map(|s| s.ms).sum();
-    // (a finding kept before 34.9.0 has no range: its attributed time is both ends)
+    // (a finding kept before 34.9.0, or one whose chains could not be told,
+    // has no range: its attributed time is both ends; a modelled 0–0 is none)
     let low: f64 = fixed
         .iter()
-        .map(|s| if s.high > 0.0 { s.low } else { s.ms })
+        .map(|s| {
+            if s.modelled || s.high > 0.0 {
+                s.low
+            } else {
+                s.ms
+            }
+        })
         .sum();
     let high: f64 = fixed
         .iter()
-        .map(|s| if s.high > 0.0 { s.high } else { s.ms })
+        .map(|s| {
+            if s.modelled || s.high > 0.0 {
+                s.high
+            } else {
+                s.ms
+            }
+        })
         .sum();
     let predicted = Range::ms(low, high);
     let measured = c.wall_ms.0 - c.wall_ms.1;
-    let noise = c.noise_ms.unwrap_or(0.0);
+    // no band known (a program's second run): one run's time against
+    // another's says nothing of the prediction, and nothing is said
+    let Some(noise) = c.noise_ms else {
+        return Some(Calibration {
+            findings: fixed.len(),
+            predicted_ms: (ms * 10.0).round() / 10.0,
+            predicted,
+            measured_ms: (measured * 10.0).round() / 10.0,
+            noise_ms: None,
+            verdict: "unknown",
+            phrases: Vec::new(),
+            text: String::new(),
+        });
+    };
     let verdict = if c.within_noise {
         "noise"
     } else if measured < predicted.low - noise {
@@ -889,30 +1151,68 @@ mod tests {
     }
 
     #[test]
-    fn a_replay_takes_away_only_the_moments_its_requests_were_alone() {
-        // 0–100 ms one request alone; 100–200 two at once; 200–300 the second alone
-        let records = vec![rec(1, 0, 200.0, None), rec(2, 100, 200.0, None)];
-        let o = Orders::of(&records);
-        // without the first: its first 100 ms alone go, the 100 shared stay
-        let first = alone_ms(&records, &o, &|i| (i == 0) as u8 as f64);
-        assert!((first - 100.0).abs() < 1e-6, "{first}");
-        // without both: all 300 ms
-        assert!((alone_ms(&records, &o, &|_| 1.0) - 300.0).abs() < 1e-6);
-        // without the first's round trip alone (a third of its time), its alone moments a third each
-        let part = alone_ms(&records, &o, &|i| if i == 0 { 1.0 / 3.0 } else { 0.0 });
-        assert!((part - 100.0 / 3.0).abs() < 1e-6, "{part}");
-        // and no more than its part of the waiting (150 ms: 100 alone, half of 100)
-        let waits = crate::profile::waits_ms(&records);
-        assert!(first <= waits[0] + 1e-6);
+    fn a_replay_times_each_chain_again_without_the_requests_that_go() {
+        let replayed = |records: &[Record], part: &dyn Fn(usize) -> f64| {
+            Chains::of(records, &Orders::of(records)).replayed(records, part)
+        };
+        // one after another, 10 ms of the program's own between: without the
+        // second, the run's last answer comes its 100 ms earlier
+        let one = vec![
+            rec(1, 0, 100.0, None),
+            rec(2, 110, 100.0, None),
+            rec(3, 220, 100.0, None),
+        ];
+        assert_eq!(
+            replayed(&one, &|i| (i == 1) as u8 as f64),
+            Some((100.0, 100.0))
+        );
+        // its round trip alone (a third of it)
+        let (low, _) = replayed(&one, &|i| if i == 1 { 1.0 / 3.0 } else { 0.0 }).unwrap();
+        assert!((low - 100.0 / 3.0).abs() < 1e-3, "{low}");
+        // two at once from the start: neither waited for the other, the run
+        // ends with the one that stays
+        let two = vec![rec(1, 0, 200.0, None), rec(2, 100, 200.0, None)];
+        assert_eq!(replayed(&two, &|i| (i == 0) as u8 as f64), Some((0.0, 0.0)));
+        assert_eq!(
+            replayed(&two, &|i| (i == 1) as u8 as f64),
+            Some((100.0, 100.0))
+        );
         // out of order, the same
-        let swapped = vec![records[1].clone(), records[0].clone()];
-        let o = Orders::of(&swapped);
-        let again = alone_ms(&swapped, &o, &|i| (i == 1) as u8 as f64);
-        assert!((again - 100.0).abs() < 1e-6, "{again}");
-        // a request that took no time is in no moment
+        let swapped = vec![two[1].clone(), two[0].clone()];
+        assert_eq!(
+            replayed(&swapped, &|i| (i == 0) as u8 as f64),
+            Some((100.0, 100.0))
+        );
+        // two workers opened after a first request: they follow it
+        let fork = vec![
+            rec(1, 0, 100.0, None),
+            rec(2, 101, 50.0, None),
+            rec(3, 102, 50.0, None),
+        ];
+        assert_eq!(
+            replayed(&fork, &|i| (i == 0) as u8 as f64),
+            Some((100.0, 100.0))
+        );
+        // an SDK's retry follows its first attempt, whichever was answered last
+        let mut retry = vec![
+            rec(1, 0, 10.0, None),
+            rec(2, 0, 30.0, None),
+            rec(3, 40, 10.0, None),
+        ];
+        for i in [0, 2] {
+            retry[i]
+                .lists_mut()
+                .request_headers
+                .push(reqlog::Header::new("amz-sdk-invocation-id", "a"));
+        }
+        // without the first attempt, its retry comes 10 ms earlier, still after the 30 ms one
+        assert_eq!(
+            replayed(&retry, &|i| (i == 0) as u8 as f64),
+            Some((0.0, 0.0))
+        );
+        // a request that took no time is timed as none
         let zero = vec![rec(1, 0, 0.0, None), rec(2, 0, 10.0, None)];
-        let o = Orders::of(&zero);
-        assert!((alone_ms(&zero, &o, &|_| 1.0) - 10.0).abs() < 1e-6);
+        assert_eq!(replayed(&zero, &|_| 1.0), Some((10.0, 10.0)));
     }
 
     fn profile_of(records: &[Record]) -> Profile {
@@ -1043,14 +1343,25 @@ mod tests {
         assert!(h[0].scale.high > h[0].scale.low);
         assert_eq!(h[0].scale.basis, MODELLED);
         assert!(!near(&h[0]));
-        // throttled in its busiest second, at 20 a second
+        // throttled once: too few to say a rate, the documented one stands
         records[19].status = Some(503);
         let h = headroom(&records, true);
-        assert_eq!(h[0].throttled, 1);
-        assert_eq!(h[0].reference, 20.0);
-        assert_eq!((h[0].scale.low, h[0].scale.high), (0.8, 1.0));
+        assert_eq!((h[0].throttled, h[0].reference), (1, 5500.0));
+        assert_eq!(h[0].scale.low, 220.0);
         assert!(near(&h[0]));
-        assert!(h[0].text.contains("throttled"), "{}", h[0].text);
+        assert!(h[0].text.contains("too few times"), "{}", h[0].text);
+        // three times in its busiest second, at 20, 23 and 25 a second: the median
+        records[22].status = Some(503);
+        records[24].status = Some(503);
+        let h = headroom(&records, true);
+        assert_eq!(h[0].throttled, 3);
+        assert_eq!(h[0].reference, 23.0);
+        assert_eq!((h[0].scale.low, h[0].scale.high), (0.92, 1.0));
+        assert!(
+            h[0].text.contains("about 23 requests a second: ×0.92"),
+            "{}",
+            h[0].text
+        );
         assert!(headroom(&records, false).is_empty());
     }
 

@@ -3,9 +3,12 @@
 //! its kind and what it is about, never a run's own ids or counts). Between
 //! two runs it is *fixed* (gone at any threshold), *less* or *more* (still
 //! there at any threshold, its count fallen or grown), *open* (as much) or
-//! *new* (none of it before): judged by its count alone ([`count_moved`]:
-//! exact under a hundred, within a hundredth from there), never by a
-//! threshold relative to the run's size. A fixed or less one says the
+//! *new* (none of it before): judged by its count, against its run's
+//! requests, by the one rule every count between runs is judged by
+//! ([`count_moved`]: an exact test of two Poisson counts), never by a
+//! threshold relative to the run's size. One whose count moves with the
+//! timing (requests one after another, throttling) is new or fixed by that
+//! rule too, not by being there or not. A fixed or less one says the
 //! requests its own asks fell by and the time it was predicted to save; the
 //! run's wall time is said once, for the run, against the program's own
 //! noise ([`noise_ms`]). A run's failed requests are compared by what
@@ -80,12 +83,16 @@ pub struct Saving {
     #[serde(default)]
     pub cost: f64,
     /// The time the run replayed without them is shorter by, the least and
-    /// the most ([`crate::depth::alone_ms`]): modelled, 0 when not known
+    /// the most ([`crate::depth::Chains`]): modelled, 0 when not known
     /// (kept before 34.9.0).
     #[serde(default, skip_serializing_if = "is_zero_f")]
     pub low: f64,
     #[serde(default, skip_serializing_if = "is_zero_f")]
     pub high: f64,
+    /// `low`–`high` were modelled (35.0): a range of 0–0 is then a modelled
+    /// saving of none, not one not known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub modelled: bool,
 }
 
 fn is_zero_f(v: &f64) -> bool {
@@ -101,6 +108,7 @@ impl Saving {
             cost: o.saves_cost,
             low: o.simulated.map_or(0.0, |r| r.low),
             high: o.simulated.map_or(0.0, |r| r.high),
+            modelled: o.simulated.is_some(),
         }
     }
 
@@ -137,8 +145,8 @@ pub struct FindingChange {
     /// ([`RunChange::wall_ms`]), never a finding's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_requests: Option<usize>,
-    /// What it saved, as it is said: `40 fewer requests (predicted 1.5 s
-    /// less)`; none when it neither saved requests nor was predicted to.
+    /// What it saved, as it is said: `40 fewer requests (1.5 s
+    /// attributed)`; none when it neither saved requests nor was predicted to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved: Option<Phrase>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -370,15 +378,10 @@ pub fn varying_count(o: &Observation) -> Option<usize> {
     }
 }
 
-/// Whether `now` is about as much as `was` for a finding whose count
-/// varies run to run ([`varying_count`]): within a fifth either way.
-pub fn about_as_much(was: usize, now: usize) -> bool {
-    now * 5 >= was * 4 && now * 4 <= was * 5
-}
-
 /// What a finding saved, as it is said, once: the requests its own asks
-/// fell by, and beside them the time it was predicted to save, `40 fewer
-/// requests (predicted 1.5 s less)`. The run's time moved for the run, not
+/// fell by, and beside them the time its plan attributed to them, `40
+/// fewer requests (1.5 s attributed)`: attribution, said so (D-489); the
+/// modelled range is the run's calibration's. The run's time moved for the run, not
 /// for one finding: it is said once, for the run. Nothing for one not
 /// measured, nor for one that saved no request and predicted no time.
 pub fn say_saved(f: &mut FindingChange) {
@@ -417,6 +420,23 @@ fn saved_requests(o: &Observation, a: &Run, b: &Run) -> Option<usize> {
     }))
 }
 
+/// The requests of `a`'s findings that `b` no longer sends, each thing
+/// asked once though two findings name it ([`saved_requests`]'s, of every
+/// finding).
+fn gone_requests(a: &Run, b: &Run) -> usize {
+    if !b.measured {
+        return 0;
+    }
+    let mut by_ask: HashMap<&str, usize> = HashMap::new();
+    for ask in a.asks.values().flatten() {
+        let now = b.counts.get(&ask.asked).copied().unwrap_or(0);
+        let n = ask.all.saturating_sub(now).min(ask.saved);
+        let at = by_ask.entry(&ask.asked).or_default();
+        *at = (*at).max(n);
+    }
+    by_ask.values().sum()
+}
+
 /// How much of a finding a run had: its count (times a prefix was listed, a
 /// key read, requests throttled), else the requests it bears on.
 pub fn count_of(o: &Observation) -> usize {
@@ -435,38 +455,128 @@ pub fn count_of(o: &Observation) -> usize {
         .unwrap_or(o.impact)
 }
 
-/// The count from which a finding's count is as much within a hundredth
-/// ([`count_room`]): under it, counts are exact.
+/// The count from which two runs alike have a finding's count alike by its
+/// first two digits ([`findings_of`]: what a program's noise is read from).
 pub const COUNT_EXACT_UNDER: usize = 100;
 
-/// How far from `was` a finding's count is as much: the one rule the fix
-/// loop ([`changes`]) and `[check.findings]` ([`crate::program::gated`])
-/// judge counts by. None under [`COUNT_EXACT_UNDER`] (3 then 4 is more); a
-/// hundredth of it from there, rounded down (10,000 then 10,003 is as much,
-/// 10,000 then 10,101 more): a count that large is a workload's, and moves
-/// by a retry or a page with no change to the program.
-pub fn count_room(was: usize) -> usize {
-    if was < COUNT_EXACT_UNDER {
-        0
+/// How sure a count's move must be: one way, the chance of a move as large
+/// by chance alone under one in twenty ([`count_moved`]).
+pub const COUNT_SIGNIFICANCE: f64 = 0.05;
+
+/// The one rule every count compared between runs is judged by (a
+/// finding's count, a kind of failure's, in the fix loop and `run
+/// --verdict`; a count a project wrote, `[check.findings]`, is a budget:
+/// [`crate::program::known_moved`]): `now` (of a run of `of.1`
+/// requests) against `was` (of `of.0`) moved only when it moved past chance
+/// both as a count and relative to its run's requests (against the run's
+/// other requests: `of.1 - now` and `of.0 - was`).
+///
+/// Each is an exact test of two Poisson counts, suited to small ones: given
+/// `was + now` events, `now` is binomial with the share of the exposure the
+/// later run had: one half as counts, `(of.1 - now) / (of.0 - was + of.1 -
+/// now)` relative to the requests. A move counts when the chance of one as large or larger
+/// that way is under [`COUNT_SIGNIFICANCE`] in both. So a run twice the
+/// size with twice the failures has as many, and a fix that cuts the run's
+/// requests does not make another finding's unchanged count "more"; one
+/// failure more or less (0 → 1, 3 → 4) is chance; 0 → 5, 3 → 12 or
+/// 10,000 → 10,400 moved. `of` none: as counts alone.
+pub fn count_moved(was: usize, now: usize, of: Option<(usize, usize)>) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let direction = now.cmp(&was);
+    if direction == Ordering::Equal {
+        return Ordering::Equal;
+    }
+    let past = |share: f64| -> bool {
+        // the chance of `now` or further from what `share` expects of it
+        let k = (was + now) as u64;
+        let tail = match direction {
+            Ordering::Greater => binomial_tail(k, now as u64, share),
+            _ => binomial_tail(k, was as u64, 1.0 - share),
+        };
+        tail < COUNT_SIGNIFICANCE
+    };
+    let as_counts = past(0.5);
+    let as_shares = match of {
+        Some((a, b)) => {
+            // against the rest of each run: a count that is most of its run
+            // is not held still by itself
+            let (a, b) = (a.saturating_sub(was).max(1), b.saturating_sub(now).max(1));
+            let share = b as f64 / (a + b) as f64;
+            // moved the same way as a share of the run
+            let rate = (now as f64 / b as f64).total_cmp(&(was as f64 / a as f64));
+            rate == direction && past(share)
+        }
+        None => true,
+    };
+    if as_counts && as_shares {
+        direction
     } else {
-        was / 100
+        Ordering::Equal
     }
 }
 
-/// `now` against `was` as counts of one finding: more or less only past
-/// [`count_room`] of `was`.
-pub fn count_moved(was: usize, now: usize) -> std::cmp::Ordering {
-    if now.abs_diff(was) <= count_room(was) {
-        std::cmp::Ordering::Equal
-    } else {
-        now.cmp(&was)
+/// The chance a binomial of `n` tries at `p` gives `k` or more.
+fn binomial_tail(n: u64, k: u64, p: f64) -> f64 {
+    if k == 0 {
+        return 1.0;
     }
+    if k > n || p <= 0.0 {
+        return 0.0;
+    }
+    if p >= 1.0 {
+        return 1.0;
+    }
+    // under the most likely count, at least about half: no move
+    if (k as f64) <= n as f64 * p {
+        return 1.0;
+    }
+    let (lp, lq) = (p.ln(), (1.0 - p).ln());
+    let ln_choose = |i: u64| {
+        ln_gamma(n as f64 + 1.0) - ln_gamma(i as f64 + 1.0) - ln_gamma((n - i) as f64 + 1.0)
+    };
+    // past the most likely count each term is smaller than the one before:
+    // added up until they no longer tell
+    let mut sum = 0.0;
+    for i in k..=n {
+        let term = (ln_choose(i) + i as f64 * lp + (n - i) as f64 * lq).exp();
+        sum += term;
+        if term < sum * 1e-12 {
+            break;
+        }
+    }
+    sum.min(1.0)
+}
+
+/// ln Γ(x) for x > 0 (Lanczos, g = 7: to fifteen digits).
+fn ln_gamma(x: f64) -> f64 {
+    const G: [f64; 9] = [
+        0.999_999_999_999_809_9,
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    if x < 0.5 {
+        let pi = std::f64::consts::PI;
+        return (pi / (pi * x).sin()).ln() - ln_gamma(1.0 - x);
+    }
+    let x = x - 1.0;
+    let mut a = G[0];
+    let t = x + 7.5;
+    for (i, g) in G.iter().enumerate().skip(1) {
+        a += g / (x + i as f64);
+    }
+    0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
 }
 
 /// Where a finding in both runs stands by its counts: more, less or as much
-/// ([`count_moved`]).
-fn by_counts(was: usize, now: usize) -> State {
-    match count_moved(was, now) {
+/// ([`count_moved`], of each run's requests).
+fn by_counts(was: usize, now: usize, of: (usize, usize)) -> State {
+    match count_moved(was, now, Some(of)) {
         std::cmp::Ordering::Greater => State::More,
         std::cmp::Ordering::Less => State::Less,
         std::cmp::Ordering::Equal => State::Open,
@@ -564,6 +674,16 @@ pub fn changes(a: &Run, b: &Run) -> Vec<FindingChange> {
         saved: None,
         saved_text: None,
     };
+    // each finding against the rest of each run, less what `a`'s other
+    // findings' requests `b` no longer sends ([`gone_requests`]): a run
+    // that shrank because those went away is no smaller workload to
+    // weigh a finding's count against
+    let all_gone = gone_requests(a, b);
+    let of_for = |o: Option<&Observation>| {
+        let own = o.and_then(|o| saved_requests(o, a, b)).unwrap_or(0);
+        let others = all_gone.saturating_sub(own);
+        (a.requests.saturating_sub(others).max(1), b.requests)
+    };
     let mut out = Vec::new();
     for (id, &i) in &ia {
         let o = &a.observations[i];
@@ -571,23 +691,30 @@ pub fn changes(a: &Run, b: &Run) -> Vec<FindingChange> {
             .get(id)
             .map(|&j| &b.observations[j])
             .or_else(|| in_b.of_finding(id, o));
-        // requests one after another, or throttled: their count moves with
-        // the timing, so within a fifth either way it is as much
-        if let Some(was) = varying_count(o)
-            && let Some(t) = left
-        {
-            let now = varying_count(t).unwrap_or_else(|| count_of(t));
-            if about_as_much(was, now) {
-                let mut c = change(id, State::Open, t, o);
-                c.was = None;
-                out.push(c);
-                continue;
+        let of = of_for(Some(o));
+        let state = match (varying_count(o), left) {
+            // requests one after another, or throttled: their count moves
+            // with the timing and the store, and is there or not by chance
+            // as much as by a fix: gone is fixed, and one there now is
+            // open, only by the counts' rule ([`count_moved`])
+            (Some(was), _) => {
+                let now = left.map_or(0, |t| varying_count(t).unwrap_or_else(|| count_of(t)));
+                match (count_moved(was, now, Some(of)), left) {
+                    (std::cmp::Ordering::Greater, _) => State::More,
+                    (std::cmp::Ordering::Less, None) => State::Fixed,
+                    (std::cmp::Ordering::Less, Some(_)) => State::Less,
+                    (std::cmp::Ordering::Equal, None) => continue,
+                    (std::cmp::Ordering::Equal, Some(t)) => {
+                        let mut c = change(id, State::Open, t, o);
+                        c.was = None;
+                        out.push(c);
+                        continue;
+                    }
+                }
             }
-        }
-        // by its counts, over its threshold or under it now: as much is open
-        let state = match left {
-            None => State::Fixed,
-            Some(t) => by_counts(count_of(o), count_of(t)),
+            // by its counts, over its threshold or under it now: as much is open
+            (None, None) => State::Fixed,
+            (None, Some(t)) => by_counts(count_of(o), count_of(t), of),
         };
         if state != State::Fixed && state != State::Less {
             let t = left.unwrap_or(o);
@@ -625,9 +752,28 @@ pub fn changes(a: &Run, b: &Run) -> Vec<FindingChange> {
         let now = &b.observations[j];
         // under its threshold before and over it now: by its counts, as
         // any other (6 then 6 is as much, not back)
-        let c = match in_a.of_finding(id, now) {
-            Some(t) => change(id, by_counts(count_of(t), count_of(now)), now, t),
-            None => {
+        let of = of_for(None);
+        let was = in_a.of_finding(id, now);
+        let c = match (varying_count(now), was) {
+            // one whose count moves with the timing: new only past chance
+            // ([`count_moved`]), else open
+            (Some(n), _) => {
+                let before = was.map_or(0, |t| varying_count(t).unwrap_or_else(|| count_of(t)));
+                let state = match (count_moved(before, n, Some(of)), was) {
+                    (std::cmp::Ordering::Greater, None) => State::New,
+                    (std::cmp::Ordering::Greater, Some(_)) => State::More,
+                    (std::cmp::Ordering::Less, _) => State::Less,
+                    (std::cmp::Ordering::Equal, _) => State::Open,
+                };
+                let mut c = change(id, state, now, was.unwrap_or(now));
+                c.counts = Some([was.map_or(0, count_of), count_of(now)]);
+                if was.is_none() {
+                    c.was = None;
+                }
+                c
+            }
+            (None, Some(t)) => change(id, by_counts(count_of(t), count_of(now), of), now, t),
+            (None, None) => {
                 let mut c = change(id, State::New, now, now);
                 c.counts = Some([0, count_of(now)]);
                 c
@@ -653,8 +799,11 @@ pub fn changes(a: &Run, b: &Run) -> Vec<FindingChange> {
 /// The kind a run's failures are said by, as a finding's identity begins.
 pub const ERRORS: &str = "obs.errors";
 
-/// Each kind of failure whose count moved between `a` and `b`: as a
-/// finding (`obs.errors|503 InternalError`), new, fixed, more or less.
+/// Each kind of failure whose count moved between `a` and `b`
+/// ([`count_moved`]): as a finding (`obs.errors|503 InternalError`), new,
+/// fixed, more or less. Of the requests the program gave up on
+/// ([`Run::error_classes`]): a 500 the SDK retried into a 200 is no failure
+/// of the run's.
 fn error_changes(a: &Run, b: &Run) -> Vec<FindingChange> {
     let classes: std::collections::BTreeSet<&String> = a
         .error_classes
@@ -665,15 +814,13 @@ fn error_changes(a: &Run, b: &Run) -> Vec<FindingChange> {
     for class in classes {
         let was = a.error_classes.get(class).copied().unwrap_or(0);
         let now = b.error_classes.get(class).copied().unwrap_or(0);
-        let state = match (was, now) {
-            _ if was == now => continue,
-            (0, _) => State::New,
-            (_, 0) => State::Fixed,
-            // (as much, within its room: nothing moved)
-            _ => match by_counts(was, now) {
-                State::Open => continue,
-                moved => moved,
-            },
+        // by the counts' one rule, of each run's requests: a failure or two
+        // more or fewer is chance, nothing moved
+        let state = match (by_counts(was, now, (a.requests, b.requests)), was, now) {
+            (State::Open, ..) => continue,
+            (State::More, 0, _) => State::New,
+            (State::Less, _, 0) => State::Fixed,
+            (moved, ..) => moved,
         };
         let said = |n: usize| {
             p(
@@ -747,7 +894,8 @@ pub struct Recent {
 /// the timing ([`varying_count`]: requests one after another, throttled)
 /// by its identity alone: two runs of one program differ in it by noise.
 /// A count of [`COUNT_EXACT_UNDER`] or more by its first two digits
-/// (10,003 as 10,000): as much, by [`count_room`], is no fix between runs.
+/// (10,003 as 10,000): a count that large moves by a retry or a page with
+/// no fix between the runs.
 pub fn findings_of(command: Option<&str>, found: &[Observation]) -> String {
     let mut each: Vec<String> = found
         .iter()

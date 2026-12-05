@@ -251,6 +251,7 @@ impl Guard {
         let summary_text = vec![ph!(
             key,
             n = items.len(),
+            s = if items.len() == 1 { "" } else { "s" },
             bucket = bucket,
             size = human_bytes(bytes)
         )];
@@ -470,15 +471,6 @@ fn read_saved(path: &Path) -> Option<Saved> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-#[cfg(test)]
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
-}
-
 /// A size ([`sonde_fmt::bytes`]).
 pub fn human_bytes(b: u64) -> String {
     sonde_fmt::bytes(b)
@@ -520,14 +512,9 @@ mod tests {
             Action::RunProbes,
         ] {
             let p = g.plan(action.clone(), "e", "bucket", items(3), None, None);
-            // the sentence is the action's label and its count, as before
-            assert_eq!(
-                p.summary,
-                format!(
-                    "{} 3 item(s) in bucket (3.0 KiB)",
-                    capitalize(action.label())
-                )
-            );
+            // the sentence counts what it acts on, in its own words
+            assert!(p.summary.contains(" 3 "), "{}", p.summary);
+            assert!(!p.summary.contains("item(s)"), "{}", p.summary);
             assert_eq!(phrase::en(&p.summary_text), p.summary);
             assert_eq!(phrase::en(&p.confirm_hint_text), p.confirm_hint);
         }
@@ -558,10 +545,7 @@ mod tests {
         let p = g.plan(Action::AbortUploads, "e", "bucket", items(101), None, None);
         assert_eq!(p.confirm, "101");
         assert!(p.typed);
-        assert_eq!(
-            p.summary,
-            "Abort multipart uploads 101 item(s) in bucket (101 KiB)"
-        );
+        assert_eq!(p.summary, "Abort 101 multipart uploads in bucket (101 KiB)");
         // wrong confirmation refuses and keeps the plan
         assert!(
             g.take(&p.id, "2")

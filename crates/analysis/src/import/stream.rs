@@ -1,5 +1,6 @@
-//! An import read as a stream and written as it is read: a CloudTrail file
-//! or a HAR of several GiB is never held, as text or as JSON.
+//! An import read as a stream and written as it is read: a CloudTrail file,
+//! a HAR or an OpenTelemetry trace of several GiB is never held, as text or
+//! as JSON.
 //!
 //! The source is decompressed and parsed as it comes (an event or an entry
 //! at a time), and each request is written at once to a file beside the
@@ -22,6 +23,7 @@ use serde::Deserialize;
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
+use super::otlp::{Resource, span_of};
 use super::{BROKEN, EMPTY, Source, access_log, detect, har_entries, spread_seconds, trail_events};
 use crate::run::{RunHeader, RunWriter};
 
@@ -404,6 +406,203 @@ impl<'de, F: FnMut(Value)> Visitor<'de> for TrailDocument<'_, F> {
     }
 }
 
+/// An OTLP JSON document (`{"resourceSpans": …}`): each span handed over
+/// with what its resource says, as it is read and let go. What it holds is a
+/// span, and its resource's attributes; a resource written after its spans
+/// (no exporter writes one so) has those spans held until it is read.
+struct OtlpDocument<'f, F>(&'f mut F);
+
+impl<'de, F: FnMut(Value, &Resource)> DeserializeSeed<'de> for OtlpDocument<'_, F> {
+    type Value = ();
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de, F: FnMut(Value, &Resource)> Visitor<'de> for OtlpDocument<'_, F> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("an OTLP JSON document")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(key) = map.next_key::<std::borrow::Cow<str>>()? {
+            if key == "resourceSpans" {
+                map.next_value_seed(Each(ResourceSpans { f: &mut *self.0 }))?;
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(())
+    }
+    pass_over!(());
+}
+
+/// What an element of an array is read by, made afresh for each element.
+trait Seeds {
+    type Seed<'s>: for<'de> DeserializeSeed<'de>
+    where
+        Self: 's;
+    fn seed(&mut self) -> Self::Seed<'_>;
+}
+
+/// Each element of a JSON array, read by `S`'s seed; anything else passed over.
+struct Each<S>(S);
+
+impl<'de, S: Seeds> DeserializeSeed<'de> for Each<S> {
+    type Value = ();
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de, S: Seeds> Visitor<'de> for Each<S> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> Result<(), A::Error> {
+        while seq.next_element_seed(self.0.seed())?.is_some() {}
+        Ok(())
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(())
+    }
+    pass_over!(());
+}
+
+/// The `resourceSpans` of a document, each a [`OneResource`].
+struct ResourceSpans<'f, F> {
+    f: &'f mut F,
+}
+
+impl<F: FnMut(Value, &Resource)> Seeds for ResourceSpans<'_, F> {
+    type Seed<'s>
+        = OneResource<'s, F>
+    where
+        Self: 's;
+    fn seed(&mut self) -> OneResource<'_, F> {
+        OneResource { f: &mut *self.f }
+    }
+}
+
+/// One of `resourceSpans`: its `resource`, and the spans of its scopes
+/// (`scopeSpans`, `instrumentationLibrarySpans` before OTLP 0.15).
+struct OneResource<'f, F> {
+    f: &'f mut F,
+}
+
+impl<'de, F: FnMut(Value, &Resource)> DeserializeSeed<'de> for OneResource<'_, F> {
+    type Value = ();
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de, F: FnMut(Value, &Resource)> Visitor<'de> for OneResource<'_, F> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        let mut resource: Option<Resource> = None;
+        let mut early: Vec<Value> = Vec::new();
+        while let Some(key) = map.next_key::<std::borrow::Cow<str>>()? {
+            match &*key {
+                "resource" => resource = Some(Resource::of(&map.next_value::<Value>()?)),
+                "scopeSpans" | "instrumentationLibrarySpans" => {
+                    map.next_value_seed(Each(Scopes {
+                        f: &mut *self.f,
+                        resource: resource.as_ref(),
+                        early: &mut early,
+                    }))?;
+                }
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        let resource = resource.unwrap_or_default();
+        for span in early {
+            (self.f)(span, &resource);
+        }
+        Ok(())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(())
+    }
+    pass_over!(());
+}
+
+/// The scopes of a resource, each a map whose `spans` are handed over (or
+/// kept in `early` until the resource is read, when it comes after them).
+struct Scopes<'f, 'r, F> {
+    f: &'f mut F,
+    resource: Option<&'r Resource>,
+    early: &'f mut Vec<Value>,
+}
+
+impl<F: FnMut(Value, &Resource)> Seeds for Scopes<'_, '_, F> {
+    type Seed<'s>
+        = Within<Each<Spans<'s, F>>>
+    where
+        Self: 's;
+    fn seed(&mut self) -> Self::Seed<'_> {
+        Within {
+            key: "spans",
+            inner: Each(Spans {
+                f: &mut *self.f,
+                resource: self.resource,
+                early: &mut *self.early,
+            }),
+        }
+    }
+}
+
+/// The spans of a scope, each read whole (a span is small) and handed over.
+struct Spans<'s, F> {
+    f: &'s mut F,
+    resource: Option<&'s Resource>,
+    early: &'s mut Vec<Value>,
+}
+
+impl<F: FnMut(Value, &Resource)> Seeds for Spans<'_, F> {
+    type Seed<'s>
+        = OneSpan<'s, F>
+    where
+        Self: 's;
+    fn seed(&mut self) -> OneSpan<'_, F> {
+        OneSpan {
+            f: &mut *self.f,
+            resource: self.resource,
+            early: &mut *self.early,
+        }
+    }
+}
+
+struct OneSpan<'s, F> {
+    f: &'s mut F,
+    resource: Option<&'s Resource>,
+    early: &'s mut Vec<Value>,
+}
+
+impl<'de, F: FnMut(Value, &Resource)> DeserializeSeed<'de> for OneSpan<'_, F> {
+    type Value = ();
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        let span = Value::deserialize(d)?;
+        match self.resource {
+            Some(r) => (self.f)(span, r),
+            None => self.early.push(span),
+        }
+        Ok(())
+    }
+}
+
 /// A request's id as the index holds it: 8 bytes, never 0.
 fn id_hash(id: &str) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -712,22 +911,19 @@ impl Spool {
         let mark = self.mark();
         let (reader, _) = input.open()?;
         let mut de = serde_json::Deserializer::from_reader(reader);
-        match Value::deserialize(&mut de).and_then(|doc| de.end().map(|()| doc)) {
-            Ok(doc) => {
-                let records = super::otlp::spans(
-                    &doc,
-                    &mut self.malformed,
-                    &mut self.other_services,
-                    &mut self.hosts,
-                );
-                for r in records {
-                    self.push(Source::Otlp, r);
-                }
-                return Ok(());
-            }
+        // one document, a span at a time
+        let document =
+            OtlpDocument(&mut |span: Value, resource: &Resource| self.span(&span, resource))
+                .deserialize(&mut de)
+                .and_then(|()| de.end());
+        drop(de);
+        match document {
+            Ok(()) => return Ok(()),
             Err(e) if e.is_io() => return Err(Refused::Read(e.into())),
             Err(_) => {}
         }
+        // not one document: what it gave before it broke is let go, and
+        // it is read a line at a time
         self.back_to(mark);
         let (mut reader, _) = input.open()?;
         let mut long = 0;
@@ -751,6 +947,19 @@ impl Spool {
         })?;
         self.malformed += long;
         Ok(())
+    }
+
+    /// One span of a trace, of `resource`: a request, or counted.
+    fn span(&mut self, span: &Value, resource: &Resource) {
+        if let Some(r) = span_of(
+            span,
+            resource,
+            &mut self.malformed,
+            &mut self.other_services,
+            &mut self.hosts,
+        ) {
+            self.push(Source::Otlp, r);
+        }
     }
 
     /// A HAR, as [`super::har`] reads it: the entries of its `log`.

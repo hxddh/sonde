@@ -6,7 +6,7 @@ import { Bar, Dot, Plot, Rule } from "nsh/base/plot";
 import { count, duration, percent } from "../../format";
 import { t } from "../../i18n";
 import type { Signals } from "../../types";
-import { pressedRow, CROSS_BAND, ChartTip, type Focus, FOCUS_RULE, fitted, HEADROOM, INACTIVE, type LegendItem, MOTION, NoneInStretch, PLOT, TICK_ROOM, nearest, stretch, tipValue, TimeAxis, ValueAxis, BARS, TIP, sinceTick, Budget, budgetTop, slotMs } from "./system";
+import { pressedRow, CROSS_BAND, ChartTip, type Focus, FOCUS_RULE, HEADROOM, INACTIVE, type LegendItem, MOTION, NoneInStretch, PLOT, TICK_ROOM, nearest, stretch, tipValue, TimeAxis, ValueAxis, BARS, TIP, sinceTick, Budget, budgetTop, slotMs } from "./system";
 import { errorRateSaid, failuresSaid } from "./answers";
 
 /** The classes a failure is of, in the order they stack: the store's own first (a throttle, the store asking the
@@ -15,8 +15,6 @@ const FAILURES = ["throttled", "server", "client", "transport", "injected"] as c
 export const FAILURE_FILL: Record<(typeof FAILURES)[number], string> = { throttled: "fill-warn/55", server: "fill-status-server", client: "fill-status-client", transport: "fill-status-refused", injected: "fill-status-injected" };
 const FAILURE_SWATCH: Record<(typeof FAILURES)[number], string> = { throttled: "bg-warn/55", server: "bg-status-server", client: "bg-status-client", transport: "bg-status-refused", injected: "bg-status-injected" };
 
-/** The slices the failures charts show of a whole run: those around its failures and retries (`fitted`), or all. */
-export const failedSlices = (s: Signals) => fitted(s.errors.series.length, (i) => (s.errors.series[i] ?? 0) + (s.errors.retries[i] ?? 0) > 0);
 
 /** What the failures chart's colors stand for: the classes the run had, each with its count, and its retries. */
 export function failureLegend(s: Signals): LegendItem[] {
@@ -41,8 +39,8 @@ export function ErrorRate(props: { signals: Signals; range?: [number, number] | 
         const failed = (e().series[i] ?? 0);
         return { tMs: slotMs(s(), i), n: Math.max(n, failed), failed, share: failed > 0 ? failed / Math.max(n, failed) : 0 };
       }),
-      // the stretch chosen, or the slices around the failures (`fitted`): a few failures fill the chart
-      props.range ?? failedSlices(s()),
+      // the run's one selection of time zooms it, as every chart over time: never a zoom of its own
+      props.range,
     );
   const peak = () => Math.max(0.01, ...rows().map((r) => r.share));
   // one failure, one colour: in the client's tone where every failure was the program's own (4xx), as the counts beside draw it
@@ -98,8 +96,8 @@ export function ErrorRate(props: { signals: Signals; range?: [number, number] | 
 export function ErrorsOverTime(props: { signals: Signals; range?: [number, number] | null; focus?: Focus; onFailures?: (ms: [number, number]) => void }) {
   const s = () => props.signals;
   const e = () => s().errors;
-  // the stretch chosen, or the slices around the failures (`fitted`), as the share's chart beside it
-  const rows = () => stretch(e().series.map((_, i) => ({ tMs: slotMs(s(), i), throttled: e().throttled[i] ?? 0, server: e().server[i] ?? 0, client: e().client[i] ?? 0, transport: e().transport[i] ?? 0, injected: e().injected[i] ?? 0, retries: e().retries[i] ?? 0 })), props.range ?? failedSlices(s()));
+  // the run's one selection of time zooms it, as the share's chart beside it
+  const rows = () => stretch(e().series.map((_, i) => ({ tMs: slotMs(s(), i), throttled: e().throttled[i] ?? 0, server: e().server[i] ?? 0, client: e().client[i] ?? 0, transport: e().transport[i] ?? 0, injected: e().injected[i] ?? 0, retries: e().retries[i] ?? 0 })), props.range);
   const total = (r: ReturnType<typeof rows>[number]) => r.throttled + r.server + r.client + r.transport + r.injected;
   const top = () => Math.max(1, ...rows().map((r) => Math.max(total(r), r.retries))) * HEADROOM.plot;
   const hovered = signal<number | null>(null);

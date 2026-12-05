@@ -91,7 +91,7 @@ pub struct Cli {
 enum Command {
     /// Run a command with its S3 requests recorded: sonde run -- <command>.
     Run(cmd::record::RunArgs),
-    /// Production traffic as a run: an S3 server access log, CloudTrail events or a HAR, a file or s3://.
+    /// Production traffic as a run: an S3 server access log, CloudTrail events, a HAR or an OpenTelemetry trace, a file or s3://.
     Import(cmd::runs::ImportArgs),
     /// The recorded runs, newest first; prune old ones.
     Runs(cmd::runs::RunsArgs),

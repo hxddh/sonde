@@ -117,10 +117,15 @@ fn requests_sent_at_once_are_weighed_on_their_own_and_first_when_they_save_most(
     assert!((at_once.saves_ms - 6300.0).abs() < 1.0, "{at_once:?}");
     assert_eq!(first.saves_ms, at_once.saves_ms);
     assert!(second.saves_ms < first.saves_ms, "{:#?}", a.diagnoses);
-    // both at once: never their sum; the writes gone, the reads at once
+    // the second says what it adds after the first (35.0: what it saved
+    // alone): both at once, the writes gone and the reads at once, save
+    // their sum
     let w = a.what_if.as_ref().unwrap();
     let (before, after) = w.waiting_ms.unwrap();
-    assert!(before - after < first.saves_ms + second.saves_ms, "{w:?}");
+    assert!(
+        (before - after - (first.saves_ms + second.saves_ms)).abs() < 1.0,
+        "{w:?}"
+    );
     assert!(before - after > first.saves_ms, "{w:?}");
 }
 

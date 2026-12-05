@@ -11,7 +11,9 @@ services:
     ports: ["9000:9000"]
     profiles: ["minio", "all"]
   ceph:
-    image: quay.io/ceph/demo:latest-squid
+    # pinned, not latest-squid (which floats): the probes' verdicts on it are held (crates/probes/tests/live-verdicts.json).
+    # To move it, take the tag and digest of the new image, then rewrite the verdicts (SONDE_IT_VERDICTS=update)
+    image: quay.io/ceph/demo:main-30dc8b9a-squid-centos-stream9-x86_64@sha256:522483cf07cfce6386b8e18a3edfa88a1b32c688dee231d0a6962b1513557723
     command: demo
     environment:
       MON_IP: 172.31.0.10

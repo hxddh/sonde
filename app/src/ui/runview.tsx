@@ -6,16 +6,15 @@
 
 import { Clipboard, computed, effect, type JSX, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
 import { DataTable, type DataTableRef, type DataTableSort, TextView } from "nsh/base";
-import type { MenuItem as MenuItemSpec } from "nsh/desktop";
-import { change, clock, count, date, duration, factor, middle, shortKeys, transfer } from "../format";
+import { change, clock, count, date, duration, factor, middle, percent, shortKeys, transfer } from "../format";
 import { t } from "../i18n";
 import { episodeNotes, episodeTitle, observationSaving, observationText, observationWhy, said as saidArg, say } from "../phrases";
 import { Chart, stragglersOf, timed, Waterfall } from "./plots";
 import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signals";
 import type { Operations } from "../operations";
-import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, ModelRange, Observation, RecordSummary, RunView } from "../types";
+import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, ModelRange, Observation, RecordSummary, RunChange, RunView, SinceLast } from "../types";
 import { Icon } from "./icon";
-import { titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, popupMenu, Pressable, ROW, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
+import { titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, Pressable, ROW, tableFace, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
 import { rememberedSize } from "./sizes";
 
 import { commandLine, exactText, ranCommand } from "../command";
@@ -146,18 +145,112 @@ export function programSaid(s: Pick<RunView["summary"], "programMs" | "beforeFir
   return parts.length ? ` · ${parts.join(", ")}` : "";
 }
 
+/** The run's one time (ms), the one every share of it is of — the header's, the headline's, the fix's replay
+ * estimate: its program's, start to exit; a run sonde did not run (an import, a replay) the time its limit and time
+ * account reckon, else its requests' span. */
+export function runMs(v: Pick<RunView, "summary"> & Partial<Pick<RunView, "limit" | "time">>): number {
+  const s = v.summary;
+  if (s.programMs != null && s.programMs > 0) return s.programMs;
+  return v.limit?.wallMs || v.time?.wallMs || s.seconds * 1000;
+}
+
+/** The run's one time, written: a run sonde did not run says it is its requests' span, once — but where the time
+ * account's line names it already. */
+export function runTime(v: Pick<RunView, "summary" | "time"> & Partial<Pick<RunView, "limit">>): string {
+  const s = v.summary;
+  const span = duration(runMs(v));
+  if (s.programMs != null && s.programMs > 0) return span;
+  return v.time ? span : t("run.spanned", { t: span });
+}
+
 /** The time account's phrases said in its tooltip, not its line: where most of the time went (the program's own, or
  * moving bytes), the demo's times are indicative. */
 const ASIDE = ["time.program", "time.bytes", "time.indicative", "time.before"];
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** A run's header, one form at every size: its command (where and when it ran in its tooltip), its commands, the run
- * in a sentence, what marks it, and its figures in one line — requests, errors, median, bytes, at once — each
- * opening its chart, its detail (p95 and p99, each way's bytes) in its tooltip. */
-export function RunHeader(props: { view: RunView; /** its commands, at the title's end */ actions?: () => JSX.Element; /** a press on a figure: its chart, on the Time pane */ onSignal?: (id: SignalId) => void; /** what marks the run (a trial of another run), under its sentence */ children?: JSX.Element }) {
+/** What acting on a finding saved, measured, against the predicted ("saved 40 requests (predicted 42)"); null when nothing was measured. */
+export const savedText = (f: FindingChange): string | null => (f.saved ? say([f.saved], f.savedText ?? "") : (f.savedText ?? null));
+
+/** The findings of a state, counted, in words ("1 finding smaller", "2 new"). */
+const COUNTED = { fixed: "fix.fixedN", less: "fix.lessN", more: "fix.moreN", new: "fix.newN" } as const;
+const STATES = ["fixed", "less", "more", "new"] as const;
+
+/** What the findings did since the run before: fixed, less, more, new (open ones say nothing new), each counted
+ * ("1 finding smaller"), but the one named — the one fixed, else the first that is new (several: each on History) —
+ * by its state and its words, and a fixed one's measured saving ("fixed: … — 1.2 s less (predicted 1.5 s)"). */
+export function findingsSaid(findings: FindingChange[]): string {
+  const fixed = findings.filter((x) => x.state === "fixed");
+  const one = fixed.length === 1 ? fixed[0] : (findings.find((x) => x.state === "new") ?? null);
+  return STATES.map((st) => [st, findings.filter((f) => f.state === st)] as const)
+    .filter(([, of]) => of.length > 0)
+    .map(([st, of]) => {
+      if (!one || one.state !== st || of.length > 1) return t(COUNTED[st], { n: of.length });
+      const word = say([{ key: "fix." + st, args: {} }], st);
+      const saved = st === "fixed" ? savedText(one) : null;
+      const finding = say(one.phrases, one.text);
+      return saved ? t("fix.namedSaved", { what: word, finding, saved }) : t("fix.named", { what: word, finding });
+    })
+    .join(" · ");
+}
+
+/** A figure in two runs: "18 → 8", or one figure where both are the same (never "8 → 8"). */
+const pair = (a: string, b: string) => (a === b ? a : `${a} → ${b}`);
+
+/** The two runs' requests and how long each took: "18 → 8 requests, 325 → 185 ms". */
+export const figuresSaid = (c: Pick<RunChange, "requests" | "wallMs">): string => t("compare.figures", { requests: pair(count(c.requests[0]), count(c.requests[1])), took: pair(duration(c.wallMs[0]), duration(c.wallMs[1])) });
+
+/** Whether anything changed since the run before worth a word: a finding's state, the requests, the errors. */
+function sinceChanged(s: SinceLast): boolean {
+  const c = s.change;
+  return s.findings.some((f) => f.state !== "open") || (!!c && (c.requests[0] !== c.requests[1] || c.errors[0] !== c.errors[1]));
+}
+
+/** "Since the run before", short, for the headline: the findings counted by state, then the requests and the run's
+ * time before → after, "within noise" where every saving measured is ("since before: 1 fixed · 12 → 9 requests,
+ * 576 → 492 ms (within noise)"); null for a program's first run, or when nothing changed. */
+export function sinceShort(s: SinceLast | null | undefined): string | null {
+  if (!s?.previous || !sinceChanged(s)) return null;
+  const counted = STATES.flatMap((st) => {
+    const n = s.findings.filter((f) => f.state === st).length;
+    return n ? [t(COUNTED[st], { n })] : [];
+  });
+  const measured = s.findings.filter((f) => (f.state === "fixed" || f.state === "less") && f.measured);
+  const noise = measured.length > 0 && measured.every((f) => f.withinNoise);
+  const figures = s.change ? `${figuresSaid(s.change)}${noise ? t("head.noise") : ""}` : "";
+  return t("head.since", { what: [...counted, figures].filter(Boolean).join(" · ") });
+}
+
+/** "Since the run before" whole, as its tooltip says it: what the findings did (the one fixed named, with what it
+ * saved) and how the figures changed, each "before → after". */
+export function sinceSaid(s: SinceLast): string {
+  const c = s.change;
+  const part = (label: string, a: string, b: string) => `${label} ${pair(a, b)}`;
+  const figures = c ? [part(t("compare.requests"), count(c.requests[0]), count(c.requests[1])), part(t("compare.waiting"), duration(c.waitingMs[0]), duration(c.waitingMs[1])), ...(c.errors[0] !== c.errors[1] ? [part(t("signal.errors"), count(c.errors[0]), count(c.errors[1]))] : [])].join(" · ") : "";
+  return t("fix.since", { what: [findingsSaid(s.findings), figures].filter(Boolean).join(" · ") });
+}
+
+/** The verdict in a few words, from what limits the run ([depth.rs]): "Limited by first bytes (58% of 576 ms)";
+ * round trips say how many were in flight on average (the figures' "at once" is the most). Null where nothing
+ * limits it that can be told. */
+export function verdictOf(v: Pick<RunView, "limit" | "summary" | "time" | "profile">): string | null {
+  const l = v.limit;
+  const key = l?.phrases?.[0]?.key ?? "";
+  const which = key.startsWith("limit.") ? key.slice("limit.".length) : "";
+  if (!l || l.why || !HEAD_KINDS.includes(which as (typeof HEAD_KINDS)[number])) return null;
+  const args = { pct: percent(l.share), t: duration(runMs(v)), mean: factor(v.profile?.meanInFlight ?? 1), k: `${l.phrases[0].args?.k ?? ""}` };
+  return t(`head.${which as (typeof HEAD_KINDS)[number]}`, args);
+}
+const HEAD_KINDS = ["program", "firstByte", "store", "roundTrips", "concurrency", "transfer", "throttled", "failed"] as const;
+
+/** A run's header, one form at every size: its command (where and when it ran in its tooltip), its commands, one
+ * headline — the verdict (what limits it, of the run's one time) and how it stands since the run before (a press:
+ * History) — what marks it, and its figures in one line — requests, errors, median, bytes, at once — each opening
+ * its chart, its detail (p95 and p99, each way's bytes) in its tooltip. The sentences the headline folds (what
+ * limits it, where its time went, what changed) are its tooltips. */
+export function RunHeader(props: { view: RunView; /** its commands, at the title's end */ actions?: () => JSX.Element; /** a press on a figure: its chart, on the Time pane */ onSignal?: (id: SignalId) => void; /** the run against its program's run before (the app's: none on a shared page) */ since?: SinceLast | null; /** the since pressed: the run's History */ onHistory?: () => void; /** what marks the run (a trial of another run), under its headline */ children?: JSX.Element }) {
   const s = () => props.view.summary;
   const line = () => {
-    const parts = [t("timeline.operations", { n: count(s().requests), ops: t("figure.operationsN", { n: count(props.view.operationsTotal) }), secs: duration(s().programMs ?? s().seconds * 1000) })];
+    const parts = [t("timeline.operations", { n: count(s().requests), ops: t("figure.operationsN", { n: count(props.view.operationsTotal) }), secs: runTime(props.view) })];
     if (s().errors) parts.push(t("timeline.errors", { n: s().errors }));
     if (s().misses) parts.push(t("timeline.notFound", { n: s().misses }));
     parts.push(transfer(s().bytesUp, s().bytesDown));
@@ -165,7 +258,7 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
   };
   const command = () => props.view.header.command;
   // where the program's time went, in a line (a program's run: its own work and its round trips), without the counts
-  // the figures under it say; what reads it (where most of it went, the demo's times) in its tooltip
+  // the figures under it say; what reads it (where most of it went, the demo's times) after it
   const story = () => {
     const x = props.view.time;
     if (!x) return "";
@@ -176,10 +269,9 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
     // (the account says the program's time itself, and what came before its first request in its tooltip: said once)
     return account ? t(account.key === "time.account" ? "run.time" : "run.timeSpan", args()) + say(rest, "") : capital(say(x.phrases, x.text)) + programSaid(props.view.summary);
   };
-  // what limits it, first ([depth.rs]): a run timed to the second says it cannot tell in its story already
+  // what limits it, whole ([depth.rs]): a run timed to the second says it cannot tell in its story already
   const limit = () => {
     const l = props.view.limit;
-    // (the demo's times are indicative: the story's tooltip says it, once)
     return l && l.why !== "untimed" ? capital(say(l.phrases.filter((p) => !ASIDE.includes(p.key)), l.text)) : "";
   };
   const aside = () =>
@@ -188,11 +280,16 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
       .map((p) => capital(say([p], "").replace(/^[\s·]+/, "").replace(/^[(（](.*)[)）]$/, "$1")))
       .filter(Boolean)
       .join(". ");
+  // the verdict in a few words, else (nothing limits it that can be told) where its time went
+  const verdict = () => verdictOf(props.view) ?? (story() || limit());
+  // the whole of it, in the verdict's tooltip and to a screen reader: what limits it, then where its time went
+  const whole = () => [limit(), story(), aside()].filter((x) => x && x !== verdict()).join(". ");
+  const since = () => sinceShort(props.since);
   const tiles = () => {
     const x = signalsOf(props.view);
     return x ? signalTiles(x, props.view.summary.misses, props.view.profile?.meanInFlight) : [];
   };
-  // each figure said with what it counts: "172 requests · 0% errors · median 1.4 ms · 71.5 KiB · 8 at once"
+  // each figure said with what it counts: "172 requests · 0% errors · median 1.4 ms · 71.5 KiB · up to 8 at once"
   const said = (x: SignalTile) =>
     x.id === "rate"
       ? t("run.bandRequests", { n: s().requests })
@@ -216,11 +313,40 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
         </View>
         {props.actions?.()}
       </View>
-      {/* what limits it, then the run in a sentence: where its time went, whole */}
-      <If when={limit()}>{(x) => <Text testID="run-limit" class="text-body leading-5 text-foreground">{x()}</Text>}</If>
-      <If when={story()}>
-        <View tooltip={aside() ? <Tip text={aside()} /> : undefined}>
-          <Text testID="run-story" accessibilityLabel={[story(), aside()].filter(Boolean).join(". ")} class="text-body leading-5 text-foreground">{story()}</Text>
+      {/* one headline: the verdict, and since the run before (a press: History); the sentences they fold in their tooltips */}
+      <If when={verdict() || since()}>
+        <View testID="run-headline" class="flex-row flex-wrap items-center gap-x-2">
+          <If when={verdict()}>
+            {(x) => (
+              <View class="min-w-0 shrink" tooltip={whole() ? <Tip text={whole()} /> : undefined}>
+                <Text testID="run-limit" accessibilityLabel={[x(), whole()].filter(Boolean).join(". ")} class={`${TEXT.body} line-clamp-2`}>{x()}</Text>
+              </View>
+            )}
+          </If>
+          <If when={since()}>
+            {(x) => (
+              <>
+                <If when={verdict()}>
+                  <Text class={TEXT.note}>·</Text>
+                </If>
+                <If
+                  when={props.onHistory}
+                  else={
+                    <View testID="since-run" class="min-w-0 shrink" tooltip={<Tip text={sinceSaid(props.since!)} />}>
+                      <Text testID="since-change" class={`tabular-nums ${TEXT.note} line-clamp-1`}>{x()}</Text>
+                    </View>
+                  }
+                >
+                  <Pressable label={sinceSaid(props.since!)} tip={sinceSaid(props.since!)} onPress={() => props.onHistory?.()} testID="since-run">
+                    <View class="min-w-0 flex-row items-center gap-1">
+                      <Text testID="since-change" class={`min-w-0 shrink tabular-nums ${TEXT.note} line-clamp-1`}>{x()}</Text>
+                      <Icon name="chevron-right" size={ICON.small} tint="muted-foreground" />
+                    </View>
+                  </Pressable>
+                </If>
+              </>
+            )}
+          </If>
         </View>
       </If>
       {props.children}
@@ -466,6 +592,8 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
           </View>
         )}
       </If>
+      {/* each of its other findings with its own lines and its own change: acting on the headline alone leaves them */}
+      <Each of={membersOf(props.view, props.diagnosis)}>{(m) => <MemberFix view={props.view} o={m()} onOpenCode={props.onOpenCode} />}</Each>
       {/* what can be done with it, at its end: the demo's fix made in its code and the job run again (the loop in one
           press), a setting's made in the program's file (shown first), the store's side where it has one, or no change: a habit kept on purpose, which sonde check expects */}
       <View class="flex-row flex-wrap items-center gap-2">
@@ -480,6 +608,35 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
         <View testID="fix-next" class="gap-1">
           <Each of={sharedNext(props.view.header.command, o().identity)}>{(line) => <Text class={TEXT.note}>{line()}</Text>}</Each>
         </View>
+      </If>
+    </View>
+  );
+}
+
+/** A diagnosis's findings past its headline that have a change of their own (not its requests one after another,
+ * said as the rest of its change). */
+export function membersOf(v: Pick<RunView, "observations">, d: Diagnosis): Observation[] {
+  return d.findings.slice(1).flatMap((i) => (i === d.serial || !v.observations[i]?.fixes?.length ? [] : [v.observations[i]]));
+}
+
+/** A finding of a diagnosis past its headline: where it was sent from and its own change, for the program's SDK. */
+function MemberFix(props: { view: RunView; o: Observation; onOpenCode?: (place: string) => void }) {
+  const fixes = () => props.o.fixes ?? [];
+  const shown = () => fixes().find((f) => f.setting) ?? fixes().find((f) => f.sdk === ownSdk(props.o, props.view)) ?? fixes()[0];
+  return (
+    <View testID="fix-member" class="gap-2">
+      <Text class="text-small text-foreground">{observationText(props.o)}</Text>
+      <Each of={props.o.callers ?? []} key={(c) => c.place}>
+        {(c) => (
+          <ListRow label={props.onOpenCode ? t("fix.openCode", { place: c().place }) : c().place} disabled={!props.onOpenCode} onPress={() => props.onOpenCode?.(c().place)} trailing={<Text class={`tabular-nums ${TEXT.meta}`}>{t("run.bandRequests", { n: c().requests })}</Text>}>
+            <Icon name="file" size={ICON.small} />
+            <Text class={`min-w-0 flex-1 font-mono text-small line-clamp-1 ${props.onOpenCode ? "text-primary" : "text-foreground"}`}>{c().place}</Text>
+          </ListRow>
+        )}
+      </Each>
+      <If when={shown()?.setting}>{(st) => <SettingPanel s={st()} onOpenCode={props.onOpenCode} />}</If>
+      <If when={shown()}>
+        {(f) => <TextView testID="fix-member-code" markdown={`\`\`\`${langOf(f())}\n${sample(f().code)}\n\`\`\``} classes={{ codeBlock: "rounded-(--radius) border-0 bg-muted/60 font-mono text-small", codeBlockCode: "px-3 py-2" }} />}
       </If>
     </View>
   );
@@ -523,7 +680,7 @@ export function whatIfText(v: RunView): string | null {
 /** The run replayed without some requests, modelled ([`ModelRange`]): "replayed without them: the run in 466 ms–590 ms,
  * not 739 ms (modelled)"; null where it is not known. */
 export function replayedText(v: RunView, r: ModelRange | undefined): string | null {
-  const wall = v.limit?.wallMs ?? v.time?.wallMs;
+  const wall = runMs(v);
   if (!r || !wall) return null;
   const args = { a: duration(Math.max(wall - r.high, 0)), b: duration(Math.max(wall - r.low, 0)), wall: duration(wall) };
   return capital(say([{ key: "sim.run", args }], ""));
@@ -581,6 +738,8 @@ export function Diagnoses(props: { view: RunView; selected?: number | null; onSe
   const replayed = () => replayedText(props.view, props.view.whatIf?.simulated);
   const row = (d: () => Diagnosis, i: () => number) => {
     const o = () => headOf(props.view, d())!;
+    // a warning among its findings marks it (35.0), as `sonde check` holds it; an older run's, its headline's
+    const warn = () => (d().level ?? o().level) === "warn";
     const chosen = () => props.selected === i();
     return (
       <ListRow
@@ -606,9 +765,9 @@ export function Diagnoses(props: { view: RunView; selected?: number | null; onSe
         }
       >
         {/* its number, in its level's tone: where it stands on the run's shape */}
-        <View class={`mt-1 size-4 shrink-0 items-center justify-center rounded-full ${o().level === "warn" ? "bg-warn/15" : "bg-muted"}`}>
+        <View class={`mt-1 size-4 shrink-0 items-center justify-center rounded-full ${warn() ? "bg-warn/15" : "bg-muted"}`}>
           {/* emphasis: the number the shape marks this diagnosis with */}
-          <Text class={`tabular-nums ${TEXT.captionSize} ${EMPHASIS} ${o().level === "warn" ? "text-warn" : "text-muted-foreground"}`}>{count(i() + 1)}</Text>
+          <Text class={`tabular-nums ${TEXT.captionSize} ${EMPHASIS} ${warn() ? "text-warn" : "text-muted-foreground"}`}>{count(i() + 1)}</Text>
         </View>
         <View class="min-w-0 flex-1 gap-1">
           <View class="flex-row items-start gap-2">
@@ -737,8 +896,6 @@ export function OperationsTable(props: {
   highlight?: number[];
   /** A run still being recorded: the table opens at its newest operation and stays at its end as more arrive, until the reader scrolls up (back at the end, it follows again). */
   follow?: boolean;
-  /** Group by's choices: the operation's title opens them (a menu of the system's) */
-  groupMenu?: () => MenuItemSpec[];
 }) {
   // the requests sonde answered in the store's place (a trial's): their operations in sonde's own tone
   const hurt = computed(() => new Set(props.view.injected ?? []));
@@ -909,7 +1066,7 @@ export function OperationsTable(props: {
       classes={tableClasses}
       rowClasses={held().map((e) => (props.highlight?.includes(e.index) ? SELECTED : ""))}
       renderCell={cell}
-      renderHeaderCell={(h) => (props.groupMenu && columns()[h.column]?.key === "title" ? <GroupHead title={h.title} menu={props.groupMenu} /> : titleCells(columns)(h))}
+      renderHeaderCell={titleCells(columns)}
       rowSelectable
       sort={sort()}
       onSortChange={({ sort: next }) => sortBy(next)}
@@ -921,21 +1078,6 @@ export function OperationsTable(props: {
     </View>
   );
   return grid();
-}
-
-/** The operations' title, as the way to Group by: a press opens its choices under it. */
-function GroupHead(props: { title: string; menu: () => MenuItemSpec[] }) {
-  let head: ViewRef | undefined;
-  return (
-    <View class="min-w-0 flex-1 flex-row items-center">
-      <Pressable ref={(r) => (head = r)} label={t("split.groupBy")} tip={t("split.groupBy")} onPress={() => void popupMenu(props.menu(), head)} testID="group-by">
-        <View class="flex-row items-center gap-1">
-          <Text class={`min-w-0 shrink ${TEXT.meta} line-clamp-1`}>{props.title}</Text>
-          <Icon name="chevron-down" size={ICON.small} tint="muted-foreground" />
-        </View>
-      </Pressable>
-    </View>
-  );
 }
 
 /** The program's output, one timed line per row. */
@@ -954,7 +1096,8 @@ export function OutputTable(props: { lines: LogLine[]; onSelect: (i: number) => 
       renderHeaderCell={titleCells(() => [{}, {}])}
       data={props.lines.map((l) => ({ time: clock(l.time), line: l.text }))}
       fontSize={TYPE.small}
-      fontFamily={token("font-mono")}
+      // (the face its time column is fitted in: the interface's, as its times are drawn)
+      fontFamily={tableFace()}
       rowHeight={rowHeight(ROW.dense)}
       classes={tableClasses}
       // its lines in mono, as the program wrote them; their times in the interface's face, as every time is

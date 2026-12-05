@@ -318,13 +318,35 @@ fn sent_by_default(probe: &str) -> bool {
             .any(|a| probe.starts_with(&format!("checksum.{a}.")))
 }
 
+/// A guarantee the store does not enforce, though it takes what the
+/// program sends and answers as S3 would to a program that sends it right:
+/// a wrong checksum accepted, an SSE-C object read without its key, a
+/// locked version deleted, an expired URL served. The program runs; what
+/// it loses is a check, a caveat, not a reason it will not run.
+fn unenforced(r: &Relied) -> bool {
+    r.summary_text.first().is_some_and(|p| {
+        [
+            "judge.checksum.fail",
+            "judge.sse-c.fail",
+            "judge.lock.retention.fail",
+            "judge.presign.expiry.fail.2",
+        ]
+        .contains(&p.key.as_str())
+    })
+}
+
 /// Whether the program fits `store`, by its [`Relied`]: none when it relies
-/// on nothing a probe checks.
+/// on nothing a probe checks. It will not run as it is when the store
+/// refuses what it sends or answers it otherwise (a condition ignored, a
+/// feature missing); a check the store does not make, an answer that differs
+/// in what the program does not read, or a probe that could not tell, are
+/// caveats.
 pub fn fit(relied: &[Relied], store: &str) -> Option<Fit> {
     if relied.is_empty() {
         return None;
     }
-    let rank = |v: Verdict| match v {
+    let rank = |r: &Relied| match r.verdict {
+        Verdict::Fail if unenforced(r) => 1,
         Verdict::Fail | Verdict::Unsupported => 0,
         Verdict::Differs => 1,
         Verdict::Error | Verdict::Skipped => 2,
@@ -334,8 +356,8 @@ pub fn fit(relied: &[Relied], store: &str) -> Option<Fit> {
         .iter()
         .filter(|r| r.verdict != Verdict::Pass)
         .collect();
-    not.sort_by_key(|r| rank(r.verdict));
-    let fits = match not.first().map(|r| rank(r.verdict)) {
+    not.sort_by_key(|r| rank(r));
+    let fits = match not.first().map(|r| rank(r)) {
         None => Fits::Fits,
         Some(0) => Fits::Breaks,
         Some(_) => Fits::Caveats,
@@ -347,7 +369,7 @@ pub fn fit(relied: &[Relied], store: &str) -> Option<Fit> {
         Fits::Breaks => ph!(
             "fit.breaks",
             store = store,
-            n = not.iter().filter(|r| rank(r.verdict) == 0).count(),
+            n = not.iter().filter(|r| rank(r) == 0).count(),
             of = of
         ),
     };
@@ -360,12 +382,12 @@ pub fn fit(relied: &[Relied], store: &str) -> Option<Fit> {
                 kind = r.on.kind,
                 requests = r.on.requests
             )];
-            let broken = rank(r.verdict) == 0;
+            let broken = rank(r) == 0;
             if broken && sent_by_default(&r.on.probe) {
                 text.push(ph!("fit.checksum"));
             } else if broken && r.on.probe.starts_with("cond.") {
                 text.push(ph!("fit.conditional"));
-            } else if rank(r.verdict) == 2 {
+            } else if rank(r) == 2 {
                 text.push(ph!("fit.unchecked"));
             } else if !r.summary_text.is_empty() {
                 text.extend(r.summary_text.iter().cloned());
@@ -459,6 +481,21 @@ mod tests {
         );
         assert!(says("cond.put-if-none-match").contains("PutObject ×3"));
         assert!(!sent_by_default("checksum.sha256.single"));
+        // a store that takes a wrong checksum does not stop the program: a
+        // caveat (34.9 said it would not run on the store it ran on)
+        let mut unverified = relied("checksum.crc32.single", Verdict::Fail);
+        unverified.summary_text = vec![ph!("judge.checksum.fail")];
+        let lax = fit(
+            &[unverified, relied("range.bounds", Verdict::Pass)],
+            "minio",
+        )
+        .unwrap();
+        assert_eq!(lax.fit, Fits::Caveats, "{}", lax.says);
+        assert!(
+            lax.reasons[0].says.contains("not verified"),
+            "{}",
+            lax.reasons[0].says
+        );
     }
 
     fn rec(kind: &str, headers: &[(&str, &str)]) -> Record {

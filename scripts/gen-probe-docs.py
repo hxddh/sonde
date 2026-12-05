@@ -15,6 +15,13 @@ out = ["# Compatibility probes", "",
        "| Probe | Category | Checks | AWS behavior | Needs |", "|---|---|---|---|---|"]
 out += [f"| `{m['id']}` | {m['category']} | {cell(m['title'])} | {cell(m['awsBehavior'])} | {', '.join(needs.get(n, n) for n in m['needs'])} |"
         for m in catalog]
+out += ["", "## The demo store", "",
+        "The built-in store (`-e demo`, [cli.md](cli.md#common)) answers every probe as S3 does, so a fix or a trial",
+        "checked on it holds on S3; `crates/probes/tests/demo-verdicts.txt` keeps it so. Its one difference: `sse-c` differs,",
+        "as it is plain HTTP and takes SSE-C there (S3 refuses SSE-C over HTTP), so that a program using it can run on it; the",
+        "key is required and checked as on S3. `checksum.crc64nvme.mpu-composite` and `express.append` are unsupported, as on",
+        "an S3 general purpose bucket. Beyond the probes it checks no signature (only its time), and stores no checksum for",
+        "an upload sent without one (S3 adds a CRC64NVME)."]
 text = "\n".join(out) + "\n"
 if check:
     with open("docs/probes.md") as f:

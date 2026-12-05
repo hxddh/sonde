@@ -18,18 +18,18 @@ use super::record::*;
 pub struct RunArgs {
     #[command(flatten)]
     rec: Recording,
-    /// Send the requests to the built-in demo store (buckets `demo`,
-    /// `demo-large`, `demo-layouts`): no account or secrets needed. It lives
-    /// in this process and starts afresh each run; its times are not
-    /// meaningful. Without a command: the tour, a small job's finding with
-    /// its line of code and fix, then the job fixed and the saving measured.
+    /// Without a command: the tour, a small job's finding with its line of
+    /// code and fix, then the job fixed and the saving measured. With one:
+    /// `-e demo`, the built-in demo store (buckets `demo`, `demo-large`,
+    /// `demo-layouts`), no account needed; it lives in this process and
+    /// starts afresh each run.
     #[arg(long, conflicts_with = "endpoint")]
     demo: bool,
     /// No command: serve the endpoint on ADDR (default 127.0.0.1:9000) for a
     /// program started elsewhere, print each request, and stop at Ctrl-C.
     #[arg(long, value_name = "ADDR", num_args = 0..=1,
           default_missing_value = "127.0.0.1:9000",
-          conflicts_with_all = ["demo", "trial", "faults", "same_place", "name", "no_callers"])]
+          conflicts_with_all = ["trial", "faults", "same_place", "name", "no_callers"])]
     listen: Option<SocketAddr>,
     /// With --listen: take requests from other machines too (any Host).
     /// Anyone who has the keys sonde prints can then use the endpoint's
@@ -137,6 +137,9 @@ async fn listen(
     printer.abort();
     // requests still in flight are recorded before the file is read and packed
     shut_down(&mut started.proxy, SHUTDOWN_GRACE).await;
+    // what finishes after this is not the run's (it is read, packed and put
+    // in its place next): counted, and said at the end
+    started.writer.seal();
     started.writer.flush()?;
     if let Some(lost) = started.writer.not_written() {
         eprintln!("sonde: {lost}");
@@ -152,6 +155,7 @@ async fn listen(
     );
     // finished: compressed to a tenth or less, still a .sonde file
     let file = started.path.clone();
+    said_late(&started.writer);
     drop(started);
     let _ = sonde_analysis::run::compress(&file);
     if rec.out.is_some() {
@@ -365,8 +369,19 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     if let Some(out) = &a.rec.out {
         refuse_existing(out, a.force)?;
     }
+    // `--demo` is `-e demo`: the built-in store, started for this command
+    let demo = a.demo || super::names_builtin(s, a.rec.endpoint.as_deref());
+    if demo && cli.url.is_some() {
+        return Err(super::usage(
+            "the demo store and --url name two stores: give one",
+        ));
+    }
+    let mut rec = a.rec.clone();
+    if a.demo {
+        rec.endpoint = Some(sonde_core::demo::ID.into());
+    }
     if let Some(addr) = a.listen {
-        return listen(s, &a.rec, addr, a.allow_remote).await;
+        return listen(s, &rec, addr, a.allow_remote).await;
     }
     if a.verdict && a.command.is_empty() {
         return Err(super::usage(
@@ -375,9 +390,6 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     }
     // `--demo` alone: the tour
     if a.demo && a.command.is_empty() {
-        if cli.url.is_some() {
-            return Err(super::usage("--demo and --url name two stores: give one"));
-        }
         if a.trial || !a.faults.is_empty() || a.name.is_some() {
             return Err(super::usage(
                 "the tour is not tried or named: give a command after -- (`sonde run --demo --trial -- python etl.py`)",
@@ -388,19 +400,6 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     // sonde.toml and the scenarios asked for by name are checked before
     // anything runs
     let project = load_project(None)?;
-    let mut rec = a.rec.clone();
-    if a.demo {
-        if cli.url.is_some() {
-            return Err(super::usage("--demo and --url name two stores: give one"));
-        }
-        let ep = sonde_core::demo::install(s)
-            .await
-            .map_err(|e| anyhow::anyhow!(e))?;
-        rec.endpoint = Some(ep.id);
-        eprintln!(
-            "sonde: --demo: the requests go to the built-in demo store (buckets demo, demo-large, demo-layouts), in this process. Its counts and findings are the program's; its times are not meaningful."
-        );
-    }
     let mut asked: Vec<sonde_proxy::fault::Scenario> = Vec::new();
     // one scenario at two strengths is two runs, each with a run of its own
     let same = |a: &sonde_proxy::fault::Scenario, b: &sonde_proxy::fault::Scenario| {
@@ -473,7 +472,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     // any run under a fault, each must have a place of its own (the demo
     // store is sonde's own, made anew)
     match sonde_analysis::trial_plan::place(&command, &clean_run.records) {
-        Place::Shared if a.demo => {}
+        Place::Shared if demo => {}
         Place::Shared if a.same_place => eprintln!(
             "warning: the command has no {{trial}} and its keys do not name SONDE_TRIAL: every run of the trial writes to the same place (--same-place)"
         ),
@@ -601,7 +600,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         let command = format!(
             "sonde run {store}{}{} -- {}",
             // (the demo store is not asked where a trial writes: no flag for it)
-            if a.same_place && !a.demo {
+            if a.same_place && !demo {
                 "--same-place "
             } else {
                 ""
@@ -956,6 +955,9 @@ async fn run_once(
     };
     // requests still in flight are recorded before the file is read and packed
     shut_down(&mut started.proxy, SHUTDOWN_GRACE).await;
+    // what finishes after this is not the run's (it is read, packed and put
+    // in its place next): counted, and said at the end
+    started.writer.seal();
     started.writer.flush()?;
     if let Some(lost) = started.writer.not_written() {
         eprintln!("sonde: {lost}");
@@ -966,7 +968,7 @@ async fn run_once(
         let mut run = RunFile::open_lean(&started.path).map_err(|e| anyhow::anyhow!(e))?;
         // as the file will say once finished
         run.header.program_start = Some(began_at);
-        run.header.program_ms = Some(wall_ms);
+        run.header.program_ms = Some(sonde_analysis::run::program_ms(wall_ms));
         if let Some(t) = &target {
             started.path = place(&started.path, t, a.force)?;
             // listed with the data directory's runs
@@ -1062,6 +1064,7 @@ async fn run_once(
     }
     // finished: compressed to a tenth or less, still a .sonde file
     let file = started.path.clone();
+    said_late(&started.writer);
     drop(started);
     let _ = sonde_analysis::run::finish(&file, Some((began_at, wall_ms)));
     if target.is_some() {

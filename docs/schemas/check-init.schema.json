@@ -11,7 +11,7 @@
     },
     "maxRequests": {
       "type": "integer",
-      "description": "`[check] max-requests`: the run's requests with `--tolerance` of room."
+      "description": "The requests a later run may send: the run's with `--tolerance` of room. Held through the program's baseline (this run, when `--init` set it); written as `[check] max-requests` only for a run of no program, which has no baseline (35.0)."
     },
     "findings": {
       "type": "object",
@@ -44,7 +44,7 @@
     },
     "runArgs": {
       "type": "string",
-      "description": "The step's `run-args`: the store as the run was told it (`--demo`, `-e NAME`, `--url URL`). Absent for a run of no endpoint."
+      "description": "The step's `run-args`: the store as the run was told it (`-e NAME`, `-e demo` for the demo store, `--url URL`). Absent for a run of no endpoint."
     },
     "uses": {
       "type": "string",

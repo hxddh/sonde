@@ -34,8 +34,8 @@ python3 scripts/check-readme-images.py   # docs/images are the tour's approved l
 cargo test --workspace --locked
 SONDE_FIXES_STRICT=1 cargo test -p sonde-analysis --test fix_code   # CI's fixes job: every fix compiled, none skipped (tools/fix-check)
 python3 scripts/gen-probe-docs.py --check   # docs/probes.md is what the catalog makes
-# ui (Linux; macOS and Windows where their tours run)
-bash scripts/ui-tests.sh                 # the app's tests, headless, with data folders of their own
+# ui (Linux on every change; macOS and Windows nightly and by hand)
+bash scripts/ui-tests.sh                 # the app's tests, headless, with data folders of their own (tests/shell.ts: sh, or cmd.exe on Windows)
 # action (then the action itself, with this commit's sonde)
 shellcheck action/*.sh install.sh scripts/release-wait*.sh scripts/changelog-section*.sh scripts/check-stripped*.sh && actionlint
 bash action/test.sh                      # the GitHub Action's scripts
@@ -43,7 +43,8 @@ bash scripts/release-wait.test.sh
 bash scripts/changelog-section.test.sh   # the release notes, English and Chinese
 bash scripts/check-stripped.test.sh      # a packaged app holds no symbols
 # integration
-scripts/integration.sh ceph rustfs       # against Ceph RGW and RustFS in Docker
+scripts/integration.sh ceph rustfs       # against Ceph RGW and RustFS in Docker, each probe's verdict held
+SONDE_IT_VERDICTS=update scripts/integration.sh ceph rustfs   # a verdict changed on purpose: rewrite crates/probes/tests/live-verdicts.json
 ```
 
 Run the app's tests through `scripts/ui-tests.sh`, not `nsh test` alone: it keeps them off your own sonde data.
@@ -54,9 +55,10 @@ it, and commit the fixtures.
 ## The tour and its pictures
 
 `sh scripts/shots.sh` opens the app on a real window (Linux under Xvfb when there is no display) and takes every
-place, wide and at its least size, light and dark, English and Chinese, into `app/shots`. CI runs it on every pull
-request (Linux) and on `main` (macOS and Windows too), and fails a screen that changed and is not approved (a
-platform with no approved pictures is reported, not held). Its pictures are the same each run where they can be: it
+place, wide and at its least size, light and dark, English and Chinese, into `app/shots`. CI runs Linux's on every
+change; macOS's and Windows' on the nightly and by hand (Actions › CI › Run workflow, on any branch: the way to see
+a pull request's pictures there before it merges). Each fails a screen that changed and is not approved (a platform
+with no approved pictures is reported, not held). Its pictures are the same each run where they can be: it
 waits for the window at rest, not for a while, and fixes the now its times are said against (`SONDE_NOW`, a test's
 hook: the demo store's dates, a day called today, an age). The times of the runs it records are its own.
 
@@ -84,6 +86,7 @@ Update `CHANGELOG.md` and the versions, merge to `main`, then push the tag `vX.Y
 The release publishes what CI's green run of that commit built: [packaging](docs/dev/packaging.md#releasing) has
 the steps, every file that holds the version, the artifacts and the signing secrets. Green is the run's decisive jobs:
 every build, unit (every system), lint, msrv, fixes, budgets, supply, action, record, integration, and Linux's UI
-tests, tour and pictures. The macOS and Windows tours, their pictures and UI tests, `timed` and `ui-perf` run and
-report on `main` and pull requests but do not hold a release (`INFORMATIONAL` in `scripts/release-wait.sh`; a new
-job holds it).
+tests, tour and pictures, the jobs `ci.yml`'s `decisive` job needs. The release takes the run once that job is green,
+not when the whole run ends. The macOS and Windows tours, their pictures and UI tests, `timed` and `ui-perf` run on
+the nightly and by hand and do not hold a release (`INFORMATIONAL` in `scripts/release-wait.sh`); a new job holds it,
+and `scripts/release-wait.test.sh` fails until `decisive` needs it. The wait is two hours from the CI run's start.

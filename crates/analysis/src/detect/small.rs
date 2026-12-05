@@ -1,18 +1,23 @@
 use super::ranges::{gets, place_of, ranged};
 use super::*;
 
-/// Small objects written one PUT each, many to a folder (`obs.small`).
+/// How many small objects make a kind of them ([`puts`]): in one folder,
+/// or of one shape of key.
+const SMALL_KIND: usize = 10;
+
+/// Small objects written one PUT each, many of a kind (`obs.small`).
 pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let any = ctx.any;
     let total = ctx.total;
     let run_cost = ctx.run_cost;
-    // small objects written one PUT each, many to a folder: the small-file
-    // problem (each a write's price, and a request to read it back). Written
-    // as objects of [`SMALL`] or more, a folder's PUTs are as few as its bytes
-    // fill. One key written again and again is no small file
-    // (by key: a folder's keys side by side, no set of them made; their
-    // names beside them, sorted without reaching into the records)
+    // small objects written one PUT each, many to a folder or of one shape
+    // of key: the small-file problem (each a write's price, and a request to
+    // read it back). Written as objects of [`SMALL`] or more, a group's PUTs
+    // are as few as its bytes fill. One key written again and again is no
+    // small file
+    // (by key: each key's first write, its name beside it, sorted without
+    // reaching into the records)
     let mut smalls: Vec<(&str, &str, u32)> = records
         .iter()
         .enumerate()
@@ -25,19 +30,39 @@ pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         // a directory marker is its own finding
         .filter(|(_, k, _)| !k.ends_with('/'))
         .collect();
-    fn folder<'a>(s: &(&'a str, &'a str, u32)) -> (&'a str, &'a str) {
-        (s.0, folder_of(s.1))
+    smalls.sort_unstable();
+    // each key's first write: the finding counts objects, not PUTs
+    smalls.dedup_by(|a, b| (a.0, a.1) == (b.0, b.1));
+    // of a kind: ten or more in one folder (`out/0001.json` …), or of one
+    // shape of key once what changes from one to the next is taken out
+    // (`out/part-{n}/rec.json`, a folder each); a few configuration files
+    // side by side are no small-file problem
+    let least = ctx.at(SMALL_KIND, 2);
+    let shapes: Vec<String> = smalls.iter().map(|s| crate::profile::stable(s.1)).collect();
+    let mut in_folder: HashMap<(&str, &str), usize> = HashMap::new();
+    let mut of_shape: HashMap<(&str, &str), usize> = HashMap::new();
+    for (s, shape) in smalls.iter().zip(&shapes) {
+        *in_folder.entry((s.0, folder_of(s.1))).or_default() += 1;
+        *of_shape.entry((s.0, shape.as_str())).or_default() += 1;
     }
-    // by bucket and folder first: `out/000` and `out/000/meta` sort side by
-    // side by key, which would split `out/`'s objects into ones
-    smalls.sort_unstable_by(|a, b| folder(a).cmp(&folder(b)).then(a.cmp(b)));
+    // each in its folder's group when the folder has enough, else its shape's
+    let mut groups: std::collections::BTreeMap<(&str, bool, &str), Vec<u32>> = Default::default();
+    for (s, shape) in smalls.iter().zip(&shapes) {
+        let folder = (s.0, folder_of(s.1));
+        if in_folder[&folder] >= least {
+            groups.entry((s.0, false, folder.1)).or_default().push(s.2);
+        } else if of_shape[&(s.0, shape.as_str())] >= least {
+            groups
+                .entry((s.0, true, shape.as_str()))
+                .or_default()
+                .push(s.2);
+        }
+    }
     let (mut put_ids, mut put_saved, mut put_bytes) = (Vec::new(), Vec::new(), 0u64);
     let mut written_to: Option<String> = None;
     let mut put_buckets: Vec<&str> = Vec::new();
-    for g in smalls.chunk_by(|a, b| folder(a) == folder(b)) {
-        // each key's first write: one key written again and again is no
-        // small file, and the finding counts objects, not PUTs
-        let firsts: Vec<u32> = g.chunk_by(|a, b| a.1 == b.1).map(|k| k[0].2).collect();
+    for ((b, _, _), mut firsts) in groups {
+        firsts.sort_unstable();
         let keys = firsts.len();
         let bytes: u64 = firsts
             .iter()
@@ -51,8 +76,10 @@ pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         put_saved.extend_from_slice(&ids[keep..]);
         put_ids.extend(ids);
         put_bytes += bytes;
-        let (b, dir) = folder(&g[0]);
-        written_to = Some(common_folder(written_to, &format!("{b}/{dir}")));
+        for i in &firsts {
+            let k = records[*i as usize].key.as_deref().unwrap_or("");
+            written_to = Some(common_folder(written_to, &format!("{b}/{}", folder_of(k))));
+        }
         put_buckets.push(b);
     }
     drop(smalls);

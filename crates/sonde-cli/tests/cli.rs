@@ -202,7 +202,9 @@ fn the_demo_records_a_run_that_every_command_reads() {
     let last = out.lines().rev().nth(1).unwrap();
     // its own requests saved, and the time its plan said it saves
     assert!(
-        last.starts_with("  ✓ fixed") && last.contains(" fewer requests (predicted "),
+        last.starts_with("  ✓ fixed")
+            && last.contains(" fewer requests (")
+            && last.ends_with(" attributed)"),
         "{out}"
     );
     // and the requests the fix took away took about the time predicted,
@@ -220,10 +222,10 @@ fn the_demo_records_a_run_that_every_command_reads() {
         }
     };
     let predicted = ms(last
-        .split("(predicted ")
-        .nth(1)
+        .rsplit(" fewer requests (")
+        .next()
         .unwrap()
-        .trim_end_matches(" less)"));
+        .trim_end_matches(" attributed)"));
     let by_kind = |run: &str| -> std::collections::BTreeMap<String, (usize, f64)> {
         let o = sonde(t.path(), &["show", run, "--requests", "-f", "json"]);
         let j: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
@@ -801,7 +803,7 @@ fn check_init_writes_a_budget_the_run_passes_and_github_annotates_it() {
     );
     let text = std::fs::read_to_string(&cfg).unwrap();
     assert!(
-        text.contains("[check]") && text.contains("max-requests ="),
+        text.contains("[check]") && text.contains("baseline = \"auto\""),
         "{text}"
     );
     // a demo run's finding by its times alone is not written to be held
@@ -1081,16 +1083,15 @@ fn a_command_folded_into_another_is_no_command() {
     }
 }
 
-/// `run --listen` serves until stopped, with no command; a command, a
-/// trial or the demo store with it is a mistake, as is an address other
-/// machines reach without --allow-remote.
+/// `run --listen` serves until stopped, with no command; a command or a
+/// trial with it is a mistake, as is an address other machines reach
+/// without --allow-remote (the demo store may be served: `--demo`).
 #[test]
 fn run_listen_takes_no_command_and_stays_on_loopback() {
     let t = tempfile::tempdir().unwrap();
     for args in [
         &["run", "--listen", "--", "true"][..],
         &["run", "--listen", "--trial"],
-        &["run", "--listen", "--demo"],
         &["run", "--allow-remote", "--", "true"],
         &[
             "run",
@@ -1207,15 +1208,17 @@ fn show_json_is_lean_and_each_diagnosis_names_what_to_change_and_where() {
         assert!(d.get(gone).is_none(), "{gone}: {d}");
     }
     assert!(j.get("findings").is_none(), "{text}");
-    for gone in [
-        "\"phrases\"",
-        "\"impact\"",
-        "\"level\"",
-        "\"kinds\"",
-        "\"sumMs\"",
-    ] {
+    for gone in ["\"phrases\"", "\"impact\"", "\"kinds\"", "\"sumMs\""] {
         assert!(!text.contains(gone), "{gone} in {text}");
     }
+    // a level, as `check` holds warnings: a diagnosis's alone (35.0)
+    let diagnoses = j["diagnoses"].as_array().unwrap();
+    assert_eq!(text.matches("\"level\"").count(), diagnoses.len(), "{text}");
+    assert!(
+        diagnoses
+            .iter()
+            .all(|d| d["level"] == "warn" || d["level"] == "info")
+    );
     // a program's first run: nothing to compare
     assert!(j["since"].is_null(), "{}", j["since"]);
     // a time to a tenth of a millisecond, a figure to six digits
@@ -1311,7 +1314,7 @@ fn a_run_recorded_with_o_has_its_lines_read_while_it_is_the_file_it_wrote() {
         .find(|l| l.starts_with("next: make the change above"))
         .unwrap_or_default()
         .to_string();
-    assert!(next.contains("then run `sonde run --demo"), "{next}");
+    assert!(next.contains("then run `sonde run -e demo"), "{next}");
     assert!(next.contains("before-2.sonde"), "{next}");
     let code = |file: &Path| -> Option<String> {
         let j: serde_json::Value = serde_json::from_str(&stdout(&sonde(
@@ -1750,10 +1753,13 @@ fn check_init_leaves_the_limits_of_time_for_a_person_to_set() {
         !text.contains("max-p95") && !text.contains("max-cost"),
         "{text}"
     );
+    // the requests and errors are held by the program's baseline (this
+    // run, set by --init): no budget says them again (34.9 wrote both)
     assert!(
-        text.lines().any(|l| l.starts_with("max-requests = ")),
+        !text.contains("max-requests") && !text.contains("max-errors"),
         "{text}"
     );
+    assert!(text.contains("baseline = \"auto\""), "{text}");
     // the file it wrote is one sonde reads
     let c = sonde(t.path(), &["check", "--config", cfg.to_str().unwrap()]);
     assert_eq!(c.status.code(), Some(0), "{}{}", stdout(&c), stderr(&c));
@@ -1980,9 +1986,24 @@ fn runs_are_listed_from_what_was_counted_in_the_folders_index() {
     );
     assert!(file.is_file());
     assert_eq!(kept.status.code(), Some(0));
+    // a trial's file, named for the run: --yes deletes it, so the dry run says it
+    let trial = file.with_file_name("trials").join(format!(
+        "{}.latency.sonde",
+        file.file_stem().unwrap().to_string_lossy()
+    ));
+    std::fs::create_dir_all(trial.parent().unwrap()).unwrap();
+    std::fs::write(&trial, "x").unwrap();
     // a dry run that would delete: 4, and nothing deleted
     let dry = sonde(t.path(), &["runs", "prune", "--keep", "0"]);
     assert_eq!(dry.status.code(), Some(4), "{}", stdout(&dry));
+    // (as the platform writes a path: `trials\NAME` on Windows)
+    let named = format!(
+        "  with trials{}{}",
+        std::path::MAIN_SEPARATOR,
+        trial.file_name().unwrap().to_string_lossy()
+    );
+    assert!(stdout(&dry).contains(&named), "{}", stdout(&dry));
+    assert!(trial.is_file());
     assert!(
         stderr(&dry).contains("run again with --yes"),
         "{}",
@@ -1992,7 +2013,8 @@ fn runs_are_listed_from_what_was_counted_in_the_folders_index() {
     // removed, and what was counted of it with it
     let gone = sonde(t.path(), &["runs", "prune", "--keep", "0", "--yes"]);
     assert!(stdout(&gone).contains("deleted "), "{}", stdout(&gone));
-    assert!(!file.exists() && !counted());
+    assert!(stdout(&gone).contains(&named), "{}", stdout(&gone));
+    assert!(!file.exists() && !counted() && !trial.exists());
 }
 
 #[test]
@@ -2493,8 +2515,9 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
         "    at etl.py:14 <module> (20 requests)",
         "    fix for boto3:",
         "      with ThreadPoolExecutor(8) as pool:",
-        "the GET alone answers both · ≈65 ms of 739 ms attributed (9%) (at etl.py:19 <module>)",
-        " · ≈50 ms of 739 ms attributed (7%) (at etl.py:33 <module>)",
+        // each of the others what it adds after those above it (35.0: alone, 65 ms and 50 ms)
+        "the GET alone answers both · ≈20 ms of 739 ms attributed (3%) after the changes above (at etl.py:19 <module>)",
+        " · ≈16 ms of 739 ms attributed (2%) after the changes above (at etl.py:33 <module>)",
     ] {
         assert!(first.contains(said), "no {said:?} in:\n{first}");
     }
@@ -2520,7 +2543,7 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
     assert!(shown[1].contains("since the run before (etl-1-base)"));
     let third = &shown[2];
     assert!(
-        third.contains("✓ fixed  20 objects under etl-bucket/run/in/ were checked with HEAD and then read with GET: the GET alone answers both · 20 fewer requests (predicted "),
+        third.contains("✓ fixed  20 objects under etl-bucket/run/in/ were checked with HEAD and then read with GET: the GET alone answers both · 20 fewer requests ("),
         "{third}"
     );
     assert!(third.contains("  requests 91 → 71 (-22%)"), "{third}");
@@ -3167,10 +3190,46 @@ fn check_init_names_the_action_at_this_major_version() {
     );
     // the command as one YAML string (`a: b` no mapping), the store too
     assert!(
-        stderr(&c).contains("          run: \"sh get.sh\"\n          run-args: \"--demo\"\n"),
+        stderr(&c).contains("          run: \"sh get.sh\"\n          run-args: \"-e demo\"\n"),
         "{}",
         stderr(&c)
     );
+}
+
+/// 35.0's review: `--init` on a later run of a program with a baseline said
+/// the later run's limit (`maxRequests`), not the baseline's that `check`
+/// holds it to.
+#[test]
+fn check_init_says_the_baseline_s_limit() {
+    let t = tempfile::tempdir().unwrap();
+    let init = |t: &Path| {
+        let c = sonde_in(t, t, &["check", "--init", "-f", "json"]);
+        assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+        let doc: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
+        let toml = std::fs::read_to_string(t.join("sonde.toml")).unwrap();
+        std::fs::remove_file(t.join("sonde.toml")).unwrap();
+        (doc["maxRequests"].as_u64().unwrap(), toml)
+    };
+    let r = sonde_in(
+        t.path(),
+        t.path(),
+        &[&["run", "--demo", "--"][..], &one_request(t.path())].concat(),
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    // the first run: the program's baseline, set by --init
+    let (first, toml) = init(t.path());
+    assert!(
+        toml.contains("set by --init") && !toml.contains("max-requests ="),
+        "{toml}"
+    );
+    // a later run of the same program, sending twelve times as many
+    let line = std::fs::read_to_string(t.path().join("get.sh")).unwrap();
+    std::fs::write(t.path().join("get.sh"), line.repeat(12)).unwrap();
+    let r = sonde_in(t.path(), t.path(), &["run", "--demo", "--", "sh", "get.sh"]);
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    let (later, toml) = init(t.path());
+    assert_eq!(later, first, "held to the baseline's figures");
+    assert!(toml.contains("the baseline set for the program"), "{toml}");
 }
 
 /// 34.8.0's review: `check --init` wrote a command's secret into the step
@@ -4157,7 +4216,7 @@ fn a_run_written_elsewhere_is_in_its_programs_history_and_verify_writes_beside_i
     let j: serde_json::Value = serde_json::from_str(&stdout(&shown)).unwrap();
     let verify = j["verify"].as_str().unwrap();
     assert!(
-        verify.starts_with("sonde run --demo --name job -o "),
+        verify.starts_with("sonde run -e demo --name job -o "),
         "{verify}"
     );
     // (quoted where the shell would need it: a Windows path)
@@ -4833,7 +4892,7 @@ fn the_comment_folds_the_fix_and_its_verdict_and_tightens_a_budget_bettered() {
     assert!(fold.contains("`job.py:"), "{fold}");
     assert!(fold.contains("```python\n"), "{fold}");
     assert!(fold.contains("s3.get_object("), "{fold}");
-    assert!(fold.contains("sonde run --verdict --demo -- "), "{fold}");
+    assert!(fold.contains("sonde run --verdict -e demo -- "), "{fold}");
     assert!(!fold.contains(" -o "), "{fold}");
     assert!(!worse.contains("Tighten the budget"), "{worse}");
     let better = md(&["check", "fixed.sonde", "--baseline", "unfixed.sonde"]);
@@ -5295,7 +5354,7 @@ fn verify_says_no_flag_the_command_takes_anyway_and_runs_names_the_program() {
     let shown = sonde(t.path(), &["show", first.to_str().unwrap(), "-f", "json"]);
     let j: serde_json::Value = serde_json::from_str(&stdout(&shown)).unwrap();
     let verify = j["verify"].as_str().unwrap();
-    assert!(verify.starts_with("sonde run --demo -o "), "{verify}");
+    assert!(verify.starts_with("sonde run -e demo -o "), "{verify}");
     assert!(!verify.contains("--name"), "{verify}");
     // the program's own time, and the column `runs` says it by
     assert!(
@@ -5311,4 +5370,32 @@ fn verify_says_no_flag_the_command_takes_anyway_and_runs_names_the_program() {
         .find(|l| l.contains("job1.sonde"))
         .unwrap_or_else(|| panic!("{table}"));
     assert!(row.contains(" job ") && !row.contains("demo-job"), "{row}");
+}
+
+/// `-e demo` is the built-in store wherever an endpoint is taken, started
+/// for the command with its buckets; a dry run's `--yes` finds its plan
+/// though the store's port is new each time.
+#[test]
+fn every_command_that_takes_an_endpoint_reaches_the_demo_store() {
+    let t = tempfile::tempdir().unwrap();
+    let uploads = sonde(t.path(), &["bucket", "uploads", "-e", "demo", "-b", "demo"]);
+    // two stale uploads: exit 4, and the next lines name the store as given
+    assert_eq!(uploads.status.code(), Some(4), "{}", stderr(&uploads));
+    assert!(
+        stdout(&uploads).contains("`sonde bucket abort-uploads -e demo -b demo"),
+        "{}",
+        stdout(&uploads)
+    );
+    let abort = ["bucket", "abort-uploads", "-e", "demo", "-b", "demo"];
+    assert_eq!(sonde(t.path(), &abort).status.code(), Some(4));
+    let yes = sonde(t.path(), &[&abort[..], &["--yes"]].concat());
+    assert_eq!(yes.status.code(), Some(0), "{}", stderr(&yes));
+    // its layouts have warnings to show (exit 4)
+    let layout = sonde(t.path(), &["layout", "-e", "demo", "-b", "demo-layouts"]);
+    assert_eq!(layout.status.code(), Some(4), "{}", stderr(&layout));
+    assert!(stdout(&layout).contains("SlateDB"), "{}", stdout(&layout));
+    let test = sonde(t.path(), &["endpoints", "test", "demo"]);
+    assert_eq!(test.status.code(), Some(0), "{}", stderr(&test));
+    let ran = sonde(t.path(), &["run", "-e", "demo", "--", "true"]);
+    assert_eq!(ran.status.code(), Some(0), "{}", stderr(&ran));
 }
