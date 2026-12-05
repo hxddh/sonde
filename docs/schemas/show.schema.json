@@ -261,7 +261,7 @@
     },
     "diagnoses": {
       "type": "array",
-      "description": "The plan: findings that share a root cause are one diagnosis, with one saving and one fix (its headline finding's). What is wrong first (a warning that saves nothing: a lost update, a trial that broke), then those that save the most time, then money, then requests; the rest after: the first is the next step. Each finding is in one diagnosis.",
+      "description": "The plan: findings that share a root cause are one diagnosis, with one saving and one fix (its headline finding's). What is wrong first (a warning that saves nothing: a lost update, a trial that broke), then those that save the most time, then money, then requests, each ranked and its saving said after those above it (the best taken first, its requests out of the rest's savings); the rest after: the first is the next step. Each finding is in one diagnosis.",
       "items": {
         "$ref": "#/$defs/diagnosis"
       }
@@ -1793,14 +1793,15 @@
         },
         "savesMs": {
           "type": "number",
-          "description": "Time of the run acting on it saves: its findings' requests taken out together, each request's part of the waiting off (a moment's waiting split among the requests then in flight), never their sum."
+          "description": "Time of the run acting on it saves after the diagnoses above it (35.0: before, alone, so two that take away the same requests each counted them): the run without its findings' requests and theirs, each request's part of the waiting off (a moment's waiting split among the requests then in flight), less the run without theirs alone; never its findings' sum. The diagnoses' savings add up to `whatIf`'s."
         },
         "savesCost": {
           "type": "number",
-          "description": "What it saves in the run's currency (times `month.times`: a month)."
+          "description": "What it saves in the run's currency after the diagnoses above it (35.0: alone), times `month.times` for a month."
         },
         "savesRequests": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The requests it saves after the diagnoses above it (35.0: alone)."
         },
         "savingText": {
           "type": "string",
@@ -1870,7 +1871,7 @@
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without its requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to `savesMs`): `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
+          "description": "The time the run replayed without its requests, and those of the diagnoses above it, is shorter by than without theirs alone (35.0: alone; before 35.0, the moments only they were in flight to `savesMs`), its chains of requests timed again: `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
         },
         "members": {
           "type": "array",

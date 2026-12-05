@@ -1201,6 +1201,7 @@
  "phrase.obs.savesWall": "归因约 %{time}，占 %{wall} 的 %{pct}%",
  "phrase.obs.savesMoney": " · 约 %{money}",
  "phrase.obs.savesMonth": " · 每月约 %{money}",
+ "phrase.obs.savesAfter": "（在以上改动之后）",
  "phrase.obs.serial.rest": "其余 %{n} 个请求同时发 %{k} 个",
  "phrase.obs.connections": "%{total} 个请求中有 %{n} 个各自打开了一个新连接：只创建一个客户端（一个 boto3 客户端、一个 SDK 客户端），所有请求都用它发送",
  "phrase.obs.connections.cli": "%{total} 个请求中有 %{n} 个各自打开了一个新连接：为每个请求启动一个命令（curl、AWS CLI）每次都要重新连接：用一个进程处理整批请求，或保持一个会话发送所有请求",

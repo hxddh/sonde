@@ -802,3 +802,64 @@ fn small_objects_one_a_folder_are_small_files_and_a_few_configs_are_not() {
     assert_eq!(small.saves_requests, 79, "{}", small.text);
     assert!(small.text.contains("b/out/"), "{}", small.text);
 }
+
+/// 35.0's audit: each diagnosis was ranked and said by what it saves
+/// alone, so sending requests at once and packing the small files they are
+/// counted each other's requests. Ranked greedily, each says what it adds
+/// after those above it: together they save what all of them at once do.
+#[test]
+fn each_diagnosis_saves_what_it_adds_after_those_above_it() {
+    use sonde_analysis::run::RunHeader;
+    use sonde_analysis::view::Analysis;
+    let mut recs = Vec::new();
+    let mut at = 0i64;
+    for i in 0..100u64 {
+        let mut r = put(i + 1, at, &format!("out/{i:04}.json"));
+        r.request_bytes = Some(100).into();
+        recs.push(r);
+        at += 21;
+    }
+    for i in 0..30u64 {
+        recs.push(rec(
+            101 + i,
+            at,
+            "GetObject",
+            Some(&format!("in/{i}.bin")),
+            200,
+            20.0,
+        ));
+        at += 21;
+    }
+    let header = RunHeader::new(
+        "aws",
+        "https://s3",
+        "us-east-1",
+        Some("python3 job.py".into()),
+    );
+    let a = Analysis::of_records(&header, &recs, &Default::default());
+    assert_eq!(a.diagnoses.len(), 2, "{:#?}", a.diagnoses);
+    let (first, second) = (&a.diagnoses[0], &a.diagnoses[1]);
+    let alone = |d: &sonde_analysis::fixes::Diagnosis| a.observations[d.findings[0]].saves_ms;
+    // the second adds less than it saves alone, and says so
+    assert!(second.saves_ms < alone(second) - 1.0, "{second:#?}");
+    assert!(first.saves_ms >= second.saves_ms, "{:#?}", a.diagnoses);
+    assert!(
+        second.saving_text.ends_with("after the changes above"),
+        "{}",
+        second.saving_text
+    );
+    assert!(
+        !first.saving_text.contains("after"),
+        "{}",
+        first.saving_text
+    );
+    // their savings add up to all of them at once
+    let w = a.what_if.as_ref().unwrap();
+    let all = w.waiting_ms.map(|(x, y)| x - y).unwrap();
+    assert!(
+        (first.saves_ms + second.saves_ms - all).abs() < 1.0,
+        "{} + {} against {all}",
+        first.saves_ms,
+        second.saves_ms
+    );
+}
