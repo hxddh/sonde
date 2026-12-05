@@ -421,8 +421,6 @@ export const WIDTH = {
   badge: "w-24",
   /** a date and time */
   date: "w-36",
-  /** a tree row's chevron */
-  chevron: "w-3.5",
   /** the title bar: the endpoint switcher at most (as wide as its name), wide and tight; the search field's stand-in; the running program's pill at most */
   switcher: "max-w-60",
   switcherTight: "max-w-48",

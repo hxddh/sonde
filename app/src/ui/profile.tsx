@@ -19,7 +19,7 @@ import { Await, Button, DOT, Heading, ICON, Notice, Options, popupMenu, Pressabl
 import { Icon } from "./icon";
 import { findingMarks, StatusMark } from "./runview";
 import { say } from "../phrases";
-import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows } from "./plots";
+import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline } from "./plots";
 
 /** A cent of the run's currency: under it, a run's cost has no shape over time worth a chart. */
 const CENT = 0.01;
@@ -138,15 +138,17 @@ export function GroupTable(props: { rows: GroupRow[]; title: string; currency: s
   const costs = () => costColumn(props.rows.map((o) => o.cost ?? Number.NaN), props.currency);
   const hasWaiting = () => props.rows.some((o) => o.waitingShare != null);
   const hasCost = () => props.rows.some((o) => o.cost != null);
-  const columns = () => [props.title, t("column.requests"), t("byOp.errors"), t("byOp.p50"), "p95", "p99", ...(hasWaiting() ? [t("column.waiting")] : []), ...(hasCost() ? [t("column.costIn", { unit: costs().unit })] : [])];
+  // a column with nothing to say is left out: errors where none failed, a percentile no group has
+  const hasErrors = () => props.rows.some((o) => o.requests > 0 && o.errorShare > 0);
+  const pcs = () => (["p50Ms", "p95Ms", "p99Ms"] as const).filter((k) => props.rows.some((o) => o[k] != null));
+  const PC_TITLE = { p50Ms: () => t("byOp.p50"), p95Ms: () => "p95", p99Ms: () => "p99" };
+  const columns = () => [props.title, t("column.requests"), ...(hasErrors() ? [t("byOp.errors")] : []), ...pcs().map((k) => PC_TITLE[k]()), ...(hasWaiting() ? [t("column.waiting")] : []), ...(hasCost() ? [t("column.costIn", { unit: costs().unit })] : [])];
   const rows = () =>
     props.rows.map((o, i) => [
       o.name,
       count(o.requests),
-      o.requests ? percent(o.errorShare) : "—",
-      pc(o, o.p50Ms),
-      pc(o, o.p95Ms),
-      pc(o, o.p99Ms),
+      ...(hasErrors() ? [o.requests ? percent(o.errorShare) : "—"] : []),
+      ...pcs().map((k) => pc(o, o[k])),
       ...(hasWaiting() ? [o.waitingShare == null ? "—" : percent(o.waitingShare)] : []),
       ...(hasCost() ? [costs().figures[i]] : []),
     ]);
@@ -167,7 +169,7 @@ export function GroupTable(props: { rows: GroupRow[]; title: string; currency: s
         onSelect={props.onSelect ? (i) => props.onSelect!(i === null ? null : (props.rows[i]?.name ?? null)) : undefined}
         // a share that failed: its dot in the failure's tone, the figure read as every other
         cell={(c) =>
-          c.column === 2 && c.text !== "0%" && c.text !== "—" ? (
+          hasErrors() && c.column === 2 && c.text !== "0%" && c.text !== "—" ? (
             <View class="flex-1 flex-row items-center justify-end gap-1">
               <View class={`${DOT} ${TONE.fail.dot}`} />
               <Text class={`tabular-nums ${TEXT.small}`}>{c.text}</Text>
@@ -189,8 +191,11 @@ export function LedgerTable(props: { ledger: Ledger; currency: string; onSelect?
   const costs = () => costColumn(props.ledger.callers.map((c) => c.cost), props.currency);
   const priced = () => props.ledger.callers.some((c) => c.cost > 0);
   const way = (up: number, down: number) => [up ? `↑ ${bytes(up)}` : "", down ? `↓ ${bytes(down)}` : ""].filter(Boolean).join(" ") || "—";
-  const columns = () => [props.ledger.requesters ? t("requests.requester") : t("split.by.caller"), t("column.requests"), t("ledger.bytes"), t("ledger.time"), t("byOp.errors"), ...(priced() ? [t("column.costIn", { unit: costs().unit })] : []), t("ledger.findings")];
-  const rows = () => props.ledger.callers.map((c, i) => [c.place, count(c.requests), way(c.bytesUp, c.bytesDown), duration(c.waitedMs), c.errors ? count(c.errors) : "—", ...(priced() ? [costs().figures[i]] : []), c.findings ? count(c.findings) : "—"]);
+  // a column with nothing to say is left out: errors where none failed, findings where none names a line
+  const erred = () => props.ledger.callers.some((c) => c.errors > 0);
+  const found = () => props.ledger.callers.some((c) => c.findings > 0);
+  const columns = () => [props.ledger.requesters ? t("requests.requester") : t("split.by.caller"), t("column.requests"), t("ledger.bytes"), t("ledger.time"), ...(erred() ? [t("byOp.errors")] : []), ...(priced() ? [t("column.costIn", { unit: costs().unit })] : []), ...(found() ? [t("ledger.findings")] : [])];
+  const rows = () => props.ledger.callers.map((c, i) => [c.place, count(c.requests), way(c.bytesUp, c.bytesDown), duration(c.waitedMs), ...(erred() ? [c.errors ? count(c.errors) : "—"] : []), ...(priced() ? [costs().figures[i]] : []), ...(found() ? [c.findings ? count(c.findings) : "—"] : [])]);
   return (
     <SimpleTable
       bare
@@ -375,7 +380,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
   // when sonde answered in the store's place (a trial's run), on the timeline itself
   const faults = () => faultMoments(p(), props.view.injected);
   // a run of a moment has no shape over time to show
-  const shaped = () => p().rate.length > 2 && p().samples.length > 2;
+  const shaped = () => hasTimeline(p());
   // a live run's slices change length as it grows: a stretch picked would cover another time
   let binMs: number | undefined;
   effect(() => {
@@ -618,15 +623,14 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       id: "errors",
       group: "errors",
       zooms: true,
-      // (an error-free run says so in the card, rather than leaving it out)
-      when: () => shaped(),
+      // (an error-free run has nothing to draw here: its answers' table says every one)
+      when: () => shaped() && failed(),
       title: () => t("failures.title"),
       text: () => failuresSaid(zs(), zr(), sa()),
       how: () => t("failures.hint"),
       legend: () => failureLegend(zs()),
       rows: () => ({ columns: ["ms", "client", "server", "throttled", "transport", "injected", "retries"], rows: zs().errors.series.map((_, i) => [slotMs(zs(), i), zs().errors.client[i] ?? 0, zs().errors.server[i] ?? 0, zs().errors.throttled[i] ?? 0, zs().errors.transport[i] ?? 0, zs().errors.injected[i] ?? 0, zs().errors.retries[i] ?? 0]) }),
-      // (none failed: the sentence says it, and there is nothing to draw)
-      body: () => !failed() ? <View testID="no-failures" /> : <ErrorsOverTime signals={zs()} range={zr()} focus={focus} onFailures={props.onFailures ? (ms) => props.onFailures!(ms) : undefined} />,
+      body: () => <ErrorsOverTime signals={zs()} range={zr()} focus={focus} onFailures={props.onFailures ? (ms) => props.onFailures!(ms) : undefined} />,
     },
     {
       // the rate beside the counts: the share of each slice's requests that failed

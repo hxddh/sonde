@@ -118,7 +118,7 @@ piece wraps one nsh export with the theme's tokens:
 | `Icon`, `IconTile`, `ICON` | `Image` (the icon's SVG, tinted by a token) | an icon; the one tile an icon stands in; an icon's three sizes |
 | `Notice` | — | the one banner: a note, a caution or what went wrong, with what can be done at its end |
 | `Await` | — | anything fetched, in its three states said truly: on its way, failed (why, Try again), there |
-| `PageHeader`, `SideHeader`, `Back` | — | the head of a page (without a title where the window's title bar says it), of a list in the sidebar (Buckets'), and the one way back |
+| `PageHeader`, `SideHeader`, `Back` | — | the head of a page (without a title where the window's title bar says it), of a list in the sidebar (Buckets', its buckets only: a prefix is the objects' own), and the one way back |
 | `Path` | `Text` | a path or key cut in its middle (the text's own `ellipsis-middle`), heard whole |
 | `TABLE`, `ROW`, `SimpleTable` | `DataTable` | every table's classes and row heights; rows of text, every row there (it scrolls past `max`), sorted by a press on a title, figures at their cell's end (`end`), one column taking the room the others leave (`fill`), a cell drawn its own way (`cell`) |
 | `Badge`, `Dot`, `KeyValue`, `Kbd`, `Empty`, `Loading` | — | display only; `Empty` is the one way to say nothing is here (`compact` inside a chart, a list or a card) |
@@ -329,7 +329,10 @@ constants): every constant a chart is drawn with is exported from `system.tsx` a
   one alone takes the row. **A chart shows what the run has**, and returns as soon as it has it: under twenty requests
   totals, never a rate or a percentile over time (no bands, no bytes a second, no kinds; the share that failed says
   "2 of 9 requests failed" and draws nothing); the kinds over time with two kinds or more; the cost over time from a
-  cent; lanes where two requests overlapped (else their sentence alone, "One request at a time"): 0 pt for nothing.
+  cent; lanes where two requests overlapped (else their sentence alone, "One request at a time"); the failures over
+  time where something failed (an error-free run's answers table says it); a table's column where a row has
+  something in it (no Errors column where none failed): 0 pt for nothing. The strip over the operations shows
+  wherever the timeline does (one rule, `hasTimeline`), and a chart over time zooms only to the run's one stretch.
 - **No hidden views**: a chart has no switch between views. A view of its own is a card of its own (the latencies as
   a grid, the requests by size, the bodies' speed by size, the prefixes by their busiest second); a view another
   chart already gives is not drawn twice (the kinds over time are the table by kind; the waiting by line of the
