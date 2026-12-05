@@ -252,12 +252,17 @@ Figures say what they rest on (`basis` in JSON): `measured` (counted or timed: r
 `derived` (from what was measured by a rule: the waiting attributed, a request's price) or `modelled` (a model of
 what would happen, as a range `low`–`high`).
 
-**Replayed** (modelled): the run replayed without a finding's requests, everything else as it was. It is shorter by
-at least the moments only those requests were in flight (`low`; of a request whose bytes are read still, its part up
-to its first byte) and at most their attributed part of the waiting (`high`): what ran beside them is assumed to take
-as long without them, the program's own time to stay, and the requests left not to move into the gaps. Requests one
-after another sent 8 at once: at least the waiting less twice the 8-at-once time (half the concurrency won), at most
-the attributed saving. `replayed without them: the run in 466 ms–590 ms, not 739 ms` (`simulated` in JSON).
+**Replayed** (modelled): the run replayed without a finding's requests, its chains of requests timed again. A
+request follows, on its chain, one answered before it started (a worker sends its next when the last is answered and
+its own work is done; an SDK's retry its first attempt, by `amz-sdk-invocation-id`); a chain is opened only when none is
+free, as many as the most in flight; a chain's first request follows the last answered before it, and one started with
+none in flight follows all. Each request starts as long after the one it follows as it did (the program's own work
+kept), takes its time less what goes (of a request whose bytes are read still, its part up to its first byte), and the
+run is shorter by what its last answer comes earlier by. Which free chain a request follows is read two ways (the one
+answered last, the one free longest): `low`–`high`. When they are apart by more than half, the chains cannot be told
+and only the attributed saving is said. Requests one after another sent 8 at once: at least the waiting less twice the
+8-at-once time (half the concurrency won), at most the attributed saving. `replayed without them: the run in 466
+ms–590 ms, not 739 ms` (`simulated` in JSON).
 
 **The slowest** (`--all`; `tail` in JSON): of a run of 50 requests or more, the slowest hundredth (5 at least), their
 time split as measured: up to the first byte (the connection, TLS and the store's own time, not timed apart), transfer,

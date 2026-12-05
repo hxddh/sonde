@@ -80,7 +80,7 @@ pub struct Saving {
     #[serde(default)]
     pub cost: f64,
     /// The time the run replayed without them is shorter by, the least and
-    /// the most ([`crate::depth::alone_ms`]): modelled, 0 when not known
+    /// the most ([`crate::depth::Chains`]): modelled, 0 when not known
     /// (kept before 34.9.0).
     #[serde(default, skip_serializing_if = "is_zero_f")]
     pub low: f64,

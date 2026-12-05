@@ -564,7 +564,7 @@
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without its requests is shorter by: the moments only they were in flight (`low`) to their part of the waiting (`high`, `savesMs`). Absent when it saves no time."
+          "description": "The time the run replayed without its requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to `savesMs`): `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
         }
       },
       "required": [
@@ -841,7 +841,7 @@
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without the findings' requests is shorter by: the moments only they were in flight (`low`) to the waiting saved (`high`). Absent when its times are not known."
+          "description": "The time the run replayed without the findings' requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to the waiting saved): `low`–`high` the two readings of which request each follows. Absent when its times are not known, or the chains cannot be told."
         }
       },
       "required": [
@@ -1850,7 +1850,7 @@
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without its requests is shorter by: the moments only they were in flight (`low`) to their part of the waiting (`high`, `savesMs`). Absent when it saves no time."
+          "description": "The time the run replayed without its requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to `savesMs`): `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
         }
       },
       "required": [

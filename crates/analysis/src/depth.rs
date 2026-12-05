@@ -2,7 +2,7 @@
 //! slowest requests' time went ([`tail`]), how far its busiest prefixes are
 //! from S3's documented rate ([`headroom`]), who in the program sent what
 //! ([`ledger`]), the time a run without some requests is left with when its
-//! timeline is replayed ([`alone_ms`]), and how a fix's prediction compared
+//! chains of requests are timed again ([`Chains`]), and how a fix's prediction compared
 //! with what the run after it measured ([`calibrate`]).
 //!
 //! Each figure says what it rests on ([`MEASURED`], [`DERIVED`],
@@ -123,22 +123,164 @@ fn sweep(
     }
 }
 
-/// The run replayed without the requests `part` takes away, as recorded
-/// otherwise: every other request where and as long as it was, the program
-/// waiting for what it waited for. What goes is the moments only those
-/// requests were in flight (of each such moment, the mean of their parts:
-/// a request whose bytes are read still loses its round trip alone), in
-/// ms: the least the run is shorter by. A moment shared with a request
-/// that stays stays whole (the most is each request's part of every
-/// moment, [`crate::profile::waits_ms`]).
-pub(crate) fn alone_ms(records: &[Record], o: &Orders, part: &dyn Fn(usize) -> f64) -> f64 {
-    let mut out = 0.0;
-    sweep(records, o, part, &mut |dt, kept, gone, share| {
-        if kept == 0 && gone > 0 {
-            out += dt * (share / gone as f64).min(1.0);
+/// No request: a chain's first has no one before it on its chain.
+const NONE: u32 = u32::MAX;
+
+/// A run's requests as chains of dependency, inferred once from what the
+/// records say ([`Chains::replayed`]). A program's worker sends a request
+/// when the one before it is answered and its own work after it is done: a
+/// request follows, on its chain, a request answered before it started (an
+/// earlier attempt of the same SDK invocation, `amz-sdk-invocation-id`,
+/// first); a chain is opened only when none is free, so there are as many
+/// as the most in flight at once. Which free chain it follows is told two
+/// ways, the one answered last (a worker that just finished) and the one
+/// free longest (a pool's idle workers in turn): where they disagree, the
+/// chains are ambiguous. A chain's first request follows the request
+/// answered last before it started (what opened the worker), and a request
+/// started with none in flight follows all before it.
+pub(crate) struct Chains {
+    /// The requests' places in the order they started.
+    order: Vec<u32>,
+    /// Of each place, the request answered last before it started, and
+    /// whether none was in flight then.
+    after: Vec<u32>,
+    quiet: Vec<bool>,
+    /// Of each place, the request before it on its chain, the two ways (the
+    /// second none when they agree).
+    ways: [Vec<u32>; 2],
+}
+
+/// Of a run replayed without some requests, the two ways' savings apart by
+/// more than half the most (and a millisecond): the chains cannot be told.
+const AMBIGUOUS: f64 = 0.5;
+
+impl Chains {
+    pub(crate) fn of(records: &[Record], o: &Orders) -> Chains {
+        use std::collections::{BTreeSet, HashMap};
+        let n = records.len();
+        let order: Vec<u32> = o
+            .by_start
+            .clone()
+            .unwrap_or_else(|| (0..n as u32).collect());
+        let (mut after, mut quiet, mut done) = (vec![NONE; n], vec![false; n], vec![false; n]);
+        let (mut e, mut last_end) = (0usize, i64::MIN);
+        for &i in &order {
+            let i = i as usize;
+            let s = start_us(&records[i]);
+            while e < n && ends_at(&records[o.by_end[e] as usize]) <= s {
+                e += 1;
+            }
+            // (one answered as it started, at the same instant, is not yet seen)
+            after[i] = o.by_end[..e]
+                .iter()
+                .rev()
+                .take(8)
+                .find(|&&j| done[j as usize])
+                .copied()
+                .unwrap_or(NONE);
+            quiet[i] = last_end != i64::MIN && last_end <= s;
+            last_end = last_end.max(ends_at(&records[i]));
+            done[i] = true;
         }
-    });
-    out / 1000.0
+        let way = |longest_free: bool| -> Vec<u32> {
+            let mut pred = vec![NONE; n];
+            // each chain by when its last request was answered, and that request
+            let mut chains: BTreeSet<(i64, u32)> = BTreeSet::new();
+            let (mut end, mut last): (Vec<i64>, Vec<u32>) = (Vec::new(), Vec::new());
+            let mut invocation: HashMap<&str, u32> = HashMap::new();
+            for &i in &order {
+                let r = &records[i as usize];
+                let s = start_us(r);
+                let inv = r.header("amz-sdk-invocation-id");
+                let free = |c: &u32| end[*c as usize] <= s;
+                let pick = inv
+                    .and_then(|v| invocation.get(v).copied())
+                    .filter(free)
+                    .or_else(|| match longest_free {
+                        false => chains.range(..=(s, u32::MAX)).next_back().map(|c| c.1),
+                        true => chains.first().filter(|c| c.0 <= s).map(|c| c.1),
+                    });
+                let c = match pick {
+                    Some(c) => {
+                        chains.remove(&(end[c as usize], c));
+                        pred[i as usize] = last[c as usize];
+                        c
+                    }
+                    None => {
+                        end.push(0);
+                        last.push(NONE);
+                        end.len() as u32 - 1
+                    }
+                };
+                end[c as usize] = ends_at(r);
+                last[c as usize] = i;
+                chains.insert((ends_at(r), c));
+                if let Some(v) = inv {
+                    invocation.insert(v, c);
+                }
+            }
+            pred
+        };
+        let best = way(false);
+        let other = way(true);
+        let other = if other == best { Vec::new() } else { other };
+        Chains {
+            order,
+            after,
+            quiet,
+            ways: [best, other],
+        }
+    }
+
+    /// The run replayed without the requests `part` takes away (all of a
+    /// request, 1; its round trip alone, the part before its first byte):
+    /// each chain timed again, a request starting as long after the one it
+    /// follows as it did (the program's own work between requests kept),
+    /// what it took less the part that goes. What the run's last answer
+    /// comes earlier by, in ms, the two ways, the least first: no more
+    /// requests at once than the chains, the most the run had in flight.
+    /// None when the two ways are too far apart to say ([`AMBIGUOUS`]).
+    pub(crate) fn replayed(
+        &self,
+        records: &[Record],
+        part: &dyn Fn(usize) -> f64,
+    ) -> Option<(f64, f64)> {
+        let one = self.retimed(records, &self.ways[0], part);
+        let two = match self.ways[1].is_empty() {
+            true => one,
+            false => self.retimed(records, &self.ways[1], part),
+        };
+        let (low, high) = (one.min(two), one.max(two));
+        (high - low <= (AMBIGUOUS * high).max(1.0)).then_some((low, high))
+    }
+
+    fn retimed(&self, records: &[Record], pred: &[u32], part: &dyn Fn(usize) -> f64) -> f64 {
+        let mut new_end = vec![0f64; records.len()];
+        let (mut last_new, mut last_end) = (f64::MIN, i64::MIN);
+        for &i in &self.order {
+            let i = i as usize;
+            let r = &records[i];
+            let (s, e) = (start_us(r), ends_at(r));
+            let from = match pred[i] {
+                NONE => self.after[i],
+                p => p,
+            };
+            // started with none in flight, it waited for all before it: the
+            // program's own work since the last answer is what it follows
+            let at = match (self.quiet[i], from) {
+                (true, _) => last_new + (s - last_end) as f64,
+                (false, NONE) => s as f64,
+                (false, f) => new_end[f as usize] + (s - ends_at(&records[f as usize])) as f64,
+            };
+            new_end[i] = at + (e - s) as f64 * (1.0 - part(i).clamp(0.0, 1.0));
+            last_new = last_new.max(new_end[i]);
+            last_end = last_end.max(e);
+        }
+        match last_end {
+            i64::MIN => 0.0,
+            _ => ((last_end as f64 - last_new) / 1000.0).max(0.0),
+        }
+    }
 }
 
 /// The time with at least `k` requests in flight, in ms.
@@ -980,30 +1122,68 @@ mod tests {
     }
 
     #[test]
-    fn a_replay_takes_away_only_the_moments_its_requests_were_alone() {
-        // 0–100 ms one request alone; 100–200 two at once; 200–300 the second alone
-        let records = vec![rec(1, 0, 200.0, None), rec(2, 100, 200.0, None)];
-        let o = Orders::of(&records);
-        // without the first: its first 100 ms alone go, the 100 shared stay
-        let first = alone_ms(&records, &o, &|i| (i == 0) as u8 as f64);
-        assert!((first - 100.0).abs() < 1e-6, "{first}");
-        // without both: all 300 ms
-        assert!((alone_ms(&records, &o, &|_| 1.0) - 300.0).abs() < 1e-6);
-        // without the first's round trip alone (a third of its time), its alone moments a third each
-        let part = alone_ms(&records, &o, &|i| if i == 0 { 1.0 / 3.0 } else { 0.0 });
-        assert!((part - 100.0 / 3.0).abs() < 1e-6, "{part}");
-        // and no more than its part of the waiting (150 ms: 100 alone, half of 100)
-        let waits = crate::profile::waits_ms(&records);
-        assert!(first <= waits[0] + 1e-6);
+    fn a_replay_times_each_chain_again_without_the_requests_that_go() {
+        let replayed = |records: &[Record], part: &dyn Fn(usize) -> f64| {
+            Chains::of(records, &Orders::of(records)).replayed(records, part)
+        };
+        // one after another, 10 ms of the program's own between: without the
+        // second, the run's last answer comes its 100 ms earlier
+        let one = vec![
+            rec(1, 0, 100.0, None),
+            rec(2, 110, 100.0, None),
+            rec(3, 220, 100.0, None),
+        ];
+        assert_eq!(
+            replayed(&one, &|i| (i == 1) as u8 as f64),
+            Some((100.0, 100.0))
+        );
+        // its round trip alone (a third of it)
+        let (low, _) = replayed(&one, &|i| if i == 1 { 1.0 / 3.0 } else { 0.0 }).unwrap();
+        assert!((low - 100.0 / 3.0).abs() < 1e-3, "{low}");
+        // two at once from the start: neither waited for the other, the run
+        // ends with the one that stays
+        let two = vec![rec(1, 0, 200.0, None), rec(2, 100, 200.0, None)];
+        assert_eq!(replayed(&two, &|i| (i == 0) as u8 as f64), Some((0.0, 0.0)));
+        assert_eq!(
+            replayed(&two, &|i| (i == 1) as u8 as f64),
+            Some((100.0, 100.0))
+        );
         // out of order, the same
-        let swapped = vec![records[1].clone(), records[0].clone()];
-        let o = Orders::of(&swapped);
-        let again = alone_ms(&swapped, &o, &|i| (i == 1) as u8 as f64);
-        assert!((again - 100.0).abs() < 1e-6, "{again}");
-        // a request that took no time is in no moment
+        let swapped = vec![two[1].clone(), two[0].clone()];
+        assert_eq!(
+            replayed(&swapped, &|i| (i == 0) as u8 as f64),
+            Some((100.0, 100.0))
+        );
+        // two workers opened after a first request: they follow it
+        let fork = vec![
+            rec(1, 0, 100.0, None),
+            rec(2, 101, 50.0, None),
+            rec(3, 102, 50.0, None),
+        ];
+        assert_eq!(
+            replayed(&fork, &|i| (i == 0) as u8 as f64),
+            Some((100.0, 100.0))
+        );
+        // an SDK's retry follows its first attempt, whichever was answered last
+        let mut retry = vec![
+            rec(1, 0, 10.0, None),
+            rec(2, 0, 30.0, None),
+            rec(3, 40, 10.0, None),
+        ];
+        for i in [0, 2] {
+            retry[i]
+                .lists_mut()
+                .request_headers
+                .push(reqlog::Header::new("amz-sdk-invocation-id", "a"));
+        }
+        // without the first attempt, its retry comes 10 ms earlier, still after the 30 ms one
+        assert_eq!(
+            replayed(&retry, &|i| (i == 0) as u8 as f64),
+            Some((0.0, 0.0))
+        );
+        // a request that took no time is timed as none
         let zero = vec![rec(1, 0, 0.0, None), rec(2, 0, 10.0, None)];
-        let o = Orders::of(&zero);
-        assert!((alone_ms(&zero, &o, &|_| 1.0) - 10.0).abs() < 1e-6);
+        assert_eq!(replayed(&zero, &|_| 1.0), Some((10.0, 10.0)));
     }
 
     fn profile_of(records: &[Record]) -> Profile {

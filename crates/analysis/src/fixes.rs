@@ -1123,8 +1123,9 @@ pub struct WhatIf {
     /// attributed ([`crate::depth::DERIVED`]).
     pub basis: &'static str,
     /// The time the run replayed without them is shorter by, the least and
-    /// the most (the waiting saved): modelled. None when its times are not
-    /// known or it saves no time.
+    /// the most, its chains of requests timed again ([`crate::depth::Chains`]):
+    /// modelled. None when its times are not known, it saves no time, or
+    /// its chains cannot be told.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub simulated: Option<crate::depth::Range>,
 }
@@ -1139,9 +1140,11 @@ pub struct Reckoning<'a> {
     pub timed: bool,
     pub(crate) by_id: crate::episode::RecordsById<'a>,
     pub(crate) waits: Vec<f64>,
-    /// Its timeline's order, for a replay of it without some requests
-    /// ([`crate::depth::alone_ms`]): none when its times are not known.
+    /// Its timeline's order: none when its times are not known.
     pub(crate) orders: Option<crate::depth::Orders>,
+    /// Its chains of requests, for a replay of it without some requests
+    /// ([`crate::depth::Chains`]): inferred when first asked.
+    chains: std::sync::OnceLock<crate::depth::Chains>,
 }
 
 impl<'a> Reckoning<'a> {
@@ -1156,6 +1159,7 @@ impl<'a> Reckoning<'a> {
                 false => Vec::new(),
             },
             orders: timed.then(|| crate::depth::Orders::of(records)),
+            chains: std::sync::OnceLock::new(),
         }
     }
 
@@ -1169,16 +1173,20 @@ impl<'a> Reckoning<'a> {
         }
     }
 
-    /// The least the run replayed without the requests at `gone` (their
-    /// places, sorted, each with the part of it that goes) is shorter by,
-    /// in ms ([`crate::depth::alone_ms`]): none when its times are not known.
-    fn replayed(&self, gone: &[(u32, f32)]) -> Option<f64> {
+    /// What the run replayed without the requests at `gone` (their places,
+    /// sorted, each with the part of it that goes) is shorter by, in ms, the
+    /// least and the most ([`crate::depth::Chains::replayed`]): none when its
+    /// times are not known or its chains cannot be told.
+    fn replayed(&self, gone: &[(u32, f32)]) -> Option<(f64, f64)> {
         let orders = self.orders.as_ref()?;
+        let chains = self
+            .chains
+            .get_or_init(|| crate::depth::Chains::of(self.records, orders));
         let part = |i: usize| {
             gone.binary_search_by_key(&(i as u32), |g| g.0)
                 .map_or(0.0, |at| gone[at].1 as f64)
         };
-        Some(crate::depth::alone_ms(self.records, orders, &part))
+        chains.replayed(self.records, &part)
     }
 
     /// The time the run saves without these requests: their parts of its
@@ -1254,7 +1262,7 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
                     false => r.waited(gone),
                 };
                 o.saves_ms = (ms.min(r.profile.waiting_ms) * 10.0).round() / 10.0;
-                // replayed without them: the moments they alone were in flight
+                // replayed without them: their chains timed again
                 let mut gone: Vec<(u32, f32)> = o
                     .saved_ids
                     .iter()
@@ -1267,7 +1275,7 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
                 o.simulated = r
                     .replayed(&gone)
                     .filter(|_| o.saves_ms > 0.0)
-                    .map(|low| crate::depth::Range::ms(low, o.saves_ms));
+                    .map(|(low, high)| crate::depth::Range::ms(low, high));
             }
             if let Some(s) = time_saved(o.saves_ms, r.profile.wall_ms) {
                 o.saving_text = Some(s.en());
@@ -1341,7 +1349,7 @@ pub struct Diagnosis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basis: Option<&'static str>,
     /// The time the run replayed without its requests is shorter by, the
-    /// least and the most (`saves_ms`): modelled ([`what_if`]'s).
+    /// least and the most: modelled ([`what_if`]'s).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub simulated: Option<crate::depth::Range>,
     /// The saving said: time of the run, money beside it from a cent (a
@@ -1808,8 +1816,8 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
                 false => *w,
             })
             .sum::<f64>();
-    // the run replayed without them: the least it is shorter by
-    let mut least = timed
+    // the run replayed without them: what it is shorter by, the least and the most
+    let mut replayed = timed
         .then(|| {
             let parts: Vec<(u32, f32)> = marks
                 .iter()
@@ -1836,9 +1844,10 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
             continue;
         }
         waiting -= ms.min(waiting.max(0.0));
-        // (its own least, in the same part)
-        if let (Some(l), Some(own)) = (least.as_mut(), o.simulated) {
-            *l += own.low * ms / o.saves_ms.max(1e-9);
+        // (its own range, in the same part)
+        if let (Some((low, high)), Some(own)) = (replayed.as_mut(), o.simulated) {
+            *low += own.low * ms / o.saves_ms.max(1e-9);
+            *high += own.high * ms / o.saves_ms.max(1e-9);
         }
         counted.push(o);
     }
@@ -1870,9 +1879,9 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
         .map(crate::profile::out_bytes)
         .sum();
     let waiting = waiting.clamp(0.0, profile.waiting_ms);
-    let simulated = least
+    let simulated = replayed
         .filter(|_| profile.waiting_ms - waiting > 0.0)
-        .map(|low| crate::depth::Range::ms(low, profile.waiting_ms - waiting));
+        .map(|(low, high)| crate::depth::Range::ms(low, high));
     Some(WhatIf {
         simulated,
         basis: crate::depth::DERIVED,
