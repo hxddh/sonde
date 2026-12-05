@@ -224,11 +224,14 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
     // what it wrote and could not remove is a failure, whatever the answers
     Ok(if left_behind {
         70
-    } else if c.differ() > 0 {
-        2
     } else {
-        0
+        replay_exit(0, c.differ(), usize::from(breaks(&relied, &ep)))
     })
+}
+
+/// Whether the program will not run on `store` as it is (its fit).
+fn breaks(relied: &[probes::relies::Relied], store: &str) -> bool {
+    probes::relies::fit(relied, store).is_some_and(|f| f.fit == probes::relies::Fits::Breaks)
 }
 
 /// One run replayed on several stores at once: each answers under its
@@ -399,7 +402,11 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
             eprintln!("{id}: {}", path.display());
         }
     }
-    Ok(replay_exit(failed, differ_total))
+    let broke = stores
+        .iter()
+        .filter(|(id, _, _, _, relied)| breaks(relied, id))
+        .count();
+    Ok(replay_exit(failed, differ_total, broke))
 }
 
 /// What a dry run adds to the plan: the stand-ins written first, and the
@@ -546,12 +553,14 @@ fn cost_line(costs: &[serde_json::Value]) -> String {
         + " (requests, at each store's prices)"
 }
 
-/// What a replay on several stores exits with: a store it could not be
-/// replayed on is a failure (70), whatever the others answered; answers
-/// that differ are 2.
-fn replay_exit(failed: usize, differ: usize) -> i32 {
+/// What a replay exits with: a store it could not be replayed on is a
+/// failure (70), whatever the others answered; a store the program will not
+/// run on as it is, 1 (as a probe that failed); answers that differ, 2.
+fn replay_exit(failed: usize, differ: usize, broke: usize) -> i32 {
     if failed > 0 {
         70
+    } else if broke > 0 {
+        1
     } else if differ > 0 {
         2
     } else {
@@ -667,9 +676,10 @@ mod tests {
 
     #[test]
     fn a_replay_that_failed_on_a_store_does_not_exit_as_if_all_agreed() {
-        assert_eq!(replay_exit(0, 0), 0);
-        assert_eq!(replay_exit(0, 3), 2);
-        assert_eq!(replay_exit(1, 0), 70);
-        assert_eq!(replay_exit(2, 3), 70);
+        assert_eq!(replay_exit(0, 0, 0), 0);
+        assert_eq!(replay_exit(0, 3, 0), 2);
+        assert_eq!(replay_exit(0, 3, 1), 1);
+        assert_eq!(replay_exit(1, 0, 0), 70);
+        assert_eq!(replay_exit(2, 3, 1), 70);
     }
 }
