@@ -744,14 +744,15 @@ fn edit_of(path: &str, identity: &str) -> Result<Option<sonde_analysis::fixedit:
 /// written: a run of no program of its own, sonde's own demo job, a run
 /// that failed or sent nothing, recorded where this machine has no folder,
 /// a folder whose `sonde.toml` is another program's, or a file the run
-/// changes nothing of.
-type TomlPlan = (PathBuf, Option<String>, String);
+/// changes nothing of. With it, whether the run becomes its program's
+/// baseline as it is written (one with none yet: as `check --init` sets it).
+type TomlPlan = (PathBuf, Option<String>, String, bool);
 fn toml_plan_of(path: &str) -> Result<Option<TomlPlan>, String> {
     let Some(header) = header_of(Path::new(path)) else {
         return Ok(None);
     };
     if sonde_analysis::program::key_of(&header).is_none()
-        || header.command.as_deref() == Some(sonde_core::tour::COMMAND)
+        || sonde_core::tour::is_tour(header.command.as_deref())
         || sonde_analysis::fixloop::failed(Path::new(path)).is_some()
     {
         return Ok(None);
@@ -795,9 +796,26 @@ fn toml_plan_of(path: &str) -> Result<Option<TomlPlan>, String> {
         .unwrap_or_default();
     sonde_analysis::program::mark_expected(&mut ob, &check.expect);
     let tolerance = check.tolerance.unwrap_or(10.0);
-    let init = sonde_analysis::program::init_file(&rp, &ob, &header, tolerance);
+    // held as `check --init` holds it: to the program's baseline (this run,
+    // where it has none yet), one text for both
+    let base = sonde_analysis::program::key_of(&header)
+        .and_then(|k| baselines().get(&k).cloned())
+        .map(|name| sonde().paths().runs().join(name))
+        .filter(|p| p.is_file());
+    // (a run that cannot be a baseline, a file from elsewhere, is held to
+    // the one the program is given later)
+    let settable = own_run(path).is_ok()
+        || opened_in_place(&sonde().paths().runs(), Path::new(path)).is_some();
+    let held = match &base {
+        None if settable => sonde_analysis::program::Held::Set,
+        _ => sonde_analysis::program::Held::Baseline,
+    };
+    let base_point = base.as_deref().and_then(run_point);
+    let init =
+        sonde_analysis::program::init_file(&rp, base_point.as_ref(), &ob, &header, tolerance, held);
+    let set = held == sonde_analysis::program::Held::Set;
     Ok(match found {
-        None => Some((dir.join("sonde.toml"), None, init.text)),
+        None => Some((dir.join("sonde.toml"), None, init.text, set)),
         Some(f) => {
             let before = std::fs::read_to_string(&f).map_err(err_msg)?;
             let loose = check
@@ -805,7 +823,7 @@ fn toml_plan_of(path: &str) -> Result<Option<TomlPlan>, String> {
                 .map(|k| sonde_analysis::program::loose(&ob, &k))
                 .unwrap_or_default();
             sonde_analysis::program::init_change(&before, &init, &loose)
-                .map(|after| (f, Some(before), after))
+                .map(|after| (f, Some(before), after, set))
         }
     })
 }
@@ -3258,7 +3276,7 @@ impl Runs {
     pub async fn toml_plan(path: String) -> Result<JsonValue, String> {
         tokio::task::spawn_blocking(move || {
             Ok(match toml_plan_of(&path)? {
-                Some((file, before, after)) => json!({
+                Some((file, before, after, _)) => json!({
                     "file": file.to_string_lossy(),
                     "place": home_short(&file),
                     "before": before,
@@ -3282,8 +3300,8 @@ impl Runs {
         after: String,
     ) -> Result<JsonValue, String> {
         tokio::task::spawn_blocking(move || {
-            let (f, b, a) = toml_plan_of(&path)?
-                .filter(|(f, b, a)| f == Path::new(&file) && *b == before && *a == after)
+            let (f, b, a, set) = toml_plan_of(&path)?
+                .filter(|(f, b, a, _)| f == Path::new(&file) && *b == before && *a == after)
                 .ok_or_else(|| err_msg("the file has changed since it was shown: not written"))?;
             // (a new file that appeared meanwhile is not written over)
             if b.is_none() && f.exists() {
@@ -3293,6 +3311,10 @@ impl Runs {
             }
             sonde_analysis::fixedit::write_whole(&f, &a)
                 .map_err(|e| err_msg(format!("{}: {e}", f.display())))?;
+            // the program's baseline, this run, where it had none (as `check --init`)
+            if set {
+                Runs::set_baseline(path.clone(), true)?;
+            }
             Ok(json!({ "file": f.to_string_lossy(), "place": home_short(&f) }))
         })
         .await

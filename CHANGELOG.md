@@ -31,9 +31,16 @@ What breaks, and why this is a major:
 - **`check --init` holds a program's run to its baseline** (`baseline = "auto"`, set when it has none) and writes
   no `max-requests` or `max-errors` repeating it (`maxRequests` is the baseline's); a run of no program keeps them.
 - **`runArgs` and `verify` say `-e demo`**, not `--demo`.
+- **`check --set-baseline` sets the baseline and stops** (exit 0, nothing on stdout): it no longer checks the run
+  too, so a budget given with it is not checked. Check the run with `sonde check` after it.
+- **`headroom[].reference` is the median rate the prefix was throttled at**, per kind, from 3 throttles (was the
+  fewest started in the second before a throttle); with fewer, S3's published rates. `headroom[].of` is the kind
+  most throttled (was the one nearer its limit).
 
 And:
 
+- History's "Write sonde.toml…" and `check --init` write one file for a run (the run the program's baseline where
+  it has none), and both refuse a tour's run, the app's or `sonde run --demo`'s.
 - A run's time is the program's, start to exit, everywhere: a finding's saving (≈X of Y), the replay, since and
   `runs` agree, and `run` and `show` of one file say the same figure; an imported run says its request span once.
 - A fixed finding's time is said as attributed, not predicted.
@@ -44,7 +51,7 @@ And:
   warning and the plan is ranked by money, then requests.
 - Small files written one PUT each are found whatever their folders (`out/part-{n}/rec.json`); two config files are
   not.
-- `check --init`'s findings and warnings are one row in text; `--set-baseline` says only what it set.
+- `check`'s findings and warnings are one row in text.
 - `sonde show`, `check` and the app read runs that re-read a footer or re-list prefixes between writes in linear
   time (400 thousand requests: 2–4 s, was 30–37 s); comparing a run of many prefixes each listed twice holds less
   than half the memory (409 MiB, was 962). `sonde import` streams an OpenTelemetry trace of one document (300
@@ -117,6 +124,11 @@ And:
 - 变更（不兼容）：`check --init` 以基线约束程序的运行（`baseline = "auto"`，没有基线时设定），不再写入与之重复的 `max-requests`
   或 `max-errors`（`maxRequests` 即基线的上限）；没有程序的运行仍会写入。
 - 变更（不兼容）：`runArgs` 与 `verify` 写作 `-e demo`，而非 `--demo`。
+- 变更（不兼容）：`check --set-baseline` 只设定基线后即结束（退出 0，stdout 无输出），不再同时检查运行，与之同给的预算不会被检查；
+  之后请用 `sonde check` 检查运行。
+- 变更（不兼容）：`headroom[].reference` 为该前缀被限流时速率的中位数（按请求种类，至少 3 次限流；原为限流前一秒内开始的最少请求数），
+  不足 3 次时用 S3 公布的速率；`headroom[].of` 为被限流最多的种类（原为更接近上限的种类）。
+- 变更：应用的“写入 sonde.toml…”与 `check --init` 对同一运行写出同一文件，两者都拒绝导览的运行。
 - 变更：一次运行的时间处处是程序从启动到退出的时间：发现的节省（约 X，占 Y）、重放、与上次相比和 `runs` 一致，同一文件的 `run`
   与 `show` 给出同一数字；导入的运行只说一次其请求跨度。
 - 变更：已修复发现的时间标为“归因”，而非“预计”。
@@ -124,7 +136,7 @@ And:
   同时进行的请求数。s5cmd 的 `--numworkers` 取其最多同时进行数的一半。
 - 变更：在演示存储上（其耗时仅供参考，只在时间行说一次），串行请求不是警告，计划按费用、再按请求数排序。
 - 变更：逐个 PUT 写入的小文件无论在哪个文件夹都能发现（`out/part-{n}/rec.json`）；两个配置文件不算。
-- 变更：`check --init` 的发现与警告在文本中合为一行；`--set-baseline` 只说明设定了什么。
+- 变更：`check` 的发现与警告在文本中合为一行。
 - 变更：`sonde show`、`check` 和应用读取在写入之间反复读取 footer 或反复列举前缀的运行，耗时与请求数成线性（40 万个请求 2–4 秒，
   以前 30–37 秒）；比较许多前缀各被列举两次的运行，内存不到以前的一半（409 MiB，以前 962）。`sonde import` 以流式读取单个文档的
   OpenTelemetry trace（30 万个 span 占 128 MiB，以前 4.4 GiB），`--help` 写明了该格式。

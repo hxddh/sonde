@@ -3196,6 +3196,42 @@ fn check_init_names_the_action_at_this_major_version() {
     );
 }
 
+/// 35.0's review: `--init` on a later run of a program with a baseline said
+/// the later run's limit (`maxRequests`), not the baseline's that `check`
+/// holds it to.
+#[test]
+fn check_init_says_the_baseline_s_limit() {
+    let t = tempfile::tempdir().unwrap();
+    let init = |t: &Path| {
+        let c = sonde_in(t, t, &["check", "--init", "-f", "json"]);
+        assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+        let doc: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
+        let toml = std::fs::read_to_string(t.join("sonde.toml")).unwrap();
+        std::fs::remove_file(t.join("sonde.toml")).unwrap();
+        (doc["maxRequests"].as_u64().unwrap(), toml)
+    };
+    let r = sonde_in(
+        t.path(),
+        t.path(),
+        &[&["run", "--demo", "--"][..], &one_request(t.path())].concat(),
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    // the first run: the program's baseline, set by --init
+    let (first, toml) = init(t.path());
+    assert!(
+        toml.contains("set by --init") && !toml.contains("max-requests ="),
+        "{toml}"
+    );
+    // a later run of the same program, sending twelve times as many
+    let line = std::fs::read_to_string(t.path().join("get.sh")).unwrap();
+    std::fs::write(t.path().join("get.sh"), line.repeat(12)).unwrap();
+    let r = sonde_in(t.path(), t.path(), &["run", "--demo", "--", "sh", "get.sh"]);
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    let (later, toml) = init(t.path());
+    assert_eq!(later, first, "held to the baseline's figures");
+    assert!(toml.contains("the baseline set for the program"), "{toml}");
+}
+
 /// 34.8.0's review: `check --init` wrote a command's secret into the step
 /// and the `sonde.toml`, both made to be committed.
 #[test]

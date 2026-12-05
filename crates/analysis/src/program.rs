@@ -1493,18 +1493,40 @@ pub struct InitFile {
     pub wrong: Vec<(String, String)>,
 }
 
+/// What a program's runs are held to once its `sonde.toml` is written
+/// ([`init_file`]): its baseline (this run, set as the file is written; or
+/// the one it has), or, for a run of no program, a budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// The program has no baseline: this run becomes it.
+    Set,
+    /// The program's baseline, set before.
+    Baseline,
+    /// A budget: the run is no program's, which has no baseline.
+    Budget,
+}
+
 /// The `sonde.toml` a run passes, with room to grow (`tolerance`, a
 /// percent), its findings known: what `sonde check --init` writes and the
-/// app shows before it writes it. A demo run's finding made of its times
-/// alone is not held (`check` does not hold it either).
+/// app shows before it writes it, one text for both. `base` is the
+/// program's baseline run when it has one ([`Held::Baseline`]): the most a
+/// later run may send is the baseline's with room. A demo run's finding
+/// made of its times alone is not held (`check` does not hold it either).
 pub fn init_file(
     run: &RunPoint,
+    base: Option<&RunPoint>,
     findings: &[Observation],
     header: &crate::run::RunHeader,
     tolerance: f64,
+    held_to: Held,
 ) -> InitFile {
     let grow = 1.0 + tolerance / 100.0;
-    let max_requests = (run.requests as f64 * grow).ceil() as u64;
+    // the most a later run may send: as its baseline holds it, or a budget
+    let max_requests = match held_to {
+        Held::Budget => (run.requests as f64 * grow).ceil() as u64,
+        Held::Set => baseline_limits(run, tolerance / 100.0).requests as u64,
+        Held::Baseline => baseline_limits(base.unwrap_or(run), tolerance / 100.0).requests as u64,
+    };
     // whole figures a person reads and edits
     let waiting = timing_limit(run.waiting_ms, tolerance / 100.0).ceil();
     let held: Vec<_> = findings
@@ -1546,19 +1568,32 @@ pub fn init_file(
             String::new(),
         ]);
     }
-    text.extend([
-        "[check]".into(),
-        format!("max-requests = {max_requests}"),
-        // time moves from one identical run to the next: a limit made from
-        // one run fails the next one in two. Left for a person to set
-        format!(
-            "# max-waiting = \"{waiting}ms\"   # measured {}: time varies run to run, set it with room",
-            ms_text(run.waiting_ms)
-        ),
+    // a program's runs are held to its baseline (requests, cost and
+    // errors, with the tolerance of room): a budget of the same figures
+    // would say each twice. A run of no program has no baseline: a budget
+    let budget = held_to == Held::Budget;
+    text.push("[check]".into());
+    if budget {
+        text.push(format!("max-requests = {max_requests}"));
+    }
+    // time moves from one identical run to the next: a limit made from
+    // one run fails the next one in two. Left for a person to set
+    text.push(format!(
+        "# max-waiting = \"{waiting}ms\"   # measured {}: time varies run to run, set it with room",
+        ms_text(run.waiting_ms)
+    ));
+    if budget {
         // failures after retries are no finding: held to the run's own
-        format!("max-errors = {}", run.errors),
-        // (with none set yet, `check` says so and holds the budget)
-        "baseline = \"auto\"   # the baseline set for the program (in the app, or --set-baseline)".into(),
+        text.push(format!("max-errors = {}", run.errors));
+    }
+    if tolerance != 10.0 {
+        text.push(format!("tolerance = {tolerance}"));
+    }
+    text.extend([
+        match held_to {
+            Held::Set => "baseline = \"auto\"   # the program's baseline: this run, set by --init (--set-baseline sets another)".to_string(),
+            _ => "baseline = \"auto\"   # the baseline set for the program (in the app, or --set-baseline)".to_string(),
+        },
         "# baseline = \"https://…/main.sonde\"   # or the main branch's run, kept by CI".into(),
         String::new(),
         "# The run's findings, each with its count: a run with another, or more of one, fails.".into(),
