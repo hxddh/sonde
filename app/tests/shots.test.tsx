@@ -233,6 +233,8 @@ for (const v of variants) {
       }
       if (!opened()) {
         const node = app.accessibility(asked);
+        // (what was on screen, kept beside the pictures: CI uploads them)
+        await app.screenshot(`${dir}/${v.name}-zz-not-opened.png`).catch(() => {});
         throw new Error(`${asked} (${name}) pressed 6 times and not opened: selected ${node?.selected ?? "?"}, the header ${app.texts().some((x) => x.includes(header)) ? "says" : "does not say"} ${header}`);
       }
       if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
