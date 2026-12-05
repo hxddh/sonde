@@ -105,9 +105,27 @@ for (const v of variants) {
         was = now;
       }
     };
+    // the window held at the variant's size: on GTK it can shrink as the app lays itself out anew, a few dozen points
+    // at a time (docs/dev/nsh-issues.md; 35.0's zh tours, down to 1024 × 564), and a size asked for comes a few frames
+    // later, so it is asked for until the window's picture is as large as its first
+    const size = (png: Uint8Array) => {
+      const at = (i: number) => ((png[i] << 24) | (png[i + 1] << 16) | (png[i + 2] << 8) | png[i + 3]) >>> 0;
+      return [at(16), at(20)];
+    };
+    await settle();
+    const full = size(await app.screenshot());
+    const hold = async () => {
+      for (let n = 0; n < 10; n++) {
+        const [w, h] = size(await app.screenshot());
+        if (w >= full[0] - 2 && h >= full[1] - 2) return;
+        await app.setViewport(width, height).catch(() => {});
+        await settle();
+      }
+    };
     // (`hovered`: the picture is of what the pointer is over, a slice's tooltip, which shows once the pointer has
     // rested on it for the tooltip's own delay: a duration the app lets pass, not a state to wait for)
     const shot = async (name: string, hovered = false) => {
+      await hold();
       if (!hovered) await rest();
       else await app.wait(450);
       await settle();
@@ -205,10 +223,9 @@ for (const v of variants) {
     // Opened is the run asked for, by its identity: its row (run-<i>, the first whose text is the name) selected, and
     // the header saying its command. A press that did not take (the list settling under it, the row moved out of
     // view; 4% of CI's Linux tours showed the run before still) is made again, the row brought into view first.
-    // (on GTK the window can shrink as the app lays itself out anew, docs/dev/nsh-issues.md: each try asks for the
-    // variant's size again, so the row pressed is where the list says it is)
+    // (the window held at its size first, each try: the row pressed is where the list says it is)
     const openRow = async (name: string, header: string) => {
-      await app.setViewport(width, height).catch(() => {});
+      await hold();
       await go("runs");
       if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
       const label = `text:${name}`;
@@ -225,8 +242,7 @@ for (const v of variants) {
       const opened = () => app.accessibility(asked)?.selected === true && app.shows("id:run-summary") && app.texts().some((x) => x.includes(header));
       for (let n = 0; n < 6 && !opened(); n++) {
         // (in view: a row the list moved past its edge is scrolled back to the list's middle)
-        await app.setViewport(width, height).catch(() => {});
-        await settle();
+        await hold();
         const at = app.layout(asked);
         const list = app.layout("id:run-list");
         if (at && list && (at.clipped || at.y < list.y || at.y + at.height > list.y + list.height)) {
@@ -506,13 +522,10 @@ for (const v of variants) {
     };
     await top();
     const narrow = !app.shows("id:signal-bytes");
-    // (Linux's window can shrink as the sidebar goes and the header's chips are pressed, now and then, a few dozen
-    // points each time, until a run's row is out of its reach (35.0's zh tours): held at the variant's size)
-    const fit = () => app.setViewport(width, height).catch(() => {});
     if (narrow) {
       await app.keyboard.press("mod+b");
       await app.waitFor("id:sidebar", { state: "gone" });
-      await fit();
+      await hold();
       await settle();
       await top();
     }
@@ -520,16 +533,16 @@ for (const v of variants) {
       throw new Error("the bytes signal is not in the run's header, the sidebar put away: its chart cannot be opened from it");
     });
     await app.press("id:signal-bytes");
-    await fit();
+    await hold();
     await charts("03n-bytes");
     // (errors from the same header, before the sidebar comes back: its return lays the pane out anew)
     await app.press("id:signal-errors");
-    await fit();
+    await hold();
     await charts("03o-errors");
     if (narrow) {
       await app.keyboard.press("mod+b");
       await app.waitFor("id:sidebar");
-      await fit();
+      await hold();
     }
     // the same program run twice, before and after its fix: did it work? The committed run after it, on its History,
     // against the one before (the headline's since pressed where it is shown, else the History tab)
