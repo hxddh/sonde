@@ -7,7 +7,7 @@ pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let total = ctx.total;
     // the HEADs `obs.headget` pairs with a GET are its own
     let paired = &ctx.headget().paired;
-    let Writes { writes, by_key } = ctx.writes();
+    let writes = ctx.writes();
     let place = |i: &u32| ctx.place(i);
     // the same key read again and again, and the same each time: what a
     // cache would answer as the store did (counted by the records' own
@@ -34,7 +34,7 @@ pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         if group.len() < ctx.at(10, 2) {
             continue;
         }
-        let stretches = unchanging(records, group, writes, by_key);
+        let stretches = unchanging(records, group, writes);
         let heads = !stretches.is_empty() && stretches.iter().all(|s| s.1);
         let stretches: Vec<Vec<u64>> = stretches
             .into_iter()
@@ -92,7 +92,7 @@ pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
 }
 
 /// The stretches of one key's reads (`group`, by place) between its writes
-/// (`writes` and, by key, `by_key`) that a copy kept from each stretch's
+/// ([`Writes`]) that a copy kept from each stretch's
 /// first read would answer as the store did, each the ids of its reads, of
 /// two reads or more: each read found (no miss), whole (no range or part:
 /// those are the parallel reading of one object), and of one ETag where the
@@ -103,12 +103,7 @@ pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
 /// it). A stretch whose other reads are ranged, of one ETag and one size
 /// (as their Content-Range says it), is its HEADs alone, of two or more
 /// (`true` beside it): what HEAD said kept.
-fn unchanging(
-    records: &[Record],
-    group: &[u32],
-    writes: &std::collections::HashMap<&str, Vec<(Order, &str)>>,
-    by_key: &std::collections::HashMap<&str, Vec<u32>>,
-) -> Vec<(Vec<u64>, bool)> {
+fn unchanging(records: &[Record], group: &[u32], writes: &Writes) -> Vec<(Vec<u64>, bool)> {
     let Some(r) = group.first().map(|i| &records[*i as usize]) else {
         return Vec::new();
     };
@@ -116,22 +111,14 @@ fn unchanging(
         return Vec::new();
     };
     // the key's writes, in time order
-    let of_key: &[u32] = match (writes.get(b), by_key.get(b)) {
-        (Some(w), Some(at)) => {
-            let from = at.partition_point(|i| w[*i as usize].1 < k);
-            let to = at.partition_point(|i| w[*i as usize].1 <= k);
-            &at[from..to]
-        }
-        _ => &[],
-    };
-    let w = writes.get(b);
+    let (w, of_key) = writes.of_key(b, k);
     // each read's stretch: how many of the key's writes were sent before it
     let mut reads: Vec<(usize, Order, &Record)> = group
         .iter()
         .map(|i| &records[*i as usize])
         .map(|r| {
             let at = order_of(r);
-            let stretch = w.map_or(0, |w| of_key.partition_point(|i| w[*i as usize].0 < at));
+            let stretch = of_key.partition_point(|i| w[*i as usize].0 < at);
             (stretch, at, r)
         })
         .collect();

@@ -420,7 +420,8 @@ fn being_recorded(path: &str) -> bool {
 #[derive(Args)]
 pub struct ImportArgs {
     /// An S3 server access log, a CloudTrail file (`{"Records": …}` or one
-    /// event a line), or a HAR; or a folder of them (gzip or plain, folders
+    /// event a line), a HAR, or an OpenTelemetry trace (OTLP JSON:
+    /// `{"resourceSpans": …}` or one a line); or a folder of them (gzip or plain, folders
     /// within too), read in the order of their names into one run. Or
     /// `s3://bucket/prefix` where a store writes its access logs or
     /// CloudTrail files: what arrived since the last import of it (the

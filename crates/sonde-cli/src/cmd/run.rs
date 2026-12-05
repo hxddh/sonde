@@ -137,6 +137,9 @@ async fn listen(
     printer.abort();
     // requests still in flight are recorded before the file is read and packed
     shut_down(&mut started.proxy, SHUTDOWN_GRACE).await;
+    // what finishes after this is not the run's (it is read, packed and put
+    // in its place next): counted, and said at the end
+    started.writer.seal();
     started.writer.flush()?;
     if let Some(lost) = started.writer.not_written() {
         eprintln!("sonde: {lost}");
@@ -152,6 +155,7 @@ async fn listen(
     );
     // finished: compressed to a tenth or less, still a .sonde file
     let file = started.path.clone();
+    said_late(&started.writer);
     drop(started);
     let _ = sonde_analysis::run::compress(&file);
     if rec.out.is_some() {
@@ -956,6 +960,9 @@ async fn run_once(
     };
     // requests still in flight are recorded before the file is read and packed
     shut_down(&mut started.proxy, SHUTDOWN_GRACE).await;
+    // what finishes after this is not the run's (it is read, packed and put
+    // in its place next): counted, and said at the end
+    started.writer.seal();
     started.writer.flush()?;
     if let Some(lost) = started.writer.not_written() {
         eprintln!("sonde: {lost}");
@@ -1062,6 +1069,7 @@ async fn run_once(
     }
     // finished: compressed to a tenth or less, still a .sonde file
     let file = started.path.clone();
+    said_late(&started.writer);
     drop(started);
     let _ = sonde_analysis::run::finish(&file, Some((began_at, wall_ms)));
     if target.is_some() {

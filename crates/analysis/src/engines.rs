@@ -511,7 +511,7 @@ pub fn apply(
 
 /// Files looked at for where a setting is set: the program's own sources
 /// and its config, not what was installed or built beside them.
-const LOCATE_FILES: usize = 4000;
+pub(crate) const LOCATE_FILES: usize = 4000;
 const LOCATE_BYTES: u64 = 512 * 1024;
 const LOCATE_DEPTH: usize = 5;
 
@@ -528,8 +528,10 @@ pub fn example_file(name: &str) -> bool {
 /// path, that path relative to `cwd`, and its text. Not in folders a build
 /// or an install fills (`target`, `node_modules`, a virtualenv, a hidden
 /// one), not an example's copy ([`example_file`]), not a large one; at most
-/// [`LOCATE_FILES`] looked at.
-pub(crate) fn each_file(cwd: &Path, mut f: impl FnMut(&Path, String, &str)) {
+/// [`LOCATE_FILES`] looked at. Whether every file was: false when the
+/// folder has more (what is said of where a setting is not set is then
+/// not known of the files left).
+pub(crate) fn each_file(cwd: &Path, mut f: impl FnMut(&Path, String, &str)) -> bool {
     let mut stack = vec![(cwd.to_path_buf(), 0usize)];
     let mut seen = 0usize;
     while let Some((dir, depth)) = stack.pop() {
@@ -562,7 +564,7 @@ pub(crate) fn each_file(cwd: &Path, mut f: impl FnMut(&Path, String, &str)) {
             }
             seen += 1;
             if seen > LOCATE_FILES {
-                return;
+                return false;
             }
             if e.metadata().map_or(true, |m| m.len() > LOCATE_BYTES) {
                 continue;
@@ -578,6 +580,7 @@ pub(crate) fn each_file(cwd: &Path, mut f: impl FnMut(&Path, String, &str)) {
             f(&e.path(), rel, &text);
         }
     }
+    true
 }
 
 /// Whether `path` is SQL, where `--` begins a comment.

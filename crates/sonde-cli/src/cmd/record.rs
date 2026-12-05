@@ -1009,6 +1009,20 @@ pub(super) async fn shut_down(proxy: &mut Proxy, grace: std::time::Duration) -> 
     drained
 }
 
+/// Says the requests that finished after the recording ended
+/// ([`RunWriter::seal`]): not written, and not in the run.
+pub(super) fn said_late(writer: &RunWriter) {
+    match writer.late() {
+        0 => {}
+        1 => eprintln!(
+            "sonde: 1 request finished after the recording ended: the run does not have it"
+        ),
+        n => eprintln!(
+            "sonde: {n} requests finished after the recording ended: the run does not have them"
+        ),
+    }
+}
+
 pub(super) fn not_drained(grace: std::time::Duration) -> String {
     format!(
         "requests were still in flight {} s after the proxy stopped: the run does not have them",
