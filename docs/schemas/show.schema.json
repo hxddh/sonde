@@ -1555,6 +1555,36 @@
           "type": "string",
           "description": "Display text, not stable: how much the workload changed between two runs of one program with the same command (`objects 120 → 402, 3.4×`), by the objects each asked of: grown by half or more, or shrunk by a third or more below what the first run's findings fixed or less did away with (small files written as fewer). Present only then: what moved is the workload's doing as much as a fix's, and fixed, less and more carry no `savedRequests` or `savedText`."
         },
+        "sdkChanged": {
+          "type": "object",
+          "description": "Present when the SDK that sent most requests (its name and version, from the User-Agent) or the checksum headers sent (`x-amz-checksum-*`, as the AWS SDK names the request's checksum among its user agent's features, `m/U`: CRC32) changed between the two runs: no other header counts (35.0).",
+          "required": ["said", "sends", "stops"],
+          "properties": {
+            "said": {
+              "type": "string",
+              "description": "Display text, not stable: `the SDK changed: boto3 1.35 → 1.36, now sends x-amz-checksum-crc32`."
+            },
+            "sdk": {
+              "type": "array",
+              "description": "The SDK before and after, when it changed.",
+              "prefixItems": [{ "type": "string" }, { "type": "string" }]
+            },
+            "sends": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "The checksum headers the later run sends and the earlier did not (`x-amz-checksum-crc32`)."
+            },
+            "stops": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "The checksum headers the earlier run sent and the later does not."
+            },
+            "fix": {
+              "type": "string",
+              "description": "Present when the later run sends a new checksum header to a store that is not AWS: the setting that sends one only where the operation needs it (`AWS_REQUEST_CHECKSUM_CALCULATION=when_required`, with the SDK's own setting when it is known)."
+            }
+          }
+        },
         "noiseMs": {
           "type": "number",
           "description": "How much the program's wall time varies run to run, in ms: the band two of its runs differ within 19 times in 20, read from its runs before the later one alike in command and findings (no fix between them, up to 5): 2.77 × their range over the range a sample of that many has (1.19 × the range of five, 1.35 of four, 1.64 of three, 2.46 of two); of two, never under a tenth of their time and 50 ms, of three never under half of that. Absent with fewer than two such runs (no band). (33.0: before, the largest move from one of them to the next.)"

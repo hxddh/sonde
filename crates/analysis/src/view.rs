@@ -269,7 +269,7 @@ impl Analysis {
             traces,
         );
         // its time the program's, as the run before's and its head line's
-        run.program_ms = header.program_ms;
+        run.of_header(header);
         crate::fixloop::since_last(dir, path, header, records, run, prices)
     }
 

@@ -2344,6 +2344,15 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
                 md.push_str(&format!("- {f}\n"));
             }
         }
+        // a newer SDK, or one that sends another checksum: a store's
+        // refusal waiting, with the setting that sends none unasked
+        if let Some(d) = &ch.sdk_changed {
+            md.push_str(&format!("\n{}", md_text(&d.said)));
+            if let Some(fix) = &d.fix {
+                md.push_str(&format!("; should the store refuse it: `{fix}`"));
+            }
+            md.push('\n');
+        }
         let kinds: Vec<Vec<String>> = ch
             .groups
             .iter()

@@ -532,6 +532,9 @@ pub(super) fn since_lines(
     if let Some(why) = c.uncounted(true) {
         out.push(paint(&format!("  {}", uncounted_line(&why)), "33", color));
     }
+    if let Some(d) = &c.sdk_changed {
+        out.push(paint(&format!("  {}", sdk_line(d)), "33", color));
+    }
     out.push(format!("  {}", figures_line(c)));
     // what the fixes were predicted to save, against what was measured
     if let Some(k) = c.calibration.as_ref().filter(|k| !k.text.is_empty()) {
@@ -548,6 +551,15 @@ pub(super) fn since_lines(
         None => change_lines(&since.findings, uncounted.as_deref(), color),
     });
     out
+}
+
+/// How the SDK changed between two runs, in a line, with the setting that
+/// keeps a store that is not AWS from refusing a checksum it now sends.
+pub(super) fn sdk_line(d: &sonde_analysis::profile::SdkChange) -> String {
+    match &d.fix {
+        Some(fix) => format!("{}; should the store refuse it: {fix}", d.said),
+        None => d.said.clone(),
+    }
 }
 
 /// The kinds of request that moved between two runs, the largest change
@@ -666,6 +678,7 @@ pub(super) fn since_other(
         traces,
     );
     after.measure(records, &before);
+    after.aws = Some(sonde_analysis::profile::is_aws(&header.url));
     let (kb, ka) = (
         sonde_analysis::program::key_of(&hb),
         sonde_analysis::program::key_of(header),
