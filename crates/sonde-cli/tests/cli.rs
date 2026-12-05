@@ -803,7 +803,7 @@ fn check_init_writes_a_budget_the_run_passes_and_github_annotates_it() {
     );
     let text = std::fs::read_to_string(&cfg).unwrap();
     assert!(
-        text.contains("[check]") && text.contains("max-requests ="),
+        text.contains("[check]") && text.contains("baseline = \"auto\""),
         "{text}"
     );
     // a demo run's finding by its times alone is not written to be held
@@ -1751,10 +1751,13 @@ fn check_init_leaves_the_limits_of_time_for_a_person_to_set() {
         !text.contains("max-p95") && !text.contains("max-cost"),
         "{text}"
     );
+    // the requests and errors are held by the program's baseline (this
+    // run, set by --init): no budget says them again (34.9 wrote both)
     assert!(
-        text.lines().any(|l| l.starts_with("max-requests = ")),
+        !text.contains("max-requests") && !text.contains("max-errors"),
         "{text}"
     );
+    assert!(text.contains("baseline = \"auto\""), "{text}");
     // the file it wrote is one sonde reads
     let c = sonde(t.path(), &["check", "--config", cfg.to_str().unwrap()]);
     assert_eq!(c.status.code(), Some(0), "{}{}", stdout(&c), stderr(&c));

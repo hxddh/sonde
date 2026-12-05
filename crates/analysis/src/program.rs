@@ -1205,6 +1205,26 @@ impl Budget {
     }
 }
 
+/// A check's rows as they are said: a run held both to the findings it
+/// knows (`[check.findings]`) and to its baseline's warnings is said once,
+/// on the findings' row, which fails when either does. JSON keeps both.
+pub fn rows_said(verdicts: &[Verdict]) -> Vec<Verdict> {
+    let warnings = verdicts.iter().find(|v| v.what == "warnings");
+    let findings = verdicts.iter().any(|v| v.what == "findings");
+    verdicts
+        .iter()
+        .filter(|v| !(findings && v.what == "warnings"))
+        .map(|v| match warnings {
+            Some(w) if findings && v.what == "findings" => Verdict {
+                value: v.value.max(w.value),
+                ok: v.ok && w.ok,
+                ..v.clone()
+            },
+            _ => v.clone(),
+        })
+        .collect()
+}
+
 /// A finding made of a run's times alone: requests one after another that
 /// at once would have taken less (`obs.serial`). Not held of a run whose
 /// times are not meaningful ([`Budget::demo_run`]).
@@ -2219,8 +2239,7 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
     }
     // a baseline's rows are said as what changed, below
     let said_below = |v: &Verdict| m.change.is_some() && v.against == "baseline";
-    let failed: Vec<Vec<String>> = c
-        .verdicts
+    let failed: Vec<Vec<String>> = rows_said(&c.verdicts)
         .iter()
         .filter(|v| !v.ok && !said_below(v))
         .map(|v| {
@@ -3475,6 +3494,31 @@ mod tests {
         assert!(!md.contains("| pass"), "{md}");
         // held to a baseline alone, and within it: not "within budget"
         assert!(md.starts_with("### sonde: within its baseline"), "{md}");
+    }
+
+    #[test]
+    fn findings_and_warnings_are_said_on_one_row() {
+        let row = |what, value, ok| Verdict {
+            what,
+            value,
+            limit: 0.0,
+            against: "budget",
+            base: None,
+            ok,
+        };
+        let both = [
+            row("findings", 0.0, true),
+            row("warnings", 2.0, false),
+            row("requests", 9.0, true),
+        ];
+        let said = rows_said(&both);
+        assert_eq!(said.len(), 2);
+        assert_eq!(
+            (said[0].what, said[0].value, said[0].ok),
+            ("findings", 2.0, false)
+        );
+        // warnings alone stay their own row
+        assert_eq!(rows_said(&both[1..]).len(), 2);
     }
 
     #[test]
