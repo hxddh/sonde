@@ -1199,8 +1199,8 @@ impl Budget {
         run: &crate::run::RunHeader,
         base: Option<&crate::run::RunHeader>,
     ) -> Self {
-        self.demo_run = run.endpoint == "demo";
-        self.untimed = self.demo_run || base.is_some_and(|b| b.endpoint == "demo");
+        self.demo_run = crate::summary::indicative(run);
+        self.untimed = self.demo_run || base.is_some_and(crate::summary::indicative);
         self
     }
 }

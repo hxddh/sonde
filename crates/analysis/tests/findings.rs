@@ -620,6 +620,39 @@ fn diagnoses_are_ranked_by_the_time_they_save() {
     assert!(small.keeps_bytes);
 }
 
+/// On the demo store, whose times say little, requests one after another
+/// are no warning and do not come first: the plan is ranked by what it
+/// saves in requests and money (35.0 warned of them, first).
+#[test]
+fn on_the_demo_store_a_finding_of_time_alone_is_no_warning_nor_first() {
+    use sonde_analysis::run::RunHeader;
+    use sonde_analysis::view::Analysis;
+    let mut recs: Vec<Record> = (0..60u64)
+        .map(|i| {
+            rec(
+                i + 1,
+                i as i64 * 101,
+                "GetObject",
+                Some(&format!("data/{i}")),
+                200,
+                100.0,
+            )
+        })
+        .collect();
+    for i in 0..200u64 {
+        recs.push(put(61 + i, 7000 + i as i64 * 3, &format!("out/{i}.json")));
+        recs.last_mut().unwrap().latency_ms = 1.0;
+    }
+    let header = RunHeader::new("demo", "http://demo", "", Some("python3 job.py".into()));
+    let a = Analysis::of_records(&header, &recs, &Default::default());
+    let head = |d: &sonde_analysis::fixes::Diagnosis| a.observations[d.findings[0]].kind.as_str();
+    let order: Vec<&str> = a.diagnoses.iter().map(head).collect();
+    assert_eq!(order, ["obs.small", "obs.serial"], "{order:?}");
+    let serial = &a.diagnoses[1];
+    assert_eq!(serial.level, "info");
+    assert!(a.observations.iter().all(|o| o.level == "info"));
+}
+
 /// The time account: the program's own time, the round trips, and on the
 /// demo store, times said as indicative.
 #[test]

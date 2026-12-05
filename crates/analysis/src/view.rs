@@ -294,8 +294,7 @@ impl Analysis {
         let mut observations = observations_of(header, records, &episodes);
         // (an imported log's times are to the second: its waiting is not known)
         let timed = !header.whole_seconds;
-        let reckoning =
-            crate::fixes::Reckoning::of(records, &profile, timed).program(header.program_ms);
+        let reckoning = crate::fixes::Reckoning::of(records, &profile, timed).on(header);
         crate::fixes::rank_by_saving(&mut observations, &reckoning);
         let shared_notes = shared_notes(&episodes)
             .into_iter()

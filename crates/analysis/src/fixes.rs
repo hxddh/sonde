@@ -1138,6 +1138,9 @@ pub struct Reckoning<'a> {
     pub profile: &'a Profile,
     /// Whether the run's times are known: an imported log's are to the second.
     pub timed: bool,
+    /// Whether its times say little ([`crate::summary::indicative`]): its
+    /// findings are ranked by money and requests, not time.
+    pub indicative: bool,
     /// The run's time, every share of it said against it
     /// ([`crate::profile::run_ms`]): its program's where sonde ran it, else
     /// its requests' span ([`Reckoning::program`]).
@@ -1157,6 +1160,7 @@ impl<'a> Reckoning<'a> {
             records,
             profile,
             timed,
+            indicative: false,
             wall_ms: crate::profile::run_ms(None, profile),
             by_id: crate::episode::RecordsById::of(records),
             waits: match timed {
@@ -1173,6 +1177,15 @@ impl<'a> Reckoning<'a> {
     pub fn program(mut self, program_ms: Option<f64>) -> Self {
         self.wall_ms = crate::profile::run_ms(program_ms, self.profile);
         self
+    }
+
+    /// The reckoning of `header`'s run: its program's time
+    /// ([`Reckoning::program`]), and whether its times say little
+    /// ([`crate::summary::indicative`]).
+    pub fn on(self, header: &crate::run::RunHeader) -> Self {
+        let mut r = self.program(header.program_ms);
+        r.indicative = crate::summary::indicative(header);
+        r
     }
 
     /// Of request `i`'s time, the part that goes with it: all of it, or of
@@ -1241,7 +1254,8 @@ impl<'a> Reckoning<'a> {
 /// fewer requests, their round trips alone: [`Reckoning::round_trip`]) and orders the findings by it: those that
 /// save time first, the most first, then money, then requests; the rest as
 /// they were (warnings first, by the requests they bear on). A run whose
-/// times are not known (`timed` false) is ordered by money, then requests.
+/// times are not known (`timed` false) or say little (`indicative`: the
+/// demo store's) is ordered by money, then requests.
 pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
     let prices = &r.profile.prices;
     for o in findings.iter_mut() {
@@ -1295,10 +1309,11 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
             }
         }
     }
+    let ms = |o: &Observation| if r.indicative { 0.0 } else { o.saves_ms };
     findings.sort_by(|a, b| {
         saves(b)
             .cmp(&saves(a))
-            .then(b.saves_ms.total_cmp(&a.saves_ms))
+            .then(ms(b).total_cmp(&ms(a)))
             .then(b.saves_cost.total_cmp(&a.saves_cost))
             .then(b.saves_requests.cmp(&a.saves_requests))
     });
@@ -1635,11 +1650,12 @@ pub fn diagnose(
         .collect();
     // what is wrong first; then the most time saved, money, requests; the rest after
     let some = |d: &Diagnosis| d.saves_ms > 0.0 || d.saves_cost > 0.0 || d.saves_requests > 0;
+    let ms = |d: &Diagnosis| if r.indicative { 0.0 } else { d.saves_ms };
     out.sort_by(|(a, ga), (b, gb)| {
         wrong(&findings[gb[0]])
             .cmp(&wrong(&findings[ga[0]]))
             .then(some(b).cmp(&some(a)))
-            .then(b.saves_ms.total_cmp(&a.saves_ms))
+            .then(ms(b).total_cmp(&ms(a)))
             .then(b.saves_cost.total_cmp(&a.saves_cost))
             .then(b.saves_requests.cmp(&a.saves_requests))
             .then(ga[0].cmp(&gb[0]))

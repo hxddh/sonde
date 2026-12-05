@@ -1989,6 +1989,13 @@ pub fn traces_of(
 fn of_header(header: &crate::run::RunHeader, mut out: Vec<Observation>) -> Vec<Observation> {
     // where the program's folder sets each engine setting now
     crate::engines::locate_all(&mut out, header.cwd.as_deref());
+    // times that say little (the demo store's): a finding of them alone is
+    // no warning (a slower runner would find more of it)
+    if crate::summary::indicative(header) {
+        for o in out.iter_mut().filter(|o| crate::program::by_time_alone(o)) {
+            o.level = "info";
+        }
+    }
     if !header.whole_seconds {
         return out;
     }

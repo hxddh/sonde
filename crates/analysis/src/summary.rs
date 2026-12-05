@@ -98,6 +98,14 @@ fn is_zero_ms(v: &f64) -> bool {
     *v == 0.0
 }
 
+/// Whether a run's times say little: the built-in demo store's, in sonde's
+/// own process (`run --demo` says they are not meaningful). Its findings of
+/// time alone are no warnings, and its plan is not ranked by time
+/// ([`crate::fixes::Reckoning::on`]).
+pub fn indicative(header: &crate::run::RunHeader) -> bool {
+    header.endpoint == "demo"
+}
+
 /// What a run's time account and what limits it ([`crate::depth::limit`])
 /// say once between them: the program's own work on the limit's line,
 /// when it is what limits the run, not again on the time account's; that
@@ -198,7 +206,7 @@ pub fn time_account(
     if injected_ms >= 1.0 && injected_ms >= wall_ms * 0.05 {
         phrases.push(p("time.injected", &[("time", time(injected_ms))]));
     }
-    let indicative = header.endpoint == "demo";
+    let indicative = indicative(header);
     if indicative {
         phrases.push(p("time.indicative", &[]));
     }
