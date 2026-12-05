@@ -14,14 +14,31 @@ runs:
         rev=$(sed -n 's/^nsh-core = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' "$GITHUB_WORKSPACE/Cargo.toml")
         [ -n "$rev" ] || { echo "::error title=Native Shell::no nsh-core rev in Cargo.toml"; exit 1; }
         echo "rev=$rev" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    # (nsh.exe on Windows: a path that is not there saves nothing)
+    # restored here, and saved as soon as it is built (below), not at the job's end: actions/cache saves in its post
+    # step only when the job succeeds, so a job that failed (the macOS and Windows UI tests, every run until 35.0)
+    # built nsh again on every run and never kept it
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: cache
       with:
-        # nsh.exe on Windows: a path that is not there saves nothing
         path: ~/.cargo/bin/${{ runner.os == 'Windows' && 'nsh.exe' || 'nsh' }}
         key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ steps.rev.outputs.rev }}
     - if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
-      run: cargo install --force --locked --git https://github.com/longbridge/nsh --rev ${{ steps.rev.outputs.rev }} nsh-cli
+      run: |
+        # (a fetch that drops is asked again)
+        for n in 1 2 3; do
+          cargo install --force --locked --git https://github.com/longbridge/nsh --rev ${{ steps.rev.outputs.rev }} nsh-cli && exit 0
+          echo "::warning::installing nsh failed (try $n of 3)"
+          sleep $((n * 20))
+        done
+        exit 1
+    # (another job of the run may be saving the same key: one of them keeps it)
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: ~/.cargo/bin/${{ runner.os == 'Windows' && 'nsh.exe' || 'nsh' }}
+        key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ steps.rev.outputs.rev }}
     - shell: bash
       run: nsh --version
