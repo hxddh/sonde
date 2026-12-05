@@ -71,16 +71,17 @@ fn a_head_before_each_get_is_a_request_too_many() {
 }
 
 #[test]
-fn throttling_under_load_says_how_many_at_once_was_too_many() {
-    // eight reads at once, two answered 503
-    let recs: Vec<Record> = (0..8u64)
+fn throttling_under_load_says_the_rate_it_was_refused_at() {
+    // twenty reads a millisecond apart, three of the last answered 503: S3
+    // refuses a prefix's requests past a rate (35.0: not "under 7 at once")
+    let recs: Vec<Record> = (0..20u64)
         .map(|i| {
             rec(
                 i + 1,
                 i as i64,
                 "GetObject",
                 Some(&format!("k{i}")),
-                if i >= 6 { 503 } else { 200 },
+                if i >= 17 { 503 } else { 200 },
                 200.0,
             )
         })
@@ -91,12 +92,9 @@ fn throttling_under_load_says_how_many_at_once_was_too_many() {
         .find(|o| key(o) == "obs.throttled")
         .expect("throttled");
     assert_eq!(f.level, "warn");
-    assert!(
-        f.text.starts_with(
-            "2 requests throttled (503 SlowDown or 429), each with 7 or more in flight"
-        ),
-        "{}",
-        f.text
+    assert_eq!(
+        f.text,
+        "3 requests throttled (503 SlowDown or 429), at about 19 requests a second to their prefix: keep under that rate, backing off with jitter on each 503"
     );
 }
 

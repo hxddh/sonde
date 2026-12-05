@@ -2516,7 +2516,7 @@
             "reads",
             "writes"
           ],
-          "description": "Which is nearer its limit."
+          "description": "Which: the kind most throttled; else the nearer its limit."
         },
         "peakPerSecond": {
           "type": "integer",
@@ -2528,7 +2528,7 @@
         },
         "reference": {
           "type": "number",
-          "description": "The rate it is held to: S3's documented one for a prefix (5,500 reads, 3,500 writes a second), or, throttled already, the fewest of them started in the second up to a throttle there."
+          "description": "The rate it is held to: S3's documented one for a prefix (5,500 reads, 3,500 writes a second), or, throttled 3 times or more, the median over its throttles of the requests of the throttled one's kind started in the second up to it."
         },
         "throttled": {
           "type": "integer",
@@ -2536,7 +2536,7 @@
         },
         "scale": {
           "$ref": "#/$defs/range",
-          "description": "The multiple of its load throttling would start at: `reference` over its busiest second (`low`) and over its mean second (`high`); throttled already, the rate it was throttled at over its busiest second, to 1."
+          "description": "The multiple of its load throttling would start at: `reference` over its busiest second (`low`) and over its mean second (`high`); throttled 3 times or more, that rate over its busiest second, to 1. To two places under 1, one under 10, whole from 10, as the words say it."
         },
         "text": {
           "type": "string",

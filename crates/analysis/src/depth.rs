@@ -508,8 +508,10 @@ pub fn tail(records: &[Record], profile: &Profile, timed: bool) -> Option<Tail> 
 /// prefix ([`crate::profile::READS_PER_PREFIX`], `WRITES_PER_PREFIX`) over
 /// its busiest second (`scale.low`: bursts like it grown) and over its mean
 /// second while busy (`scale.high`: its steady rate grown). Of a prefix the
-/// store throttled already, the rate it throttled at stands for the
-/// documented one (`scale.high` 1). S3 partitions keys as it sees fit and
+/// store throttled already ([`THROTTLES_LEAST`] times or more), the rate it
+/// throttled at stands for the documented one (`scale.high` 1): the median,
+/// over its throttles, of the requests of the throttled one's kind started
+/// in the second up to it ([`throttled_rate`]). S3 partitions keys as it sees fit and
 /// does not say how; a busy prefix hints at a hot partition, it is no proof
 /// of one: modelled.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -517,7 +519,7 @@ pub fn tail(records: &[Record], profile: &Profile, timed: bool) -> Option<Tail> 
 pub struct Headroom {
     pub prefix: String,
     pub requests: usize,
-    /// `reads` or `writes`: the nearer its limit.
+    /// `reads` or `writes`: the kind most throttled; else the nearer its limit.
     pub of: &'static str,
     /// The most started in any one second, and the mean of the seconds it was busy.
     pub peak_per_second: usize,
@@ -547,23 +549,27 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
     if !timed {
         return Vec::new();
     }
-    // reads, writes, the moments of throttles there
-    type Times = (Vec<i64>, Vec<i64>, Vec<i64>);
+    // reads, writes, the moments of throttles of each there
+    type Times = (Vec<i64>, Vec<i64>, Vec<i64>, Vec<i64>);
     let mut per: HashMap<(&str, &str), Times> = HashMap::new();
     for r in records {
         let e = per.entry(prefix_parts(r)).or_default();
         let t = start_us(r);
+        let throttled = crate::profile::throttled(r);
         if is_read(r) {
             e.0.push(t);
+            if throttled {
+                e.2.push(t);
+            }
         } else {
             e.1.push(t);
-        }
-        if crate::profile::throttled(r) {
-            e.2.push(t);
+            if throttled {
+                e.3.push(t);
+            }
         }
     }
     let mut out: Vec<Headroom> = Vec::new();
-    for (place, (mut reads, mut writes, throttles)) in per {
+    for (place, (mut reads, mut writes, read_throttles, write_throttles)) in per {
         let requests = reads.len() + writes.len();
         if requests < HEADROOM_LEAST {
             continue;
@@ -578,29 +584,55 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
         };
         let (pr, mr) = busy(&reads);
         let (pw, mw) = busy(&writes);
-        let (of, peak, mean, documented, times) =
-            if pr as f64 / READS_PER_PREFIX as f64 >= pw as f64 / WRITES_PER_PREFIX as f64 {
-                ("reads", pr, mr, READS_PER_PREFIX as f64, &reads)
-            } else {
-                ("writes", pw, mw, WRITES_PER_PREFIX as f64, &writes)
-            };
+        let nearer_reads =
+            pr as f64 / READS_PER_PREFIX as f64 >= pw as f64 / WRITES_PER_PREFIX as f64;
+        // throttled: of the kind most throttled, each throttle weighed
+        // against requests of its own kind; else the nearer its limit
+        let reads_of = match (read_throttles.len(), write_throttles.len()) {
+            (0, 0) => nearer_reads,
+            (r, w) => r > w || (r == w && nearer_reads),
+        };
+        let (of, peak, mean, documented, times, throttles) = match reads_of {
+            true => (
+                "reads",
+                pr,
+                mr,
+                READS_PER_PREFIX as f64,
+                &reads,
+                &read_throttles,
+            ),
+            false => (
+                "writes",
+                pw,
+                mw,
+                WRITES_PER_PREFIX as f64,
+                &writes,
+                &write_throttles,
+            ),
+        };
         if peak == 0 {
             continue;
         }
+        let throttled = read_throttles.len() + write_throttles.len();
         let prefix = prefix_named(place.0, place.1);
-        let round = |v: f64| (v * 100.0).round() / 100.0;
-        let (reference, scale, phrase) = match throttles.is_empty() {
-            true => {
+        let at = throttled_rate(
+            &mut throttles
+                .iter()
+                .map(|t| started_in_second(times, *t))
+                .collect::<Vec<_>>(),
+        );
+        let (reference, scale, phrases) = match at {
+            None => {
                 let scale = Range {
-                    low: round(documented / peak as f64),
-                    high: round(documented / mean.max(1e-9)),
+                    low: scale_round(documented / peak as f64),
+                    high: scale_round(documented / mean.max(1e-9)),
                     basis: MODELLED,
                 };
                 let key = match of {
                     "reads" => "headroom.reads",
                     _ => "headroom.writes",
                 };
-                let t = p(
+                let mut phrases = vec![p(
                     key,
                     &[
                         ("prefix", prefix.clone()),
@@ -608,24 +640,16 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
                         ("low", fmt_scale(scale.low)),
                         ("high", fmt_scale(scale.high)),
                     ],
-                );
-                (documented, scale, t)
+                )];
+                // throttled, too few times to say at what rate
+                if throttled > 0 {
+                    phrases.push(p("headroom.throttled.few", &[("n", throttled.to_string())]));
+                }
+                (documented, scale, phrases)
             }
-            false => {
-                // what it was throttled at: the fewest of its kind started in
-                // the second up to a throttle there
-                let at = throttles
-                    .iter()
-                    .map(|t| {
-                        let to = times.partition_point(|x| x <= t);
-                        let from = times.partition_point(|x| *x <= t - 1_000_000);
-                        to - from
-                    })
-                    .min()
-                    .unwrap_or(peak)
-                    .max(1) as f64;
+            Some(at) => {
                 let scale = Range {
-                    low: round((at / peak as f64).min(1.0)),
+                    low: scale_round((at as f64 / peak as f64).min(1.0)),
                     high: 1.0,
                     basis: MODELLED,
                 };
@@ -633,12 +657,13 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
                     "headroom.throttled",
                     &[
                         ("prefix", prefix.clone()),
-                        ("n", throttles.len().to_string()),
+                        ("n", throttled.to_string()),
                         ("rate", sonde_fmt::count(at as u64)),
+                        ("s", plural(at)),
                         ("low", fmt_scale(scale.low)),
                     ],
                 );
-                (at, scale, t)
+                (at as f64, scale, vec![t])
             }
         };
         out.push(Headroom {
@@ -646,12 +671,12 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
             requests,
             of,
             peak_per_second: peak,
-            mean_per_second: round(mean),
+            mean_per_second: (mean * 100.0).round() / 100.0,
             reference,
-            throttled: throttles.len(),
+            throttled,
             scale,
-            text: phrase.en(),
-            phrases: vec![phrase],
+            text: crate::phrase::en(&phrases),
+            phrases,
         });
     }
     out.sort_by(|a, b| {
@@ -664,14 +689,80 @@ pub fn headroom(records: &[Record], timed: bool) -> Vec<Headroom> {
     out
 }
 
-/// A multiple of a load: `0.5`, `1.6`, `42`, `3,500`.
+/// The fewest throttles a rate they came at is said from: one retried in
+/// a quiet second says nothing of the rate the store refuses.
+pub const THROTTLES_LEAST: usize = 3;
+
+/// Of `times` (µs, sorted: the starts of one prefix's requests of one
+/// kind), those started in the second up to `t`, the one at `t` included.
+pub(crate) fn started_in_second(times: &[i64], t: i64) -> usize {
+    let to = times.partition_point(|x| *x <= t);
+    let from = times.partition_point(|x| *x <= t - 1_000_000);
+    (to - from).max(1)
+}
+
+/// The rate throttles came at, of the rates at each ([`started_in_second`]
+/// of its own prefix and kind): their median, robust to a throttle or two
+/// alone in a quiet second. None under [`THROTTLES_LEAST`].
+pub(crate) fn throttled_rate(rates: &mut [usize]) -> Option<usize> {
+    if rates.len() < THROTTLES_LEAST {
+        return None;
+    }
+    rates.sort_unstable();
+    let n = rates.len();
+    Some(match n % 2 {
+        1 => rates[n / 2],
+        _ => (rates[n / 2 - 1] + rates[n / 2]).div_ceil(2),
+    })
+}
+
+/// The rate a run's throttles came at ([`throttled_rate`]), each against
+/// the requests of its own kind (reads, writes) at its own prefix.
+pub(crate) fn throttles_rate(records: &[Record], is: &dyn Fn(&Record) -> bool) -> Option<usize> {
+    use crate::profile::{is_read, prefix_parts};
+    let mut per: std::collections::HashMap<((&str, &str), bool), (Vec<i64>, Vec<i64>)> =
+        Default::default();
+    for r in records {
+        let e = per.entry((prefix_parts(r), is_read(r))).or_default();
+        e.0.push(start_us(r));
+        if is(r) {
+            e.1.push(start_us(r));
+        }
+    }
+    let mut rates = Vec::new();
+    for (mut times, throttles) in per.into_values() {
+        if throttles.is_empty() {
+            continue;
+        }
+        times.sort_unstable();
+        rates.extend(throttles.iter().map(|t| started_in_second(&times, *t)));
+    }
+    throttled_rate(&mut rates)
+}
+
+/// A multiple of a load as it is said and kept alike: two places under 1
+/// (`0.04`), one under 10 (`1.6`), whole from 10 (`42`).
+fn scale_round(v: f64) -> f64 {
+    if v >= 10.0 {
+        v.round()
+    } else if v >= 1.0 {
+        (v * 10.0).round() / 10.0
+    } else {
+        (v * 100.0).round() / 100.0
+    }
+}
+
+/// A multiple of a load ([`scale_round`]): `0.04`, `1.6`, `42`, `3,500`.
 fn fmt_scale(v: f64) -> String {
+    let v = scale_round(v);
     if v >= 100.0 {
-        sonde_fmt::count(v.round() as u64)
+        sonde_fmt::count(v as u64)
     } else if v >= 10.0 {
         format!("{v:.0}")
-    } else {
+    } else if v >= 1.0 {
         format!("{v:.1}")
+    } else {
+        format!("{v:.2}")
     }
 }
 
@@ -1043,14 +1134,25 @@ mod tests {
         assert!(h[0].scale.high > h[0].scale.low);
         assert_eq!(h[0].scale.basis, MODELLED);
         assert!(!near(&h[0]));
-        // throttled in its busiest second, at 20 a second
+        // throttled once: too few to say a rate, the documented one stands
         records[19].status = Some(503);
         let h = headroom(&records, true);
-        assert_eq!(h[0].throttled, 1);
-        assert_eq!(h[0].reference, 20.0);
-        assert_eq!((h[0].scale.low, h[0].scale.high), (0.8, 1.0));
+        assert_eq!((h[0].throttled, h[0].reference), (1, 5500.0));
+        assert_eq!(h[0].scale.low, 220.0);
         assert!(near(&h[0]));
-        assert!(h[0].text.contains("throttled"), "{}", h[0].text);
+        assert!(h[0].text.contains("too few times"), "{}", h[0].text);
+        // three times in its busiest second, at 20, 23 and 25 a second: the median
+        records[22].status = Some(503);
+        records[24].status = Some(503);
+        let h = headroom(&records, true);
+        assert_eq!(h[0].throttled, 3);
+        assert_eq!(h[0].reference, 23.0);
+        assert_eq!((h[0].scale.low, h[0].scale.high), (0.92, 1.0));
+        assert!(
+            h[0].text.contains("about 23 requests a second: ×0.92"),
+            "{}",
+            h[0].text
+        );
         assert!(headroom(&records, false).is_empty());
     }
 
