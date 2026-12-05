@@ -772,8 +772,15 @@ fn toml_plan_of(path: &str) -> Result<Option<TomlPlan>, String> {
         &s.records,
         &crate::state::request_prices_for(&s.header.endpoint),
     );
-    let mut ob = sonde_analysis::episode::observations_of(&s.header, &s.records, &episodes(&s.records));
-    let rp = sonde_analysis::program::run_point(path, &s.header.created.to_rfc3339(), &s.records, &pr, &ob);
+    let mut ob =
+        sonde_analysis::episode::observations_of(&s.header, &s.records, &episodes(&s.records));
+    let rp = sonde_analysis::program::run_point(
+        path,
+        &s.header.created.to_rfc3339(),
+        &s.records,
+        &pr,
+        &ob,
+    );
     // the file there is: the run's project's (another program's is not touched)
     let found = sonde_analysis::project::find(&dir);
     let project = match &found {
@@ -783,7 +790,10 @@ fn toml_plan_of(path: &str) -> Result<Option<TomlPlan>, String> {
         },
         None => None,
     };
-    let check = project.as_ref().map(|p| p.file.check.clone()).unwrap_or_default();
+    let check = project
+        .as_ref()
+        .map(|p| p.file.check.clone())
+        .unwrap_or_default();
     sonde_analysis::program::mark_expected(&mut ob, &check.expect);
     let tolerance = check.tolerance.unwrap_or(10.0);
     let init = sonde_analysis::program::init_file(&rp, &ob, &header, tolerance);
@@ -795,7 +805,8 @@ fn toml_plan_of(path: &str) -> Result<Option<TomlPlan>, String> {
                 .known()
                 .map(|k| sonde_analysis::program::loose(&ob, &k))
                 .unwrap_or_default();
-            sonde_analysis::program::init_change(&before, &init, &loose).map(|after| (f, Some(before), after))
+            sonde_analysis::program::init_change(&before, &init, &loose)
+                .map(|after| (f, Some(before), after))
         }
     })
 }
@@ -3277,7 +3288,9 @@ impl Runs {
                 .ok_or_else(|| err_msg("the file has changed since it was shown: not written"))?;
             // (a new file that appeared meanwhile is not written over)
             if b.is_none() && f.exists() {
-                return Err(err_msg("the file has changed since it was shown: not written"));
+                return Err(err_msg(
+                    "the file has changed since it was shown: not written",
+                ));
             }
             sonde_analysis::fixedit::write_whole(&f, &a)
                 .map_err(|e| err_msg(format!("{}: {e}", f.display())))?;
@@ -3935,14 +3948,23 @@ mod tests {
         assert!(plan["before"].is_null(), "{plan:#}");
         let file = plan["file"].as_str().unwrap().to_string();
         let after = plan["after"].as_str().unwrap().to_string();
-        assert!(file.ends_with("sonde.toml") && after.contains("[check]"), "{plan:#}");
+        assert!(
+            file.ends_with("sonde.toml") && after.contains("[check]"),
+            "{plan:#}"
+        );
         // not as shown: refused, nothing written
         let refused = Runs::toml_write(path.clone(), file.clone(), None, format!("{after}#")).await;
         assert!(refused.is_err() && !Path::new(&file).exists());
-        Runs::toml_write(path.clone(), file.clone(), None, after.clone()).await.unwrap();
+        Runs::toml_write(path.clone(), file.clone(), None, after.clone())
+            .await
+            .unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), after);
         // written again from the same showing: the file is there now, refused
-        assert!(Runs::toml_write(path.clone(), file.clone(), None, after.clone()).await.is_err());
+        assert!(
+            Runs::toml_write(path.clone(), file.clone(), None, after.clone())
+                .await
+                .is_err()
+        );
     }
 
     #[test]

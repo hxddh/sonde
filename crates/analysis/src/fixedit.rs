@@ -241,7 +241,10 @@ fn replace(file: &Path, text: &str) -> std::io::Result<()> {
         }
         // a new file, in a folder there is
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let dir = file
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
             let name = file.file_name().ok_or(e)?;
             (std::fs::canonicalize(dir)?.join(name), None)
         }

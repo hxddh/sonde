@@ -1515,8 +1515,14 @@ pub fn init_file(
                     .collect::<String>()
             ),
             "[program]".to_string(),
-            format!("name = {}", serde_json::to_string(&name).unwrap_or_default()),
-            format!("runs = {}", serde_json::to_string(&runs).unwrap_or_default()),
+            format!(
+                "name = {}",
+                serde_json::to_string(&name).unwrap_or_default()
+            ),
+            format!(
+                "runs = {}",
+                serde_json::to_string(&runs).unwrap_or_default()
+            ),
             String::new(),
         ]);
     }
@@ -1562,8 +1568,15 @@ pub fn init_file(
 pub fn init_change(existing: &str, init: &InitFile, loose: &[Gated]) -> Option<String> {
     let lines: Vec<&str> = existing.split('\n').collect();
     let header = |l: &str| l.trim_start().starts_with('[');
-    let named = |l: &str, t: &str| l.trim() == t || l.trim().starts_with(&format!("{t} ")) || l.trim().starts_with(&format!("{t}#"));
-    if !lines.iter().any(|l| named(l, "[check]") || named(l, "[check.findings]")) {
+    let named = |l: &str, t: &str| {
+        l.trim() == t
+            || l.trim().starts_with(&format!("{t} "))
+            || l.trim().starts_with(&format!("{t}#"))
+    };
+    if !lines
+        .iter()
+        .any(|l| named(l, "[check]") || named(l, "[check.findings]"))
+    {
         // its [check] onward, as `--init` writes it
         let at = init.text.find("\n[check]\n").map(|i| i + 1)?;
         let mut out = existing.trim_end_matches('\n').to_string();
@@ -1594,7 +1607,10 @@ pub fn init_change(existing: &str, init: &InitFile, loose: &[Gated]) -> Option<S
             let quoted = &t[..end + 2];
             // a comment after the count is kept
             let after = t[end + 2..].trim_start_matches([' ', '=']);
-            let comment = after.find('#').map(|i| format!("   {}", &after[i..])).unwrap_or_default();
+            let comment = after
+                .find('#')
+                .map(|i| format!("   {}", &after[i..]))
+                .unwrap_or_default();
             let next = format!("{indent}{quoted} = {}{comment}", g.count);
             if next != *line {
                 *line = next;
@@ -2775,11 +2791,22 @@ mod tests {
             wrong: vec![],
         };
         let added = init_change("[record]\npolicy = \"allow\"\n", &init, &[]).unwrap();
-        assert_eq!(added, "[record]\npolicy = \"allow\"\n\n[check]\nmax-requests = 11\n\n[check.findings]\n\"obs.hot|b/k\" = 3\n");
+        assert_eq!(
+            added,
+            "[record]\npolicy = \"allow\"\n\n[check]\nmax-requests = 11\n\n[check.findings]\n\"obs.hot|b/k\" = 3\n"
+        );
         let file = "[check]\nmax-requests = 20\n\n[check.findings]\n\"obs.hot|b/k\" = 12   # the cache\n\"obs.listed|b/\" = 4\n\n[record]\n";
-        let fewer = Gated { identity: "obs.hot|b/k".into(), text: String::new(), count: 1, known: Some(12) };
+        let fewer = Gated {
+            identity: "obs.hot|b/k".into(),
+            text: String::new(),
+            count: 1,
+            known: Some(12),
+        };
         let tightened = init_change(file, &init, &[fewer]).unwrap();
-        assert_eq!(tightened, "[check]\nmax-requests = 20\n\n[check.findings]\n\"obs.hot|b/k\" = 1   # the cache\n\"obs.listed|b/\" = 4\n\n[record]\n");
+        assert_eq!(
+            tightened,
+            "[check]\nmax-requests = 20\n\n[check.findings]\n\"obs.hot|b/k\" = 1   # the cache\n\"obs.listed|b/\" = 4\n\n[record]\n"
+        );
         // nothing less: no change
         assert_eq!(init_change(file, &init, &[]), None);
     }
