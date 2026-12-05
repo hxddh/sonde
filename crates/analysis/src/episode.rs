@@ -1543,8 +1543,9 @@ pub struct Observation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected: Option<String>,
     /// The time the run replayed without its requests is shorter by, the
-    /// least and the most (`saves_ms`, attributed, is the most): modelled
-    /// ([`crate::depth::alone_ms`]). None when it saves no time.
+    /// least and the most, its chains of requests timed again: modelled
+    /// ([`crate::depth::Chains`]). None when it saves no time, or the
+    /// chains cannot be told (`saves_ms`, attributed, stands alone).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub simulated: Option<crate::depth::Range>,
 }

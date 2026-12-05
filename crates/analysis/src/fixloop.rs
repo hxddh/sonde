@@ -83,12 +83,16 @@ pub struct Saving {
     #[serde(default)]
     pub cost: f64,
     /// The time the run replayed without them is shorter by, the least and
-    /// the most ([`crate::depth::alone_ms`]): modelled, 0 when not known
+    /// the most ([`crate::depth::Chains`]): modelled, 0 when not known
     /// (kept before 34.9.0).
     #[serde(default, skip_serializing_if = "is_zero_f")]
     pub low: f64,
     #[serde(default, skip_serializing_if = "is_zero_f")]
     pub high: f64,
+    /// `low`–`high` were modelled (35.0): a range of 0–0 is then a modelled
+    /// saving of none, not one not known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub modelled: bool,
 }
 
 fn is_zero_f(v: &f64) -> bool {
@@ -104,6 +108,7 @@ impl Saving {
             cost: o.saves_cost,
             low: o.simulated.map_or(0.0, |r| r.low),
             high: o.simulated.map_or(0.0, |r| r.high),
+            modelled: o.simulated.is_some(),
         }
     }
 

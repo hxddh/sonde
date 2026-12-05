@@ -564,7 +564,7 @@
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without its requests is shorter by: the moments only they were in flight (`low`) to their part of the waiting (`high`, `savesMs`). Absent when it saves no time."
+          "description": "The time the run replayed without its requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to `savesMs`): `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
         }
       },
       "required": [
@@ -841,7 +841,7 @@
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without the findings' requests is shorter by: the moments only they were in flight (`low`) to the waiting saved (`high`). Absent when its times are not known."
+          "description": "The time the run replayed without the findings' requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to the waiting saved): `low`–`high` the two readings of which request each follows. Absent when its times are not known, or the chains cannot be told."
         }
       },
       "required": [
@@ -1671,6 +1671,10 @@
         "high": {
           "type": "number",
           "description": "See `low`."
+        },
+        "modelled": {
+          "type": "boolean",
+          "description": "`low`–`high` were modelled (35.0): absent `low` and `high` then mean a modelled saving of none, not one not known."
         }
       },
       "required": [
@@ -1850,7 +1854,7 @@
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without its requests is shorter by: the moments only they were in flight (`low`) to their part of the waiting (`high`, `savesMs`). Absent when it saves no time."
+          "description": "The time the run replayed without its requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to `savesMs`): `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
         }
       },
       "required": [
@@ -2516,7 +2520,7 @@
             "reads",
             "writes"
           ],
-          "description": "Which is nearer its limit."
+          "description": "Which: the kind most throttled; else the nearer its limit."
         },
         "peakPerSecond": {
           "type": "integer",
@@ -2528,7 +2532,7 @@
         },
         "reference": {
           "type": "number",
-          "description": "The rate it is held to: S3's documented one for a prefix (5,500 reads, 3,500 writes a second), or, throttled already, the fewest of them started in the second up to a throttle there."
+          "description": "The rate it is held to: S3's documented one for a prefix (5,500 reads, 3,500 writes a second), or, throttled 3 times or more, the median over its throttles of the requests of the throttled one's kind started in the second up to it."
         },
         "throttled": {
           "type": "integer",
@@ -2536,7 +2540,7 @@
         },
         "scale": {
           "$ref": "#/$defs/range",
-          "description": "The multiple of its load throttling would start at: `reference` over its busiest second (`low`) and over its mean second (`high`); throttled already, the rate it was throttled at over its busiest second, to 1."
+          "description": "The multiple of its load throttling would start at: `reference` over its busiest second (`low`) and over its mean second (`high`); throttled 3 times or more, that rate over its busiest second, to 1. To two places under 1, one under 10, whole from 10, as the words say it."
         },
         "text": {
           "type": "string",

@@ -4,60 +4,29 @@ use super::*;
 pub(super) fn throttled(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let total = ctx.total;
-    // throttled: and how many requests were in flight when it happened
-    // (the store's own: a 503 sonde answered in its place asks for nothing)
+    // throttled (the store's own: a 503 sonde answered in its place asks
+    // for nothing)
     let is_throttle = |r: &Record| matches!(r.status, Some(503) | Some(429)) && !sondes_fault(r);
     let throttled: Vec<&Record> = records.iter().filter(|r| is_throttle(r)).collect();
     if !throttled.is_empty() {
         let n = throttled.len();
-        // how many were in flight as each throttled request started: those
-        // started by then and not yet answered (itself included), counted at
-        // those moments alone (a request that took no time still counts
-        // itself; odd latencies never make the count negative)
-        let mut moments: Vec<i64> = throttled
-            .iter()
-            .map(|r| r.time.timestamp_micros())
-            .collect();
-        moments.sort_unstable();
-        moments.dedup();
-        let (mut started, mut answered) =
-            (vec![0usize; moments.len()], vec![0usize; moments.len()]);
-        for r in records {
-            let start = r.time.timestamp_micros();
-            // the first moment at or after it started, and after it was answered
-            if let Some(n) = started.get_mut(moments.partition_point(|m| *m < start)) {
-                *n += 1;
-            }
-            let end = start + r.latency_us();
-            if let Some(n) = answered.get_mut(moments.partition_point(|m| *m <= end)) {
-                *n += 1;
-            }
-        }
-        let (mut by_then, mut done) = (0usize, 0usize);
-        let least = started
-            .iter()
-            .zip(&answered)
-            .map(|(s, a)| {
-                (by_then, done) = (by_then + s, done + a);
-                by_then.saturating_sub(done).max(1)
-            })
-            .min()
-            .unwrap_or(1);
-        let phrase = if least >= 4 {
-            p(
+        // S3 refuses a prefix's requests past a rate, not past a number in
+        // flight: the rate they came at, each against requests of its own
+        // kind at its own prefix (their median, from a few throttles on)
+        let phrase = match crate::depth::throttles_rate(records, &is_throttle) {
+            Some(rate) => p(
                 "obs.throttled",
                 &[
                     ("n", n.to_string()),
                     ("s", plural(n)),
-                    ("min", least.to_string()),
-                    ("safe", least.to_string()),
+                    ("rate", sonde_fmt::count(rate as u64)),
+                    ("rs", plural(rate)),
                 ],
-            )
-        } else {
-            p(
+            ),
+            None => p(
                 "obs.throttled.rate",
                 &[("n", n.to_string()), ("s", plural(n))],
-            )
+            ),
         };
         // a warning when it cost the program a request (one it gave up on),
         // or when the retries alone are as many more requests as a check's

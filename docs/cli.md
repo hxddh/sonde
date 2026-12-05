@@ -50,7 +50,7 @@ runs (by its name, else recorded in its folder or below): `check` of another's s
 | ↳ `--fault S` | Repeatable: `slowdown`, `error`, `skew`, `lost-answer`, `fail-complete`, `complete-500`, `cut-body`, `slow-first-byte`, `lost-race`, `stale-list`, `slow`, `s3-limits`, or a `sonde.toml` scenario. `slowdown:N` / `error:N` (1–5) fail the first N attempts. |
 | `sonde run --listen [ADDR] [--allow-remote] [-e E] [--policy P] [--tls] [-o FILE]` | No command: the same endpoint, standing (default `127.0.0.1:9000`), for a program started elsewhere: prints the variables to set, then each request; its summary at Ctrl-C. Loopback only unless `--allow-remote` (then anyone holding the printed keys; else 64). |
 | `sonde import s3://B/PREFIX [-e E]` | Production from its S3 access logs or CloudTrail files (GET and LIST only, no proxy): what arrived since the last import of that prefix (the first, the last day's), a run of program `logs of s3://…` (history, baseline, `check`), then shown. Where it got to is kept; an upload not completed yet waits (up to a day of the logs' time) and is read with the import that completes it. Exit 70 when the logs cannot be listed, none could be read, the prefix holds no files or none is a log; nothing new since the last import is said, exit 0. |
-| `sonde import FILE\|FOLDER [-o FILE [--force]]` | An S3 access log, CloudTrail (`{"Records": …}` or one event a line), HAR or OpenTelemetry trace (OTLP JSON: `{"resourceSpans": …}` or one a line; an SDK's S3 calls), gzipped or not, as a run. A folder is every file under it, in name order, as one run. Read as a stream, whatever its size ([how](recording.md#production-traffic-access-logs-cloudtrail-har-traces)); a gzip file of more than 64 GiB of text is refused, a line of more than 32 MiB counted as unreadable. Skipped lines and events (not requests, unreadable, a HAR's other hosts, another service's CloudTrail events, a trace's other spans) are counted on stderr. Named by the file (its stem; a folder's by the folder). Whole-second log times are spread evenly over their second (`wholeSeconds` in the header, a line in `show`), so in-flight counts, the waiting, "one after another" and a throttling finding's in-flight figure are not given. Times not recorded (CloudTrail) are "—". Upload parts with no create in the file are not "never completed". A HAR's `timings.wait` is the first byte; its status 0 (aborted, blocked) is no answer, and not priced. |
+| `sonde import FILE\|FOLDER [-o FILE [--force]]` | An S3 access log, CloudTrail (`{"Records": …}` or one event a line), HAR or OpenTelemetry trace (OTLP JSON: `{"resourceSpans": …}` or one a line; an SDK's S3 calls), gzipped or not, as a run. A folder is every file under it, in name order, as one run. Read as a stream, whatever its size ([how](recording.md#production-traffic-access-logs-cloudtrail-har-traces)); a gzip file of more than 64 GiB of text is refused, a line of more than 32 MiB counted as unreadable. Skipped lines and events (not requests, unreadable, a HAR's other hosts, another service's CloudTrail events, a trace's other spans) are counted on stderr. Named by the file (its stem; a folder's by the folder). Whole-second log times are spread evenly over their second (`wholeSeconds` in the header, a line in `show`), so in-flight counts, the waiting, "one after another" and a throttling finding's rate are not given. Times not recorded (CloudTrail) are "—". Upload parts with no create in the file are not "never completed". A HAR's `timings.wait` is the first byte; its status 0 (aborted, blocked) is no answer, and not priced. |
 | `sonde replay RUN [-e E …] [--bucket A=B] [--prefix P] [--yes] [-o FILE] [-f json]` | A dry run (what it would send, where), then with `--yes` re-enacts a run on another endpoint (default: `--url`, or the only one configured) under a prefix of its own (never on the recorded keys; what the run read and had not written is written there first), compares every answer, lists what the program relies on with the store's verdict on each and whether the program fits the store (fits, caveats, breaks: one line, its reasons under it; `fit` in JSON), and each store's request cost; then removes what it wrote under its prefix (objects, unfinished multipart uploads, and on a versioned bucket every version and delete marker, each listing followed to its last page; exit 70 if anything remains). Exit 2 when an answer differs. Several `-e`: replayed on each at once, side by side; exit 70 for a store it could not replay on. [Recording](recording.md#replay-on-another-endpoint). |
 
 ## Read a run
@@ -200,7 +200,7 @@ each checked as code against its SDK, [tools/fix-check](../tools/fix-check/READM
 | `obs.deletes` | 20 objects or more deleted one request each, saving 1% of the run's requests | `DeleteObjects` (1,000 a request) |
 | `obs.rmw` | a key read and written back with no `If-Match`, 3 times or more (of an import, said as not known whether) | a conditional write |
 | `obs.polled` | a key asked for 5 times or more while not there (404), saving 1% against backing off from a second to a minute; none when its waits already grow (each 1.4× the one before or more, or half a minute) | back off, a waiter, an event |
-| `obs.throttled` | requests throttled (503, 429), with how many were in flight (a warning when one gave up after its retries or a tenth were throttled); or a prefix near S3's rate for reads or writes | adaptive retries; keys spread over prefixes |
+| `obs.throttled` | requests throttled (503, 429), with the rate per second their prefix was refused at (the median over them, from 3; a warning when one gave up after its retries or a tenth were throttled); or a prefix near S3's rate for reads or writes | adaptive retries, backoff with jitter; keys spread over prefixes |
 | `obs.serial` | requests one after another that 8 at once would finish 100 ms sooner, all that could go at once whatever another finding says of them; not a key asked again while not there, a conditional write, nor one alone after what it needs (one reading, writing or listing what one before it wrote waits for that one only: those that need it go at once after it, the others around them; a listing's next page waits for the page before, an upload's parts for its start and its end for them, a copy's source is read) | at once, as the operation they are (listings, an upload's parts) |
 | `obs.connections` | 20 requests or more, four in five of them each the first a new connection to sonde carried (not after 30 s with none in flight: an idle connection may have been closed); not said of a run recorded before 34.6.0, nor of an imported log (one finding of the run) | one client, made once |
 | `obs.unfinished` | multipart uploads never completed or aborted | a lifecycle rule |
@@ -231,7 +231,7 @@ whether it worked.
 | DuckDB | HEAD before GET; a file asked with HEAD again and again while read by range | `SET enable_http_metadata_cache = true` |
 | DuckDB | a file read again and again | `SET enable_external_file_cache = true` (1.3+, on by default there) |
 | rclone | HEAD before GET; small files in parts; throttled | `--s3-no-head-object`; `--s3-upload-cutoff 200Mi`; `--tpslimit` half the peak a second |
-| s5cmd | throttled with many in flight | `--numworkers` under the count throttled |
+| s5cmd | throttled | `--numworkers` half its most in flight (its one knob on the rate it sends) |
 | Trino (`app/Trino` in its user agent) | throttled | `s3.retry-mode=ADAPTIVE` (native S3 file system) |
 | Hadoop s3a (Spark too) | commits by rename; markers deleted | `fs.s3a.committer.name = magic`; `fs.s3a.directory.marker.retention = keep` (the default from 3.4.0) |
 | Delta, Lance, Iceberg | orphans | `vacuum` (delta-rs; `VACUUM` in Spark), `cleanup_old_versions`, `remove_orphan_files`, on the table's own path |
@@ -254,12 +254,17 @@ Figures say what they rest on (`basis` in JSON): `measured` (counted or timed: r
 `derived` (from what was measured by a rule: the waiting attributed, a request's price) or `modelled` (a model of
 what would happen, as a range `low`–`high`).
 
-**Replayed** (modelled): the run replayed without a finding's requests, everything else as it was. It is shorter by
-at least the moments only those requests were in flight (`low`; of a request whose bytes are read still, its part up
-to its first byte) and at most their attributed part of the waiting (`high`): what ran beside them is assumed to take
-as long without them, the program's own time to stay, and the requests left not to move into the gaps. Requests one
-after another sent 8 at once: at least the waiting less twice the 8-at-once time (half the concurrency won), at most
-the attributed saving. `replayed without them: the run in 466 ms–590 ms, not 739 ms` (`simulated` in JSON).
+**Replayed** (modelled): the run replayed without a finding's requests, its chains of requests timed again. A
+request follows, on its chain, one answered before it started (a worker sends its next when the last is answered and
+its own work is done; an SDK's retry its first attempt, by `amz-sdk-invocation-id`); a chain is opened only when none is
+free, as many as the most in flight; a chain's first request follows the last answered before it, and one started with
+none in flight follows all. Each request starts as long after the one it follows as it did (the program's own work
+kept), takes its time less what goes (of a request whose bytes are read still, its part up to its first byte), and the
+run is shorter by what its last answer comes earlier by. Which free chain a request follows is read two ways (the one
+answered last, the one free longest): `low`–`high`. When they are apart by more than half, the chains cannot be told
+and only the attributed saving is said. Requests one after another sent 8 at once: at least the waiting less twice the
+8-at-once time (half the concurrency won), at most the attributed saving. `replayed without them: the run in 466
+ms–590 ms, not 739 ms` (`simulated` in JSON).
 
 **The slowest** (`--all`; `tail` in JSON): of a run of 50 requests or more, the slowest hundredth (5 at least), their
 time split as measured: up to the first byte (the connection, TLS and the store's own time, not timed apart), transfer,
@@ -267,7 +272,8 @@ failed attempts, and how many opened a new connection.
 
 **A busy prefix** (`headroom` in JSON): of a prefix with 20 requests or more, the multiple of its load at which it
 would reach S3's documented rate per prefix (5,500 reads, 3,500 writes a second): as its busiest second (`low`) to its
-steady rate (`high`); throttled already, the rate it was throttled at. Modelled: S3 partitions keys as it sees fit and
+steady rate (`high`); throttled 3 times or more, the rate it was throttled at: the median, over its throttles, of
+the requests of the throttled one's kind started in the second up to it. Modelled: S3 partitions keys as it sees fit and
 does not say how, so a busy prefix hints at a hot partition, it does not prove one. Said when it is throttled or would
 be under 10× (each with `--all`).
 

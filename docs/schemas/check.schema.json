@@ -944,6 +944,10 @@
         "high": {
           "type": "number",
           "description": "See `low`."
+        },
+        "modelled": {
+          "type": "boolean",
+          "description": "`low`–`high` were modelled (35.0): absent `low` and `high` then mean a modelled saving of none, not one not known."
         }
       },
       "required": [

@@ -70,7 +70,7 @@ The proxy (`sonde-proxy`) re-signs each request, answers in the store's place un
 | `episode.rs` | requests → operations, and the findings' shape |
 | `detect/` | the findings: one detector per family, run in one order (`DETECTORS`) over what is read once (`Ctx`) |
 | `signals.rs` | rate, errors, latency, bytes, in flight, in one pass |
-| `depth.rs` | what limits a run, the slowest requests' time split, a busy prefix's headroom, the ledger by caller, a run replayed without some requests (`alone_ms`), a prediction against what was measured; each figure's `basis` |
+| `depth.rs` | what limits a run, the slowest requests' time split, a busy prefix's headroom, the ledger by caller, a run replayed without some requests (its chains of requests timed again: `Chains`), a prediction against what was measured; each figure's `basis` |
 | `program.rs` | a run's figures against a budget (`sonde.toml`) or a baseline: `sonde check`, the app's history |
 | `fixloop.rs` | a finding across a program's runs: fixed (gone at any threshold; the run's time and cost saved, against its noise: `spread_ms`), less, more, new, open, by counts (`count_moved`: the one rule for counts between runs, past chance as a count and against the run's other requests); kept per program in the runs folder's `.index.jsonl` |
 | `summary.rs` | counts kept in the folder's index, valid while file length, time and cache version match |

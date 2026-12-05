@@ -434,14 +434,29 @@ pub fn fix_for(said: &Phrase, engine: Engine, rs: &[&Record], records: &[Record]
                 )),
             ))
         }
-        // s5cmd's global `--numworkers` (256 by default): requests at once
-        (_, Some(Tool::S5cmd)) if key == "obs.throttled" => {
-            let safe = arg("safe")?;
+        // s5cmd's global `--numworkers` (256 by default): requests at once,
+        // its one knob on the rate it sends; about half its most in flight
+        (_, Some(Tool::S5cmd)) if key.starts_with("obs.throttled") => {
+            let mut steps: Vec<(i64, i32)> = records
+                .iter()
+                .filter(|r| crate::profile::end_us(r) > crate::profile::start_us(r))
+                .flat_map(|r| [(crate::profile::start_us(r), 1), (crate::profile::end_us(r), -1)])
+                .collect();
+            steps.sort_unstable();
+            let (mut n, mut peak) = (0i32, 0i32);
+            for (_, d) in steps {
+                n += d;
+                peak = peak.max(n);
+            }
+            if peak < 2 {
+                return None;
+            }
+            let workers = (peak / 2).to_string();
             Some(fix(
                 format!(
-                    "# s5cmd was throttled with {safe} or more requests in flight: fewer workers (256 by default)\ns5cmd --numworkers {safe} cp …"
+                    "# s5cmd was throttled with up to {peak} requests in flight: S3 limits a prefix's requests a second, and fewer workers send fewer (256 by default)\ns5cmd --numworkers {workers} cp …"
                 ),
-                Some(setting("s5cmd", "--numworkers", &safe, &[])),
+                Some(setting("s5cmd", "--numworkers", &workers, &[])),
             ))
         }
         // Trino's native S3 file system: `s3.retry-mode` (LEGACY by
