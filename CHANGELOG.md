@@ -2,6 +2,163 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [35.0.0] - 2026-12-05
+
+sonde's figures tell one truth: a run has one time, every count between runs moves only past chance, a finding's
+time is replayed along the run's chains of requests, and the plan's savings add up. The demo store answers as S3
+does and is reached with `-e demo` everywhere. The app opens on what to do, says it in one headline, and asks in
+History whether a fix worked. A major: some stable meanings are redefined.
+
+### Changed
+
+What breaks, and why this is a major:
+
+- **`replay` exits 1 when the program will not run on the store** (was 2), as `run --verdict` and `check` use 1;
+  2 is only different, 70 objects left behind. A store that does not verify a checksum, an SSE-C key, retention or
+  a presigned URL's expiry is a caveat, not "won't run".
+- **`simulated` is the run's chains of requests timed again** (each request after the one it waited for, the
+  program's own work kept), `low`–`high` the two readings of which request each follows; absent when the chains
+  cannot be told, `savesMs` (attributed) then alone. An 8-worker pool's range went from 37.7 ms–71 s to 68.3–68.4 s,
+  against 68.75 s saved.
+- **A diagnosis's savings are what it adds after those above it** (`savesMs`, `savesCost`, `savesRequests`,
+  `simulated`): fixes that take away the same requests no longer each count them, and the savings add up to the
+  plan's total ("after the changes above").
+- **A count between runs moves only past chance**, as a count and against the run's other requests (less what the
+  other findings no longer send): 3 → 4 is the same, a finding's state, `since.verdict` and `run --verdict` follow.
+  **Failures count only requests the program gave up on** (`obs.errors|…`): a 500 the SDK retried into a 200 no
+  longer makes a run worse. `[check.findings]` is held as written, as before.
+- **`since.change.calibration.verdict` may be `unknown`** (empty text): no calibration is said with no noise band.
+- **`check --init` holds a program's run to its baseline** (`baseline = "auto"`, set when it has none) and writes
+  no `max-requests` or `max-errors` repeating it (`maxRequests` is the baseline's); a run of no program keeps them.
+- **`runArgs` and `verify` say `-e demo`**, not `--demo`.
+
+And:
+
+- A run's time is the program's, start to exit, everywhere: a finding's saving (≈X of Y), the replay, since and
+  `runs` agree, and `run` and `show` of one file say the same figure; an imported run says its request span once.
+- A fixed finding's time is said as attributed, not predicted.
+- A busy prefix's throttled rate is the median over its throttles, each against its own kind of request, from 3
+  throttles on; a throttling finding says that rate and advises backing off with jitter, not a number in flight.
+  s5cmd's `--numworkers` is half its most in flight.
+- On the demo store, whose times are indicative (said once, on the time line), requests one after another are no
+  warning and the plan is ranked by money, then requests.
+- Small files written one PUT each are found whatever their folders (`out/part-{n}/rec.json`); two config files are
+  not.
+- `check --init`'s findings and warnings are one row in text; `--set-baseline` says only what it set.
+- `sonde show`, `check` and the app read runs that re-read a footer or re-list prefixes between writes in linear
+  time (400 thousand requests: 2–4 s, was 30–37 s); comparing a run of many prefixes each listed twice holds less
+  than half the memory (409 MiB, was 962). `sonde import` streams an OpenTelemetry trace of one document (300
+  thousand spans: 128 MiB, was 4.4 GiB), and its `--help` names the format.
+- Applying a setting's fix writes the file whole, then replaces it, keeping its permissions; in a folder too large
+  to look through whole, the fix's advice alone.
+- The app: a run that ends with findings opens on Operations. One headline says the verdict and what changed since
+  the run before; pressing it opens History. History asks "Did it work?": CI, what changed (against the run before,
+  the baseline or any run), trials, and trends from three runs. Group by is the Time pane's by-kind table's title
+  (kind, prefix, code line, size, key). The sidebar says what changed since the program's run before; the palette's
+  recent runs show the time first. Nothing is shown where there is nothing: no failures card, empty columns or
+  second zoom. Record…'s Start recording is its primary.
+- Internal: a release waits for CI's `decisive` job, taking a run still going, two hours at most from its start;
+  the macOS and Windows tours and UI tests run nightly and by hand, Linux's on every change, its pictures checked as
+  its tour ends; every tour and UI job has a time limit; nsh is cached once built; the probes' verdicts on Ceph,
+  RustFS and the demo store are held to snapshots, Ceph's image by digest; the app's tests run under cmd.exe on
+  Windows; memory budgets a tenth over what was measured, new ones for what was quadratic; sonde-core drops `sha2`.
+
+### Added
+
+- `show -f json`: each diagnosis's `members[]` (every finding with its own `at` and `fix`; the text names each
+  one's line and change, and the app shows them) and `level`, as `check` holds warnings (`findings[].level` with
+  `--all`); `predicted.modelled` tells a modelled saving of none from one not known.
+- A run says when its SDK, or the checksums it sends, changed since the run before, with the setting for a store
+  that is not AWS (`change.sdkChanged`; in the pull request's comment too).
+- History's "Write sonde.toml…": the file `check --init` writes, or its change to yours, shown as a diff and
+  written on a yes; refused if the file changed since.
+- The demo store answers the probes as S3 does: checksums, conditional writes, copies, multipart rules, versions,
+  Object Lock, SSE-C and limits ([probes.md](docs/probes.md#the-demo-store)). `-e demo` reaches it from every
+  command that takes an endpoint; `run --demo --listen` works.
+
+### Removed
+
+- The Compare page, its ⋯ item and its link (`compare.open`, `compare.none`, `compare.noRuns`, `fix.compare`), and
+  comparing runs of two programs (`compare.otherPrograms`): History compares.
+- Group by over Operations, and by SDK or status (`split.by.none`, `split.by.sdk`, `split.by.status`,
+  `byGroup.sdk`, `byGroup.status`).
+- "Copy sonde check --init" (`history.copyInit`: Write sonde.toml…); the prefix bars' share beside each
+  (`prefixUse.peakBrief`: said once under the chart); the sentence repeating "What are the bytes?"'s legend
+  (`du.partsText`); the prefix tree in Buckets' sidebar; two-point trends.
+
+### Fixed
+
+- A range whose ends read the same is one figure ("513 ms"), headroom's too; "1 requests" is singular.
+- Polling replaced by a backoff reads fixed, not "less" forever.
+- One retry in a quiet second no longer says a prefix was throttled at "about 1 requests a second: ×0.0"; the words
+  and the JSON round alike.
+- Packing small files is credited as a fix, not "the workload shrank".
+- "The command changed" is said once, not on every finding; the program's own work once.
+- A request still in flight when a recording ends is counted and said, no longer silently lost; a live run whose
+  last line is past 1 MiB is no longer read from its middle.
+- Next lines after a `--url` session say `--url URL`, not `-e adhoc`; `runs prune` names the trial files it deletes,
+  in its dry run too; plans say "Abort 2 multipart uploads", not "2 item(s)".
+- The app's words fit: prefix bars, the trial strip's medians, waterfall keys, Output's time column, the bodies
+  sentence, small multiples' scale, History's cost trend (zh), and the palette's placeholder matches Search.
+
+### 中文
+
+- 变更（不兼容）：程序无法在该存储上运行时，`replay` 以 1 退出（原为 2），与 `run --verdict`、`check` 一致；2 只表示行为不同，
+  70 表示留下了对象。存储不校验校验和、SSE-C 密钥、保留期或预签名 URL 过期只算注意事项，而非“无法运行”。
+- 变更（不兼容）：`simulated` 按运行的请求链重新计时（每个请求跟在它等待的请求之后，程序自身的工作保留），`low`–`high` 为
+  “每个请求跟随哪个”的两种读法；请求链无法判断时省略，只给出归因的 `savesMs`。8 个 worker 的线程池范围从 37.7 ms–71 s 变为
+  68.3–68.4 s（实际节省 68.75 s）。
+- 变更（不兼容）：诊断的节省（`savesMs`、`savesCost`、`savesRequests`、`simulated`）是其在上方各项之后的增量：去掉同一批请求的
+  修复不再各算一次，各项之和等于计划总计（“在以上改动之后”）。
+- 变更（不兼容）：运行之间的计数只有超出偶然（按计数，也相对于运行的其他请求，扣除其他发现不再发送的请求）才算变化：3 → 4 为相同，
+  发现的状态、`since.verdict` 和 `run --verdict` 随之而定。失败只计程序放弃的请求（`obs.errors|…`）：SDK 重试成功的 500 不再让
+  运行变差。`[check.findings]` 仍按所写数字执行。
+- 变更（不兼容）：`since.change.calibration.verdict` 可为 `unknown`（文字为空）：没有波动范围时不给出校准。
+- 变更（不兼容）：`check --init` 以基线约束程序的运行（`baseline = "auto"`，没有基线时设定），不再写入与之重复的 `max-requests`
+  或 `max-errors`（`maxRequests` 即基线的上限）；没有程序的运行仍会写入。
+- 变更（不兼容）：`runArgs` 与 `verify` 写作 `-e demo`，而非 `--demo`。
+- 变更：一次运行的时间处处是程序从启动到退出的时间：发现的节省（约 X，占 Y）、重放、与上次相比和 `runs` 一致，同一文件的 `run`
+  与 `show` 给出同一数字；导入的运行只说一次其请求跨度。
+- 变更：已修复发现的时间标为“归因”，而非“预计”。
+- 变更：繁忙前缀的限流速率取各次限流的中位数，每次只与同类请求比较，至少 3 次才给出；限流发现给出该速率并建议带抖动地退避，而非
+  同时进行的请求数。s5cmd 的 `--numworkers` 取其最多同时进行数的一半。
+- 变更：在演示存储上（其耗时仅供参考，只在时间行说一次），串行请求不是警告，计划按费用、再按请求数排序。
+- 变更：逐个 PUT 写入的小文件无论在哪个文件夹都能发现（`out/part-{n}/rec.json`）；两个配置文件不算。
+- 变更：`check --init` 的发现与警告在文本中合为一行；`--set-baseline` 只说明设定了什么。
+- 变更：`sonde show`、`check` 和应用读取在写入之间反复读取 footer 或反复列举前缀的运行，耗时与请求数成线性（40 万个请求 2–4 秒，
+  以前 30–37 秒）；比较许多前缀各被列举两次的运行，内存不到以前的一半（409 MiB，以前 962）。`sonde import` 以流式读取单个文档的
+  OpenTelemetry trace（30 万个 span 占 128 MiB，以前 4.4 GiB），`--help` 写明了该格式。
+- 变更：应用设置修复时先完整写出文件再替换原文件，保留其权限；文件夹太大、无法全部查看时只给出修复建议。
+- 变更：应用：以发现结束的运行停在“操作”。一行标题给出结论与相对上次的变化，点击进入“历史”。“历史”回答“有效吗？”：CI、变化（对比
+  上次、基线或任一运行）、试验，三次运行起显示趋势。分组移至“时间”页按类型表格的标题（类型、前缀、代码行、大小、键）。侧栏显示
+  相对同程序上次运行的变化；命令面板的最近运行先显示时间。没有内容就不显示：没有失败卡片、空列或第二个缩放。“录制…”的“开始录制”
+  为主按钮。
+- 变更（内部）：发布等待 CI 的 `decisive` 任务，可接受仍在进行的运行，从其开始最多等两小时；macOS 与 Windows 的巡览和界面测试改为
+  每晚及手动运行，Linux 的每次变更都运行，其截图在巡览结束后即检查；每个巡览与界面测试任务都有时间上限；nsh 构建完即缓存；探测在
+  Ceph、RustFS 与演示存储上的判定都与快照对照，Ceph 镜像按摘要固定；应用测试可在 Windows 的 cmd.exe 下运行；内存预算比实测高出
+  一成，并为曾经是平方复杂度的情形新增预算；sonde-core 不再依赖 `sha2`。
+- 新增：`show -f json` 中每项诊断的 `members[]`（每个发现及其自己的 `at` 与 `fix`；文本写出每个的代码行与改动，应用也会显示）
+  和 `level`，与 `check` 对警告的判定一致（`--all` 时有 `findings[].level`）；`predicted.modelled` 区分模型算出的零节省与未知。
+- 新增：当 SDK 或其发送的校验和与上次运行不同时，运行会指出，并对非 AWS 存储给出相应设置（`change.sdkChanged`；拉取请求评论中
+  也会显示）。
+- 新增：“历史”中的“写入 sonde.toml…”：`check --init` 写出的文件或对现有文件的改动，以差异显示，确认后写入；文件在此之后有变则拒绝。
+- 新增：演示存储对探测的回应与 S3 一致：校验和、条件写、复制、分片规则、版本、对象锁、SSE-C 与各项限制（见 docs/probes.md
+  “演示存储”）。所有接受端点的命令都可用 `-e demo` 访问它；`run --demo --listen` 可以使用。
+- 移除：“比较”页面、其 ⋯ 菜单项与链接，以及跨程序比较运行：由“历史”比较。
+- 移除：“操作”上的分组，以及按 SDK、状态分组。
+- 移除：“复制 sonde check --init”（改为“写入 sonde.toml…”）；前缀条旁的占比（在图下说一次）；重复“字节是什么？”图例的句子；存储桶
+  侧栏中的前缀树；两点趋势。
+- 修复：两端相同的范围只写一个数（“513 ms”），余量也是；“1 requests”改为单数。
+- 修复：改为退避的轮询判为已修复，而不再一直是“减少”。
+- 修复：安静的一秒里一次重试不再让前缀被说成“每秒约 1 个请求：×0.0”；文字与 JSON 取整一致。
+- 修复：合并小文件被记为修复，而不是“工作量减少”。
+- 修复：“命令已更改”只说一次，不再出现在每个发现上；程序自身的工作也只说一次。
+- 修复：录制结束时仍在进行的请求会被计数并说明，不再悄无声息地丢失；正在录制的运行最后一行超过 1 MiB 时不再从其中间开始读。
+- 修复：使用 `--url` 后，后续提示写出 `--url URL`，而非 `-e adhoc`；`runs prune` 在试运行中也列出要删除的试验文件；计划写作“中止
+  2 个分片上传”，不再是“2 item(s)”。
+- 修复：应用的文字放得下：前缀条、试验条的中位数、瀑布图的键、“输出”的时间列、请求体句子、小倍数图的刻度、“历史”的费用趋势（中文），
+  命令面板的占位文字与“搜索”一致。
+
 ## [34.9.0] - 2026-12-04
 
 sonde says first what limits a run, how sure each figure is, and what a fix would leave; the app changes a setting's

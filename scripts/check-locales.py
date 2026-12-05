@@ -121,19 +121,7 @@ for k in en:
 
 # Keys gone since the last release, each named in the changelog or here with why it is no loss. Emptied at each
 # release (a release's changelog says what went); a key here is one whose words still reach the reader.
-GONE: dict[str, str] = {
-    "fix.compare": "35.0: the Since line's Compare link is the headline's press, which opens History",
-    "compare.open": "35.0: Compare… and its page are History's comparison (its Against choice)",
-    "compare.none": "35.0: Compare…'s menu is gone; History's Against lists the program's runs",
-    "compare.noRuns": "35.0: Compare…'s menu is gone; History's Against lists the program's runs",
-    "compare.otherPrograms": "35.0: Compare…'s menu is gone; History compares a run with its own program's",
-    "split.by.none": "35.0: Group by is the by-kind table's title; the operations are never grouped, so none is no choice",
-    "split.by.sdk": "35.0: Group by keeps kind, prefix, code line, size and key; the SDK is the run header's",
-    "split.by.status": "35.0: Group by keeps kind, prefix, code line, size and key; the answers are the Errors table's",
-    "byGroup.sdk": "35.0: Group by no longer splits by SDK (split.by.sdk)",
-    "byGroup.status": "35.0: Group by no longer splits by answer (split.by.status); the Errors table has every answer",
-    "du.partsText": "35.0: \"What are the bytes?\" is its bar and legend, which say each part and its share",
-}
+GONE: dict[str, str] = {}
 
 
 def git(*args):

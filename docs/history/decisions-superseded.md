@@ -27,3 +27,6 @@ order.
 | D-133 | How no-delete keeps objects | a HEAD before each write; `If-None-Match: *` | **`If-None-Match: *` on PutObject and CompleteMultipartUpload**, a HEAD for CopyObject: atomic, no extra request. A store that ignores it writes over (said; use read-only). | *(22.0)*
 | D-173 | What no-delete lets a program write over | its own run's writes; its earlier runs' writes | **What its earlier runs wrote** (per program and endpoint, `written.json`), and keys under a `{trial}` place: a re-run and a re-trial work. | *(22.0)*
 | D-163 | A chart's CSV | clipboard; save dialog; exports folder | **Exports folder**: Native Shell has no save dialog. | *(24.0.1)*
+| D-338 | A count's tolerance | exact; relative everywhere; relative from a floor | **Exact under 100, a hundredth from there**, one rule for the fix loop and `[check.findings]`. | D-501 |
+| D-456 | A run's time | first request to last; the program's | **The program's** (`programStart`, `programMs`, written as the run is closed): `runs`, trials, `show` and the run before use it when both have it; the span is named as such where it is all there is; one wording, "waiting on the store". | D-500 |
+| D-486 | UI tests on macOS and Windows | none; a gate; information | **Information** (D-482): on main and on a PR that changes the app. | D-516 |
