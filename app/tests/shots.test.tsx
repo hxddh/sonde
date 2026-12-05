@@ -205,7 +205,10 @@ for (const v of variants) {
     // Opened is the run asked for, by its identity: its row (run-<i>, the first whose text is the name) selected, and
     // the header saying its command. A press that did not take (the list settling under it, the row moved out of
     // view; 4% of CI's Linux tours showed the run before still) is made again, the row brought into view first.
+    // (on GTK the window can shrink as the app lays itself out anew, docs/dev/nsh-issues.md: each try asks for the
+    // variant's size again, so the row pressed is where the list says it is)
     const openRow = async (name: string, header: string) => {
+      await app.setViewport(width, height).catch(() => {});
       await go("runs");
       if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
       const label = `text:${name}`;
@@ -222,6 +225,8 @@ for (const v of variants) {
       const opened = () => app.accessibility(asked)?.selected === true && app.shows("id:run-summary") && app.texts().some((x) => x.includes(header));
       for (let n = 0; n < 6 && !opened(); n++) {
         // (in view: a row the list moved past its edge is scrolled back to the list's middle)
+        await app.setViewport(width, height).catch(() => {});
+        await settle();
         const at = app.layout(asked);
         const list = app.layout("id:run-list");
         if (at && list && (at.clipped || at.y < list.y || at.y + at.height > list.y + list.height)) {
