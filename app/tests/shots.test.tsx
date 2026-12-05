@@ -114,12 +114,16 @@ for (const v of variants) {
     };
     await settle();
     const full = size(await app.screenshot());
+    // (a window just closed, Settings', can leave the host a moment without one to ask: the picture's own settle
+    // waits for it, so a look that fails is left to it)
     const hold = async () => {
       for (let n = 0; n < 10; n++) {
-        const [w, h] = size(await app.screenshot());
+        const png = await app.screenshot().catch(() => null);
+        if (!png) return;
+        const [w, h] = size(png);
         if (w >= full[0] - 2 && h >= full[1] - 2) return;
         await app.setViewport(width, height).catch(() => {});
-        await settle();
+        await settle().catch(() => {});
       }
     };
     // (`hovered`: the picture is of what the pointer is over, a slice's tooltip, which shows once the pointer has
@@ -644,7 +648,13 @@ for (const v of variants) {
     await settings("05d-endpoint-form");
     await app.press("id:ep-cancel");
     await app.window("settings").pressClose();
-    await app.keyboard.press("mod+k");
+    // (the keyboard goes to the focused window, and a moment passes between Settings' closing and the main one's
+    // focus: "the window is gone" until then, 35.0's dark and zh tours)
+    for (let n = 0; ; n++) {
+      const pressed = await app.keyboard.press("mod+k").then(() => true, (e) => (n < 30 ? false : Promise.reject(e)));
+      if (pressed) break;
+      await app.wait(100);
+    }
     await app.waitFor("id:palette-command");
     await shot("06-palette");
     await app.type("id:palette-command", "nightly");
