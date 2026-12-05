@@ -707,7 +707,7 @@ async fn every_json_output_is_as_its_schema_says() {
     // the tour's fixed run, its program's second: no noise band is known,
     // so its calibration cannot tell, and says nothing (35.0)
     {
-        let mut tours: Vec<_> = std::fs::read_dir(b.path("data/runs"))
+        let tours: Vec<_> = std::fs::read_dir(b.path("data/runs"))
             .unwrap()
             .flatten()
             .map(|e| e.path())
