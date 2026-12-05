@@ -44,6 +44,19 @@ test("run a command: its requests become operations; once it ends, its Output li
   expect(app.shows("text:/GetObject/")).toBe(true);
 });
 
+test("a program that ended with findings opens on them, as Stop does; one with none stays on its Output", async () => {
+  const app = await demo();
+  // (it prints: only its findings turn the pane) the same key read again and again: a finding
+  await app.type("id:run-command", sh.seq("echo reading", sh.times(10, sh.get("README.md")), "echo done"));
+  await runCommand(app);
+  await runView(app);
+  await app.waitFor("id:observations", { timeout: 15000 });
+  await app.waitFor("id:operations");
+  expect(app.shows("id:output")).toBe(false);
+  // its Output a tab away
+  await app.waitUntil(() => app.enabled("id:run-pane-mode-output"), { timeout: 10000 });
+}, 90000);
+
 test("a program that runs a while is read as it goes: its terminal beside its operations, Stop its primary", async () => {
   const app = await demo();
   await app.type("id:run-command", sh.times(30, sh.get("README.md"), 0.2));

@@ -317,8 +317,8 @@ for (const v of variants) {
     await ranView().catch(() => {
       throw new Error("the tour's program reached no store in either shell's form: the run has no requests to show");
     });
-    // the run's own view, on its Output: its output beside its operations
-    await app.waitFor("id:output", { timeout: 10000 });
+    // the run's own view, ended with a finding: on its operations, as Stop opens one (its output a tab away)
+    await app.waitFor("id:observations", { timeout: 10000 });
     await charts("02b-ran");
     // run again from the command bar, the program fixed meanwhile (its config not read again):
     // what changed since the run before, the finding fixed with what it saved

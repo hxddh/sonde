@@ -7,7 +7,7 @@ The app's own decisions on top of Native Shell's Design Guides
 ## The product
 
 One task: see what a program does to S3. Two places — **Runs** (with no run chosen, the command bar; a program
-started there is the newest run, on its Output: its terminal beside its operations as they arrive; what a run did, what stands out
+started there is the newest run, on its Output: its terminal beside its operations as they arrive, and once it ends with findings (or is stopped) on its Operations; what a run did, what stands out
 and how it stands against the run before, grouped, compared and replayed), **Buckets** (the store's side, in one row
 of sections: objects, size, incomplete uploads, layouts; an object's versions open from its inspector). The window has
 two columns and no more: the **sidebar** (the places, and under them the current place's own list — the runs, the

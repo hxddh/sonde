@@ -144,6 +144,16 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   effect(() => {
     if (!live() && stoppedRun() === props.path) untracked(() => batch(() => (pane() === "output" && pane.set("operations"), stoppedRun.set(null))));
   });
+  // a program that ended here with something to say: its findings, as Stop shows them; one with none stays where it
+  // is (its output). Judged once, on the run read whole after its end (a finished file has its version, `stamp`)
+  let endedHere = false;
+  effect(() => {
+    if (live()) return void (endedHere = true);
+    const v = view();
+    if (!endedHere || !v?.stamp) return;
+    endedHere = false;
+    if (diagnosesOf(v).length > 0) untracked(() => pane() === "output" && pane.set("operations"));
+  });
   // a run with no output (a program that ended having printed nothing) has no Output to stay on: once its lines are
   // read after it ended (not before: a read while it ran, or one under way as it ends, says nothing of its last lines)
   effect(() => {
