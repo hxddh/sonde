@@ -134,26 +134,6 @@ for (const v of variants) {
         await settle();
       }
       await settle();
-      // (then at one place: its top a little under the pane's, wherever the last step left it, so a picture does not
-      // move by a step run to run (35.0's dark 02d))
-      // (measured from the pane's tabs: the pane itself has no native view to measure)
-      let by = 0;
-      try {
-        const at = app.layout(chart);
-        const tabs = app.layout("id:run-pane-mode-time");
-        if (at && tabs) by = Math.round(at.y - (tabs.y + tabs.height) - 40);
-      } catch {
-        by = 0;
-      }
-      if (Math.abs(by) > 4) {
-        // (best effort: where the pane cannot be scrolled from here, the picture is taken where it is)
-        try {
-          await app.scroll("id:time-pane", by);
-        } catch {
-          // (taken where it is)
-        }
-        await settle();
-      }
     };
     // (its data comes after the figures with nothing on screen to say it is coming: the one pause the tour keeps
     // before a picture, for a board's charts, as no state marks them asked for and not yet in)
