@@ -427,13 +427,14 @@ test("a run's time: where it went, and two runs before and after", async () => {
   expect(app.shows("label:/^Waiting on the store .* of .*; up to 8 requests in flight/")).toBe(true);
   // what limits it, first: the one thing most of its time went to, and its share
   expect(app.shows("id:run-limit")).toBe(true);
-  expect(app.shows("text:/^Limited by .*\\d+% of the run's time/")).toBe(true);
+  expect(app.shows("text:/^Limited by .*\\(\\d+% of 467\\sms\\)$/")).toBe(true);
   // the header's figures in one line, the four signals and in flight, each said with what it counts; a press opens
   // the signal's chart on the Time pane, its detail where the pointer rests
   for (const id of ["rate", "errors", "latency", "bytes", "inFlight"]) expect(app.shows(`id:signal-${id}`)).toBe(true);
   expect(app.shows("text:172 requests")).toBe(true);
   expect(app.shows("text:/^median \\d/")).toBe(true);
-  expect(app.shows("text:8 at once")).toBe(true);
+  // the most at once, said as the most: a verdict of round trips says how many on average
+  expect(app.shows("text:up to 8 at once")).toBe(true);
   // (a run under a second has totals, not a rate: 172 requests in 467 ms are not "368 a second")
   expect(app.shows("label:/^Requests: 172, in 467\u00a0ms$/")).toBe(true);
   // what found nothing is no failure, and is said beside them
@@ -442,10 +443,10 @@ test("a run's time: where it went, and two runs before and after", async () => {
   expect(app.shows("id:signal-rate-opens")).toBe(false);
   // where and when it ran, and its SDK: the title's tooltip and the first line of its ⋯
   expect((await runMenu(app))[0]).toMatch(/^rustfs · .* · from object_store/);
-  // on Time the header is the same one line and its sentence
+  // on Time the header is the same: its one headline and its figures
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
-  expect(app.shows("id:run-story")).toBe(true);
+  expect(app.shows("id:run-headline")).toBe(true);
   // the board in its groups, each chart in the one frame
   expect(app.shows("id:board-traffic")).toBe(true);
   expect(app.shows("id:time-shape")).toBe(true);
@@ -728,16 +729,15 @@ test("the fix loop: a finding fixed by the next run is said fixed, with what it 
   }
   // the second: what changed since the run before, the finding fixed with what it saved
   await app.waitFor("id:since-run", { timeout: 10000 });
-  // in a sentence: the finding fixed with what it saved, then the figures
+  // in the headline, short: the findings counted, then the requests and the run's time before → after
+  expect(app.shows("text:/^since before: 1 fixed · 10 → 1 requests, /")).toBe(true);
+  // whole, where the pointer rests: the finding fixed with what it saved, then the figures
   // (the one fixed, named: what it was, then what it saved)
-  expect(app.shows("text:/^Since the run before: fixed: demo\\/README\\.md was read 10 times.* — [^·]*(attributed|within noise)\\)? · Requests\\s10\\s→\\s1/")).toBe(true);
-  // compared: the two runs, the finding fixed with its measured saving
-  await app.press("id:since-compare");
-  await app.waitFor("id:run-change", { timeout: 10000 });
-  await app.waitFor("id:compare-finding-0");
-  expect(app.shows("id:compare-saved-0")).toBe(true);
-  // the run itself says it too, and which SDK sent its requests (the first line of its ⋯)
-  await app.press("id:compare-back");
+  expect(app.shows("label:/^Since the run before: fixed: demo\\/README\\.md was read 10 times.* — [^·]*(attributed|within noise)\\)? · Requests\\s10\\s→\\s1/")).toBe(true);
+  // pressed: the run's History, where the two are compared
+  await app.press("id:since-run");
+  await app.waitFor("id:history-pane", { timeout: 10000 });
+  await app.press("id:run-pane-mode-operations");
   await app.waitFor("id:since-run", { timeout: 10000 });
   expect((await runMenu(app))[0]).toMatch(/from curl /);
 });
@@ -821,16 +821,16 @@ test("why slow: Group by splits the operations with a sentence; a request's insp
   await app.waitFor("id:record-detail");
 });
 
-test("the least window keeps what a run is: its command, its sentence and its figures in a line", async () => {
+test("the least window keeps what a run is: its command, its headline and its figures in a line", async () => {
   const app = await open("../App.tsx", { ...desktop, width: 900, height: 560 });
   await openExample(app);
   await app.waitFor("id:run-summary", { timeout: 10000 });
-  expect(app.shows("id:run-story")).toBe(true);
+  expect(app.shows("id:run-headline")).toBe(true);
   for (const id of ["rate", "errors", "latency", "bytes", "inFlight"]) expect(app.shows(`id:signal-${id}`)).toBe(true);
   // History too
   await app.press("id:run-pane-mode-runs");
   await app.waitUntil(() => app.shows("id:history-pane") || app.shows("text:/^One run so far/"), { timeout: 10000 });
-  expect(app.shows("id:run-story")).toBe(true);
+  expect(app.shows("id:run-headline")).toBe(true);
 });
 
 test("a program's newest run past its baseline says so in the sidebar", async () => {
@@ -937,8 +937,8 @@ test("a run with output keeps its strip on Operations; its Output lines the outp
   await app.press("id:inspector-close");
   // scrolled, the header stays as it was
   await app.scroll("id:output", 1500);
-  await app.waitUntil(() => app.shows("id:run-story") || app.shows("id:run-summary"), { timeout: 5000 }).catch(() => {});
-  expect(app.shows("id:run-story") || app.shows("id:run-summary")).toBe(true);
+  await app.waitUntil(() => app.shows("id:run-headline") || app.shows("id:run-summary"), { timeout: 5000 }).catch(() => {});
+  expect(app.shows("id:run-headline") || app.shows("id:run-summary")).toBe(true);
 }, 120000);
 
 test("History in Chinese: the check's new warnings and where the runs went past the baseline, in its words", async () => {

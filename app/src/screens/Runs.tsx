@@ -36,7 +36,7 @@ import { HistoryPane, scenarioLabel } from "../ui/history";
 import { TrialDialog, trialsKept } from "../ui/trial";
 import { ConfirmRunDialog } from "../ui/external";
 import type { Confirmed } from "../types";
-import { SinceRun, sinceLastOf, statesOf } from "../ui/fixloop";
+import { sinceLastOf, statesOf } from "../ui/fixloop";
 import { type GroupBy, GROUP_BY, SplitTable } from "../ui/split";
 import { callerWords, latencyWords, statusWords, TimePane } from "../ui/profile";
 import type { SignalId } from "../signals";
@@ -829,7 +829,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const main = (v: () => RunView) => (
     <View class="min-h-0 flex-1">
       <View class="shrink-0 px-4 pt-4">
-        <RunHeader view={v()} actions={actions} onSignal={showSignal}>
+        <RunHeader view={v()} actions={actions} onSignal={showSignal} since={v().trial ? null : since()} onHistory={hasRuns() ? () => pane.set("runs") : undefined}>
           {trialNote(v)}
           {exitNote()}
           {/* its file written again by another program while the reader was at something: said, with the way to read it */}
@@ -837,11 +837,6 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
             <Notice testID="run-changed" icon="refresh-cw" text={t("runs.changedNote")}>
               <Button small variant="outline" icon="refresh-cw" label={t("runs.reload")} onPress={reload} testID="run-reload" />
             </Notice>
-          </If>
-          {/* what changed since the program's run before, in a sentence, on every pane; Compare opens the
-              two side by side */}
-          <If when={!v().trial}>
-            <SinceRun since={since()} onCompare={() => since()?.previous && compareWith.set(since()!.previous!)} />
           </If>
         </RunHeader>
       </View>

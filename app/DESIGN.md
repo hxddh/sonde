@@ -178,9 +178,12 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
   run's pane — under `short` (600) the shape strip goes and the plan keeps to a line or two, from `tall` (880)
   its rows are not tightened. A pane measures itself (`onLayout`); nothing reads the focused window's size.
 - **A pane that narrows reflows by rule**, never by clipping:
-  - *one line of figures*: a run's header is its command, its sentence, then its **four signals — requests, errors,
-    median, bytes — and how many at once** in one line of quiet words ("172 requests · 0% errors · median 1.4 ms ·
-    71.5 KiB · 8 at once"), each opening its chart on the Time pane, its detail (p95 and p99, each way's bytes) in its
+  - *one headline, one line of figures*: a run's header is its command, **one headline** — the verdict in a few
+    words of the run's one time ("Limited by first bytes (58% of 576 ms)"; round trips say how many were in flight
+    on average), then how it stands since the run before ("since before: 1 fixed · 12 → 9 requests, 576 → 492 ms ›",
+    a press: History) — the sentences it folds (what limits it, where the time went, what changed) in its tooltips;
+    then its **four signals — requests, errors, median, bytes — and how many at once** in one line of quiet words
+    ("172 requests · 0% errors · median 1.4 ms · 71.5 KiB · up to 8 at once"), each opening its chart on the Time pane, its detail (p95 and p99, each way's bytes) in its
     tooltip; where and when it ran and its SDK are the title's tooltip and the first line of its `⋯`. The line wraps
     between figures, never inside one; nothing folds. A figure a log without times cannot give says "Not timed",
     never 0. **A short run says totals, not rates**: under a second, or under twenty requests, the figures read "9
@@ -193,7 +196,7 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
     and size stay; then Modified, Class, Parts. Ranked columns stand last, in rank order, because DataTable keeps a
     column's state by its place;
   - a diagnosis's words keep their width: what acting on it saves goes first (the inspector says it);
-  - a run's sentence wraps to two lines and is cut only at the second line's end;
+  - a run's headline wraps to two lines and is cut only at the second line's end; it is the same on every pane;
   - tiles (`Tiles`) go in rows of equal count, each as high as its row: four are four abreast or two and two,
     never three and one; five that do not fit go in rows as even as they can (three and two, not four and one). They never stand
     one per row in a pane 560 pt wide or more; under it each takes a line of its own — what it counts at its start,
@@ -201,8 +204,6 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
     tile is for tiles one per row only: abreast, a short pane keeps what each counts over its figure (`tight`);
     no label or heading breaks inside a word ("Request / s", "What / to / chan / ge"): what stands beside it
     goes to the next line;
-  - "Since the run before" (a sentence naming the finding that changed, its Compare a link) shows on every pane,
-    under the run's sentence;
   - commands at a row's end (`ActionRow`) stay in one row: the primary, and in rank order as many of the others
     as fit, the rest behind `⋯` by their words — never a row of unlabelled icons; they never wrap to a second line;
   - the plan is a diagnosis a line (its headline and the time it saves), its other findings under it once chosen;
@@ -288,8 +289,7 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
 - **One header pattern.** A run's header is its command (one line, regular mono, cut in its middle; where and when it
   ran in its tooltip), then one primary (Run again, an outline while a diagnosis's Apply shows in the inspector; Stop while its
   program runs) and `⋯` — where and when it ran
-  first, then Try under faults…, Compare… and On another store…, also in the palette's "This run"
-  ("Since the run before" keeps its own Compare link at its sentence's end). Every Buckets section opens on the same
+  first, then Try under faults…, Compare… and On another store…, also in the palette's "This run". Every Buckets section opens on the same
   head (`ToolBar`): its scope (the bucket and prefix; its tab above it names the section), its actions at the end,
   each also in the palette and on its shortcut
   (`⇧⌘R` scans again everywhere); the title bar says the place only, and nothing repeats it.

@@ -52,6 +52,7 @@ FAMILIES = {
     "costBy.": "write list read free",
     "failures.": "throttled server client transport injected",
     "flows.": "ok notfound clienterror servererror",
+    "head.": "program firstByte store roundTrips concurrency transfer throttled failed",
     "jobs.state.": "running finished failed cancelled",
     "layouts.kind.": "commit fence gap manifest object seal segment snapshot wal writes",
     "layouts.severity.": "error warning info",
@@ -120,7 +121,9 @@ for k in en:
 
 # Keys gone since the last release, each named in the changelog or here with why it is no loss. Emptied at each
 # release (a release's changelog says what went); a key here is one whose words still reach the reader.
-GONE: dict[str, str] = {}
+GONE: dict[str, str] = {
+    "fix.compare": "35.0: the Since line's Compare link is the headline's press, which opens History",
+}
 
 
 def git(*args):
