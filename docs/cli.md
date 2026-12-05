@@ -344,7 +344,8 @@ Measured, of a finding: of the requests it named, those the later run no longer 
 `savedRequests`); predicted: the time its plan said acting on it saves (`predicted.ms`, and its replayed range
 `predicted.low`–`high`). With fixes counted, the run's time moved is weighed against the prediction added up
 (`predicted 120 ms–273 ms less for the 1 finding fixed (273 ms attributed); measured 190 ms less: within the prediction`,
-`since.change.calibration` in JSON): within it, under, over, or within the runs' noise and not told apart.
+`since.change.calibration` in JSON): within it, under, over, or within the runs' noise and not told apart; with no noise
+band known (the program's second run), nothing is said (`unknown` in JSON).
 Each program's findings (open, less, fixed with its saving) and its last runs' times are kept in its runs folder's index (a run written with `-o` in the runs folder's, as `sonde runs` lists it: its runs before are found the same way with `-o` or without), brought up
 to date by `run`, `show` and the app when they read the program's newest run. `run`, `show` (`since` in JSON;
 `--since` too) and `check -f markdown` say a run's findings the same way.

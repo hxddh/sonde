@@ -143,7 +143,12 @@ fn a_programs_findings_are_kept_open_fixed_and_new_again_over_its_runs() {
     // told apart, the time moved is weighed against the range
     let mut c = third.change.clone().unwrap();
     c.within_noise = false;
+    // no band known: it cannot be told, and nothing is said
     c.noise_ms = None;
+    let unknown = sonde_analysis::depth::calibrate(&c, &c.findings).unwrap();
+    assert_eq!((unknown.verdict, unknown.text.as_str()), ("unknown", ""));
+    assert!(unknown.phrases.is_empty());
+    c.noise_ms = Some(1.0);
     let verdict = |c: &sonde_analysis::profile::RunChange| {
         sonde_analysis::depth::calibrate(c, &c.findings)
             .unwrap()
@@ -1999,4 +2004,29 @@ fn a_run_that_leaves_other_objects_than_the_run_before_says_so() {
         .clone()
         .expect("it differs");
     assert_eq!((left.fewer, left.more, left.absent), (0, 2, 0));
+}
+
+/// 34.9.0: on a program's second run no noise band is known (one run
+/// before), and the calibration still judged the time moved as if exact
+/// ("more than predicted"). With no band it cannot be told: nothing said.
+#[test]
+fn calibration_on_a_second_run_has_no_noise() {
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["etl-2-again.sonde", "etl-3-no-head.sonde"];
+    for n in names {
+        std::fs::copy(fixture(n), dir.path().join(n)).unwrap();
+    }
+    let prices = |_: &str| RequestPrices::default();
+    let mut last = None;
+    for n in names {
+        let path = dir.path().join(n);
+        let s = RunFile::open_lean(&path).unwrap();
+        let r = Run::analysed(&s.header, &s.records, &RequestPrices::default());
+        last = fixloop::since_last(dir.path(), &path, &s.header, &s.records, r, &prices);
+    }
+    let c = last.unwrap().change.unwrap();
+    assert_eq!((c.noise_ms, c.within_noise), (None, false));
+    let cal = c.calibration.expect("a fix predicted to save time");
+    assert_eq!(cal.verdict, "unknown");
+    assert!(cal.text.is_empty() && cal.phrases.is_empty(), "{}", cal.text);
 }

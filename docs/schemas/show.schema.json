@@ -2662,13 +2662,14 @@
             "within",
             "under",
             "over",
-            "noise"
+            "noise",
+            "unknown"
           ],
-          "description": "`within` the range (give or take the noise), `under` it (saved less than predicted), `over` it, or `noise`: the change is within the runs' noise."
+          "description": "`within` the range (give or take the noise), `under` it (saved less than predicted), `over` it, `noise`: the change is within the runs' noise, or `unknown` (35.0): no noise band is known (fewer than two runs alike before), so it cannot be told, and `text` is empty."
         },
         "text": {
           "type": "string",
-          "description": "Display text, not stable."
+          "description": "Display text, not stable; empty when the verdict is `unknown`."
         }
       },
       "required": [
