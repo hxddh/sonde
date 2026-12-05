@@ -1345,6 +1345,10 @@ pub struct Diagnosis {
     pub findings: Vec<usize>,
     /// Their identities, in the same order: what the fix loop matches.
     pub identities: Vec<String>,
+    /// `warn` when one of its findings is a warning the project does not
+    /// keep on purpose (what `sonde check` holds as a warning, and the
+    /// text marks `!`), else `info` ([`level_of`]).
+    pub level: &'static str,
     /// Its findings' requests one after another, by place, when it has them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub serial: Option<usize>,
@@ -1397,6 +1401,19 @@ fn is_zero_f(v: &f64) -> bool {
 
 fn is_zero_n(v: &usize) -> bool {
     *v == 0
+}
+
+/// A diagnosis's level, by its findings (places in `all`): `warn` when one
+/// of them is a warning not kept on purpose (`expected`), else `info`.
+pub fn level_of(findings: &[usize], all: &[Observation]) -> &'static str {
+    match findings
+        .iter()
+        .filter_map(|&i| all.get(i))
+        .any(|o| o.level == "warn" && o.expected.is_none())
+    {
+        true => "warn",
+        false => "info",
+    }
 }
 
 /// Whether a finding says something is wrong rather than slow: a warning
@@ -1584,6 +1601,7 @@ pub fn diagnose(
                 id: diagnosis_id(&ids),
                 findings: Vec::new(),
                 identities: Vec::new(),
+                level: "info",
                 // (attached: its place is set below, once the findings are in order)
                 serial,
                 saves_ms: ms,
@@ -1653,6 +1671,7 @@ pub(crate) fn in_order(
             if d.serial.is_some() {
                 d.serial = d.findings.last().copied();
             }
+            d.level = level_of(&d.findings, findings);
             d
         })
         .collect()

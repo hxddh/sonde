@@ -1215,6 +1215,8 @@ export interface Diagnosis {
   id: string;
   findings: number[];
   identities: string[];
+  /** `warn` when one of its findings is a warning not kept on purpose, as `sonde check` holds it (35.0). */
+  level?: "warn" | "info";
   /** Its requests one after another, by place in `observations`: said as `rest`, not as a finding of its own. */
   serial?: number;
   savesMs?: number;

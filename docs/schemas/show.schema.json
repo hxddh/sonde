@@ -526,6 +526,14 @@
           ],
           "description": "What kind of finding it is, as `identity` begins (docs/cli.md#findings)."
         },
+        "level": {
+          "type": "string",
+          "enum": [
+            "warn",
+            "info"
+          ],
+          "description": "`warn`: a warning (`sonde check` fails on one its baseline did not have); `info` otherwise, and for a warning the project keeps on purpose (`expected`)."
+        },
         "savingText": {
           "type": "string",
           "description": "Display text, not stable."
@@ -1771,6 +1779,14 @@
           },
           "description": "Its findings' identities, in the same order."
         },
+        "level": {
+          "type": "string",
+          "enum": [
+            "warn",
+            "info"
+          ],
+          "description": "`warn` when one of its findings is a warning the project does not keep on purpose (`[check] expect`): what `sonde check` holds against a baseline as a new warning, and the text marks `!`; else `info`."
+        },
         "serial": {
           "type": "integer",
           "description": "With `--all`: the place in `findings` of its requests one after another (`obs.serial`), when they joined it (said in `also`)."
@@ -1860,6 +1876,7 @@
       "required": [
         "id",
         "identities",
+        "level",
         "kind",
         "text"
       ]

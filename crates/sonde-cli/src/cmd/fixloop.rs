@@ -72,7 +72,13 @@ pub(super) fn finding_lines(
 /// `!` for a warning, `·` for the rest (and for one the project keeps on
 /// purpose).
 fn mark(o: &Observation, color: bool) -> String {
-    if o.level == "warn" && o.expected.is_none() {
+    marked(o.level == "warn" && o.expected.is_none(), color)
+}
+
+/// `!` for a warning (a diagnosis's [`sonde_analysis::fixes::level_of`]),
+/// `·` for the rest.
+fn marked(warn: bool, color: bool) -> String {
+    if warn {
         paint("!", "33", color)
     } else {
         paint("·", "2", color)
@@ -92,7 +98,7 @@ pub(super) fn diagnosis_lines(a: &Analysis, all: bool, color: bool) -> Vec<Strin
             out.extend(diagnosis_full(a, d, head, color));
             continue;
         }
-        let mut line = format!("{} {}", mark(head, color), head.text);
+        let mut line = format!("{} {}", marked(d.level == "warn", color), head.text);
         if !d.saving_text.is_empty() {
             line.push_str(&paint(&format!(" · {}", d.saving_text), "32", color));
         }
@@ -139,6 +145,8 @@ fn diagnosis_full(
         a.sdk.as_deref(),
         color,
     );
+    // (marked as the diagnosis is: a warning among its findings)
+    out[0] = format!("{} {}", marked(d.level == "warn", color), head.text);
     // the run replayed without its requests, under its saving
     if let Some(line) = replayed(d.simulated.as_ref(), a) {
         let at = out

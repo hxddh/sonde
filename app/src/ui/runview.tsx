@@ -590,6 +590,8 @@ export function Diagnoses(props: { view: RunView; selected?: number | null; onSe
   const replayed = () => replayedText(props.view, props.view.whatIf?.simulated);
   const row = (d: () => Diagnosis, i: () => number) => {
     const o = () => headOf(props.view, d())!;
+    // a warning among its findings marks it (35.0), as `sonde check` holds it; an older run's, its headline's
+    const warn = () => (d().level ?? o().level) === "warn";
     const chosen = () => props.selected === i();
     return (
       <ListRow
@@ -615,9 +617,9 @@ export function Diagnoses(props: { view: RunView; selected?: number | null; onSe
         }
       >
         {/* its number, in its level's tone: where it stands on the run's shape */}
-        <View class={`mt-1 size-4 shrink-0 items-center justify-center rounded-full ${o().level === "warn" ? "bg-warn/15" : "bg-muted"}`}>
+        <View class={`mt-1 size-4 shrink-0 items-center justify-center rounded-full ${warn() ? "bg-warn/15" : "bg-muted"}`}>
           {/* emphasis: the number the shape marks this diagnosis with */}
-          <Text class={`tabular-nums ${TEXT.captionSize} ${EMPHASIS} ${o().level === "warn" ? "text-warn" : "text-muted-foreground"}`}>{count(i() + 1)}</Text>
+          <Text class={`tabular-nums ${TEXT.captionSize} ${EMPHASIS} ${warn() ? "text-warn" : "text-muted-foreground"}`}>{count(i() + 1)}</Text>
         </View>
         <View class="min-w-0 flex-1 gap-1">
           <View class="flex-row items-start gap-2">

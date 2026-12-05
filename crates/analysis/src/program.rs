@@ -1508,8 +1508,12 @@ pub fn mark_expected(
 
 /// The diagnoses whose findings the project keeps on purpose (each marked
 /// [`mark_expected`]) after the others, each side in its order: the first
-/// diagnosis is the first to act on.
+/// diagnosis is the first to act on. Each one's level is made again: a
+/// warning kept on purpose is none ([`crate::fixes::level_of`]).
 pub fn expected_last(diagnoses: &mut [crate::fixes::Diagnosis], findings: &[Observation]) {
+    for d in diagnoses.iter_mut() {
+        d.level = crate::fixes::level_of(&d.findings, findings);
+    }
     diagnoses.sort_by_key(|d| {
         !d.findings.is_empty()
             && d.findings

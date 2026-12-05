@@ -213,6 +213,7 @@ impl Analysis {
                     id: o.identity.clone(),
                     findings: Vec::new(),
                     identities: Vec::new(),
+                    level: "info",
                     serial: None,
                     saves_ms: 0.0,
                     saves_cost: 0.0,
