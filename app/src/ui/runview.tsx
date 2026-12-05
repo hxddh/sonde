@@ -146,6 +146,15 @@ export function programSaid(s: Pick<RunView["summary"], "programMs" | "beforeFir
   return parts.length ? ` · ${parts.join(", ")}` : "";
 }
 
+/** The run's one time, as every share of it is said of it: its program's, start to exit; a run sonde did not run (an
+ * import, a replay) its requests' span, named so here once — but where the time account's line names it already. */
+export function runTime(v: Pick<RunView, "summary" | "time">): string {
+  const s = v.summary;
+  if (s.programMs != null && s.programMs > 0) return duration(s.programMs);
+  const span = duration(s.seconds * 1000);
+  return v.time ? span : t("run.spanned", { t: span });
+}
+
 /** The time account's phrases said in its tooltip, not its line: where most of the time went (the program's own, or
  * moving bytes), the demo's times are indicative. */
 const ASIDE = ["time.program", "time.bytes", "time.indicative", "time.before"];
@@ -157,7 +166,7 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function RunHeader(props: { view: RunView; /** its commands, at the title's end */ actions?: () => JSX.Element; /** a press on a figure: its chart, on the Time pane */ onSignal?: (id: SignalId) => void; /** what marks the run (a trial of another run), under its sentence */ children?: JSX.Element }) {
   const s = () => props.view.summary;
   const line = () => {
-    const parts = [t("timeline.operations", { n: count(s().requests), ops: t("figure.operationsN", { n: count(props.view.operationsTotal) }), secs: duration(s().programMs ?? s().seconds * 1000) })];
+    const parts = [t("timeline.operations", { n: count(s().requests), ops: t("figure.operationsN", { n: count(props.view.operationsTotal) }), secs: runTime(props.view) })];
     if (s().errors) parts.push(t("timeline.errors", { n: s().errors }));
     if (s().misses) parts.push(t("timeline.notFound", { n: s().misses }));
     parts.push(transfer(s().bytesUp, s().bytesDown));

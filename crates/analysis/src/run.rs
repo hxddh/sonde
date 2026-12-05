@@ -804,6 +804,13 @@ pub fn compress(path: &Path) -> std::io::Result<()> {
     finish(path, None)
 }
 
+/// A program's time as its run's header keeps it: to a tenth of a
+/// millisecond, as every time sonde writes. What `run` says at the
+/// program's exit is this, so `show` of the file says the same.
+pub fn program_ms(ms: f64) -> f64 {
+    (ms * 10.0).round() / 10.0
+}
+
 /// [`compress`], its header given the program's time (`run`'s, at its
 /// exit: [`RunHeader::program_ms`]).
 pub fn finish(path: &Path, program: Option<(DateTime<Utc>, f64)>) -> std::io::Result<()> {
@@ -828,8 +835,7 @@ pub fn finish(path: &Path, program: Option<(DateTime<Utc>, f64)>) -> std::io::Re
             let line = match serde_json::from_slice::<RunHeader>(&first) {
                 Ok(mut h) => {
                     h.program_start = Some(start);
-                    // (to a tenth of a millisecond, as every time sonde writes)
-                    h.program_ms = Some((ms * 10.0).round() / 10.0);
+                    h.program_ms = Some(program_ms(ms));
                     let mut l = serde_json::to_vec(&h).map_err(std::io::Error::from)?;
                     l.push(b'\n');
                     l

@@ -1685,7 +1685,7 @@
       "properties": {
         "wallMs": {
           "type": "number",
-          "description": "From the first request to the end of the last."
+          "description": "The run's time, the one every share of the run is said of (a finding's `≈63 ms of 576 ms attributed`): the program's, start to exit, where sonde ran it, else its requests' span, first to last (35.0: said so before, the program's already)."
         },
         "ownMs": {
           "type": "number",

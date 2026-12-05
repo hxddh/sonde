@@ -1906,6 +1906,7 @@
  "signal.cause": "%{cause}：%{n}",
  "signal.failedTook": "失败的请求耗时 %{t}",
  "run.programRan": "程序运行 %{t}",
+ "run.spanned": "%{t}（从第一个请求到最后一个）",
  "run.beforeFirst": "首个请求前 %{t}",
  "requests.connection": "连接",
  "requests.connectionNew": "新建：它的第一个请求",

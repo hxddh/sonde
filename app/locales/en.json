@@ -1906,6 +1906,7 @@
  "signal.cause": "%{cause}: %{n}",
  "signal.failedTook": "the failed requests took %{t}",
  "run.programRan": "the program ran %{t}",
+ "run.spanned": "%{t}, first request to last",
  "run.beforeFirst": "%{t} before its first request",
  "requests.connection": "Connection",
  "requests.connectionNew": "New: the first request on it",

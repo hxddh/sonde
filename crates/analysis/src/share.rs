@@ -263,7 +263,8 @@ pub fn write_run_json(
     let profile = crate::profile::profile(&s.records, prices);
     let timed = !s.header.whole_seconds;
     let mut observations = crate::episode::observations_of(&s.header, &s.records, &eps);
-    let reckoning = crate::fixes::Reckoning::of(&s.records, &profile, timed);
+    let reckoning =
+        crate::fixes::Reckoning::of(&s.records, &profile, timed).program(s.header.program_ms);
     crate::fixes::rank_by_saving(&mut observations, &reckoning);
     let month = crate::month::month(
         &s.header,

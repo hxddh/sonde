@@ -1137,6 +1137,10 @@ pub struct Reckoning<'a> {
     pub profile: &'a Profile,
     /// Whether the run's times are known: an imported log's are to the second.
     pub timed: bool,
+    /// The run's time, every share of it said against it
+    /// ([`crate::profile::run_ms`]): its program's where sonde ran it, else
+    /// its requests' span ([`Reckoning::program`]).
+    pub wall_ms: f64,
     pub(crate) by_id: crate::episode::RecordsById<'a>,
     pub(crate) waits: Vec<f64>,
     /// Its timeline's order, for a replay of it without some requests
@@ -1150,6 +1154,7 @@ impl<'a> Reckoning<'a> {
             records,
             profile,
             timed,
+            wall_ms: crate::profile::run_ms(None, profile),
             by_id: crate::episode::RecordsById::of(records),
             waits: match timed {
                 true => crate::profile::waits_ms(records),
@@ -1157,6 +1162,13 @@ impl<'a> Reckoning<'a> {
             },
             orders: timed.then(|| crate::depth::Orders::of(records)),
         }
+    }
+
+    /// The reckoning of a run whose program's time is `program_ms` (start
+    /// to exit, where sonde ran it): its shares said of that time.
+    pub fn program(mut self, program_ms: Option<f64>) -> Self {
+        self.wall_ms = crate::profile::run_ms(program_ms, self.profile);
+        self
     }
 
     /// Of request `i`'s time, the part that goes with it: all of it, or of
@@ -1269,7 +1281,7 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
                     .filter(|_| o.saves_ms > 0.0)
                     .map(|low| crate::depth::Range::ms(low, o.saves_ms));
             }
-            if let Some(s) = time_saved(o.saves_ms, r.profile.wall_ms) {
+            if let Some(s) = time_saved(o.saves_ms, r.wall_ms) {
                 o.saving_text = Some(s.en());
                 o.saving = Some(s);
             }
@@ -1397,7 +1409,7 @@ pub fn diagnose(
     month: Option<&crate::month::Month>,
 ) -> Vec<Diagnosis> {
     use std::collections::HashSet;
-    let (by_id, profile, timed) = (&r.by_id, r.profile, r.timed);
+    let (by_id, timed) = (&r.by_id, r.timed);
     let key = |o: &Observation| o.phrases.first().map_or("", |p| p.key);
     // the objects each finding bears on
     let objects: Vec<HashSet<(&str, &str)>> = findings
@@ -1589,7 +1601,7 @@ pub fn diagnose(
                     ],
                 )
             });
-            d.saving = saving_of(&d, members[0], profile, timed, month, r.records.len());
+            d.saving = saving_of(&d, members[0], r, month, r.records.len());
             d.saving_text = crate::phrase::en(&d.saving);
             (d, g)
         })
@@ -1654,13 +1666,13 @@ fn diagnosis_id(identities: &[&str]) -> String {
 fn saving_of(
     d: &Diagnosis,
     head: &Observation,
-    profile: &Profile,
-    timed: bool,
+    r: &Reckoning,
     month: Option<&crate::month::Month>,
     total: usize,
 ) -> Vec<crate::phrase::Phrase> {
     use crate::phrase::p;
-    let first = match time_saved(d.saves_ms, profile.wall_ms).filter(|_| timed) {
+    let (profile, timed) = (r.profile, r.timed);
+    let first = match time_saved(d.saves_ms, r.wall_ms).filter(|_| timed) {
         Some(t) => Some(t),
         None if d.saves_requests > 0 => Some(p(
             "obs.saves",

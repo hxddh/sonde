@@ -177,7 +177,9 @@ never load half of one.
 
 Each finding is one of these kinds (`kind` in JSON, what `[check] expect` names), with what it saves (requests, time,
 money a month), the line that sent it and the fix. The time a finding saves is its requests' part of the waiting,
-attributed (`≈273 ms of 739 ms attributed`; `basis: derived` in JSON): each
+attributed (`≈273 ms of 739 ms attributed`; `basis: derived` in JSON), of the run's one time: its program's, start to
+exit, as its head line, `since` and `runs` say it (a run sonde did not run, an import's or a replay's: its requests' span,
+first to last, named so once on its head line). Each
 moment with requests in flight split evenly among them (alone, a request's own time; one of eight at once, an eighth); a poll saves none, its loop waiting as long. Requests whose bytes are read still, in fewer requests (`obs.smallreads`), save their round trips alone: each one's part up to its first byte, not the time its body took to arrive (all of it when the run does not say when the first byte came). Small files written as fewer (`obs.small`) save at most their whole waiting: a PUT's first byte comes once its body is sent, so its upload is not told apart (for objects under 64 KiB, a small part).
 Beside it, a modelled range of what the run would take without them ([replayed](#what-limits-a-run)).
 The findings' fix: the [engine's setting](#engine-settings) when an engine sent its

@@ -3090,7 +3090,8 @@ impl Run {
         let episodes = crate::episode::episodes(records);
         let mut observations = crate::episode::observations_of(header, records, &episodes);
         // ranked as a plan ranks them: what each is predicted to save
-        let reckoning = crate::fixes::Reckoning::of(records, &profile, !header.whole_seconds);
+        let reckoning = crate::fixes::Reckoning::of(records, &profile, !header.whole_seconds)
+            .program(header.program_ms);
         crate::fixes::rank_by_saving(&mut observations, &reckoning);
         drop(reckoning);
         let traces = crate::episode::traces_of(header, records, &episodes);
@@ -3118,6 +3119,18 @@ pub fn object_of(r: &Record) -> u64 {
         r.key.as_deref(),
         prefix,
     ))
+}
+
+/// A run's time, the one every line says and every share of it is said
+/// against: its program's, start to exit, where sonde ran it
+/// ([`crate::run::RunHeader::program_ms`]); else (an import, a replay, a run
+/// before 34.7.0) its requests' span, first to last, which the run's head
+/// line names once. Never less than its waiting.
+pub fn run_ms(program_ms: Option<f64>, profile: &Profile) -> f64 {
+    program_ms
+        .filter(|ms| *ms > 0.0)
+        .unwrap_or(profile.wall_ms)
+        .max(profile.waiting_ms)
 }
 
 pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
