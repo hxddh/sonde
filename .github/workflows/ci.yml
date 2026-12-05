@@ -1,12 +1,14 @@
 name: CI
 
 # One run per change: a pull request's, then main's once merged. Main's
-# run, the nightly (the schedule) and one by hand do everything: every build
-# a release ships (release.yml publishes main's) and the tours of Linux,
-# macOS and Windows. The nightly and one by hand also run what is too slow
-# for every change (timed, ui-perf). A pull request's builds and tours Linux
-# only (its tour macOS and Windows too when it changes the app); a
-# Dependabot update's are a pull request's like any other.
+# run, the nightly (the schedule) and one by hand build everything a
+# release ships (release.yml publishes main's). A pull request's builds
+# Linux x86_64. Linux's UI tests and tour run on every change and hold a
+# release; macOS's and Windows' run on the nightly and by hand only (on any
+# branch: Actions › CI › Run workflow), as do what is too slow for every
+# change (timed, ui-perf): they inform. The `decisive` job ends once every
+# job that holds a release has (scripts/release-wait.sh). A Dependabot
+# update's run is a pull request's like any other.
 on:
   pull_request:
   push:
@@ -27,6 +29,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # a registry or a toolchain download that drops once is asked again (rustup and cargo retry 3 times by default)
+  RUSTUP_MAX_RETRIES: "10"
+  CARGO_NET_RETRY: "10"
 
 jobs:
   lint:
@@ -179,6 +184,7 @@ jobs:
     # A failure is a regression in speed, seen the next morning.
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -199,6 +205,7 @@ jobs:
     # go to docs/dev/performance.md); the PERF line is in the job's summary
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -339,16 +346,33 @@ jobs:
         with: { name: sdk-runs, path: "runs/*.sonde", if-no-files-found: ignore }
 
   ui:
-    # the app's tests, headless (scripts/ui-tests.sh). Linux on every change;
-    # macOS and Windows where the tours run (main, a pull request that changes
-    # the app, the nightly, by hand): informational there, as their tours are
-    # (scripts/release-wait.sh: a release is not held by them)
-    needs: app-changed
-    if: ${{ !cancelled() && needs.app-changed.result != 'failure' }}
+    # the app's tests, headless (scripts/ui-tests.sh), on Linux: every change, and a release is held by them
+    name: ui (linux)
+    runs-on: ubuntu-24.04
+    # (a test that hangs fails the job, not the hours after it: the app's build and its tests take about 15 minutes)
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # the app's crate (app/.nsh/rust) is written by nsh as it builds: made
+      # first, so that the key is the same at every restore
+      - run: mkdir -p app/.nsh/rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { shared-key: app, save-if: "${{ github.ref == 'refs/heads/main' }}", workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
+      - uses: ./.github/actions/nsh
+      - run: scripts/ui-tests.sh
+
+  ui-desktops:
+    # the app's tests on macOS and Windows: the nightly and by hand (on any branch: Actions › CI › Run workflow),
+    # never a pull request's or a push's (an hour of macOS and Windows runners each time). They inform and do not
+    # hold a release (scripts/release-wait.sh).
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON((github.event_name != 'pull_request' || needs.app-changed.outputs.app == 'true') && '[{"os":"ubuntu-24.04","name":"linux"},{"os":"macos-26","name":"macos"},{"os":"windows-latest","name":"windows"}]' || '[{"os":"ubuntu-24.04","name":"linux"}]') }}
+        include:
+          - { os: macos-26, name: macos }
+          - { os: windows-latest, name: windows }
     name: ui (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -358,69 +382,83 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      # the app's crate (app/.nsh/rust) is written by nsh as it builds: made
-      # first, so that the key is the same at every restore
       - run: mkdir -p app/.nsh/rust
-      # (saved by Linux's; macOS and Windows read what their tours' first part saves)
+      # (read: their tours' first part saves it)
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { shared-key: app, save-if: "${{ github.ref == 'refs/heads/main' && matrix.name == 'linux' }}", workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
+        with: { shared-key: app, save-if: false, workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
       - uses: ./.github/actions/nsh
       - run: scripts/ui-tests.sh
 
-  app-changed:
-    # whether a pull request changes what the app draws (app/, its Rust side
-    # crates/sonde-nsh/): its tour then runs on macOS and Windows too, so a
-    # picture to approve is found before the merge, not on main's run after
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    outputs:
-      app: ${{ steps.diff.outputs.app }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 2 }
-      - id: diff
-        # (the merge commit against its first parent: the base it merges into)
-        run: |
-          if git diff --quiet HEAD^1 HEAD -- app/ crates/sonde-nsh/; then
-            echo "app=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "app=true" >> "$GITHUB_OUTPUT"
-          fi
-
   shots:
-    # the app on a real window — GTK under Xvfb, AppKit, Win32: every place,
-    # wide and at the least size, light and dark, English and Chinese — kept
-    # as an artifact, the visual record of each build. Linux on every change;
-    # macOS and Windows on main's runs too, on a pull request that changes the
-    # app (app-changed), the nightly and by hand. A release is held by Linux's
-    # tour and pictures; macOS's and Windows' inform (scripts/release-wait.sh). The tour's variants run side by side (a job each on Linux, two
-    # halves on macOS and Windows); shots-check holds them.
-    needs: app-changed
-    if: ${{ !cancelled() && needs.app-changed.result != 'failure' }}
+    # the app on a real window, GTK under Xvfb: every place, wide and at the least size, light and dark, English and
+    # Chinese, kept as an artifact, the visual record of each build. Every change; a release is held by it and by its
+    # pictures (shots-check). Its variants run side by side, a job each.
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON((github.event_name != 'pull_request' || needs.app-changed.outputs.app == 'true') && '[{"os":"ubuntu-24.04","name":"linux","part":"wide","filter":"shots wide"},{"os":"ubuntu-24.04","name":"linux","part":"min","filter":"shots min"},{"os":"ubuntu-24.04","name":"linux","part":"dark","filter":"shots dark"},{"os":"ubuntu-24.04","name":"linux","part":"zh","filter":"shots zh"},{"os":"macos-26","name":"macos","part":"1","filter":"part 1"},{"os":"macos-26","name":"macos","part":"2","filter":"part 2"},{"os":"windows-latest","name":"windows","part":"1","filter":"part 1"},{"os":"windows-latest","name":"windows","part":"2","filter":"part 2"}]' || '[{"os":"ubuntu-24.04","name":"linux","part":"wide","filter":"shots wide"},{"os":"ubuntu-24.04","name":"linux","part":"min","filter":"shots min"},{"os":"ubuntu-24.04","name":"linux","part":"dark","filter":"shots dark"},{"os":"ubuntu-24.04","name":"linux","part":"zh","filter":"shots zh"}]') }}
+        include:
+          - { part: wide, filter: shots wide }
+          - { part: min, filter: shots min }
+          - { part: dark, filter: shots dark }
+          - { part: zh, filter: shots zh }
+    name: shots (linux, ${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    # (a variant takes about 10 minutes, its build included; one hung for six hours once)
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # as ui keeps it, and saves it
+      - run: mkdir -p app/.nsh/rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { shared-key: app, save-if: false, workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
+      - run: sudo apt-get -o Acquire::Retries=3 update -q && sudo apt-get -o Acquire::Retries=3 install -y -q libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev clang xvfb openbox fonts-noto-cjk mesa-utils
+      # the machine that draws, beside the tour (the Capacity screen drew a blank on some runners only)
+      - name: The machine that draws
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\)):'
+          grep -qw avx512f /proc/cpuinfo && echo "avx512: yes" || echo "avx512: no"
+          xvfb-run -a glxinfo -B | grep -E 'OpenGL (renderer|version)' || true
+      - uses: ./.github/actions/nsh
+      - name: Screenshots
+        env:
+          SHOTS_FILTER: ${{ matrix.filter }}
+          # software GL on AMD EPYC runners drew the Capacity screen blank at 256-bit vectors (Intel runners never)
+          LP_NATIVE_VECTOR_WIDTH: "128"
+        run: scripts/shots.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: sonde-shots-linux-part-${{ matrix.part }}
+          path: app/shots/*.png
+          if-no-files-found: warn
+
+  shots-desktops:
+    # the tour on AppKit and Win32, in two halves each: the nightly and by hand (on any branch: Actions › CI › Run
+    # workflow, the way to see a pull request's pictures there before it merges), never a pull request's or a push's
+    # (the tours were half of CI's minutes). They inform and do not hold a release (scripts/release-wait.sh).
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, name: macos, part: "1", filter: part 1 }
+          - { os: macos-26, name: macos, part: "2", filter: part 2 }
+          - { os: windows-latest, name: windows, part: "1", filter: part 1 }
+          - { os: windows-latest, name: windows, part: "2", filter: part 2 }
     name: shots (${{ matrix.name }}, ${{ matrix.part }})
     runs-on: ${{ matrix.os }}
+    # (a half takes nearly five minutes on macOS, its build aside)
+    timeout-minutes: 30
     defaults:
       run: { shell: bash }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      # as ui keeps it; on Linux ui saves it, elsewhere the first part does
+      # as ui keeps it; here the first part saves it
       - run: mkdir -p app/.nsh/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: app, save-if: "${{ github.ref == 'refs/heads/main' && matrix.part == '1' }}", workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev clang xvfb openbox fonts-noto-cjk mesa-utils
-      # the machine that draws, beside the tour (the Capacity screen drew a blank on some runners only)
-      - if: runner.os == 'Linux'
-        name: The machine that draws
-        run: |
-          lscpu | grep -E '^(Model name|CPU\(s\)):'
-          grep -qw avx512f /proc/cpuinfo && echo "avx512: yes" || echo "avx512: no"
-          xvfb-run -a glxinfo -B | grep -E 'OpenGL (renderer|version)' || true
       - uses: ./.github/actions/nsh
       - name: Screenshots
         # the macOS runner's screen is 1024×768 (a menu bar above): a larger
@@ -428,8 +466,6 @@ jobs:
         env:
           SONDE_SHOT_MAX: ${{ runner.os == 'macOS' && '1024x688' || '' }}
           SHOTS_FILTER: ${{ matrix.filter }}
-          # software GL on AMD EPYC runners drew the Capacity screen blank at 256-bit vectors (Intel runners never)
-          LP_NATIVE_VECTOR_WIDTH: ${{ runner.os == 'Linux' && '128' || '' }}
         run: scripts/shots.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -439,60 +475,95 @@ jobs:
           if-no-files-found: warn
 
   shots-check:
-    # the tour gates a merge: a platform's pictures, its variants' together
-    # (the sonde-shots-<platform> artifact), against the last green run of
-    # this workflow on the default branch, in the job summary with
-    # before | after | difference images; a screen that changed (past 0.5%
-    # of its pixels, font smoothing aside) or is new must match the picture
-    # approved for it in app/shots.approved.json, or the job fails. Approving
-    # is committing that file (scripts/shots-diff.py approve, on this run's
-    # sonde-shots-<platform> artifact). A platform with no approved pictures
-    # is reported, not held. (A variant that failed has failed its own job.)
-    needs: [app-changed, shots]
+    # the tour gates a merge: Linux's pictures, its variants' together (the sonde-shots-linux artifact), against the
+    # last green run of this workflow on the default branch, in the job summary with before | after | difference
+    # images; a screen that changed (past 0.5% of its pixels, font smoothing aside) or is new must match the picture
+    # approved for it in app/shots.approved.json, or the job fails. Approving is committing that file
+    # (scripts/shots-diff.py approve, on this run's sonde-shots-<platform> artifact). It needs Linux's tour alone: it
+    # never waits for another platform's. (A variant that failed has failed its own job.)
+    needs: shots
     if: ${{ !cancelled() && needs.shots.result != 'skipped' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        name: ${{ fromJSON((github.event_name != 'pull_request' || needs.app-changed.outputs.app == 'true') && '["linux","macos","windows"]' || '["linux"]') }}
+    name: shots-check (linux)
     runs-on: ubuntu-24.04
-    steps:
+    timeout-minutes: 30
+    env: { PLATFORM: linux }
+    steps: &shots-check
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: sonde-shots-${{ matrix.name }}-part-*
+          pattern: sonde-shots-${{ env.PLATFORM }}-part-*
           merge-multiple: true
           path: app/shots
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sonde-shots-${{ matrix.name }}
+          name: sonde-shots-${{ env.PLATFORM }}
           path: app/shots/*.png
           if-no-files-found: warn
       - name: Screens against the last green run, held to the approved ones
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           mkdir -p shots-before app/shots
-          prev=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?status=success&branch=${{ github.event.repository.default_branch }}&per_page=1" --jq '.workflow_runs[0].id' || true)
-          if [ -n "$prev" ]; then
-            gh run download "$prev" -R "${{ github.repository }}" -n "sonde-shots-${{ matrix.name }}" -D shots-before || echo "no screenshots in run $prev: every screen is held to the approved ones"
-          else
-            echo "no green run to compare with: every screen is held to the approved ones"
-          fi
+          # the newest green run on the default branch that kept this platform's pictures (macOS's and Windows' are
+          # the nightly's, or a run by hand)
+          found=
+          for prev in $(gh api "repos/$REPO/actions/workflows/ci.yml/runs?status=success&branch=$BRANCH&per_page=10" --jq '.workflow_runs[].id' || true); do
+            if gh run download "$prev" -R "$REPO" -n "sonde-shots-$PLATFORM" -D shots-before 2>/dev/null; then found=$prev; break; fi
+          done
+          [ -n "$found" ] && echo "against run $found" || echo "no green run with $PLATFORM's screenshots to compare with: every screen is held to the approved ones"
           python3 -m venv "$RUNNER_TEMP/diff"
           "$RUNNER_TEMP/diff/bin/python" -m pip install -q pillow
           status=0
-          "$RUNNER_TEMP/diff/bin/python" scripts/shots-diff.py shots-before app/shots shots-diff --approved app/shots.approved.json --platform ${{ matrix.name }} > shots-report.md || status=$?
+          "$RUNNER_TEMP/diff/bin/python" scripts/shots-diff.py shots-before app/shots shots-diff --approved app/shots.approved.json --platform "$PLATFORM" > shots-report.md || status=$?
           cat shots-report.md >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" != 0 ]; then
-            echo "::error title=Screenshots::a screen changed and is not approved: see the job summary and the sonde-shots-diff-${{ matrix.name }} artifact; approve with scripts/shots-diff.py approve"
+            echo "::error title=Screenshots::a screen changed and is not approved: see the job summary and the sonde-shots-diff-$PLATFORM artifact; approve with scripts/shots-diff.py approve"
           fi
           exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: sonde-shots-diff-${{ matrix.name }}
+          name: sonde-shots-diff-${{ env.PLATFORM }}
           path: shots-diff/*.png
           if-no-files-found: ignore
+
+  shots-check-desktops:
+    # macOS's and Windows' pictures, as shots-check holds Linux's: each platform once its own tour has ended. A
+    # platform with no approved pictures is reported, not held; they inform and do not hold a release.
+    needs: shots-desktops
+    if: ${{ !cancelled() && needs.shots-desktops.result != 'skipped' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [macos, windows]
+    name: shots-check (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: { PLATFORM: "${{ matrix.name }}" }
+    steps: *shots-check
+
+  decisive:
+    # what holds a release, in one job: it ends once every job it needs has, and is green only when each is.
+    # scripts/release-wait.sh takes a run still going (its informational jobs at work) once this is green, and
+    # scripts/release-wait.test.sh holds its needs to every job release-wait.sh does not call informational: a new
+    # job is added here.
+    needs: [lint, msrv, unit, fixes, budgets, supply, action, integration, record, ui, shots, shots-check, build]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every decisive job green
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          red=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<<"$NEEDS")
+          if [ -n "$red" ]; then
+            echo "::error title=Decisive jobs::not green: $(paste -sd, - <<<"$red")"
+            exit 1
+          fi
+          echo "every decisive job is green"
 
   build:
     # a pull request: Linux x86_64; main, nightly and by hand: everything a

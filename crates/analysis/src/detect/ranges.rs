@@ -32,7 +32,7 @@ pub(super) fn again(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
     let records = ctx.records;
     let any = ctx.any;
     let total = ctx.total;
-    let writes = &ctx.writes().writes;
+    let writes = ctx.writes();
     // the same range of the same object read again with nothing written
     // to it between: a Parquet footer read by each query, an index read
     // by each lookup. The same bytes, however they were asked: a footer
@@ -57,11 +57,8 @@ pub(super) fn again(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
             let (from, again_from) = (firsts.len(), again.len());
             for (b, k, _, i) in range {
                 let r = &records[*i as usize];
-                let changed = first.is_some_and(|f| {
-                    writes
-                        .get(b)
-                        .is_some_and(|w| written_between(w, order_of(f), order_of(r), |x| x == *k))
-                });
+                let changed = first
+                    .is_some_and(|f| writes.key_written_between(b, k, order_of(f), order_of(r)));
                 match first {
                     Some(_) if !changed => {
                         again.push(r.id);
@@ -129,7 +126,7 @@ pub(super) fn again(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
 pub(super) fn whole(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let any = ctx.any;
-    let Writes { writes, by_key } = ctx.writes();
+    let writes = ctx.writes();
     // objects read whole and by range both: the program reads only parts
     // of them elsewhere, so a whole read fetches what it does not use
     // (each read whole saves what it read past the ranges read of it,
@@ -144,12 +141,8 @@ pub(super) fn whole(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     }
     // a key's writes, in time order
     let writes_of = |b: &str, k: &str| -> Vec<Order> {
-        let (Some(w), Some(at)) = (writes.get(b), by_key.get(b)) else {
-            return Vec::new();
-        };
-        let from = at.partition_point(|i| w[*i as usize].1 < k);
-        let to = at.partition_point(|i| w[*i as usize].1 <= k);
-        at[from..to].iter().map(|i| w[*i as usize].0).collect()
+        let (w, at) = writes.of_key(b, k);
+        at.iter().map(|i| w[*i as usize].0).collect()
     };
     let (mut whole, mut whole_bytes, mut saved_bytes) = (Vec::new(), 0u64, 0u64);
     let mut whole_objects: BTreeSet<(&str, &str)> = BTreeSet::new();

@@ -105,9 +105,30 @@ for (const v of variants) {
         was = now;
       }
     };
+    // the window held at the variant's size: on GTK it can shrink as the app lays itself out anew, a few dozen points
+    // at a time (docs/dev/nsh-issues.md; 35.0's zh tours, down to 1024 × 564), and a size asked for comes a few frames
+    // later, so it is asked for until the window's picture is the variant's size (a few points less: Linux's picture is
+    // of the window's content, 1276 × 816 of 1280 × 820; a Retina one twice as large)
+    const size = (png: Uint8Array) => {
+      const at = (i: number) => ((png[i] << 24) | (png[i + 1] << 16) | (png[i + 2] << 8) | png[i + 3]) >>> 0;
+      return [at(16), at(20)];
+    };
+    // (a window just closed, Settings', can leave the host a moment without one to ask: the picture's own settle
+    // waits for it, so a look that fails is left to it)
+    const hold = async () => {
+      for (let n = 0; n < 10; n++) {
+        const png = await app.screenshot().catch(() => null);
+        if (!png) return;
+        const [w, h] = size(png);
+        if (w >= width - 8 && h >= height - 8) return;
+        await app.setViewport(width, height).catch(() => {});
+        await settle().catch(() => {});
+      }
+    };
     // (`hovered`: the picture is of what the pointer is over, a slice's tooltip, which shows once the pointer has
     // rested on it for the tooltip's own delay: a duration the app lets pass, not a state to wait for)
     const shot = async (name: string, hovered = false) => {
+      await hold();
       if (!hovered) await rest();
       else await app.wait(450);
       await settle();
@@ -202,19 +223,44 @@ for (const v of variants) {
     // its end, the newer of the program's two rows pressed (the first of the two in the list), and the list brought
     // back to its start.
     // A run opened by its row's name (the first of that name in the list), the list brought down to it and back.
+    // Opened is the run asked for, by its identity: its row (run-<i>, the first whose text is the name) selected, and
+    // the header saying its command. A press that did not take (the list settling under it, the row moved out of
+    // view; 4% of CI's Linux tours showed the run before still) is made again, the row brought into view first.
+    // (the window held at its size first, each try: the row pressed is where the list says it is)
     const openRow = async (name: string, header: string) => {
+      await hold();
       await go("runs");
       if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
-      for (let n = 0; n < 30 && !app.shows(`id:run-list >> text:${name}`); n++) await app.scroll("id:run-list", 800);
+      const label = `text:${name}`;
+      for (let n = 0; n < 30 && !app.shows(`id:run-list >> ${label}`); n++) await app.scroll("id:run-list", 800);
       await app.scroll("id:run-list", 800);
       await settle();
-      // (its header says its command: the run shown is the one pressed; a press the list's settling undid, again)
-      const shown = () => app.shows("id:run-summary") && app.texts().some((x) => x.includes(header));
-      for (let n = 0; n < 4 && !shown(); n++) {
-        await app.press(`id:run-list >> text:${name} >> nth=0`);
-        await app.waitUntil(shown, { timeout: 4000 }).catch(() => {});
+      // (the rows drawn are a window of the list: the first of them that holds the name)
+      const row = () => {
+        for (let i = 0; i < 400; i++) if (app.shows(`id:run-${i} >> ${label}`)) return `id:run-${i}`;
+        return null;
+      };
+      const asked = row();
+      if (!asked) throw new Error(`no run named ${name} in the list (tests/fixtures/runs)`);
+      const opened = () => app.accessibility(asked)?.selected === true && app.shows("id:run-summary") && app.texts().some((x) => x.includes(header));
+      for (let n = 0; n < 6 && !opened(); n++) {
+        // (in view: a row the list moved past its edge is scrolled back to the list's middle)
+        await hold();
+        const at = app.layout(asked);
+        const list = app.layout("id:run-list");
+        if (at && list && (at.clipped || at.y < list.y || at.y + at.height > list.y + list.height)) {
+          await app.scroll("id:run-list", Math.round(at.y + at.height / 2 - (list.y + list.height / 2)));
+          await settle();
+        }
+        await app.press(asked).catch(() => {});
+        await app.waitUntil(opened, { timeout: 4000 }).catch(() => {});
       }
-      await app.waitUntil(shown, { timeout: 10000 });
+      if (!opened()) {
+        const node = app.accessibility(asked);
+        // (what was on screen, kept beside the pictures: CI uploads them)
+        await app.screenshot(`${dir}/${v.name}-zz-not-opened.png`).catch(() => {});
+        throw new Error(`${asked} (${name}) pressed 6 times and not opened: selected ${node?.selected ?? "?"}, the header ${app.texts().some((x) => x.includes(header)) ? "says" : "does not say"} ${header}`);
+      }
       if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
       for (let n = 0; n < 30 && !app.shows("id:run-0"); n++) await app.scroll("id:run-list", -800);
       await settle();
@@ -266,15 +312,23 @@ for (const v of variants) {
     await app.clear("id:run-command");
     const marker = `tour-${v.name}`;
     await enter(app, "id:run-command", command(cmd, marker));
-    // (the button follows the field a frame later)
-    await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
-    await app.press("id:run-start");
-    // (its run opens as it starts, the newest in the list; ended: its own view, or what to point at sonde when it
-    // reached no store)
-    const ended = async () => {
-      await app.waitFor("id:run-pane", { timeout: 30000 });
-      await app.waitFor("id:run-stop", { state: "gone", timeout: 60000 });
+    // A run started from the command bar (no run shown there): its run opens as it starts, the newest in the list,
+    // its row selected; pressed again while the bar is still there with no run (on Windows the real cursor can
+    // cancel a simulated press). Ended: the run started is shown, its program done (its own view, or what to point at
+    // sonde when it reached no store) — never a run pane that was there before the press.
+    const started = () =>
+      (app.shows("id:run-pane") && (!app.shows("id:run-list") || app.accessibility("id:run-0")?.selected === true)) || app.shows("id:run-no-requests");
+    const start = async () => {
+      await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
+      await app.waitFor("id:run-pane", { state: "gone", timeout: 10000 });
+      for (let n = 0; n < 4 && !started(); n++) {
+        if (app.shows("id:run-start")) await app.press("id:run-start").catch(() => {});
+        await app.waitUntil(started, { timeout: n < 3 ? 5000 : 30000 }).catch(() => {});
+      }
+      await app.waitUntil(started, { timeout: 30000 });
     };
+    const ended = () => app.waitFor("id:run-stop", { state: "gone", timeout: 60000 });
+    await start();
     await ended();
     // (the other shell's form, should the sample not have said and the first have reached no store)
     // (ended: its view, or what to point at sonde)
@@ -283,22 +337,20 @@ for (const v of variants) {
       await app.press("id:nav-runs");
       await app.clear("id:run-command");
       await enter(app, "id:run-command", command(!cmd, marker));
-      await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
-      await app.press("id:run-start");
+      await start();
       await ended();
     }
     await ranView().catch(() => {
       throw new Error("the tour's program reached no store in either shell's form: the run has no requests to show");
     });
-    // the run's own view, on its Output: its output beside its operations
-    await app.waitFor("id:output", { timeout: 10000 });
+    // the run's own view, ended with a finding: on its operations, as Stop opens one (its output a tab away)
+    await app.waitFor("id:observations", { timeout: 10000 });
     await charts("02b-ran");
     // run again from the command bar, the program fixed meanwhile (its config not read again):
     // what changed since the run before, the finding fixed with what it saved
     await app.press("id:nav-runs");
     await app.waitFor("id:run-command");
-    await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
-    await app.press("id:run-start");
+    await start();
     await ended();
     await ranView();
     await app.waitFor("id:since-run", { timeout: 10000 });
@@ -392,20 +444,21 @@ for (const v of variants) {
     await app.press("id:inspector-close");
     // the operations narrowed to a kind of request (the example has no finding to narrow them: SlateDB rewrites what
     // it lists and probes keys that are not there)
-    // (Group by is the operations' title)
-    const groupBy = (label: string, zh: string) => chooseFrom(() => app.press("id:group-by"), v.lang ? zh : label);
-    await groupBy("Kind of request", "请求类型");
-    await app.waitFor("id:split-table", { timeout: 10000 });
-    await app.press("id:split-table >> text:PutObject");
+    // (a kind's row of the Time pane's table by kind)
+    await app.press("id:run-pane-mode-time");
+    await reach(app, "id:by-operation");
+    await app.press("id:by-operation >> text:PutObject");
     await app.waitFor("id:operations");
     await app.waitFor("id:clear-filter");
     await shot("03d-filtered");
     await app.press("id:clear-filter");
-    // why slow: the operations split by kind of request, and where the slow ones are, in a sentence
-    await groupBy("Kind of request", "请求类型");
-    await app.waitFor("id:split-table", { timeout: 10000 });
+    // why slow: Group by, in the one place it is, the table by kind's title: the requests by prefix
+    await app.press("id:run-pane-mode-time");
+    await reach(app, "id:group-by");
+    await chooseFrom(() => app.press("id:group-by"), v.lang ? "前缀" : "Prefix");
+    await reach(app, "id:by-group");
     await shot("03e-group-by");
-    await app.press("id:clear-group");
+    await app.press("id:run-pane-mode-operations");
     await app.waitFor("id:operations");
     // a slice pressed on the run's shape: on the strip over the operations, or, in a window too short for the
     // strip (under the kit's BREAK.short, 600, the operations keep its room), on the same shape on the Time pane
@@ -475,6 +528,7 @@ for (const v of variants) {
     if (narrow) {
       await app.keyboard.press("mod+b");
       await app.waitFor("id:sidebar", { state: "gone" });
+      await hold();
       await settle();
       await top();
     }
@@ -482,31 +536,28 @@ for (const v of variants) {
       throw new Error("the bytes signal is not in the run's header, the sidebar put away: its chart cannot be opened from it");
     });
     await app.press("id:signal-bytes");
+    await hold();
     await charts("03n-bytes");
     // (errors from the same header, before the sidebar comes back: its return lays the pane out anew)
     await app.press("id:signal-errors");
+    await hold();
     await charts("03o-errors");
     if (narrow) {
       await app.keyboard.press("mod+b");
       await app.waitFor("id:sidebar");
+      await hold();
     }
-    // the same program run twice, before and after its fix: the committed run after it against the one before
+    // the same program run twice, before and after its fix: did it work? The committed run after it, on its History,
+    // against the one before (the headline's since pressed where it is shown, else the History tab)
     await fixture();
-    // (by "Since the run before"'s Compare where it is shown: the same two runs, and no menu opened from a menu, which
-    // macOS's test bridge lists but cannot choose from; else Compare's menu, the program's run before the fix)
-    if (app.shows("id:since-compare")) await app.press("id:since-compare");
-    else {
-      await act("compare-open", "Compare…", "对比…");
-      const labels = await menuItems();
-      const run = labels.find((l) => l.includes("nightly-report"));
-      if (!run) throw new Error(`Compare… offers no other run of nightly-report.sh (tests/fixtures/runs): ${labels.join(" | ")}`);
-      await chooseFrom(() => act("compare-open", "Compare…", "对比…"), run);
-    }
+    if (app.shows("id:since-run")) await app.press("id:since-run");
+    else await app.press("id:run-pane-mode-runs");
+    await app.waitFor("id:history-pane", { timeout: 10000 });
     await app.waitFor("id:run-change", { timeout: 10000 });
     // (the two runs' profiles arrive after the change: a picture taken at once showed the charts empty)
     await app.waitFor("id:compare-by-kind", { timeout: 10000 });
     await charts("03p-compare");
-    await app.press("id:compare-back");
+    await app.press("id:run-pane-mode-operations");
 
     // will it work on another store: On another store… (in ⋯) says what its replay would send first
     await app.waitFor("id:run-more", { timeout: 10000 });
@@ -596,7 +647,17 @@ for (const v of variants) {
     await settings("05d-endpoint-form");
     await app.press("id:ep-cancel");
     await app.window("settings").pressClose();
-    await app.keyboard.press("mod+k");
+    // (the keyboard goes to the focused window, and a moment passes between Settings' closing and the main one's
+    // focus: "the window is gone" until then, 35.0's tours; past a second the toolbar's search is pressed instead,
+    // which takes no focus)
+    for (let n = 0; ; n++) {
+      if (n === 10) {
+        await app.press("id:palette");
+        break;
+      }
+      if (await app.keyboard.press("mod+k").then(() => true, () => false)) break;
+      await app.wait(100);
+    }
     await app.waitFor("id:palette-command");
     await shot("06-palette");
     await app.type("id:palette-command", "nightly");

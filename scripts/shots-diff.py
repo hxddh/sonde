@@ -21,7 +21,10 @@ A fingerprint is the picture's mean grey in a 40 × 25 grid, each cell one of
 16 levels, compressed: small enough to commit, coarse enough that font
 smoothing and a pixel's shift do not change it, fine enough that a change
 past 0.5% of the pixels does. Two match when no more than `TOLERANCE` cells
-differ by more than one level (the demo's live run, `DEMO_TOLERANCE`).
+differ by more than one level (the demo's live run, `DEMO_TOLERANCE`). A
+picture may carry a list of fingerprints, each approved: a screen that lands
+in one of two places from run to run (a chart a scroll step apart) matches
+either; `approve` keeps the others and puts the new one first.
 """
 from __future__ import annotations
 
@@ -40,10 +43,17 @@ TOLERANCE = 6
 # the demo's run is timed live: a loaded machine moves its milliseconds a
 # digit or two (the beats are fixed, the store's answers a millisecond late)
 DEMO_TOLERANCE = 12
+# the tour's own runs, shown on Operations (35.0: a run that ends with
+# findings opens there): each operation's clock time and the strip of its
+# requests over a few milliseconds are measured anew each tour
+LIVE_TOLERANCE = 30
+LIVE = ("-02b-ran", "-02i-trial-run")
 
 
 def tolerance(name: str) -> int:
-    """The cells a picture may differ by: more for the demo's live run."""
+    """The cells a picture may differ by: more for the demo's and the tour's live runs."""
+    if any(x in name for x in LIVE):
+        return LIVE_TOLERANCE
     return DEMO_TOLERANCE if "-01a-demo" in name or "-01b-demo" in name else TOLERANCE
 # the share of pixels past which a screen changed (and the difference that makes a pixel count)
 CHANGED_PCT = 0.5
@@ -69,11 +79,24 @@ def distance(a: str, b: str) -> int:
     return sum(1 for p, q in zip(x, y) if abs(p - q) > 1)
 
 
+def approved_as(fps: str | list[str] | None, fp: str, name: str) -> bool:
+    """Whether a fingerprint matches one of a picture's approved ones."""
+    fps = [fps] if isinstance(fps, str) else (fps or [])
+    return any(distance(f, fp) <= tolerance(name) for f in fps)
+
+
 def approve(shots: Path, file: Path, platform: str) -> None:
     data = json.loads(file.read_text()) if file.exists() else {}
     data.setdefault("about", "The approved screenshot tour, per platform: scripts/shots-diff.py approve writes it; CI fails a changed screen that does not match it")
     data["pictures"] = data.get("pictures", {})
-    data["pictures"][platform] = {p.name: fingerprint(p) for p in sorted(shots.glob("*.png"))}
+    old = data["pictures"].get(platform, {})
+    new = {}
+    for p in sorted(shots.glob("*.png")):
+        fp, had = fingerprint(p), old.get(p.name)
+        # keep the other approved places of a screen that lands in one of two
+        others = [f for f in (had if isinstance(had, list) else []) if distance(f, fp) > tolerance(p.name)]
+        new[p.name] = [fp, *others] if others else fp
+    data["pictures"][platform] = new
     file.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
     print(f"{file}: {len(data['pictures'][platform])} pictures approved for {platform}")
 
@@ -107,8 +130,7 @@ def diff(before: Path, after: Path, out: Path, approved: Path | None, platform: 
     verdict = {}
     if pictures is not None:
         for name in held:
-            fp = pictures.get(name)
-            verdict[name] = "approved" if fp and distance(fp, fingerprint(after / name)) <= tolerance(name) else "**not approved**"
+            verdict[name] = "approved" if approved_as(pictures.get(name), fingerprint(after / name), name) else "**not approved**"
     print("### Screens against the last green run\n")
     print(f"{len(a_names & b_names)} compared · {len(b_names - a_names)} new · {len(a_names - b_names)} gone\n")
     print("| screen | changed | |\n|---|---:|---|")

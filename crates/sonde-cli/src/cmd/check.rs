@@ -54,8 +54,10 @@ pub struct CheckArgs {
     #[arg(long, value_parser = tolerance_arg, value_name = "PCT")]
     tolerance: Option<f64>,
     /// Write `sonde.toml` here (or at --config) with a `[check]` that this
-    /// run passes: its requests with --tolerance, 10%, of room, its errors,
-    /// and its findings known (`[check.findings]`). Refused when
+    /// run passes: the program's baseline (this run, when it has none yet)
+    /// with --tolerance, 10%, of room, and its findings known
+    /// (`[check.findings]`); a run of no program, its requests and errors
+    /// as a budget. Refused when
     /// the file is there. Trials are not written: `sonde run --trial` tries
     /// the program, and a `[[scenario]]` is the project's own to add.
     #[arg(long)]
@@ -145,6 +147,8 @@ pub(super) fn expect_of(h: &RunHeader) -> std::collections::BTreeMap<String, Str
         .unwrap_or_default()
 }
 
+use sonde_analysis::program::Held;
+
 /// `sonde check --init`: a `sonde.toml` whose `[check]` this run passes,
 /// with room to grow, and its findings known (`[check.findings]`: a new
 /// one, or more of one, fails); and the CI step that holds every run to
@@ -152,8 +156,10 @@ pub(super) fn expect_of(h: &RunHeader) -> std::collections::BTreeMap<String, Str
 fn init_project(
     a: &CheckArgs,
     run: &sonde_analysis::program::RunPoint,
+    base: Option<&sonde_analysis::program::RunPoint>,
     findings: &[sonde_analysis::episode::Observation],
     header: &RunHeader,
+    held_to: Held,
 ) -> anyhow::Result<i32> {
     let path = a
         .config
@@ -167,84 +173,12 @@ fn init_project(
         return Ok(64);
     }
     let tolerance = a.tolerance.unwrap_or(10.0);
-    let grow = 1.0 + tolerance / 100.0;
-    let max_requests = (run.requests as f64 * grow).ceil() as u64;
-    // whole figures a person reads and edits
-    let waiting = sonde_analysis::program::timing_limit(run.waiting_ms, tolerance / 100.0).ceil();
-    // a demo run's finding made of its times alone is not held (`check`
-    // says so): it is not written to be held either
-    let held: Vec<_> = findings
-        .iter()
-        .filter(|o| header.endpoint != "demo" || !sonde_analysis::program::by_time_alone(o))
-        .cloned()
-        .collect();
-    let (known, wrong) = sonde_analysis::program::known_of(&held);
-    let mut text: Vec<String> = vec![
-        "# sonde check: what a run of this program may use against S3.".to_string(),
-        format!(
-            "# Made from a run of {}; edit freely.",
-            output::count(run.requests, "request")
-        ),
-    ];
-    // the program this file is for: `check` holds its runs, not whichever
-    // ran last in the folder ([program] name, else the folder's newest)
-    if let (Some(name), Some(runs)) = (
-        sonde_analysis::program::key_of(header),
-        sonde_analysis::program::program_key(header.command.as_deref()),
-    ) {
-        text.extend([
-            format!(
-                "# The program this file is for: its name, and what its command runs ({}).",
-                // (on one line: a command's line break would end the comment, and
-                // what follows it would be read as TOML; its secrets hidden: the
-                // file is committed)
-                sonde_analysis::program::scrub_command(
-                    header.command.as_deref().unwrap_or_default()
-                )
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect::<String>()
-            ),
-            "[program]".to_string(),
-            format!(
-                "name = {}",
-                serde_json::to_string(&name).unwrap_or_default()
-            ),
-            format!(
-                "runs = {}",
-                serde_json::to_string(&runs).unwrap_or_default()
-            ),
-            String::new(),
-        ]);
-    }
-    text.extend([
-        "[check]".into(),
-        format!("max-requests = {max_requests}"),
-        // time moves from one identical run to the next: a limit made from
-        // one run fails the next one in two. Left for a person to set
-        format!(
-            "# max-waiting = \"{waiting}ms\"   # measured {}: time varies run to run, set it with room",
-            ms_text(run.waiting_ms)
-        ),
-        // failures after retries are no finding: held to the run's own
-        format!("max-errors = {}", run.errors),
-        // (with none set yet, `check` says so and holds the budget)
-        "baseline = \"auto\"   # the baseline set for the program (in the app, or --set-baseline)".into(),
-        "# baseline = \"https://…/main.sonde\"   # or the main branch's run, kept by CI".into(),
-        String::new(),
-        "# The run's findings, each with its count: a run with another, or more of one, fails.".into(),
-        "[check.findings]".into(),
-    ]);
-    // (an identity is written as a TOML string: JSON's escapes are TOML's)
-    text.extend(
-        known
-            .iter()
-            .map(|(id, n)| format!("{} = {n}", serde_json::to_string(id).unwrap_or_default())),
-    );
-    text.push(String::new());
-    std::fs::write(&path, text.join("\n"))?;
+    // one text with the app's "Write sonde.toml…" (History)
+    let init = sonde_analysis::program::init_file(run, base, findings, header, tolerance, held_to);
+    let (max_requests, known, wrong) = (init.max_requests, init.known, init.wrong);
+    std::fs::write(&path, &init.text)?;
     // the program's own command, and the store it ran against as the run
-    // said it (`--demo`, `-e NAME`, `--url URL`): nothing to fill in
+    // said it (`-e NAME`, `--url URL`): nothing to fill in
     let command = header
         .command
         .clone()
@@ -278,7 +212,7 @@ fn init_project(
         return Ok(0);
     }
     eprintln!(
-        "wrote {}: a [check] {} ({}, {} of room) and its {} known",
+        "wrote {}: a [check] {} ({}, {} of room{}) and its {} known",
         path.display(),
         if wrong.is_empty() {
             "this run passes"
@@ -287,6 +221,11 @@ fn init_project(
         },
         output::count(run.requests, "request"),
         format_args!("{tolerance}%"),
+        match held_to {
+            Held::Set => ", this run the program's baseline",
+            Held::Baseline => ", against the program's baseline",
+            Held::Budget => "",
+        },
         output::count(known.len(), "finding"),
     );
     for (_, text) in &wrong {
@@ -294,10 +233,10 @@ fn init_project(
     }
     // production's logs: the loop is the next import, not a run
     if let Some(src) = command.strip_prefix(sonde_analysis::program::LOGS_OF) {
-        let store = match header.endpoint.as_str() {
-            "" => String::new(),
-            e => format!(" -e {e}"),
-        };
+        let store = run_args
+            .as_deref()
+            .map(|a| format!(" {a}"))
+            .unwrap_or_default();
         eprintln!(
             "After a change has shipped: `sonde import {src}{store}` reads what arrived since, then `sonde check` holds it to this file."
         );
@@ -335,6 +274,26 @@ fn init_project(
         sonde_analysis::program::scrub_command(&command)
     );
     Ok(0)
+}
+
+/// Makes `file` the baseline of program `key` in the runs folder `dir`: a
+/// run of the folder by its name, one written elsewhere (-o) by its whole
+/// path, listed with the folder's.
+fn make_baseline(dir: &Path, file: &Path, key: &str) -> anyhow::Result<()> {
+    // compared whole: `x.sonde` given from inside the directory has an empty parent
+    let parent = std::path::absolute(file)
+        .ok()
+        .and_then(|f| f.parent().and_then(|p| p.canonicalize().ok()));
+    let name = file.file_name().unwrap_or_default();
+    let name = match parent {
+        Some(p) if Some(&p) != dir.canonicalize().ok().as_ref() => {
+            sonde_analysis::index::note_elsewhere(dir, file);
+            p.join(name).to_string_lossy().into_owned()
+        }
+        _ => name.to_string_lossy().into_owned(),
+    };
+    sonde_analysis::program::set_baseline(dir, key, Some(&name))?;
+    Ok(())
 }
 
 /// The action at this sonde's major version (`hxddh/sonde@v20` for 20.x),
@@ -666,35 +625,54 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             return Ok(64);
         }
         // the tour's job is sonde's own, played in sonde: no step runs it
-        if header.command.as_deref() == Some(super::demo::TOUR) {
+        if sonde_core::tour::is_tour(header.command.as_deref()) {
             eprintln!(
                 "this run is the tour's (sonde's own job): a sonde.toml made of it would hold your program to it. Record your program first: `sonde run -- <command>` (`--demo` for the built-in store), then `sonde check --init`"
             );
             return Ok(64);
         }
-        return init_project(a, &run.0, &run.2, &header);
+        // the program's baseline, this run when it has none yet
+        let set = program
+            .as_ref()
+            .and_then(|k| {
+                sonde_analysis::program::baselines(&dir)
+                    .get(k)
+                    .map(|n| dir.join(n))
+            })
+            .filter(|p| p.is_file());
+        let held = match (&program, &set) {
+            (None, _) => Held::Budget,
+            (Some(_), Some(_)) => Held::Baseline,
+            (Some(_), None) => Held::Set,
+        };
+        // the baseline's figures: what a later run is held to
+        let base = set.as_ref().map(read).transpose()?;
+        let code = init_project(
+            a,
+            &run.0,
+            base.as_ref().map(|b| &b.0),
+            &run.2,
+            &header,
+            held,
+        )?;
+        // the program's baseline, this run when it has none yet (once the file is written)
+        if code == 0
+            && held == Held::Set
+            && let Some(key) = &program
+        {
+            make_baseline(&dir, &file, key)?;
+        }
+        return Ok(code);
     }
     if a.set_baseline {
         let Some(key) = &program else {
             eprintln!("this run has no command, so it is no program's baseline");
             return Ok(64);
         };
-        // compared whole: `x.sonde` given from inside the directory has an empty parent
-        let parent = std::path::absolute(&file)
-            .ok()
-            .and_then(|f| f.parent().and_then(|p| p.canonicalize().ok()));
-        // a run of the folder by its name; one written elsewhere (-o) by its
-        // whole path, listed with the folder's (`dir.join` of it is itself)
-        let name = file.file_name().unwrap_or_default();
-        let name = match parent {
-            Some(p) if Some(&p) != dir.canonicalize().ok().as_ref() => {
-                sonde_analysis::index::note_elsewhere(&dir, &file);
-                p.join(name).to_string_lossy().into_owned()
-            }
-            _ => name.to_string_lossy().into_owned(),
-        };
-        sonde_analysis::program::set_baseline(&dir, key, Some(&name))?;
+        make_baseline(&dir, &file, key)?;
+        // what was set, once: a run checked against itself says nothing more
         eprintln!("baseline for `{key}`: {}", file.display());
+        return Ok(0);
     }
     let mut no_baseline: Option<String> = None;
     // a baseline set for this program is its own, whatever it ran as then
@@ -831,10 +809,6 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             sonde_analysis::program::NOTHING_REACHED,
             NOT_THROUGH_SONDE
         );
-    }
-    // setting a baseline alone is a whole command
-    if c.verdicts.is_empty() && trials.is_empty() && a.set_baseline {
-        return Ok(0);
     }
     // nothing to hold the run to is a mistake in the command, in every
     // format; a program that failed is held to its exit
@@ -973,7 +947,10 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         // since when it is past its baseline: said once, on the first row
         // the baseline failed
         let mut since_said = false;
-        for v in c.verdicts.iter().filter(|v| !v.ok) {
+        for v in sonde_analysis::program::rows_said(&c.verdicts)
+            .iter()
+            .filter(|v| !v.ok)
+        {
             let since = match &since_text {
                 Some(t) if v.against == "baseline" && !since_said => {
                     since_said = true;
@@ -1148,8 +1125,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         println!("\n*{}*", sonde_analysis::program::md_text(&judged));
         return Ok(if passed { 0 } else { 1 });
     }
-    let rows: Vec<Vec<String>> = c
-        .verdicts
+    let rows: Vec<Vec<String>> = sonde_analysis::program::rows_said(&c.verdicts)
         .iter()
         .map(|v| {
             vec![

@@ -1199,10 +1199,30 @@ impl Budget {
         run: &crate::run::RunHeader,
         base: Option<&crate::run::RunHeader>,
     ) -> Self {
-        self.demo_run = run.endpoint == "demo";
-        self.untimed = self.demo_run || base.is_some_and(|b| b.endpoint == "demo");
+        self.demo_run = crate::summary::indicative(run);
+        self.untimed = self.demo_run || base.is_some_and(crate::summary::indicative);
         self
     }
+}
+
+/// A check's rows as they are said: a run held both to the findings it
+/// knows (`[check.findings]`) and to its baseline's warnings is said once,
+/// on the findings' row, which fails when either does. JSON keeps both.
+pub fn rows_said(verdicts: &[Verdict]) -> Vec<Verdict> {
+    let warnings = verdicts.iter().find(|v| v.what == "warnings");
+    let findings = verdicts.iter().any(|v| v.what == "findings");
+    verdicts
+        .iter()
+        .filter(|v| !(findings && v.what == "warnings"))
+        .map(|v| match warnings {
+            Some(w) if findings && v.what == "findings" => Verdict {
+                value: v.value.max(w.value),
+                ok: v.ok && w.ok,
+                ..v.clone()
+            },
+            _ => v.clone(),
+        })
+        .collect()
 }
 
 /// A finding made of a run's times alone: requests one after another that
@@ -1304,9 +1324,24 @@ pub struct Gated {
 
 /// The run's findings `known` does not name (by identity, an entry made
 /// by older rules read by these), or names with a smaller count: judged
-/// by counts alone ([`crate::fixloop::count_moved`]: exact under a hundred,
+/// as a budget is, by counts alone ([`known_moved`]: exact under a hundred,
 /// past a hundredth from there), never by a share of the run (one of time
 /// alone, past a fifth more). One kept on purpose (`expect`) is none.
+/// A count known to a project (`[check.findings]`) against a run's: a
+/// budget the project wrote, held as written, not a run before it whose
+/// counts vary by chance ([`crate::fixloop::count_moved`] judges those).
+/// Exact under a hundred (12 then 13 grew); from there, a hundredth of the
+/// known count, rounded down, is as much (10,000 then 10,003): a count that
+/// large moves by a retry or a page with no change to the program.
+pub fn known_moved(known: usize, now: usize) -> std::cmp::Ordering {
+    let room = if known < 100 { 0 } else { known / 100 };
+    if now.abs_diff(known) <= room {
+        std::cmp::Ordering::Equal
+    } else {
+        now.cmp(&known)
+    }
+}
+
 pub fn gated(
     findings: &[Observation],
     known: &std::collections::BTreeMap<String, usize>,
@@ -1326,7 +1361,7 @@ pub fn gated(
             // fix loop)
             let grew = |n: usize| match crate::fixloop::varying_count(o) {
                 Some(_) => count * 4 > n * 5,
-                None => crate::fixloop::count_moved(n, count).is_gt(),
+                None => known_moved(n, count).is_gt(),
             };
             was.is_none_or(grew).then(|| Gated {
                 identity,
@@ -1356,7 +1391,7 @@ pub fn loose(
             let count = o.map_or(0, crate::fixloop::count_of);
             let fewer = match o.and_then(crate::fixloop::varying_count) {
                 Some(_) => count * 5 < n * 4,
-                None => crate::fixloop::count_moved(n, count).is_lt(),
+                None => known_moved(n, count).is_lt(),
             };
             (fewer && o.is_none_or(|o| o.expected.is_none())).then(|| Gated {
                 identity: k.to_string(),
@@ -1446,6 +1481,201 @@ pub fn known_of(
     (known, wrong)
 }
 
+/// What `sonde check --init` writes of a run ([`init_file`]): its
+/// `sonde.toml`, the limit on requests it holds the program to, the
+/// findings it knows (`[check.findings]`), and those it cannot know (a
+/// fault to fix, (identity, text): the check fails until it is).
+#[derive(Debug, Clone)]
+pub struct InitFile {
+    pub text: String,
+    pub max_requests: u64,
+    pub known: std::collections::BTreeMap<String, usize>,
+    pub wrong: Vec<(String, String)>,
+}
+
+/// What a program's runs are held to once its `sonde.toml` is written
+/// ([`init_file`]): its baseline (this run, set as the file is written; or
+/// the one it has), or, for a run of no program, a budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// The program has no baseline: this run becomes it.
+    Set,
+    /// The program's baseline, set before.
+    Baseline,
+    /// A budget: the run is no program's, which has no baseline.
+    Budget,
+}
+
+/// The `sonde.toml` a run passes, with room to grow (`tolerance`, a
+/// percent), its findings known: what `sonde check --init` writes and the
+/// app shows before it writes it, one text for both. `base` is the
+/// program's baseline run when it has one ([`Held::Baseline`]): the most a
+/// later run may send is the baseline's with room. A demo run's finding
+/// made of its times alone is not held (`check` does not hold it either).
+pub fn init_file(
+    run: &RunPoint,
+    base: Option<&RunPoint>,
+    findings: &[Observation],
+    header: &crate::run::RunHeader,
+    tolerance: f64,
+    held_to: Held,
+) -> InitFile {
+    let grow = 1.0 + tolerance / 100.0;
+    // the most a later run may send: as its baseline holds it, or a budget
+    let max_requests = match held_to {
+        Held::Budget => (run.requests as f64 * grow).ceil() as u64,
+        Held::Set => baseline_limits(run, tolerance / 100.0).requests as u64,
+        Held::Baseline => baseline_limits(base.unwrap_or(run), tolerance / 100.0).requests as u64,
+    };
+    // whole figures a person reads and edits
+    let waiting = timing_limit(run.waiting_ms, tolerance / 100.0).ceil();
+    let held: Vec<_> = findings
+        .iter()
+        .filter(|o| header.endpoint != "demo" || !by_time_alone(o))
+        .cloned()
+        .collect();
+    let (known, wrong) = known_of(&held);
+    let mut text: Vec<String> = vec![
+        "# sonde check: what a run of this program may use against S3.".to_string(),
+        format!(
+            "# Made from a run of {}; edit freely.",
+            sonde_fmt::counted(run.requests as u64, "request")
+        ),
+    ];
+    // the program this file is for: `check` holds its runs, not whichever
+    // ran last in the folder ([program] name, else the folder's newest)
+    if let (Some(name), Some(runs)) = (key_of(header), program_key(header.command.as_deref())) {
+        text.extend([
+            format!(
+                "# The program this file is for: its name, and what its command runs ({}).",
+                // (on one line: a command's line break would end the comment, and
+                // what follows it would be read as TOML; its secrets hidden: the
+                // file is committed)
+                scrub_command(header.command.as_deref().unwrap_or_default())
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect::<String>()
+            ),
+            "[program]".to_string(),
+            format!(
+                "name = {}",
+                serde_json::to_string(&name).unwrap_or_default()
+            ),
+            format!(
+                "runs = {}",
+                serde_json::to_string(&runs).unwrap_or_default()
+            ),
+            String::new(),
+        ]);
+    }
+    // a program's runs are held to its baseline (requests, cost and
+    // errors, with the tolerance of room): a budget of the same figures
+    // would say each twice. A run of no program has no baseline: a budget
+    let budget = held_to == Held::Budget;
+    text.push("[check]".into());
+    if budget {
+        text.push(format!("max-requests = {max_requests}"));
+    }
+    // time moves from one identical run to the next: a limit made from
+    // one run fails the next one in two. Left for a person to set
+    text.push(format!(
+        "# max-waiting = \"{waiting}ms\"   # measured {}: time varies run to run, set it with room",
+        ms_text(run.waiting_ms)
+    ));
+    if budget {
+        // failures after retries are no finding: held to the run's own
+        text.push(format!("max-errors = {}", run.errors));
+    }
+    if tolerance != 10.0 {
+        text.push(format!("tolerance = {tolerance}"));
+    }
+    text.extend([
+        match held_to {
+            Held::Set => "baseline = \"auto\"   # the program's baseline: this run, set by --init (--set-baseline sets another)".to_string(),
+            _ => "baseline = \"auto\"   # the baseline set for the program (in the app, or --set-baseline)".to_string(),
+        },
+        "# baseline = \"https://…/main.sonde\"   # or the main branch's run, kept by CI".into(),
+        String::new(),
+        "# The run's findings, each with its count: a run with another, or more of one, fails.".into(),
+        "[check.findings]".into(),
+    ]);
+    // (an identity is written as a TOML string: JSON's escapes are TOML's)
+    text.extend(
+        known
+            .iter()
+            .map(|(id, n)| format!("{} = {n}", serde_json::to_string(id).unwrap_or_default())),
+    );
+    text.push(String::new());
+    InitFile {
+        text: text.join("\n"),
+        max_requests,
+        known,
+        wrong,
+    }
+}
+
+/// The change [`init_file`] makes to a `sonde.toml` there is already
+/// (`existing`, its text), line by line, the rest of it as it is: with no
+/// `[check]`, its `[check]` and `[check.findings]` added at its end; with
+/// one, each `[check.findings]` entry the run has less of ([`loose`]) set
+/// to the run's count (0: gone, so it fails if it comes back). None where
+/// it changes nothing, or the file's findings are not one entry a line.
+pub fn init_change(existing: &str, init: &InitFile, loose: &[Gated]) -> Option<String> {
+    let lines: Vec<&str> = existing.split('\n').collect();
+    let header = |l: &str| l.trim_start().starts_with('[');
+    let named = |l: &str, t: &str| {
+        l.trim() == t
+            || l.trim().starts_with(&format!("{t} "))
+            || l.trim().starts_with(&format!("{t}#"))
+    };
+    if !lines
+        .iter()
+        .any(|l| named(l, "[check]") || named(l, "[check.findings]"))
+    {
+        // its [check] onward, as `--init` writes it
+        let at = init.text.find("\n[check]\n").map(|i| i + 1)?;
+        let mut out = existing.trim_end_matches('\n').to_string();
+        out.push_str("\n\n");
+        out.push_str(&init.text[at..]);
+        return Some(out);
+    }
+    let start = lines.iter().position(|l| named(l, "[check.findings]"))?;
+    let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    let mut changed = false;
+    for line in out.iter_mut().skip(start + 1) {
+        if header(line) {
+            break;
+        }
+        let t = line.trim_start();
+        let Some(rest) = t.strip_prefix('"') else {
+            continue;
+        };
+        // the entry's key, a TOML basic string as `--init` writes it
+        let Some(end) = rest.find("\" =").or_else(|| rest.find("\"=")) else {
+            continue;
+        };
+        let Ok(key) = serde_json::from_str::<String>(&format!("\"{}\"", &rest[..end])) else {
+            continue;
+        };
+        if let Some(g) = loose.iter().find(|g| g.identity == key.trim()) {
+            let indent = &line[..line.len() - t.len()];
+            let quoted = &t[..end + 2];
+            // a comment after the count is kept
+            let after = t[end + 2..].trim_start_matches([' ', '=']);
+            let comment = after
+                .find('#')
+                .map(|i| format!("   {}", &after[i..]))
+                .unwrap_or_default();
+            let next = format!("{indent}{quoted} = {}{comment}", g.count);
+            if next != *line {
+                *line = next;
+                changed = true;
+            }
+        }
+    }
+    changed.then(|| out.join("\n"))
+}
+
 /// A finding the project keeps on purpose, as `check` says it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1493,8 +1723,12 @@ pub fn mark_expected(
 
 /// The diagnoses whose findings the project keeps on purpose (each marked
 /// [`mark_expected`]) after the others, each side in its order: the first
-/// diagnosis is the first to act on.
+/// diagnosis is the first to act on. Each one's level is made again: a
+/// warning kept on purpose is none ([`crate::fixes::level_of`]).
 pub fn expected_last(diagnoses: &mut [crate::fixes::Diagnosis], findings: &[Observation]) {
+    for d in diagnoses.iter_mut() {
+        d.level = crate::fixes::level_of(&d.findings, findings);
+    }
     diagnoses.sort_by_key(|d| {
         !d.findings.is_empty()
             && d.findings
@@ -2204,8 +2438,7 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
     }
     // a baseline's rows are said as what changed, below
     let said_below = |v: &Verdict| m.change.is_some() && v.against == "baseline";
-    let failed: Vec<Vec<String>> = c
-        .verdicts
+    let failed: Vec<Vec<String>> = rows_said(&c.verdicts)
         .iter()
         .filter(|v| !v.ok && !said_below(v))
         .map(|v| {
@@ -2309,6 +2542,15 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
             for f in &figures {
                 md.push_str(&format!("- {f}\n"));
             }
+        }
+        // a newer SDK, or one that sends another checksum: a store's
+        // refusal waiting, with the setting that sends none unasked
+        if let Some(d) = &ch.sdk_changed {
+            md.push_str(&format!("\n{}", md_text(&d.said)));
+            if let Some(fix) = &d.fix {
+                md.push_str(&format!("; should the store refuse it: `{fix}`"));
+            }
+            md.push('\n');
         }
         let kinds: Vec<Vec<String>> = ch
             .groups
@@ -2598,6 +2840,38 @@ mod tests {
         let p = profile(rs, &RequestPrices::default());
         let o = observations(rs, &episodes(rs));
         (run_point("x", "", rs, &p, &o), p, o)
+    }
+
+    /// 35.0: History's sonde.toml, written as `check --init` writes it:
+    /// an existing file without `[check]` gets one at its end; with one,
+    /// its findings the run has less of are tightened, the rest kept.
+    #[test]
+    fn init_change_adds_a_check_or_tightens_its_findings() {
+        let init = InitFile {
+            text: "# head\n[program]\nname = \"etl\"\n\n[check]\nmax-requests = 11\n\n[check.findings]\n\"obs.hot|b/k\" = 3\n".into(),
+            max_requests: 11,
+            known: Default::default(),
+            wrong: vec![],
+        };
+        let added = init_change("[record]\npolicy = \"allow\"\n", &init, &[]).unwrap();
+        assert_eq!(
+            added,
+            "[record]\npolicy = \"allow\"\n\n[check]\nmax-requests = 11\n\n[check.findings]\n\"obs.hot|b/k\" = 3\n"
+        );
+        let file = "[check]\nmax-requests = 20\n\n[check.findings]\n\"obs.hot|b/k\" = 12   # the cache\n\"obs.listed|b/\" = 4\n\n[record]\n";
+        let fewer = Gated {
+            identity: "obs.hot|b/k".into(),
+            text: String::new(),
+            count: 1,
+            known: Some(12),
+        };
+        let tightened = init_change(file, &init, &[fewer]).unwrap();
+        assert_eq!(
+            tightened,
+            "[check]\nmax-requests = 20\n\n[check.findings]\n\"obs.hot|b/k\" = 1   # the cache\n\"obs.listed|b/\" = 4\n\n[record]\n"
+        );
+        // nothing less: no change
+        assert_eq!(init_change(file, &init, &[]), None);
     }
 
     /// 29.0's eval: a fixed finding left `[check.findings]` as loose as it
@@ -3460,6 +3734,31 @@ mod tests {
         assert!(!md.contains("| pass"), "{md}");
         // held to a baseline alone, and within it: not "within budget"
         assert!(md.starts_with("### sonde: within its baseline"), "{md}");
+    }
+
+    #[test]
+    fn findings_and_warnings_are_said_on_one_row() {
+        let row = |what, value, ok| Verdict {
+            what,
+            value,
+            limit: 0.0,
+            against: "budget",
+            base: None,
+            ok,
+        };
+        let both = [
+            row("findings", 0.0, true),
+            row("warnings", 2.0, false),
+            row("requests", 9.0, true),
+        ];
+        let said = rows_said(&both);
+        assert_eq!(said.len(), 2);
+        assert_eq!(
+            (said[0].what, said[0].value, said[0].ok),
+            ("findings", 2.0, false)
+        );
+        // warnings alone stay their own row
+        assert_eq!(rows_said(&both[1..]).len(), 2);
     }
 
     #[test]

@@ -162,3 +162,11 @@ around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native 
   application-level").
 - **sonde today**: on Windows and Linux it binds its menus' shortcuts itself (`keymap.bind(…, { scope: "app" })`
   in `App.tsx`).
+
+## On GTK a window can shrink as the app lays itself out anew
+
+- **What** (0.7.2, Linux under Xvfb, now and then): after the sidebar is put away (`mod+b`) and a header's chips are
+  pressed, the window shrinks a few dozen points at a time (1276×816 → 1152×692 → 1088×628 → 1024×564), and a press
+  on a row past the new edge does nothing.
+- **Expected**: a window keeps the size it was given unless the user or the app resizes it.
+- **sonde today**: the tour sets the variant's size again after each such step (`setViewport`).

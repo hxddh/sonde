@@ -263,7 +263,7 @@ pub fn write_run_json(
     let profile = crate::profile::profile(&s.records, prices);
     let timed = !s.header.whole_seconds;
     let mut observations = crate::episode::observations_of(&s.header, &s.records, &eps);
-    let reckoning = crate::fixes::Reckoning::of(&s.records, &profile, timed);
+    let reckoning = crate::fixes::Reckoning::of(&s.records, &profile, timed).on(&s.header);
     crate::fixes::rank_by_saving(&mut observations, &reckoning);
     let month = crate::month::month(
         &s.header,
@@ -272,8 +272,19 @@ pub fn write_run_json(
         &profile.cost.currency,
     );
     let diagnoses = crate::fixes::diagnose(&mut observations, &eps, &reckoning, month.as_ref());
+    // (what limits it says the program's own work, when it is that: the
+    // time account does not say it again, as the app's view of the run)
+    let mut limit = crate::depth::limit(
+        &s.records,
+        &reckoning.waits,
+        reckoning.orders.as_ref(),
+        &profile,
+        &summary,
+        &s.header,
+    );
     drop(reckoning);
-    let time = crate::summary::time_account(&s.records, &summary, &profile, &s.header);
+    let mut time = crate::summary::time_account(&s.records, &summary, &profile, &s.header);
+    crate::summary::said_once(&mut time, &mut limit);
     let mut w = JsonOut::new(out, false);
     w.begin_object()?;
     if let Some(c) = compared {

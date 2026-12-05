@@ -369,7 +369,7 @@ fn a_key_read_again_between_its_writes_is_judged_stretch_by_stretch_with_a_floor
 /// part, each read fixed and new. One finding a run, about its bucket.
 #[test]
 fn a_finding_fixed_in_part_reads_less_whatever_its_text_names_now() {
-    // read-modify-write: a.json 5 times, b.json 3; then a.json 2 times
+    // read-modify-write: a.json 20 times, b.json 3; then a.json 2 times
     let rmw = |a: usize, b: usize| {
         let mut job = Job::new();
         job.other(20);
@@ -381,7 +381,7 @@ fn a_finding_fixed_in_part_reads_less_whatever_its_text_names_now() {
         }
         job.0
     };
-    let (before, after) = (rmw(5, 3), rmw(2, 3));
+    let (before, after) = (rmw(20, 3), rmw(2, 3));
     assert!(
         found(&before, "obs.rmw")[0]
             .text
@@ -416,16 +416,19 @@ fn a_finding_fixed_in_part_reads_less_whatever_its_text_names_now() {
         .filter(|f| f.identity.starts_with("obs.deletes"))
         .collect();
     assert_eq!(del.len(), 1, "{del:#?}");
-    assert_eq!(del[0].state, State::More);
-    // small writes to out/, then fewer, and two to tmp/ besides: less
+    // one delete more is chance (the counts' one rule): as much
+    assert_eq!(del[0].state, State::Open);
+    // small writes to out/, then fewer, and ten to tmp/ besides (a kind of
+    // small file too: two are not, 35.0): less
     let small = |n: usize, tmp: bool| {
         let mut job = Job::new();
         for i in 0..n {
             job.add("PutObject", &format!("out/{i}.json"), 200);
         }
         if tmp {
-            job.add("PutObject", "tmp/1.json", 200);
-            job.add("PutObject", "tmp/2.json", 200);
+            for i in 0..10 {
+                job.add("PutObject", &format!("tmp/{i}.json"), 200);
+            }
         }
         job.other(20);
         job.0

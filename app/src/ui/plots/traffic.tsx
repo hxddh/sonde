@@ -193,6 +193,11 @@ export function shapeSentence(p: Profile): string {
   return t("profile.shapeText", { busy: duration(p.waitingMs), wall: duration(p.wallMs), pct: pct(p.waitingMs / Math.max(p.wallMs, 1e-9)), n: p.peakInFlight, at: duration(p.peakAtMs) });
 }
 
+
+/** Whether a run has a shape over time worth its timeline (the Time pane's) and its strip (over the operations):
+ * three slices and three requests at least. */
+export const hasTimeline = (p: Profile) => p.rate.length > 2 && p.samples.length > 2;
+
 /**
  * Requests over a run: a bar per slice of time, stacked by outcome, and
  * a step line of the requests in flight. A press picks the slice under the
@@ -258,8 +263,9 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
     return { title: `+${duration(r.tMs)} – +${duration(r.tMs + props.profile.binMs)}`, lines: [parts.join(" · "), ...(r.inFlight > 0 ? [t("profile.inFlightN", { n: r.inFlight })] : []), ...(props.strip && props.onSlice && n > 0 ? [t("shape.pressSpans")] : []), ...(props.annotate && marks.length ? [t("shape.findingsHere", { list: marks.join(", ") })] : [])] };
   };
   return (
-    // a handful of requests has no shape worth a strip; a chart of its own (the Time pane's, with its axes) draws them
-    <If when={rows().length > 1 && ((props.axis && !props.strip) || props.profile.samples.length >= 12)}>
+    // the strip over the operations whenever the Time pane has its timeline (the same rule: three slices and three
+    // requests), never a threshold of its own
+    <If when={rows().length > 1 && (!props.strip || hasTimeline(props.profile))}>
       <BaseButton
         testID={props.testID ?? "run-shape"}
         accessibilityLabel={shapeSentence(props.profile)}

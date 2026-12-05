@@ -341,6 +341,8 @@ fn holds(name: &str, doc: &Value) {
 /// The schema's properties no output of this test holds, each with why: a
 /// property is exercised here, or listed here. One listed that an output
 /// does hold, or that no schema names, fails too: the list says what is so.
+/// A why that starts `timed:` is of a property a run's live timing gives
+/// now and then (a loaded runner's requests fall otherwise): held or not.
 const UNEXERCISED: &[(&str, &str, &str)] = &[
     (
         "check-init",
@@ -355,12 +357,12 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
     (
         "show",
         "/$defs/diagnosis/properties/also",
-        "no run recorded here has a diagnosis of two findings",
+        "timed: a recorded run's diagnosis is of two findings only when its requests' timing joins them (35.0's macOS runner, now and then)",
     ),
     (
         "show",
         "/$defs/diagnosis/properties/serial",
-        "no run recorded here has requests one after another that join another finding's diagnosis",
+        "timed: requests one after another join another finding's diagnosis only as a run's timing falls (35.0's macOS runner, now and then)",
     ),
     (
         "show",
@@ -486,7 +488,7 @@ fn strict_findings(
             wrong.push(format!(
                 "{n}: UNEXERCISED lists {ptr} ({why}), which docs/schemas/{n}.schema.json does not name"
             ));
-        } else if seen.exercised.contains(*ptr) {
+        } else if seen.exercised.contains(*ptr) && !why.starts_with("timed:") {
             wrong.push(format!(
                 "{n}: UNEXERCISED lists {ptr} ({why}), which an output now holds: take it off the list"
             ));
@@ -704,6 +706,33 @@ async fn every_json_output_is_as_its_schema_says() {
         .find(|p| p.extension().is_some_and(|e| e == "sonde"))
         .unwrap();
     let s = run.to_str().unwrap();
+    // the tour's fixed run, its program's second: no noise band is known,
+    // so its calibration cannot tell, and says nothing (35.0)
+    {
+        let tours: Vec<_> = std::fs::read_dir(b.path("data/runs"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "sonde"))
+            .collect();
+        let mut fixed = Value::Null;
+        for t in &tours {
+            let shown = b
+                .json(&["show", t.to_str().unwrap(), "-f", "json"], 0)
+                .await;
+            if shown["since"]["change"].is_object() {
+                fixed = shown;
+            }
+        }
+        let cal = &fixed["since"]["change"]["calibration"];
+        assert_eq!(
+            (cal["verdict"].as_str(), cal["text"].as_str()),
+            (Some("unknown"), Some("")),
+            "{}",
+            fixed["since"]
+        );
+        holds("show", &fixed);
+    }
     // the run tried under a fault, and its program tried before: a verdict
     // with its history
     {
@@ -1130,6 +1159,25 @@ async fn every_json_output_is_as_its_schema_says() {
         "{}",
         whole["diagnoses"]
     );
+    // each diagnosis's level as `check` holds warnings: a warning among its findings
+    for d in whole["diagnoses"].as_array().unwrap() {
+        let warned = d["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| whole["findings"][i.as_u64().unwrap() as usize]["level"] == "warn");
+        assert_eq!(d["level"], if warned { "warn" } else { "info" }, "{d}");
+        // every finding of it a member, with its own lines and fix (35.0)
+        let members: Vec<&Value> = d["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| &m["identity"])
+            .collect();
+        let identities: Vec<&Value> = d["identities"].as_array().unwrap().iter().collect();
+        assert_eq!(members, identities, "{d}");
+        assert_eq!(d["members"][0]["fix"], d["fix"], "{d}");
+    }
     assert!(summary["time"]["wallMs"].is_number(), "{}", summary["time"]);
     // a verdict is its table's row: why, where and what to change are a
     // finding of the run's, with its caller and its fix
@@ -1368,7 +1416,7 @@ async fn every_json_output_is_as_its_schema_says() {
             )
             .await;
         holds("check-init", &init);
-        assert_eq!(init["runArgs"], "--demo", "{init}");
+        assert_eq!(init["runArgs"], "-e demo", "{init}");
         assert!(
             !init["command"].as_str().unwrap().contains("<your command>"),
             "{init}"
@@ -1538,6 +1586,48 @@ async fn every_json_output_is_as_its_schema_says() {
         let change = &since["since"]["change"];
         assert_eq!(change["endpoints"][1], "elsewhere", "{change}");
         holds("show", &since);
+        // a newer SDK that sends a checksum unasked, to a store not AWS's:
+        // said, with the setting that sends one only where it is needed
+        let newer = job(7, 30, 0, "job --limit 20", "elsewhere");
+        let mut f = sonde_analysis::run::RunFile::open(std::path::Path::new(&newer)).unwrap();
+        f.header.url = "http://127.0.0.1:9000".into();
+        for r in &mut f.records {
+            let l = r.lists_mut();
+            l.request_headers
+                .retain(|h| !h.name.eq_ignore_ascii_case("user-agent"));
+            l.request_headers.push(reqlog::Header::new(
+                "user-agent",
+                "Boto3/1.36.0 md/Botocore#1.36.0 Python/3.12 m/U,Z,b",
+            ));
+        }
+        sonde_analysis::import::save(&f, std::path::Path::new(&newer)).unwrap();
+        let shown = b.json(&["show", &newer, "-f", "json"], 0).await;
+        let sdk = &shown["since"]["change"]["sdkChanged"];
+        assert_eq!(
+            sdk["sends"][0], "x-amz-checksum-crc32",
+            "{}",
+            shown["since"]
+        );
+        assert!(
+            sdk["fix"]
+                .as_str()
+                .is_some_and(|f| f.contains("AWS_REQUEST_CHECKSUM_CALCULATION=when_required")),
+            "{sdk}"
+        );
+        holds("show", &shown);
+        // and against a baseline, as a check says it
+        let checked = b
+            .json(
+                &["check", &newer, "--baseline", &steady[0], "-f", "json"],
+                1,
+            )
+            .await;
+        assert!(
+            checked["change"]["sdkChanged"]["fix"].is_string(),
+            "{}",
+            checked["change"]
+        );
+        holds("check", &checked);
         // a folder whose index cannot be written: the run is shown, and why
         // its program's findings were not kept
         let locked = b.path("locked");

@@ -124,7 +124,7 @@
         },
         "findings": {
           "type": "array",
-          "description": "Each finding of either run, where it stands: fixed first, then less, new, more, open; then each kind of failure whose count moved (`obs.errors|500 InternalError`); a trial's finding against the program's trial before.",
+          "description": "Each finding of either run, where it stands: fixed first, then less, new, more, open; then each kind of failure whose count moved (`obs.errors|500 InternalError`: of the requests the program gave up on, a transient failure retried into a success none, since 35.0); a count moved only past chance, as a count and against the run's other requests (35.0: before, exactly under 100 and past a hundredth from there); a trial's finding against the program's trial before.",
           "items": {
             "type": "object",
             "properties": {
@@ -161,7 +161,7 @@
               },
               "counts": {
                 "type": "array",
-                "description": "How much of it each run had (times listed, requests throttled or failed), the run before first.",
+                "description": "How much of it each run had (times listed, requests throttled, or failed and given up on), the run before first.",
                 "items": {
                   "type": "integer"
                 }
@@ -172,7 +172,7 @@
               },
               "savedText": {
                 "type": "string",
-                "description": "Display text, not stable: its own requests saved, beside the time it was predicted to save (`40 fewer requests (predicted 1.5 s less)`). Absent when it saved no request and predicted no time. The run's time is said once, in the change (`wallMs`, `withinNoise`)."
+                "description": "Display text, not stable: its own requests saved, beside the time its plan attributed to them (`40 fewer requests (1.5 s attributed)`; the modelled range is the change's `calibration`). Absent when it saved no request and predicted no time. The run's time is said once, in the change (`wallMs`, `withinNoise`)."
               },
               "savedRequests": {
                 "type": "integer",
@@ -205,7 +205,7 @@
             "worse",
             "unclear"
           ],
-          "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0): better (a finding fixed or less, or the time down past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up past the noise), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed)."
+          "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0): better (a finding fixed or less, or the time down past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up past the noise; a count moved only past chance, and a failure retried into a success is none: 35.0), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed)."
         }
       },
       "description": "The run against its program's run before it, or against the run `--since` names, as `show` says it under \"since …\": `program`, `previous`, `change` (the figures), `findings` (each with its `state`: fixed, less, more, new, open; a trial's finding against the program's trial before: fixed, new, open); or `failed` (the exit code of a run that failed: not compared), or `empty` (true: the run recorded no request, nothing reached sonde; not compared). Null when nothing was compared (a program's first run: its findings, all new, are the plan), and for a run that is no run of a program with no `--since`."
@@ -261,7 +261,7 @@
     },
     "diagnoses": {
       "type": "array",
-      "description": "The plan: findings that share a root cause are one diagnosis, with one saving and one fix (its headline finding's). What is wrong first (a warning that saves nothing: a lost update, a trial that broke), then those that save the most time, then money, then requests; the rest after: the first is the next step. Each finding is in one diagnosis.",
+      "description": "The plan: findings that share a root cause are one diagnosis, with one saving and one fix (its headline finding's). What is wrong first (a warning that saves nothing: a lost update, a trial that broke), then those that save the most time, then money, then requests, each ranked and its saving said after those above it (the best taken first, its requests out of the rest's savings); the rest after: the first is the next step. Each finding is in one diagnosis.",
       "items": {
         "$ref": "#/$defs/diagnosis"
       }
@@ -526,6 +526,14 @@
           ],
           "description": "What kind of finding it is, as `identity` begins (docs/cli.md#findings)."
         },
+        "level": {
+          "type": "string",
+          "enum": [
+            "warn",
+            "info"
+          ],
+          "description": "`warn`: a warning (`sonde check` fails on one its baseline did not have); `info` otherwise, and for a warning the project keeps on purpose (`expected`)."
+        },
         "savingText": {
           "type": "string",
           "description": "Display text, not stable."
@@ -564,7 +572,7 @@
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without its requests is shorter by: the moments only they were in flight (`low`) to their part of the waiting (`high`, `savesMs`). Absent when it saves no time."
+          "description": "The time the run replayed without its requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to `savesMs`): `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
         }
       },
       "required": [
@@ -841,7 +849,7 @@
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without the findings' requests is shorter by: the moments only they were in flight (`low`) to the waiting saved (`high`). Absent when its times are not known."
+          "description": "The time the run replayed without the findings' requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to the waiting saved): `low`–`high` the two readings of which request each follows. Absent when its times are not known, or the chains cannot be told."
         }
       },
       "required": [
@@ -1555,6 +1563,36 @@
           "type": "string",
           "description": "Display text, not stable: how much the workload changed between two runs of one program with the same command (`objects 120 → 402, 3.4×`), by the objects each asked of: grown by half or more, or shrunk by a third or more below what the first run's findings fixed or less did away with (small files written as fewer). Present only then: what moved is the workload's doing as much as a fix's, and fixed, less and more carry no `savedRequests` or `savedText`."
         },
+        "sdkChanged": {
+          "type": "object",
+          "description": "Present when the SDK that sent most requests (its name and version, from the User-Agent) or the checksum headers sent (`x-amz-checksum-*`, as the AWS SDK names the request's checksum among its user agent's features, `m/U`: CRC32) changed between the two runs: no other header counts (35.0).",
+          "required": ["said", "sends", "stops"],
+          "properties": {
+            "said": {
+              "type": "string",
+              "description": "Display text, not stable: `the SDK changed: boto3 1.35 → 1.36, now sends x-amz-checksum-crc32`."
+            },
+            "sdk": {
+              "type": "array",
+              "description": "The SDK before and after, when it changed.",
+              "prefixItems": [{ "type": "string" }, { "type": "string" }]
+            },
+            "sends": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "The checksum headers the later run sends and the earlier did not (`x-amz-checksum-crc32`)."
+            },
+            "stops": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "The checksum headers the earlier run sent and the later does not."
+            },
+            "fix": {
+              "type": "string",
+              "description": "Present when the later run sends a new checksum header to a store that is not AWS: the setting that sends one only where the operation needs it (`AWS_REQUEST_CHECKSUM_CALCULATION=when_required`, with the SDK's own setting when it is known)."
+            }
+          }
+        },
         "noiseMs": {
           "type": "number",
           "description": "How much the program's wall time varies run to run, in ms: the band two of its runs differ within 19 times in 20, read from its runs before the later one alike in command and findings (no fix between them, up to 5): 2.77 × their range over the range a sample of that many has (1.19 × the range of five, 1.35 of four, 1.64 of three, 2.46 of two); of two, never under a tenth of their time and 50 ms, of three never under half of that. Absent with fewer than two such runs (no band). (33.0: before, the largest move from one of them to the next.)"
@@ -1671,6 +1709,10 @@
         "high": {
           "type": "number",
           "description": "See `low`."
+        },
+        "modelled": {
+          "type": "boolean",
+          "description": "`low`–`high` were modelled (35.0): absent `low` and `high` then mean a modelled saving of none, not one not known."
         }
       },
       "required": [
@@ -1685,7 +1727,7 @@
       "properties": {
         "wallMs": {
           "type": "number",
-          "description": "From the first request to the end of the last."
+          "description": "The run's time, the one every share of the run is said of (a finding's `≈63 ms of 576 ms attributed`): the program's, start to exit, where sonde ran it, else its requests' span, first to last (35.0: said so before, the program's already)."
         },
         "ownMs": {
           "type": "number",
@@ -1767,20 +1809,29 @@
           },
           "description": "Its findings' identities, in the same order."
         },
+        "level": {
+          "type": "string",
+          "enum": [
+            "warn",
+            "info"
+          ],
+          "description": "`warn` when one of its findings is a warning the project does not keep on purpose (`[check] expect`): what `sonde check` holds against a baseline as a new warning, and the text marks `!`; else `info`."
+        },
         "serial": {
           "type": "integer",
           "description": "With `--all`: the place in `findings` of its requests one after another (`obs.serial`), when they joined it (said in `also`)."
         },
         "savesMs": {
           "type": "number",
-          "description": "Time of the run acting on it saves: its findings' requests taken out together, each request's part of the waiting off (a moment's waiting split among the requests then in flight), never their sum."
+          "description": "Time of the run acting on it saves after the diagnoses above it (35.0: before, alone, so two that take away the same requests each counted them): the run without its findings' requests and theirs, each request's part of the waiting off (a moment's waiting split among the requests then in flight), less the run without theirs alone; never its findings' sum. The diagnoses' savings add up to `whatIf`'s."
         },
         "savesCost": {
           "type": "number",
-          "description": "What it saves in the run's currency (times `month.times`: a month)."
+          "description": "What it saves in the run's currency after the diagnoses above it (35.0: alone), times `month.times` for a month."
         },
         "savesRequests": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The requests it saves after the diagnoses above it (35.0: alone)."
         },
         "savingText": {
           "type": "string",
@@ -1833,11 +1884,11 @@
           "items": {
             "$ref": "#/$defs/caller"
           },
-          "description": "Where its headline's requests were sent from, most first: `file` and `line` (relative to `run.cwd`), `function`, `code` (the line itself). Edit there."
+          "description": "Where its headline's requests were sent from, most first: `file` and `line` (relative to `run.cwd`), `function`, `code` (the line itself). Edit there; each other finding's lines are its `members[].at`."
         },
         "fix": {
           "$ref": "#/$defs/fix",
-          "description": "The change to make, for the SDK that sent its requests (an engine's: its `setting`). Absent when none is known."
+          "description": "The headline's change, for the SDK that sent its requests (an engine's: its `setting`); each other finding's is its `members[].fix`. Absent when none is known."
         },
         "basis": {
           "type": "string",
@@ -1850,14 +1901,53 @@
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without its requests is shorter by: the moments only they were in flight (`low`) to their part of the waiting (`high`, `savesMs`). Absent when it saves no time."
+          "description": "The time the run replayed without its requests, and those of the diagnoses above it, is shorter by than without theirs alone (35.0: alone; before 35.0, the moments only they were in flight to `savesMs`), its chains of requests timed again: `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
+        },
+        "members": {
+          "type": "array",
+          "description": "Each of its findings, the headline first, with its own lines of code and its own change (35.0: before, only the headline's were given, in `at` and `fix`): make every member's `fix` at its `at`; acting on the headline alone leaves the others.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "identity": {
+                "type": "string",
+                "description": "The finding's identity, as in `identities`."
+              },
+              "kind": {
+                "type": "string",
+                "description": "The finding's kind, as `identity` begins."
+              },
+              "text": {
+                "type": "string",
+                "description": "Display text, not stable: what it is and what to change."
+              },
+              "at": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/caller"
+                },
+                "description": "Where its own requests were sent from, most first, as the diagnosis's `at`."
+              },
+              "fix": {
+                "$ref": "#/$defs/fix",
+                "description": "Its own change, for the SDK that sent its requests (an engine's: its `setting`). Absent when none is known."
+              }
+            },
+            "required": [
+              "identity",
+              "kind",
+              "text"
+            ]
+          }
         }
       },
       "required": [
         "id",
         "identities",
+        "level",
         "kind",
-        "text"
+        "text",
+        "members"
       ]
     },
     "caller": {
@@ -2516,7 +2606,7 @@
             "reads",
             "writes"
           ],
-          "description": "Which is nearer its limit."
+          "description": "Which: the kind most throttled; else the nearer its limit."
         },
         "peakPerSecond": {
           "type": "integer",
@@ -2528,7 +2618,7 @@
         },
         "reference": {
           "type": "number",
-          "description": "The rate it is held to: S3's documented one for a prefix (5,500 reads, 3,500 writes a second), or, throttled already, the fewest of them started in the second up to a throttle there."
+          "description": "The rate it is held to: S3's documented one for a prefix (5,500 reads, 3,500 writes a second), or, throttled 3 times or more, the median over its throttles of the requests of the throttled one's kind started in the second up to it."
         },
         "throttled": {
           "type": "integer",
@@ -2536,7 +2626,7 @@
         },
         "scale": {
           "$ref": "#/$defs/range",
-          "description": "The multiple of its load throttling would start at: `reference` over its busiest second (`low`) and over its mean second (`high`); throttled already, the rate it was throttled at over its busiest second, to 1."
+          "description": "The multiple of its load throttling would start at: `reference` over its busiest second (`low`) and over its mean second (`high`); throttled 3 times or more, that rate over its busiest second, to 1. To two places under 1, one under 10, whole from 10, as the words say it."
         },
         "text": {
           "type": "string",
@@ -2662,13 +2752,14 @@
             "within",
             "under",
             "over",
-            "noise"
+            "noise",
+            "unknown"
           ],
-          "description": "`within` the range (give or take the noise), `under` it (saved less than predicted), `over` it, or `noise`: the change is within the runs' noise."
+          "description": "`within` the range (give or take the noise), `under` it (saved less than predicted), `over` it, `noise`: the change is within the runs' noise, or `unknown` (35.0): no noise band is known (fewer than two runs alike before), so it cannot be told, and `text` is empty."
         },
         "text": {
           "type": "string",
-          "description": "Display text, not stable."
+          "description": "Display text, not stable; empty when the verdict is `unknown`."
         }
       },
       "required": [

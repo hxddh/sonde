@@ -253,6 +253,10 @@ pub struct RunWriter {
     out: Arc<Mutex<Out>>,
     queue: Arc<Queue>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// The recording ended ([`RunWriter::seal`]): a request sent after is
+    /// not written, and counted in `late`.
+    sealed: std::sync::atomic::AtomicBool,
+    late: std::sync::atomic::AtomicU64,
 }
 
 /// How long a record waits at most before it is written: what a live
@@ -512,7 +516,22 @@ impl RunWriter {
             out,
             queue,
             thread: Some(thread),
+            sealed: Default::default(),
+            late: Default::default(),
         })
+    }
+
+    /// Ends the recording's requests: one that finishes after (in flight
+    /// past the proxy's grace) is not written, to a file that may be read,
+    /// packed and put elsewhere by then, but counted ([`RunWriter::late`]).
+    /// The program's output is still written.
+    pub fn seal(&self) {
+        self.sealed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The requests that finished after [`RunWriter::seal`]: not in the run.
+    pub fn late(&self) -> u64 {
+        self.late.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// What the recording lost: "N requests not written: <why>", or none.
@@ -560,6 +579,10 @@ impl RunWriter {
     /// stopped) is a request not written.
     fn send(&self, job: Job) -> bool {
         let request = matches!(job, Job::Record(_));
+        if request && self.sealed.load(std::sync::atomic::Ordering::SeqCst) {
+            self.late.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return false;
+        }
         if self.queue.send(job) {
             return true;
         }
@@ -804,6 +827,13 @@ pub fn compress(path: &Path) -> std::io::Result<()> {
     finish(path, None)
 }
 
+/// A program's time as its run's header keeps it: to a tenth of a
+/// millisecond, as every time sonde writes. What `run` says at the
+/// program's exit is this, so `show` of the file says the same.
+pub fn program_ms(ms: f64) -> f64 {
+    (ms * 10.0).round() / 10.0
+}
+
 /// [`compress`], its header given the program's time (`run`'s, at its
 /// exit: [`RunHeader::program_ms`]).
 pub fn finish(path: &Path, program: Option<(DateTime<Utc>, f64)>) -> std::io::Result<()> {
@@ -828,8 +858,7 @@ pub fn finish(path: &Path, program: Option<(DateTime<Utc>, f64)>) -> std::io::Re
             let line = match serde_json::from_slice::<RunHeader>(&first) {
                 Ok(mut h) => {
                     h.program_start = Some(start);
-                    // (to a tenth of a millisecond, as every time sonde writes)
-                    h.program_ms = Some((ms * 10.0).round() / 10.0);
+                    h.program_ms = Some(program_ms(ms));
                     let mut l = serde_json::to_vec(&h).map_err(std::io::Error::from)?;
                     l.push(b'\n');
                     l
@@ -932,18 +961,26 @@ pub struct RunFile {
 }
 
 /// Where a growing (uncompressed) run file's complete lines end: what
-/// [`RunFile::read_more`] starts from next time.
+/// [`RunFile::read_more`] starts from next time. Looked for from the end,
+/// a MiB at a time: a last line longer than that (up to [`MAX_LINE`]) is
+/// gone back over whole, never cut (before 35.0 its middle was taken for
+/// a line's start).
 pub fn complete_len(path: &Path) -> std::io::Result<u64> {
+    const BACK: u64 = 1 << 20;
     let mut f = std::fs::File::open(path)?;
-    let len = f.metadata()?.len();
-    let back = len.min(1 << 20);
-    f.seek(SeekFrom::Start(len - back))?;
-    let mut tail = Vec::with_capacity(back as usize);
-    f.read_to_end(&mut tail)?;
-    Ok(match tail.iter().rposition(|&b| b == b'\n') {
-        Some(i) => len - back + i as u64 + 1,
-        None => len - back,
-    })
+    let mut end = f.metadata()?.len();
+    let mut tail = Vec::with_capacity(BACK as usize);
+    while end > 0 {
+        let from = end.saturating_sub(BACK);
+        f.seek(SeekFrom::Start(from))?;
+        tail.clear();
+        (&mut f).take(end - from).read_to_end(&mut tail)?;
+        if let Some(i) = tail.iter().rposition(|&b| b == b'\n') {
+            return Ok(from + i as u64 + 1);
+        }
+        end = from;
+    }
+    Ok(0)
 }
 
 impl RunFile {
@@ -2222,6 +2259,7 @@ mod tests {
         }
         w.flush().unwrap();
         let from = complete_len(&path).unwrap();
+        assert_eq!(from, std::fs::metadata(&path).unwrap().len());
         let (mut live, mut calls) = RunFile::open_lean_live(&path).unwrap();
         for r in records.iter().filter(|r| !split.contains(&r.id)) {
             w.write(r);
@@ -2427,5 +2465,53 @@ mod tests {
         recorded(&other, 2);
         compress(&other).unwrap();
         assert!(!data.path().join(crate::index::FILE).exists());
+    }
+
+    #[test]
+    fn a_last_line_longer_than_a_mib_is_gone_back_over_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long.sonde");
+        let head = "{\"format\":\"sonde-run\"}\n";
+        let long = "x".repeat(3 << 20);
+        // a line being written, longer than a MiB: its start is the end
+        std::fs::write(&path, format!("{head}{long}")).unwrap();
+        assert_eq!(complete_len(&path).unwrap(), head.len() as u64);
+        // once ended, the whole of it
+        std::fs::write(&path, format!("{head}{long}\n")).unwrap();
+        assert_eq!(
+            complete_len(&path).unwrap(),
+            (head.len() + long.len() + 1) as u64
+        );
+        // no line ended at all
+        std::fs::write(&path, &long).unwrap();
+        assert_eq!(complete_len(&path).unwrap(), 0);
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(complete_len(&path).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_request_after_the_recording_ended_is_counted_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sealed.sonde");
+        let w = RunWriter::create(&path, &RunHeader::new("e", "http://e", "r", None)).unwrap();
+        let r = |id| Record {
+            id,
+            time: Utc::now(),
+            method: "GET".into(),
+            ..Default::default()
+        };
+        w.write(&r(1));
+        w.flush().unwrap();
+        w.seal();
+        w.write(&r(2));
+        w.write_owned(r(3));
+        w.write_log("output still written\n");
+        assert_eq!(w.late(), 2);
+        // late is not lost to a failure: the recording wrote all it had
+        assert_eq!(w.not_written(), None);
+        drop(w);
+        let run = RunFile::open(&path).unwrap();
+        assert_eq!(run.records.iter().map(|r| r.id).collect::<Vec<_>>(), [1]);
+        assert_eq!(run.logs.len(), 1);
     }
 }

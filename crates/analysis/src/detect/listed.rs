@@ -4,7 +4,7 @@ use super::*;
 pub(super) fn listed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let total = ctx.total;
-    let writes = &ctx.writes().writes;
+    let writes = ctx.writes();
     // the same prefix listed again and again, with nothing written under it
     // in between: a listing kept from the first would answer the same (one
     // written between is the program looking for what changed; one not
@@ -23,20 +23,31 @@ pub(super) fn listed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             .or_default()
             .push(r);
     }
-    let mut repeated: Vec<(String, Vec<u64>)> = lists
+    let lists: Vec<((&str, &str), Vec<&Record>)> = lists
         .into_iter()
         .filter(|(_, rs)| rs.len() >= ctx.at(5, 2))
-        .filter(|((b, prefix), rs)| {
+        .collect();
+    // each prefix asked once of the run's writes: written under it between
+    // its first listing and its last ([`Writes::under_written_between`])
+    let asked: Vec<(&str, &str, Order, Order)> = lists
+        .iter()
+        .map(|((b, prefix), rs)| {
             let first = rs.iter().map(|r| order_of(r)).min();
             let last = rs.iter().map(|r| order_of(r)).max();
-            let (Some(first), Some(last)) = (first, last) else {
-                return false;
-            };
-            !writes
-                .get(b)
-                .is_some_and(|w| written_between(w, first, last, |k| k.starts_with(prefix)))
+            (
+                *b,
+                *prefix,
+                first.unwrap_or_default(),
+                last.unwrap_or_default(),
+            )
         })
-        .map(|((b, prefix), rs)| (format!("{b}/{prefix}"), rs.iter().map(|r| r.id).collect()))
+        .collect();
+    let written = writes.under_written_between(&asked);
+    let mut repeated: Vec<(String, Vec<u64>)> = lists
+        .into_iter()
+        .zip(written)
+        .filter(|(_, written)| !written)
+        .map(|(((b, prefix), rs), _)| (format!("{b}/{prefix}"), rs.iter().map(|r| r.id).collect()))
         .collect();
     repeated.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
     for (prefix_name, ids) in repeated.into_iter().take(ctx.most()) {

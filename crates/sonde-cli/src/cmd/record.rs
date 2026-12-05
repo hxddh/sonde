@@ -26,7 +26,8 @@ pub use super::show::{ShowArgs, show, summary_on_stderr};
 
 #[derive(Args, Clone)]
 pub struct Recording {
-    /// The endpoint requests go to (default: --url, or the only one configured).
+    /// The endpoint requests go to (default: --url, or the only one
+    /// configured); `demo` is the built-in store.
     #[arg(long, short = 'e')]
     pub(super) endpoint: Option<String>,
     /// What the program may do to the store: `allow` lets everything
@@ -473,13 +474,12 @@ pub(super) fn kinds_table(
 }
 
 /// The store a run was recorded against, as `sonde run` is told it again:
-/// `--demo`, `--url URL` (a run against a URL given so, its query left
+/// `--url URL` (a run against a URL given so, its query left
 /// out; with `--path-style` and `--ca-file FILE` when it was reached so),
 /// else `-e NAME`. None for a run of no endpoint (an import).
 pub(super) fn store_args(h: &RunHeader) -> Option<String> {
     match h.endpoint.as_str() {
         "" => None,
-        "demo" => Some("--demo".into()),
         super::ADHOC => {
             let url = super::check::url_shown(&h.url);
             (!url.is_empty()).then(|| {
@@ -615,8 +615,14 @@ pub(super) fn print_summary_of(
     head.push_str(&format!(
         " to {} in {}",
         header.endpoint,
-        output::duration(s.wall_ms())
+        output::duration(sonde_analysis::profile::run_ms(s.program_ms, p))
     ));
+    // no program's time (an import, a replay): the requests' span, named
+    // once, here; every share of the run is said of it (the time account
+    // names it itself)
+    if s.program_ms.is_none() && a.time.is_none() {
+        head.push_str(" (first request to last)");
+    }
     // (spread over whole seconds by sonde, waiting would be sonde's guess)
     // (the time account below says it, when there is one)
     if p.waiting_ms > 0.0 && !header.whole_seconds && a.time.is_none() {
@@ -1003,6 +1009,20 @@ pub(super) async fn shut_down(proxy: &mut Proxy, grace: std::time::Duration) -> 
     drained
 }
 
+/// Says the requests that finished after the recording ended
+/// ([`RunWriter::seal`]): not written, and not in the run.
+pub(super) fn said_late(writer: &RunWriter) {
+    match writer.late() {
+        0 => {}
+        1 => eprintln!(
+            "sonde: 1 request finished after the recording ended: the run does not have it"
+        ),
+        n => eprintln!(
+            "sonde: {n} requests finished after the recording ended: the run does not have them"
+        ),
+    }
+}
+
 pub(super) fn not_drained(grace: std::time::Duration) -> String {
     format!(
         "requests were still in flight {} s after the proxy stopped: the run does not have them",
@@ -1128,7 +1148,7 @@ mod tests {
             .as_deref(),
             Some("--url http://127.0.0.1:9000/")
         );
-        assert_eq!(store_args(&h("demo", "")).as_deref(), Some("--demo"));
+        assert_eq!(store_args(&h("demo", "")).as_deref(), Some("-e demo"));
         assert_eq!(
             store_args(&h("prod", "https://s3")).as_deref(),
             Some("-e prod")

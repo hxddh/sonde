@@ -1123,8 +1123,9 @@ pub struct WhatIf {
     /// attributed ([`crate::depth::DERIVED`]).
     pub basis: &'static str,
     /// The time the run replayed without them is shorter by, the least and
-    /// the most (the waiting saved): modelled. None when its times are not
-    /// known or it saves no time.
+    /// the most, its chains of requests timed again ([`crate::depth::Chains`]):
+    /// modelled. None when its times are not known, it saves no time, or
+    /// its chains cannot be told.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub simulated: Option<crate::depth::Range>,
 }
@@ -1137,11 +1138,20 @@ pub struct Reckoning<'a> {
     pub profile: &'a Profile,
     /// Whether the run's times are known: an imported log's are to the second.
     pub timed: bool,
+    /// Whether its times say little ([`crate::summary::indicative`]): its
+    /// findings are ranked by money and requests, not time.
+    pub indicative: bool,
+    /// The run's time, every share of it said against it
+    /// ([`crate::profile::run_ms`]): its program's where sonde ran it, else
+    /// its requests' span ([`Reckoning::program`]).
+    pub wall_ms: f64,
     pub(crate) by_id: crate::episode::RecordsById<'a>,
     pub(crate) waits: Vec<f64>,
-    /// Its timeline's order, for a replay of it without some requests
-    /// ([`crate::depth::alone_ms`]): none when its times are not known.
+    /// Its timeline's order: none when its times are not known.
     pub(crate) orders: Option<crate::depth::Orders>,
+    /// Its chains of requests, for a replay of it without some requests
+    /// ([`crate::depth::Chains`]): inferred when first asked.
+    chains: std::sync::OnceLock<crate::depth::Chains>,
 }
 
 impl<'a> Reckoning<'a> {
@@ -1150,13 +1160,32 @@ impl<'a> Reckoning<'a> {
             records,
             profile,
             timed,
+            indicative: false,
+            wall_ms: crate::profile::run_ms(None, profile),
             by_id: crate::episode::RecordsById::of(records),
             waits: match timed {
                 true => crate::profile::waits_ms(records),
                 false => Vec::new(),
             },
             orders: timed.then(|| crate::depth::Orders::of(records)),
+            chains: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The reckoning of a run whose program's time is `program_ms` (start
+    /// to exit, where sonde ran it): its shares said of that time.
+    pub fn program(mut self, program_ms: Option<f64>) -> Self {
+        self.wall_ms = crate::profile::run_ms(program_ms, self.profile);
+        self
+    }
+
+    /// The reckoning of `header`'s run: its program's time
+    /// ([`Reckoning::program`]), and whether its times say little
+    /// ([`crate::summary::indicative`]).
+    pub fn on(self, header: &crate::run::RunHeader) -> Self {
+        let mut r = self.program(header.program_ms);
+        r.indicative = crate::summary::indicative(header);
+        r
     }
 
     /// Of request `i`'s time, the part that goes with it: all of it, or of
@@ -1169,16 +1198,20 @@ impl<'a> Reckoning<'a> {
         }
     }
 
-    /// The least the run replayed without the requests at `gone` (their
-    /// places, sorted, each with the part of it that goes) is shorter by,
-    /// in ms ([`crate::depth::alone_ms`]): none when its times are not known.
-    fn replayed(&self, gone: &[(u32, f32)]) -> Option<f64> {
+    /// What the run replayed without the requests at `gone` (their places,
+    /// sorted, each with the part of it that goes) is shorter by, in ms, the
+    /// least and the most ([`crate::depth::Chains::replayed`]): none when its
+    /// times are not known or its chains cannot be told.
+    fn replayed(&self, gone: &[(u32, f32)]) -> Option<(f64, f64)> {
         let orders = self.orders.as_ref()?;
+        let chains = self
+            .chains
+            .get_or_init(|| crate::depth::Chains::of(self.records, orders));
         let part = |i: usize| {
             gone.binary_search_by_key(&(i as u32), |g| g.0)
                 .map_or(0.0, |at| gone[at].1 as f64)
         };
-        Some(crate::depth::alone_ms(self.records, orders, &part))
+        chains.replayed(self.records, &part)
     }
 
     /// The time the run saves without these requests: their parts of its
@@ -1221,7 +1254,8 @@ impl<'a> Reckoning<'a> {
 /// fewer requests, their round trips alone: [`Reckoning::round_trip`]) and orders the findings by it: those that
 /// save time first, the most first, then money, then requests; the rest as
 /// they were (warnings first, by the requests they bear on). A run whose
-/// times are not known (`timed` false) is ordered by money, then requests.
+/// times are not known (`timed` false) or say little (`indicative`: the
+/// demo store's) is ordered by money, then requests.
 pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
     let prices = &r.profile.prices;
     for o in findings.iter_mut() {
@@ -1254,7 +1288,7 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
                     false => r.waited(gone),
                 };
                 o.saves_ms = (ms.min(r.profile.waiting_ms) * 10.0).round() / 10.0;
-                // replayed without them: the moments they alone were in flight
+                // replayed without them: their chains timed again
                 let mut gone: Vec<(u32, f32)> = o
                     .saved_ids
                     .iter()
@@ -1267,18 +1301,19 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
                 o.simulated = r
                     .replayed(&gone)
                     .filter(|_| o.saves_ms > 0.0)
-                    .map(|low| crate::depth::Range::ms(low, o.saves_ms));
+                    .map(|(low, high)| crate::depth::Range::ms(low, high));
             }
-            if let Some(s) = time_saved(o.saves_ms, r.profile.wall_ms) {
+            if let Some(s) = time_saved(o.saves_ms, r.wall_ms) {
                 o.saving_text = Some(s.en());
                 o.saving = Some(s);
             }
         }
     }
+    let ms = |o: &Observation| if r.indicative { 0.0 } else { o.saves_ms };
     findings.sort_by(|a, b| {
         saves(b)
             .cmp(&saves(a))
-            .then(b.saves_ms.total_cmp(&a.saves_ms))
+            .then(ms(b).total_cmp(&ms(a)))
             .then(b.saves_cost.total_cmp(&a.saves_cost))
             .then(b.saves_requests.cmp(&a.saves_requests))
     });
@@ -1325,6 +1360,10 @@ pub struct Diagnosis {
     pub findings: Vec<usize>,
     /// Their identities, in the same order: what the fix loop matches.
     pub identities: Vec<String>,
+    /// `warn` when one of its findings is a warning the project does not
+    /// keep on purpose (what `sonde check` holds as a warning, and the
+    /// text marks `!`), else `info` ([`level_of`]).
+    pub level: &'static str,
     /// Its findings' requests one after another, by place, when it has them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub serial: Option<usize>,
@@ -1341,7 +1380,7 @@ pub struct Diagnosis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basis: Option<&'static str>,
     /// The time the run replayed without its requests is shorter by, the
-    /// least and the most (`saves_ms`): modelled ([`what_if`]'s).
+    /// least and the most: modelled ([`what_if`]'s).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub simulated: Option<crate::depth::Range>,
     /// The saving said: time of the run, money beside it from a cent (a
@@ -1379,6 +1418,19 @@ fn is_zero_n(v: &usize) -> bool {
     *v == 0
 }
 
+/// A diagnosis's level, by its findings (places in `all`): `warn` when one
+/// of them is a warning not kept on purpose (`expected`), else `info`.
+pub fn level_of(findings: &[usize], all: &[Observation]) -> &'static str {
+    match findings
+        .iter()
+        .filter_map(|&i| all.get(i))
+        .any(|o| o.level == "warn" && o.expected.is_none())
+    {
+        true => "warn",
+        false => "info",
+    }
+}
+
 /// Whether a finding says something is wrong rather than slow: a warning
 /// that saves nothing to count (a lost update, a trial that broke, uploads
 /// left unfinished). Its diagnosis comes first, whatever the others save.
@@ -1397,7 +1449,7 @@ pub fn diagnose(
     month: Option<&crate::month::Month>,
 ) -> Vec<Diagnosis> {
     use std::collections::HashSet;
-    let (by_id, profile, timed) = (&r.by_id, r.profile, r.timed);
+    let (by_id, timed) = (&r.by_id, r.timed);
     let key = |o: &Observation| o.phrases.first().map_or("", |p| p.key);
     // the objects each finding bears on
     let objects: Vec<HashSet<(&str, &str)>> = findings
@@ -1498,7 +1550,7 @@ pub fn diagnose(
         }
     }
     // what each saves, all of its findings at once
-    let mut out: Vec<(Diagnosis, Vec<usize>)> = groups
+    let out: Vec<(Diagnosis, Vec<usize>)> = groups
         .into_iter()
         .zip(serial_of)
         .map(|(g, serial)| {
@@ -1564,6 +1616,7 @@ pub fn diagnose(
                 id: diagnosis_id(&ids),
                 findings: Vec::new(),
                 identities: Vec::new(),
+                level: "info",
                 // (attached: its place is set below, once the findings are in order)
                 serial,
                 saves_ms: ms,
@@ -1585,27 +1638,119 @@ pub fn diagnose(
                     "obs.serial.rest",
                     &[
                         ("n", left.to_string()),
+                        ("s", crate::phrase::plural(left)),
                         ("k", crate::profile::CHAIN_CONCURRENCY.to_string()),
                     ],
                 )
             });
-            d.saving = saving_of(&d, members[0], profile, timed, month, r.records.len());
+            d.saving = saving_of(&d, members[0], r, month, r.records.len());
             d.saving_text = crate::phrase::en(&d.saving);
             (d, g)
         })
         .collect();
-    // what is wrong first; then the most time saved, money, requests; the rest after
+    // what is wrong first; then the most time saved, money, requests; the
+    // rest after. Greedy, by what each adds to those above it: the best is
+    // taken, its requests out of the others' saving (as its fix would take
+    // them away), and the rest ranked again
     let some = |d: &Diagnosis| d.saves_ms > 0.0 || d.saves_cost > 0.0 || d.saves_requests > 0;
-    out.sort_by(|(a, ga), (b, gb)| {
+    let ms = |d: &Diagnosis| if r.indicative { 0.0 } else { d.saves_ms };
+    let better = |(a, ga): &(Diagnosis, Vec<usize>), (b, gb): &(Diagnosis, Vec<usize>)| {
         wrong(&findings[gb[0]])
             .cmp(&wrong(&findings[ga[0]]))
             .then(some(b).cmp(&some(a)))
-            .then(b.saves_ms.total_cmp(&a.saves_ms))
+            .then(ms(b).total_cmp(&ms(a)))
             .then(b.saves_cost.total_cmp(&a.saves_cost))
             .then(b.saves_requests.cmp(&a.saves_requests))
             .then(ga[0].cmp(&gb[0]))
-    });
+    };
+    // the requests each group's findings take away or send at once
+    let touches = |g: &[usize]| -> HashSet<u64> {
+        g.iter()
+            .flat_map(|&i| findings[i].saved_ids.iter().chain(&findings[i].timed_ids))
+            .copied()
+            .collect()
+    };
+    let mut rest = out;
+    let mut ranked: Vec<(Diagnosis, Vec<usize>)> = Vec::with_capacity(rest.len());
+    let mut above: Vec<usize> = Vec::new();
+    let mut touched: HashSet<u64> = HashSet::new();
+    let mut before: Option<WhatIf> = None;
+    while !rest.is_empty() {
+        if !above.is_empty() {
+            for (d, g) in rest.iter_mut() {
+                if !g.iter().any(|&i| saves(&findings[i])) || touches(g).is_disjoint(&touched) {
+                    continue;
+                }
+                let both: Vec<&Observation> = above
+                    .iter()
+                    .chain(g.iter())
+                    .map(|&i| &findings[i])
+                    .collect();
+                let with = what_if_of(r, &both, both.len());
+                let (ms, cost, requests, simulated) = added(r, before.as_ref(), with.as_ref());
+                d.saves_ms = ms;
+                d.saves_cost = cost;
+                d.saves_requests = requests;
+                d.simulated = simulated.filter(|_| r.timed);
+                d.basis = some(d).then_some(crate::depth::DERIVED);
+                d.saving = saving_of(d, &findings[g[0]], r, month, r.records.len());
+                if !d.saving.is_empty() {
+                    d.saving.push(crate::phrase::p("obs.savesAfter", &[]));
+                }
+                d.saving_text = crate::phrase::en(&d.saving);
+            }
+        }
+        let best = (0..rest.len())
+            .min_by(|&a, &b| better(&rest[a], &rest[b]))
+            .expect("one left");
+        let (d, g) = rest.remove(best);
+        if g.iter().any(|&i| saves(&findings[i])) {
+            above.extend(g.iter().copied());
+            touched.extend(touches(&g));
+            let all: Vec<&Observation> = above.iter().map(|&i| &findings[i]).collect();
+            before = what_if_of(r, &all, all.len());
+        }
+        ranked.push((d, g));
+    }
+    let out = ranked;
     in_order(out, findings)
+}
+
+/// What a diagnosis adds to those above it: the run after acting on them
+/// and it (`with`) against after acting on them alone (`before`; none, the
+/// run as it is). Time, money and requests, and the replayed range, never
+/// below nothing.
+fn added(
+    r: &Reckoning,
+    before: Option<&WhatIf>,
+    with: Option<&WhatIf>,
+) -> (f64, f64, usize, Option<crate::depth::Range>) {
+    let p = r.profile;
+    let Some(w) = with else {
+        return (0.0, 0.0, 0, None);
+    };
+    let waiting = |x: Option<&WhatIf>| {
+        x.and_then(|x| x.waiting_ms)
+            .map_or(p.waiting_ms, |(_, after)| after)
+    };
+    let cost = |x: Option<&WhatIf>| x.map_or(p.cost.amount, |x| x.cost.1);
+    let requests = |x: Option<&WhatIf>| x.map_or(r.records.len(), |x| x.requests.1);
+    let ms = (((waiting(before) - waiting(Some(w))) * 10.0).round() / 10.0).max(0.0);
+    let money = (((cost(before) - cost(Some(w))) * 1e9).round() / 1e9).max(0.0);
+    let fewer = requests(before).saturating_sub(w.requests.1);
+    let simulated = w.simulated.map(|s| {
+        let (low, high) = before
+            .and_then(|b| b.simulated)
+            .map_or((0.0, 0.0), |b| (b.low, b.high));
+        let (a, b) = ((s.low - low).max(0.0), (s.high - high).max(0.0));
+        crate::depth::Range::ms(a.min(b), a.max(b))
+    });
+    (
+        ms,
+        money,
+        fewer,
+        simulated.filter(|s| ms > 0.0 && s.high > 0.0),
+    )
 }
 
 /// Diagnoses with their findings (by place in `findings`), as they are to
@@ -1632,6 +1777,7 @@ pub(crate) fn in_order(
             if d.serial.is_some() {
                 d.serial = d.findings.last().copied();
             }
+            d.level = level_of(&d.findings, findings);
             d
         })
         .collect()
@@ -1654,13 +1800,13 @@ fn diagnosis_id(identities: &[&str]) -> String {
 fn saving_of(
     d: &Diagnosis,
     head: &Observation,
-    profile: &Profile,
-    timed: bool,
+    r: &Reckoning,
     month: Option<&crate::month::Month>,
     total: usize,
 ) -> Vec<crate::phrase::Phrase> {
     use crate::phrase::p;
-    let first = match time_saved(d.saves_ms, profile.wall_ms).filter(|_| timed) {
+    let (profile, timed) = (r.profile, r.timed);
+    let first = match time_saved(d.saves_ms, r.wall_ms).filter(|_| timed) {
         Some(t) => Some(t),
         None if d.saves_requests > 0 => Some(p(
             "obs.saves",
@@ -1808,8 +1954,8 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
                 false => *w,
             })
             .sum::<f64>();
-    // the run replayed without them: the least it is shorter by
-    let mut least = timed
+    // the run replayed without them: what it is shorter by, the least and the most
+    let mut replayed = timed
         .then(|| {
             let parts: Vec<(u32, f32)> = marks
                 .iter()
@@ -1836,9 +1982,10 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
             continue;
         }
         waiting -= ms.min(waiting.max(0.0));
-        // (its own least, in the same part)
-        if let (Some(l), Some(own)) = (least.as_mut(), o.simulated) {
-            *l += own.low * ms / o.saves_ms.max(1e-9);
+        // (its own range, in the same part)
+        if let (Some((low, high)), Some(own)) = (replayed.as_mut(), o.simulated) {
+            *low += own.low * ms / o.saves_ms.max(1e-9);
+            *high += own.high * ms / o.saves_ms.max(1e-9);
         }
         counted.push(o);
     }
@@ -1870,9 +2017,9 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
         .map(crate::profile::out_bytes)
         .sum();
     let waiting = waiting.clamp(0.0, profile.waiting_ms);
-    let simulated = least
+    let simulated = replayed
         .filter(|_| profile.waiting_ms - waiting > 0.0)
-        .map(|low| crate::depth::Range::ms(low, profile.waiting_ms - waiting));
+        .map(|(low, high)| crate::depth::Range::ms(low, high));
     Some(WhatIf {
         simulated,
         basis: crate::depth::DERIVED,

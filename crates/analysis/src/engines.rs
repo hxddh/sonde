@@ -434,14 +434,29 @@ pub fn fix_for(said: &Phrase, engine: Engine, rs: &[&Record], records: &[Record]
                 )),
             ))
         }
-        // s5cmd's global `--numworkers` (256 by default): requests at once
-        (_, Some(Tool::S5cmd)) if key == "obs.throttled" => {
-            let safe = arg("safe")?;
+        // s5cmd's global `--numworkers` (256 by default): requests at once,
+        // its one knob on the rate it sends; about half its most in flight
+        (_, Some(Tool::S5cmd)) if key.starts_with("obs.throttled") => {
+            let mut steps: Vec<(i64, i32)> = records
+                .iter()
+                .filter(|r| crate::profile::end_us(r) > crate::profile::start_us(r))
+                .flat_map(|r| [(crate::profile::start_us(r), 1), (crate::profile::end_us(r), -1)])
+                .collect();
+            steps.sort_unstable();
+            let (mut n, mut peak) = (0i32, 0i32);
+            for (_, d) in steps {
+                n += d;
+                peak = peak.max(n);
+            }
+            if peak < 2 {
+                return None;
+            }
+            let workers = (peak / 2).to_string();
             Some(fix(
                 format!(
-                    "# s5cmd was throttled with {safe} or more requests in flight: fewer workers (256 by default)\ns5cmd --numworkers {safe} cp …"
+                    "# s5cmd was throttled with up to {peak} requests in flight: S3 limits a prefix's requests a second, and fewer workers send fewer (256 by default)\ns5cmd --numworkers {workers} cp …"
                 ),
-                Some(setting("s5cmd", "--numworkers", &safe, &[])),
+                Some(setting("s5cmd", "--numworkers", &workers, &[])),
             ))
         }
         // Trino's native S3 file system: `s3.retry-mode` (LEGACY by
@@ -496,7 +511,7 @@ pub fn apply(
 
 /// Files looked at for where a setting is set: the program's own sources
 /// and its config, not what was installed or built beside them.
-const LOCATE_FILES: usize = 4000;
+pub(crate) const LOCATE_FILES: usize = 4000;
 const LOCATE_BYTES: u64 = 512 * 1024;
 const LOCATE_DEPTH: usize = 5;
 
@@ -513,8 +528,10 @@ pub fn example_file(name: &str) -> bool {
 /// path, that path relative to `cwd`, and its text. Not in folders a build
 /// or an install fills (`target`, `node_modules`, a virtualenv, a hidden
 /// one), not an example's copy ([`example_file`]), not a large one; at most
-/// [`LOCATE_FILES`] looked at.
-pub(crate) fn each_file(cwd: &Path, mut f: impl FnMut(&Path, String, &str)) {
+/// [`LOCATE_FILES`] looked at. Whether every file was: false when the
+/// folder has more (what is said of where a setting is not set is then
+/// not known of the files left).
+pub(crate) fn each_file(cwd: &Path, mut f: impl FnMut(&Path, String, &str)) -> bool {
     let mut stack = vec![(cwd.to_path_buf(), 0usize)];
     let mut seen = 0usize;
     while let Some((dir, depth)) = stack.pop() {
@@ -547,7 +564,7 @@ pub(crate) fn each_file(cwd: &Path, mut f: impl FnMut(&Path, String, &str)) {
             }
             seen += 1;
             if seen > LOCATE_FILES {
-                return;
+                return false;
             }
             if e.metadata().map_or(true, |m| m.len() > LOCATE_BYTES) {
                 continue;
@@ -563,6 +580,7 @@ pub(crate) fn each_file(cwd: &Path, mut f: impl FnMut(&Path, String, &str)) {
             f(&e.path(), rel, &text);
         }
     }
+    true
 }
 
 /// Whether `path` is SQL, where `--` begins a comment.

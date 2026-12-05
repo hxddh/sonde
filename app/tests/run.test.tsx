@@ -2,7 +2,12 @@
 // on its Output: its terminal and then its output lined up beside its operations.
 
 import { expect, test } from "nsh/test";
+import { pauseName, sh } from "./shell";
 import { elsewhereCommand, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open } from "./helpers";
+
+// tests whose programs are POSIX shell's own (gzip, flock, nohup; a command shown and scrubbed as sh reads it): skipped,
+// and said so, where Run starts programs in cmd.exe
+const posix = sh.cmd ? test.skip : test;
 
 async function demo() {
   const app = await open("../App.tsx", desktop);
@@ -15,7 +20,7 @@ async function demo() {
 
 test("run a command: its requests become operations; once it ends, its Output lines them up with its output", async () => {
   const app = await demo();
-  await app.type("id:run-command", "echo fetching; curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null; echo done");
+  await app.type("id:run-command", sh.seq("echo fetching", sh.get("README.md"), "echo done"));
   // (the button follows the field a frame later)
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
@@ -39,10 +44,22 @@ test("run a command: its requests become operations; once it ends, its Output li
   expect(app.shows("text:/GetObject/")).toBe(true);
 });
 
+test("a program that ended with findings opens on them, as Stop does; one with none stays on its Output", async () => {
+  const app = await demo();
+  // (it prints: only its findings turn the pane) the same key read again and again: a finding
+  await app.type("id:run-command", sh.seq("echo reading", sh.times(10, sh.get("README.md")), "echo done"));
+  await runCommand(app);
+  await runView(app);
+  await app.waitFor("id:observations", { timeout: 15000 });
+  await app.waitFor("id:operations");
+  expect(app.shows("id:output")).toBe(false);
+  // its Output a tab away
+  await app.waitUntil(() => app.enabled("id:run-pane-mode-output"), { timeout: 10000 });
+}, 90000);
+
 test("a program that runs a while is read as it goes: its terminal beside its operations, Stop its primary", async () => {
   const app = await demo();
-  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -o /dev/null $AWS_ENDPOINT_URL/demo/README.md";
-  await app.type("id:run-command", `for i in $(seq 30); do ${get}; sleep 0.2; done`);
+  await app.type("id:run-command", sh.times(30, sh.get("README.md"), 0.2));
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   // still running: its run's own view on its Output, the program's terminal beside its operations, read again as
@@ -61,7 +78,7 @@ test("a program that runs a while is read as it goes: its terminal beside its op
   await app.press("id:nav-runs");
   await app.waitFor("id:run-command");
   await app.press("id:run-start");
-  await app.waitFor("text:/^for i in .* is at work: stop it first$/", { timeout: 3000 });
+  await app.waitFor("text:/^for .* is at work: stop it first$/", { timeout: 3000 });
   await app.press("id:run-0");
   // ended: Run again in Stop's place; it printed nothing, so it has no Output to stay on: its operations, with the strip
   await app.waitFor("id:run-stop", { state: "gone", timeout: 30000 });
@@ -205,13 +222,15 @@ test("the Time pane's tables and bars narrow the operations: one chip, a second 
   // (the example's store is not one of this test's endpoints: its bucket is not there, so the root is not shown here;
   // the root itself is desktop.test's)
   await app.waitFor("id:screen-layouts", { timeout: 5000 });
-});
+  // (as the file's other heavy tests: the example's Time pane, reached four times, took just over 30 seconds on macOS's
+  // runner)
+}, 120000);
 
 test("a request's inspector: the attempts of its SDK call, and how the ranged reads covered its object", async () => {
   const app = await demo();
   const get = (range: string, attempt: number) =>
-    `curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -H 'Range: bytes=${range}' -H 'amz-sdk-invocation-id: call-1' -H 'amz-sdk-request: attempt=${attempt}; max=3' $AWS_ENDPOINT_URL/demo/README.md -o /dev/null`;
-  await app.type("id:run-command", `${get("0-99", 1)}; ${get("50-149", 2)}`);
+    sh.get("README.md", sh.header("Range", `bytes=${range}`), sh.header("amz-sdk-invocation-id", "call-1"), sh.header("amz-sdk-request", `attempt=${attempt}; max=3`));
+  await app.type("id:run-command", sh.seq(get("0-99", 1), get("50-149", 2)));
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   await runView(app);
@@ -236,7 +255,7 @@ test("a request's inspector: the attempts of its SDK call, and how the ranged re
 
 test("a run as a timeline, replayed from the app, and the answers compared", async () => {
   const app = await demo();
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -X PUT -H 'If-None-Match: *' --data hello $AWS_ENDPOINT_URL/demo/t1.txt -o /dev/null; curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/t1.txt");
+  await app.type("id:run-command", sh.seq(sh.curl(`-X PUT ${sh.header("If-None-Match", "*")} --data hello ${sh.url("demo/t1.txt")} -o ${sh.sink}`), sh.curl(sh.url("demo/t1.txt"))));
   // (the button follows the field a frame later)
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
@@ -252,7 +271,9 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
   await app.press("id:replay-run");
   // one way out: while it runs, its Cancel cancels nothing, so it is dimmed (a replay this small may be over already)
   expect(!app.shows("id:replay-cancel") || !app.enabled("id:replay-cancel")).toBe(true);
+  // the two compared on the run's History
   await app.waitFor("id:compare", { timeout: 60000 });
+  expect(app.shows("id:history-pane")).toBe(true);
   await app.waitFor("text:2 requests compared: 2 the same");
   // what it relies on, and how that store answered; each store's request cost
   await app.waitFor("id:compare-relies");
@@ -280,10 +301,13 @@ test("a setting's fix made in the program's own file: the line shown, written on
   // a DuckDB job in a folder of its own, whose settings file sets the cache off on its second line; then its HEAD
   // before each GET, of three objects
   cwd.set(api.paths().data);
-  const curl = (args: string) => `curl -s -A duckdb/v1.1.0 --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY ${args}`;
-  const keys = ["a", "b", "c"].map((k) => `$AWS_ENDPOINT_URL/demo/duckdb-job/${k}.parquet`);
-  const settings = "mkdir -p duckdb-job && printf '%s\\n' '-- settings of the job' 'SET enable_http_metadata_cache = false;' > duckdb-job/settings.sql";
-  const job = [settings, ...keys.map((u) => curl(`-X PUT --data x -o /dev/null ${u}`)), ...keys.flatMap((u) => [curl(`-I -o /dev/null ${u}`), curl(`-o /dev/null ${u}`)])].join("; ");
+  const curl = (args: string) => sh.curl(args, "duckdb/v1.1.0");
+  const keys = ["a", "b", "c"].map((k) => sh.url(`demo/duckdb-job/${k}.parquet`));
+  // (cmd.exe's echo writes each line up to the & after it: no space is left at its end)
+  const settings = sh.cmd
+    ? "(if not exist duckdb-job mkdir duckdb-job) & (echo -- settings of the job& echo SET enable_http_metadata_cache = false;) > duckdb-job\\settings.sql"
+    : "mkdir -p duckdb-job && printf '%s\\n' '-- settings of the job' 'SET enable_http_metadata_cache = false;' > duckdb-job/settings.sql";
+  const job = sh.seq(settings, ...keys.map((u) => curl(`-X PUT --data x -o ${sh.sink} ${u}`)), ...keys.flatMap((u) => [curl(`-I -o ${sh.sink} ${u}`), curl(`-o ${sh.sink} ${u}`)]));
   await app.type("id:run-command", job);
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
@@ -294,8 +318,15 @@ test("a setting's fix made in the program's own file: the line shown, written on
   expect((await plan())?.before).toBe("SET enable_http_metadata_cache = false;");
   const runs = api.runs.list().length;
   // the finding's Apply names the line it changes, and changes nothing until it is shown and confirmed
-  await app.press("text:/checked with HEAD/");
-  await app.waitFor("text:Change duckdb-job/settings.sql:2…", { timeout: 10000 });
+  // (the finding there once the run's findings are drawn; pressed again should a press made as they settled not
+  // have opened it: one run in three on a loaded machine)
+  const change = "text:Change duckdb-job/settings.sql:2…";
+  await app.waitFor("text:/checked with HEAD/", { timeout: 10000 });
+  for (let n = 0; n < 4 && !app.shows(change); n++) {
+    await app.press("text:/checked with HEAD/");
+    await app.waitFor(change, { timeout: 5000 }).catch(() => {});
+  }
+  await app.waitFor(change, { timeout: 10000 });
   await app.press("id:finding-apply");
   await app.waitFor("id:fix-edit-dialog");
   expect(app.shows("id:fix-edit-diff")).toBe(true);
@@ -398,13 +429,14 @@ test("a run's time: where it went, and two runs before and after", async () => {
   expect(app.shows("label:/^Waiting on the store .* of .*; up to 8 requests in flight/")).toBe(true);
   // what limits it, first: the one thing most of its time went to, and its share
   expect(app.shows("id:run-limit")).toBe(true);
-  expect(app.shows("text:/^Limited by .*\\d+% of the run's time/")).toBe(true);
+  expect(app.shows("text:/^Limited by .*\\(\\d+% of 467\\sms\\)$/")).toBe(true);
   // the header's figures in one line, the four signals and in flight, each said with what it counts; a press opens
   // the signal's chart on the Time pane, its detail where the pointer rests
   for (const id of ["rate", "errors", "latency", "bytes", "inFlight"]) expect(app.shows(`id:signal-${id}`)).toBe(true);
   expect(app.shows("text:172 requests")).toBe(true);
   expect(app.shows("text:/^median \\d/")).toBe(true);
-  expect(app.shows("text:8 at once")).toBe(true);
+  // the most at once, said as the most: a verdict of round trips says how many on average
+  expect(app.shows("text:up to 8 at once")).toBe(true);
   // (a run under a second has totals, not a rate: 172 requests in 467 ms are not "368 a second")
   expect(app.shows("label:/^Requests: 172, in 467\u00a0ms$/")).toBe(true);
   // what found nothing is no failure, and is said beside them
@@ -413,10 +445,10 @@ test("a run's time: where it went, and two runs before and after", async () => {
   expect(app.shows("id:signal-rate-opens")).toBe(false);
   // where and when it ran, and its SDK: the title's tooltip and the first line of its ⋯
   expect((await runMenu(app))[0]).toMatch(/^rustfs · .* · from object_store/);
-  // on Time the header is the same one line and its sentence
+  // on Time the header is the same: its one headline and its figures
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
-  expect(app.shows("id:run-story")).toBe(true);
+  expect(app.shows("id:run-headline")).toBe(true);
   // the board in its groups, each chart in the one frame
   expect(app.shows("id:board-traffic")).toBe(true);
   expect(app.shows("id:time-shape")).toBe(true);
@@ -450,29 +482,13 @@ test("a run's time: where it went, and two runs before and after", async () => {
     expect(app.shows("id:cost-over-time")).toBe(true);
     expect(app.shows("label:/^Requests .* · egress .* if read from outside the region · stored .* a month$/")).toBe(true);
   }
-  // the operations sort by how long they took
-  await app.press("id:run-pane-mode-operations");
-  await app.waitFor("id:operations", { timeout: 5000 });
-  // compared with another run: before and after
-  await runAction(app, "Compare…");
-  // another program's runs are under their own heading, and say so once compared
-  const run = app.menu()!.map((m) => m.label).find((l) => l.startsWith("Other programs > curl"))!;
-  await app.chooseMenuItem(run);
-  await app.waitFor("id:compare");
-  await app.waitFor("id:run-change", { timeout: 10000 });
-  // no tiles: the charts' sentences carry the figures before → after (the requests and the time each took first)
-  await app.waitFor("id:compare-by-kind", { timeout: 10000 });
-  expect(app.shows("id:compare-figures")).toBe(false);
-  expect(app.shows("text:/^172 → [\\d,]+ requests, /")).toBe(true);
-  expect(app.shows("text:/Request cost /")).toBe(true);
-  expect(app.shows("id:compare-signals")).toBe(false);
-  expect(app.shows("id:other-program")).toBe(true);
-  expect(app.shows("text:/^Gone · /")).toBe(false);
+  // two runs are compared on a run's History, not from a menu of its own (35.0)
+  expect((await runMenu(app)).some((l) => l.startsWith("Compare"))).toBe(false);
 });
 
 test("a program over its runs: history, a baseline, and the flows of its requests", async () => {
   const app = await demo();
-  const cmd = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null; curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/missing.txt -o /dev/null";
+  const cmd = sh.seq(sh.get("README.md"), sh.get("missing.txt"));
   for (let i = 0; i < 2; i++) {
     if (!app.shows("id:run-command")) await app.press("id:nav-runs");
     await app.clear("id:run-command");
@@ -482,15 +498,30 @@ test("a program over its runs: history, a baseline, and the flows of its request
   }
   await app.press("id:run-pane-mode-runs");
   await app.waitFor("id:history-pane", { timeout: 10000 });
-  // the runs of a stretch of days
-  expect(app.shows("id:history-range")).toBe(true);
-  expect(app.shows("text:/^This command over [2-9] runs$/")).toBe(true);
-  expect(app.shows("id:trend-requests")).toBe(true);
-  // (34.7) the CI loop's head: no sonde.toml holds the program, and the command that writes one is a press away
+  // did it work: against the run before, its charts inline (the same requests: said once, nothing drawn twice)
+  expect(app.shows("text:Did it work?")).toBe(true);
+  await app.waitFor("id:history-compare", { timeout: 10000 });
+  await app.waitFor("id:run-change", { timeout: 10000 });
+  expect(app.shows("id:compare-back")).toBe(false);
+  // the CI loop's head: no sonde.toml holds the program; the one `check --init` writes is shown as a diff first, and
+  // written only on a yes (not here: the run's folder is the home folder)
   expect(app.shows("text:No sonde.toml holds this program")).toBe(true);
-  expect(app.shows("id:history-copy-init")).toBe(true);
-  // a cost written with its currency, as everywhere
-  expect(app.shows("text:/^[\\d.]+ USD per 1,000 runs$/")).toBe(true);
+  await app.waitFor("id:history-hold", { timeout: 10000 });
+  await app.press("id:history-hold");
+  await app.waitFor("id:hold-dialog");
+  expect(app.shows("id:hold-diff")).toBe(true);
+  expect(app.shows("text:Write sonde.toml")).toBe(true);
+  await app.press("id:hold-cancel");
+  await app.waitUntil(() => !app.shows("id:hold-dialog"));
+  // a third run at least (the tests before ran curl too): its trends, the runs of a stretch of days, and what it is
+  // compared with a choice
+  await app.press("id:run-again");
+  await app.waitUntil(() => !app.shows("id:run-0 >> label:Live") && app.shows("id:run-again") && app.enabled("id:run-pane-mode-runs"), { timeout: 30000 });
+  await app.press("id:run-pane-mode-runs");
+  await app.waitFor("id:trend-requests", { timeout: 10000 });
+  expect(app.shows("text:/^This command over [3-9] runs$/")).toBe(true);
+  expect(app.shows("id:history-range")).toBe(true);
+  expect(app.shows("id:history-against")).toBe(true);
   await app.press("id:history-baseline");
   // a state has its verb as its label
   await app.waitFor("label:Clear baseline");
@@ -553,17 +584,18 @@ test("relative times read in the app's language", async () => {
 });
 
 
-test("run again from a run: the program after a change, the newest run, shown as itself (Compare is its since sentence's link)", async () => {
+test("run again from a run: the program after a change, the newest run, shown as itself (its History holds it against the run before)", async () => {
   const app = await demo();
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null");
+  await app.type("id:run-command", sh.get("README.md"));
   // (the button follows the field a frame later)
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   await runView(app);
   // the Runs place has no list of programs beside its runs: a program over its runs is a run's History
   expect(app.shows("id:runs-by")).toBe(false);
-  // the run in a line: its time account without the counts its figures say, where most of it went in its tooltip
-  expect(app.shows("text:/^Time .*: your program's own .* · waiting on the store [^(·]*$/")).toBe(true);
+  // the run in a line: its time account (in its headline, or its tooltip under the verdict) without the counts its
+  // figures say; where most of it went in its tooltip
+  expect(app.shows("label:/Time .*: your program's own .* · waiting on the store /")).toBe(true);
   expect(app.shows("text:/indicative/")).toBe(false);
   await app.waitFor("id:run-again", { timeout: 10000 });
   const { api } = await import("../src/native");
@@ -581,7 +613,7 @@ test("run again from a run: the program after a change, the newest run, shown as
 
 test("a run tried under faults: said before it runs, followed on its History as it goes, its trial opened and marked as one", async () => {
   const app = await demo();
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -X PUT --data hello $AWS_ENDPOINT_URL/demo/trial.txt -o /dev/null");
+  await app.type("id:run-command", sh.curl(`-X PUT --data hello ${sh.url("demo/trial.txt")} -o ${sh.sink}`));
   // (the button follows the field a frame later)
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
@@ -643,7 +675,7 @@ test("a run tried under faults: said before it runs, followed on its History as 
 test("quitting ends the program being recorded and leaves its run a finished file", async () => {
   const app = await demo();
   // a request, then a program that would outlive the app
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null; echo fetched; sleep 60");
+  await app.type("id:run-command", sh.seq(sh.get("README.md"), "echo fetched", sh.pause(60)));
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   await app.waitFor("id:run-terminal", { timeout: 10000 });
@@ -674,10 +706,9 @@ test("quitting ends the program being recorded and leaves its run a finished fil
 /** A command that reads one key ten times on its first run and once after: the finding it makes
  * ("read 10 times") is fixed by the second run. The marker that tells the runs apart is the test's own. */
 function fixable() {
-  const marker = `/tmp/sonde-fixed-${Date.now()}`;
-  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null";
+  const marker = sh.temp(`sonde-fixed-${Date.now()}`);
   // (a pause first: the run opens as it starts, before it has anything to compare)
-  return `sleep 1; if [ -e ${marker} ]; then n=1; else n=10; touch ${marker}; fi; for i in $(seq $n); do ${get}; done`;
+  return sh.seq(sh.pause(1), sh.once(marker, 10, 1, sh.get("README.md")));
 }
 
 test("the fix loop: a finding fixed by the next run is said fixed, with what it saved, in its run and compared", async () => {
@@ -700,23 +731,25 @@ test("the fix loop: a finding fixed by the next run is said fixed, with what it 
   }
   // the second: what changed since the run before, the finding fixed with what it saved
   await app.waitFor("id:since-run", { timeout: 10000 });
-  // in a sentence: the finding fixed with what it saved, then the figures
+  // in the headline, short: the findings counted, then the requests and the run's time before → after
+  expect(app.shows("text:/^since before: 1 fixed · 10 → 1 requests, /")).toBe(true);
+  // whole, where the pointer rests: the finding fixed with what it saved, then the figures
   // (the one fixed, named: what it was, then what it saved)
-  expect(app.shows("text:/^Since the run before: fixed: demo\\/README\\.md was read 10 times.* — [^·]*(less|more|within noise)\\)? · Requests\\s10\\s→\\s1/")).toBe(true);
-  // compared: the two runs, the finding fixed with its measured saving
-  await app.press("id:since-compare");
+  expect(app.shows("label:/^Since the run before: fixed: demo\\/README\\.md was read 10 times.* — [^·]*(attributed|within noise)\\)? · Requests\\s10\\s→\\s1/")).toBe(true);
+  // pressed: the run's History, where the two are compared: the finding fixed with its measured saving
+  await app.press("id:since-run");
+  await app.waitFor("id:history-pane", { timeout: 10000 });
   await app.waitFor("id:run-change", { timeout: 10000 });
   await app.waitFor("id:compare-finding-0");
   expect(app.shows("id:compare-saved-0")).toBe(true);
-  // the run itself says it too, and which SDK sent its requests (the first line of its ⋯)
-  await app.press("id:compare-back");
+  await app.press("id:run-pane-mode-operations");
   await app.waitFor("id:since-run", { timeout: 10000 });
   expect((await runMenu(app))[0]).toMatch(/from curl /);
 });
 
 test("what broke under faults is a finding of the run, its fix in the inspector; Run trials again asks the plan anew, each scenario with its history", async () => {
   const app = await demo();
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -X PUT --data hello $AWS_ENDPOINT_URL/demo/again.txt -o /dev/null");
+  await app.type("id:run-command", sh.curl(`-X PUT --data hello ${sh.url("demo/again.txt")} -o ${sh.sink}`));
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   await runView(app);
@@ -757,32 +790,32 @@ test("what broke under faults is a finding of the run, its fix in the inspector;
   expect(app.shows("text:/^Broke in \\d+ of \\d+ runs, since /")).toBe(true);
 }, 180000);
 
-test("why slow: Group by splits the operations with a sentence; a request's inspector shows its key's history", async () => {
+test("why slow: Group by is the by-kind table's title, in one place; a request's inspector shows its key's history", async () => {
   const app = await open("../App.tsx", desktop);
   await openExample(app);
   await app.waitFor("id:run-summary", { timeout: 10000 });
-  // Group by is the operations' title: a press opens its choices
-  await app.press("id:group-by");
-  await app.chooseMenuItem("Kind of request");
-  await app.waitFor("id:split-table", { timeout: 10000 });
-  expect(app.shows("id:split-sentence")).toBe(true);
-  expect(app.shows("id:operations")).toBe(false);
-  // the Time pane's table, one component: its columns, the cost's unit once in its title
-  expect(app.shows("text:Kind of request")).toBe(true);
+  // the operations are never grouped: Group by is the Time pane's table by kind, its title a press away (35.0)
+  expect(app.shows("id:group-by")).toBe(false);
+  await app.press("id:run-pane-mode-time");
+  await reach(app, "id:by-operation");
+  expect(app.shows("label:Group by: Kind of request")).toBe(true);
   // (once the pane has its width: narrower, a table drops its last columns first)
   await app.waitFor("text:/^Cost \\(USD/", { timeout: 5000 });
-  // a kind pressed is its operations: select, inspect, act
-  await app.press("id:split-table >> text:PutObject");
+  // by prefix: the same table, its question its own
+  await app.press("id:group-by");
+  await app.chooseMenuItem("Prefix");
+  await app.waitFor("id:by-group", { timeout: 10000 });
+  expect(app.shows("text:Which prefixes were slow or failed?")).toBe(true);
+  expect(app.shows("id:by-operation")).toBe(false);
+  // back by kind, a kind pressed is its operations: select, inspect, act
+  await app.press("id:group-by");
+  await app.chooseMenuItem("Kind of request");
+  await app.waitFor("id:by-operation", { timeout: 10000 });
+  await app.press("id:by-operation >> text:PutObject");
   await app.waitFor("id:operations");
   await app.waitFor("text:/^PutObject · \\d+ of 34 operations$/");
   await app.press("id:clear-filter");
-  await app.press("id:group-by");
-  await app.chooseMenuItem("Prefix");
-  await app.waitFor("id:split-table", { timeout: 10000 });
-  // grouped, it says so over them; its ✕ is each operation again: the operations show
-  await app.press("id:clear-group");
-  await app.waitFor("id:operations");
-  expect(app.shows("id:split-table")).toBe(false);
+  await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
   // the hot key: every one of its requests, the one shown marked, another a press away
   await app.press("text:manifest 3 written");
   await app.waitFor("id:operation-detail");
@@ -793,24 +826,22 @@ test("why slow: Group by splits the operations with a sentence; a request's insp
   await app.waitFor("id:record-detail");
 });
 
-test("the least window keeps what a run is: its command, its sentence and its figures in a line", async () => {
+test("the least window keeps what a run is: its command, its headline and its figures in a line", async () => {
   const app = await open("../App.tsx", { ...desktop, width: 900, height: 560 });
   await openExample(app);
   await app.waitFor("id:run-summary", { timeout: 10000 });
-  expect(app.shows("id:run-story")).toBe(true);
+  expect(app.shows("id:run-headline")).toBe(true);
   for (const id of ["rate", "errors", "latency", "bytes", "inFlight"]) expect(app.shows(`id:signal-${id}`)).toBe(true);
   // History too
   await app.press("id:run-pane-mode-runs");
   await app.waitUntil(() => app.shows("id:history-pane") || app.shows("text:/^One run so far/"), { timeout: 10000 });
-  expect(app.shows("id:run-story")).toBe(true);
+  expect(app.shows("id:run-headline")).toBe(true);
 });
 
 test("a program's newest run past its baseline says so in the sidebar", async () => {
   const app = await demo();
   // one read, then (the marker there) ten: the second run is past the first, its baseline
-  const marker = `/tmp/sonde-worse-${Date.now()}`;
-  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null";
-  const cmd = `if [ -e ${marker} ]; then n=10; else n=1; touch ${marker}; fi; for i in $(seq $n); do ${get}; done`;
+  const cmd = sh.once(sh.temp(`sonde-worse-${Date.now()}`), 1, 10, sh.get("README.md"));
   await app.clear("id:run-command");
   await app.type("id:run-command", cmd);
   await runCommand(app);
@@ -827,11 +858,14 @@ test("a program's newest run past its baseline says so in the sidebar", async ()
   await place(app, "runs");
   await app.waitFor("id:run-0 >> id:run-past", { timeout: 10000 });
   expect(app.shows("id:run-0 >> text:past its baseline")).toBe(true);
+  // what changed since the run before, in place of its time: nine requests more
+  expect(app.shows("id:run-0 >> id:run-note")).toBe(true);
+  expect(app.shows("id:run-0 >> text:/\\+9 req$/")).toBe(true);
   // the run before it is the baseline: within, no mark
   expect(app.shows("id:run-1 >> id:run-past")).toBe(false);
 }, 120000);
 
-test("a run written with -o is listed and opened, never offered Rename or Delete, and can be its program's baseline", async () => {
+posix("a run written with -o is listed and opened, never offered Rename or Delete, and can be its program's baseline", async () => {
   const app = await demo();
   await app.clear("id:run-command");
   await app.type("id:run-command", elsewhereCommand("python agent_elsewhere.py"));
@@ -911,8 +945,8 @@ test("a run with output keeps its strip on Operations; its Output lines the outp
   await app.press("id:inspector-close");
   // scrolled, the header stays as it was
   await app.scroll("id:output", 1500);
-  await app.waitUntil(() => app.shows("id:run-story") || app.shows("id:run-summary"), { timeout: 5000 }).catch(() => {});
-  expect(app.shows("id:run-story") || app.shows("id:run-summary")).toBe(true);
+  await app.waitUntil(() => app.shows("id:run-headline") || app.shows("id:run-summary"), { timeout: 5000 }).catch(() => {});
+  expect(app.shows("id:run-headline") || app.shows("id:run-summary")).toBe(true);
 }, 120000);
 
 test("History in Chinese: the check's new warnings and where the runs went past the baseline, in its words", async () => {
@@ -929,6 +963,10 @@ test("History in Chinese: the check's new warnings and where the runs went past 
     await app.press("id:run-pane-mode-runs");
     await app.waitFor("id:history-check", { timeout: 10000 });
     await app.waitFor("id:history-since", { timeout: 10000 });
+    // of two runs, no trend: the comparison says it (a trend is drawn of three or more)
+    await app.waitFor("id:history-compare", { timeout: 10000 });
+    expect(app.shows("id:trend-requests")).toBe(false);
+    expect(app.shows("id:history-range")).toBe(false);
     const texts = app.texts();
     // no run here has a commit: each is named by its time, never "无提交"
     const since = texts.find((t) => t.startsWith("最新一次运行"))!;
@@ -949,7 +987,7 @@ test("History in Chinese: the check's new warnings and where the runs went past 
 test("a trial is at work as a program is: the pill, one thing at a time, and Stop in the palette", async () => {
   const app = await demo();
   // a program that takes a while: its trial takes longer
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null; sleep 3");
+  await app.type("id:run-command", sh.seq(sh.get("README.md"), sh.pause(3)));
   await runCommand(app);
   await runView(app);
   // (ended: its header settles on Run again)
@@ -979,11 +1017,10 @@ test("a trial is at work as a program is: the pill, one thing at a time, and Sto
 
 test("a run that ends while another is shown says so in a toast; the one shown says it itself", async () => {
   const app = await demo();
-  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null";
   // another run to look at meanwhile
   await importRun(app, "looked-at.sonde", runText(5, "python looked_at.py", "2026-01-05T09:00:00Z"));
   await place(app, "run");
-  await app.type("id:run-command", `sleep 2; ${get}`);
+  await app.type("id:run-command", sh.seq(sh.pause(2), sh.get("README.md")));
   await runCommand(app);
   await app.waitFor("id:run-stop", { timeout: 10000 });
   // another run, looked at while this one goes: its end is told
@@ -1014,14 +1051,14 @@ test("closing the window or quitting while a program runs asks first, on macOS t
   await openDemo(app);
   await app.waitFor("text:Demo (built-in)", { timeout: 10000 });
   await place(app, "run");
-  await app.type("id:run-command", "sleep 30");
+  await app.type("id:run-command", sh.pause(30));
   await runCommand(app);
   await app.waitFor("id:run-stop", { timeout: 10000 });
   const asked: string[] = [];
   app.onDialog((d) => (asked.push(d.title ?? ""), "Cancel"));
   await app.window("main").pressClose();
   await app.waitUntil(() => asked.length > 0, { timeout: 3000 });
-  expect(asked).toEqual(["Quit while sleep is at work?"]);
+  expect(asked).toEqual([`Quit while ${pauseName(sh)} is at work?`]);
   // kept: the program goes on
   expect(app.quit()).toBe(false);
   expect(app.shows("id:run-stop")).toBe(true);
@@ -1052,13 +1089,17 @@ test("what is at work has one name, and quitting says what it does to it", async
   expect(quitWords(program, "macos").commit).toBe("Quit");
 });
 
-test("the Record… form has one primary: the command bar's Run", async () => {
+test("the Record… form has one primary: its Start recording, the command bar's Run stepping back while it is open", async () => {
   const app = await demo();
   const primary = app.viewStyle("id:run-start")?.backgroundColor ?? null;
   expect(primary).not.toBe(null);
   await app.press("id:record");
   await app.waitFor("id:record-form");
-  expect(app.viewStyle("id:record-start")?.backgroundColor ?? null).not.toBe(primary);
+  expect(app.viewStyle("id:record-start")?.backgroundColor ?? null).toBe(primary);
+  expect(app.viewStyle("id:run-start")?.backgroundColor ?? null).not.toBe(primary);
+  // cancelled, Run is the place's primary again
+  await app.press("id:record-cancel");
+  await app.waitUntil(() => app.viewStyle("id:run-start")?.backgroundColor === primary, { timeout: 3000 });
 });
 
 test("the palette's recent runs of one program are told apart as the sidebar tells them", async () => {
@@ -1074,11 +1115,13 @@ test("the palette's recent runs of one program are told apart as the sidebar tel
   // by what differs (from it alone where every python run shares the beginning); the sidebar's row says the same
   expect(app.shows("id:palette-dialog >> text:/^python (load\\.py .*)?orders$/")).toBe(true);
   expect(app.shows("id:palette-dialog >> text:/^python (load\\.py .*)?users$/")).toBe(true);
+  // when each ran, first in its hint (a hint cut at its end keeps it)
+  expect(app.shows("id:palette-dialog >> text:/^Jan 5, 2026, \\d{1,2}:00(\\s[AP]M)? · demo · 5 requests$/")).toBe(true);
   await app.keyboard.press("escape");
   expect(app.shows("id:run-list >> text:/users$/")).toBe(true);
 });
 
-test("a run opened from a file starts nothing until its command, shown whole, is confirmed: Run again, a trial, and the bridge itself", async () => {
+posix("a run opened from a file starts nothing until its command, shown whole, is confirmed: Run again, a trial, and the bridge itself", async () => {
   const app = await demo();
   const { api, asError } = await import("../src/native");
   const { exactText, scrubCommand } = await import("../src/command");
@@ -1170,9 +1213,8 @@ test("a run opened from a file starts nothing until its command, shown whole, is
 
 test("Stop is to diagnose: the stopped run turns from its terminal to its operations, said to be partial", async () => {
   const app = await demo();
-  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -o /dev/null $AWS_ENDPOINT_URL/demo/README.md";
   // (it prints: its Output has lines to stay on, so only Stop turns the pane)
-  await app.type("id:run-command", `for i in $(seq 200); do echo part $i; ${get}; sleep 0.2; done`);
+  await app.type("id:run-command", sh.times(200, sh.seq(`echo part ${sh.cmd ? "%i" : "$i"}`, sh.get("README.md")), 0.2));
   await runCommand(app);
   await app.waitFor("id:run-terminal", { timeout: 15000 });
   await app.waitFor("id:run-summary", { timeout: 10000 });
@@ -1204,10 +1246,12 @@ test("a caller narrows the operations through the one chip: Group by's row, a re
   const app = await open("../App.tsx", desktop);
   await importRun(app, "callers.sonde", withCallers(runText(40, "python etl.py", "2026-04-01T10:00:00Z")));
   // a row of Group by's "Code line" pressed: that caller's operations, said on the chip
+  await app.press("id:run-pane-mode-time");
+  await reach(app, "id:group-by");
   await app.press("id:group-by");
   await app.chooseMenuItem("Code line");
-  await app.waitFor("id:split-table", { timeout: 10000 });
-  await app.press("id:split-table >> text:etl.py:12 read_part");
+  await app.waitFor("id:by-group", { timeout: 10000 });
+  await app.press("id:by-group >> text:etl.py:12 read_part");
   await app.waitFor("id:operations");
   await app.waitFor("text:/^From etl\\.py:12 read_part · 20 of \\d+ operations$/", { timeout: 5000 });
   await app.keyboard.press("escape");
@@ -1254,6 +1298,10 @@ function followCommand(name: string, first: string, then: string, program: strin
   ].join(" && ");
 }
 
+/** How long a run written again is waited for: what followCommand's writer waits for the app (up to two minutes,
+ * 240 looks half a second apart) is most of it on a loaded machine; a run read again in place ends the wait at once. */
+const followed = 150000;
+
 /** Runs `command` from the command bar on the demo, then opens the run it wrote elsewhere, by its program's name. */
 async function openWritten(app: Awaited<ReturnType<typeof demo>>, command: string, program: string) {
   await app.type("id:run-command", command);
@@ -1271,35 +1319,35 @@ async function openWritten(app: Awaited<ReturnType<typeof demo>>, command: strin
   await app.press(row);
 }
 
-test("a run another program writes with -o is followed: written again, the run shown is read again in place", async () => {
+posix("a run another program writes with -o is followed: written again, the run shown is read again in place", async () => {
   const app = await demo();
   await openWritten(app, followCommand("follow-agent.sonde", runText(20, "python follow_agent.py", "2026-05-01T09:00:00Z"), runText(45, "python follow_agent.py", "2026-05-01T09:05:00Z"), "follow_agent"), "follow_agent.py");
   await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
   // the agent runs its program again, writing the same file: the run shown follows it, nothing pressed (read again in
   // place, not a notice: were one said, what kept the pane from rest is named)
-  await app.waitUntil(() => app.shows("label:/^Requests: 45(,|$)/") || app.shows("id:run-changed"), { timeout: 30000 });
-  const open = ["clear-filter", "inspector", "split-table", "compare", "operation-detail", "record-detail"].filter((id) => app.shows(`id:${id}`));
+  // (as long as the writer may wait for the app to have read the file, and more: 41 seconds on a loaded runner)
+  await app.waitUntil(() => app.shows("label:/^Requests: 45(,|$)/") || app.shows("id:run-changed"), { timeout: followed });
+  const open = ["clear-filter", "inspector", "compare", "operation-detail", "record-detail"].filter((id) => app.shows(`id:${id}`));
   expect(app.shows("id:run-changed") ? `a notice, not a reload; open: ${open.join(", ") || "nothing named"}` : "read again").toBe("read again");
   // its operations are the new file's, a page and an operation alike
   await app.press("id:operations >> text:/data\\/part-0003/ >> nth=0");
   await app.waitFor("id:operation-detail");
-}, 120000);
+}, 240000);
 
-test("a run written again while the reader has it narrowed says so, with its Reload, and is not moved under them", async () => {
+posix("a run written again while the reader has it narrowed says so, with its Reload, and is not moved under them", async () => {
   const app = await demo();
   await openWritten(app, followCommand("follow-narrowed.sonde", runText(20, "python narrowed.py", "2026-05-02T09:00:00Z"), runText(30, "python narrowed.py", "2026-05-02T09:05:00Z"), "narrowed"), "narrowed.py");
   await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
-  // a kind of request chosen (Group by's row): the operations narrowed, said on the chip
-  await app.press("id:group-by");
-  await app.chooseMenuItem("Kind of request");
-  await app.waitFor("id:split-table", { timeout: 10000 });
-  await app.press("id:split-table >> text:GetObject");
+  // a kind of request chosen (the table by kind's row): the operations narrowed, said on the chip
+  await app.press("id:run-pane-mode-time");
+  await reach(app, "id:by-operation");
+  await app.press("id:by-operation >> text:GetObject");
   await app.waitFor("id:clear-filter", { timeout: 5000 });
-  await app.waitFor("id:run-changed", { timeout: 30000 });
+  await app.waitFor("id:run-changed", { timeout: followed });
   expect(app.shows("label:/^Requests: 20(,|$)/")).toBe(true);
   expect(app.shows("id:clear-filter")).toBe(true);
   // Reload: the new file, read in place
   await app.press("id:run-reload");
   await app.waitFor("label:/^Requests: 30(,|$)/", { timeout: 10000 });
   await app.waitFor("id:run-changed", { state: "gone", timeout: 5000 });
-}, 120000);
+}, 240000);

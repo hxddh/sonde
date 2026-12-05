@@ -14,7 +14,7 @@ use sonde_core::tour::{JOB, PROGRAM, fixed_job};
 use super::record::*;
 
 /// The command a tour's runs say they ran.
-pub const TOUR: &str = "sonde run --demo";
+pub const TOUR: &str = sonde_core::tour::RUN_DEMO;
 
 /// A tour in one command: the job and the job fixed, each recorded as any
 /// program's run is, the first shown with its findings, the second against

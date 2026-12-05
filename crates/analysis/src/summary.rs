@@ -98,6 +98,32 @@ fn is_zero_ms(v: &f64) -> bool {
     *v == 0.0
 }
 
+/// Whether a run's times say little: the built-in demo store's, in sonde's
+/// own process (`run --demo` says they are not meaningful). Its findings of
+/// time alone are no warnings, and its plan is not ranked by time
+/// ([`crate::fixes::Reckoning::on`]).
+pub fn indicative(header: &crate::run::RunHeader) -> bool {
+    header.endpoint == "demo"
+}
+
+/// What a run's time account and what limits it ([`crate::depth::limit`])
+/// say once between them: the program's own work on the limit's line,
+/// when it is what limits the run, not again on the time account's; that
+/// the demo store's times are indicative on the time account's line alone.
+pub fn said_once(time: &mut Option<TimeAccount>, limit: &mut Option<crate::depth::Limit>) {
+    let (Some(t), Some(l)) = (time.as_mut(), limit.as_mut()) else {
+        return;
+    };
+    if l.kind == "program" && t.phrases.iter().any(|p| p.key == "time.program") {
+        t.phrases.retain(|p| p.key != "time.program");
+        t.text = crate::phrase::en(&t.phrases);
+    }
+    if t.indicative && l.phrases.iter().any(|p| p.key == "time.indicative") {
+        l.phrases.retain(|p| p.key != "time.indicative");
+        l.text = crate::phrase::en(&l.phrases);
+    }
+}
+
 /// The time account of a program's run ([`TimeAccount`]); none for an
 /// imported log, a replay or a recording with no command (`run --listen`:
 /// its idle time is no program's own), or when it sent nothing.
@@ -119,7 +145,7 @@ pub fn time_account(
     }
     let time = sonde_fmt::duration;
     // the program's time where sonde ran it, else the requests' span, named so
-    let wall_ms = summary.wall_ms().max(profile.waiting_ms);
+    let wall_ms = crate::profile::run_ms(summary.program_ms, profile);
     let own_ms = wall_ms - profile.waiting_ms;
     // a trial's held or answered requests: sonde's time, where no other was in flight
     let injected = |r: &&Record| r.rare().injected.is_some();
@@ -180,7 +206,7 @@ pub fn time_account(
     if injected_ms >= 1.0 && injected_ms >= wall_ms * 0.05 {
         phrases.push(p("time.injected", &[("time", time(injected_ms))]));
     }
-    let indicative = header.endpoint == "demo";
+    let indicative = indicative(header);
     if indicative {
         phrases.push(p("time.indicative", &[]));
     }
@@ -449,7 +475,7 @@ pub const COUNTED_VERSION: u32 = 5;
 /// raised whenever what they hold changes between versions (a finding, a
 /// warning, how waiting or cost is reckoned). A test reckons the fixtures'
 /// figures and fails, saying so, when they change and this does not.
-pub const ANALYSIS: &str = concat!(env!("CARGO_PKG_VERSION"), "+14");
+pub const ANALYSIS: &str = concat!(env!("CARGO_PKG_VERSION"), "+15");
 pub const SHAPE_BINS: usize = 24;
 
 /// Removes a run's counts: when the run is removed or replaced.
@@ -1209,7 +1235,7 @@ mod tests {
         }
         // (what they hold is there to change: warnings among them)
         assert!(all.contains("\"warnings\":[\""), "{all}");
-        const FIGURES: u64 = 0x677d_ef71_08d0_ab6d;
+        const FIGURES: u64 = 0x911a_259a_002d_6922;
         assert_eq!(
             h, FIGURES,
             "the figures a run keeps changed: raise the number in `ANALYSIS` (summary.rs) and set FIGURES to {h:#x}"

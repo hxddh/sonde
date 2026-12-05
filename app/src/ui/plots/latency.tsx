@@ -557,7 +557,7 @@ export function KindsOverTime(props: { profile: Profile; domainMs?: [number, num
                 tooltipContent={<ChartTip tip={tipOf(k())} />}
                 onHoverChange={({ index }) => hovered.set(index === null ? null : { group: k().group, index })}
                 style={{ height: PITCH }}
-                // the scale's top at the far edge of every row, in its room: one scale, said on each row
+                // the scale's room at the far edge of every row (its top said on the first): rows stand level
                 class={`flex-1 ${GUTTER_SCALE_END} ${i() === kinds().length - 1 ? TICK_ROOM : ""}`}
               >
                 <Grid y={ticks()} class={GRID} />
@@ -565,7 +565,10 @@ export function KindsOverTime(props: { profile: Profile; domainMs?: [number, num
                 <Area y0={(r: KindRow) => lg(r.p50)} y1={(r: KindRow) => lg(r.p95)} curve="linear" class={LATENCY_FILL.body} />
                 <Line y={(r: KindRow) => lg(r.p95)} curve="linear" class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="size-1.5 rounded-full bg-chart-1" />
                 <Line y={(r: KindRow) => lg(r.p50)} curve="linear" class={`stroke-foreground ${STROKE.hair}`} hoverDotClass="hidden" />
-                <PlotAxis placement="right" tickValues={[topTick()]} format={(v) => duration(10 ** v)} labelClass={LABEL.scaleEnd} />
+                {/* one scale for every row: its top said once, on the first */}
+                <If when={i() === 0}>
+                  <PlotAxis placement="right" tickValues={[topTick()]} format={(v) => duration(10 ** v)} labelClass={LABEL.scaleEnd} />
+                </If>
                 <If when={i() === kinds().length - 1}>
                   <TimeAxis domain={domain()} />
                 </If>

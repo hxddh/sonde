@@ -5,7 +5,15 @@
 set -eu
 cd "$(dirname "$0")/../app"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+# (the file the tests are told this machine by goes back to its committed form)
+trap 'rm -rf "$tmp"; printf '"'"'{ "os": "" }\n'"'"' > tests/host.env.json' EXIT
+# which shell Run starts a program in, told to the tests (tests/shell.ts): a file, as their VM has no environment
+case "$(uname -s)" in
+  Darwin) os=macos ;;
+  MINGW* | MSYS* | CYGWIN*) os=windows ;;
+  *) os=linux ;;
+esac
+printf '{ "os": "%s" }\n' "$os" > tests/host.env.json
 export SONDE_CONFIG_DIR="$tmp/config" SONDE_DATA_DIR="$tmp/data"
 # the same credential chain everywhere: dummy keys from the environment, no
 # profiles, no instance metadata (a CI runner may answer IMDS)

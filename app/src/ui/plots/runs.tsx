@@ -13,6 +13,10 @@ import { Figure, textual, SimpleTable, SURFACE, TONE } from "../kit";
 
 // --- a trial over its clean run ------------------------------------------------------
 
+/** The share of a thin strip's height a decade's words take over their hairline: a decade nearer its top than this
+ * is drawn without them. */
+const LABEL_ROOM = 0.25;
+
 /** A trial drawn over the clean run it is judged against, on one time axis:
  * the requests sent so far (a count that climbs, so a run of a few requests
  * is not drawn as a rate that leaps between nothing and hundreds a second)
@@ -52,9 +56,10 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
     const spare = Math.max(0, 1 - (hi - lo)) / 2;
     return [lo - spare - 0.1, hi + spare + (hi + spare - lo) * (HEADROOM.strip - 1)];
   };
+  // (its words stand over their hairline: a decade near the strip's top would be cut there)
   const p50Ticks = () => {
     const [a, b] = p50Scale();
-    return decades(Math.ceil(a - 1e-9), b).filter((d) => d >= a && d <= b);
+    return decades(Math.ceil(a - 1e-9), b).filter((d) => d >= a && d <= b - (b - a) * LABEL_ROOM);
   };
   // the plot's own rows are the faults: the pointer rests on one, and the tooltip says when
   const faults = () => [...props.faults].filter((tMs) => within(tMs, 0)).sort((a, b) => a - b).map((tMs) => ({ tMs }));

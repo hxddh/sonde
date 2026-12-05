@@ -381,17 +381,23 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
             }
             let yes = *yes;
             for r in &gone {
+                let run = std::path::Path::new(&r.path);
+                // its trials' files go with it: said, as --yes deletes them
+                let trials = sonde_analysis::trial::files_of(run);
                 if yes {
-                    std::fs::remove_file(&r.path)?;
-                    sonde_analysis::trial::remove(std::path::Path::new(&r.path));
+                    std::fs::remove_file(run)?;
+                    sonde_analysis::trial::remove(run);
                     // and what was counted of it, kept beside it
-                    sonde_analysis::summary::forget(std::path::Path::new(&r.path));
+                    sonde_analysis::summary::forget(run);
                 }
                 println!(
                     "{}{}",
                     if yes { "deleted " } else { "would delete " },
                     r.name
                 );
+                for t in &trials {
+                    println!("  with {}", t.strip_prefix(&dir).unwrap_or(t).display());
+                }
             }
             if !yes {
                 eprintln!(
@@ -420,7 +426,8 @@ fn being_recorded(path: &str) -> bool {
 #[derive(Args)]
 pub struct ImportArgs {
     /// An S3 server access log, a CloudTrail file (`{"Records": …}` or one
-    /// event a line), or a HAR; or a folder of them (gzip or plain, folders
+    /// event a line), a HAR, or an OpenTelemetry trace (OTLP JSON:
+    /// `{"resourceSpans": …}` or one a line); or a folder of them (gzip or plain, folders
     /// within too), read in the order of their names into one run. Or
     /// `s3://bucket/prefix` where a store writes its access logs or
     /// CloudTrail files: what arrived since the last import of it (the
