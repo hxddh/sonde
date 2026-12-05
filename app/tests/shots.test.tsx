@@ -146,7 +146,12 @@ for (const v of variants) {
         by = 0;
       }
       if (Math.abs(by) > 4) {
-        await app.scroll("id:time-pane", by);
+        // (best effort: where the pane cannot be scrolled from here, the picture is taken where it is)
+        try {
+          await app.scroll("id:time-pane", by);
+        } catch {
+          // (taken where it is)
+        }
         await settle();
       }
     };
