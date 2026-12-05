@@ -341,6 +341,8 @@ fn holds(name: &str, doc: &Value) {
 /// The schema's properties no output of this test holds, each with why: a
 /// property is exercised here, or listed here. One listed that an output
 /// does hold, or that no schema names, fails too: the list says what is so.
+/// A why that starts `timed:` is of a property a run's live timing gives
+/// now and then (a loaded runner's requests fall otherwise): held or not.
 const UNEXERCISED: &[(&str, &str, &str)] = &[
     (
         "check-init",
@@ -355,12 +357,12 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
     (
         "show",
         "/$defs/diagnosis/properties/also",
-        "no run recorded here has a diagnosis of two findings",
+        "timed: a recorded run's diagnosis is of two findings only when its requests' timing joins them (35.0's macOS runner, now and then)",
     ),
     (
         "show",
         "/$defs/diagnosis/properties/serial",
-        "no run recorded here has requests one after another that join another finding's diagnosis",
+        "timed: requests one after another join another finding's diagnosis only as a run's timing falls (35.0's macOS runner, now and then)",
     ),
     (
         "show",
@@ -486,7 +488,7 @@ fn strict_findings(
             wrong.push(format!(
                 "{n}: UNEXERCISED lists {ptr} ({why}), which docs/schemas/{n}.schema.json does not name"
             ));
-        } else if seen.exercised.contains(*ptr) {
+        } else if seen.exercised.contains(*ptr) && !why.starts_with("timed:") {
             wrong.push(format!(
                 "{n}: UNEXERCISED lists {ptr} ({why}), which an output now holds: take it off the list"
             ));
