@@ -79,11 +79,12 @@ the viewer's web runtime is kept by that commit and Rust's version. `fuzz.yml` r
    `app/nsh.json` `version` and `build`, `viewer/nsh.json` `version`; a new major also the action's `@vN` in
    `README.md`, `docs/ci.md` and `action.yml` (`scripts/check-readme-images.py` fails on one left behind).
 2. Merge to `main`, then push tag `vx.y.z` on that commit, or run Actions › Release › Run workflow with `x.y.z` (it
-   tags the chosen commit). `release.yml` builds nothing: it waits (up to two hours) for CI's run of that commit on
-   `main` (its push, the nightly or one by hand; never a pull request's), refuses it unless its decisive jobs are
-   green — every build and test, Linux's tour (the macOS and Windows tours and UI tests, `timed` and `ui-perf`
-   inform: [CONTRIBUTING](../../CONTRIBUTING.md#releasing)); a red run is given 45 minutes for its failed jobs to be
-   re-run green — and publishes that run's files (`scripts/release-wait.sh`). The release has the changelog
+   tags the chosen commit). `release.yml` builds nothing: it waits (up to two hours from the CI run's start) for
+   CI's run of that commit on `main` (its push, the nightly or one by hand; never a pull request's), takes it as soon
+   as its decisive jobs are green — every build and test, Linux's tour (the macOS and Windows tours and UI tests,
+   `timed` and `ui-perf` inform: [CONTRIBUTING](../../CONTRIBUTING.md#releasing)) — whatever the informational jobs
+   are still at; a red run is given 45 minutes for its failed jobs to be re-run green — and publishes that run's
+   files (`scripts/release-wait.sh`). The release has the changelog
    section (`latest.json` carries its Chinese part as `notes.zh.md`), what it skipped for want of secrets (signing, notarization, Windows' Authenticode, the signed package),
    `SHA256SUMS` and a `.sha256` per file; each file is attested.
 3. `action-tag.yml` then moves the major tag (`v34`) to the release, so `uses: hxddh/sonde@v34` installs it (a

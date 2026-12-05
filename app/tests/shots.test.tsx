@@ -202,19 +202,39 @@ for (const v of variants) {
     // its end, the newer of the program's two rows pressed (the first of the two in the list), and the list brought
     // back to its start.
     // A run opened by its row's name (the first of that name in the list), the list brought down to it and back.
+    // Opened is the run asked for, by its identity: its row (run-<i>, the first whose text is the name) selected, and
+    // the header saying its command. A press that did not take (the list settling under it, the row moved out of
+    // view; 4% of CI's Linux tours showed the run before still) is made again, the row brought into view first.
     const openRow = async (name: string, header: string) => {
       await go("runs");
       if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
-      for (let n = 0; n < 30 && !app.shows(`id:run-list >> text:${name}`); n++) await app.scroll("id:run-list", 800);
+      const label = `text:${name}`;
+      for (let n = 0; n < 30 && !app.shows(`id:run-list >> ${label}`); n++) await app.scroll("id:run-list", 800);
       await app.scroll("id:run-list", 800);
       await settle();
-      // (its header says its command: the run shown is the one pressed; a press the list's settling undid, again)
-      const shown = () => app.shows("id:run-summary") && app.texts().some((x) => x.includes(header));
-      for (let n = 0; n < 4 && !shown(); n++) {
-        await app.press(`id:run-list >> text:${name} >> nth=0`);
-        await app.waitUntil(shown, { timeout: 4000 }).catch(() => {});
+      // (the rows drawn are a window of the list: the first of them that holds the name)
+      const row = () => {
+        for (let i = 0; i < 400; i++) if (app.shows(`id:run-${i} >> ${label}`)) return `id:run-${i}`;
+        return null;
+      };
+      const asked = row();
+      if (!asked) throw new Error(`no run named ${name} in the list (tests/fixtures/runs)`);
+      const opened = () => app.accessibility(asked)?.selected === true && app.shows("id:run-summary") && app.texts().some((x) => x.includes(header));
+      for (let n = 0; n < 6 && !opened(); n++) {
+        // (in view: a row the list moved past its edge is scrolled back to the list's middle)
+        const at = app.layout(asked);
+        const list = app.layout("id:run-list");
+        if (at && list && (at.clipped || at.y < list.y || at.y + at.height > list.y + list.height)) {
+          await app.scroll("id:run-list", Math.round(at.y + at.height / 2 - (list.y + list.height / 2)));
+          await settle();
+        }
+        await app.press(asked).catch(() => {});
+        await app.waitUntil(opened, { timeout: 4000 }).catch(() => {});
       }
-      await app.waitUntil(shown, { timeout: 10000 });
+      if (!opened()) {
+        const node = app.accessibility(asked);
+        throw new Error(`${asked} (${name}) pressed 6 times and not opened: selected ${node?.selected ?? "?"}, the header ${app.texts().some((x) => x.includes(header)) ? "says" : "does not say"} ${header}`);
+      }
       if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
       for (let n = 0; n < 30 && !app.shows("id:run-0"); n++) await app.scroll("id:run-list", -800);
       await settle();
@@ -266,15 +286,23 @@ for (const v of variants) {
     await app.clear("id:run-command");
     const marker = `tour-${v.name}`;
     await enter(app, "id:run-command", command(cmd, marker));
-    // (the button follows the field a frame later)
-    await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
-    await app.press("id:run-start");
-    // (its run opens as it starts, the newest in the list; ended: its own view, or what to point at sonde when it
-    // reached no store)
-    const ended = async () => {
-      await app.waitFor("id:run-pane", { timeout: 30000 });
-      await app.waitFor("id:run-stop", { state: "gone", timeout: 60000 });
+    // A run started from the command bar (no run shown there): its run opens as it starts, the newest in the list,
+    // its row selected; pressed again while the bar is still there with no run (on Windows the real cursor can
+    // cancel a simulated press). Ended: the run started is shown, its program done (its own view, or what to point at
+    // sonde when it reached no store) — never a run pane that was there before the press.
+    const started = () =>
+      (app.shows("id:run-pane") && (!app.shows("id:run-list") || app.accessibility("id:run-0")?.selected === true)) || app.shows("id:run-no-requests");
+    const start = async () => {
+      await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
+      await app.waitFor("id:run-pane", { state: "gone", timeout: 10000 });
+      for (let n = 0; n < 4 && !started(); n++) {
+        if (app.shows("id:run-start")) await app.press("id:run-start").catch(() => {});
+        await app.waitUntil(started, { timeout: n < 3 ? 5000 : 30000 }).catch(() => {});
+      }
+      await app.waitUntil(started, { timeout: 30000 });
     };
+    const ended = () => app.waitFor("id:run-stop", { state: "gone", timeout: 60000 });
+    await start();
     await ended();
     // (the other shell's form, should the sample not have said and the first have reached no store)
     // (ended: its view, or what to point at sonde)
@@ -283,8 +311,7 @@ for (const v of variants) {
       await app.press("id:nav-runs");
       await app.clear("id:run-command");
       await enter(app, "id:run-command", command(!cmd, marker));
-      await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
-      await app.press("id:run-start");
+      await start();
       await ended();
     }
     await ranView().catch(() => {
@@ -297,8 +324,7 @@ for (const v of variants) {
     // what changed since the run before, the finding fixed with what it saved
     await app.press("id:nav-runs");
     await app.waitFor("id:run-command");
-    await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
-    await app.press("id:run-start");
+    await start();
     await ended();
     await ranView();
     await app.waitFor("id:since-run", { timeout: 10000 });
