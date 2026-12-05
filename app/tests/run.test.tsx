@@ -702,7 +702,7 @@ test("the fix loop: a finding fixed by the next run is said fixed, with what it 
   await app.waitFor("id:since-run", { timeout: 10000 });
   // in a sentence: the finding fixed with what it saved, then the figures
   // (the one fixed, named: what it was, then what it saved)
-  expect(app.shows("text:/^Since the run before: fixed: demo\\/README\\.md was read 10 times.* — [^·]*(less|more|within noise)\\)? · Requests\\s10\\s→\\s1/")).toBe(true);
+  expect(app.shows("text:/^Since the run before: fixed: demo\\/README\\.md was read 10 times.* — [^·]*(attributed|within noise)\\)? · Requests\\s10\\s→\\s1/")).toBe(true);
   // compared: the two runs, the finding fixed with its measured saving
   await app.press("id:since-compare");
   await app.waitFor("id:run-change", { timeout: 10000 });

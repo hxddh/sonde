@@ -210,14 +210,15 @@ fn an_outage_of_three_hundred_thousand_requests_is_read_within_its_memory() {
     peak_from_now();
     let (took, read, _) = read_as_show(&path);
     assert_eq!(read, 300_000);
-    // 217–234 MiB measured in 34.9 and 35.0 alike (a 503 each other
-    // request, each its own operation): 240 was a fifth of that over, 2%
-    // at the top, and a tenth is the rule (35.0)
+    // 217–234 MiB measured in 34.9; 240–249 in 35.0 (a 503 each other
+    // request, each its own operation; 35.0's savings are reckoned on chains
+    // of requests and counts weighed against chance): a tenth over the top
+    // is the rule
     held(
         "show of an outage of 300 thousand",
         took,
         Duration::from_secs(30),
-        260,
+        275,
     );
 }
 
