@@ -2028,5 +2028,9 @@ fn calibration_on_a_second_run_has_no_noise() {
     assert_eq!((c.noise_ms, c.within_noise), (None, false));
     let cal = c.calibration.expect("a fix predicted to save time");
     assert_eq!(cal.verdict, "unknown");
-    assert!(cal.text.is_empty() && cal.phrases.is_empty(), "{}", cal.text);
+    assert!(
+        cal.text.is_empty() && cal.phrases.is_empty(),
+        "{}",
+        cal.text
+    );
 }

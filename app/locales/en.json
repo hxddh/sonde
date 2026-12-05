@@ -1201,7 +1201,7 @@
  "phrase.obs.savesWall": "≈%{time} of %{wall} attributed (%{pct}%)",
  "phrase.obs.savesMoney": " · ≈ %{money}",
  "phrase.obs.savesMonth": " · ≈ %{money} a month",
- "phrase.obs.serial.rest": "and send the other %{n} requests %{k} at once",
+ "phrase.obs.serial.rest": "and send the other %{n} request%{s} %{k} at once",
  "phrase.obs.connections": "%{n} of %{total} requests each opened a new connection: make one client (one boto3 client, one SDK client) and send every request with it",
  "phrase.obs.connections.cli": "%{n} of %{total} requests each opened a new connection: a command started for each request (curl, the AWS CLI) connects again each time: run one process for the whole batch, or keep one session open for every request",
  "phrase.time.account": "your program ran %{wall}: its own work %{own} (%{ownPct}%) · waiting on the store %{waiting} (%{n} request%{s}, median %{median})",

@@ -1597,6 +1597,7 @@ pub fn diagnose(
                     "obs.serial.rest",
                     &[
                         ("n", left.to_string()),
+                        ("s", crate::phrase::plural(left)),
                         ("k", crate::profile::CHAIN_CONCURRENCY.to_string()),
                     ],
                 )

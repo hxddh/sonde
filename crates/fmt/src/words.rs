@@ -58,9 +58,15 @@ pub fn core(key: &str) -> Option<&'static str> {
     words().core.get(key).map(String::as_str)
 }
 
+/// The ways a template says a range between two arguments: `%{low}–%{high}`,
+/// `%{a} – %{b}`, `%{lo} to %{hi}`.
+const RANGE: [&str; 3] = ["–", " – ", " to "];
+
 /// `template` with each `%{name}` replaced by `arg(name)`; a name with no
 /// argument stays as it is written. One pass: an argument's own text (a key
-/// named "%{n}.json") is never read as a placeholder.
+/// named "%{n}.json") is never read as a placeholder. A range whose ends
+/// read the same is said as one figure (`513 ms`, not `513 ms–513 ms`), as
+/// the app says it (`app/src/phrases.ts`).
 pub fn fill<'a>(template: &str, arg: impl Fn(&str) -> Option<&'a str>) -> String {
     fill_with(template, |name| arg(name).map(std::borrow::Cow::Borrowed))
 }
@@ -82,6 +88,19 @@ pub fn fill_with<'a>(
             Some((close, value)) => {
                 out.push_str(&value);
                 rest = &after[close + 1..];
+                // `%{a}–%{b}` with b said as a: the one figure
+                for sep in RANGE {
+                    let Some(next) = rest.strip_prefix(sep).and_then(|r| r.strip_prefix("%{"))
+                    else {
+                        continue;
+                    };
+                    if let Some(end) = next.find('}')
+                        && arg(&next[..end]).is_some_and(|other| other == value)
+                    {
+                        rest = &next[end + 1..];
+                    }
+                    break;
+                }
             }
             None => {
                 out.push_str("%{");
@@ -96,6 +115,30 @@ pub fn fill_with<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_range_whose_ends_read_the_same_is_one_figure() {
+        let args = |a: &'static str, b: &'static str| {
+            move |n: &str| match n {
+                "a" => Some(a),
+                "b" => Some(b),
+                "wall" => Some("600 ms"),
+                _ => None,
+            }
+        };
+        let t = "the run in %{a}–%{b}, not %{wall}";
+        assert_eq!(
+            fill(t, args("513 ms", "513 ms")),
+            "the run in 513 ms, not 600 ms"
+        );
+        assert_eq!(
+            fill(t, args("466 ms", "590 ms")),
+            "the run in 466 ms–590 ms, not 600 ms"
+        );
+        assert_eq!(fill("of %{a} to %{b}", args("1 KiB", "1 KiB")), "of 1 KiB");
+        // not a range: both said
+        assert_eq!(fill("%{a} → %{b}", args("2", "2")), "2 → 2");
+    }
 
     #[test]
     fn an_argument_is_never_read_as_a_placeholder() {
