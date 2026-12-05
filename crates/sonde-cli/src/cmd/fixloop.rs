@@ -889,7 +889,6 @@ mod tests {
                 change(State::Open, "small uploads", None),
                 change(State::Open, "hot key", None),
             ],
-            None,
             false,
         );
         assert_eq!(
@@ -903,7 +902,7 @@ mod tests {
             ]
         );
         // nothing moved: no "still open" alone
-        assert!(change_lines(&[change(State::Open, "x", None)], None, false).is_empty());
+        assert!(change_lines(&[change(State::Open, "x", None)], false).is_empty());
     }
 
     #[test]
