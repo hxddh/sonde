@@ -773,3 +773,32 @@ fn requests_that_need_one_before_them_go_at_once_after_it() {
     // 39 manifest requests after it one after another
     assert_eq!(serial_ms(&kv), Some(3000.0 - 150.0 - 39.0 * 50.0));
 }
+
+/// 35.0's audit: 80 records of 8 B written one PUT each, an object a
+/// folder (`out/part-NNNN/rec.json`), were no finding (it asked for folders
+/// of two or more), though nearly all the run's cost. Small objects of one
+/// shape of key are a kind of them, whatever their folders; two config
+/// files side by side are not.
+#[test]
+fn small_objects_one_a_folder_are_small_files_and_a_few_configs_are_not() {
+    let mut recs: Vec<Record> = (0..80u64)
+        .map(|i| {
+            let mut r = put(i + 1, i as i64 * 10, &format!("out/part-{i:04}/rec.json"));
+            r.request_bytes = Some(8).into();
+            r
+        })
+        .collect();
+    for (i, k) in ["cfg/a", "cfg/b"].iter().enumerate() {
+        let mut r = put(81 + i as u64, 900 + i as i64, k);
+        r.request_bytes = Some(1).into();
+        recs.push(r);
+    }
+    let obs = findings(&recs);
+    let small = obs
+        .iter()
+        .find(|o| key(o) == "obs.small")
+        .unwrap_or_else(|| panic!("{obs:#?}"));
+    assert_eq!(small.impact, 80, "{}", small.text);
+    assert_eq!(small.saves_requests, 79, "{}", small.text);
+    assert!(small.text.contains("b/out/"), "{}", small.text);
+}

@@ -1209,15 +1209,17 @@ fn show_json_is_lean_and_each_diagnosis_names_what_to_change_and_where() {
         assert!(d.get(gone).is_none(), "{gone}: {d}");
     }
     assert!(j.get("findings").is_none(), "{text}");
-    for gone in [
-        "\"phrases\"",
-        "\"impact\"",
-        "\"level\"",
-        "\"kinds\"",
-        "\"sumMs\"",
-    ] {
+    for gone in ["\"phrases\"", "\"impact\"", "\"kinds\"", "\"sumMs\""] {
         assert!(!text.contains(gone), "{gone} in {text}");
     }
+    // a level, as `check` holds warnings: a diagnosis's alone (35.0)
+    let diagnoses = j["diagnoses"].as_array().unwrap();
+    assert_eq!(text.matches("\"level\"").count(), diagnoses.len(), "{text}");
+    assert!(
+        diagnoses
+            .iter()
+            .all(|d| d["level"] == "warn" || d["level"] == "info")
+    );
     // a program's first run: nothing to compare
     assert!(j["since"].is_null(), "{}", j["since"]);
     // a time to a tenth of a millisecond, a figure to six digits

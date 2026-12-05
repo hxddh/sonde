@@ -2145,3 +2145,82 @@ fn polling_that_backs_off_is_fixed() {
         );
     }
 }
+
+/// 35.0's audit: 80 records written one PUT each, an object a folder
+/// (`out/part-NNNN/rec.json`), then deleted one by one, then two config
+/// files. Packed into one object deleted in one request, the run sent 4
+/// requests of 162: judged on the findings whose requests went away (the
+/// small files and the deletes fixed, their savings counted), not as a
+/// smaller workload. A run that writes 20 of the 80 records is one.
+#[test]
+fn requests_a_fix_did_away_with_are_no_smaller_workload_and_less_work_is() {
+    let put = |id: u64, key: &str, bytes: u64| Record {
+        method: "PUT".into(),
+        kind: "PutObject".into(),
+        request_bytes: Some(bytes).into(),
+        ..get(id, key)
+    };
+    let delete = |id: u64, key: &str| Record {
+        method: "DELETE".into(),
+        kind: "DeleteObject".into(),
+        status: Some(204),
+        ..get(id, key)
+    };
+    let job = |n: usize| -> Vec<Record> {
+        let mut rs = Vec::new();
+        for i in 0..n {
+            rs.push(put(
+                rs.len() as u64 + 1,
+                &format!("out/part-{i:04}/rec.json"),
+                8,
+            ));
+        }
+        rs.push(put(rs.len() as u64 + 1, "cfg/a", 1));
+        rs.push(put(rs.len() as u64 + 1, "cfg/b", 2));
+        for i in 0..n {
+            rs.push(delete(
+                rs.len() as u64 + 1,
+                &format!("out/part-{i:04}/rec.json"),
+            ));
+        }
+        rs
+    };
+    let packed = vec![
+        put(1, "out/records.jsonl", 640),
+        put(2, "cfg/a", 1),
+        put(3, "cfg/b", 2),
+        Record {
+            method: "POST".into(),
+            kind: "DeleteObjects".into(),
+            ..get(4, "")
+        },
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let before = ran(dir.path(), 1, &job(80), Some(0));
+    assert!(
+        before
+            .findings
+            .iter()
+            .any(|f| f.identity.starts_with("obs.small")),
+        "{before:#?}"
+    );
+    let after = ran(dir.path(), 2, &packed, Some(0));
+    let c = after.change.as_ref().unwrap();
+    assert!(c.workload_changed.is_none(), "{c:#?}");
+    for kind in ["obs.small", "obs.deletes"] {
+        let f = after
+            .findings
+            .iter()
+            .find(|f| f.identity.starts_with(kind))
+            .unwrap_or_else(|| panic!("{kind} in {after:#?}"));
+        assert!(matches!(f.state, State::Fixed | State::Less), "{f:#?}");
+        assert!(f.saved_requests.is_some_and(|n| n >= 78), "{f:#?}");
+    }
+
+    // a quarter of the records: less work, said so
+    let dir = tempfile::tempdir().unwrap();
+    ran(dir.path(), 1, &job(80), Some(0));
+    let fewer = ran(dir.path(), 2, &job(20), Some(0));
+    let c = fewer.change.as_ref().unwrap();
+    assert!(c.workload_changed.is_some(), "{c:#?}");
+}
