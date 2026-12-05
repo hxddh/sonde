@@ -202,7 +202,7 @@ fn the_demo_records_a_run_that_every_command_reads() {
     let last = out.lines().rev().nth(1).unwrap();
     // its own requests saved, and the time its plan said it saves
     assert!(
-        last.starts_with("  ✓ fixed") && last.contains(" fewer requests (predicted "),
+        last.starts_with("  ✓ fixed") && last.contains(" fewer requests (") && last.ends_with(" attributed)"),
         "{out}"
     );
     // and the requests the fix took away took about the time predicted,
@@ -220,10 +220,10 @@ fn the_demo_records_a_run_that_every_command_reads() {
         }
     };
     let predicted = ms(last
-        .split("(predicted ")
-        .nth(1)
+        .rsplit(" fewer requests (")
+        .next()
         .unwrap()
-        .trim_end_matches(" less)"));
+        .trim_end_matches(" attributed)"));
     let by_kind = |run: &str| -> std::collections::BTreeMap<String, (usize, f64)> {
         let o = sonde(t.path(), &["show", run, "--requests", "-f", "json"]);
         let j: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
@@ -2520,7 +2520,7 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
     assert!(shown[1].contains("since the run before (etl-1-base)"));
     let third = &shown[2];
     assert!(
-        third.contains("✓ fixed  20 objects under etl-bucket/run/in/ were checked with HEAD and then read with GET: the GET alone answers both · 20 fewer requests (predicted "),
+        third.contains("✓ fixed  20 objects under etl-bucket/run/in/ were checked with HEAD and then read with GET: the GET alone answers both · 20 fewer requests ("),
         "{third}"
     );
     assert!(third.contains("  requests 91 → 71 (-22%)"), "{third}");

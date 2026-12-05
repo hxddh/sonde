@@ -172,7 +172,7 @@
               },
               "savedText": {
                 "type": "string",
-                "description": "Display text, not stable: its own requests saved, beside the time it was predicted to save (`40 fewer requests (predicted 1.5 s less)`). Absent when it saved no request and predicted no time. The run's time is said once, in the change (`wallMs`, `withinNoise`)."
+                "description": "Display text, not stable: its own requests saved, beside the time its plan attributed to them (`40 fewer requests (1.5 s attributed)`; the modelled range is the change's `calibration`). Absent when it saved no request and predicted no time. The run's time is said once, in the change (`wallMs`, `withinNoise`)."
               },
               "savedRequests": {
                 "type": "integer",

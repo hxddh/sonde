@@ -84,7 +84,7 @@ fn a_fixed_finding_says_what_it_saved_against_what_was_predicted() {
     // predicted: the run's time is the run's, said once
     assert_eq!(
         head.saved_text.as_deref(),
-        Some("20 fewer requests (predicted 97 ms less)")
+        Some("20 fewer requests (97 ms attributed)")
     );
     assert!(!c.within_noise, "two runs compared by hand know no noise");
     assert_eq!(c.resolved.len(), 1);
@@ -1115,7 +1115,7 @@ fn a_runs_time_is_judged_against_the_noise_of_runs_with_no_fix_between() {
     assert_eq!(f.saved_requests, Some(11));
     assert_eq!(
         f.saved_text.as_deref(),
-        Some("11 fewer requests (predicted 55 ms less)")
+        Some("11 fewer requests (55 ms attributed)")
     );
     // the fix is no noise: the next run's band is not read across it
     let after = ran(dir.path(), 5, &hot_every(1, 10), Some(0));

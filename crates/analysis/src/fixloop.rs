@@ -137,8 +137,8 @@ pub struct FindingChange {
     /// ([`RunChange::wall_ms`]), never a finding's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_requests: Option<usize>,
-    /// What it saved, as it is said: `40 fewer requests (predicted 1.5 s
-    /// less)`; none when it neither saved requests nor was predicted to.
+    /// What it saved, as it is said: `40 fewer requests (1.5 s
+    /// attributed)`; none when it neither saved requests nor was predicted to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved: Option<Phrase>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -377,8 +377,9 @@ pub fn about_as_much(was: usize, now: usize) -> bool {
 }
 
 /// What a finding saved, as it is said, once: the requests its own asks
-/// fell by, and beside them the time it was predicted to save, `40 fewer
-/// requests (predicted 1.5 s less)`. The run's time moved for the run, not
+/// fell by, and beside them the time its plan attributed to them, `40
+/// fewer requests (1.5 s attributed)`: attribution, said so (D-489); the
+/// modelled range is the run's calibration's. The run's time moved for the run, not
 /// for one finding: it is said once, for the run. Nothing for one not
 /// measured, nor for one that saved no request and predicted no time.
 pub fn say_saved(f: &mut FindingChange) {
