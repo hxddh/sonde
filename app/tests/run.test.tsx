@@ -2,7 +2,12 @@
 // on its Output: its terminal and then its output lined up beside its operations.
 
 import { expect, test } from "nsh/test";
+import { pauseName, sh } from "./shell";
 import { elsewhereCommand, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open } from "./helpers";
+
+// tests whose programs are POSIX shell's own (gzip, flock, nohup; a command shown and scrubbed as sh reads it): skipped,
+// and said so, where Run starts programs in cmd.exe
+const posix = sh.cmd ? test.skip : test;
 
 async function demo() {
   const app = await open("../App.tsx", desktop);
@@ -15,7 +20,7 @@ async function demo() {
 
 test("run a command: its requests become operations; once it ends, its Output lines them up with its output", async () => {
   const app = await demo();
-  await app.type("id:run-command", "echo fetching; curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null; echo done");
+  await app.type("id:run-command", sh.seq("echo fetching", sh.get("README.md"), "echo done"));
   // (the button follows the field a frame later)
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
@@ -41,8 +46,7 @@ test("run a command: its requests become operations; once it ends, its Output li
 
 test("a program that runs a while is read as it goes: its terminal beside its operations, Stop its primary", async () => {
   const app = await demo();
-  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -o /dev/null $AWS_ENDPOINT_URL/demo/README.md";
-  await app.type("id:run-command", `for i in $(seq 30); do ${get}; sleep 0.2; done`);
+  await app.type("id:run-command", sh.times(30, sh.get("README.md"), 0.2));
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   // still running: its run's own view on its Output, the program's terminal beside its operations, read again as
@@ -61,7 +65,7 @@ test("a program that runs a while is read as it goes: its terminal beside its op
   await app.press("id:nav-runs");
   await app.waitFor("id:run-command");
   await app.press("id:run-start");
-  await app.waitFor("text:/^for i in .* is at work: stop it first$/", { timeout: 3000 });
+  await app.waitFor("text:/^for .* is at work: stop it first$/", { timeout: 3000 });
   await app.press("id:run-0");
   // ended: Run again in Stop's place; it printed nothing, so it has no Output to stay on: its operations, with the strip
   await app.waitFor("id:run-stop", { state: "gone", timeout: 30000 });
@@ -205,13 +209,15 @@ test("the Time pane's tables and bars narrow the operations: one chip, a second 
   // (the example's store is not one of this test's endpoints: its bucket is not there, so the root is not shown here;
   // the root itself is desktop.test's)
   await app.waitFor("id:screen-layouts", { timeout: 5000 });
-});
+  // (as the file's other heavy tests: the example's Time pane, reached four times, took just over 30 seconds on macOS's
+  // runner)
+}, 120000);
 
 test("a request's inspector: the attempts of its SDK call, and how the ranged reads covered its object", async () => {
   const app = await demo();
   const get = (range: string, attempt: number) =>
-    `curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -H 'Range: bytes=${range}' -H 'amz-sdk-invocation-id: call-1' -H 'amz-sdk-request: attempt=${attempt}; max=3' $AWS_ENDPOINT_URL/demo/README.md -o /dev/null`;
-  await app.type("id:run-command", `${get("0-99", 1)}; ${get("50-149", 2)}`);
+    sh.get("README.md", sh.header("Range", `bytes=${range}`), sh.header("amz-sdk-invocation-id", "call-1"), sh.header("amz-sdk-request", `attempt=${attempt}; max=3`));
+  await app.type("id:run-command", sh.seq(get("0-99", 1), get("50-149", 2)));
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   await runView(app);
@@ -236,7 +242,7 @@ test("a request's inspector: the attempts of its SDK call, and how the ranged re
 
 test("a run as a timeline, replayed from the app, and the answers compared", async () => {
   const app = await demo();
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -X PUT -H 'If-None-Match: *' --data hello $AWS_ENDPOINT_URL/demo/t1.txt -o /dev/null; curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/t1.txt");
+  await app.type("id:run-command", sh.seq(sh.curl(`-X PUT ${sh.header("If-None-Match", "*")} --data hello ${sh.url("demo/t1.txt")} -o ${sh.sink}`), sh.curl(sh.url("demo/t1.txt"))));
   // (the button follows the field a frame later)
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
@@ -280,10 +286,13 @@ test("a setting's fix made in the program's own file: the line shown, written on
   // a DuckDB job in a folder of its own, whose settings file sets the cache off on its second line; then its HEAD
   // before each GET, of three objects
   cwd.set(api.paths().data);
-  const curl = (args: string) => `curl -s -A duckdb/v1.1.0 --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY ${args}`;
-  const keys = ["a", "b", "c"].map((k) => `$AWS_ENDPOINT_URL/demo/duckdb-job/${k}.parquet`);
-  const settings = "mkdir -p duckdb-job && printf '%s\\n' '-- settings of the job' 'SET enable_http_metadata_cache = false;' > duckdb-job/settings.sql";
-  const job = [settings, ...keys.map((u) => curl(`-X PUT --data x -o /dev/null ${u}`)), ...keys.flatMap((u) => [curl(`-I -o /dev/null ${u}`), curl(`-o /dev/null ${u}`)])].join("; ");
+  const curl = (args: string) => sh.curl(`-A duckdb/v1.1.0 ${args}`);
+  const keys = ["a", "b", "c"].map((k) => sh.url(`demo/duckdb-job/${k}.parquet`));
+  // (cmd.exe's echo writes each line up to the & after it: no space is left at its end)
+  const settings = sh.cmd
+    ? "(if not exist duckdb-job mkdir duckdb-job) & (echo -- settings of the job& echo SET enable_http_metadata_cache = false;) > duckdb-job\\settings.sql"
+    : "mkdir -p duckdb-job && printf '%s\\n' '-- settings of the job' 'SET enable_http_metadata_cache = false;' > duckdb-job/settings.sql";
+  const job = sh.seq(settings, ...keys.map((u) => curl(`-X PUT --data x -o ${sh.sink} ${u}`)), ...keys.flatMap((u) => [curl(`-I -o ${sh.sink} ${u}`), curl(`-o ${sh.sink} ${u}`)]));
   await app.type("id:run-command", job);
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
@@ -472,7 +481,7 @@ test("a run's time: where it went, and two runs before and after", async () => {
 
 test("a program over its runs: history, a baseline, and the flows of its requests", async () => {
   const app = await demo();
-  const cmd = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null; curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/missing.txt -o /dev/null";
+  const cmd = sh.seq(sh.get("README.md"), sh.get("missing.txt"));
   for (let i = 0; i < 2; i++) {
     if (!app.shows("id:run-command")) await app.press("id:nav-runs");
     await app.clear("id:run-command");
@@ -555,7 +564,7 @@ test("relative times read in the app's language", async () => {
 
 test("run again from a run: the program after a change, the newest run, shown as itself (Compare is its since sentence's link)", async () => {
   const app = await demo();
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null");
+  await app.type("id:run-command", sh.get("README.md"));
   // (the button follows the field a frame later)
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
@@ -581,7 +590,7 @@ test("run again from a run: the program after a change, the newest run, shown as
 
 test("a run tried under faults: said before it runs, followed on its History as it goes, its trial opened and marked as one", async () => {
   const app = await demo();
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -X PUT --data hello $AWS_ENDPOINT_URL/demo/trial.txt -o /dev/null");
+  await app.type("id:run-command", sh.curl(`-X PUT --data hello ${sh.url("demo/trial.txt")} -o ${sh.sink}`));
   // (the button follows the field a frame later)
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
@@ -643,7 +652,7 @@ test("a run tried under faults: said before it runs, followed on its History as 
 test("quitting ends the program being recorded and leaves its run a finished file", async () => {
   const app = await demo();
   // a request, then a program that would outlive the app
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null; echo fetched; sleep 60");
+  await app.type("id:run-command", sh.seq(sh.get("README.md"), "echo fetched", sh.pause(60)));
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   await app.waitFor("id:run-terminal", { timeout: 10000 });
@@ -674,10 +683,9 @@ test("quitting ends the program being recorded and leaves its run a finished fil
 /** A command that reads one key ten times on its first run and once after: the finding it makes
  * ("read 10 times") is fixed by the second run. The marker that tells the runs apart is the test's own. */
 function fixable() {
-  const marker = `/tmp/sonde-fixed-${Date.now()}`;
-  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null";
+  const marker = sh.temp(`sonde-fixed-${Date.now()}`);
   // (a pause first: the run opens as it starts, before it has anything to compare)
-  return `sleep 1; if [ -e ${marker} ]; then n=1; else n=10; touch ${marker}; fi; for i in $(seq $n); do ${get}; done`;
+  return sh.seq(sh.pause(1), sh.once(marker, 10, 1, sh.get("README.md")));
 }
 
 test("the fix loop: a finding fixed by the next run is said fixed, with what it saved, in its run and compared", async () => {
@@ -716,7 +724,7 @@ test("the fix loop: a finding fixed by the next run is said fixed, with what it 
 
 test("what broke under faults is a finding of the run, its fix in the inspector; Run trials again asks the plan anew, each scenario with its history", async () => {
   const app = await demo();
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -X PUT --data hello $AWS_ENDPOINT_URL/demo/again.txt -o /dev/null");
+  await app.type("id:run-command", sh.curl(`-X PUT --data hello ${sh.url("demo/again.txt")} -o ${sh.sink}`));
   await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
   await app.press("id:run-start");
   await runView(app);
@@ -808,9 +816,7 @@ test("the least window keeps what a run is: its command, its sentence and its fi
 test("a program's newest run past its baseline says so in the sidebar", async () => {
   const app = await demo();
   // one read, then (the marker there) ten: the second run is past the first, its baseline
-  const marker = `/tmp/sonde-worse-${Date.now()}`;
-  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null";
-  const cmd = `if [ -e ${marker} ]; then n=10; else n=1; touch ${marker}; fi; for i in $(seq $n); do ${get}; done`;
+  const cmd = sh.once(sh.temp(`sonde-worse-${Date.now()}`), 1, 10, sh.get("README.md"));
   await app.clear("id:run-command");
   await app.type("id:run-command", cmd);
   await runCommand(app);
@@ -831,7 +837,7 @@ test("a program's newest run past its baseline says so in the sidebar", async ()
   expect(app.shows("id:run-1 >> id:run-past")).toBe(false);
 }, 120000);
 
-test("a run written with -o is listed and opened, never offered Rename or Delete, and can be its program's baseline", async () => {
+posix("a run written with -o is listed and opened, never offered Rename or Delete, and can be its program's baseline", async () => {
   const app = await demo();
   await app.clear("id:run-command");
   await app.type("id:run-command", elsewhereCommand("python agent_elsewhere.py"));
@@ -949,7 +955,7 @@ test("History in Chinese: the check's new warnings and where the runs went past 
 test("a trial is at work as a program is: the pill, one thing at a time, and Stop in the palette", async () => {
   const app = await demo();
   // a program that takes a while: its trial takes longer
-  await app.type("id:run-command", "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null; sleep 3");
+  await app.type("id:run-command", sh.seq(sh.get("README.md"), sh.pause(3)));
   await runCommand(app);
   await runView(app);
   // (ended: its header settles on Run again)
@@ -979,11 +985,10 @@ test("a trial is at work as a program is: the pill, one thing at a time, and Sto
 
 test("a run that ends while another is shown says so in a toast; the one shown says it itself", async () => {
   const app = await demo();
-  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY $AWS_ENDPOINT_URL/demo/README.md -o /dev/null";
   // another run to look at meanwhile
   await importRun(app, "looked-at.sonde", runText(5, "python looked_at.py", "2026-01-05T09:00:00Z"));
   await place(app, "run");
-  await app.type("id:run-command", `sleep 2; ${get}`);
+  await app.type("id:run-command", sh.seq(sh.pause(2), sh.get("README.md")));
   await runCommand(app);
   await app.waitFor("id:run-stop", { timeout: 10000 });
   // another run, looked at while this one goes: its end is told
@@ -1014,14 +1019,14 @@ test("closing the window or quitting while a program runs asks first, on macOS t
   await openDemo(app);
   await app.waitFor("text:Demo (built-in)", { timeout: 10000 });
   await place(app, "run");
-  await app.type("id:run-command", "sleep 30");
+  await app.type("id:run-command", sh.pause(30));
   await runCommand(app);
   await app.waitFor("id:run-stop", { timeout: 10000 });
   const asked: string[] = [];
   app.onDialog((d) => (asked.push(d.title ?? ""), "Cancel"));
   await app.window("main").pressClose();
   await app.waitUntil(() => asked.length > 0, { timeout: 3000 });
-  expect(asked).toEqual(["Quit while sleep is at work?"]);
+  expect(asked).toEqual([`Quit while ${pauseName(sh)} is at work?`]);
   // kept: the program goes on
   expect(app.quit()).toBe(false);
   expect(app.shows("id:run-stop")).toBe(true);
@@ -1078,7 +1083,7 @@ test("the palette's recent runs of one program are told apart as the sidebar tel
   expect(app.shows("id:run-list >> text:/users$/")).toBe(true);
 });
 
-test("a run opened from a file starts nothing until its command, shown whole, is confirmed: Run again, a trial, and the bridge itself", async () => {
+posix("a run opened from a file starts nothing until its command, shown whole, is confirmed: Run again, a trial, and the bridge itself", async () => {
   const app = await demo();
   const { api, asError } = await import("../src/native");
   const { exactText, scrubCommand } = await import("../src/command");
@@ -1170,9 +1175,8 @@ test("a run opened from a file starts nothing until its command, shown whole, is
 
 test("Stop is to diagnose: the stopped run turns from its terminal to its operations, said to be partial", async () => {
   const app = await demo();
-  const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -o /dev/null $AWS_ENDPOINT_URL/demo/README.md";
   // (it prints: its Output has lines to stay on, so only Stop turns the pane)
-  await app.type("id:run-command", `for i in $(seq 200); do echo part $i; ${get}; sleep 0.2; done`);
+  await app.type("id:run-command", sh.times(200, sh.seq(`echo part ${sh.cmd ? "%i" : "$i"}`, sh.get("README.md")), 0.2));
   await runCommand(app);
   await app.waitFor("id:run-terminal", { timeout: 15000 });
   await app.waitFor("id:run-summary", { timeout: 10000 });
@@ -1254,6 +1258,10 @@ function followCommand(name: string, first: string, then: string, program: strin
   ].join(" && ");
 }
 
+/** How long a run written again is waited for: what followCommand's writer waits for the app (up to two minutes,
+ * 240 looks half a second apart) is most of it on a loaded machine; a run read again in place ends the wait at once. */
+const followed = 150000;
+
 /** Runs `command` from the command bar on the demo, then opens the run it wrote elsewhere, by its program's name. */
 async function openWritten(app: Awaited<ReturnType<typeof demo>>, command: string, program: string) {
   await app.type("id:run-command", command);
@@ -1271,21 +1279,22 @@ async function openWritten(app: Awaited<ReturnType<typeof demo>>, command: strin
   await app.press(row);
 }
 
-test("a run another program writes with -o is followed: written again, the run shown is read again in place", async () => {
+posix("a run another program writes with -o is followed: written again, the run shown is read again in place", async () => {
   const app = await demo();
   await openWritten(app, followCommand("follow-agent.sonde", runText(20, "python follow_agent.py", "2026-05-01T09:00:00Z"), runText(45, "python follow_agent.py", "2026-05-01T09:05:00Z"), "follow_agent"), "follow_agent.py");
   await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
   // the agent runs its program again, writing the same file: the run shown follows it, nothing pressed (read again in
   // place, not a notice: were one said, what kept the pane from rest is named)
-  await app.waitUntil(() => app.shows("label:/^Requests: 45(,|$)/") || app.shows("id:run-changed"), { timeout: 30000 });
+  // (as long as the writer may wait for the app to have read the file, and more: 41 seconds on a loaded runner)
+  await app.waitUntil(() => app.shows("label:/^Requests: 45(,|$)/") || app.shows("id:run-changed"), { timeout: followed });
   const open = ["clear-filter", "inspector", "split-table", "compare", "operation-detail", "record-detail"].filter((id) => app.shows(`id:${id}`));
   expect(app.shows("id:run-changed") ? `a notice, not a reload; open: ${open.join(", ") || "nothing named"}` : "read again").toBe("read again");
   // its operations are the new file's, a page and an operation alike
   await app.press("id:operations >> text:/data\\/part-0003/ >> nth=0");
   await app.waitFor("id:operation-detail");
-}, 120000);
+}, 240000);
 
-test("a run written again while the reader has it narrowed says so, with its Reload, and is not moved under them", async () => {
+posix("a run written again while the reader has it narrowed says so, with its Reload, and is not moved under them", async () => {
   const app = await demo();
   await openWritten(app, followCommand("follow-narrowed.sonde", runText(20, "python narrowed.py", "2026-05-02T09:00:00Z"), runText(30, "python narrowed.py", "2026-05-02T09:05:00Z"), "narrowed"), "narrowed.py");
   await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
@@ -1295,11 +1304,11 @@ test("a run written again while the reader has it narrowed says so, with its Rel
   await app.waitFor("id:split-table", { timeout: 10000 });
   await app.press("id:split-table >> text:GetObject");
   await app.waitFor("id:clear-filter", { timeout: 5000 });
-  await app.waitFor("id:run-changed", { timeout: 30000 });
+  await app.waitFor("id:run-changed", { timeout: followed });
   expect(app.shows("label:/^Requests: 20(,|$)/")).toBe(true);
   expect(app.shows("id:clear-filter")).toBe(true);
   // Reload: the new file, read in place
   await app.press("id:run-reload");
   await app.waitFor("label:/^Requests: 30(,|$)/", { timeout: 10000 });
   await app.waitFor("id:run-changed", { state: "gone", timeout: 5000 });
-}, 120000);
+}, 240000);
