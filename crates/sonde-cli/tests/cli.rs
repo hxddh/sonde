@@ -202,7 +202,9 @@ fn the_demo_records_a_run_that_every_command_reads() {
     let last = out.lines().rev().nth(1).unwrap();
     // its own requests saved, and the time its plan said it saves
     assert!(
-        last.starts_with("  ✓ fixed") && last.contains(" fewer requests (") && last.ends_with(" attributed)"),
+        last.starts_with("  ✓ fixed")
+            && last.contains(" fewer requests (")
+            && last.ends_with(" attributed)"),
         "{out}"
     );
     // and the requests the fix took away took about the time predicted,

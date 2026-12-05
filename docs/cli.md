@@ -79,7 +79,7 @@ runs (by its name, else recorded in its folder or below): `check` of another's s
 | `--set-baseline` | Make this run its program's baseline, in the runs folder or written elsewhere with `-o` (refused for a run that failed: 64). |
 | `--tolerance PCT` | Growth allowed over the baseline (10; 0 or more). |
 | `--config FILE` | Default: `sonde.toml` here or in a folder above, up to the repository root. Its `[check]` takes each option above by its name (`max-requests = 5000`, `max-waiting = "2s"`, `baseline = "auto"`); flags win. |
-| `[check.findings]` | `sonde.toml` only (`check --init` writes it): the findings the project knows, each with its count (`"obs.hot\|data/conf.json" = 12`). A finding of another identity, or one whose count rose, fails the `findings` row (`check.findings` in JSON: each `identity`, `count`, and `known` when it grew); judged by counts alone, [as the fix loop judges them](#the-fix-loop) (to the unit under 100, past a hundredth from there), requests one after another and throttling past a fifth more (their count moves with the timing). Known findings the run has none of, or less of, are said (`2 known findings are gone or fewer: tighten [check.findings] (…)`, `check.loose` in JSON). |
+| `[check.findings]` | `sonde.toml` only (`check --init` writes it): the findings the project knows, each with its count (`"obs.hot\|data/conf.json" = 12`). A finding of another identity, or one whose count rose, fails the `findings` row (`check.findings` in JSON: each `identity`, `count`, and `known` when it grew); judged by counts, [as the fix loop judges them](#the-fix-loop) (grown past chance: 12 → 13 is as much, 12 → 30 grown). Known findings the run has none of, or less of, are said (`2 known findings are gone or fewer: tighten [check.findings] (…)`, `check.loose` in JSON). |
 | `expect` | `sonde.toml` only: findings kept on purpose, each with why, `{ "obs.hot\|data/conf.json" = "rewritten by the scheduler", "obs.listed" = "…" }`: a finding's `identity` (as `show -f json` and the app's "Copy as expected" give it) or a kind for all of it. An entry names a finding as the [fix loop](#the-fix-loop) does: one about several buckets by any bucket of it. Never a new warning; `show`, `run` and `check` say the reason with the finding (`expected` in JSON). |
 | `SONDE_REPORT_URL` | `-f markdown`: the link the comment ends with (the HTML report), from the environment (the Action sets it). |
 | `--init` | Write a `sonde.toml` (or `--config`'s file) this run passes: its program (`[program]`, so `check` holds that program's runs and no other's in the folder; a file imported is no program's, refused, 64, pointing to `import s3://`; nor is the tour's (`sonde run --demo` alone: refused, 64, and passed over when no run is named); a run of no command, a proxy left listening, is written with no `[program]`, so `check` holds the folder's latest run), requests with `--tolerance` of room, `max-errors` the run's errors, waiting commented out beside its measured value, `baseline = "auto"` (none set yet is said and passes; after `--set-baseline` the next `check` compares), and the run's findings with their counts (`[check.findings]`: a later run with another finding, or more of one, fails; a connection opened for each request, `obs.connections`, is there or not, counted 1), but a fault in what the program does (a read written back, `obs.rmw`): never known, said, so the check fails until it is fixed (`notKnown` in JSON). No trials. Refused (64) when the file is there, or for a run that failed or sent nothing. Prints the workflow step with the run's own command and store (`run-args: --demo`, `-e NAME`, `--url URL`, as the run was told it), `uses: hxddh/sonde@vN` at this sonde's major version; `-f json`: the same as JSON ([check-init](schemas/check-init.schema.json)). |
@@ -199,7 +199,7 @@ each checked as code against its SDK, [tools/fix-check](../tools/fix-check/READM
 | `obs.small` | 50 objects or more under 64 KiB written one PUT each, to folders of two or more, a fifth of the run's cost; or 3 multipart uploads completed with one part under 5 MiB, where a PUT would do (one finding of the run, `obs.small|<bucket>`; the uploads in parts, `obs.small|`) | batch into fewer, larger objects (JSONL for records, tar for media); one PUT |
 | `obs.deletes` | 20 objects or more deleted one request each, saving 1% of the run's requests | `DeleteObjects` (1,000 a request) |
 | `obs.rmw` | a key read and written back with no `If-Match`, 3 times or more (of an import, said as not known whether) | a conditional write |
-| `obs.polled` | a key asked for 5 times or more while not there (404), saving 1% against backing off from a second to a minute | back off, a waiter, an event |
+| `obs.polled` | a key asked for 5 times or more while not there (404), saving 1% against backing off from a second to a minute; none when its waits already grow (each 1.4× the one before or more, or half a minute) | back off, a waiter, an event |
 | `obs.throttled` | requests throttled (503, 429), with how many were in flight (a warning when one gave up after its retries or a tenth were throttled); or a prefix near S3's rate for reads or writes | adaptive retries; keys spread over prefixes |
 | `obs.serial` | requests one after another that 8 at once would finish 100 ms sooner, all that could go at once whatever another finding says of them; not a key asked again while not there, a conditional write, nor one alone after what it needs (one reading, writing or listing what one before it wrote waits for that one only: those that need it go at once after it, the others around them; a listing's next page waits for the page before, an upload's parts for its start and its end for them, a copy's source is read) | at once, as the operation they are (listings, an upload's parts) |
 | `obs.connections` | 20 requests or more, four in five of them each the first a new connection to sonde carried (not after 30 s with none in flight: an idle connection may have been closed); not said of a run recorded before 34.6.0, nor of an imported log (one finding of the run) | one client, made once |
@@ -297,11 +297,16 @@ under older rules are made again by these when read; two that become one, and a 
 (kept again with the next run). `[check] expect` and `[check.findings]` entries are read by the rules of now: one
 written as `"obs.small|/"` names the finding of its kind, one that names a bucket the finding about that bucket.
 
-Between a run and the program's run before it that did not fail, by its counts alone (times listed, read, throttled),
-never by a threshold relative to the run's size: 6 polls of `_READY` under the threshold in a large run and over it in
-a small one are open, `6 → 6`. A count under 100 is exact (3 → 4 is more); from 100, within a
-hundredth of the count before, rounded down, is as much (10,000 → 10,003 is open, 10,000 → 10,101 more): a count that
-large moves by a retry or a page with no change to the program. `[check.findings]` holds a known count the same way:
+Between a run and the program's run before it that did not fail, by its counts (times listed, read, throttled), never
+by a threshold relative to the run's size: 6 polls of `_READY` under the threshold in a large run and over it in a small
+one are open, `6 → 6`. Every count compared between runs (a finding's, a kind of failure's; `run --verdict` and
+`[check.findings]` too) is judged by one rule: it moved only when it moved past chance both as a count and against the
+run's other requests, each by an exact test of two Poisson counts (given both counts, the later one is binomial; a move
+as large has a chance under one in twenty, one way). So one more or fewer is chance (3 → 4, 0 → 1), 0 → 5, 12 → 30 or
+10,000 → 10,400 moved; a run twice the size with twice the failures has as many, and a fix that cut the run's other
+requests leaves another finding's unchanged count as it was. Requests one after another and throttling, whose counts move
+with the timing, are new or fixed by the same rule, not by being there or not. `[check.findings]`, whose known counts
+have no run's requests beside them, judges as counts alone:
 
 | State | When | Says |
 |---|---|---|
@@ -311,8 +316,9 @@ large moves by a retry or a page with no change to the program. `[check.findings
 | new | none of it in the run before, at any threshold (fixed then, or never seen); every finding of a program's first run | |
 | open | as much in both, over its threshold or not | counted, `N still open, as above` (each is listed with its line and fix above); a run again: its diagnosis on a line, `· open … (at etl.py:18 main)` |
 
-Each kind of failure (status and S3 code, `no answer`; throttling is its own finding) is compared too: one whose count
-moved is a finding of the change, `obs.errors|500 InternalError`, new, more, less or fixed.
+Each kind of failure (status and S3 code, `no answer`; throttling is its own finding) is compared too, of the requests
+the program gave up on (a 500 its SDK retried into a 200 is the store's noise, not the run's): one whose count moved is a
+finding of the change, `obs.errors|500 InternalError`, new, more, less or fixed.
 
 A program whose command changed between the two runs (beyond a trial's place; `sh -c X` and `bash -c X` are `X`) says so first (`the command changed (--limit 200 → 20)`, `commandChanged` in JSON), and so does each finding fixed, less or more, with no saving counted: a smaller workload is not a fix. So does a workload that grew by half or more with the same command (`the workload grew (objects 120 → 402, 3.4×)`, `workloadChanged`), or shrank by a third or more (`the workload shrank`), judged by the objects asked of (each key, each prefix listed), less the objects the earlier run's findings fixed did away with (small files written as fewer, small reads packed into a shard; not a finding still there, less): a fix that read all 400 files, not 30, or 30 files, not 400, is not counted; the same files read in fewer requests, or written as fewer files, is.
 
@@ -333,8 +339,7 @@ under what `check` allows a waiting over its baseline by default (a tenth of the
 half of that. A change of the band or less is `within noise` (`withinNoise`): no time is said saved or lost. A trial's clean run of another command than its program's runs (`sonde run --trial -- etl.py 40` of a program
 run as `etl.py`) is compared with none and is never the run another is compared with.
 
-A finding of time alone (requests one after another) is judged by its requests: about as many of them (a fifth
-either way) is open, whatever their timing. A run that failed (its exit code is not 0) is not compared: `the run failed (exit 3);
+A finding of time alone (requests one after another) is judged by its requests, by the same rule, whatever their timing. A run that failed (its exit code is not 0) is not compared: `the run failed (exit 3);
 not compared`, and nothing kept changes; the next run is compared with the last that did not. Nor is a run that recorded
 no request (`nothing reached sonde: the run recorded no request; not compared`, `since.empty` in JSON): what did not reach
 sonde is not fixed, and it is never the run before. Runs that end out of

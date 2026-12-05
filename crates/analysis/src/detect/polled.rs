@@ -29,7 +29,13 @@ pub(super) fn polled(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         }
         let (first, last) = (&records[g[0] as usize], &records[g[g.len() - 1] as usize]);
         let span = (last.time - first.time).num_milliseconds() as f64 / 1000.0;
-        let kept = backoff_tries(span, g.len());
+        // a program backing off already (its waits growing) has no tries
+        // to save: fixed, not less for as long as it waits
+        let kept = if backs_off(g.iter().map(|i| records[*i as usize].time)) {
+            g.len()
+        } else {
+            backoff_tries(span, g.len())
+        };
         let saved: Vec<u64> = g[kept..].iter().map(|i| records[*i as usize].id).collect();
         let enough = if any {
             !saved.is_empty()
@@ -54,4 +60,21 @@ pub(super) fn polled(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             .saving_of(saved),
         );
     }
+}
+
+/// Whether tries at `times` (in order) back off: each wait at least 1.4
+/// times the one before (doubling, give or take its jitter), or half a
+/// minute and more (backing off to its cap). Three tries at least: one wait
+/// says nothing of the next.
+fn backs_off(times: impl Iterator<Item = chrono::DateTime<chrono::Utc>>) -> bool {
+    let times: Vec<_> = times.collect();
+    let waits: Vec<i64> = times
+        .windows(2)
+        .map(|w| (w[1] - w[0]).num_microseconds().unwrap_or(i64::MAX))
+        .collect();
+    waits.len() >= 2
+        && waits
+            .windows(2)
+            .all(|w| w[1] * 10 >= w[0] * 14 || w[1] >= 30_000_000)
+        && waits[0] > 0
 }

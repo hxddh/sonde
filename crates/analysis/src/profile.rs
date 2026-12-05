@@ -2841,9 +2841,12 @@ pub fn error_class(r: &Record) -> String {
 /// found nothing are not counted.
 fn error_classes(records: &[Record]) -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
-    for r in records
+    // a transient failure retried until it succeeded is the store's noise,
+    // not the run's ([`crate::signals::gave_up`]): one given up on counts
+    for (r, _) in records
         .iter()
-        .filter(|r| r.is_error() && !is_miss(r) && !throttled(r))
+        .zip(crate::signals::gave_up(records))
+        .filter(|(r, given_up)| *given_up && r.is_error() && !is_miss(r) && !throttled(r))
     {
         *out.entry(error_class(r)).or_default() += 1;
     }
@@ -2872,8 +2875,10 @@ pub struct Run {
     pub traces: BTreeMap<String, Observation>,
     /// What its findings would save, by what their requests asked.
     pub asks: crate::fixloop::Asks,
-    /// Its failed requests by what failed them ([`error_class`]), throttling
-    /// (a finding of its own) and lookups that found nothing left out.
+    /// Its failed requests by what failed them ([`error_class`]), those the
+    /// program gave up on ([`crate::signals::gave_up`]: a transient failure
+    /// retried into a success is none), throttling (a finding of its own)
+    /// and lookups that found nothing left out.
     pub error_classes: BTreeMap<String, usize>,
     /// How often it asked what the run before's findings would save
     /// ([`Run::measure`]), and whether that was counted.

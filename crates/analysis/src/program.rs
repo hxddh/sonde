@@ -1303,10 +1303,10 @@ pub struct Gated {
 }
 
 /// The run's findings `known` does not name (by identity, an entry made
-/// by older rules read by these), or names with a smaller count: judged
-/// by counts alone ([`crate::fixloop::count_moved`]: exact under a hundred,
-/// past a hundredth from there), never by a share of the run (one of time
-/// alone, past a fifth more). One kept on purpose (`expect`) is none.
+/// by older rules read by these), or names with a count grown past chance:
+/// the fix loop's one rule ([`crate::fixloop::count_moved`], as counts
+/// alone: a known count has no run's requests beside it). One kept on
+/// purpose (`expect`) is none.
 pub fn gated(
     findings: &[Observation],
     known: &std::collections::BTreeMap<String, usize>,
@@ -1321,13 +1321,9 @@ pub fn gated(
                 .iter()
                 .find(|(k, _)| entry_names(k, &identity))
                 .map(|(_, n)| *n);
-            // requests one after another, or throttled: their count moves
-            // with the timing, so it grew only past a fifth more (as the
-            // fix loop)
-            let grew = |n: usize| match crate::fixloop::varying_count(o) {
-                Some(_) => count * 4 > n * 5,
-                None => crate::fixloop::count_moved(n, count).is_gt(),
-            };
+            // grown past chance, by the fix loop's one rule (no run's
+            // requests kept beside a known count: as counts alone)
+            let grew = |n: usize| crate::fixloop::count_moved(n, count, None).is_gt();
             was.is_none_or(grew).then(|| Gated {
                 identity,
                 text: o.text.clone(),
@@ -1339,7 +1335,7 @@ pub fn gated(
 }
 
 /// The findings `known` names that the run has none of now, or less of
-/// (one whose count varies run to run, a fifth less: [`gated`]): each with
+/// past chance ([`gated`]'s rule): each with
 /// its count in the run, 0 for one gone. `[check.findings]` may be
 /// tightened to them: what was fixed then fails the check if it comes back.
 pub fn loose(
@@ -1354,10 +1350,8 @@ pub fn loose(
                 .iter()
                 .find(|o| entry_names(k, &crate::profile::finding_identity(o)));
             let count = o.map_or(0, crate::fixloop::count_of);
-            let fewer = match o.and_then(crate::fixloop::varying_count) {
-                Some(_) => count * 5 < n * 4,
-                None => crate::fixloop::count_moved(n, count).is_lt(),
-            };
+            // gone, or fewer past chance (the fix loop's one rule)
+            let fewer = o.is_none() || crate::fixloop::count_moved(n, count, None).is_lt();
             (fewer && o.is_none_or(|o| o.expected.is_none())).then(|| Gated {
                 identity: k.to_string(),
                 text: o.map(|o| o.text.clone()).unwrap_or_default(),
@@ -2602,17 +2596,19 @@ mod tests {
 
     /// 29.0's eval: a fixed finding left `[check.findings]` as loose as it
     /// was, and a count of throttled requests, which moves run to run, failed
-    /// the check by one more. Gone or fewer is said, to tighten; throttling
-    /// grows past a fifth more, as requests one after another.
+    /// the check by one more. Gone or fewer is said, to tighten; a count
+    /// grows or falls only past chance (the fix loop's one rule).
     #[test]
     fn known_findings_gone_are_said_and_throttling_counts_with_room() {
         let hot = |n: u64| -> Vec<Record> { (1..=n).map(|i| rec(i, "hot")).collect() };
         let known = |k: &[(&str, usize)]| -> std::collections::BTreeMap<String, usize> {
             k.iter().map(|(k, n)| (k.to_string(), *n)).collect()
         };
-        let (_, _, ob) = point(&hot(11));
-        let fewer = loose(&ob, &known(&[("obs.hot|b/hot", 12)]));
-        assert_eq!((fewer[0].count, fewer[0].known), (11, Some(12)));
+        let (_, _, ob) = point(&hot(30));
+        let fewer = loose(&ob, &known(&[("obs.hot|b/hot", 60)]));
+        assert_eq!((fewer[0].count, fewer[0].known), (30, Some(60)));
+        // one fewer is chance
+        assert!(loose(&ob, &known(&[("obs.hot|b/hot", 31)])).is_empty());
         let (_, _, none) = point(&hot(3));
         let gone = loose(&none, &known(&[("obs.hot|b/hot", 12), ("obs.rmw|b", 4)]));
         assert_eq!(gone.len(), 2);
@@ -2639,8 +2635,8 @@ mod tests {
         kept_texts(&mut gone, &kept);
         assert_eq!(gone[0].text, "b/hot was read 12 times");
         assert_eq!(gone[1].text, "");
-        assert!(loose(&ob, &known(&[("obs.hot|b/hot", 11)])).is_empty());
-        // a throttling of 110 known at 100: within a fifth, as much
+        assert!(loose(&ob, &known(&[("obs.hot|b/hot", 30)])).is_empty());
+        // a throttling of 110 known at 100: chance, as much
         let throttled = |n: usize| {
             let mut o = ob[0].clone();
             o.phrases = vec![crate::phrase::p(
@@ -2659,7 +2655,7 @@ mod tests {
 
     /// 33.0: a key known at 10,000 reads and read 10,003 times failed the
     /// check as grown. Known counts are held as the fix loop judges them:
-    /// to the unit under a hundred, within a hundredth from there.
+    /// moved past chance (as counts: no run's requests beside a known one).
     #[test]
     fn a_known_count_a_few_off_among_thousands_neither_fails_nor_is_loose() {
         // (the hot key alone: so many reads one after another are a finding too)
@@ -2671,11 +2667,13 @@ mod tests {
         let k = |n: usize| std::collections::BTreeMap::from([("obs.hot|b/hot".to_string(), n)]);
         assert!(gated(&run(10_003), &k(10_000)).is_empty());
         assert!(loose(&run(9_950), &k(10_000)).is_empty());
-        assert_eq!(gated(&run(10_101), &k(10_000))[0].known, Some(10_000));
-        assert_eq!(loose(&run(9_899), &k(10_000))[0].count, 9_899);
-        // a small count, to the unit
-        assert_eq!(gated(&run(13), &k(12)).len(), 1);
-        assert_eq!(loose(&run(12), &k(13)).len(), 1);
+        assert!(gated(&run(10_101), &k(10_000)).is_empty());
+        assert_eq!(gated(&run(10_400), &k(10_000))[0].known, Some(10_000));
+        assert_eq!(loose(&run(9_600), &k(10_000))[0].count, 9_600);
+        // a small count: one more or fewer is chance, many more is not
+        assert!(gated(&run(13), &k(12)).is_empty());
+        assert!(loose(&run(12), &k(13)).is_empty());
+        assert_eq!(gated(&run(30), &k(12)).len(), 1);
         assert!(gated(&run(12), &k(12)).is_empty() && loose(&run(12), &k(12)).is_empty());
     }
 
@@ -2743,8 +2741,8 @@ mod tests {
     }
 
     /// 28.0's `check` held a run to figures alone. `[check.findings]` holds
-    /// it to the findings it knows: another, or more of one by its count,
-    /// fails; requests one after another only past a fifth more.
+    /// it to the findings it knows: another, or more of one by its count
+    /// past chance, fails.
     #[test]
     fn a_finding_not_known_or_grown_fails_the_check() {
         let hot = |n: u64| -> Vec<Record> { (1..=n).map(|i| rec(i, "hot")).collect() };
@@ -2764,12 +2762,16 @@ mod tests {
         assert_eq!(c.verdicts[0].what, "findings");
         // fewer is no failure
         assert!(held(&hot(11), &[("obs.hot|b/hot", 12)]).passed);
-        let grown = held(&hot(13), &[("obs.hot|b/hot", 12)]);
+        // one more is chance
+        assert!(held(&hot(13), &[("obs.hot|b/hot", 12)]).passed);
+        let grown = held(&hot(30), &[("obs.hot|b/hot", 12)]);
         assert!(!grown.passed);
-        assert_eq!(
-            (grown.findings[0].count, grown.findings[0].known),
-            (13, Some(12))
-        );
+        let g = grown
+            .findings
+            .iter()
+            .find(|f| f.identity == "obs.hot|b/hot")
+            .expect("grown");
+        assert_eq!((g.count, g.known), (30, Some(12)));
         let new = held(&hot(12), &[]);
         assert!(!new.passed);
         assert_eq!(new.findings[0].identity, "obs.hot|b/hot");
@@ -2789,7 +2791,7 @@ mod tests {
             .expect("one after another");
         let n = crate::fixloop::count_of(s);
         assert!(held(&serial, &[("obs.serial|", n * 9 / 10)]).passed);
-        assert!(!held(&serial, &[("obs.serial|", n * 3 / 4)]).passed);
+        assert!(!held(&serial, &[("obs.serial|", n / 3)]).passed);
     }
 
     /// `max-errors` counts the requests that failed after their retries:
