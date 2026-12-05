@@ -32,9 +32,9 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   expect(app.shows("id:fix-code")).toBe(true);
   expect(app.shows("id:finding-advice")).toBe(false);
   expect(app.shows("id:clear-filter")).toBe(true);
-  // the run's sentence is where its time went
+  // the run's headline, said whole, says where its time went
   // (its figures kept with their units: "350 ms" never parted at a line's end)
-  expect(app.shows("text:/^Time [\\d.]+\\u00a0m?s: your program's own /")).toBe(true);
+  expect(app.shows("label:/Time [\\d.]+\\u00a0m?s: your program's own /")).toBe(true);
   // the fix applied and the job run again: the finding fixed, its requests saved beside the time attributed to them
   // (or the time measured, or within the runs' noise)
   await app.press("id:finding-apply");
