@@ -78,6 +78,14 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("serial", serial::serial),
 ];
 
+/// The most findings of one kind (a key read again and again, a prefix
+/// listed again) made at any threshold ([`crate::episode::traces`]), those
+/// that weigh the most: a trace is what a finding of the run before, at
+/// most three of its kind, is told apart from when it is less, not fixed.
+/// Every one of them was a finding each (35.0: 200 thousand prefixes each
+/// listed twice held 200 thousand traces, a KiB each, more than the run).
+pub(crate) const TRACES: usize = 1000;
+
 /// What a detector leaves to another after it: the reads `obs.rangeagain`
 /// counts (those it saves, and the first of each range it keeps).
 #[derive(Default)]
@@ -266,9 +274,10 @@ impl<'a> Ctx<'a> {
         if self.any { least } else { normal }
     }
 
-    /// The most findings of one kind said.
+    /// The most findings of one kind said: at any threshold, the
+    /// [`TRACES`] that weigh the most.
     pub(crate) fn most(&self) -> usize {
-        self.at(3, usize::MAX)
+        self.at(3, TRACES)
     }
 
     /// The episodes of these records, each once, in order.
