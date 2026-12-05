@@ -719,7 +719,8 @@ fn lean(v: &mut serde_json::Value) {
 /// said (`also`), why the project keeps any of them (`expected`, by
 /// identity), where (`at`: its head's callers, each with its line of code),
 /// what acting on it saves, and the `fix` for the SDK that sent its
-/// requests. `all` keeps its findings by place (`findings`, `serial`).
+/// requests; and each of its findings with its own `at` and `fix`
+/// (`members`). `all` keeps its findings by place (`findings`, `serial`).
 fn diagnosis_json(
     d: &sonde_analysis::fixes::Diagnosis,
     a: &Analysis,
@@ -757,11 +758,42 @@ fn diagnosis_json(
     if !at.is_empty() {
         m.insert("at".into(), at.into());
     }
-    let sdk = head.sdk.as_deref().or(a.sdk.as_deref());
-    if let Some(fix) = sonde_analysis::fixes::for_sdk(&head.fixes, sdk) {
+    if let Some(fix) = fix_of(head, a) {
         m.insert("fix".into(), serde_json::json!(fix));
     }
+    // every finding of it with its own lines and fix: acting on the
+    // headline alone leaves the others (35.0)
+    let members: Vec<serde_json::Value> = d
+        .findings
+        .iter()
+        .filter_map(|&i| a.observations.get(i))
+        .map(|o| {
+            let mut x = serde_json::json!({
+                "identity": o.identity,
+                "kind": o.kind,
+                "text": o.text,
+            });
+            let at = callers_json(o, cwd);
+            if !at.is_empty() {
+                x["at"] = at.into();
+            }
+            if let Some(fix) = fix_of(o, a) {
+                x["fix"] = serde_json::json!(fix);
+            }
+            x
+        })
+        .collect();
+    m.insert("members".into(), members.into());
     v
+}
+
+/// A finding's fix for the SDK that sent its requests (the run's, when its
+/// own do not say).
+fn fix_of<'a>(
+    o: &'a sonde_analysis::episode::Observation,
+    a: &Analysis,
+) -> Option<&'a sonde_analysis::fixes::Fix> {
+    sonde_analysis::fixes::for_sdk(&o.fixes, o.sdk.as_deref().or(a.sdk.as_deref()))
 }
 
 /// A finding as `show --all -f json` writes it: whole, every operation and

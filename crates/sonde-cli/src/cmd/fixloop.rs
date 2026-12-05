@@ -141,7 +141,7 @@ fn diagnosis_full(
     let mut out = finding_lines(
         head,
         Some(&d.saving_text),
-        &also_of(a, d),
+        &also_lines(a, d),
         a.sdk.as_deref(),
         color,
     );
@@ -199,6 +199,40 @@ pub(super) fn also_of(a: &Analysis, d: &sonde_analysis::fixes::Diagnosis) -> Vec
         .collect();
     if let (Some(rest), Some(o)) = (&d.rest, d.serial.and_then(|i| a.observations.get(i))) {
         also.push(said(rest.en(), o));
+    }
+    also
+}
+
+/// [`also_of`] as the plan says each in full: each finding past its
+/// headline with where it was sent from and its own change, on its line
+/// (`· at etl.py:21 cleanup · fix: up to 1,000 keys a request…`): acting on
+/// the headline alone leaves it.
+fn also_lines(a: &Analysis, d: &sonde_analysis::fixes::Diagnosis) -> Vec<String> {
+    let mut also = also_of(a, d);
+    let others = d.findings[1..].iter().filter(|&&i| Some(i) != d.serial);
+    for (line, o) in also
+        .iter_mut()
+        .zip(others.filter_map(|&i| a.observations.get(i)))
+    {
+        if let Some(c) = o.callers.first() {
+            line.push_str(&format!(" · at {}", c.place));
+        }
+        let sdk = o.sdk.as_deref().or(a.sdk.as_deref());
+        if let Some(fix) = sonde_analysis::fixes::for_sdk(&o.fixes, sdk) {
+            let change = match &fix.setting {
+                Some(s) => s.line(),
+                None => fix
+                    .code
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim_start_matches(['#', '/', ' '])
+                    .to_string(),
+            };
+            if !change.is_empty() {
+                line.push_str(&format!(" · fix: {change}"));
+            }
+        }
     }
     also
 }

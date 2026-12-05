@@ -1853,11 +1853,11 @@
           "items": {
             "$ref": "#/$defs/caller"
           },
-          "description": "Where its headline's requests were sent from, most first: `file` and `line` (relative to `run.cwd`), `function`, `code` (the line itself). Edit there."
+          "description": "Where its headline's requests were sent from, most first: `file` and `line` (relative to `run.cwd`), `function`, `code` (the line itself). Edit there; each other finding's lines are its `members[].at`."
         },
         "fix": {
           "$ref": "#/$defs/fix",
-          "description": "The change to make, for the SDK that sent its requests (an engine's: its `setting`). Absent when none is known."
+          "description": "The headline's change, for the SDK that sent its requests (an engine's: its `setting`); each other finding's is its `members[].fix`. Absent when none is known."
         },
         "basis": {
           "type": "string",
@@ -1871,6 +1871,43 @@
         "simulated": {
           "$ref": "#/$defs/range",
           "description": "The time the run replayed without its requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to `savesMs`): `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
+        },
+        "members": {
+          "type": "array",
+          "description": "Each of its findings, the headline first, with its own lines of code and its own change (35.0: before, only the headline's were given, in `at` and `fix`): make every member's `fix` at its `at`; acting on the headline alone leaves the others.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "identity": {
+                "type": "string",
+                "description": "The finding's identity, as in `identities`."
+              },
+              "kind": {
+                "type": "string",
+                "description": "The finding's kind, as `identity` begins."
+              },
+              "text": {
+                "type": "string",
+                "description": "Display text, not stable: what it is and what to change."
+              },
+              "at": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/caller"
+                },
+                "description": "Where its own requests were sent from, most first, as the diagnosis's `at`."
+              },
+              "fix": {
+                "$ref": "#/$defs/fix",
+                "description": "Its own change, for the SDK that sent its requests (an engine's: its `setting`). Absent when none is known."
+              }
+            },
+            "required": [
+              "identity",
+              "kind",
+              "text"
+            ]
+          }
         }
       },
       "required": [
@@ -1878,7 +1915,8 @@
         "identities",
         "level",
         "kind",
-        "text"
+        "text",
+        "members"
       ]
     },
     "caller": {

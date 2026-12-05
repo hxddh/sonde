@@ -475,6 +475,8 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
           </View>
         )}
       </If>
+      {/* each of its other findings with its own lines and its own change: acting on the headline alone leaves them */}
+      <Each of={membersOf(props.view, props.diagnosis)}>{(m) => <MemberFix view={props.view} o={m()} onOpenCode={props.onOpenCode} />}</Each>
       {/* what can be done with it, at its end: the demo's fix made in its code and the job run again (the loop in one
           press), a setting's made in the program's file (shown first), the store's side where it has one, or no change: a habit kept on purpose, which sonde check expects */}
       <View class="flex-row flex-wrap items-center gap-2">
@@ -489,6 +491,35 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
         <View testID="fix-next" class="gap-1">
           <Each of={sharedNext(props.view.header.command, o().identity)}>{(line) => <Text class={TEXT.note}>{line()}</Text>}</Each>
         </View>
+      </If>
+    </View>
+  );
+}
+
+/** A diagnosis's findings past its headline that have a change of their own (not its requests one after another,
+ * said as the rest of its change). */
+export function membersOf(v: Pick<RunView, "observations">, d: Diagnosis): Observation[] {
+  return d.findings.slice(1).flatMap((i) => (i === d.serial || !v.observations[i]?.fixes?.length ? [] : [v.observations[i]]));
+}
+
+/** A finding of a diagnosis past its headline: where it was sent from and its own change, for the program's SDK. */
+function MemberFix(props: { view: RunView; o: Observation; onOpenCode?: (place: string) => void }) {
+  const fixes = () => props.o.fixes ?? [];
+  const shown = () => fixes().find((f) => f.setting) ?? fixes().find((f) => f.sdk === ownSdk(props.o, props.view)) ?? fixes()[0];
+  return (
+    <View testID="fix-member" class="gap-2">
+      <Text class="text-small text-foreground">{observationText(props.o)}</Text>
+      <Each of={props.o.callers ?? []} key={(c) => c.place}>
+        {(c) => (
+          <ListRow label={props.onOpenCode ? t("fix.openCode", { place: c().place }) : c().place} disabled={!props.onOpenCode} onPress={() => props.onOpenCode?.(c().place)} trailing={<Text class={`tabular-nums ${TEXT.meta}`}>{t("run.bandRequests", { n: c().requests })}</Text>}>
+            <Icon name="file" size={ICON.small} />
+            <Text class={`min-w-0 flex-1 font-mono text-small line-clamp-1 ${props.onOpenCode ? "text-primary" : "text-foreground"}`}>{c().place}</Text>
+          </ListRow>
+        )}
+      </Each>
+      <If when={shown()?.setting}>{(st) => <SettingPanel s={st()} onOpenCode={props.onOpenCode} />}</If>
+      <If when={shown()}>
+        {(f) => <TextView testID="fix-member-code" markdown={`\`\`\`${langOf(f())}\n${sample(f().code)}\n\`\`\``} classes={{ codeBlock: "rounded-(--radius) border-0 bg-muted/60 font-mono text-small", codeBlockCode: "px-3 py-2" }} />}
       </If>
     </View>
   );
