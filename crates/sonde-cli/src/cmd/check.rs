@@ -244,7 +244,7 @@ fn init_project(
     text.push(String::new());
     std::fs::write(&path, text.join("\n"))?;
     // the program's own command, and the store it ran against as the run
-    // said it (`--demo`, `-e NAME`, `--url URL`): nothing to fill in
+    // said it (`-e NAME`, `--url URL`): nothing to fill in
     let command = header
         .command
         .clone()
@@ -294,10 +294,10 @@ fn init_project(
     }
     // production's logs: the loop is the next import, not a run
     if let Some(src) = command.strip_prefix(sonde_analysis::program::LOGS_OF) {
-        let store = match header.endpoint.as_str() {
-            "" => String::new(),
-            e => format!(" -e {e}"),
-        };
+        let store = run_args
+            .as_deref()
+            .map(|a| format!(" {a}"))
+            .unwrap_or_default();
         eprintln!(
             "After a change has shipped: `sonde import {src}{store}` reads what arrived since, then `sonde check` holds it to this file."
         );

@@ -139,7 +139,17 @@ fn scope(s: &Sonde, action: Action, ep: &str, t: &Target, option: String) -> Sco
     Scope {
         action,
         endpoint: ep.to_string(),
-        url: s.endpoint_config(ep).map(|e| e.url).unwrap_or_default(),
+        // the built-in store's port is new each time: it is the same store
+        url: s
+            .endpoint_config(ep)
+            .map(|e| {
+                if sonde_core::demo::is_builtin(&e) {
+                    sonde_core::demo::ID.into()
+                } else {
+                    e.url
+                }
+            })
+            .unwrap_or_default(),
         bucket: t.bucket.clone(),
         arguments: format!("prefix={} {option}", t.prefix),
     }
@@ -246,7 +256,8 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
             // the next step, as commands: each a dry run first (D-343)
             if format != &Format::Json {
                 let target = format!(
-                    "-e {ep} -b {}{}",
+                    "{} -b {}{}",
+                    super::store_flags(s, &ep),
                     t.bucket,
                     if t.prefix.is_empty() {
                         String::new()

@@ -44,7 +44,7 @@
     },
     "runArgs": {
       "type": "string",
-      "description": "The step's `run-args`: the store as the run was told it (`--demo`, `-e NAME`, `--url URL`). Absent for a run of no endpoint."
+      "description": "The step's `run-args`: the store as the run was told it (`-e NAME`, `-e demo` for the demo store, `--url URL`). Absent for a run of no endpoint."
     },
     "uses": {
       "type": "string",

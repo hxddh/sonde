@@ -1083,16 +1083,15 @@ fn a_command_folded_into_another_is_no_command() {
     }
 }
 
-/// `run --listen` serves until stopped, with no command; a command, a
-/// trial or the demo store with it is a mistake, as is an address other
-/// machines reach without --allow-remote.
+/// `run --listen` serves until stopped, with no command; a command or a
+/// trial with it is a mistake, as is an address other machines reach
+/// without --allow-remote (the demo store may be served: `--demo`).
 #[test]
 fn run_listen_takes_no_command_and_stays_on_loopback() {
     let t = tempfile::tempdir().unwrap();
     for args in [
         &["run", "--listen", "--", "true"][..],
         &["run", "--listen", "--trial"],
-        &["run", "--listen", "--demo"],
         &["run", "--allow-remote", "--", "true"],
         &[
             "run",
@@ -1313,7 +1312,7 @@ fn a_run_recorded_with_o_has_its_lines_read_while_it_is_the_file_it_wrote() {
         .find(|l| l.starts_with("next: make the change above"))
         .unwrap_or_default()
         .to_string();
-    assert!(next.contains("then run `sonde run --demo"), "{next}");
+    assert!(next.contains("then run `sonde run -e demo"), "{next}");
     assert!(next.contains("before-2.sonde"), "{next}");
     let code = |file: &Path| -> Option<String> {
         let j: serde_json::Value = serde_json::from_str(&stdout(&sonde(
@@ -3169,7 +3168,7 @@ fn check_init_names_the_action_at_this_major_version() {
     );
     // the command as one YAML string (`a: b` no mapping), the store too
     assert!(
-        stderr(&c).contains("          run: \"sh get.sh\"\n          run-args: \"--demo\"\n"),
+        stderr(&c).contains("          run: \"sh get.sh\"\n          run-args: \"-e demo\"\n"),
         "{}",
         stderr(&c)
     );
@@ -4159,7 +4158,7 @@ fn a_run_written_elsewhere_is_in_its_programs_history_and_verify_writes_beside_i
     let j: serde_json::Value = serde_json::from_str(&stdout(&shown)).unwrap();
     let verify = j["verify"].as_str().unwrap();
     assert!(
-        verify.starts_with("sonde run --demo --name job -o "),
+        verify.starts_with("sonde run -e demo --name job -o "),
         "{verify}"
     );
     // (quoted where the shell would need it: a Windows path)
@@ -4835,7 +4834,7 @@ fn the_comment_folds_the_fix_and_its_verdict_and_tightens_a_budget_bettered() {
     assert!(fold.contains("`job.py:"), "{fold}");
     assert!(fold.contains("```python\n"), "{fold}");
     assert!(fold.contains("s3.get_object("), "{fold}");
-    assert!(fold.contains("sonde run --verdict --demo -- "), "{fold}");
+    assert!(fold.contains("sonde run --verdict -e demo -- "), "{fold}");
     assert!(!fold.contains(" -o "), "{fold}");
     assert!(!worse.contains("Tighten the budget"), "{worse}");
     let better = md(&["check", "fixed.sonde", "--baseline", "unfixed.sonde"]);
@@ -5297,7 +5296,7 @@ fn verify_says_no_flag_the_command_takes_anyway_and_runs_names_the_program() {
     let shown = sonde(t.path(), &["show", first.to_str().unwrap(), "-f", "json"]);
     let j: serde_json::Value = serde_json::from_str(&stdout(&shown)).unwrap();
     let verify = j["verify"].as_str().unwrap();
-    assert!(verify.starts_with("sonde run --demo -o "), "{verify}");
+    assert!(verify.starts_with("sonde run -e demo -o "), "{verify}");
     assert!(!verify.contains("--name"), "{verify}");
     // the program's own time, and the column `runs` says it by
     assert!(
@@ -5313,4 +5312,32 @@ fn verify_says_no_flag_the_command_takes_anyway_and_runs_names_the_program() {
         .find(|l| l.contains("job1.sonde"))
         .unwrap_or_else(|| panic!("{table}"));
     assert!(row.contains(" job ") && !row.contains("demo-job"), "{row}");
+}
+
+/// `-e demo` is the built-in store wherever an endpoint is taken, started
+/// for the command with its buckets; a dry run's `--yes` finds its plan
+/// though the store's port is new each time.
+#[test]
+fn every_command_that_takes_an_endpoint_reaches_the_demo_store() {
+    let t = tempfile::tempdir().unwrap();
+    let uploads = sonde(t.path(), &["bucket", "uploads", "-e", "demo", "-b", "demo"]);
+    // two stale uploads: exit 4, and the next lines name the store as given
+    assert_eq!(uploads.status.code(), Some(4), "{}", stderr(&uploads));
+    assert!(
+        stdout(&uploads).contains("`sonde bucket abort-uploads -e demo -b demo"),
+        "{}",
+        stdout(&uploads)
+    );
+    let abort = ["bucket", "abort-uploads", "-e", "demo", "-b", "demo"];
+    assert_eq!(sonde(t.path(), &abort).status.code(), Some(4));
+    let yes = sonde(t.path(), &[&abort[..], &["--yes"]].concat());
+    assert_eq!(yes.status.code(), Some(0), "{}", stderr(&yes));
+    // its layouts have warnings to show (exit 4)
+    let layout = sonde(t.path(), &["layout", "-e", "demo", "-b", "demo-layouts"]);
+    assert_eq!(layout.status.code(), Some(4), "{}", stderr(&layout));
+    assert!(stdout(&layout).contains("SlateDB"), "{}", stdout(&layout));
+    let test = sonde(t.path(), &["endpoints", "test", "demo"]);
+    assert_eq!(test.status.code(), Some(0), "{}", stderr(&test));
+    let ran = sonde(t.path(), &["run", "-e", "demo", "--", "true"]);
+    assert_eq!(ran.status.code(), Some(0), "{}", stderr(&ran));
 }

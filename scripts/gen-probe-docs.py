@@ -16,7 +16,7 @@ out = ["# Compatibility probes", "",
 out += [f"| `{m['id']}` | {m['category']} | {cell(m['title'])} | {cell(m['awsBehavior'])} | {', '.join(needs.get(n, n) for n in m['needs'])} |"
         for m in catalog]
 out += ["", "## The demo store", "",
-        "The built-in store (`-e demo`, [cli.md](cli.md#look-at-stores)) answers every probe as S3 does, so a fix or a trial",
+        "The built-in store (`-e demo`, [cli.md](cli.md#common)) answers every probe as S3 does, so a fix or a trial",
         "checked on it holds on S3; `crates/probes/tests/demo-verdicts.txt` keeps it so. Its one difference: `sse-c` differs,",
         "as it is plain HTTP and takes SSE-C there (S3 refuses SSE-C over HTTP), so that a program using it can run on it; the",
         "key is required and checked as on S3. `checksum.crc64nvme.mpu-composite` and `express.append` are unsupported, as on",

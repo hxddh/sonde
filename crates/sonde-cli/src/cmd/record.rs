@@ -26,7 +26,8 @@ pub use super::show::{ShowArgs, show, summary_on_stderr};
 
 #[derive(Args, Clone)]
 pub struct Recording {
-    /// The endpoint requests go to (default: --url, or the only one configured).
+    /// The endpoint requests go to (default: --url, or the only one
+    /// configured); `demo` is the built-in store.
     #[arg(long, short = 'e')]
     pub(super) endpoint: Option<String>,
     /// What the program may do to the store: `allow` lets everything
@@ -473,13 +474,12 @@ pub(super) fn kinds_table(
 }
 
 /// The store a run was recorded against, as `sonde run` is told it again:
-/// `--demo`, `--url URL` (a run against a URL given so, its query left
+/// `--url URL` (a run against a URL given so, its query left
 /// out; with `--path-style` and `--ca-file FILE` when it was reached so),
 /// else `-e NAME`. None for a run of no endpoint (an import).
 pub(super) fn store_args(h: &RunHeader) -> Option<String> {
     match h.endpoint.as_str() {
         "" => None,
-        "demo" => Some("--demo".into()),
         super::ADHOC => {
             let url = super::check::url_shown(&h.url);
             (!url.is_empty()).then(|| {
@@ -1134,7 +1134,7 @@ mod tests {
             .as_deref(),
             Some("--url http://127.0.0.1:9000/")
         );
-        assert_eq!(store_args(&h("demo", "")).as_deref(), Some("--demo"));
+        assert_eq!(store_args(&h("demo", "")).as_deref(), Some("-e demo"));
         assert_eq!(
             store_args(&h("prod", "https://s3")).as_deref(),
             Some("-e prod")

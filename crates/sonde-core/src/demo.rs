@@ -2078,8 +2078,26 @@ fn list(bucket: &str, b: &Bucket, q: &BTreeMap<String, String>) -> Resp {
     xml(out)
 }
 
-/// Adds the demo endpoint (`demo`) to `sonde`, starting the server.
+/// The id the built-in store goes by: `-e demo` wherever an endpoint is
+/// taken (an endpoint configured under that id is that one instead).
+pub const ID: &str = "demo";
+
+/// Adds the demo endpoint ([`ID`]) to `sonde`, starting the server.
 pub async fn install(s: &crate::Sonde) -> Result<crate::EndpointView, String> {
+    builtin(s)
+}
+
+/// The built-in store's name, as endpoints list it.
+const NAME: &str = "Demo (built-in)";
+
+/// Whether `e` is the built-in store (not an endpoint configured as `demo`).
+pub fn is_builtin(e: &crate::EndpointConfig) -> bool {
+    e.id == ID && e.name == NAME
+}
+
+/// [`install`], from code that does not wait: the server starts on a
+/// thread of its own, so nothing here is awaited.
+pub fn builtin(s: &crate::Sonde) -> Result<crate::EndpointView, String> {
     // The server lives on a thread (and a runtime) of its own: it outlasts
     // whichever runtime asked for it first.
     static SERVER: std::sync::OnceLock<Result<DemoServer, String>> = std::sync::OnceLock::new();
@@ -2116,13 +2134,8 @@ pub async fn install(s: &crate::Sonde) -> Result<crate::EndpointView, String> {
         })
         .as_ref()
         .map_err(|e| e.clone())?;
-    let mut e = crate::EndpointConfig::new(
-        "demo",
-        "Demo (built-in)",
-        &server.url(),
-        "us-east-1",
-        crate::Vendor::Other,
-    );
+    let mut e =
+        crate::EndpointConfig::new(ID, NAME, &server.url(), "us-east-1", crate::Vendor::Other);
     e.path_style = true;
     e.credentials = crate::CredentialSource::Static {
         access_key_id: "AKIADEMODEMODEMO0000".into(),

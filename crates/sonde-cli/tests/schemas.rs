@@ -1395,7 +1395,7 @@ async fn every_json_output_is_as_its_schema_says() {
             )
             .await;
         holds("check-init", &init);
-        assert_eq!(init["runArgs"], "--demo", "{init}");
+        assert_eq!(init["runArgs"], "-e demo", "{init}");
         assert!(
             !init["command"].as_str().unwrap().contains("<your command>"),
             "{init}"

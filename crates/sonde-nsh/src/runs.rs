@@ -243,7 +243,6 @@ fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
     let command = h.command.clone().unwrap_or_else(|| "<your command>".into());
     let store = match h.endpoint.as_str() {
         "" => None,
-        "demo" => Some("--demo".to_string()),
         // a store given by its URL: the runner's own, from the repository's
         // variables, reached as this run reached it
         "adhoc" => {
