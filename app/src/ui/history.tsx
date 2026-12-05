@@ -1,10 +1,11 @@
-// A program over its runs: the same command run again and again, each run's
-// requests, waiting, cost and warnings, its baseline, and this run held to it.
+// A run's History: did the change work? This run held to what holds its
+// program (CI), against the run before (or its baseline: two runs compared,
+// their charts inline), under faults, and the program over its runs.
 
 import { effect, List, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { DatePicker, DiffView, TextView } from "nsh/base";
 import { now } from "../clock";
-import { bytes, count, date, day, duration, factor, hm } from "../format";
+import { bytes, count, date, day, duration, factor, hm, moments } from "../format";
 import { t } from "../i18n";
 import { say } from "../phrases";
 import { scenarioLabel, trialDone } from "../trials";
@@ -14,9 +15,11 @@ import { api } from "../native";
 import { copy, offerCommands, report, runsChanged, runsTick } from "../store";
 import type { CodeChange, GitStamp, HeldBy, ProgramHistory, RunPoint, Trial } from "../types";
 import { Icon } from "./icon";
-import { ModalBody, Actions, Await, Badge, Button, Card, CONTROL, Disclosure, Empty, ICON, ListRow, Modal, Muted, Notice, PageHeader, POPUP, POPUP_MOTION, Section, SimpleTable, Title, textual, SIZES, TEXT } from "./kit";
+import { ModalBody, Actions, Await, Badge, Button, Card, Choice, CONTROL, Disclosure, Empty, ICON, ListRow, Modal, Muted, Notice, PageHeader, POPUP, POPUP_MOTION, Section, SimpleTable, Title, textual, SIZES, TEXT, WIDTH } from "./kit";
 import { cost, RunTrend } from "./plots";
 import { programOf, scrubCommand } from "./runview";
+import { Comparison } from "./compare";
+import { runName } from "./manage";
 
 export { scenarioLabel };
 
@@ -371,7 +374,35 @@ export function notSurvived(trials: Trial[]): string[] | undefined {
   return names.length ? names : undefined;
 }
 
-export function HistoryPane(props: { path: string; onOpen?: (path: string) => void; /** "Run trials again": the trial's plan, the scenarios to tick at first */ onTrials?: (only?: string[]) => void }) {
+/** The runs a run can be compared with on its History, newest first: the run before, the baseline, the program's
+ * other runs up to it, and one a link asked for (a replay) — each said by what it is and when it ran. */
+export function againstItems(path: string, x: ProgramHistory | null | undefined, asked: string | null, previous: string | null): { value: string; title: string }[] {
+  const runs = (x?.runs ?? []).filter((r) => r.path !== path).reverse();
+  const when = moments(runs.map((r) => r.created));
+  const said = (p: string, created: string | undefined, name?: string) => {
+    const at = created ? when(created) : "";
+    if (p === previous) return t("history.againstBefore", { when: at });
+    if (p === x?.baseline) return t("history.againstBaseline", { when: at });
+    return t("history.againstRun", { name: name ?? at, when: at });
+  };
+  const items = runs.map((r) => ({ value: r.path, title: said(r.path, r.created) }));
+  if (asked && asked !== path && !items.some((i) => i.value === asked)) {
+    const info = (() => {
+      try {
+        return api.runs.list().find((r) => r.path === asked);
+      } catch {
+        return undefined;
+      }
+    })();
+    items.unshift({ value: asked, title: said(asked, info?.created, info ? runName(info) : undefined) });
+  }
+  return items;
+}
+
+/** A run's History: did the change work? What holds the program and whether this run passed (CI), what changed
+ * against the run before (or the baseline, or a run a link asked for: its charts inline), how it stood under faults,
+ * and its program's trends where there are three runs or more to draw. */
+export function HistoryPane(props: { path: string; onOpen?: (path: string) => void; /** "Run trials again": the trial's plan, the scenarios to tick at first */ onTrials?: (only?: string[]) => void; /** the run it is compared with (null: none) */ against?: string | null; /** the program's run before this one */ previous?: string | null; /** another chosen to compare with */ onAgainst?: (path: string) => void }) {
   // the program's own budget, where its project gives one
   const budget = () => {
     try {
@@ -438,60 +469,104 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
     const r = range();
     return r ? `${r[0] ? day(`${r[0]}T12:00:00`) : "…"} – ${r[1] ? day(`${r[1]}T12:00:00`) : "…"}` : t("history.allRuns");
   };
+  /** A trend is drawn of three runs or more: of two, the comparison says it. */
+  const TREND_LEAST = 3;
+  const history = () => (h.error() ? null : (h() ?? null));
+  const items = () => againstItems(props.path, history(), props.against ?? null, props.previous ?? null);
+  const trials = () => (history()?.trials?.length ?? 0) > 0 || liveTrial()?.path === props.path;
+  // nothing to say yet: one run of a program, no trial, nothing holding it
+  const alone = () => {
+    const x = history();
+    return !props.against && !trials() && (!x || (x.runs.length < 2 && !x.check && !x.since));
+  };
+  const picker = () => (
+    <DatePicker
+      range
+      value={range()}
+      onChange={({ value }) => range.set(Array.isArray(value) ? value : null)}
+      cleanable
+      presets={[
+        { label: t("history.last7"), value: [daysAgo(7), daysAgo(0)] },
+        { label: t("history.last30"), value: [daysAgo(30), daysAgo(0)] },
+      ]}
+      accessibilityLabel={t("history.range")}
+      align="end"
+      offset={4}
+      popupClass={`${POPUP} p-2 ${POPUP_MOTION.class}`}
+      popupStartingClass={POPUP_MOTION.starting}
+      popupEndingClass={POPUP_MOTION.ending}
+      contentClass="flex-row gap-2"
+      presetsClass="gap-1"
+      presetClass={`rounded-(--radius-sm) px-2 py-1 ${TEXT.small} hover:bg-muted`}
+      itemClass={`size-8 items-center justify-center rounded-(--radius-sm) ${TEXT.small} hover:bg-muted selected:bg-primary selected:text-primary-foreground`}
+      trigger={
+        // a small outline button
+        <View testID="history-range" class={CONTROL.trigger}>
+          <Icon name="calendar-clock" />
+          <Text class={TEXT.small}>{rangeText()}</Text>
+          <Icon name="chevron-down" size={ICON.small} />
+        </View>
+      }
+    />
+  );
   return (
-    // asked again (a baseline set), what is shown stays until the answer is in
-    <Await loading={h.loading() && !h()} error={h.error()} retry={() => h.refetch()}>
-      <If when={h()} else={<Empty icon="list-clock" text={t("history.none")} />}>
+    <Scroll testID="history-pane" class="min-h-0 flex-1" contentClass="gap-6 pb-4 pr-2">
+      {/* the command is the run's header, over this pane: not said again */}
+      <PageHeader title={t("history.question")}>
+        {/* one button, its words the action: set, or (already the baseline) clear */}
+        {/* a run written elsewhere (`-o`) and listed here can be one too, as `check --set-baseline` makes it */}
+        <If when={history()}>
+          <Button small variant="outline" icon={isBase() ? "x" : "check"} label={isBase() ? t("history.clearBaseline") : t("history.makeBaseline")} tip={isBase() ? t("history.isBaseline") : undefined} onPress={toggle} testID="history-baseline" />
+        </If>
+      </PageHeader>
+      {/* asked again (a baseline set), what is shown stays until the answer is in */}
+      <Await loading={h.loading() && !h()} error={h.error()} retry={() => h.refetch()}>
+        <If when={history()}>
+          {(x) => (
+            <View class="gap-3">
+              {/* the CI loop: what holds the program (or how to start it), and whether this run passed */}
+              <If when={x().ci || x().project !== undefined}>
+                <HeldLine h={x()} />
+              </If>
+              <If when={x().check}>
+                <Verdicts h={x()} path={props.path} />
+              </If>
+              <If when={x().since}>
+                <SinceRow h={x()} />
+              </If>
+            </View>
+          )}
+        </If>
+      </Await>
+      {/* what changed: against the run before (or the baseline, or another run), its charts inline */}
+      <If when={props.against}>
+        {(b) => (
+          <Section
+            testID="history-compare"
+            title={t("history.changed")}
+            plain
+            action={
+              <If when={items().length > 1 && props.onAgainst}>
+                <View class={WIDTH.long}>
+                  <Choice testID="history-against" value={b()} items={items()} onChange={(v) => props.onAgainst?.(v)} />
+                </View>
+              </If>
+            }
+          >
+            <Each of={[b()]} key={(p) => p}>
+              {(p) => <Comparison a={props.path} b={p()} />}
+            </Each>
+          </Section>
+        )}
+      </If>
+      <If when={trials()}>
+        <Trials trials={history()?.trials ?? []} path={props.path} onOpen={props.onOpen} onTrials={props.onTrials} />
+      </If>
+      {/* the program over its runs: a trend where there are three or more to draw */}
+      <If when={history() && history()!.runs.length >= TREND_LEAST ? history() : null}>
         {(x) => (
-          <Scroll testID="history-pane" class="min-h-0 flex-1" contentClass="gap-4 pb-4 pr-2">
-            {/* the command is the run's header, over this pane: not said again; the dashed line said where one is drawn */}
-            <PageHeader title={t("history.title", { n: x().runs.length })} subtitle={!textual() && x().baseline && x().runs.length > 1 && shown(x()).runs.length > 0 ? t("history.hint") : undefined}>
-              <DatePicker
-                range
-                value={range()}
-                onChange={({ value }) => range.set(Array.isArray(value) ? value : null)}
-                cleanable
-                presets={[
-                  { label: t("history.last7"), value: [daysAgo(7), daysAgo(0)] },
-                  { label: t("history.last30"), value: [daysAgo(30), daysAgo(0)] },
-                ]}
-                accessibilityLabel={t("history.range")}
-                align="end"
-                offset={4}
-                popupClass={`${POPUP} p-2 ${POPUP_MOTION.class}`}
-                popupStartingClass={POPUP_MOTION.starting}
-                popupEndingClass={POPUP_MOTION.ending}
-                contentClass="flex-row gap-2"
-                presetsClass="gap-1"
-                presetClass={`rounded-(--radius-sm) px-2 py-1 ${TEXT.small} hover:bg-muted`}
-                itemClass={`size-8 items-center justify-center rounded-(--radius-sm) ${TEXT.small} hover:bg-muted selected:bg-primary selected:text-primary-foreground`}
-                trigger={
-                  // a small outline button, as the baseline's beside it
-                  <View testID="history-range" class={CONTROL.trigger}>
-                    <Icon name="calendar-clock" />
-                    <Text class={TEXT.small}>{rangeText()}</Text>
-                    <Icon name="chevron-down" size={ICON.small} />
-                  </View>
-                }
-              />
-              {/* one button, its words the action: set, or (already the baseline) clear */}
-              {/* a run written elsewhere (`-o`) and listed here can be one too, as `check --set-baseline` makes it */}
-              <Button small variant="outline" icon={isBase() ? "x" : "check"} label={isBase() ? t("history.clearBaseline") : t("history.makeBaseline")} tip={isBase() ? t("history.isBaseline") : undefined} onPress={toggle} testID="history-baseline" />
-            </PageHeader>
-            {/* the CI loop: what holds the program (or how to start it) */}
-            <If when={x().ci || x().project !== undefined}>
-              <HeldLine h={x()} />
-            </If>
-            <If when={x().check}>
-              <Verdicts h={x()} path={props.path} />
-            </If>
-            <If when={(x().trials?.length ?? 0) > 0 || liveTrial()?.path === props.path}>
-              <Trials trials={x().trials ?? []} path={props.path} onOpen={props.onOpen} onTrials={props.onTrials} />
-            </If>
-            <If when={x().since}>
-              <SinceRow h={x()} />
-            </If>
-            <If when={shown(x()).runs.length > 0 && x().runs.length > 1} else={<Empty compact text={x().runs.length > 1 ? t("history.noneInRange") : t("history.none")} />}>
+          <Section testID="history-trends" title={t("history.title", { n: x().runs.length })} description={!textual() && x().baseline && shown(x()).runs.length > 0 ? t("history.hint") : undefined} plain action={picker()}>
+            <If when={shown(x()).runs.length >= TREND_LEAST} else={<Empty compact text={t("history.noneInRange")} />}>
               <If
                 when={!textual()}
                 else={<SimpleTable columns={[t("column.time"), t("figure.requests"), t("profile.waiting"), t("profile.cost")]} rows={shown(x()).runs.map((r) => [date(r.created), n(r.requests), duration(r.waitingMs), cost(r.cost, r.currency)])} />}
@@ -513,9 +588,12 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
                 </View>
               </If>
             </If>
-          </Scroll>
+          </Section>
         )}
       </If>
-    </Await>
+      <If when={alone() && !h.loading()}>
+        <Empty icon="list-clock" text={t("history.none")} />
+      </If>
+    </Scroll>
   );
 }

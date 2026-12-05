@@ -516,23 +516,17 @@ for (const v of variants) {
       await app.keyboard.press("mod+b");
       await app.waitFor("id:sidebar");
     }
-    // the same program run twice, before and after its fix: the committed run after it against the one before
+    // the same program run twice, before and after its fix: did it work? The committed run after it, on its History,
+    // against the one before (the headline's since pressed where it is shown, else the History tab)
     await fixture();
-    // (by "Since the run before"'s Compare where it is shown: the same two runs, and no menu opened from a menu, which
-    // macOS's test bridge lists but cannot choose from; else Compare's menu, the program's run before the fix)
-    if (app.shows("id:since-compare")) await app.press("id:since-compare");
-    else {
-      await act("compare-open", "Compare…", "对比…");
-      const labels = await menuItems();
-      const run = labels.find((l) => l.includes("nightly-report"));
-      if (!run) throw new Error(`Compare… offers no other run of nightly-report.sh (tests/fixtures/runs): ${labels.join(" | ")}`);
-      await chooseFrom(() => act("compare-open", "Compare…", "对比…"), run);
-    }
+    if (app.shows("id:since-run")) await app.press("id:since-run");
+    else await app.press("id:run-pane-mode-runs");
+    await app.waitFor("id:history-pane", { timeout: 10000 });
     await app.waitFor("id:run-change", { timeout: 10000 });
     // (the two runs' profiles arrive after the change: a picture taken at once showed the charts empty)
     await app.waitFor("id:compare-by-kind", { timeout: 10000 });
     await charts("03p-compare");
-    await app.press("id:compare-back");
+    await app.press("id:run-pane-mode-operations");
 
     // will it work on another store: On another store… (in ⋯) says what its replay would send first
     await app.waitFor("id:run-more", { timeout: 10000 });

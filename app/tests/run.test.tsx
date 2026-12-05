@@ -271,7 +271,9 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
   await app.press("id:replay-run");
   // one way out: while it runs, its Cancel cancels nothing, so it is dimmed (a replay this small may be over already)
   expect(!app.shows("id:replay-cancel") || !app.enabled("id:replay-cancel")).toBe(true);
+  // the two compared on the run's History
   await app.waitFor("id:compare", { timeout: 60000 });
+  expect(app.shows("id:history-pane")).toBe(true);
   await app.waitFor("text:2 requests compared: 2 the same");
   // what it relies on, and how that store answered; each store's request cost
   await app.waitFor("id:compare-relies");
@@ -480,24 +482,8 @@ test("a run's time: where it went, and two runs before and after", async () => {
     expect(app.shows("id:cost-over-time")).toBe(true);
     expect(app.shows("label:/^Requests .* · egress .* if read from outside the region · stored .* a month$/")).toBe(true);
   }
-  // the operations sort by how long they took
-  await app.press("id:run-pane-mode-operations");
-  await app.waitFor("id:operations", { timeout: 5000 });
-  // compared with another run: before and after
-  await runAction(app, "Compare…");
-  // another program's runs are under their own heading, and say so once compared
-  const run = app.menu()!.map((m) => m.label).find((l) => l.startsWith("Other programs > curl"))!;
-  await app.chooseMenuItem(run);
-  await app.waitFor("id:compare");
-  await app.waitFor("id:run-change", { timeout: 10000 });
-  // no tiles: the charts' sentences carry the figures before → after (the requests and the time each took first)
-  await app.waitFor("id:compare-by-kind", { timeout: 10000 });
-  expect(app.shows("id:compare-figures")).toBe(false);
-  expect(app.shows("text:/^172 → [\\d,]+ requests, /")).toBe(true);
-  expect(app.shows("text:/Request cost /")).toBe(true);
-  expect(app.shows("id:compare-signals")).toBe(false);
-  expect(app.shows("id:other-program")).toBe(true);
-  expect(app.shows("text:/^Gone · /")).toBe(false);
+  // two runs are compared on a run's History, not from a menu of its own (35.0)
+  expect((await runMenu(app)).some((l) => l.startsWith("Compare"))).toBe(false);
 });
 
 test("a program over its runs: history, a baseline, and the flows of its requests", async () => {
@@ -512,15 +498,25 @@ test("a program over its runs: history, a baseline, and the flows of its request
   }
   await app.press("id:run-pane-mode-runs");
   await app.waitFor("id:history-pane", { timeout: 10000 });
-  // the runs of a stretch of days
-  expect(app.shows("id:history-range")).toBe(true);
-  expect(app.shows("text:/^This command over [2-9] runs$/")).toBe(true);
-  expect(app.shows("id:trend-requests")).toBe(true);
+  // did it work: against the run before, its charts inline (the same requests: said once, nothing drawn twice)
+  expect(app.shows("text:Did it work?")).toBe(true);
+  await app.waitFor("id:history-compare", { timeout: 10000 });
+  await app.waitFor("id:run-change", { timeout: 10000 });
+  expect(app.shows("id:compare-back")).toBe(false);
+  // of two runs, no trend: the comparison says it (a trend is drawn of three or more)
+  expect(app.shows("id:trend-requests")).toBe(false);
+  expect(app.shows("id:history-range")).toBe(false);
   // (34.7) the CI loop's head: no sonde.toml holds the program, and the command that writes one is a press away
   expect(app.shows("text:No sonde.toml holds this program")).toBe(true);
   expect(app.shows("id:history-copy-init")).toBe(true);
-  // a cost written with its currency, as everywhere
-  expect(app.shows("text:/^[\\d.]+ USD per 1,000 runs$/")).toBe(true);
+  // a third run: its trends, the runs of a stretch of days, and what it is compared with a choice
+  await app.press("id:run-again");
+  await app.waitUntil(() => !app.shows("id:run-0 >> label:Live") && app.shows("id:run-again") && app.enabled("id:run-pane-mode-runs"), { timeout: 30000 });
+  await app.press("id:run-pane-mode-runs");
+  await app.waitFor("id:trend-requests", { timeout: 10000 });
+  expect(app.shows("text:/^This command over [3-9] runs$/")).toBe(true);
+  expect(app.shows("id:history-range")).toBe(true);
+  expect(app.shows("id:history-against")).toBe(true);
   await app.press("id:history-baseline");
   // a state has its verb as its label
   await app.waitFor("label:Clear baseline");
@@ -583,7 +579,7 @@ test("relative times read in the app's language", async () => {
 });
 
 
-test("run again from a run: the program after a change, the newest run, shown as itself (Compare is its since sentence's link)", async () => {
+test("run again from a run: the program after a change, the newest run, shown as itself (its History holds it against the run before)", async () => {
   const app = await demo();
   await app.type("id:run-command", sh.get("README.md"));
   // (the button follows the field a frame later)
@@ -592,8 +588,9 @@ test("run again from a run: the program after a change, the newest run, shown as
   await runView(app);
   // the Runs place has no list of programs beside its runs: a program over its runs is a run's History
   expect(app.shows("id:runs-by")).toBe(false);
-  // the run in a line: its time account without the counts its figures say, where most of it went in its tooltip
-  expect(app.shows("text:/^Time .*: your program's own .* · waiting on the store [^(·]*$/")).toBe(true);
+  // the run in a line: its time account (in its headline, or its tooltip under the verdict) without the counts its
+  // figures say; where most of it went in its tooltip
+  expect(app.shows("label:/Time .*: your program's own .* · waiting on the store /")).toBe(true);
   expect(app.shows("text:/indicative/")).toBe(false);
   await app.waitFor("id:run-again", { timeout: 10000 });
   const { api } = await import("../src/native");
@@ -734,9 +731,12 @@ test("the fix loop: a finding fixed by the next run is said fixed, with what it 
   // whole, where the pointer rests: the finding fixed with what it saved, then the figures
   // (the one fixed, named: what it was, then what it saved)
   expect(app.shows("label:/^Since the run before: fixed: demo\\/README\\.md was read 10 times.* — [^·]*(attributed|within noise)\\)? · Requests\\s10\\s→\\s1/")).toBe(true);
-  // pressed: the run's History, where the two are compared
+  // pressed: the run's History, where the two are compared: the finding fixed with its measured saving
   await app.press("id:since-run");
   await app.waitFor("id:history-pane", { timeout: 10000 });
+  await app.waitFor("id:run-change", { timeout: 10000 });
+  await app.waitFor("id:compare-finding-0");
+  expect(app.shows("id:compare-saved-0")).toBe(true);
   await app.press("id:run-pane-mode-operations");
   await app.waitFor("id:since-run", { timeout: 10000 });
   expect((await runMenu(app))[0]).toMatch(/from curl /);

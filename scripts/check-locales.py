@@ -123,6 +123,10 @@ for k in en:
 # release (a release's changelog says what went); a key here is one whose words still reach the reader.
 GONE: dict[str, str] = {
     "fix.compare": "35.0: the Since line's Compare link is the headline's press, which opens History",
+    "compare.open": "35.0: Compare… and its page are History's comparison (its Against choice)",
+    "compare.none": "35.0: Compare…'s menu is gone; History's Against lists the program's runs",
+    "compare.noRuns": "35.0: Compare…'s menu is gone; History's Against lists the program's runs",
+    "compare.otherPrograms": "35.0: Compare…'s menu is gone; History compares a run with its own program's",
 }
 
 

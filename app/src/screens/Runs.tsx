@@ -6,13 +6,13 @@
 // beside them that goes from an operation to its requests to one request in
 // full. When sonde ran the program, its Output tab lines its output up
 // beside the operations (its terminal, while it runs): choose one and the
-// other lights up. A run also shows as a timeline, replays on another endpoint, compares
-// with another run, and opens in a window of its own.
+// other lights up. A run also shows as a timeline, replays on another endpoint, is held
+// against the run before on its History (did the change work?), and opens in a window of its own.
 
 import { batch, cleanup, computed, effect, type JSX, keymap, resource, Scroll, signal, untracked, View, type ViewRef } from "nsh";
 import { ResizablePanel, ResizablePanelGroup, type DataTableRef } from "nsh/base";
 import { isAvailable, type MenuItem, Window } from "nsh/desktop";
-import { count, duration, moments } from "../format";
+import { count, duration } from "../format";
 import { t } from "../i18n";
 import { analysis } from "../analysis";
 import { pagedOperations } from "../paged";
@@ -21,7 +21,7 @@ import { applyDemoFix, isDemoJob } from "../demo";
 import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, notify, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
 import type { Diagnosis, FixEdit, LogLine, Observation, RunInfo, RunView, StatusPick } from "../types";
 import { FixEditDialog } from "../ui/fixedit";
-import { CompareView, ReplayDialog } from "../ui/compare";
+import { ReplayDialog } from "../ui/compare";
 import { iconSvg } from "../ui/icon";
 import { Await, BREAK, Button, Empty, IconButton, More, Notice, PanelHeader, popupMenu, Recoverable, Segmented, RunSkeleton, SidePanel, SIZES, SPLIT_HANDLE, SPLIT_GAP, PANE, windowFace, glideLayout } from "../ui/kit";
 import { Toaster } from "../ui/toast";
@@ -87,7 +87,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const prefix = signal<string | null>(null);
   // a caller chosen (Group by's row, a finding's line of code, a request's): the operations it sent a request of
   const caller = signal<string | null>(null);
-  const compareWith = signal<string | null>(null);
+  // the run History compares this one with, where a link asked for one (a replay); none: the run before
+  const against = signal<string | null>(null);
   const replaying = signal(false);
   const tryingFaults = signal(false);
   // the scenarios the trial dialog ticks at first (History's "Run trials again": what did not survive); none: every one
@@ -423,31 +424,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     chooseOperation(i);
     void popupMenu(operationActions(i));
   };
-  let compareButton: ViewRef | undefined;
   let moreButton: ViewRef | undefined;
-  const compareMenu = (anchor?: ViewRef) => {
-    const others = props.others().filter((s) => s.path !== props.path);
-    if (!isAvailable) return;
-    // runs of this program first; another program's under its own heading
-    const mine = info()?.program;
-    const same = others.filter((s) => mine && s.program === mine);
-    const rest = others.filter((s) => !same.includes(s));
-    // runs of other days by their date too
-    const when = moments([info()?.created, ...same.slice(0, 20).map((s) => s.created), ...rest.slice(0, 20).map((s) => s.created)]);
-    const item = (s: RunInfo) => ({ label: `${program(s.command) ?? s.endpoint} · ${when(s.created)} · ${count(s.requests)}`, onSelect: () => compareWith.set(s.path) });
-    void popupMenu(
-      [
-        ...(others.length
-          ? [
-              ...(same.length ? same.slice(0, 20).map(item) : [{ label: t("compare.noRuns"), disabled: true }]),
-              ...(rest.length ? ([{ type: "separator" }, { label: t("compare.otherPrograms"), submenu: rest.slice(0, 20).map(item) }] as MenuItem[]) : []),
-            ]
-          : [{ label: t("compare.none"), disabled: true }]),
-      ],
-      // under its button, or under ⋯ where it was chosen from there
-      anchor,
-    );
-  };
   const info = () => props.others().find((s) => s.path === props.path) ?? null;
   // the run's commands besides its one primary: behind ⋯, and in the palette while it is shown
   const runCommands = (): PlaceCommand[] => {
@@ -456,7 +433,6 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     return [
       // the same command under faults is asked first what will run (a trial is no run of its own)
       ...(tryable ? [{ id: "run-try", label: t("trial.try"), icon: "flask-conical" as const, disabled: !!running(), run: () => batch(() => { trialOnly.set(undefined); tryingFaults.set(true); }) }] : []),
-      ...(isAvailable ? [{ id: "compare-open", label: t("compare.open"), icon: "git-compare-arrows" as const, run: (anchor?: ViewRef) => compareMenu(anchor) }] : []),
       // the same requests on another store: will it work there? (one level, in ⋯ and the palette)
       { id: "run-another", label: t("compare.another"), icon: "repeat-2" as const, disabled: !!running(), run: () => replaying.set(true) },
     ];
@@ -547,7 +523,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     { value: "operations", title: t("runs.operations"), icon: "list-filter" as const },
     { value: "output", title: t("runs.output"), icon: "scroll-text" as const, disabled: !live() && !hasOutput(), why: t("runs.noOutput") },
     { value: "time", title: t("profile.pane"), icon: "chart-pie" as const },
-    { value: "runs", title: t("history.pane"), icon: "clock" as const, disabled: !hasRuns(), why: t("runs.noRuns") },
+    { value: "runs", title: t("history.pane"), icon: "clock" as const, disabled: !hasRuns() && !against(), why: t("runs.noRuns") },
   ];
 
   /** A finding whose fix is a tool of Buckets (incomplete uploads): that section, on the bucket and endpoint its requests went to. */
@@ -642,7 +618,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   );
   const body = (v: () => RunView) => {
     if (pane() === "time") return <TimePane view={v()} live={live()} groupBy={groupBy() === "none" ? null : (groupBy() as Exclude<GroupBy, "none">)} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} status={status()} onStatus={(x) => batch(() => (status.set(x), x !== null && pane.set("operations")))} latency={latency()} onLatency={(x) => batch(() => (latency.set(x), x !== null && pane.set("operations")))} prefix={prefix()} onPrefix={(x) => batch(() => (prefix.set(x), x !== null && pane.set("operations")))} onCaller={chooseCaller} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} />;
-    if (pane() === "runs" && !v().trial) return <HistoryPane path={props.path} onOpen={open} onTrials={(only) => batch(() => { trialOnly.set(only); tryingFaults.set(true); })} />;
+    if (pane() === "runs" && !v().trial) return <HistoryPane path={props.path} onOpen={open} onTrials={(only) => batch(() => { trialOnly.set(only); tryingFaults.set(true); })} against={against() ?? since()?.previous ?? null} previous={since()?.previous ?? null} onAgainst={(p) => against.set(p)} />;
     // a run that ended having sent nothing, whichever way it was opened: how to point its program at sonde
     if (!live() && v().operationsTotal === 0) return <NoRequests command={v().header.command ?? ""} endpoint={v().header.endpoint} last={lastRun()?.path === props.path ? lastRun() : null} />;
     // Output: the program's output (its terminal, while it runs) beside the operations, each lighting up the other
@@ -734,7 +710,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const clearFilter = () => batch(() => (filter.set(null), stretch.set(null), kind.set(null), failedIn.set(null), status.set(null), latency.set(null), prefix.set(null), caller.set(null)));
   const filtered = () => filterNote() !== null;
   // Escape lets it go where nothing else has Escape: no dialog, no inspector, no comparison open
-  const escapes = () => filtered() && !inspecting() && !compareWith() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
+  const escapes = () => filtered() && !inspecting() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
   // (heard wherever the focus is, before a focused view's own Escape, and passed on to it: on Linux the keyboard
   // rests in a field, FocusRest, when no other has it, and the operations table may have it as a pane opens)
   keymap.bind("escape", () => void (untracked(escapes) && clearFilter()), { when: "always", passThrough: true, overFocused: true });
@@ -745,7 +721,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // its Reload. (The app's own run, recorded now, grows by its tick; one it finished does not change.)
   const follows = () => !live() && (!!view()?.external || !!info()?.elsewhere || !info());
   /** Nothing chosen, narrowed, grouped or open over the run: reading it again moves nothing under its reader. */
-  const atRest = () => !filtered() && !inspecting() && groupBy() === "none" && !compareWith() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
+  const atRest = () => !filtered() && !inspecting() && groupBy() === "none" && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
   /** The file is another than the view's, and not read again yet: said, with its Reload. */
   const moved = signal(false);
   // the version asked for last, and one seen once, waiting to be seen again (a file still being written moves on)
@@ -896,7 +872,6 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
         }
       >
         {(v) => (
-          <If when={compareWith()} else={
             <If
               when={beside()}
               else={
@@ -917,13 +892,6 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
                 </If>
               </ResizablePanelGroup>
             </If>
-          }>
-            {(other) => (
-              <View class="flex-1 px-4 py-4">
-                <CompareView a={props.path} b={other()} onClose={() => compareWith.set(null)} />
-              </View>
-            )}
-          </If>
         )}
       </If>
       <FixEditDialog
@@ -958,9 +926,9 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
         onClose={() => replaying.set(false)}
         onDone={(replay) => {
           runsChanged();
-          // a run's own window goes to the replay; the main window stays, comparing
+          // the two compared on the run's History (a run's own window: the replay in the main window too)
           if (props.inWindow) props.onOpen?.(replay);
-          compareWith.set(replay);
+          batch(() => (against.set(replay), pane.set("runs")));
         }}
       />
     </View>

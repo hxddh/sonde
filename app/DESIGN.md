@@ -214,7 +214,10 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
     (`axisName`), a path at its start (`tail`); an operation's name in a table is cut in its middle by the text
     itself (`ellipsis-middle`), never at its end.
 - **Nothing appears and goes.** What a place may show has its room from the start: a run's four tabs (Output is
-  dimmed for a run with none, History for a run that has none; neither goes). A value arrives in its place; the
+  dimmed for a run with none, History for a run that has none; neither goes). **History asks "did it work?"**: what
+  holds the program and whether this run passed (CI), what changed against the run before — or the baseline, or a
+  run a link asked for (a replay) — its charts inline, how it stood under faults, then the program's trends where
+  there are three runs or more (of two, the comparison says it). There is no page of its own for two runs. A value arrives in its place; the
   layout does not change to make it. Operations is the same on every run (the strip, what stands out, the
   operations: every Time chart is kept); Output is the output beside the operations (its terminal, while the program
   runs; the inspector comes in from the edge there); Group by is the operations' title, and says it is on over them.
@@ -281,7 +284,7 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
   typed confirmation, Start recording. Adding, opening, downloading and scanning again
   are outline or ghost.
 - `…` ends a command exactly when it asks something more before it acts: a dialog, a sheet, a menu or a window
-  that needs input (Add endpoint…, Compare…, On another store…, Rename…, Delete…). A command that
+  that needs input (Add endpoint…, On another store…, Rename…, Delete…). A command that
   acts at once, or only shows something, has none (Open in a window, Share as a web page, Versions, Measure, Show
   code change). A state has its verb as its label ("Clear baseline", not "Baseline ✓ — clear").
 - Secondary commands live in a visible menu (`⋯`) or a context menu, and every one has
@@ -289,7 +292,7 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
 - **One header pattern.** A run's header is its command (one line, regular mono, cut in its middle; where and when it
   ran in its tooltip), then one primary (Run again, an outline while a diagnosis's Apply shows in the inspector; Stop while its
   program runs) and `⋯` — where and when it ran
-  first, then Try under faults…, Compare… and On another store…, also in the palette's "This run". Every Buckets section opens on the same
+  first, then Try under faults… and On another store…, also in the palette's "This run". Every Buckets section opens on the same
   head (`ToolBar`): its scope (the bucket and prefix; its tab above it names the section), its actions at the end,
   each also in the palette and on its shortcut
   (`⇧⌘R` scans again everywhere); the title bar says the place only, and nothing repeats it.
@@ -337,7 +340,7 @@ constants): every constant a chart is drawn with is exported from `system.tsx` a
   reckon, says "of the whole run". A slice or stretch where no request began does not become the stretch.
   A sentence that states a percentile of fewer than twenty requests carries the tile's mark ("· of only 8
   requests"), over the stretch it is of.
-- **One frame** (`Chart`), used by every chart — the Time pane's, Capacity's, Compare's, the trends, the
+- **One frame** (`Chart`), used by every chart — the Time pane's, Capacity's, History's comparison, the trends, the
   waterfall, the shared page: a card with the question as its title, a sentence that answers it
   (two lines at most, the whole of it in the title's popover), an act at the title's end (`action`: the timeline's let-go), the plot, its `legend`, and `empty` said in
   the plot's room. A card is as high as its content: a chart of two bars is not stretched to its neighbour's
