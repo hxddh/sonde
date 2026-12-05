@@ -84,190 +84,215 @@ pub(super) fn spans(
 ) -> Vec<Record> {
     let mut out = Vec::new();
     for rs in doc["resourceSpans"].as_array().into_iter().flatten() {
-        let resource = attributes(&rs["resource"]["attributes"]);
-        let of_resource = |k: &str| {
-            resource
+        let resource = Resource::of(&rs["resource"]);
+        // (`instrumentationLibrarySpans` before OTLP 0.15; a document with
+        // both, which no exporter writes, has both read)
+        let scopes = ["scopeSpans", "instrumentationLibrarySpans"]
+            .into_iter()
+            .flat_map(|k| rs[k].as_array().into_iter().flatten());
+        for span in scopes.flat_map(|s| s["spans"].as_array().into_iter().flatten()) {
+            out.extend(span_of(span, &resource, malformed, other, hosts));
+        }
+    }
+    out
+}
+
+/// What of a span's resource its requests say: the service that sent
+/// them, and the region it ran in.
+#[derive(Default)]
+pub(super) struct Resource {
+    service: Option<String>,
+    region: Option<String>,
+}
+
+impl Resource {
+    /// Of a `resource` (`{"attributes": […]}`).
+    pub(super) fn of(resource: &Value) -> Resource {
+        let attrs = attributes(&resource["attributes"]);
+        let of = |k: &str| {
+            attrs
                 .iter()
                 .find(|(key, _)| *key == k)
                 .map(|(_, v)| v.clone())
         };
-        let service = of_resource("service.name");
-        // (`instrumentationLibrarySpans` before OTLP 0.15)
-        let scopes = rs["scopeSpans"]
-            .as_array()
-            .or_else(|| rs["instrumentationLibrarySpans"].as_array());
-        for span in scopes
-            .into_iter()
-            .flatten()
-            .flat_map(|s| s["spans"].as_array().into_iter().flatten())
-        {
-            let attrs = attributes(&span["attributes"]);
-            let get = |keys: &[&str]| {
-                keys.iter().find_map(|k| {
-                    attrs
-                        .iter()
-                        .find(|(key, _)| key == k)
-                        .map(|(_, v)| v.as_str())
-                        .filter(|v| !v.is_empty())
-                })
-            };
-            let s3 = get(&["rpc.system"]) == Some("aws-api")
-                && get(&["rpc.service"]).is_some_and(|s| s.eq_ignore_ascii_case("s3"));
-            if !s3 {
-                *other += 1;
-                continue;
-            }
-            let (Some(start), end) = (
-                nanos(&span["startTimeUnixNano"]),
-                nanos(&span["endTimeUnixNano"]),
-            ) else {
-                *malformed += 1;
-                continue;
-            };
-            let time = DateTime::<Utc>::from_timestamp(
-                (start / 1_000_000_000) as i64,
-                (start % 1_000_000_000) as u32,
-            );
-            let Some(time) = time else {
-                *malformed += 1;
-                continue;
-            };
-            let ms = end
-                .filter(|e| *e >= start)
-                .map_or(0.0, |e| (e - start) as f64 / 1e6);
-            // the operation: rpc.method, else the span's name (`S3.GetObject`)
-            let span_name = span["name"].as_str().unwrap_or("");
-            let operation = get(&["rpc.method"]).map(String::from).unwrap_or_else(|| {
-                span_name
-                    .rsplit(['.', '/', ' '])
-                    .next()
-                    .unwrap_or(span_name)
-                    .to_string()
-            });
-            let url = get(&["url.full", "http.url"]).and_then(|u| reqwest::Url::parse(u).ok());
-            let method = get(&["http.request.method", "http.method"])
-                .map(str::to_ascii_uppercase)
-                .unwrap_or_else(|| method_of(&operation).to_string());
-            let bucket = get(&["aws.s3.bucket"]).map(String::from);
-            let key = get(&["aws.s3.key"]).map(String::from);
-            let mut query = url
-                .as_ref()
-                .and_then(|u| u.query())
-                .map(super::query_of)
-                .unwrap_or_default();
-            query.retain(|(k, _)| !sonde_proxy::PRESIGN_PARAMS.contains(&k.as_str()));
-            for (attr, name) in [
-                ("aws.s3.upload_id", "uploadId"),
-                ("aws.s3.part_number", "partNumber"),
-            ] {
-                if let Some(v) = get(&[attr])
-                    && !query.iter().any(|(k, _)| k == name)
-                {
-                    query.push((name.to_string(), v.to_string()));
-                }
-            }
-            let status = get(&["http.response.status_code", "http.status_code"])
-                .and_then(|s| s.parse::<u16>().ok())
-                .filter(|s| (100..=999).contains(s));
-            // an error span with no status: no answer came (a timeout, the
-            // connection lost); else one that said nothing of it is answered
-            let error = span["status"]["code"].as_i64() == Some(2)
-                || span["status"]["code"].as_str() == Some("STATUS_CODE_ERROR");
-            let status = status.or((!error).then_some(200));
-            let mut r = super::record(time, &method, bucket, key, query, status, ms);
-            if !operation.is_empty() {
-                r.kind = operation.as_str().into();
-            }
-            // the store it went to
-            let host = get(&["server.address", "net.peer.name"])
-                .map(String::from)
-                .or_else(|| url.as_ref().and_then(|u| u.host_str().map(String::from)));
-            if let Some(h) = host.and_then(|h| super::store_host(&h, r.bucket.as_deref())) {
-                *hosts.entry(h).or_default() += 1;
-            }
-            if let Some(region) = get(&["aws.region", "cloud.region"])
-                .map(String::from)
-                .or_else(|| of_resource("cloud.region"))
-            {
-                r.rare_mut().region = Some(region.as_str().into());
-            }
-            r.rare_mut().request_id = get(&["aws.request_id"]).map(String::from);
-            if let Some(u) = &url {
-                let mut shown = u.clone();
-                shown.set_query(None);
-                r.rare_mut().url = shown.to_string();
-            }
-            // where in the program's code the call was made, else the
-            // service that made it, as an imported log's requester
-            let file = get(&["code.file.path", "code.filepath"]);
-            let line = get(&["code.line.number", "code.lineno"]);
-            let function = get(&["code.function.name", "code.function"]);
-            let mut headers = Vec::new();
-            if let (Some(f), Some(l)) = (file, line) {
-                let place = match function {
-                    Some(func) => format!("{f}:{l} {func}"),
-                    None => format!("{f}:{l}"),
-                };
-                headers.push(reqlog::Header::new(
-                    sonde_proxy::callers::CALLER_HEADER,
-                    place,
-                ));
-            } else {
-                r.rare_mut().requester = service.clone();
-            }
-            if let Some(ua) = get(&["user_agent.original", "http.user_agent"]) {
-                headers.push(reqlog::Header::new("user-agent", ua));
-            }
-            if let Some(src) = get(&["aws.s3.copy_source"]) {
-                headers.push(reqlog::Header::new("x-amz-copy-source", src));
-            }
-            r.lists_mut().request_headers = headers;
-            let size = |keys: &[&str]| get(keys).and_then(|v| v.parse::<u64>().ok());
-            r.request_bytes =
-                size(&["http.request.body.size", "http.request_content_length"]).into();
-            r.response_bytes =
-                size(&["http.response.body.size", "http.response_content_length"]).into();
-            // what failed: the store's error code, when the exception names
-            // one (`NoSuchKey`, `botocore.errorfactory.NoSuchKey`)
-            let exception = span["events"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|e| e["name"].as_str() == Some("exception"))
-                .find_map(|e| {
-                    attributes(&e["attributes"])
-                        .into_iter()
-                        .find(|(k, _)| *k == "exception.type")
-                        .map(|(_, v)| v)
-                });
-            let code = get(&["aws.s3.error_code", "error.type"])
-                .map(String::from)
-                .or(exception)
-                .map(|t| t.rsplit(['.', ':', '$']).next().unwrap_or(&t).to_string())
-                .filter(|c| {
-                    c.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-                        && c.chars().all(|c| c.is_ascii_alphanumeric())
-                });
-            match status {
-                Some(s) if s >= 300 => {
-                    if let Some(c) = code {
-                        r.rare_mut().error_body = Some(format!("<Error><Code>{c}</Code></Error>"));
-                    }
-                }
-                None => {
-                    let why = span["status"]["message"].as_str().unwrap_or("");
-                    r.rare_mut().transport_error = Some(if why.is_empty() {
-                        "no answer".to_string()
-                    } else {
-                        why.to_string()
-                    });
-                }
-                _ => {}
-            }
-            out.push(r);
+        Resource {
+            service: of("service.name"),
+            region: of("cloud.region"),
         }
     }
-    out
+}
+
+/// One span as a request, of `resource`: none when it is no call to S3
+/// (counted in `other`) or does not say when (in `malformed`).
+pub(super) fn span_of(
+    span: &Value,
+    resource: &Resource,
+    malformed: &mut usize,
+    other: &mut usize,
+    hosts: &mut std::collections::BTreeMap<String, usize>,
+) -> Option<Record> {
+    let attrs = attributes(&span["attributes"]);
+    let get = |keys: &[&str]| {
+        keys.iter().find_map(|k| {
+            attrs
+                .iter()
+                .find(|(key, _)| key == k)
+                .map(|(_, v)| v.as_str())
+                .filter(|v| !v.is_empty())
+        })
+    };
+    let s3 = get(&["rpc.system"]) == Some("aws-api")
+        && get(&["rpc.service"]).is_some_and(|s| s.eq_ignore_ascii_case("s3"));
+    if !s3 {
+        *other += 1;
+        return None;
+    }
+    let (Some(start), end) = (
+        nanos(&span["startTimeUnixNano"]),
+        nanos(&span["endTimeUnixNano"]),
+    ) else {
+        *malformed += 1;
+        return None;
+    };
+    let time = DateTime::<Utc>::from_timestamp(
+        (start / 1_000_000_000) as i64,
+        (start % 1_000_000_000) as u32,
+    );
+    let Some(time) = time else {
+        *malformed += 1;
+        return None;
+    };
+    let ms = end
+        .filter(|e| *e >= start)
+        .map_or(0.0, |e| (e - start) as f64 / 1e6);
+    // the operation: rpc.method, else the span's name (`S3.GetObject`)
+    let span_name = span["name"].as_str().unwrap_or("");
+    let operation = get(&["rpc.method"]).map(String::from).unwrap_or_else(|| {
+        span_name
+            .rsplit(['.', '/', ' '])
+            .next()
+            .unwrap_or(span_name)
+            .to_string()
+    });
+    let url = get(&["url.full", "http.url"]).and_then(|u| reqwest::Url::parse(u).ok());
+    let method = get(&["http.request.method", "http.method"])
+        .map(str::to_ascii_uppercase)
+        .unwrap_or_else(|| method_of(&operation).to_string());
+    let bucket = get(&["aws.s3.bucket"]).map(String::from);
+    let key = get(&["aws.s3.key"]).map(String::from);
+    let mut query = url
+        .as_ref()
+        .and_then(|u| u.query())
+        .map(super::query_of)
+        .unwrap_or_default();
+    query.retain(|(k, _)| !sonde_proxy::PRESIGN_PARAMS.contains(&k.as_str()));
+    for (attr, name) in [
+        ("aws.s3.upload_id", "uploadId"),
+        ("aws.s3.part_number", "partNumber"),
+    ] {
+        if let Some(v) = get(&[attr])
+            && !query.iter().any(|(k, _)| k == name)
+        {
+            query.push((name.to_string(), v.to_string()));
+        }
+    }
+    let status = get(&["http.response.status_code", "http.status_code"])
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|s| (100..=999).contains(s));
+    // an error span with no status: no answer came (a timeout, the
+    // connection lost); else one that said nothing of it is answered
+    let error = span["status"]["code"].as_i64() == Some(2)
+        || span["status"]["code"].as_str() == Some("STATUS_CODE_ERROR");
+    let status = status.or((!error).then_some(200));
+    let mut r = super::record(time, &method, bucket, key, query, status, ms);
+    if !operation.is_empty() {
+        r.kind = operation.as_str().into();
+    }
+    // the store it went to
+    let host = get(&["server.address", "net.peer.name"])
+        .map(String::from)
+        .or_else(|| url.as_ref().and_then(|u| u.host_str().map(String::from)));
+    if let Some(h) = host.and_then(|h| super::store_host(&h, r.bucket.as_deref())) {
+        *hosts.entry(h).or_default() += 1;
+    }
+    if let Some(region) = get(&["aws.region", "cloud.region"])
+        .map(String::from)
+        .or_else(|| resource.region.clone())
+    {
+        r.rare_mut().region = Some(region.as_str().into());
+    }
+    r.rare_mut().request_id = get(&["aws.request_id"]).map(String::from);
+    if let Some(u) = &url {
+        let mut shown = u.clone();
+        shown.set_query(None);
+        r.rare_mut().url = shown.to_string();
+    }
+    // where in the program's code the call was made, else the
+    // service that made it, as an imported log's requester
+    let file = get(&["code.file.path", "code.filepath"]);
+    let line = get(&["code.line.number", "code.lineno"]);
+    let function = get(&["code.function.name", "code.function"]);
+    let mut headers = Vec::new();
+    if let (Some(f), Some(l)) = (file, line) {
+        let place = match function {
+            Some(func) => format!("{f}:{l} {func}"),
+            None => format!("{f}:{l}"),
+        };
+        headers.push(reqlog::Header::new(
+            sonde_proxy::callers::CALLER_HEADER,
+            place,
+        ));
+    } else {
+        r.rare_mut().requester = resource.service.clone();
+    }
+    if let Some(ua) = get(&["user_agent.original", "http.user_agent"]) {
+        headers.push(reqlog::Header::new("user-agent", ua));
+    }
+    if let Some(src) = get(&["aws.s3.copy_source"]) {
+        headers.push(reqlog::Header::new("x-amz-copy-source", src));
+    }
+    r.lists_mut().request_headers = headers;
+    let size = |keys: &[&str]| get(keys).and_then(|v| v.parse::<u64>().ok());
+    r.request_bytes = size(&["http.request.body.size", "http.request_content_length"]).into();
+    r.response_bytes = size(&["http.response.body.size", "http.response_content_length"]).into();
+    // what failed: the store's error code, when the exception names
+    // one (`NoSuchKey`, `botocore.errorfactory.NoSuchKey`)
+    let exception = span["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["name"].as_str() == Some("exception"))
+        .find_map(|e| {
+            attributes(&e["attributes"])
+                .into_iter()
+                .find(|(k, _)| *k == "exception.type")
+                .map(|(_, v)| v)
+        });
+    let code = get(&["aws.s3.error_code", "error.type"])
+        .map(String::from)
+        .or(exception)
+        .map(|t| t.rsplit(['.', ':', '$']).next().unwrap_or(&t).to_string())
+        .filter(|c| {
+            c.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+                && c.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+    match status {
+        Some(s) if s >= 300 => {
+            if let Some(c) = code {
+                r.rare_mut().error_body = Some(format!("<Error><Code>{c}</Code></Error>"));
+            }
+        }
+        None => {
+            let why = span["status"]["message"].as_str().unwrap_or("");
+            r.rare_mut().transport_error = Some(if why.is_empty() {
+                "no answer".to_string()
+            } else {
+                why.to_string()
+            });
+        }
+        _ => {}
+    }
+    Some(r)
 }
 
 /// An OTLP JSON file's S3 calls: one document, or one a line (the

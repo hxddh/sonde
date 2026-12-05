@@ -156,6 +156,59 @@ fn a_streamed_import_writes_the_run_the_import_in_memory_writes() {
     assert_eq!((lines.malformed, lines.other_services), (1, 0));
 }
 
+/// A trace of one document is read a span at a time (35.0: 300 thousand
+/// spans held 4.4 GiB as one JSON value), whatever order its keys are in:
+/// a resource written after its spans still names their service.
+#[test]
+fn a_trace_of_one_document_is_streamed_as_the_import_in_memory_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(sample("otlp.json")).unwrap()).unwrap();
+    let late: Vec<String> = doc["resourceSpans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rs| {
+            format!(
+                r#"{{"schemaUrl":"x","scopeSpans":{},"resource":{}}}"#,
+                rs["scopeSpans"], rs["resource"]
+            )
+        })
+        .collect();
+    let variants = [
+        (
+            "resource after its spans",
+            format!(r#"{{"resourceSpans":[{}]}}"#, late.join(",")),
+        ),
+        (
+            "other keys around them",
+            format!(
+                r#"{{"a":[1,{{"b":2}}],"resourceSpans":{},"z":null}}"#,
+                doc["resourceSpans"]
+            ),
+        ),
+        (
+            "before OTLP 0.15",
+            doc.to_string()
+                .replace("scopeSpans", "instrumentationLibrarySpans"),
+        ),
+    ];
+    for (what, text) in variants {
+        let file = dir.path().join("trace.json");
+        std::fs::write(&file, &text).unwrap();
+        let (a, b) = (
+            dir.path().join("held.sonde"),
+            dir.path().join("streamed.sonde"),
+        );
+        let held = held(text.as_bytes(), "sample", &a).unwrap();
+        let streamed = streamed(&file, "sample", &b).unwrap();
+        assert_eq!(streamed, held, "{what}");
+        assert_eq!(held.requests, 9, "{what}");
+        assert_eq!(text_of_run(&b), text_of_run(&a), "{what}");
+        assert!(text_of_run(&b).contains("us-east-1"), "{what}");
+    }
+}
+
 #[test]
 fn a_streamed_import_of_a_folder_is_the_folders_import() {
     let dir = tempfile::tempdir().unwrap();
@@ -203,6 +256,7 @@ fn a_streamed_import_refuses_what_the_import_in_memory_refuses_in_its_words() {
     let dir = tempfile::tempdir().unwrap();
     let trail = std::fs::read_to_string(sample("trail.json")).unwrap();
     let har = std::fs::read_to_string(sample("page.har")).unwrap();
+    let otlp = std::fs::read_to_string(sample("otlp.json")).unwrap();
     let run = {
         let out = dir.path().join("run.sonde");
         streamed(&sample("page.har"), "sample", &out).unwrap();
@@ -239,6 +293,7 @@ fn a_streamed_import_refuses_what_the_import_in_memory_refuses_in_its_words() {
         ("a HAR whose log is no object", br#"{"log":[],"entries":[]}"#.to_vec()),
         ("a HAR of nothing", br#"{"log":{"entries":[]}}"#.to_vec()),
         ("gzip cut short", cut_gzip),
+        ("a trace cut short", otlp.as_bytes()[..otlp.len() / 2].to_vec()),
     ];
     for (what, bytes) in cases {
         let file = dir.path().join("source");
@@ -262,6 +317,7 @@ fn a_streamed_import_refuses_what_the_import_in_memory_refuses_in_its_words() {
                     | "no S3 events"
                     | "no records"
                     | "a HAR of nothing"
+                    | "a trace cut short"
             ),
             "{what}: {why}"
         );
