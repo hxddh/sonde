@@ -248,7 +248,8 @@ its first byte: the program's own (no request in flight), waiting for first byte
 failures. Waiting for first bytes over many requests about one at a time (under 1.5 in flight on average) is
 `roundTrips`; with the client at its most in flight (4 or more) half its waiting or more, `concurrency`. Under half
 of the run's time, and another within a tenth of it, both are said (`no one limit`). A run timed to the second (an
-imported log's) or with no time accounted for says it cannot tell.
+imported log's) or with no time accounted for says it cannot tell. The line after it, where the time went, does not say the
+program's own work again when it is the limit, and says once that the demo store's times are indicative.
 
 Figures say what they rest on (`basis` in JSON): `measured` (counted or timed: requests, bytes, a run's time),
 `derived` (from what was measured by a rule: the waiting attributed, a request's price) or `modelled` (a model of
@@ -326,7 +327,7 @@ Each kind of failure (status and S3 code, `no answer`; throttling is its own fin
 the program gave up on (a 500 its SDK retried into a 200 is the store's noise, not the run's): one whose count moved is a
 finding of the change, `obs.errors|500 InternalError`, new, more, less or fixed.
 
-A program whose command changed between the two runs (beyond a trial's place; `sh -c X` and `bash -c X` are `X`) says so first (`the command changed (--limit 200 → 20)`, `commandChanged` in JSON), and so does each finding fixed, less or more, with no saving counted: a smaller workload is not a fix. So does a workload that grew by half or more with the same command (`the workload grew (objects 120 → 402, 3.4×)`, `workloadChanged`), or shrank by a third or more (`the workload shrank`), judged by the objects asked of (each key, each prefix listed), less the objects the earlier run's findings fixed did away with (small files written as fewer, small reads packed into a shard; not a finding still there, less): a fix that read all 400 files, not 30, or 30 files, not 400, is not counted; the same files read in fewer requests, or written as fewer files, is.
+A program whose command changed between the two runs (beyond a trial's place; `sh -c X` and `bash -c X` are `X`) says so first, once (`the command changed (--limit 200 → 20)`, `commandChanged` in JSON), and no finding fixed, less or more counts a saving: a smaller workload is not a fix. So does a workload that grew by half or more with the same command (`the workload grew (objects 120 → 402, 3.4×)`, `workloadChanged`), or shrank by a third or more (`the workload shrank`), judged by the objects asked of (each key, each prefix listed), less the objects the earlier run's findings fixed did away with (small files written as fewer, small reads packed into a shard; not a finding still there, less): a fix that read all 400 files, not 30, or 30 files, not 400, is not counted; the same files read in fewer requests, or written as fewer files, is.
 
 **What the run leaves**: when the run leaves other objects in the store than the run before (the same command), a
 line says so (`leaves 2 objects fewer, 1 of a kind it no longer writes than the run before (b/out/_SUCCESS)`,

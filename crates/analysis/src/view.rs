@@ -372,7 +372,7 @@ impl Analysis {
         }
         folder_at.push(folder_ids.len() as u32);
         drop(folder_of);
-        let limit = crate::depth::limit(
+        let mut limit = crate::depth::limit(
             records,
             &reckoning.waits,
             reckoning.orders.as_ref(),
@@ -385,7 +385,8 @@ impl Analysis {
         let headroom = crate::depth::headroom(records, timed);
         let requesters = requested && !placed;
         let ledger = crate::depth::ledger(&profile, &observations, requesters);
-        let time = crate::summary::time_account(records, &summary, &profile, header);
+        let mut time = crate::summary::time_account(records, &summary, &profile, header);
+        crate::summary::said_once(&mut time, &mut limit);
         let owner = crate::episode::Owners::of(&episodes);
         let span = episodes.iter().map(|e| e.start).min().and_then(|start| {
             let end = episodes.iter().map(|e| e.end).max()?;

@@ -98,6 +98,24 @@ fn is_zero_ms(v: &f64) -> bool {
     *v == 0.0
 }
 
+/// What a run's time account and what limits it ([`crate::depth::limit`])
+/// say once between them: the program's own work on the limit's line,
+/// when it is what limits the run, not again on the time account's; that
+/// the demo store's times are indicative on the time account's line alone.
+pub fn said_once(time: &mut Option<TimeAccount>, limit: &mut Option<crate::depth::Limit>) {
+    let (Some(t), Some(l)) = (time.as_mut(), limit.as_mut()) else {
+        return;
+    };
+    if l.kind == "program" && t.phrases.iter().any(|p| p.key == "time.program") {
+        t.phrases.retain(|p| p.key != "time.program");
+        t.text = crate::phrase::en(&t.phrases);
+    }
+    if t.indicative && l.phrases.iter().any(|p| p.key == "time.indicative") {
+        l.phrases.retain(|p| p.key != "time.indicative");
+        l.text = crate::phrase::en(&l.phrases);
+    }
+}
+
 /// The time account of a program's run ([`TimeAccount`]); none for an
 /// imported log, a replay or a recording with no command (`run --listen`:
 /// its idle time is no program's own), or when it sent nothing.

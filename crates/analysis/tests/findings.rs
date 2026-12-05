@@ -640,13 +640,17 @@ fn a_run_says_where_its_time_went() {
         })
         .collect();
     let demo = RunHeader::new("demo", "http://demo", "", Some("python3 job.py".into()));
-    let t = Analysis::of_records(&demo, &recs, &Default::default())
-        .time
-        .unwrap();
+    let a = Analysis::of_records(&demo, &recs, &Default::default());
+    let t = a.time.unwrap();
     assert_eq!((t.wall_ms, t.waiting_ms, t.most), (910.0, 100.0, "program"));
+    // the program's own work said once, by what limits the run; the demo's
+    // times said indicative once, on the time account's line
+    let l = a.limit.unwrap();
+    assert_eq!(l.kind, "program");
+    assert!(!l.text.contains("indicative"), "{}", l.text);
     assert_eq!(
         t.text,
-        "first request to last 910 ms: your program's own 810 ms (89%) · waiting on the store 100 ms (10 requests, median 10 ms) · most of the time is your program's own, not S3's (the demo store's times are indicative)"
+        "first request to last 910 ms: your program's own 810 ms (89%) · waiting on the store 100 ms (10 requests, median 10 ms) (the demo store's times are indicative)"
     );
     // a log's times, to the second: none said
     let mut log = RunHeader::new("aws", "", "", Some("imported".into()));
