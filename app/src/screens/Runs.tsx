@@ -717,6 +717,11 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // the version asked for last, and one seen once, waiting to be seen again (a file still being written moves on)
   let asked: string | null = null;
   let seen: string | null = null;
+  // the version asked for and still not shown, once nothing reads it (its reading failed, or was lost to another):
+  // asked again after `retry` milliseconds, each time twice as long (a file that cannot be read is not read on
+  // and on)
+  let askedAt = 0;
+  let retry = 0;
   const reload = () =>
     batch(() => {
       moved.set(false);
@@ -724,7 +729,11 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     });
   function fileMoved(now?: string) {
     untracked(() => {
-      if (now !== undefined) asked = now;
+      if (now !== undefined && now !== asked) {
+        asked = now;
+        retry = FOLLOW_MS * 2;
+      }
+      askedAt = Date.now();
       if (atRest()) reload();
       else moved.set(true);
     });
@@ -740,8 +749,16 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     } catch {
       return;
     }
-    // (gone: the pane says so when it is next read; the same as shown, or as asked for already: nothing)
-    if (!now || now.stamp === (v.stamp ?? null) || now.stamp === asked) return void (seen = null);
+    // (gone: the pane says so when it is next read; the same as shown: nothing)
+    if (!now || now.stamp === (v.stamp ?? null)) return void (seen = null);
+    // asked for already: nothing while it is read; not shown once nothing reads it, asked again (a reading that
+    // failed or was lost had left the old run shown for good, and said nowhere)
+    if (now.stamp === asked) {
+      seen = null;
+      if (untracked(read.loading) || Date.now() - askedAt < retry) return;
+      retry = Math.min(retry * 2, 60000);
+      return void fileMoved(now.stamp);
+    }
     // written again, whole, and still so a moment later: another version to read
     if (!now.complete || now.stamp !== seen) return void (seen = now.stamp);
     seen = null;

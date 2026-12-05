@@ -107,6 +107,8 @@ And:
   in its dry run too; plans say "Abort 2 multipart uploads", not "2 item(s)".
 - The app's words fit: prefix bars, the trial strip's medians, waterfall keys, Output's time column, the bodies
   sentence, small multiples' scale, History's cost trend (zh), and the palette's placeholder matches Search.
+- A run another program writes again (`-o`) whose reading in place failed or was lost is read again, no longer left
+  shown as it was, said nowhere.
 
 ### 中文
 
@@ -170,6 +172,7 @@ And:
   2 个分片上传”，不再是“2 item(s)”。
 - 修复：应用的文字放得下：前缀条、试验条的中位数、瀑布图的键、“输出”的时间列、请求体句子、小倍数图的刻度、“历史”的费用趋势（中文），
   命令面板的占位文字与“搜索”一致。
+- 修复：另一个程序再次写入（`-o`）的运行，若原地重读失败或丢失，会再读一次，不再停在旧的内容上且毫无提示。
 
 ## [34.9.0] - 2026-12-04
 
