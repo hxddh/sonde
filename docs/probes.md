@@ -57,3 +57,12 @@ catalog by `scripts/gen-probe-docs.py`.
 | `lock.retention` | objectLock | Object Lock retention | Deleting a locked version: 403 AccessDenied; GetObjectRetention returns the mode and date; a plain DELETE adds a delete marker. | a bucket of its own (skipped) |
 | `sse-c` | encryption | SSE-C | PUT with the key: 200. GET without it: 400 InvalidRequest; with a wrong key: 403 AccessDenied; with the right key: 200. Over plain HTTP S3 refuses SSE-C altogether (400). | HTTPS |
 | `express.append` | express | S3 Express append (x-amz-write-offset-bytes) | Directory buckets (S3 Express One Zone): the append succeeds and a wrong offset gives 400 InvalidWriteOffset. General purpose buckets: 501 NotImplemented. |  |
+
+## The demo store
+
+The built-in store (`-e demo`, [cli.md](cli.md#look-at-stores)) answers every probe as S3 does, so a fix or a trial
+checked on it holds on S3; `crates/probes/tests/demo-verdicts.txt` keeps it so. Its one difference: `sse-c` differs,
+as it is plain HTTP and takes SSE-C there (S3 refuses SSE-C over HTTP), so that a program using it can run on it; the
+key is required and checked as on S3. `checksum.crc64nvme.mpu-composite` and `express.append` are unsupported, as on
+an S3 general purpose bucket. Beyond the probes it checks no signature (only its time), and stores no checksum for
+an upload sent without one (S3 adds a CRC64NVME).
