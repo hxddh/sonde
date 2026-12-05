@@ -1713,17 +1713,29 @@ pub fn run_path(run: &std::path::Path, t: &Trial) -> Option<std::path::PathBuf> 
 /// and when it is deleted. Nothing the verdicts' file names is removed.
 pub fn remove(run: &std::path::Path) {
     let dir = folder_for(run);
-    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        // a file of the folder itself, never one a link points to
-        let file = e.file_type().is_ok_and(|t| t.is_file());
-        if file && is_trial_of(run, &name) {
-            let _ = std::fs::remove_file(dir.join(name));
-        }
+    for f in files_of(run) {
+        let _ = std::fs::remove_file(f);
     }
     crate::index::set(run, crate::index::Change::NoTrials);
     // (only when nothing else is in it)
     let _ = std::fs::remove_dir(dir);
+}
+
+/// The files a run's trials left in its own `trials/` folder, named for
+/// it: what [`remove`] removes (a dry run says them).
+pub fn files_of(run: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let dir = folder_for(run);
+    let mut out: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        // a file of the folder itself, never one a link points to
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| is_trial_of(run, &e.file_name().to_string_lossy()))
+        .map(|e| dir.join(e.file_name()))
+        .collect();
+    out.sort();
+    out
 }
 
 /// Keeps a run's trials in its folder's index, so that the app and `sonde

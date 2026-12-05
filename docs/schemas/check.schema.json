@@ -778,6 +778,36 @@
           "type": "boolean",
           "description": "Whether both runs' waiting is known: false when either's times are to the second (an imported log's); `waitingMs` then says nothing."
         },
+        "sdkChanged": {
+          "type": "object",
+          "description": "Present when the SDK that sent most requests (its name and version, from the User-Agent) or the checksum headers sent (`x-amz-checksum-*`, as the AWS SDK names the request's checksum among its user agent's features, `m/U`: CRC32) changed between the baseline and the run: no other header counts (35.0).",
+          "required": ["said", "sends", "stops"],
+          "properties": {
+            "said": {
+              "type": "string",
+              "description": "Display text, not stable: `the SDK changed: boto3 1.35 → 1.36, now sends x-amz-checksum-crc32`."
+            },
+            "sdk": {
+              "type": "array",
+              "description": "The SDK before and after, when it changed.",
+              "prefixItems": [{ "type": "string" }, { "type": "string" }]
+            },
+            "sends": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "The checksum headers the run sends and the baseline did not (`x-amz-checksum-crc32`)."
+            },
+            "stops": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "The checksum headers the baseline sent and the run does not."
+            },
+            "fix": {
+              "type": "string",
+              "description": "Present when the run sends a new checksum header to a store that is not AWS: the setting that sends one only where the operation needs it (`AWS_REQUEST_CHECKSUM_CALCULATION=when_required`, with the SDK's own setting when it is known)."
+            }
+          }
+        },
         "latency": {
           "type": "array",
           "description": "Both runs' latency, bucket by bucket on the same edges: the baseline's, then the run's.",

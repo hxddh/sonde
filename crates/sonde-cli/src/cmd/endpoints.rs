@@ -219,8 +219,14 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
                     // what to do next: record a program through it, or what
                     // to look at, by what failed
                     if r.ok {
+                        let flags = super::store_flags(s, &ep);
+                        let test = if ep == super::ADHOC {
+                            format!("{flags} endpoints test")
+                        } else {
+                            format!("endpoints test {ep}")
+                        };
                         println!(
-                            "next: `sonde run -e {ep} -- <command>` records your program through it; `sonde endpoints test {ep} --probes BUCKET` holds it to S3's behaviour in a scratch bucket"
+                            "next: `sonde run {flags} -- <command>` records your program through it; `sonde {test} --probes BUCKET` holds it to S3's behaviour in a scratch bucket"
                         );
                     } else {
                         let url = s
@@ -290,6 +296,7 @@ fn refuses_keys(e: &s3raw::S3Error) -> bool {
 /// credentials and region, as `aws`). Otherwise a usage error that says how
 /// to name one here.
 async fn to_test(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
+    super::builtin_if_named(s, given)?;
     let all = s.endpoints();
     if all.is_empty() && given.is_none_or(|g| g == super::AWS_DEFAULT) {
         return super::endpoint_to_record(s, None).await;
@@ -379,7 +386,8 @@ async fn probe(s: &Arc<Sonde>, ep: &str, bucket: &str, format: Format) -> anyhow
             // what a failed guarantee means for a program: its own traffic, replayed
             if run.count(Verdict::Fail) + run.count(Verdict::Differs) > 0 {
                 println!(
-                    "next: `sonde replay RUN -e {ep}` replays a run of your program here: which of these it relies on, and how this store answers it"
+                    "next: `sonde replay RUN {}` replays a run of your program here: which of these it relies on, and how this store answers it",
+                    super::store_flags(s, ep)
                 );
             }
         }

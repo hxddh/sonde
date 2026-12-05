@@ -1414,7 +1414,7 @@ async fn every_json_output_is_as_its_schema_says() {
             )
             .await;
         holds("check-init", &init);
-        assert_eq!(init["runArgs"], "--demo", "{init}");
+        assert_eq!(init["runArgs"], "-e demo", "{init}");
         assert!(
             !init["command"].as_str().unwrap().contains("<your command>"),
             "{init}"
@@ -1584,6 +1584,48 @@ async fn every_json_output_is_as_its_schema_says() {
         let change = &since["since"]["change"];
         assert_eq!(change["endpoints"][1], "elsewhere", "{change}");
         holds("show", &since);
+        // a newer SDK that sends a checksum unasked, to a store not AWS's:
+        // said, with the setting that sends one only where it is needed
+        let newer = job(7, 30, 0, "job --limit 20", "elsewhere");
+        let mut f = sonde_analysis::run::RunFile::open(std::path::Path::new(&newer)).unwrap();
+        f.header.url = "http://127.0.0.1:9000".into();
+        for r in &mut f.records {
+            let l = r.lists_mut();
+            l.request_headers
+                .retain(|h| !h.name.eq_ignore_ascii_case("user-agent"));
+            l.request_headers.push(reqlog::Header::new(
+                "user-agent",
+                "Boto3/1.36.0 md/Botocore#1.36.0 Python/3.12 m/U,Z,b",
+            ));
+        }
+        sonde_analysis::import::save(&f, std::path::Path::new(&newer)).unwrap();
+        let shown = b.json(&["show", &newer, "-f", "json"], 0).await;
+        let sdk = &shown["since"]["change"]["sdkChanged"];
+        assert_eq!(
+            sdk["sends"][0], "x-amz-checksum-crc32",
+            "{}",
+            shown["since"]
+        );
+        assert!(
+            sdk["fix"]
+                .as_str()
+                .is_some_and(|f| f.contains("AWS_REQUEST_CHECKSUM_CALCULATION=when_required")),
+            "{sdk}"
+        );
+        holds("show", &shown);
+        // and against a baseline, as a check says it
+        let checked = b
+            .json(
+                &["check", &newer, "--baseline", &steady[0], "-f", "json"],
+                1,
+            )
+            .await;
+        assert!(
+            checked["change"]["sdkChanged"]["fix"].is_string(),
+            "{}",
+            checked["change"]
+        );
+        holds("check", &checked);
         // a folder whose index cannot be written: the run is shown, and why
         // its program's findings were not kept
         let locked = b.path("locked");

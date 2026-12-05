@@ -1999,6 +1999,10 @@ pub struct RunChange {
     /// less (30, not 400), is not a fix to count, and no saving is counted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workload_changed: Option<String>,
+    /// How the SDK, or the checksum headers it sends, changed
+    /// ([`sdk_change`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sdk_changed: Option<SdkChange>,
     /// The two runs' endpoints, when they differ (`rfs`, `demo`): the same
     /// workload on two stores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2888,6 +2892,12 @@ pub struct Run {
     pub left: crate::left::Left,
     /// Its program's time, start to exit ([`crate::run::RunHeader::program_ms`]).
     pub program_ms: Option<f64>,
+    /// The SDK that sent most of its requests (`boto3 1.36`).
+    pub sdk: Option<String>,
+    /// The checksum headers it sent ([`checksums_sent`]).
+    pub checksums: BTreeSet<String>,
+    /// Whether its store is AWS ([`is_aws`]): none when not known.
+    pub aws: Option<bool>,
 }
 
 impl Run {
@@ -2909,7 +2919,7 @@ impl Run {
     ) -> Run {
         let traces = crate::episode::traces_of(header, records, episodes);
         let mut run = Run::with(records, profile, observations, traces);
-        run.program_ms = header.program_ms;
+        run.of_header(header);
         run
     }
 
@@ -3025,7 +3035,17 @@ impl Run {
             measured: false,
             left: crate::left::left(records, &[]),
             program_ms: None,
+            sdk: sonde_proxy::callers::sdk_of(records),
+            checksums: checksums_sent(records),
+            aws: None,
         }
+    }
+
+    /// Takes from its header what a run's records do not say: its
+    /// program's time and whether its store is AWS.
+    pub fn of_header(&mut self, header: &crate::run::RunHeader) {
+        self.program_ms = header.program_ms;
+        self.aws = Some(is_aws(&header.url));
     }
 
     /// Gives each of its findings the name the run before (`before`) gave
@@ -3102,8 +3122,156 @@ impl Run {
         let traces = crate::episode::traces_of(header, records, &episodes);
         drop(episodes);
         let mut run = Run::with(records, profile, observations, traces);
-        run.program_ms = header.program_ms;
+        run.of_header(header);
         run
+    }
+}
+
+/// The checksum headers `records` sent (`x-amz-checksum-crc32`), as their
+/// SDK says it in its user agent: each AWS SDK that sends a checksum
+/// unasked (boto3 1.36, Java 2.30, Go v2 and JS v3 of 2025 on) names the
+/// one each request carries among its features (`m/U,Z,b`: U, CRC32). The
+/// header itself is not kept by a lean reading, its user agent is: so a
+/// run read either way says the same.
+pub fn checksums_sent(records: &[Record]) -> BTreeSet<String> {
+    // the AWS SDKs' feature ids of a request's checksum, by its algorithm
+    const FEATURES: &[(&str, &str)] = &[
+        ("U", "crc32"),
+        ("V", "crc32c"),
+        ("W", "crc64nvme"),
+        ("X", "sha1"),
+        ("Y", "sha256"),
+        ("AF", "sha512"),
+        ("AG", "xxhash3"),
+        ("AH", "xxhash64"),
+        ("AI", "xxhash128"),
+    ];
+    let mut out = BTreeSet::new();
+    let mut seen: std::collections::HashSet<*const reqlog::Lists> = Default::default();
+    for r in records {
+        // (records holding one list of headers are looked at once)
+        let Some(l) = &r.lists else { continue };
+        if !seen.insert(std::sync::Arc::as_ptr(l)) {
+            continue;
+        }
+        let Some(ua) = l
+            .request_headers
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case("user-agent"))
+        else {
+            continue;
+        };
+        for product in ua.value.split_whitespace() {
+            let Some(ids) = product.strip_prefix("m/") else {
+                continue;
+            };
+            for id in ids.split(',') {
+                if let Some((_, alg)) = FEATURES.iter().find(|(f, _)| *f == id) {
+                    out.insert(format!("x-amz-checksum-{alg}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether a store's URL is AWS's (`*.amazonaws.com`, in China
+/// `*.amazonaws.com.cn`).
+pub fn is_aws(url: &str) -> bool {
+    let host = url
+        .split("://")
+        .last()
+        .unwrap_or("")
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("");
+    host.ends_with(".amazonaws.com") || host.ends_with(".amazonaws.com.cn")
+}
+
+/// How the SDK, or the checksum headers it sends, changed between two runs
+/// ([`RunChange::sdk_changed`]): a newer SDK that sends a checksum unasked
+/// is a store's refusal waiting, not a change of the program's.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SdkChange {
+    /// In a few words: `the SDK changed: boto3 1.35 → 1.36, now sends
+    /// x-amz-checksum-crc32`.
+    pub said: String,
+    /// The SDK before and after, when it changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sdk: Option<(String, String)>,
+    /// The checksum headers the later run sends and the earlier did not.
+    pub sends: Vec<String>,
+    /// Those the earlier run sent and the later does not.
+    pub stops: Vec<String>,
+    /// The setting that sends a checksum only where the operation needs
+    /// one, for a store that is not AWS (that may refuse it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+/// [`SdkChange`] of runs `a` and `b`; none when neither changed. Only the
+/// checksum headers count: another header sent is no store's concern.
+pub fn sdk_change(a: &Run, b: &Run) -> Option<SdkChange> {
+    let sdk = match (&a.sdk, &b.sdk) {
+        (Some(x), Some(y)) if x != y => Some((x.clone(), y.clone())),
+        _ => None,
+    };
+    let sends: Vec<String> = b.checksums.difference(&a.checksums).cloned().collect();
+    let stops: Vec<String> = a.checksums.difference(&b.checksums).cloned().collect();
+    if sdk.is_none() && sends.is_empty() && stops.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if let Some((x, y)) = &sdk {
+        // one SDK's two versions: `boto3 1.35 → 1.36`
+        parts.push(match (x.split_once(' '), y.split_once(' ')) {
+            (Some((n, v)), Some((m, w))) if n == m => format!("{n} {v} → {w}"),
+            _ => format!("{x} → {y}"),
+        });
+    }
+    if !sends.is_empty() {
+        parts.push(format!("now sends {}", sends.join(", ")));
+    }
+    if !stops.is_empty() {
+        parts.push(format!("no longer sends {}", stops.join(", ")));
+    }
+    let head = if sdk.is_some() {
+        "the SDK changed"
+    } else {
+        "the checksums the SDK sends changed"
+    };
+    let fix =
+        (!sends.is_empty() && b.aws == Some(false)).then(|| checksum_setting(b.sdk.as_deref()));
+    Some(SdkChange {
+        said: format!("{head}: {}", parts.join(", ")),
+        sdk,
+        sends,
+        stops,
+        fix,
+    })
+}
+
+/// The setting that has an SDK send a checksum only where the operation
+/// needs one: the variable every newer AWS SDK reads, and the SDK's own.
+pub fn checksum_setting(sdk: Option<&str>) -> String {
+    let own = match sdk.and_then(crate::fixes::language) {
+        Some("python") => Some("botocore Config(request_checksum_calculation=\"when_required\")"),
+        Some("java") => {
+            Some(".requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)")
+        }
+        Some("go") => {
+            Some("RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired")
+        }
+        Some("js") => Some("requestChecksumCalculation: \"WHEN_REQUIRED\""),
+        Some(crate::fixes::RUST_AWS) => {
+            Some(".request_checksum_calculation(RequestChecksumCalculation::WhenRequired)")
+        }
+        _ => None,
+    };
+    match own {
+        Some(o) => format!("AWS_REQUEST_CHECKSUM_CALCULATION=when_required (or {o})"),
+        None => "AWS_REQUEST_CHECKSUM_CALCULATION=when_required".into(),
     }
 }
 
@@ -3225,6 +3393,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         failed: None,
         command_changed: None,
         workload_changed: None,
+        sdk_changed: sdk_change(a, b),
         endpoints: None,
         noise_ms: None,
         within_noise: false,
@@ -3242,6 +3411,60 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_newer_sdk_that_sends_a_checksum_is_said_once_and_no_other_header_counts() {
+        let rec = |ua: &str, extra: &[(&str, &str)]| {
+            let mut r = Record::default();
+            let l = r.lists_mut();
+            l.request_headers
+                .push(reqlog::Header::new("user-agent", ua));
+            for (k, v) in extra {
+                l.request_headers.push(reqlog::Header::new(k, v));
+            }
+            r
+        };
+        let run = |rs: &[Record], aws| {
+            let mut r = Run::of(rs, profile(rs, &RequestPrices::default()), Vec::new());
+            r.aws = Some(aws);
+            r
+        };
+        let old = [rec(
+            "Boto3/1.35.0 Botocore/1.35.0 m/b",
+            &[("x-amz-checksum-mode", "ENABLED")],
+        )];
+        let new = [rec(
+            "Boto3/1.36.0 md/Botocore#1.36.0 m/U,Z,b",
+            &[("x-amz-meta-anything", "1")],
+        )];
+        let d = sdk_change(&run(&old, false), &run(&new, false)).unwrap();
+        assert_eq!(
+            d.said,
+            "the SDK changed: boto3 1.35 → 1.36, now sends x-amz-checksum-crc32"
+        );
+        assert!(
+            d.fix
+                .as_deref()
+                .unwrap()
+                .contains("request_checksum_calculation"),
+            "{d:?}"
+        );
+        // to AWS: no setting to give
+        assert!(
+            sdk_change(&run(&old, true), &run(&new, true))
+                .unwrap()
+                .fix
+                .is_none()
+        );
+        // another header, the same SDK: nothing said
+        let same = [rec(
+            "Boto3/1.35.0 Botocore/1.35.0 m/b,Z",
+            &[("x-amz-meta-other", "2")],
+        )];
+        assert!(sdk_change(&run(&old, false), &run(&same, false)).is_none());
+        assert!(is_aws("https://s3.eu-west-1.amazonaws.com"));
+        assert!(!is_aws("http://127.0.0.1:9000"));
+    }
     use chrono::DateTime;
 
     fn rec(id: u64, at_ms: i64, op: &str, status: u16, latency: f64) -> Record {

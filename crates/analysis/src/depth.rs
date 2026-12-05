@@ -509,9 +509,7 @@ pub(crate) fn limit(
         };
         phrases.push(p(key, &[("pct", pct(next_ms))]));
     }
-    if crate::summary::indicative(header) {
-        phrases.push(p("time.indicative", &[]));
-    }
+    // (the demo store's times are said indicative once, on the time line)
     let round = |v: f64| (v * 10.0).round() / 10.0;
     Some(Limit {
         kind,

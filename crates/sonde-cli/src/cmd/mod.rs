@@ -89,6 +89,24 @@ pub fn open(cli: &Cli) -> Result<Arc<Sonde>, String> {
     Ok(s)
 }
 
+/// How a next line names endpoint `ep` to sonde again: `-e ID`, and for
+/// one given by `--url` (no id to name it by), `--url URL` with the
+/// `--path-style` and `--ca-file FILE` it was reached with.
+pub fn store_flags(s: &Sonde, ep: &str) -> String {
+    let Some(e) = s.endpoint_config(ep).filter(|_| ep == ADHOC) else {
+        return format!("-e {ep}");
+    };
+    let quote = |v: &str| sonde_analysis::program::shell_join(&[v.to_string()]);
+    let mut flags = format!("--url {}", quote(&e.url));
+    if e.path_style {
+        flags.push_str(" --path-style");
+    }
+    if let Some(ca) = &e.ca_file {
+        flags.push_str(&format!(" --ca-file {}", quote(&ca.to_string_lossy())));
+    }
+    flags
+}
+
 /// The region of an endpoint given at `url`: `--region`, else the region
 /// an AWS URL names (`s3.eu-west-1.amazonaws.com`, `s3-eu-west-1…`,
 /// `s3.dualstack.eu-west-1…`), else `AWS_REGION` or `AWS_DEFAULT_REGION`,
@@ -136,10 +154,11 @@ fn region_of_url(url: &str) -> Option<String> {
 /// The endpoint a command acts on: `--endpoint`, `--url`, or the only one
 /// configured. None to be found is the configuration's mistake (64).
 pub fn endpoint(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
+    builtin_if_named(s, given)?;
     if let Some(e) = given {
         if s.endpoint_config(e).is_none() {
             return Err(usage(format!(
-                "no endpoint {e:?}: `sonde endpoints list` shows the configured ones, --url adds one for this run"
+                "no endpoint {e:?}: `sonde endpoints list` shows the configured ones, --url adds one for this run, `-e demo` is the built-in store"
             )));
         }
         return Ok(e.to_string());
@@ -162,6 +181,22 @@ pub fn endpoint(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
                 .join(", ")
         ))),
     }
+}
+
+/// Starts the built-in demo store when `given` names it (`-e demo`) and no
+/// endpoint is configured under that id: for the command's duration, with
+/// its buckets (`demo`, `demo-large`, `demo-layouts`).
+pub fn builtin_if_named(s: &Sonde, given: Option<&str>) -> anyhow::Result<()> {
+    if names_builtin(s, given) {
+        sonde_core::demo::builtin(s).map_err(|e| anyhow::anyhow!(e))?;
+    }
+    Ok(())
+}
+
+/// Whether `given` names the built-in demo store (not yet started, and
+/// not an endpoint configured under its id).
+pub fn names_builtin(s: &Sonde, given: Option<&str>) -> bool {
+    given == Some(sonde_core::demo::ID) && s.endpoint_config(sonde_core::demo::ID).is_none()
 }
 
 /// The endpoint a recording goes to: [`endpoint`]'s, and with none
@@ -189,7 +224,7 @@ pub async fn endpoint_to_record(s: &Sonde, given: Option<&str>) -> anyhow::Resul
             Ok(AWS_DEFAULT.into())
         }
         Err(why) => Err(usage(format!(
-            "no endpoint configured, and the AWS default chain: {why}. Add an endpoint with `sonde endpoints add ID URL` (kept in {}), or name one for this run with `--url URL --path-style`; or try sonde with no account on its built-in store: `sonde run --demo`",
+            "no endpoint configured, and the AWS default chain: {why}. Add an endpoint with `sonde endpoints add ID URL` (kept in {}), or name one for this run with `--url URL --path-style`; or try sonde with no account on its built-in store: `sonde run --demo`, `-e demo`",
             s.paths().config_file().display()
         ))),
     }
@@ -263,6 +298,28 @@ mod tests {
         ] {
             assert_eq!(region_of_url(url).as_deref(), region, "{url}");
         }
+    }
+
+    /// 34.9's next lines said `-e adhoc` after a `--url` session, which no
+    /// command takes: the URL is said again, as it was reached.
+    #[test]
+    fn an_endpoint_given_by_its_url_is_named_by_its_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Sonde::open(Paths::rooted(dir.path())).unwrap();
+        let mut e = EndpointConfig::new(
+            ADHOC,
+            "x",
+            "http://127.0.0.1:9000",
+            "us-east-1",
+            Vendor::Other,
+        );
+        e.path_style = true;
+        s.add_transient_endpoint(e).unwrap();
+        assert_eq!(
+            store_flags(&s, ADHOC),
+            "--url http://127.0.0.1:9000 --path-style"
+        );
+        assert_eq!(store_flags(&s, "prod"), "-e prod");
     }
 
     #[test]

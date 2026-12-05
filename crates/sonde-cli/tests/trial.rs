@@ -2703,7 +2703,7 @@ async fn trying_again_reads_what_broke_fixed_and_says_it_survived_since() {
 }
 
 /// `run --demo`: the program against the built-in store, no endpoint
-/// configured and no secrets; said to be the demo's, its times not meaningful.
+/// configured and no secrets; its times said indicative, once.
 #[tokio::test(flavor = "multi_thread")]
 async fn run_demo_records_a_program_against_the_built_in_store() {
     let dir = tempfile::tempdir().unwrap();
@@ -2730,8 +2730,12 @@ async fn run_demo_records_a_program_against_the_built_in_store() {
         .await
         .unwrap());
     assert_eq!(o.code, Some(0), "{}", o.stderr);
-    assert!(
-        o.stderr.contains("built-in demo store") && o.stderr.contains("times are not meaningful"),
+    // its times said indicative, once
+    assert_eq!(
+        o.stderr
+            .matches("the demo store's times are indicative")
+            .count(),
+        1,
         "{}",
         o.stderr
     );

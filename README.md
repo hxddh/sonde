@@ -18,7 +18,7 @@ out, what it cost, and whether the program survives when the store misbehaves.
 | **Why slow, why costly** | `show --by kind\|prefix\|size\|caller\|key` splits the table and says where the slow and costly requests are. |
 | **Compare and replay** | `show --since` another run, or `replay` a run on another store to see where answers differ. |
 | **Import** | S3 access logs, CloudTrail, HAR files and OpenTelemetry traces read the same way. |
-| **Look at stores** | Browse buckets, find incomplete uploads, run 52 compatibility probes on an endpoint (50 run; two need a bucket of their own) (`endpoints test --probes`), decode table layouts. |
+| **Look at stores** | Browse buckets, find incomplete uploads, run 52 compatibility probes on an endpoint (50 run; two need a bucket of their own) (`endpoints test --probes`), decode table layouts. Each on a built-in store too, no account needed: `-e demo`. |
 
 A desktop app (macOS, Linux, Windows) and a CLI, in English and Chinese.
 
@@ -75,9 +75,10 @@ sonde run -- python etl.py              # your program's requests, sent on with 
 sonde run -- python etl.py              # after a change: what is fixed, and what it saved
 sonde run --trial -- python etl.py 's3://scratch/{trial}/'   # the same under faults
 sonde check --init && sonde check       # a budget for CI
+sonde bucket uploads -e demo -b demo    # a store's incomplete uploads, here the built-in one's
 ```
 
-No account: `--demo` runs against a built-in store. Another store: `sonde endpoints add ID URL`, or `--url URL` for
+No account: `--demo`, or `-e demo` on any command, uses a built-in store that answers as S3 does. Another store: `sonde endpoints add ID URL`, or `--url URL` for
 one run.
 
 Every command, its formats and exit codes: [docs/cli.md](docs/cli.md).
