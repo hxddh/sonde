@@ -1984,9 +1984,22 @@ fn runs_are_listed_from_what_was_counted_in_the_folders_index() {
     );
     assert!(file.is_file());
     assert_eq!(kept.status.code(), Some(0));
+    // a trial's file, named for the run: --yes deletes it, so the dry run says it
+    let trial = file.with_file_name("trials").join(format!(
+        "{}.latency.sonde",
+        file.file_stem().unwrap().to_string_lossy()
+    ));
+    std::fs::create_dir_all(trial.parent().unwrap()).unwrap();
+    std::fs::write(&trial, "x").unwrap();
     // a dry run that would delete: 4, and nothing deleted
     let dry = sonde(t.path(), &["runs", "prune", "--keep", "0"]);
     assert_eq!(dry.status.code(), Some(4), "{}", stdout(&dry));
+    let named = format!(
+        "  with trials/{}",
+        trial.file_name().unwrap().to_string_lossy()
+    );
+    assert!(stdout(&dry).contains(&named), "{}", stdout(&dry));
+    assert!(trial.is_file());
     assert!(
         stderr(&dry).contains("run again with --yes"),
         "{}",
@@ -1996,7 +2009,8 @@ fn runs_are_listed_from_what_was_counted_in_the_folders_index() {
     // removed, and what was counted of it with it
     let gone = sonde(t.path(), &["runs", "prune", "--keep", "0", "--yes"]);
     assert!(stdout(&gone).contains("deleted "), "{}", stdout(&gone));
-    assert!(!file.exists() && !counted());
+    assert!(stdout(&gone).contains(&named), "{}", stdout(&gone));
+    assert!(!file.exists() && !counted() && !trial.exists());
 }
 
 #[test]
