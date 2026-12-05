@@ -442,8 +442,9 @@ pub const COUNT_EXACT_UNDER: usize = 100;
 pub const COUNT_SIGNIFICANCE: f64 = 0.05;
 
 /// The one rule every count compared between runs is judged by (a
-/// finding's count, a kind of failure's, in the fix loop, in `run
-/// --verdict` and in `[check.findings]`): `now` (of a run of `of.1`
+/// finding's count, a kind of failure's, in the fix loop and `run
+/// --verdict`; a count a project wrote, `[check.findings]`, is a budget:
+/// [`crate::program::known_moved`]): `now` (of a run of `of.1`
 /// requests) against `was` (of `of.0`) moved only when it moved past chance
 /// both as a count and relative to its run's requests (against the run's
 /// other requests: `of.1 - now` and `of.0 - was`).
@@ -456,8 +457,7 @@ pub const COUNT_SIGNIFICANCE: f64 = 0.05;
 /// size with twice the failures has as many, and a fix that cuts the run's
 /// requests does not make another finding's unchanged count "more"; one
 /// failure more or less (0 → 1, 3 → 4) is chance; 0 → 5, 3 → 12 or
-/// 10,000 → 10,400 moved. `of` none (a known count with no run beside it,
-/// `[check.findings]`): as counts alone.
+/// 10,000 → 10,400 moved. `of` none: as counts alone.
 pub fn count_moved(was: usize, now: usize, of: Option<(usize, usize)>) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let direction = now.cmp(&was);

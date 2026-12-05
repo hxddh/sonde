@@ -79,7 +79,7 @@ runs (by its name, else recorded in its folder or below): `check` of another's s
 | `--set-baseline` | Make this run its program's baseline, in the runs folder or written elsewhere with `-o` (refused for a run that failed: 64). |
 | `--tolerance PCT` | Growth allowed over the baseline (10; 0 or more). |
 | `--config FILE` | Default: `sonde.toml` here or in a folder above, up to the repository root. Its `[check]` takes each option above by its name (`max-requests = 5000`, `max-waiting = "2s"`, `baseline = "auto"`); flags win. |
-| `[check.findings]` | `sonde.toml` only (`check --init` writes it): the findings the project knows, each with its count (`"obs.hot\|data/conf.json" = 12`). A finding of another identity, or one whose count rose, fails the `findings` row (`check.findings` in JSON: each `identity`, `count`, and `known` when it grew); judged by counts, [as the fix loop judges them](#the-fix-loop) (grown past chance: 12 → 13 is as much, 12 → 30 grown). Known findings the run has none of, or less of, are said (`2 known findings are gone or fewer: tighten [check.findings] (…)`, `check.loose` in JSON). |
+| `[check.findings]` | `sonde.toml` only (`check --init` writes it): the findings the project knows, each with its count (`"obs.hot\|data/conf.json" = 12`). A finding of another identity, or one whose count rose, fails the `findings` row (`check.findings` in JSON: each `identity`, `count`, and `known` when it grew); judged as a budget, by counts alone (to the unit under 100, past a hundredth from there), requests one after another and throttling past a fifth more (their count moves with the timing): a count the project wrote is held as written, not by the fix loop's chance between runs. Known findings the run has none of, or less of, are said (`2 known findings are gone or fewer: tighten [check.findings] (…)`, `check.loose` in JSON). |
 | `expect` | `sonde.toml` only: findings kept on purpose, each with why, `{ "obs.hot\|data/conf.json" = "rewritten by the scheduler", "obs.listed" = "…" }`: a finding's `identity` (as `show -f json` and the app's "Copy as expected" give it) or a kind for all of it. An entry names a finding as the [fix loop](#the-fix-loop) does: one about several buckets by any bucket of it. Never a new warning; `show`, `run` and `check` say the reason with the finding (`expected` in JSON). |
 | `SONDE_REPORT_URL` | `-f markdown`: the link the comment ends with (the HTML report), from the environment (the Action sets it). |
 | `--init` | Write a `sonde.toml` (or `--config`'s file) this run passes: its program (`[program]`, so `check` holds that program's runs and no other's in the folder; a file imported is no program's, refused, 64, pointing to `import s3://`; nor is the tour's (`sonde run --demo` alone: refused, 64, and passed over when no run is named); a run of no command, a proxy left listening, is written with no `[program]`, so `check` holds the folder's latest run), requests with `--tolerance` of room, `max-errors` the run's errors, waiting commented out beside its measured value, `baseline = "auto"` (none set yet is said and passes; after `--set-baseline` the next `check` compares), and the run's findings with their counts (`[check.findings]`: a later run with another finding, or more of one, fails; a connection opened for each request, `obs.connections`, is there or not, counted 1), but a fault in what the program does (a read written back, `obs.rmw`): never known, said, so the check fails until it is fixed (`notKnown` in JSON). No trials. Refused (64) when the file is there, or for a run that failed or sent nothing. Prints the workflow step with the run's own command and store (`run-args: --demo`, `-e NAME`, `--url URL`, as the run was told it), `uses: hxddh/sonde@vN` at this sonde's major version; `-f json`: the same as JSON ([check-init](schemas/check-init.schema.json)). |
@@ -299,14 +299,14 @@ written as `"obs.small|/"` names the finding of its kind, one that names a bucke
 
 Between a run and the program's run before it that did not fail, by its counts (times listed, read, throttled), never
 by a threshold relative to the run's size: 6 polls of `_READY` under the threshold in a large run and over it in a small
-one are open, `6 → 6`. Every count compared between runs (a finding's, a kind of failure's; `run --verdict` and
-`[check.findings]` too) is judged by one rule: it moved only when it moved past chance both as a count and against the
+one are open, `6 → 6`. Every count compared between runs (a finding's, a kind of failure's; `run --verdict` too)
+is judged by one rule: it moved only when it moved past chance both as a count and against the
 run's other requests, each by an exact test of two Poisson counts (given both counts, the later one is binomial; a move
 as large has a chance under one in twenty, one way). So one more or fewer is chance (3 → 4, 0 → 1), 0 → 5, 12 → 30 or
 10,000 → 10,400 moved; a run twice the size with twice the failures has as many, and a fix that cut the run's other
 requests leaves another finding's unchanged count as it was. Requests one after another and throttling, whose counts move
-with the timing, are new or fixed by the same rule, not by being there or not. `[check.findings]`, whose known counts
-have no run's requests beside them, judges as counts alone:
+with the timing, are new or fixed by the same rule, not by being there or not. (`[check.findings]` holds a count the
+project wrote as a budget, [exactly](#sonde-check).)
 
 | State | When | Says |
 |---|---|---|
