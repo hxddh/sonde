@@ -858,6 +858,9 @@ test("a program's newest run past its baseline says so in the sidebar", async ()
   await place(app, "runs");
   await app.waitFor("id:run-0 >> id:run-past", { timeout: 10000 });
   expect(app.shows("id:run-0 >> text:past its baseline")).toBe(true);
+  // what changed since the run before, in place of its time: nine requests more
+  expect(app.shows("id:run-0 >> id:run-note")).toBe(true);
+  expect(app.shows("id:run-0 >> text:/\\+9 req$/")).toBe(true);
   // the run before it is the baseline: within, no mark
   expect(app.shows("id:run-1 >> id:run-past")).toBe(false);
 }, 120000);
@@ -1108,6 +1111,8 @@ test("the palette's recent runs of one program are told apart as the sidebar tel
   // by what differs (from it alone where every python run shares the beginning); the sidebar's row says the same
   expect(app.shows("id:palette-dialog >> text:/^python (load\\.py .*)?orders$/")).toBe(true);
   expect(app.shows("id:palette-dialog >> text:/^python (load\\.py .*)?users$/")).toBe(true);
+  // when each ran, first in its hint (a hint cut at its end keeps it)
+  expect(app.shows("id:palette-dialog >> text:/^Jan 5, 2026, \\d{1,2}:00(\\s[AP]M)? · demo · 5 requests$/")).toBe(true);
   await app.keyboard.press("escape");
   expect(app.shows("id:run-list >> text:/users$/")).toBe(true);
 });

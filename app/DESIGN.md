@@ -32,7 +32,8 @@ the next action; counts and chips support it, they do not replace it.
   under its name ("This run", "Objects", an object's name) with their shortcuts, and the shortcuts are bound while it
   shows. A dialog is for a short decision only.
 - **One door each.** A thing is reached one way per surface: recent runs from Runs' sidebar list and the palette's
-  "Recent runs"; the demo from the welcome and the palette's endpoints, the example from the palette; a new run from ⌘N (File ›
+  "Recent runs" (a run's row says what changed since its program's run before, "fixed 1 · −10 req", else its time;
+  the palette's says when first); the demo from the welcome and the palette's endpoints, the example from the palette; a new run from ⌘N (File ›
   New Run, the palette) or the sidebar's Runs pressed in Runs, and the command bar is Runs with no run chosen; Activity from the View menu, ⌘⇧A and the palette (the toolbar shows it only while sonde is at work);
   Buckets' sections from their row (and `⌥⌘1`–`⌥⌘4`, not while typing; a finding whose fix is one of them leads to
   the same section).

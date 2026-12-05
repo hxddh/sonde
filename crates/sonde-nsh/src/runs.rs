@@ -2193,6 +2193,9 @@ impl Runs {
                         "errors": c.errors,
                         "program": c.name.or(c.program),
                         "clients": c.clients,
+                        // how many findings it had, once it has been read:
+                        // the sidebar says what the next run fixed
+                        "findings": c.figures.map(|f| f.point.findings),
                     }),
                     None => {
                         let Some(h) = header_of(&p) else { continue };

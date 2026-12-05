@@ -1,13 +1,14 @@
 // The runs in the sidebar, newest first, by day: a row a run — its
-// program (or the endpoint), what tells it from its neighbours and its time;
-// then where it went and its requests, and a mark of its requests over its
-// time.
+// program (or the endpoint), what tells it from its neighbours, and what
+// changed since its program's run before ("fixed 1 · −10 req"), else its
+// time; then where it went and its requests, and a mark of its requests over
+// its time.
 
 import { computed, type ContextMenuEvent, effect, type JSX, List, type ListRef, Text, untracked, View } from "nsh";
 import { isAvailable } from "nsh/desktop";
 import { DEMO_COMMAND, programOf, scrubCommand } from "../command";
 import { now } from "../clock";
-import { clock, day, hm } from "../format";
+import { clock, count, date, day, hm } from "../format";
 import { t } from "../i18n";
 import type { RunInfo } from "../types";
 import { Dot, Heading, InWindowMenu, ListRow, TEXT, TONE } from "./kit";
@@ -88,6 +89,38 @@ export function runsTold(runs: RunInfo[]): Map<string, { name: string; args: str
   return new Map(named.map((r) => [r.path, { name: r.name, ...told.get(r.path)! }]));
 }
 
+/** When a run started, as a list of runs says it: today, its time; another day, its date and time (`seconds`: to
+ * the second, where the same command started twice in a minute). */
+export const runWhen = (s: Pick<RunInfo, "created">, seconds = false): string =>
+  dayLabel(s.created) === t("time.today") ? (seconds ? clock(s.created, "s") : hm(s.created)) : seconds ? `${day(s.created)} ${clock(s.created, "s")}` : date(s.created);
+
+/** What changed since the run before of the same program, in a few words: findings fewer (fixed) or more (new),
+ * where both runs' are known (once read), and the difference in requests ("fixed 1 · −10 req"); "" for none, or no
+ * run before. The run's History says which, and what each saved. */
+export function changeNote(s: Pick<RunInfo, "requests" | "findings">, before: Pick<RunInfo, "requests" | "findings"> | undefined): string {
+  if (!before) return "";
+  const parts: string[] = [];
+  if (s.findings != null && before.findings != null && s.findings !== before.findings)
+    parts.push(s.findings < before.findings ? t("runs.noteFixed", { n: count(before.findings - s.findings) }) : t("runs.noteNew", { n: count(s.findings - before.findings) }));
+  const d = s.requests - before.requests;
+  if (d) parts.push(t("runs.noteRequests", { d: `${d > 0 ? "+" : "−"}${count(Math.abs(d))}` }));
+  return parts.join(" · ");
+}
+
+/** Each run's change note against its program's run before (`changeNote`), by path: one pass, oldest first. */
+function changeNotes(runs: RunInfo[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const last = new Map<string, RunInfo>();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const s = runs[i];
+    if (!s.program || s.live) continue;
+    const note = changeNote(s, last.get(s.program));
+    if (note) out.set(s.path, note);
+    last.set(s.program, s);
+  }
+  return out;
+}
+
 /** What sent a run's requests, before where they went: its clients, the dominant first ("Lance, boto3"); "" for
  * none known. */
 const clientsOf = (s: RunInfo) => (s.clients ?? []).slice(0, 2).join(", ");
@@ -124,6 +157,8 @@ export function RunList(props: {
   // the days whose rows say seconds: every row of a day where one needs them (a command run twice in one minute),
   // so a day's times read in one column, alike
   const toSecond = computed(() => new Set(props.runs.filter((s) => told().get(s.path)?.twin).map((s) => dayLabel(s.created))));
+  // what changed since each program's run before: said in place of the time (the day is the heading over it)
+  const notes = computed(() => changeNotes(props.runs));
   // a run chosen from elsewhere (the palette, a file opened, a run just ended) and not wholly in view is brought
   // to the list's top, just under the day that stays there (its height kept clear), so the day never cuts it; one
   // pressed in the list, or already in view, stays where it is
@@ -173,8 +208,14 @@ export function RunList(props: {
         <Text class={`min-w-0 shrink ${TEXT.body} line-clamp-1`}>{told().get(x().s.path)?.name ?? runName(x().s)}</Text>
         {/* what tells it from its neighbours: its arguments (the same command again: its time too, to the second) */}
         <Text class={`min-w-0 flex-1 ${TEXT.codeQuiet} line-clamp-1`}>{told().get(x().s.path)?.args}</Text>
-        {/* the same command run again in the same minute: its time to the second, and so every time of its day */}
-        <Text testID={told().get(x().s.path)?.twin ? "run-time" : undefined} class={`shrink-0 tabular-nums ${TEXT.meta}`}>{toSecond().has(dayLabel(x().s.created)) ? clock(x().s.created, "s") : hm(x().s.created)}</Text>
+        {/* what changed since its program's run before; with none, its time (the same command run again in the same
+            minute: to the second, and so every time of its day) */}
+        <If
+          when={notes().get(x().s.path)}
+          else={<Text testID={told().get(x().s.path)?.twin ? "run-time" : undefined} class={`shrink-0 tabular-nums ${TEXT.meta}`}>{toSecond().has(dayLabel(x().s.created)) ? clock(x().s.created, "s") : hm(x().s.created)}</Text>}
+        >
+          {(note) => <Text testID="run-note" class={`shrink-0 tabular-nums ${TEXT.meta}`}>{note()}</Text>}
+        </If>
       </View>
       <View class="flex-row items-center gap-2">
         {/* how much it did, then what sent it and where: one line cut at its end, so the count is never cut and

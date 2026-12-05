@@ -47,7 +47,11 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   await app.waitFor("text:/^Demo exited with /", { timeout: 15000 });
   expect(app.shows("id:screen-runs")).toBe(false);
   await app.press("id:nav-runs");
-  await app.waitFor("text:/^Since the run before: fixed: .* — (.* attributed\\)|.* less|.* more|within noise)/", { timeout: 20000 });
+  // (in the headline: short, and whole where the pointer rests)
+  await app.waitFor("text:/^since before: 1 fixed · /", { timeout: 20000 });
+  expect(app.shows("label:/^Since the run before: fixed: .* — (.* attributed\\)|.* less|.* more|within noise)/")).toBe(true);
+  // the sidebar's row says it too, in place of its time
+  expect(app.shows("id:run-0 >> id:run-note")).toBe(true);
   // (no finding left: its operations all shown, none narrowed away, no fix in an inspector)
   expect(app.shows("text:Nothing here yet")).toBe(false);
   expect(app.shows("id:fix")).toBe(false);
@@ -557,6 +561,17 @@ test("the sidebar says a run's seconds only where the same command started twice
   expect(twice.get("a")?.twin).toBe(true);
   expect(twice.get("b")?.twin).toBe(true);
   expect(twice.get("c")?.twin).toBe(false);
+});
+
+test("a run's row says what changed since its program's run before, in a few words; with nothing, its time", async () => {
+  const { changeNote } = await import("../src/ui/runlist");
+  // its findings fewer or more (where both are known), then its requests
+  expect(changeNote({ requests: 10, findings: 1 }, { requests: 20, findings: 2 })).toBe("fixed 1 · −10 req");
+  expect(changeNote({ requests: 1200, findings: 2 }, { requests: 100, findings: 1 })).toBe("new 1 · +1,100 req");
+  // a run not read yet: its requests alone; the same: nothing (its time is said); no run before: nothing
+  expect(changeNote({ requests: 12 }, { requests: 10, findings: 1 })).toBe("+2 req");
+  expect(changeNote({ requests: 10, findings: 0 }, { requests: 10, findings: 0 })).toBe("");
+  expect(changeNote({ requests: 10 }, undefined)).toBe("");
 });
 
 test("a live table follows its end until the reader goes up, and again once they are back", async () => {
