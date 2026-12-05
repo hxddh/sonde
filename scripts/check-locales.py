@@ -132,6 +132,7 @@ GONE: dict[str, str] = {
     "split.by.status": "35.0: Group by keeps kind, prefix, code line, size and key; the answers are the Errors table's",
     "byGroup.sdk": "35.0: Group by no longer splits by SDK (split.by.sdk)",
     "byGroup.status": "35.0: Group by no longer splits by answer (split.by.status); the Errors table has every answer",
+    "du.partsText": "35.0: \"What are the bytes?\" is its bar and legend, which say each part and its share",
 }
 
 

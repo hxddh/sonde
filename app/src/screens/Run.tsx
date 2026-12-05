@@ -16,7 +16,7 @@ import { say } from "../phrases";
 import { Icon } from "../ui/icon";
 import { Button, Card, CARD, Empty, Field, IconButton, KeyValue, popupMenu, SURFACE, TEXT, Tip, Title } from "../ui/kit";
 import { scrubCommand } from "../ui/runview";
-import { RecordPanel } from "../ui/runparts";
+import { RecordPanel, recordOpen } from "../ui/runparts";
 
 /** The last part of a folder's path: what its prompt says. */
 const folderName = (dir: string) => dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || dir;
@@ -64,8 +64,8 @@ function CommandBar() {
           }
           trailing={<IconButton inField ref={(r) => (more = r)} icon="ellipsis" label={t("run.options")} testID="run-options" onPress={options} />}
         />
-        {/* the one primary of the place */}
-        <Button variant="primary" icon="play" label={t("run.start")} shortcut="enter" onPress={run} testID="run-start" />
+        {/* the one primary of the place (the Record… form's Start recording, while that is open) */}
+        <Button variant={recordOpen() ? "outline" : "primary"} icon="play" label={t("run.start")} shortcut="enter" onPress={run} testID="run-start" />
       </View>
       <If when={!endpoints().some((e) => e.id === endpoint())}>
         <View class="flex-row items-center gap-2">

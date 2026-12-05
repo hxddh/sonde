@@ -5,7 +5,7 @@
 import { effect, List, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { DatePicker, DiffView, TextView } from "nsh/base";
 import { now } from "../clock";
-import { bytes, count, date, day, duration, factor, hm, moments } from "../format";
+import { bytes, costColumn, count, date, day, duration, factor, hm, moments } from "../format";
 import { t } from "../i18n";
 import { say } from "../phrases";
 import { scenarioLabel, trialDone } from "../trials";
@@ -649,8 +649,8 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
                   <RunTrend history={shown(x())} measure="requests" title={t("trend.requests")} format={n} onOpen={props.onOpen} budget={budget()?.maxRequests} />
                   {/* the project's own limit on the waiting (sonde.toml's max-waiting), as a line */}
                   <RunTrend history={shown(x())} measure="waitingMs" title={t("trend.waiting")} format={duration} onOpen={props.onOpen} budget={budget()?.maxWaitingMs} />
-                  {/* a cost written one way, with its currency, as everywhere else ("7.8 USD per 1,000 runs") */}
-                  <RunTrend history={shown(x())} measure="cost" title={t("trend.cost")} format={(v) => cost(v, currencyOf(x()))} onOpen={props.onOpen} />
+                  {/* a cost's figure in one unit for every run, said once in its sentence ("in USD per 1,000 runs") */}
+                  <RunTrend history={shown(x())} measure="cost" title={t("trend.cost")} format={(v) => costColumn([v, ...shown(x()).runs.map((r) => r.cost)], currencyOf(x())).figures[0]} unit={costColumn(shown(x()).runs.map((r) => r.cost), currencyOf(x())).unit} onOpen={props.onOpen} />
                   <RunTrend history={shown(x())} measure="errors" title={t("trend.errors")} format={n} onOpen={props.onOpen} budget={budget()?.maxErrors} />
                   <RunTrend history={shown(x())} measure="p95Ms" title={t("trend.p95")} format={duration} onOpen={props.onOpen} />
                   {/* what the store sent, where a run read any: what egress and max-transfer are about */}

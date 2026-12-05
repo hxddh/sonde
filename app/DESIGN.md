@@ -266,7 +266,8 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
   in three widths (narrow 420, default 600, wide 760) with a `PanelHeader`; they start
   below the title bar and close with Escape, the scrim or Close. The endpoint form is a
   card in place over the list, which stays under it (a sheet in the Settings window
-  would cover its tabs); while it is open its Save is the page's one primary.
+  would cover its tabs); while it is open its Save is the page's one primary. So is the Record… form's Start
+  recording: while it is open, the command bar's Run is an outline.
 - **Dialogs**: short decisions only (a typed confirmation, the replay target), over
   the scrim, in two widths: 480, and 640 for one that lists, centred in the room under the title bar and never over
   it. A dialog that lists (the trial's plan) is `steady`: at least 480 pt

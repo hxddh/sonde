@@ -36,6 +36,8 @@ const captionSize = () => (cjk() ? "text-caption-cjk" : "text-caption");
  * so Chinese is set in SC, never in the Japanese or Korean face fontconfig lists first (whose "（内置）" and "，"
  * stood apart from their neighbours), and a "·" between words is the Latin one (the CJK face's is full-width, its
  * gaps a column wide). Elsewhere the system's own (macOS and Windows choose SC for zh). */
+/** The face a table's cells are drawn in, which its fitting measures: in Chinese on Linux, the window's. */
+export const tableFace = (): string | undefined => (windowFace() ? SC_FACE : undefined);
 export const windowFace = (): string => (platform.os === "linux" && cjk() ? `font-[family-name:${SC_FACE.replace(/ /g, "_")}]` : "");
 /** That face's families: a Latin face, the interface's, then the Simplified Chinese faces Linux has. */
 const SC_FACE = "'Noto Sans', 'DejaVu Sans', system-ui, 'Noto Sans CJK SC', 'Source Han Sans SC', 'Noto Sans SC', 'WenQuanYi Micro Hei'";
@@ -1757,7 +1759,7 @@ export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?:
       onSortChange={({ sort: next }) => sort.set(next)}
       fontSize={TYPE.small}
       // (the face its cells are drawn in, which its fitting measures: in Chinese on Linux, the window's)
-      fontFamily={props.mono ? token("font-mono") : windowFace() ? SC_FACE : undefined}
+      fontFamily={props.mono ? token("font-mono") : tableFace()}
       rowHeight={rowHeight(ROW.dense)}
       classes={props.bare ? BARE_TABLE : TABLE}
       renderCell={custom() ? cell : undefined}

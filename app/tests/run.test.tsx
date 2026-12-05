@@ -1089,13 +1089,17 @@ test("what is at work has one name, and quitting says what it does to it", async
   expect(quitWords(program, "macos").commit).toBe("Quit");
 });
 
-test("the Record… form has one primary: the command bar's Run", async () => {
+test("the Record… form has one primary: its Start recording, the command bar's Run stepping back while it is open", async () => {
   const app = await demo();
   const primary = app.viewStyle("id:run-start")?.backgroundColor ?? null;
   expect(primary).not.toBe(null);
   await app.press("id:record");
   await app.waitFor("id:record-form");
-  expect(app.viewStyle("id:record-start")?.backgroundColor ?? null).not.toBe(primary);
+  expect(app.viewStyle("id:record-start")?.backgroundColor ?? null).toBe(primary);
+  expect(app.viewStyle("id:run-start")?.backgroundColor ?? null).not.toBe(primary);
+  // cancelled, Run is the place's primary again
+  await app.press("id:record-cancel");
+  await app.waitUntil(() => app.viewStyle("id:run-start")?.backgroundColor === primary, { timeout: 3000 });
 });
 
 test("the palette's recent runs of one program are told apart as the sidebar tells them", async () => {

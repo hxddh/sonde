@@ -1066,7 +1066,7 @@ test("34.7: chart answers say what the chart can truly tell", async () => {
   const sig = (x: object) => x as unknown as Signals;
   // bodies: the answer is of the bodies with content, the empty ones said apart
   const sizes = (response: { leBytes: number; count: number }[]) => sig({ sizes: { request: [], response: response.map((b) => ({ ...b, bytes: 0 })), throughput: [], mibPerSec: null } });
-  expect(sizesSaid(sizes([{ leBytes: 0, count: 300 }, { leBytes: 128, count: 100 }, { leBytes: 4096, count: 52 }]))).toBe(nb("Of 152 bodies with content, most ≤ 128 B (100); 300 empty"));
+  expect(sizesSaid(sizes([{ leBytes: 0, count: 300 }, { leBytes: 128, count: 100 }, { leBytes: 4096, count: 52 }]))).toBe(nb("Most bodies with content: ≤ 128 B (100 of 152); 300 requests had none"));
   expect(sizesSaid(sizes([{ leBytes: 128, count: 100 }]))).toBe(nb("Most bodies: ≤ 128 B (100)"));
   expect(sizesSaid(sizes([{ leBytes: 0, count: 9 }]))).toBe("Every body empty (9)");
   // a handful: how many of how many, never a share over time
