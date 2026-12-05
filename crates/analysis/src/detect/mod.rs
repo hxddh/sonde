@@ -107,10 +107,122 @@ pub(crate) struct Ctx<'a> {
 }
 
 /// The run's writes by bucket ([`writes_by_bucket`]), and each bucket's by
-/// key, then time (by place): where a key's are.
+/// key, then time (by place): where a key's are, and where those under a
+/// prefix are (side by side, as keys sort). Asked whether a key, or a
+/// prefix, was written between two times, they answer by a search, not by
+/// going through the bucket's writes again for each question: a run's
+/// reads and listings are each asked of, and a scan each was the time of
+/// the run's reads times its writes (34.9: 29 s for 400 thousand requests,
+/// a footer read again and a write in turn; 2 s in 35.0).
 pub(crate) struct Writes<'a> {
     pub writes: HashMap<&'a str, Vec<(Order, &'a str)>>,
     pub by_key: HashMap<&'a str, Vec<u32>>,
+}
+
+impl<'a> Writes<'a> {
+    /// The writes of key `k` of bucket `b`: the bucket's writes, and the
+    /// places among them of the key's, in time order.
+    pub(crate) fn of_key(&self, b: &str, k: &str) -> (&[(Order, &'a str)], &[u32]) {
+        let (Some(w), Some(at)) = (self.writes.get(b), self.by_key.get(b)) else {
+            return (&[], &[]);
+        };
+        let from = at.partition_point(|i| w[*i as usize].1 < k);
+        let to = from + at[from..].partition_point(|i| w[*i as usize].1 == k);
+        (w, &at[from..to])
+    }
+
+    /// Whether key `k` of bucket `b` was written strictly between `first`
+    /// and `last`.
+    pub(crate) fn key_written_between(&self, b: &str, k: &str, first: Order, last: Order) -> bool {
+        let (w, at) = self.of_key(b, k);
+        let next = at.partition_point(|i| w[*i as usize].0 <= first);
+        at.get(next).is_some_and(|i| w[*i as usize].0 < last)
+    }
+
+    /// For each of `asked` (a bucket, a prefix, and two times), whether a
+    /// key under the prefix was written strictly between the two times, in
+    /// the order asked. All are answered at once: the bucket's writes in
+    /// time order, each put in its place among the keys as its time comes
+    /// (a tree of the latest written, by place), and each question answered
+    /// when its later time comes, by the latest write before it under its
+    /// prefix (those are side by side). Its time and memory are the
+    /// bucket's writes and the questions, each by its logarithm.
+    pub(crate) fn under_written_between(&self, asked: &[(&str, &str, Order, Order)]) -> Vec<bool> {
+        let mut answers = vec![false; asked.len()];
+        let mut by_bucket: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, (b, ..)) in asked.iter().enumerate() {
+            by_bucket.entry(b).or_default().push(i);
+        }
+        for (b, mut questions) in by_bucket {
+            let (Some(w), Some(at)) = (self.writes.get(b), self.by_key.get(b)) else {
+                continue;
+            };
+            // where each write is among the keys
+            let mut place = vec![0u32; w.len()];
+            for (p, i) in at.iter().enumerate() {
+                place[*i as usize] = p as u32;
+            }
+            let mut latest = Latest::new(w.len());
+            questions.sort_unstable_by_key(|q| asked[*q].3);
+            let mut next = 0;
+            for q in questions {
+                let (_, prefix, first, last) = asked[q];
+                while next < w.len() && w[next].0 < last {
+                    latest.set(place[next] as usize, w[next].0);
+                    next += 1;
+                }
+                let from = at.partition_point(|i| w[*i as usize].1 < prefix);
+                let to =
+                    from + at[from..].partition_point(|i| w[*i as usize].1.starts_with(prefix));
+                answers[q] = latest.most(from, to).is_some_and(|t| t > first);
+            }
+        }
+        answers
+    }
+}
+
+/// The latest of what is set at each place, over any stretch of places
+/// (a tree of maxima, its leaves the places).
+struct Latest {
+    size: usize,
+    tree: Vec<Option<Order>>,
+}
+
+impl Latest {
+    fn new(size: usize) -> Latest {
+        Latest {
+            size,
+            tree: vec![None; 2 * size],
+        }
+    }
+
+    fn set(&mut self, place: usize, at: Order) {
+        let mut i = place + self.size;
+        self.tree[i] = self.tree[i].max(Some(at));
+        while i > 1 {
+            i /= 2;
+            self.tree[i] = self.tree[2 * i].max(self.tree[2 * i + 1]);
+        }
+    }
+
+    /// The latest set at the places `from..to`.
+    fn most(&self, from: usize, to: usize) -> Option<Order> {
+        let (mut l, mut r) = (from + self.size, to + self.size);
+        let mut most = None;
+        while l < r {
+            if l % 2 == 1 {
+                most = most.max(self.tree[l]);
+                l += 1;
+            }
+            if r % 2 == 1 {
+                r -= 1;
+                most = most.max(self.tree[r]);
+            }
+            l /= 2;
+            r /= 2;
+        }
+        most
+    }
 }
 
 impl<'a> Ctx<'a> {
@@ -331,8 +443,7 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
                         .iter()
                         .chain(&o.saved_ids)
                         .filter_map(|id| by_id.get(id)),
-                    &ctx.writes().writes,
-                    &ctx.writes().by_key,
+                    ctx.writes(),
                 );
             o.fixes = crate::fixes::for_finding(first.key, of, rewritten);
         }
@@ -412,31 +523,13 @@ fn order_of(r: &Record) -> Order {
     (r.time.timestamp_nanos_opt().unwrap_or(i64::MAX), r.id)
 }
 
-/// Whether a write that `changes` sits strictly between `first` and `last`.
-fn written_between(
-    writes: &[(Order, &str)],
-    first: Order,
-    last: Order,
-    changes: impl Fn(&str) -> bool,
-) -> bool {
-    let from = writes.partition_point(|(at, _)| *at <= first);
-    writes[from..]
-        .iter()
-        .take_while(|(at, _)| *at < last)
-        .any(|(_, k)| changes(k))
-}
-
 /// Whether the program wrote any object of `reads` (a finding's: those a
 /// copy kept would answer, and each stretch's first) after its first read
 /// of it: a PUT, a copy onto it, a completed upload, a delete, a batch
-/// delete that names it (`writes` and, by key, `by_key`). Such a key's reads
+/// delete that names it ([`Writes`]). Such a key's reads
 /// are counted stretch by stretch ([`unchanging`]), and a copy of it is one
 /// to drop on each write, never one kept for the run.
-fn written_after_first_read<'a>(
-    reads: impl Iterator<Item = &'a Record>,
-    writes: &std::collections::HashMap<&str, Vec<(Order, &str)>>,
-    by_key: &std::collections::HashMap<&str, Vec<u32>>,
-) -> bool {
+fn written_after_first_read<'a>(reads: impl Iterator<Item = &'a Record>, writes: &Writes) -> bool {
     let mut first: std::collections::HashMap<(&str, &str), Order> = Default::default();
     for r in reads {
         let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
@@ -449,14 +542,9 @@ fn written_after_first_read<'a>(
             .or_insert(at);
     }
     first.into_iter().any(|((b, k), read)| {
-        let (Some(w), Some(at)) = (writes.get(b), by_key.get(b)) else {
-            return false;
-        };
         // the key's writes, in time order: the last is the one to look at
-        let to = at.partition_point(|i| w[*i as usize].1 <= k);
-        to.checked_sub(1)
-            .map(|i| w[at[i] as usize])
-            .is_some_and(|(when, key)| key == k && when > read)
+        let (w, at) = writes.of_key(b, k);
+        at.last().is_some_and(|i| w[*i as usize].0 > read)
     })
 }
 
@@ -488,6 +576,72 @@ mod tests {
         let mut out = Vec::new();
         detect(&ctx, &mut Claims::default(), &mut out);
         out
+    }
+
+    /// What [`Writes`] answers by a search, as a scan of the bucket's
+    /// writes answered it before 35.0: whether a write that `changes`
+    /// sits strictly between `first` and `last`.
+    fn scanned(
+        writes: &[(Order, &str)],
+        first: Order,
+        last: Order,
+        changes: impl Fn(&str) -> bool,
+    ) -> bool {
+        let from = writes.partition_point(|(at, _)| *at <= first);
+        writes[from..]
+            .iter()
+            .take_while(|(at, _)| *at < last)
+            .any(|(_, k)| changes(k))
+    }
+
+    #[test]
+    fn a_key_or_a_prefix_written_between_is_found_as_a_scan_found_it() {
+        // a few buckets' writes of keys under a few prefixes, some at the
+        // same time (a batch delete's), and every question asked of them
+        let keys = ["a", "a/", "a/1", "a/2", "ab", "b/x", "b/x/y", "c", ""];
+        let records: Vec<Record> = (0..400u64)
+            .map(|i| {
+                let k = keys[(i * 7 % keys.len() as u64) as usize];
+                let (method, op) = if i % 3 == 0 {
+                    ("GET", "GetObject")
+                } else {
+                    ("PUT", "PutObject")
+                };
+                let mut r = rec(i + 1, (i as i64 * 37) % 500, method, op, k);
+                r.bucket = Some(["b", "c"][(i % 2) as usize].into());
+                r
+            })
+            .collect();
+        let batches = OnceCell::new();
+        let episodes = crate::episode::episodes(&records);
+        let ctx = Ctx::new(&records, &episodes, false, &batches);
+        let writes = ctx.writes();
+        let times: Vec<Order> = records.iter().map(order_of).collect();
+        let mut asked = Vec::new();
+        for b in ["b", "c", "none"] {
+            for k in keys.iter().chain(&["a/1/", "z"]) {
+                for (i, first) in times.iter().enumerate().step_by(13) {
+                    for last in times.iter().skip(i % 5).step_by(17) {
+                        let w = writes.writes.get(b).map_or(&[][..], Vec::as_slice);
+                        assert_eq!(
+                            writes.key_written_between(b, k, *first, *last),
+                            scanned(w, *first, *last, |x| x == *k),
+                            "{b}/{k} {first:?} {last:?}"
+                        );
+                        asked.push((b, *k, *first, *last));
+                    }
+                }
+            }
+        }
+        let answered = writes.under_written_between(&asked);
+        for ((b, prefix, first, last), answer) in asked.iter().zip(answered) {
+            let w = writes.writes.get(b).map_or(&[][..], Vec::as_slice);
+            assert_eq!(
+                answer,
+                scanned(w, *first, *last, |k| k.starts_with(prefix)),
+                "{b}/{prefix} {first:?} {last:?}"
+            );
+        }
     }
 
     #[test]
