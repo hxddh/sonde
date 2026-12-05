@@ -84,7 +84,7 @@ fn a_fixed_finding_says_what_it_saved_against_what_was_predicted() {
     // predicted: the run's time is the run's, said once
     assert_eq!(
         head.saved_text.as_deref(),
-        Some("20 fewer requests (predicted 97 ms less)")
+        Some("20 fewer requests (97 ms attributed)")
     );
     assert!(!c.within_noise, "two runs compared by hand know no noise");
     assert_eq!(c.resolved.len(), 1);
@@ -143,7 +143,12 @@ fn a_programs_findings_are_kept_open_fixed_and_new_again_over_its_runs() {
     // told apart, the time moved is weighed against the range
     let mut c = third.change.clone().unwrap();
     c.within_noise = false;
+    // no band known: it cannot be told, and nothing is said
     c.noise_ms = None;
+    let unknown = sonde_analysis::depth::calibrate(&c, &c.findings).unwrap();
+    assert_eq!((unknown.verdict, unknown.text.as_str()), ("unknown", ""));
+    assert!(unknown.phrases.is_empty());
+    c.noise_ms = Some(1.0);
     let verdict = |c: &sonde_analysis::profile::RunChange| {
         sonde_analysis::depth::calibrate(c, &c.findings)
             .unwrap()
@@ -590,14 +595,14 @@ fn what_a_fix_saved_counts_keys_that_hold_a_runs_id_as_the_same() {
             .map(|i| get(i, &format!("jobs/{id}/state.json")))
             .collect()
     };
-    let (ra, rb) = (reads("1794558464595", 40), reads("1794558469999", 36));
+    let (ra, rb) = (reads("1794558464595", 40), reads("1794558469999", 20));
     let a = run_of(&ra);
     let mut b = run_of(&rb);
     b.measure(&rb, &a);
     let c = compare_runs(&a, &b);
     let hot = &c.findings[0];
     assert_eq!(hot.state, State::Less, "{c:#?}");
-    assert_eq!(hot.saved_requests, Some(4));
+    assert_eq!(hot.saved_requests, Some(20));
 }
 
 /// Less is kept: over its threshold again it is more, by its counts.
@@ -657,7 +662,7 @@ fn a_finding_of_time_is_judged_by_its_requests_not_its_timing() {
     let predicted = sonde_fmt::duration(s.predicted.ms);
     assert_eq!(
         s.saved_text.as_deref(),
-        Some(format!("predicted {predicted} less").as_str())
+        Some(format!("{predicted} attributed").as_str())
     );
 }
 
@@ -766,11 +771,19 @@ fn a_finding_that_grew_is_more_never_less() {
             out.push(r);
         }
     };
+    // the rest of each run alike (counts are judged against it too)
+    let filler = |out: &mut Vec<Record>| {
+        for i in 0..2_000 {
+            out.push(get(out.len() as u64 + 1, &format!("f/{i}")));
+        }
+    };
     let mut ra: Vec<Record> = Vec::new();
+    filler(&mut ra);
     lists(&mut ra, "logs/", 92);
     lists(&mut ra, "same/", 6);
     throttled(&mut ra, 64);
     let mut rb: Vec<Record> = Vec::new();
+    filler(&mut rb);
     lists(&mut rb, "logs/", 216);
     lists(&mut rb, "same/", 6);
     for p in ["alpha/", "beta/", "gamma/"] {
@@ -819,11 +832,11 @@ fn a_finding_that_grew_is_more_never_less() {
 }
 
 /// 33.0: counts were compared to the unit at any size, so a key read
-/// 10,000 times and then 10,003 (a retry, a page more) was "more", and
-/// failed a `[check.findings]` that knew it at 10,000. A count of a hundred
-/// or more is as much within a hundredth; a small one is exact.
+/// 10,000 times and then 10,003 (a retry, a page more) was "more". 35.0:
+/// every count between runs by one rule ([`fixloop::count_moved`]): moved
+/// past chance, as a count and against the run's other requests.
 #[test]
-fn a_large_count_a_few_off_is_as_much_and_a_small_one_is_exact() {
+fn a_count_moves_only_past_chance() {
     let state = |was: u64, now: u64| {
         let c = compare_runs(&run_of(&hot(was)), &run_of(&hot(now)));
         let f = c
@@ -837,20 +850,24 @@ fn a_large_count_a_few_off_is_as_much_and_a_small_one_is_exact() {
     assert_eq!(state(10_000, 10_003), State::Open);
     assert_eq!(state(10_003, 10_000), State::Open);
     assert_eq!(state(10_000, 10_100), State::Open);
-    assert_eq!(state(10_000, 10_101), State::More);
-    assert_eq!(state(10_000, 9_899), State::Less);
-    // under a hundred, to the unit
-    assert_eq!(state(12, 13), State::More);
-    assert_eq!(state(13, 12), State::Less);
-    assert_eq!(state(99, 100), State::More);
-    assert_eq!(state(100, 101), State::Open);
-    assert_eq!(state(100, 102), State::More);
+    assert_eq!(state(10_000, 10_400), State::More);
+    assert_eq!(state(10_000, 9_600), State::Less);
+    // a small count: one more or fewer is chance, many more is not
+    assert_eq!(state(12, 13), State::Open);
+    assert_eq!(state(13, 12), State::Open);
+    assert_eq!(state(12, 30), State::More);
+    assert_eq!(state(30, 12), State::Less);
     // the one rule, as `[check.findings]` judges by it too
-    use std::cmp::Ordering::{Equal, Greater};
-    assert_eq!(fixloop::count_room(99), 0);
-    assert_eq!(fixloop::count_room(10_000), 100);
-    assert_eq!(fixloop::count_moved(3, 4), Greater);
-    assert_eq!(fixloop::count_moved(10_000, 10_003), Equal);
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    assert_eq!(fixloop::count_moved(3, 4, None), Equal);
+    assert_eq!(fixloop::count_moved(0, 5, None), Greater);
+    assert_eq!(fixloop::count_moved(0, 4, None), Equal);
+    assert_eq!(fixloop::count_moved(5, 0, None), Less);
+    // relative to the run: twice the run, twice the failures, as many
+    assert_eq!(fixloop::count_moved(20, 40, Some((1_000, 2_000))), Equal);
+    // a fix that cut the run's other requests leaves a count as it was
+    assert_eq!(fixloop::count_moved(600, 600, Some((1_200, 700))), Equal);
+    assert_eq!(fixloop::count_moved(600, 610, Some((1_200, 700))), Equal);
     // failures a few off among thousands: nothing to say
     let failing = |n: u64| -> Vec<Record> {
         (1..=n)
@@ -861,7 +878,7 @@ fn a_large_count_a_few_off_is_as_much_and_a_small_one_is_exact() {
                     ..Default::default()
                 }
                 .into(),
-                ..get(i, "x")
+                ..get(i, &format!("x/{i}"))
             })
             .collect()
     };
@@ -873,7 +890,8 @@ fn a_large_count_a_few_off_is_as_much_and_a_small_one_is_exact() {
             .map(|f| f.state)
     };
     assert_eq!(errors(2_000, 2_003), None);
-    assert_eq!(errors(3, 4), Some(State::More));
+    assert_eq!(errors(3, 4), None);
+    assert_eq!(errors(3, 12), Some(State::More));
 }
 
 /// Every kind of failure is compared: one that moved is a finding of the
@@ -889,14 +907,15 @@ fn each_kind_of_failure_is_compared() {
                     ..Default::default()
                 }
                 .into(),
-                ..get(from + i, "x")
+                ..get(from + i, &format!("x/{}", from + i))
             })
             .collect()
     };
+    // (each its own request, none retried: each given up on)
     let mut ra = failing(500, "InternalError", 3, 1);
-    ra.extend(failing(403, "AccessDenied", 2, 10));
-    let mut rb = failing(500, "InternalError", 7, 1);
-    rb.extend(failing(400, "InvalidArgument", 1, 10));
+    ra.extend(failing(403, "AccessDenied", 6, 100));
+    let mut rb = failing(500, "InternalError", 15, 1);
+    rb.extend(failing(400, "InvalidArgument", 8, 100));
     let c = compare_runs(&run_of(&ra), &run_of(&rb));
     let of = |id: &str| {
         c.findings
@@ -906,8 +925,8 @@ fn each_kind_of_failure_is_compared() {
     };
     let internal = of("obs.errors|500 InternalError");
     assert_eq!(internal.state, State::More);
-    assert_eq!(internal.text, "7 requests failed with 500 InternalError");
-    assert_eq!(internal.counts, Some([3, 7]));
+    assert_eq!(internal.text, "15 requests failed with 500 InternalError");
+    assert_eq!(internal.counts, Some([3, 15]));
     assert_eq!(of("obs.errors|403 AccessDenied").state, State::Fixed);
     assert_eq!(of("obs.errors|400 InvalidArgument").state, State::New);
     // the same failures: nothing to say
@@ -1110,7 +1129,7 @@ fn a_runs_time_is_judged_against_the_noise_of_runs_with_no_fix_between() {
     assert_eq!(f.saved_requests, Some(11));
     assert_eq!(
         f.saved_text.as_deref(),
-        Some("11 fewer requests (predicted 55 ms less)")
+        Some("11 fewer requests (55 ms attributed)")
     );
     // the fix is no noise: the next run's band is not read across it
     let after = ran(dir.path(), 5, &hot_every(1, 10), Some(0));
@@ -1286,7 +1305,7 @@ fn a_finding_under_its_threshold_before_is_judged_by_its_counts_not_back() {
     assert!(c.appeared.is_empty(), "{:#?}", c.appeared);
     // more of it, by its count: more, never back
     let mut more = run(24);
-    more.extend((2000..2004).map(|i| Record {
+    more.extend((2000..2020).map(|i| Record {
         method: "HEAD".into(),
         kind: "HeadObject".into(),
         status: Some(404),
@@ -1300,7 +1319,7 @@ fn a_finding_under_its_threshold_before_is_judged_by_its_counts_not_back() {
         .iter()
         .find(|f| f.identity.starts_with("obs.polled"))
         .unwrap();
-    assert_eq!((polled.state, polled.counts), (State::More, Some([6, 10])));
+    assert_eq!((polled.state, polled.counts), (State::More, Some([6, 26])));
 }
 
 /// 28.0's eval: `sonde run --trial -- etl.py 40` of a program run as
@@ -1372,7 +1391,7 @@ fn a_finding_has_one_identity_in_the_plan_and_in_the_fix_loop() {
         out
     };
     // listed again and again, the other prefix twice: under its threshold
-    let ra = lists(8, 2);
+    let ra = lists(20, 2);
     let eps = sonde_analysis::episode::episodes(&ra);
     let plan = sonde_analysis::episode::observations(&ra, &eps);
     let a = run_of(&ra);
@@ -1387,7 +1406,7 @@ fn a_finding_has_one_identity_in_the_plan_and_in_the_fix_loop() {
         a.traces.keys()
     );
     // the same again: open, nothing new
-    let rb = lists(8, 2);
+    let rb = lists(20, 2);
     let mut b = run_of(&rb);
     b.measure(&rb, &a);
     let c = compare_runs(&a, &b);
@@ -1530,7 +1549,7 @@ fn a_findings_identity_does_not_move_with_a_siblings_count() {
         .collect();
     ids.sort_unstable();
     assert_eq!(ids, ["obs.hot|b/t/00/x.json", "obs.hot|b/t/01/x.json"]);
-    let later = ran(dir.path(), 2, &reads(5), Some(0));
+    let later = ran(dir.path(), 2, &reads(3), Some(0));
     let said: Vec<(&str, State)> = later
         .findings
         .iter()
@@ -1891,7 +1910,7 @@ fn names_given_a_finding_about_several_buckets_by_older_rules_still_name_it() {
     ] {
         assert!(gated(&deletes, &known(id, 60)).is_empty(), "{id}");
         assert!(loose(&deletes, &known(id, 60)).is_empty(), "{id}");
-        assert_eq!(gated(&deletes, &known(id, 50))[0].known, Some(50), "{id}");
+        assert_eq!(gated(&deletes, &known(id, 20))[0].known, Some(20), "{id}");
         let why =
             std::collections::BTreeMap::from([(id.to_string(), "a nightly sweep".to_string())]);
         assert_eq!(expected(&deletes[0], &why), Some("a nightly sweep"), "{id}");
@@ -1999,4 +2018,130 @@ fn a_run_that_leaves_other_objects_than_the_run_before_says_so() {
         .clone()
         .expect("it differs");
     assert_eq!((left.fewer, left.more, left.absent), (0, 2, 0));
+}
+
+/// 34.9.0: on a program's second run no noise band is known (one run
+/// before), and the calibration still judged the time moved as if exact
+/// ("more than predicted"). With no band it cannot be told: nothing said.
+#[test]
+fn calibration_on_a_second_run_has_no_noise() {
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["etl-2-again.sonde", "etl-3-no-head.sonde"];
+    for n in names {
+        std::fs::copy(fixture(n), dir.path().join(n)).unwrap();
+    }
+    let prices = |_: &str| RequestPrices::default();
+    let mut last = None;
+    for n in names {
+        let path = dir.path().join(n);
+        let s = RunFile::open_lean(&path).unwrap();
+        let r = Run::analysed(&s.header, &s.records, &RequestPrices::default());
+        last = fixloop::since_last(dir.path(), &path, &s.header, &s.records, r, &prices);
+    }
+    let c = last.unwrap().change.unwrap();
+    assert_eq!((c.noise_ms, c.within_noise), (None, false));
+    let cal = c.calibration.expect("a fix predicted to save time");
+    assert_eq!(cal.verdict, "unknown");
+    assert!(
+        cal.text.is_empty() && cal.phrases.is_empty(),
+        "{}",
+        cal.text
+    );
+}
+
+/// 34.9.0: two runs alike but for one 500 InternalError the SDK retried
+/// into a 200 read `run --verdict` worse (exit 1), and the other way better:
+/// a transient failure retried into a success is the store's noise.
+#[test]
+fn one_retried_500_makes_the_verdict_no_worse() {
+    let mk = |with500: bool| {
+        let mut rs: Vec<Record> = (0..200u64)
+            .map(|i| Record {
+                time: DateTime::from_timestamp_millis(1_700_000_000_000 + i as i64 * 10).unwrap(),
+                ..get(i + 1, &format!("d/{i}"))
+            })
+            .collect();
+        if with500 {
+            let mut r = get(201, "d/0");
+            r.time = rs[0].time - chrono::Duration::milliseconds(5);
+            r.status = Some(500);
+            r.rare_mut().error_body = Some("<Error><Code>InternalError</Code></Error>".into());
+            rs.insert(0, r);
+        }
+        rs
+    };
+    let mut h =
+        sonde_analysis::run::RunHeader::new("e", "http://e", "", Some("python etl.py".into()));
+    h.name = Some("etl".into());
+    let verdict = |a: &[Record], b: &[Record]| {
+        let a = Run::analysed(&h, a, &RequestPrices::default());
+        let b = Run::analysed(&h, b, &RequestPrices::default());
+        let c = compare_runs(&a, &b);
+        assert!(
+            !c.findings
+                .iter()
+                .any(|f| f.identity.starts_with("obs.errors")),
+            "{:#?}",
+            c.findings
+        );
+        let s = fixloop::SinceLast {
+            program: "etl".into(),
+            failed: None,
+            empty: false,
+            previous: Some("a".into()),
+            findings: c.findings.clone(),
+            change: Some(c),
+            unsaved: None,
+        };
+        fixloop::verdict(Some(&s))
+    };
+    let (clean, retried) = (mk(false), mk(true));
+    assert_eq!(verdict(&clean, &retried), fixloop::Verdict::Same);
+    assert_eq!(verdict(&retried, &clean), fixloop::Verdict::Same);
+    // given up on (no retry), a failure is the run's, and one is chance
+    let mut gave_up = clean.clone();
+    let mut r = get(201, "gone");
+    r.status = Some(500);
+    gave_up.push(r);
+    assert_eq!(verdict(&clean, &gave_up), fixloop::Verdict::Same);
+}
+
+/// A poll every tenth of a second, then backing off (from half a second,
+/// doubling, as SDKs' waiters do): no poll left to act on, fixed; not less
+/// for as long as the program waits for its marker.
+#[test]
+fn polling_that_backs_off_is_fixed() {
+    let polls = |at_ms: &[i64]| -> Vec<Record> {
+        let mut rs: Vec<Record> = (0..40u64)
+            .map(|i| get(i + 1, &format!("in/{i}.json")))
+            .collect();
+        for (n, ms) in at_ms.iter().enumerate() {
+            rs.push(Record {
+                method: "HEAD".into(),
+                kind: "HeadObject".into(),
+                status: Some(404),
+                time: DateTime::from_timestamp_millis(1_700_000_001_000 + ms).unwrap(),
+                ..get(100 + n as u64, "out/_SUCCESS")
+            });
+        }
+        rs
+    };
+    let fast: Vec<i64> = (0..30).map(|i| i * 100).collect();
+    let a = run_of(&polls(&fast));
+    assert!(a.observations.iter().any(|o| o.kind == "obs.polled"));
+    for backoff in [
+        vec![0, 500, 1_500, 3_500, 7_500],
+        // jittered
+        vec![0, 480, 1_470, 3_430, 7_390],
+    ] {
+        let rb = polls(&backoff);
+        let mut b = run_of(&rb);
+        b.measure(&rb, &a);
+        let c = compare_runs(&a, &b);
+        assert_eq!(
+            state_of(&c.findings, "obs.polled"),
+            State::Fixed,
+            "{backoff:?}: {c:#?}"
+        );
+    }
 }

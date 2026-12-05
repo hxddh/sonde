@@ -615,8 +615,14 @@ pub(super) fn print_summary_of(
     head.push_str(&format!(
         " to {} in {}",
         header.endpoint,
-        output::duration(s.wall_ms())
+        output::duration(sonde_analysis::profile::run_ms(s.program_ms, p))
     ));
+    // no program's time (an import, a replay): the requests' span, named
+    // once, here; every share of the run is said of it (the time account
+    // names it itself)
+    if s.program_ms.is_none() && a.time.is_none() {
+        head.push_str(" (first request to last)");
+    }
     // (spread over whole seconds by sonde, waiting would be sonde's guess)
     // (the time account below says it, when there is one)
     if p.waiting_ms > 0.0 && !header.whole_seconds && a.time.is_none() {

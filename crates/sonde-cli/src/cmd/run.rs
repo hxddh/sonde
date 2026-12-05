@@ -966,7 +966,7 @@ async fn run_once(
         let mut run = RunFile::open_lean(&started.path).map_err(|e| anyhow::anyhow!(e))?;
         // as the file will say once finished
         run.header.program_start = Some(began_at);
-        run.header.program_ms = Some(wall_ms);
+        run.header.program_ms = Some(sonde_analysis::run::program_ms(wall_ms));
         if let Some(t) = &target {
             started.path = place(&started.path, t, a.force)?;
             // listed with the data directory's runs

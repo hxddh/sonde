@@ -2841,9 +2841,12 @@ pub fn error_class(r: &Record) -> String {
 /// found nothing are not counted.
 fn error_classes(records: &[Record]) -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
-    for r in records
+    // a transient failure retried until it succeeded is the store's noise,
+    // not the run's ([`crate::signals::gave_up`]): one given up on counts
+    for (r, _) in records
         .iter()
-        .filter(|r| r.is_error() && !is_miss(r) && !throttled(r))
+        .zip(crate::signals::gave_up(records))
+        .filter(|(r, given_up)| *given_up && r.is_error() && !is_miss(r) && !throttled(r))
     {
         *out.entry(error_class(r)).or_default() += 1;
     }
@@ -2872,8 +2875,10 @@ pub struct Run {
     pub traces: BTreeMap<String, Observation>,
     /// What its findings would save, by what their requests asked.
     pub asks: crate::fixloop::Asks,
-    /// Its failed requests by what failed them ([`error_class`]), throttling
-    /// (a finding of its own) and lookups that found nothing left out.
+    /// Its failed requests by what failed them ([`error_class`]), those the
+    /// program gave up on ([`crate::signals::gave_up`]: a transient failure
+    /// retried into a success is none), throttling (a finding of its own)
+    /// and lookups that found nothing left out.
     pub error_classes: BTreeMap<String, usize>,
     /// How often it asked what the run before's findings would save
     /// ([`Run::measure`]), and whether that was counted.
@@ -3090,7 +3095,8 @@ impl Run {
         let episodes = crate::episode::episodes(records);
         let mut observations = crate::episode::observations_of(header, records, &episodes);
         // ranked as a plan ranks them: what each is predicted to save
-        let reckoning = crate::fixes::Reckoning::of(records, &profile, !header.whole_seconds);
+        let reckoning = crate::fixes::Reckoning::of(records, &profile, !header.whole_seconds)
+            .program(header.program_ms);
         crate::fixes::rank_by_saving(&mut observations, &reckoning);
         drop(reckoning);
         let traces = crate::episode::traces_of(header, records, &episodes);
@@ -3118,6 +3124,18 @@ pub fn object_of(r: &Record) -> u64 {
         r.key.as_deref(),
         prefix,
     ))
+}
+
+/// A run's time, the one every line says and every share of it is said
+/// against: its program's, start to exit, where sonde ran it
+/// ([`crate::run::RunHeader::program_ms`]); else (an import, a replay, a run
+/// before 34.7.0) its requests' span, first to last, which the run's head
+/// line names once. Never less than its waiting.
+pub fn run_ms(program_ms: Option<f64>, profile: &Profile) -> f64 {
+    program_ms
+        .filter(|ms| *ms > 0.0)
+        .unwrap_or(profile.wall_ms)
+        .max(profile.waiting_ms)
 }
 
 pub fn compare_runs(a: &Run, b: &Run) -> RunChange {

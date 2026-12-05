@@ -704,6 +704,33 @@ async fn every_json_output_is_as_its_schema_says() {
         .find(|p| p.extension().is_some_and(|e| e == "sonde"))
         .unwrap();
     let s = run.to_str().unwrap();
+    // the tour's fixed run, its program's second: no noise band is known,
+    // so its calibration cannot tell, and says nothing (35.0)
+    {
+        let tours: Vec<_> = std::fs::read_dir(b.path("data/runs"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "sonde"))
+            .collect();
+        let mut fixed = Value::Null;
+        for t in &tours {
+            let shown = b
+                .json(&["show", t.to_str().unwrap(), "-f", "json"], 0)
+                .await;
+            if shown["since"]["change"].is_object() {
+                fixed = shown;
+            }
+        }
+        let cal = &fixed["since"]["change"]["calibration"];
+        assert_eq!(
+            (cal["verdict"].as_str(), cal["text"].as_str()),
+            (Some("unknown"), Some("")),
+            "{}",
+            fixed["since"]
+        );
+        holds("show", &fixed);
+    }
     // the run tried under a fault, and its program tried before: a verdict
     // with its history
     {

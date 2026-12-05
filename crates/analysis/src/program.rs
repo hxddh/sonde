@@ -1304,9 +1304,24 @@ pub struct Gated {
 
 /// The run's findings `known` does not name (by identity, an entry made
 /// by older rules read by these), or names with a smaller count: judged
-/// by counts alone ([`crate::fixloop::count_moved`]: exact under a hundred,
+/// as a budget is, by counts alone ([`known_moved`]: exact under a hundred,
 /// past a hundredth from there), never by a share of the run (one of time
 /// alone, past a fifth more). One kept on purpose (`expect`) is none.
+/// A count known to a project (`[check.findings]`) against a run's: a
+/// budget the project wrote, held as written, not a run before it whose
+/// counts vary by chance ([`crate::fixloop::count_moved`] judges those).
+/// Exact under a hundred (12 then 13 grew); from there, a hundredth of the
+/// known count, rounded down, is as much (10,000 then 10,003): a count that
+/// large moves by a retry or a page with no change to the program.
+pub fn known_moved(known: usize, now: usize) -> std::cmp::Ordering {
+    let room = if known < 100 { 0 } else { known / 100 };
+    if now.abs_diff(known) <= room {
+        std::cmp::Ordering::Equal
+    } else {
+        now.cmp(&known)
+    }
+}
+
 pub fn gated(
     findings: &[Observation],
     known: &std::collections::BTreeMap<String, usize>,
@@ -1326,7 +1341,7 @@ pub fn gated(
             // fix loop)
             let grew = |n: usize| match crate::fixloop::varying_count(o) {
                 Some(_) => count * 4 > n * 5,
-                None => crate::fixloop::count_moved(n, count).is_gt(),
+                None => known_moved(n, count).is_gt(),
             };
             was.is_none_or(grew).then(|| Gated {
                 identity,
@@ -1356,7 +1371,7 @@ pub fn loose(
             let count = o.map_or(0, crate::fixloop::count_of);
             let fewer = match o.and_then(crate::fixloop::varying_count) {
                 Some(_) => count * 5 < n * 4,
-                None => crate::fixloop::count_moved(n, count).is_lt(),
+                None => known_moved(n, count).is_lt(),
             };
             (fewer && o.is_none_or(|o| o.expected.is_none())).then(|| Gated {
                 identity: k.to_string(),

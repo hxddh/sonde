@@ -262,12 +262,14 @@ impl Analysis {
             None => Vec::new(),
         };
         // (only ever the later run compared: its asks are not read)
-        let run = crate::profile::Run::later(
+        let mut run = crate::profile::Run::later(
             records,
             self.profile.clone(),
             self.observations.clone(),
             traces,
         );
+        // its time the program's, as the run before's and its head line's
+        run.program_ms = header.program_ms;
         crate::fixloop::since_last(dir, path, header, records, run, prices)
     }
 
@@ -291,7 +293,8 @@ impl Analysis {
         let mut observations = observations_of(header, records, &episodes);
         // (an imported log's times are to the second: its waiting is not known)
         let timed = !header.whole_seconds;
-        let reckoning = crate::fixes::Reckoning::of(records, &profile, timed);
+        let reckoning =
+            crate::fixes::Reckoning::of(records, &profile, timed).program(header.program_ms);
         crate::fixes::rank_by_saving(&mut observations, &reckoning);
         let shared_notes = shared_notes(&episodes)
             .into_iter()

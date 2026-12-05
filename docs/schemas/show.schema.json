@@ -124,7 +124,7 @@
         },
         "findings": {
           "type": "array",
-          "description": "Each finding of either run, where it stands: fixed first, then less, new, more, open; then each kind of failure whose count moved (`obs.errors|500 InternalError`); a trial's finding against the program's trial before.",
+          "description": "Each finding of either run, where it stands: fixed first, then less, new, more, open; then each kind of failure whose count moved (`obs.errors|500 InternalError`: of the requests the program gave up on, a transient failure retried into a success none, since 35.0); a count moved only past chance, as a count and against the run's other requests (35.0: before, exactly under 100 and past a hundredth from there); a trial's finding against the program's trial before.",
           "items": {
             "type": "object",
             "properties": {
@@ -161,7 +161,7 @@
               },
               "counts": {
                 "type": "array",
-                "description": "How much of it each run had (times listed, requests throttled or failed), the run before first.",
+                "description": "How much of it each run had (times listed, requests throttled, or failed and given up on), the run before first.",
                 "items": {
                   "type": "integer"
                 }
@@ -172,7 +172,7 @@
               },
               "savedText": {
                 "type": "string",
-                "description": "Display text, not stable: its own requests saved, beside the time it was predicted to save (`40 fewer requests (predicted 1.5 s less)`). Absent when it saved no request and predicted no time. The run's time is said once, in the change (`wallMs`, `withinNoise`)."
+                "description": "Display text, not stable: its own requests saved, beside the time its plan attributed to them (`40 fewer requests (1.5 s attributed)`; the modelled range is the change's `calibration`). Absent when it saved no request and predicted no time. The run's time is said once, in the change (`wallMs`, `withinNoise`)."
               },
               "savedRequests": {
                 "type": "integer",
@@ -205,7 +205,7 @@
             "worse",
             "unclear"
           ],
-          "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0): better (a finding fixed or less, or the time down past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up past the noise), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed)."
+          "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0): better (a finding fixed or less, or the time down past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up past the noise; a count moved only past chance, and a failure retried into a success is none: 35.0), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed)."
         }
       },
       "description": "The run against its program's run before it, or against the run `--since` names, as `show` says it under \"since …\": `program`, `previous`, `change` (the figures), `findings` (each with its `state`: fixed, less, more, new, open; a trial's finding against the program's trial before: fixed, new, open); or `failed` (the exit code of a run that failed: not compared), or `empty` (true: the run recorded no request, nothing reached sonde; not compared). Null when nothing was compared (a program's first run: its findings, all new, are the plan), and for a run that is no run of a program with no `--since`."
@@ -1685,7 +1685,7 @@
       "properties": {
         "wallMs": {
           "type": "number",
-          "description": "From the first request to the end of the last."
+          "description": "The run's time, the one every share of the run is said of (a finding's `≈63 ms of 576 ms attributed`): the program's, start to exit, where sonde ran it, else its requests' span, first to last (35.0: said so before, the program's already)."
         },
         "ownMs": {
           "type": "number",
@@ -2662,13 +2662,14 @@
             "within",
             "under",
             "over",
-            "noise"
+            "noise",
+            "unknown"
           ],
-          "description": "`within` the range (give or take the noise), `under` it (saved less than predicted), `over` it, or `noise`: the change is within the runs' noise."
+          "description": "`within` the range (give or take the noise), `under` it (saved less than predicted), `over` it, `noise`: the change is within the runs' noise, or `unknown` (35.0): no noise band is known (fewer than two runs alike before), so it cannot be told, and `text` is empty."
         },
         "text": {
           "type": "string",
-          "description": "Display text, not stable."
+          "description": "Display text, not stable; empty when the verdict is `unknown`."
         }
       },
       "required": [

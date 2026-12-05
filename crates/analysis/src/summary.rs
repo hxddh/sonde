@@ -119,7 +119,7 @@ pub fn time_account(
     }
     let time = sonde_fmt::duration;
     // the program's time where sonde ran it, else the requests' span, named so
-    let wall_ms = summary.wall_ms().max(profile.waiting_ms);
+    let wall_ms = crate::profile::run_ms(summary.program_ms, profile);
     let own_ms = wall_ms - profile.waiting_ms;
     // a trial's held or answered requests: sonde's time, where no other was in flight
     let injected = |r: &&Record| r.rare().injected.is_some();

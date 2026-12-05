@@ -767,8 +767,9 @@ pub struct Calibration {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub noise_ms: Option<f64>,
     /// `within` the range (and its noise), `under` it (saved less than
-    /// predicted), `over` it, or `noise` (the change is within the runs'
-    /// noise: not told apart).
+    /// predicted), `over` it, `noise` (the change is within the runs'
+    /// noise: not told apart), or `unknown` (no noise band is known: it
+    /// cannot be told, and nothing is said).
     pub verdict: &'static str,
     pub phrases: Vec<Phrase>,
     pub text: String,
@@ -811,7 +812,20 @@ pub fn calibrate(
         .sum();
     let predicted = Range::ms(low, high);
     let measured = c.wall_ms.0 - c.wall_ms.1;
-    let noise = c.noise_ms.unwrap_or(0.0);
+    // no band known (a program's second run): one run's time against
+    // another's says nothing of the prediction, and nothing is said
+    let Some(noise) = c.noise_ms else {
+        return Some(Calibration {
+            findings: fixed.len(),
+            predicted_ms: (ms * 10.0).round() / 10.0,
+            predicted,
+            measured_ms: (measured * 10.0).round() / 10.0,
+            noise_ms: None,
+            verdict: "unknown",
+            phrases: Vec::new(),
+            text: String::new(),
+        });
+    };
     let verdict = if c.within_noise {
         "noise"
     } else if measured < predicted.low - noise {

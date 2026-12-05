@@ -534,7 +534,7 @@ pub(super) fn since_lines(
     }
     out.push(format!("  {}", figures_line(c)));
     // what the fixes were predicted to save, against what was measured
-    if let Some(k) = &c.calibration {
+    if let Some(k) = c.calibration.as_ref().filter(|k| !k.text.is_empty()) {
         out.push(paint(&format!("  {}", k.text), "2", color));
     }
     if let Some(l) = &c.left {

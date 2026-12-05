@@ -35,8 +35,8 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   // the run's sentence is where its time went
   // (its figures kept with their units: "350 ms" never parted at a line's end)
   expect(app.shows("text:/^Time [\\d.]+\\u00a0m?s: your program's own /")).toBe(true);
-  // the fix applied and the job run again: the finding fixed, the time it saved measured beside the predicted (or
-  // within the runs' noise)
+  // the fix applied and the job run again: the finding fixed, its requests saved beside the time attributed to them
+  // (or the time measured, or within the runs' noise)
   await app.press("id:finding-apply");
   // gone elsewhere while it plays: its end does not pull the user back
   await app.waitFor("id:running-pill", { timeout: 10000 });
@@ -47,7 +47,7 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   await app.waitFor("text:/^Demo exited with /", { timeout: 15000 });
   expect(app.shows("id:screen-runs")).toBe(false);
   await app.press("id:nav-runs");
-  await app.waitFor("text:/^Since the run before: fixed: .* — (.* less|.* more|within noise)/", { timeout: 20000 });
+  await app.waitFor("text:/^Since the run before: fixed: .* — (.* attributed\\)|.* less|.* more|within noise)/", { timeout: 20000 });
   // (no finding left: its operations all shown, none narrowed away, no fix in an inspector)
   expect(app.shows("text:Nothing here yet")).toBe(false);
   expect(app.shows("id:fix")).toBe(false);
@@ -1103,6 +1103,15 @@ test("34.7: an operation's time to the µs, a request's moment from the run's st
   // the program's time and its wait before its first request, only where Rust counted them
   expect(programSaid({ programMs: 2100, beforeFirstMs: 840 })).toBe(nb(" · the program ran 2.10 s, 840 ms before its first request"));
   expect(programSaid({})).toBe("");
+  // 35.0: one time for a run, the program's; a run sonde did not run says its span is one, once
+  const { runTime } = await import("../src/ui/runview");
+  const { say } = await import("../src/phrases");
+  expect(runTime({ summary: { programMs: 576, seconds: 0.552 } as never, time: undefined })).toBe(nb("576 ms"));
+  expect(runTime({ summary: { seconds: 0.552 } as never, time: undefined })).toBe(nb("552 ms, first request to last"));
+  expect(runTime({ summary: { seconds: 0.552 } as never, time: {} as never })).toBe(nb("552 ms"));
+  // a range whose ends read the same is one figure, as Rust says it
+  expect(say([{ key: "sim.run", args: { a: "513 ms", b: "513 ms", wall: "576 ms" } }], "")).toBe(nb("replayed without them: the run in 513 ms, not 576 ms (modelled)"));
+  expect(say([{ key: "sim.run", args: { a: "466 ms", b: "513 ms", wall: "576 ms" } }], "")).toBe(nb("replayed without them: the run in 466 ms–513 ms, not 576 ms (modelled)"));
   // the CI loop in a line
   const held = { path: "~/proj/sonde.toml", maxRequests: null, maxErrors: 2, maxWaitingMs: 2000, maxTransferBytes: null, baseline: null, tolerance: null, findings: 0, expect: 0 };
   expect(heldSaid(held, true)).toBe(nb("Held by ~/proj/sonde.toml · max-errors 2 · max-waiting 2.00 s · baseline"));
