@@ -501,9 +501,13 @@ for (const v of variants) {
     };
     await top();
     const narrow = !app.shows("id:signal-bytes");
+    // (Linux's window can shrink as the sidebar goes and the header's chips are pressed, now and then, a few dozen
+    // points each time, until a run's row is out of its reach (35.0's zh tours): held at the variant's size)
+    const fit = () => app.setViewport(width, height).catch(() => {});
     if (narrow) {
       await app.keyboard.press("mod+b");
       await app.waitFor("id:sidebar", { state: "gone" });
+      await fit();
       await settle();
       await top();
     }
@@ -511,13 +515,16 @@ for (const v of variants) {
       throw new Error("the bytes signal is not in the run's header, the sidebar put away: its chart cannot be opened from it");
     });
     await app.press("id:signal-bytes");
+    await fit();
     await charts("03n-bytes");
     // (errors from the same header, before the sidebar comes back: its return lays the pane out anew)
     await app.press("id:signal-errors");
+    await fit();
     await charts("03o-errors");
     if (narrow) {
       await app.keyboard.press("mod+b");
       await app.waitFor("id:sidebar");
+      await fit();
     }
     // the same program run twice, before and after its fix: did it work? The committed run after it, on its History,
     // against the one before (the headline's since pressed where it is shown, else the History tab)
