@@ -722,9 +722,10 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // and on)
   let askedAt = 0;
   let retry = 0;
-  // the view shown when it was asked for: another since is the reading done (a view with no version, read whole,
-  // is not read again and again)
+  // the view shown when it was asked for, and the times asked: a view read since that has no version (read whole)
+  // is the reading done, and a version is asked for a few times at most (the board is laid out anew each time)
   let askedOver: unknown = null;
+  let tries = 0;
   const reload = () =>
     batch(() => {
       moved.set(false);
@@ -735,6 +736,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       if (now !== undefined && now !== asked) {
         asked = now;
         retry = FOLLOW_MS * 2;
+        tries = 0;
       }
       askedAt = Date.now();
       askedOver = view();
@@ -759,7 +761,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     // failed or was lost had left the old run shown for good, and said nowhere)
     if (now.stamp === asked) {
       seen = null;
-      if (v !== askedOver || untracked(read.loading) || Date.now() - askedAt < retry) return;
+      if ((v !== askedOver && !v.stamp) || tries >= 5 || untracked(read.loading) || Date.now() - askedAt < retry) return;
+      tries++;
       retry = Math.min(retry * 2, 60000);
       return void fileMoved(now.stamp);
     }
