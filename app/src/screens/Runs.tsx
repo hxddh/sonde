@@ -717,13 +717,13 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // the version asked for last, and one seen once, waiting to be seen again (a file still being written moves on)
   let asked: string | null = null;
   let seen: string | null = null;
-  // the version asked for and still not shown, once nothing reads it (its reading failed, or was lost to another):
+  // the version asked for and still not shown, the view the same (its reading failed, or was lost):
   // asked again after `retry` milliseconds, each time twice as long (a file that cannot be read is not read on
   // and on)
   let askedAt = 0;
   let retry = 0;
-  // the view shown when it was asked for, and the times asked: a view read since that has no version (read whole)
-  // is the reading done, and a version is asked for a few times at most (the board is laid out anew each time)
+  // the view shown when it was asked for, and the times asked: another view since is the reading done (asked again,
+  // the board is laid out anew under its reader each time), and a version is asked for a few times at most
   let askedOver: unknown = null;
   let tries = 0;
   const reload = () =>
@@ -757,11 +757,12 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     }
     // (gone: the pane says so when it is next read; the same as shown: nothing)
     if (!now || now.stamp === (v.stamp ?? null)) return void (seen = null);
-    // asked for already: nothing while it is read; not shown once nothing reads it, asked again (a reading that
+    // asked for already: the view still the one it was asked over, past a backoff, asked again (a reading that
     // failed or was lost had left the old run shown for good, and said nowhere)
     if (now.stamp === asked) {
       seen = null;
-      if ((v !== askedOver && !v.stamp) || tries >= 5 || untracked(read.loading) || Date.now() - askedAt < retry) return;
+      // (a reading under way and stuck past its backoff is asked again too: one lost never ends)
+      if (v !== askedOver || tries >= 5 || Date.now() - askedAt < retry) return;
       tries++;
       retry = Math.min(retry * 2, 60000);
       return void fileMoved(now.stamp);

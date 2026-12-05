@@ -13,8 +13,6 @@ export interface Analysis {
   reading: () => boolean;
   /** Why the run could not be read. */
   error: () => unknown;
-  /** A reading is under way or asked for (the first, or one again). */
-  loading: () => boolean;
 }
 
 /** `path`'s analysis, read again each time `tick` changes. */
@@ -49,5 +47,5 @@ export function analysis(path: () => string | null, tick: () => unknown = () => 
     if (v && v.path === path()) last = v;
     return last && last.path === path() ? last : null;
   };
-  return { view, reading: () => !!path() && !view() && !r.error(), error: () => r.error(), loading: () => r.loading() || pending };
+  return { view, reading: () => !!path() && !view() && !r.error(), error: () => r.error() };
 }
