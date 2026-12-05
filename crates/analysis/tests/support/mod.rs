@@ -643,3 +643,95 @@ pub fn small_uploads(n: usize, path: &Path) -> u64 {
     }
     out.finish()
 }
+
+/// A Parquet footer read again and again (`bytes=-8` of one object), and
+/// a write of another key between each two reads: `n` requests, ten
+/// thousand a second. Each read is asked whether its object was written
+/// since its stretch's first read: a scan of the writes each was the reads
+/// times the writes (34.9).
+pub fn footers(n: usize, path: &Path) -> u64 {
+    let mut out = Out::create(path, "synthetic footers");
+    for i in 0..n {
+        let t = i as f64 * 0.0001;
+        if i % 2 == 0 {
+            let mut r = plain(
+                t,
+                0,
+                "GetObject",
+                "GET",
+                "t/big.parquet",
+                &[],
+                200,
+                5.0,
+                0,
+                8,
+            );
+            r.lists_mut()
+                .request_headers
+                .push(Header::new("Range", "bytes=-8"));
+            r.lists_mut().response_headers.extend([
+                Header::new("ETag", "\"e\""),
+                Header::new("Content-Range", "bytes 99992-99999/100000"),
+            ]);
+            out.write(r);
+        } else {
+            let key = format!("out/{i}");
+            out.write(plain(
+                t,
+                0,
+                "PutObject",
+                "PUT",
+                &key,
+                &[],
+                200,
+                5.0,
+                100_000,
+                0,
+            ));
+        }
+    }
+    out.finish()
+}
+
+/// `prefixes` prefixes listed in turn, again and again, and a write of
+/// another key between each two listings: `n` requests, ten thousand a
+/// second. With `n / 2` prefixes or more, listings alone, each prefix twice
+/// (in turn: half the run apart): a finding at any threshold each (what a
+/// run before is compared with).
+pub fn listings(n: usize, prefixes: usize, path: &Path) -> u64 {
+    let mut out = Out::create(path, "synthetic listings");
+    for i in 0..n {
+        let t = i as f64 * 0.0001;
+        let alone = prefixes * 2 >= n;
+        if i % 2 == 0 || alone {
+            let p = if alone {
+                i % prefixes
+            } else {
+                (i / 2) % prefixes
+            };
+            let prefix = format!("in/{p}/");
+            let q = [("list-type", "2".to_string()), ("prefix", prefix)];
+            let mut r = plain(t, 0, "ListObjectsV2", "GET", "", &q, 200, 5.0, 0, 600);
+            r.key = None;
+            r.lists_mut()
+                .response_headers
+                .push(Header::new("x-sonde-keys", "3"));
+            out.write(r);
+        } else {
+            let key = format!("out/{i}");
+            out.write(plain(
+                t,
+                0,
+                "PutObject",
+                "PUT",
+                &key,
+                &[],
+                200,
+                5.0,
+                100_000,
+                0,
+            ));
+        }
+    }
+    out.finish()
+}

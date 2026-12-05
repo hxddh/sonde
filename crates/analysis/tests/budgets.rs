@@ -210,11 +210,14 @@ fn an_outage_of_three_hundred_thousand_requests_is_read_within_its_memory() {
     peak_from_now();
     let (took, read, _) = read_as_show(&path);
     assert_eq!(read, 300_000);
+    // 217–234 MiB measured in 34.9 and 35.0 alike (a 503 each other
+    // request, each its own operation): 240 was a fifth of that over, 2%
+    // at the top, and a tenth is the rule (35.0)
     held(
         "show of an outage of 300 thousand",
         took,
         Duration::from_secs(30),
-        240,
+        260,
     );
 }
 
@@ -270,11 +273,13 @@ fn the_apps_first_view_of_a_hundred_thousand_requests_is_built_within_its_memory
         sent / 1024,
         a.episodes.len()
     );
+    // 221–229 MiB measured in 34.9 and 35.0 alike (the records whole, as
+    // the app reads them): 250 was less than a tenth over the top (35.0)
     held(
         "the app's first view of 100 thousand",
         took,
         Duration::from_secs(6),
-        250,
+        255,
     );
     // and it does not grow with the run: a page of operations, not all
     assert_eq!(
@@ -609,3 +614,224 @@ fn a_talkative_programs_output_is_not_held_by_a_lean_reading() {
 /// What a lean reading of fifty thousand requests may hold, whatever their
 /// program printed (40 MiB measured; its 200 MiB of output would be 200 more).
 const TALKATIVE_MIB: u64 = 64;
+
+/// What `show` does with a run a scan of each read's writes made
+/// quadratic (34.9): a footer read again and again, a write of another key
+/// between each two reads, each read asked whether its object was written
+/// since its stretch's first ([`support::footers`]). 29 s in 34.9 on the
+/// machine docs/dev/performance.md names, 2 s in 35.0: held at a few times
+/// that, so a scan a read is a failure.
+#[test]
+#[ignore = "four hundred thousand requests: run in release, as CI does"]
+fn footers_read_again_between_writes_are_read_in_their_time() {
+    let _alone = alone(false);
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = run(dir.path(), "footers-400000.sonde", |p| {
+        support::footers(400_000, p)
+    });
+    peak_from_now();
+    let (took, read, a) = read_as_show(&path);
+    assert_eq!(read, 400_000);
+    assert!(
+        a.observations
+            .iter()
+            .any(|o| o.phrases[0].key == "obs.rangeagain"),
+        "the footer read again"
+    );
+    held(
+        "show of 400 thousand footers and writes",
+        took,
+        Duration::from_secs(12),
+        FOOTERS_MIB,
+    );
+}
+
+/// What 400 thousand footers and writes may hold: what was measured
+/// (174–186 MiB, docs/dev/performance.md), and a tenth more.
+const FOOTERS_MIB: u64 = 210;
+
+/// The same of a prefix's listings ([`support::listings`]): 20 thousand
+/// prefixes listed in turn, a write between each two listings, each prefix
+/// asked whether a key under it was written between its first listing and
+/// its last. 37 s in 34.9, 4 s in 35.0.
+#[test]
+#[ignore = "four hundred thousand requests: run in release, as CI does"]
+fn prefixes_listed_again_between_writes_are_read_in_their_time() {
+    let _alone = alone(false);
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = run(dir.path(), "listings-400000.sonde", |p| {
+        support::listings(400_000, 20_000, p)
+    });
+    peak_from_now();
+    let (took, read, a) = read_as_show(&path);
+    assert_eq!(read, 400_000);
+    assert!(
+        a.observations
+            .iter()
+            .any(|o| o.phrases[0].key == "obs.listed"),
+        "a prefix listed again"
+    );
+    held(
+        "show of 400 thousand listings and writes",
+        took,
+        Duration::from_secs(15),
+        LISTINGS_MIB,
+    );
+}
+
+/// What 400 thousand listings and writes may hold: what was measured
+/// (224–234 MiB), and a tenth more.
+const LISTINGS_MIB: u64 = 260;
+
+/// A run reckoned as the run before another is ([`Run::analysed`]: `show
+/// --since`, `compare`, the program's verdicts): its findings, and its
+/// findings at any threshold, what a finding of the other run is told apart
+/// from. 400 thousand prefixes each listed twice are as many findings at
+/// any threshold; before 35.0 each was kept, a KiB each, more than the run
+/// (and each listing an operation of two phrases behind a pointer). Now
+/// the thousand of a kind that weigh the most.
+#[test]
+#[ignore = "four hundred thousand requests: run in release, as CI does"]
+fn a_run_of_prefixes_each_listed_twice_is_reckoned_within_its_memory() {
+    use sonde_analysis::profile::Run;
+    let _alone = alone(false);
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = run(dir.path(), "listed-twice-400000.sonde", |p| {
+        support::listings(400_000, 200_000, p)
+    });
+    peak_from_now();
+    let started = Instant::now();
+    let s = RunFile::open_lean(&path).expect("the run opens");
+    let run = Run::analysed(&s.header, &s.records, &RequestPrices::default());
+    let took = started.elapsed();
+    assert_eq!(s.records.len(), 400_000);
+    let listed = run
+        .traces
+        .keys()
+        .filter(|k| k.starts_with("obs.listed"))
+        .count();
+    eprintln!(
+        "400 thousand listings, each prefix twice: {:.1} s, {listed} traces of obs.listed, {} in all, peak {:?} MiB",
+        took.as_secs_f64(),
+        run.traces.len(),
+        peak_mib()
+    );
+    assert!(listed > 0 && listed <= 1000, "{listed} traces");
+    held(
+        "the run before of 400 thousand listings, each prefix twice",
+        took,
+        Duration::from_secs(30),
+        LISTED_TWICE_MIB,
+    );
+}
+
+/// What it may hold: what was measured (306–315 MiB,
+/// docs/dev/performance.md), and a tenth more.
+const LISTED_TWICE_MIB: u64 = 350;
+
+/// An OpenTelemetry trace of one document (`{"resourceSpans": …}`, as an
+/// SDK's exporter writes one) of `n` spans of S3 calls, a few of the
+/// program's own among them. Returns how many are S3's, and the bytes.
+fn trace(path: &Path, n: usize) -> (usize, u64) {
+    use std::io::Write;
+    let file = std::fs::File::create(path).expect("the trace");
+    let mut out = std::io::BufWriter::new(file);
+    let mut bytes = 0u64;
+    let mut put = |out: &mut dyn Write, text: &str| {
+        out.write_all(text.as_bytes()).expect("written");
+        bytes += text.len() as u64;
+    };
+    put(
+        &mut out,
+        r#"{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"etl"}}]},"scopeSpans":[{"scope":{"name":"io.opentelemetry.aws-sdk-2.2"},"spans":["#,
+    );
+    let mut s3 = 0;
+    for i in 0..n {
+        let start = 1_764_547_200_000_000_000u64 + i as u64 * 1_000_000;
+        let own = i % 101 == 100;
+        let (system, service) = if own {
+            ("app", "etl")
+        } else {
+            ("aws-api", "S3")
+        };
+        s3 += !own as usize;
+        let span = serde_json::json!({
+            "traceId": format!("{i:032x}"),
+            "spanId": format!("{i:016x}"),
+            "name": "S3.GetObject",
+            "kind": 3,
+            "startTimeUnixNano": start.to_string(),
+            "endTimeUnixNano": (start + 5_000_000).to_string(),
+            "attributes": [
+                { "key": "rpc.system", "value": { "stringValue": system } },
+                { "key": "rpc.service", "value": { "stringValue": service } },
+                { "key": "rpc.method", "value": { "stringValue": "GetObject" } },
+                { "key": "aws.s3.bucket", "value": { "stringValue": "b" } },
+                { "key": "aws.s3.key", "value": { "stringValue": format!("d/{}", i % 5000) } },
+                { "key": "http.response.status_code", "value": { "intValue": "200" } },
+                { "key": "server.address", "value": { "stringValue": "b.s3.us-east-1.amazonaws.com" } },
+                { "key": "code.file.path", "value": { "stringValue": "app/etl.py" } },
+                { "key": "code.line.number", "value": { "intValue": 42 } }
+            ],
+            "status": {}
+        });
+        if i > 0 {
+            put(&mut out, ",");
+        }
+        put(&mut out, &span.to_string());
+    }
+    put(&mut out, "]}]}]}");
+    out.flush().expect("flushed");
+    (s3, bytes)
+}
+
+/// What `sonde import` does with a trace of one document: read a span at a
+/// time ([`Spool`](sonde_analysis::import::Spool)), as a HAR's entries
+/// are. Before 35.0 the document was read whole into one JSON value: 4.4
+/// GiB for these 240 MB of text.
+#[test]
+#[ignore = "a trace of 300 thousand spans: run in release, as CI does"]
+fn an_import_of_a_trace_of_three_hundred_thousand_spans_is_written_within_its_memory() {
+    use sonde_analysis::import::Spool;
+    let _alone = alone(false);
+    let dir = tempfile::tempdir().expect("a folder");
+    let source = dir.path().join("trace.json");
+    let (spans, text) = trace(&source, 300_000);
+    assert!(text > 200 << 20, "{text} bytes of text");
+    peak_from_now();
+    let started = Instant::now();
+    let out = dir.path().join("trace.sonde");
+    let mut spool = Spool::create(dir.path()).expect("a place for it");
+    spool.add_file(&source).expect("the trace reads");
+    let saved = spool
+        .seal("trace")
+        .expect("requests in it")
+        .save(&out)
+        .expect("the run is written");
+    let took = started.elapsed();
+    assert_eq!(saved.requests, spans);
+    assert_eq!(saved.other_services, 300_000 - spans);
+    let peak = peak_mib();
+    eprintln!(
+        "an import of {spans} spans from {} MiB of text: {:.1} s, peak {peak:?} MiB",
+        text >> 20,
+        took.as_secs_f64()
+    );
+    held(
+        "import of a trace of 300 thousand spans",
+        took,
+        Duration::from_secs(120),
+        IMPORT_MIB,
+    );
+    // and it does not grow as the file does
+    if let Some(peak) = peak {
+        assert!(
+            peak * 8 < text >> 20,
+            "peak {peak} MiB for {} MiB of text",
+            text >> 20
+        );
+    }
+    let run = RunFile::open_lean(&out).expect("the run opens");
+    assert_eq!(run.records.len(), spans);
+    assert!(run.records.windows(2).all(|w| w[0].time <= w[1].time));
+}
