@@ -63,18 +63,21 @@ pub(super) fn polled(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
 }
 
 /// Whether tries at `times` (in order) back off: each wait at least 1.4
-/// times the one before (doubling, give or take its jitter), or half a
-/// minute and more (backing off to its cap). Three tries at least: one wait
-/// says nothing of the next.
+/// times the one before (doubling, give or take its jitter), the second at
+/// least; once half a minute or more, as long as the one before (backing
+/// off to its cap). Three tries at least: one wait says nothing of the
+/// next, and a steady poll is none.
 fn backs_off(times: impl Iterator<Item = chrono::DateTime<chrono::Utc>>) -> bool {
     let times: Vec<_> = times.collect();
     let waits: Vec<i64> = times
         .windows(2)
         .map(|w| (w[1] - w[0]).num_microseconds().unwrap_or(i64::MAX))
         .collect();
+    let grows = |w: &[i64]| w[1].saturating_mul(10) >= w[0].saturating_mul(14);
+    let capped =
+        |w: &[i64]| w[0] >= 30_000_000 && w[1].saturating_mul(10) >= w[0].saturating_mul(9);
     waits.len() >= 2
-        && waits
-            .windows(2)
-            .all(|w| w[1] * 10 >= w[0] * 14 || w[1] >= 30_000_000)
         && waits[0] > 0
+        && grows(&waits[..2])
+        && waits.windows(2).all(|w| grows(w) || capped(w))
 }
