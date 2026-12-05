@@ -737,6 +737,69 @@ fn edit_of(path: &str, identity: &str) -> Result<Option<sonde_analysis::fixedit:
         .and_then(|st| sonde_analysis::fixedit::plan(&cwd, st)))
 }
 
+/// The `sonde.toml` History offers to write for a run: the one `sonde check
+/// --init` would write in the run's folder ([`sonde_analysis::program::init_file`]),
+/// or the change it makes to the one there is (a `[check]` added; its
+/// findings the run has less of tightened). `(file, before, after)`, the
+/// file whole before (none: a new one) and after; none where nothing is
+/// written: a run of no program of its own, sonde's own demo job, a run
+/// that failed or sent nothing, recorded where this machine has no folder,
+/// a folder whose `sonde.toml` is another program's, or a file the run
+/// changes nothing of.
+type TomlPlan = (PathBuf, Option<String>, String);
+fn toml_plan_of(path: &str) -> Result<Option<TomlPlan>, String> {
+    let Some(header) = header_of(Path::new(path)) else {
+        return Ok(None);
+    };
+    if sonde_analysis::program::key_of(&header).is_none()
+        || header.command.as_deref() == Some(sonde_core::tour::COMMAND)
+        || sonde_analysis::fixloop::failed(Path::new(path)).is_some()
+    {
+        return Ok(None);
+    }
+    let Some(dir) = header
+        .cwd
+        .as_deref()
+        .and_then(|d| sonde_analysis::code::local_dir(Path::new(d)))
+    else {
+        return Ok(None);
+    };
+    let s = open_run(path)?;
+    if s.records.is_empty() {
+        return Ok(None);
+    }
+    let pr = sonde_analysis::profile::profile(
+        &s.records,
+        &crate::state::request_prices_for(&s.header.endpoint),
+    );
+    let mut ob = sonde_analysis::episode::observations_of(&s.header, &s.records, &episodes(&s.records));
+    let rp = sonde_analysis::program::run_point(path, &s.header.created.to_rfc3339(), &s.records, &pr, &ob);
+    // the file there is: the run's project's (another program's is not touched)
+    let found = sonde_analysis::project::find(&dir);
+    let project = match &found {
+        Some(f) => match sonde_analysis::project::of_run(&header, None) {
+            Some(p) if p.path.as_deref() == Some(f.as_path()) => Some(p),
+            _ => return Ok(None),
+        },
+        None => None,
+    };
+    let check = project.as_ref().map(|p| p.file.check.clone()).unwrap_or_default();
+    sonde_analysis::program::mark_expected(&mut ob, &check.expect);
+    let tolerance = check.tolerance.unwrap_or(10.0);
+    let init = sonde_analysis::program::init_file(&rp, &ob, &header, tolerance);
+    Ok(match found {
+        None => Some((dir.join("sonde.toml"), None, init.text)),
+        Some(f) => {
+            let before = std::fs::read_to_string(&f).map_err(err_msg)?;
+            let loose = check
+                .known()
+                .map(|k| sonde_analysis::program::loose(&ob, &k))
+                .unwrap_or_default();
+            sonde_analysis::program::init_change(&before, &init, &loose).map(|after| (f, Some(before), after))
+        }
+    })
+}
+
 /// What [`Runs::view`] returns: the totals, the findings and the first
 /// page of operations, built from the analysis kept.
 fn view_of(path: &str) -> Result<JsonValue, String> {
@@ -3176,6 +3239,51 @@ impl Runs {
         .map_err(err_msg)?
     }
 
+    /// The `sonde.toml` History offers to write for a run, shown whole
+    /// before it is written ([`toml_plan_of`]): `{ file, place, before,
+    /// after }` (`before` null: a new file), or null where none is offered.
+    pub async fn toml_plan(path: String) -> Result<JsonValue, String> {
+        tokio::task::spawn_blocking(move || {
+            Ok(match toml_plan_of(&path)? {
+                Some((file, before, after)) => json!({
+                    "file": file.to_string_lossy(),
+                    "place": home_short(&file),
+                    "before": before,
+                    "after": after,
+                }),
+                None => JsonValue::Null,
+            })
+        })
+        .await
+        .map_err(err_msg)?
+    }
+
+    /// Writes the `sonde.toml` [`Runs::toml_plan`] showed, only if it is
+    /// still the one shown: the same file, its text before as it was shown
+    /// (none there, for a new one) and after. Written whole, in one step (a
+    /// file beside it, flushed, renamed over it): `{ file, place }`.
+    pub async fn toml_write(
+        path: String,
+        file: String,
+        before: Option<String>,
+        after: String,
+    ) -> Result<JsonValue, String> {
+        tokio::task::spawn_blocking(move || {
+            let (f, b, a) = toml_plan_of(&path)?
+                .filter(|(f, b, a)| f == Path::new(&file) && *b == before && *a == after)
+                .ok_or_else(|| err_msg("the file has changed since it was shown: not written"))?;
+            // (a new file that appeared meanwhile is not written over)
+            if b.is_none() && f.exists() {
+                return Err(err_msg("the file has changed since it was shown: not written"));
+            }
+            sonde_analysis::fixedit::write_whole(&f, &a)
+                .map_err(|e| err_msg(format!("{}: {e}", f.display())))?;
+            Ok(json!({ "file": f.to_string_lossy(), "place": home_short(&f) }))
+        })
+        .await
+        .map_err(err_msg)?
+    }
+
     /// Undoes the edit [`Runs::fix_apply`] made and numbered `id`, while its
     /// line is still the one written; an edit not made here is refused.
     pub fn fix_undo(id: u32) -> Result<bool, String> {
@@ -3791,6 +3899,47 @@ mod tests {
         let p = dir.path().join("bad.sonde");
         drop(RunWriter::create(&p, &bad).unwrap());
         assert!(code_change_of(&a, &p.to_string_lossy()).is_err());
+    }
+
+    /// History's "Write sonde.toml…": the file `check --init` writes, shown
+    /// first, written as shown and only so; a file changed since is refused.
+    #[tokio::test]
+    async fn the_sonde_toml_is_written_as_shown_and_only_so() {
+        use reqlog::Sink;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let path = dir.path().join("r.sonde");
+        let mut h = RunHeader::new("ep", "http://s3", "", Some("python etl.py".into()));
+        h.cwd = Some(repo.to_string_lossy().into_owned());
+        let w = RunWriter::create(&path, &h).unwrap();
+        for i in 0..5 {
+            w.write(&reqlog::Record {
+                id: i + 1,
+                time: chrono::Utc::now(),
+                kind: "GetObject".into(),
+                method: "GET".into(),
+                bucket: Some("b".into()),
+                key: Some("hot".into()),
+                status: Some(200),
+                latency_ms: 2.0,
+                ..Default::default()
+            });
+        }
+        drop(w);
+        let path = path.to_string_lossy().into_owned();
+        let plan = Runs::toml_plan(path.clone()).await.unwrap();
+        assert!(plan["before"].is_null(), "{plan:#}");
+        let file = plan["file"].as_str().unwrap().to_string();
+        let after = plan["after"].as_str().unwrap().to_string();
+        assert!(file.ends_with("sonde.toml") && after.contains("[check]"), "{plan:#}");
+        // not as shown: refused, nothing written
+        let refused = Runs::toml_write(path.clone(), file.clone(), None, format!("{after}#")).await;
+        assert!(refused.is_err() && !Path::new(&file).exists());
+        Runs::toml_write(path.clone(), file.clone(), None, after.clone()).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), after);
+        // written again from the same showing: the file is there now, refused
+        assert!(Runs::toml_write(path.clone(), file.clone(), None, after.clone()).await.is_err());
     }
 
     #[test]

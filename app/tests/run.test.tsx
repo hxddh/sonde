@@ -503,13 +503,18 @@ test("a program over its runs: history, a baseline, and the flows of its request
   await app.waitFor("id:history-compare", { timeout: 10000 });
   await app.waitFor("id:run-change", { timeout: 10000 });
   expect(app.shows("id:compare-back")).toBe(false);
-  // of two runs, no trend: the comparison says it (a trend is drawn of three or more)
-  expect(app.shows("id:trend-requests")).toBe(false);
-  expect(app.shows("id:history-range")).toBe(false);
-  // (34.7) the CI loop's head: no sonde.toml holds the program, and the command that writes one is a press away
+  // the CI loop's head: no sonde.toml holds the program; the one `check --init` writes is shown as a diff first, and
+  // written only on a yes (not here: the run's folder is the home folder)
   expect(app.shows("text:No sonde.toml holds this program")).toBe(true);
-  expect(app.shows("id:history-copy-init")).toBe(true);
-  // a third run: its trends, the runs of a stretch of days, and what it is compared with a choice
+  await app.waitFor("id:history-hold", { timeout: 10000 });
+  await app.press("id:history-hold");
+  await app.waitFor("id:hold-dialog");
+  expect(app.shows("id:hold-diff")).toBe(true);
+  expect(app.shows("text:Write sonde.toml")).toBe(true);
+  await app.press("id:hold-cancel");
+  await app.waitUntil(() => !app.shows("id:hold-dialog"));
+  // a third run at least (the tests before ran curl too): its trends, the runs of a stretch of days, and what it is
+  // compared with a choice
   await app.press("id:run-again");
   await app.waitUntil(() => !app.shows("id:run-0 >> label:Live") && app.shows("id:run-again") && app.enabled("id:run-pane-mode-runs"), { timeout: 30000 });
   await app.press("id:run-pane-mode-runs");
@@ -955,6 +960,10 @@ test("History in Chinese: the check's new warnings and where the runs went past 
     await app.press("id:run-pane-mode-runs");
     await app.waitFor("id:history-check", { timeout: 10000 });
     await app.waitFor("id:history-since", { timeout: 10000 });
+    // of two runs, no trend: the comparison says it (a trend is drawn of three or more)
+    await app.waitFor("id:history-compare", { timeout: 10000 });
+    expect(app.shows("id:trend-requests")).toBe(false);
+    expect(app.shows("id:history-range")).toBe(false);
     const texts = app.texts();
     // no run here has a commit: each is named by its time, never "无提交"
     const since = texts.find((t) => t.startsWith("最新一次运行"))!;

@@ -217,8 +217,10 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
   dimmed for a run with none, History for a run that has none; neither goes). **History asks "did it work?"**: what
   holds the program and whether this run passed (CI), what changed against the run before — or the baseline, or a
   run a link asked for (a replay) — its charts inline, how it stood under faults, then the program's trends where
-  there are three runs or more (of two, the comparison says it). There is no page of its own for two runs. A value arrives in its place; the
-  layout does not change to make it. Operations is the same on every run (the strip, what stands out, the
+  there are three runs or more (of two, the comparison says it). There is no page of its own for two runs. The
+  `sonde.toml` that `check --init` would write (or the change to the one there is) is "Write sonde.toml…" beside
+  the line that says what holds the program: shown whole as a diff, written on a yes, refused if the file changed
+  since it was shown. A value arrives in its place; the layout does not change to make it. Operations is the same on every run (the strip, what stands out, the
   operations: every Time chart is kept); Output is the output beside the operations (its terminal, while the program
   runs; the inspector comes in from the edge there); Group by is the operations' title, and says it is on over them.
 - **One settings width.** Settings and Endpoints are `FORM` wide, so their edges line up across the tabs.

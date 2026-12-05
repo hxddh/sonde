@@ -1461,6 +1461,150 @@ pub fn known_of(
     (known, wrong)
 }
 
+/// What `sonde check --init` writes of a run ([`init_file`]): its
+/// `sonde.toml`, the limit on requests it holds the program to, the
+/// findings it knows (`[check.findings]`), and those it cannot know (a
+/// fault to fix, (identity, text): the check fails until it is).
+#[derive(Debug, Clone)]
+pub struct InitFile {
+    pub text: String,
+    pub max_requests: u64,
+    pub known: std::collections::BTreeMap<String, usize>,
+    pub wrong: Vec<(String, String)>,
+}
+
+/// The `sonde.toml` a run passes, with room to grow (`tolerance`, a
+/// percent), its findings known: what `sonde check --init` writes and the
+/// app shows before it writes it. A demo run's finding made of its times
+/// alone is not held (`check` does not hold it either).
+pub fn init_file(
+    run: &RunPoint,
+    findings: &[Observation],
+    header: &crate::run::RunHeader,
+    tolerance: f64,
+) -> InitFile {
+    let grow = 1.0 + tolerance / 100.0;
+    let max_requests = (run.requests as f64 * grow).ceil() as u64;
+    // whole figures a person reads and edits
+    let waiting = timing_limit(run.waiting_ms, tolerance / 100.0).ceil();
+    let held: Vec<_> = findings
+        .iter()
+        .filter(|o| header.endpoint != "demo" || !by_time_alone(o))
+        .cloned()
+        .collect();
+    let (known, wrong) = known_of(&held);
+    let mut text: Vec<String> = vec![
+        "# sonde check: what a run of this program may use against S3.".to_string(),
+        format!(
+            "# Made from a run of {}; edit freely.",
+            sonde_fmt::counted(run.requests as u64, "request")
+        ),
+    ];
+    // the program this file is for: `check` holds its runs, not whichever
+    // ran last in the folder ([program] name, else the folder's newest)
+    if let (Some(name), Some(runs)) = (key_of(header), program_key(header.command.as_deref())) {
+        text.extend([
+            format!(
+                "# The program this file is for: its name, and what its command runs ({}).",
+                // (on one line: a command's line break would end the comment, and
+                // what follows it would be read as TOML; its secrets hidden: the
+                // file is committed)
+                scrub_command(header.command.as_deref().unwrap_or_default())
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect::<String>()
+            ),
+            "[program]".to_string(),
+            format!("name = {}", serde_json::to_string(&name).unwrap_or_default()),
+            format!("runs = {}", serde_json::to_string(&runs).unwrap_or_default()),
+            String::new(),
+        ]);
+    }
+    text.extend([
+        "[check]".into(),
+        format!("max-requests = {max_requests}"),
+        // time moves from one identical run to the next: a limit made from
+        // one run fails the next one in two. Left for a person to set
+        format!(
+            "# max-waiting = \"{waiting}ms\"   # measured {}: time varies run to run, set it with room",
+            ms_text(run.waiting_ms)
+        ),
+        // failures after retries are no finding: held to the run's own
+        format!("max-errors = {}", run.errors),
+        // (with none set yet, `check` says so and holds the budget)
+        "baseline = \"auto\"   # the baseline set for the program (in the app, or --set-baseline)".into(),
+        "# baseline = \"https://…/main.sonde\"   # or the main branch's run, kept by CI".into(),
+        String::new(),
+        "# The run's findings, each with its count: a run with another, or more of one, fails.".into(),
+        "[check.findings]".into(),
+    ]);
+    // (an identity is written as a TOML string: JSON's escapes are TOML's)
+    text.extend(
+        known
+            .iter()
+            .map(|(id, n)| format!("{} = {n}", serde_json::to_string(id).unwrap_or_default())),
+    );
+    text.push(String::new());
+    InitFile {
+        text: text.join("\n"),
+        max_requests,
+        known,
+        wrong,
+    }
+}
+
+/// The change [`init_file`] makes to a `sonde.toml` there is already
+/// (`existing`, its text), line by line, the rest of it as it is: with no
+/// `[check]`, its `[check]` and `[check.findings]` added at its end; with
+/// one, each `[check.findings]` entry the run has less of ([`loose`]) set
+/// to the run's count (0: gone, so it fails if it comes back). None where
+/// it changes nothing, or the file's findings are not one entry a line.
+pub fn init_change(existing: &str, init: &InitFile, loose: &[Gated]) -> Option<String> {
+    let lines: Vec<&str> = existing.split('\n').collect();
+    let header = |l: &str| l.trim_start().starts_with('[');
+    let named = |l: &str, t: &str| l.trim() == t || l.trim().starts_with(&format!("{t} ")) || l.trim().starts_with(&format!("{t}#"));
+    if !lines.iter().any(|l| named(l, "[check]") || named(l, "[check.findings]")) {
+        // its [check] onward, as `--init` writes it
+        let at = init.text.find("\n[check]\n").map(|i| i + 1)?;
+        let mut out = existing.trim_end_matches('\n').to_string();
+        out.push_str("\n\n");
+        out.push_str(&init.text[at..]);
+        return Some(out);
+    }
+    let start = lines.iter().position(|l| named(l, "[check.findings]"))?;
+    let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    let mut changed = false;
+    for line in out.iter_mut().skip(start + 1) {
+        if header(line) {
+            break;
+        }
+        let t = line.trim_start();
+        let Some(rest) = t.strip_prefix('"') else {
+            continue;
+        };
+        // the entry's key, a TOML basic string as `--init` writes it
+        let Some(end) = rest.find("\" =").or_else(|| rest.find("\"=")) else {
+            continue;
+        };
+        let Ok(key) = serde_json::from_str::<String>(&format!("\"{}\"", &rest[..end])) else {
+            continue;
+        };
+        if let Some(g) = loose.iter().find(|g| g.identity == key.trim()) {
+            let indent = &line[..line.len() - t.len()];
+            let quoted = &t[..end + 2];
+            // a comment after the count is kept
+            let after = t[end + 2..].trim_start_matches([' ', '=']);
+            let comment = after.find('#').map(|i| format!("   {}", &after[i..])).unwrap_or_default();
+            let next = format!("{indent}{quoted} = {}{comment}", g.count);
+            if next != *line {
+                *line = next;
+                changed = true;
+            }
+        }
+    }
+    changed.then(|| out.join("\n"))
+}
+
 /// A finding the project keeps on purpose, as `check` says it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2617,6 +2761,27 @@ mod tests {
         let p = profile(rs, &RequestPrices::default());
         let o = observations(rs, &episodes(rs));
         (run_point("x", "", rs, &p, &o), p, o)
+    }
+
+    /// 35.0: History's sonde.toml, written as `check --init` writes it:
+    /// an existing file without `[check]` gets one at its end; with one,
+    /// its findings the run has less of are tightened, the rest kept.
+    #[test]
+    fn init_change_adds_a_check_or_tightens_its_findings() {
+        let init = InitFile {
+            text: "# head\n[program]\nname = \"etl\"\n\n[check]\nmax-requests = 11\n\n[check.findings]\n\"obs.hot|b/k\" = 3\n".into(),
+            max_requests: 11,
+            known: Default::default(),
+            wrong: vec![],
+        };
+        let added = init_change("[record]\npolicy = \"allow\"\n", &init, &[]).unwrap();
+        assert_eq!(added, "[record]\npolicy = \"allow\"\n\n[check]\nmax-requests = 11\n\n[check.findings]\n\"obs.hot|b/k\" = 3\n");
+        let file = "[check]\nmax-requests = 20\n\n[check.findings]\n\"obs.hot|b/k\" = 12   # the cache\n\"obs.listed|b/\" = 4\n\n[record]\n";
+        let fewer = Gated { identity: "obs.hot|b/k".into(), text: String::new(), count: 1, known: Some(12) };
+        let tightened = init_change(file, &init, &[fewer]).unwrap();
+        assert_eq!(tightened, "[check]\nmax-requests = 20\n\n[check.findings]\n\"obs.hot|b/k\" = 1   # the cache\n\"obs.listed|b/\" = 4\n\n[record]\n");
+        // nothing less: no change
+        assert_eq!(init_change(file, &init, &[]), None);
     }
 
     /// 29.0's eval: a fixed finding left `[check.findings]` as loose as it

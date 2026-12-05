@@ -128,6 +128,11 @@ export const api = {
     fixApply: async (path: string, identity: string, e: T.FixEdit) => (await Runs.fixApply(path, identity, e.file, e.line, e.before, e.after)) as T.FixEdit,
     /** The edit made here by `fixApply` undone, while its line is still the one written. */
     fixUndo: (id: number) => Runs.fixUndo(id) as boolean,
+    /** The sonde.toml History offers to write for a run, whole before and after (`before` null: a new file), as
+     * `sonde check --init` writes it; null where none is offered. Off the interface's thread. */
+    tomlPlan: async (path: string) => (await Runs.tomlPlan(path)) as T.TomlPlan | null,
+    /** That sonde.toml written, only as it was shown (refused if the file changed since), in one step. */
+    tomlWrite: async (path: string, p: T.TomlPlan) => (await Runs.tomlWrite(path, p.file, p.before, p.after)) as { file: string; place: string },
     /** The commands a folder likely runs, the likeliest first (none when nothing is found). */
     suggest: async (cwd: string) => (await Runs.suggest(cwd)) as T.SuggestedCommand[],
     openCode: (run: string, place: string) => Runs.openCode(run, place) as Promise<void>,

@@ -643,6 +643,15 @@ export interface FixEdit {
   id?: number;
 }
 
+/** The sonde.toml a run's History offers to write (`Runs.tomlPlan`): its file, said short, its text whole before (null:
+ * none there yet) and after. */
+export interface TomlPlan {
+  file: string;
+  place: string;
+  before: string | null;
+  after: string;
+}
+
 /** A finding's fix: code for an SDK, or (`config`) a store's or an engine's setting. */
 export interface Fix {
   sdk: "python" | "java" | "go" | "js" | "rust" | "rust-aws" | "config";

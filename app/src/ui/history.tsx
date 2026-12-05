@@ -13,7 +13,7 @@ import { running } from "../run";
 import { liveTrial, stopTrial, trialNow, trying } from "./trial";
 import { api } from "../native";
 import { copy, offerCommands, report, runsChanged, runsTick } from "../store";
-import type { CodeChange, GitStamp, HeldBy, ProgramHistory, RunPoint, Trial } from "../types";
+import type { CodeChange, GitStamp, HeldBy, ProgramHistory, RunPoint, TomlPlan, Trial } from "../types";
 import { Icon } from "./icon";
 import { ModalBody, Actions, Await, Badge, Button, Card, Choice, CONTROL, Disclosure, Empty, ICON, ListRow, Modal, Muted, Notice, PageHeader, POPUP, POPUP_MOTION, Section, SimpleTable, Title, textual, SIZES, TEXT, WIDTH } from "./kit";
 import { cost, RunTrend } from "./plots";
@@ -227,16 +227,74 @@ export function heldSaid(p: HeldBy | null | undefined, /** the program has a bas
   return parts.join(" · ");
 }
 
-/** The head of the History: which `sonde.toml` holds the program, in one quiet line; with none, the command that
- * writes one from this run, to copy. */
-function HeldLine(props: { h: ProgramHistory }) {
+/** The head of the History: which `sonde.toml` holds the program, in one quiet line; beside it, when there is one to
+ * write (none yet, or one whose limits this run is under), "Write sonde.toml…". */
+function HeldLine(props: { h: ProgramHistory; onWrite?: () => void }) {
   return (
     <View testID="history-ci" class="flex-row flex-wrap items-center gap-2">
       <Text testID="history-held" class={`min-w-0 flex-1 ${TEXT.note}`}>{heldSaid(props.h.project, !!props.h.baseline)}</Text>
-      <If when={props.h.project ? null : props.h.ci}>
-        {(ci) => <Button small variant="ghost" icon="copy" label={t("history.copyInit")} onPress={() => copy(ci().init)} testID="history-copy-init" />}
+      <If when={props.onWrite}>
+        {(write) => <Button small variant="ghost" icon="pencil" label={t("hold.open")} onPress={() => write()()} testID="history-hold" />}
       </If>
     </View>
+  );
+}
+
+/** The sonde.toml that holds the program to this run — the one `sonde check --init` writes, or the change to the one
+ * there is — shown whole as a diff first, written only on a yes and only as shown (refused if the file changed since,
+ * written whole or not at all). */
+function HoldDialog(props: { path: string; plan: TomlPlan; onClose: () => void; onDone: () => void }) {
+  const busy = signal(false);
+  const done = signal<string | null>(null);
+  const close = () => {
+    if (busy()) return;
+    if (done() !== null) props.onDone();
+    done.set(null);
+    props.onClose();
+  };
+  const make = async () => {
+    busy.set(true);
+    try {
+      done.set((await api.runs.tomlWrite(props.path, props.plan)).place);
+    } catch (e) {
+      report(e);
+    } finally {
+      busy.set(false);
+    }
+  };
+  const hint = () => t(props.plan.before === null ? "hold.hint" : "hold.hintChange", { place: props.plan.place });
+  return (
+    <Modal open size="wide" onClose={close} testID="hold-dialog" describe={hint()}>
+      <Title>{t("hold.title")}</Title>
+      <Muted class="text-body">{hint()}</Muted>
+      <DiffView
+        testID="hold-diff"
+        oldValue={props.plan.before ?? ""}
+        newValue={props.plan.after}
+        language="toml"
+        layout="unified"
+        inline="word"
+        contextLines={3}
+        class="rounded-(--radius) border border-border"
+        style={{ height: SIZES.dialogScroll }}
+      />
+      <If when={done() !== null}>
+        <Notice testID="hold-done" tone="info" icon="check" text={t("hold.wrote", { place: done() ?? "" })} />
+      </If>
+      <If
+        when={done() === null}
+        else={
+          <Actions>
+            <Button variant="primary" label={t("common.close")} onPress={close} testID="hold-close" />
+          </Actions>
+        }
+      >
+        <Actions>
+          <Button variant="ghost" label={t("common.cancel")} onPress={close} disabled={busy()} testID="hold-cancel" />
+          <Button variant="primary" label={t("hold.write")} onPress={() => void make()} loading={busy()} testID="hold-make" />
+        </Actions>
+      </If>
+    </Modal>
   );
 }
 
@@ -430,10 +488,23 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
       const x = h.error() ? null : h();
       const ci = x?.ci;
       if (!x || !ci) return [];
-      return [{ id: "history-copy-ci", label: t("history.copyCi"), icon: "copy" as const, run: () => copy(ciStep(ci)) }, ...(!x.project ? [{ id: "history-copy-init", label: t("history.copyInit"), icon: "copy" as const, run: () => copy(ci.init) }] : [])];
+      return [{ id: "history-copy-ci", label: t("history.copyCi"), icon: "copy" as const, run: () => copy(ciStep(ci)) }, ...(plan() ? [{ id: "history-hold", label: t("hold.open"), icon: "pencil" as const, run: () => holding.set(true) }] : [])];
     },
   );
   const isBase = () => h()?.baseline === props.path;
+  // the sonde.toml that would hold the program to this run (or the change to the one there is), read again as the
+  // runs change and after a write
+  const plan = resource(
+    () => [props.path, runsTick()] as const,
+    async ([p]) => {
+      try {
+        return await api.runs.tomlPlan(p);
+      } catch {
+        return null;
+      }
+    },
+  );
+  const holding = signal(false);
   const toggle = () => {
     try {
       api.runs.setBaseline(props.path, !isBase());
@@ -513,12 +584,14 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
     <Scroll testID="history-pane" class="min-h-0 flex-1" contentClass="gap-6 pb-4 pr-2">
       {/* the command is the run's header, over this pane: not said again */}
       <PageHeader title={t("history.question")}>
-        {/* one button, its words the action: set, or (already the baseline) clear */}
         {/* a run written elsewhere (`-o`) and listed here can be one too, as `check --set-baseline` makes it */}
         <If when={history()}>
           <Button small variant="outline" icon={isBase() ? "x" : "check"} label={isBase() ? t("history.clearBaseline") : t("history.makeBaseline")} tip={isBase() ? t("history.isBaseline") : undefined} onPress={toggle} testID="history-baseline" />
         </If>
       </PageHeader>
+      <If when={holding() ? plan() : null}>
+        {(p) => <HoldDialog path={props.path} plan={p()} onClose={() => holding.set(false)} onDone={() => (h.refetch(), plan.refetch())} />}
+      </If>
       {/* asked again (a baseline set), what is shown stays until the answer is in */}
       <Await loading={h.loading() && !h()} error={h.error()} retry={() => h.refetch()}>
         <If when={history()}>
@@ -526,7 +599,7 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
             <View class="gap-3">
               {/* the CI loop: what holds the program (or how to start it), and whether this run passed */}
               <If when={x().ci || x().project !== undefined}>
-                <HeldLine h={x()} />
+                <HeldLine h={x()} onWrite={plan() ? () => holding.set(true) : undefined} />
               </If>
               <If when={x().check}>
                 <Verdicts h={x()} path={props.path} />

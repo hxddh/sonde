@@ -1941,7 +1941,12 @@
  "history.heldFindings": "%{n} findings known",
  "history.heldFindings.one": "1 finding known",
  "history.heldBaseline": "baseline",
- "history.copyInit": "Copy sonde check --init",
  "history.copyCi": "Copy CI step",
+ "hold.open": "Write sonde.toml…",
+ "hold.title": "Write the sonde.toml that holds this program",
+ "hold.hint": "%{place} is written to hold the program's runs to this one, as sonde check --init writes it:",
+ "hold.hintChange": "%{place} changes as shown, the rest of it as it is:",
+ "hold.write": "Write sonde.toml",
+ "hold.wrote": "Wrote %{place}",
  "history.ciHidden": "Replace each … in run with $NAME and add NAME: ${{ secrets.NAME }} under env (a secret written into run would be kept in the run sonde uploads)"
 }

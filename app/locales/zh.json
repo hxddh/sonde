@@ -1941,7 +1941,12 @@
  "history.heldFindings": "已知 %{n} 个发现",
  "history.heldFindings.one": "已知 %{n} 个发现",
  "history.heldBaseline": "基线",
- "history.copyInit": "复制 sonde check --init",
  "history.copyCi": "复制 CI 步骤",
+ "hold.open": "写入 sonde.toml…",
+ "hold.title": "写入约束该程序的 sonde.toml",
+ "hold.hint": "按 sonde check --init 的写法写入 %{place}，以此运行约束该程序之后的运行：",
+ "hold.hintChange": "%{place} 按下面所示修改，其余内容保持不变：",
+ "hold.write": "写入 sonde.toml",
+ "hold.wrote": "已写入 %{place}",
  "history.ciHidden": "把 run 中每个 … 换成 $NAME，并在 env 下加上 NAME: ${{ secrets.NAME }}（直接写进 run 的机密会留在 sonde 上传的运行文件里）"
 }
