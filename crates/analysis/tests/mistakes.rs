@@ -418,15 +418,17 @@ fn a_finding_fixed_in_part_reads_less_whatever_its_text_names_now() {
     assert_eq!(del.len(), 1, "{del:#?}");
     // one delete more is chance (the counts' one rule): as much
     assert_eq!(del[0].state, State::Open);
-    // small writes to out/, then fewer, and two to tmp/ besides: less
+    // small writes to out/, then fewer, and ten to tmp/ besides (a kind of
+    // small file too: two are not, 35.0): less
     let small = |n: usize, tmp: bool| {
         let mut job = Job::new();
         for i in 0..n {
             job.add("PutObject", &format!("out/{i}.json"), 200);
         }
         if tmp {
-            job.add("PutObject", "tmp/1.json", 200);
-            job.add("PutObject", "tmp/2.json", 200);
+            for i in 0..10 {
+                job.add("PutObject", &format!("tmp/{i}.json"), 200);
+            }
         }
         job.other(20);
         job.0

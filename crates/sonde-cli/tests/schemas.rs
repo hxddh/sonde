@@ -1157,6 +1157,25 @@ async fn every_json_output_is_as_its_schema_says() {
         "{}",
         whole["diagnoses"]
     );
+    // each diagnosis's level as `check` holds warnings: a warning among its findings
+    for d in whole["diagnoses"].as_array().unwrap() {
+        let warned = d["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| whole["findings"][i.as_u64().unwrap() as usize]["level"] == "warn");
+        assert_eq!(d["level"], if warned { "warn" } else { "info" }, "{d}");
+        // every finding of it a member, with its own lines and fix (35.0)
+        let members: Vec<&Value> = d["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| &m["identity"])
+            .collect();
+        let identities: Vec<&Value> = d["identities"].as_array().unwrap().iter().collect();
+        assert_eq!(members, identities, "{d}");
+        assert_eq!(d["members"][0]["fix"], d["fix"], "{d}");
+    }
     assert!(summary["time"]["wallMs"].is_number(), "{}", summary["time"]);
     // a verdict is its table's row: why, where and what to change are a
     // finding of the run's, with its caller and its fix

@@ -1138,6 +1138,9 @@ pub struct Reckoning<'a> {
     pub profile: &'a Profile,
     /// Whether the run's times are known: an imported log's are to the second.
     pub timed: bool,
+    /// Whether its times say little ([`crate::summary::indicative`]): its
+    /// findings are ranked by money and requests, not time.
+    pub indicative: bool,
     /// The run's time, every share of it said against it
     /// ([`crate::profile::run_ms`]): its program's where sonde ran it, else
     /// its requests' span ([`Reckoning::program`]).
@@ -1157,6 +1160,7 @@ impl<'a> Reckoning<'a> {
             records,
             profile,
             timed,
+            indicative: false,
             wall_ms: crate::profile::run_ms(None, profile),
             by_id: crate::episode::RecordsById::of(records),
             waits: match timed {
@@ -1173,6 +1177,15 @@ impl<'a> Reckoning<'a> {
     pub fn program(mut self, program_ms: Option<f64>) -> Self {
         self.wall_ms = crate::profile::run_ms(program_ms, self.profile);
         self
+    }
+
+    /// The reckoning of `header`'s run: its program's time
+    /// ([`Reckoning::program`]), and whether its times say little
+    /// ([`crate::summary::indicative`]).
+    pub fn on(self, header: &crate::run::RunHeader) -> Self {
+        let mut r = self.program(header.program_ms);
+        r.indicative = crate::summary::indicative(header);
+        r
     }
 
     /// Of request `i`'s time, the part that goes with it: all of it, or of
@@ -1241,7 +1254,8 @@ impl<'a> Reckoning<'a> {
 /// fewer requests, their round trips alone: [`Reckoning::round_trip`]) and orders the findings by it: those that
 /// save time first, the most first, then money, then requests; the rest as
 /// they were (warnings first, by the requests they bear on). A run whose
-/// times are not known (`timed` false) is ordered by money, then requests.
+/// times are not known (`timed` false) or say little (`indicative`: the
+/// demo store's) is ordered by money, then requests.
 pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
     let prices = &r.profile.prices;
     for o in findings.iter_mut() {
@@ -1295,10 +1309,11 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
             }
         }
     }
+    let ms = |o: &Observation| if r.indicative { 0.0 } else { o.saves_ms };
     findings.sort_by(|a, b| {
         saves(b)
             .cmp(&saves(a))
-            .then(b.saves_ms.total_cmp(&a.saves_ms))
+            .then(ms(b).total_cmp(&ms(a)))
             .then(b.saves_cost.total_cmp(&a.saves_cost))
             .then(b.saves_requests.cmp(&a.saves_requests))
     });
@@ -1345,6 +1360,10 @@ pub struct Diagnosis {
     pub findings: Vec<usize>,
     /// Their identities, in the same order: what the fix loop matches.
     pub identities: Vec<String>,
+    /// `warn` when one of its findings is a warning the project does not
+    /// keep on purpose (what `sonde check` holds as a warning, and the
+    /// text marks `!`), else `info` ([`level_of`]).
+    pub level: &'static str,
     /// Its findings' requests one after another, by place, when it has them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub serial: Option<usize>,
@@ -1397,6 +1416,19 @@ fn is_zero_f(v: &f64) -> bool {
 
 fn is_zero_n(v: &usize) -> bool {
     *v == 0
+}
+
+/// A diagnosis's level, by its findings (places in `all`): `warn` when one
+/// of them is a warning not kept on purpose (`expected`), else `info`.
+pub fn level_of(findings: &[usize], all: &[Observation]) -> &'static str {
+    match findings
+        .iter()
+        .filter_map(|&i| all.get(i))
+        .any(|o| o.level == "warn" && o.expected.is_none())
+    {
+        true => "warn",
+        false => "info",
+    }
 }
 
 /// Whether a finding says something is wrong rather than slow: a warning
@@ -1518,7 +1550,7 @@ pub fn diagnose(
         }
     }
     // what each saves, all of its findings at once
-    let mut out: Vec<(Diagnosis, Vec<usize>)> = groups
+    let out: Vec<(Diagnosis, Vec<usize>)> = groups
         .into_iter()
         .zip(serial_of)
         .map(|(g, serial)| {
@@ -1584,6 +1616,7 @@ pub fn diagnose(
                 id: diagnosis_id(&ids),
                 findings: Vec::new(),
                 identities: Vec::new(),
+                level: "info",
                 // (attached: its place is set below, once the findings are in order)
                 serial,
                 saves_ms: ms,
@@ -1615,18 +1648,109 @@ pub fn diagnose(
             (d, g)
         })
         .collect();
-    // what is wrong first; then the most time saved, money, requests; the rest after
+    // what is wrong first; then the most time saved, money, requests; the
+    // rest after. Greedy, by what each adds to those above it: the best is
+    // taken, its requests out of the others' saving (as its fix would take
+    // them away), and the rest ranked again
     let some = |d: &Diagnosis| d.saves_ms > 0.0 || d.saves_cost > 0.0 || d.saves_requests > 0;
-    out.sort_by(|(a, ga), (b, gb)| {
+    let ms = |d: &Diagnosis| if r.indicative { 0.0 } else { d.saves_ms };
+    let better = |(a, ga): &(Diagnosis, Vec<usize>), (b, gb): &(Diagnosis, Vec<usize>)| {
         wrong(&findings[gb[0]])
             .cmp(&wrong(&findings[ga[0]]))
             .then(some(b).cmp(&some(a)))
-            .then(b.saves_ms.total_cmp(&a.saves_ms))
+            .then(ms(b).total_cmp(&ms(a)))
             .then(b.saves_cost.total_cmp(&a.saves_cost))
             .then(b.saves_requests.cmp(&a.saves_requests))
             .then(ga[0].cmp(&gb[0]))
-    });
+    };
+    // the requests each group's findings take away or send at once
+    let touches = |g: &[usize]| -> HashSet<u64> {
+        g.iter()
+            .flat_map(|&i| findings[i].saved_ids.iter().chain(&findings[i].timed_ids))
+            .copied()
+            .collect()
+    };
+    let mut rest = out;
+    let mut ranked: Vec<(Diagnosis, Vec<usize>)> = Vec::with_capacity(rest.len());
+    let mut above: Vec<usize> = Vec::new();
+    let mut touched: HashSet<u64> = HashSet::new();
+    let mut before: Option<WhatIf> = None;
+    while !rest.is_empty() {
+        if !above.is_empty() {
+            for (d, g) in rest.iter_mut() {
+                if !g.iter().any(|&i| saves(&findings[i])) || touches(g).is_disjoint(&touched) {
+                    continue;
+                }
+                let both: Vec<&Observation> = above
+                    .iter()
+                    .chain(g.iter())
+                    .map(|&i| &findings[i])
+                    .collect();
+                let with = what_if_of(r, &both, both.len());
+                let (ms, cost, requests, simulated) = added(r, before.as_ref(), with.as_ref());
+                d.saves_ms = ms;
+                d.saves_cost = cost;
+                d.saves_requests = requests;
+                d.simulated = simulated.filter(|_| r.timed);
+                d.basis = some(d).then_some(crate::depth::DERIVED);
+                d.saving = saving_of(d, &findings[g[0]], r, month, r.records.len());
+                if !d.saving.is_empty() {
+                    d.saving.push(crate::phrase::p("obs.savesAfter", &[]));
+                }
+                d.saving_text = crate::phrase::en(&d.saving);
+            }
+        }
+        let best = (0..rest.len())
+            .min_by(|&a, &b| better(&rest[a], &rest[b]))
+            .expect("one left");
+        let (d, g) = rest.remove(best);
+        if g.iter().any(|&i| saves(&findings[i])) {
+            above.extend(g.iter().copied());
+            touched.extend(touches(&g));
+            let all: Vec<&Observation> = above.iter().map(|&i| &findings[i]).collect();
+            before = what_if_of(r, &all, all.len());
+        }
+        ranked.push((d, g));
+    }
+    let out = ranked;
     in_order(out, findings)
+}
+
+/// What a diagnosis adds to those above it: the run after acting on them
+/// and it (`with`) against after acting on them alone (`before`; none, the
+/// run as it is). Time, money and requests, and the replayed range, never
+/// below nothing.
+fn added(
+    r: &Reckoning,
+    before: Option<&WhatIf>,
+    with: Option<&WhatIf>,
+) -> (f64, f64, usize, Option<crate::depth::Range>) {
+    let p = r.profile;
+    let Some(w) = with else {
+        return (0.0, 0.0, 0, None);
+    };
+    let waiting = |x: Option<&WhatIf>| {
+        x.and_then(|x| x.waiting_ms)
+            .map_or(p.waiting_ms, |(_, after)| after)
+    };
+    let cost = |x: Option<&WhatIf>| x.map_or(p.cost.amount, |x| x.cost.1);
+    let requests = |x: Option<&WhatIf>| x.map_or(r.records.len(), |x| x.requests.1);
+    let ms = (((waiting(before) - waiting(Some(w))) * 10.0).round() / 10.0).max(0.0);
+    let money = (((cost(before) - cost(Some(w))) * 1e9).round() / 1e9).max(0.0);
+    let fewer = requests(before).saturating_sub(w.requests.1);
+    let simulated = w.simulated.map(|s| {
+        let (low, high) = before
+            .and_then(|b| b.simulated)
+            .map_or((0.0, 0.0), |b| (b.low, b.high));
+        let (a, b) = ((s.low - low).max(0.0), (s.high - high).max(0.0));
+        crate::depth::Range::ms(a.min(b), a.max(b))
+    });
+    (
+        ms,
+        money,
+        fewer,
+        simulated.filter(|s| ms > 0.0 && s.high > 0.0),
+    )
 }
 
 /// Diagnoses with their findings (by place in `findings`), as they are to
@@ -1653,6 +1777,7 @@ pub(crate) fn in_order(
             if d.serial.is_some() {
                 d.serial = d.findings.last().copied();
             }
+            d.level = level_of(&d.findings, findings);
             d
         })
         .collect()

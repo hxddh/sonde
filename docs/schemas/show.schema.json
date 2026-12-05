@@ -261,7 +261,7 @@
     },
     "diagnoses": {
       "type": "array",
-      "description": "The plan: findings that share a root cause are one diagnosis, with one saving and one fix (its headline finding's). What is wrong first (a warning that saves nothing: a lost update, a trial that broke), then those that save the most time, then money, then requests; the rest after: the first is the next step. Each finding is in one diagnosis.",
+      "description": "The plan: findings that share a root cause are one diagnosis, with one saving and one fix (its headline finding's). What is wrong first (a warning that saves nothing: a lost update, a trial that broke), then those that save the most time, then money, then requests, each ranked and its saving said after those above it (the best taken first, its requests out of the rest's savings); the rest after: the first is the next step. Each finding is in one diagnosis.",
       "items": {
         "$ref": "#/$defs/diagnosis"
       }
@@ -525,6 +525,14 @@
             "trial"
           ],
           "description": "What kind of finding it is, as `identity` begins (docs/cli.md#findings)."
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "warn",
+            "info"
+          ],
+          "description": "`warn`: a warning (`sonde check` fails on one its baseline did not have); `info` otherwise, and for a warning the project keeps on purpose (`expected`)."
         },
         "savingText": {
           "type": "string",
@@ -1771,20 +1779,29 @@
           },
           "description": "Its findings' identities, in the same order."
         },
+        "level": {
+          "type": "string",
+          "enum": [
+            "warn",
+            "info"
+          ],
+          "description": "`warn` when one of its findings is a warning the project does not keep on purpose (`[check] expect`): what `sonde check` holds against a baseline as a new warning, and the text marks `!`; else `info`."
+        },
         "serial": {
           "type": "integer",
           "description": "With `--all`: the place in `findings` of its requests one after another (`obs.serial`), when they joined it (said in `also`)."
         },
         "savesMs": {
           "type": "number",
-          "description": "Time of the run acting on it saves: its findings' requests taken out together, each request's part of the waiting off (a moment's waiting split among the requests then in flight), never their sum."
+          "description": "Time of the run acting on it saves after the diagnoses above it (35.0: before, alone, so two that take away the same requests each counted them): the run without its findings' requests and theirs, each request's part of the waiting off (a moment's waiting split among the requests then in flight), less the run without theirs alone; never its findings' sum. The diagnoses' savings add up to `whatIf`'s."
         },
         "savesCost": {
           "type": "number",
-          "description": "What it saves in the run's currency (times `month.times`: a month)."
+          "description": "What it saves in the run's currency after the diagnoses above it (35.0: alone), times `month.times` for a month."
         },
         "savesRequests": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The requests it saves after the diagnoses above it (35.0: alone)."
         },
         "savingText": {
           "type": "string",
@@ -1837,11 +1854,11 @@
           "items": {
             "$ref": "#/$defs/caller"
           },
-          "description": "Where its headline's requests were sent from, most first: `file` and `line` (relative to `run.cwd`), `function`, `code` (the line itself). Edit there."
+          "description": "Where its headline's requests were sent from, most first: `file` and `line` (relative to `run.cwd`), `function`, `code` (the line itself). Edit there; each other finding's lines are its `members[].at`."
         },
         "fix": {
           "$ref": "#/$defs/fix",
-          "description": "The change to make, for the SDK that sent its requests (an engine's: its `setting`). Absent when none is known."
+          "description": "The headline's change, for the SDK that sent its requests (an engine's: its `setting`); each other finding's is its `members[].fix`. Absent when none is known."
         },
         "basis": {
           "type": "string",
@@ -1854,14 +1871,53 @@
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without its requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to `savesMs`): `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
+          "description": "The time the run replayed without its requests, and those of the diagnoses above it, is shorter by than without theirs alone (35.0: alone; before 35.0, the moments only they were in flight to `savesMs`), its chains of requests timed again: `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
+        },
+        "members": {
+          "type": "array",
+          "description": "Each of its findings, the headline first, with its own lines of code and its own change (35.0: before, only the headline's were given, in `at` and `fix`): make every member's `fix` at its `at`; acting on the headline alone leaves the others.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "identity": {
+                "type": "string",
+                "description": "The finding's identity, as in `identities`."
+              },
+              "kind": {
+                "type": "string",
+                "description": "The finding's kind, as `identity` begins."
+              },
+              "text": {
+                "type": "string",
+                "description": "Display text, not stable: what it is and what to change."
+              },
+              "at": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/caller"
+                },
+                "description": "Where its own requests were sent from, most first, as the diagnosis's `at`."
+              },
+              "fix": {
+                "$ref": "#/$defs/fix",
+                "description": "Its own change, for the SDK that sent its requests (an engine's: its `setting`). Absent when none is known."
+              }
+            },
+            "required": [
+              "identity",
+              "kind",
+              "text"
+            ]
+          }
         }
       },
       "required": [
         "id",
         "identities",
+        "level",
         "kind",
-        "text"
+        "text",
+        "members"
       ]
     },
     "caller": {

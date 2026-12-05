@@ -72,7 +72,13 @@ pub(super) fn finding_lines(
 /// `!` for a warning, `·` for the rest (and for one the project keeps on
 /// purpose).
 fn mark(o: &Observation, color: bool) -> String {
-    if o.level == "warn" && o.expected.is_none() {
+    marked(o.level == "warn" && o.expected.is_none(), color)
+}
+
+/// `!` for a warning (a diagnosis's [`sonde_analysis::fixes::level_of`]),
+/// `·` for the rest.
+fn marked(warn: bool, color: bool) -> String {
+    if warn {
         paint("!", "33", color)
     } else {
         paint("·", "2", color)
@@ -92,7 +98,7 @@ pub(super) fn diagnosis_lines(a: &Analysis, all: bool, color: bool) -> Vec<Strin
             out.extend(diagnosis_full(a, d, head, color));
             continue;
         }
-        let mut line = format!("{} {}", mark(head, color), head.text);
+        let mut line = format!("{} {}", marked(d.level == "warn", color), head.text);
         if !d.saving_text.is_empty() {
             line.push_str(&paint(&format!(" · {}", d.saving_text), "32", color));
         }
@@ -135,10 +141,12 @@ fn diagnosis_full(
     let mut out = finding_lines(
         head,
         Some(&d.saving_text),
-        &also_of(a, d),
+        &also_lines(a, d),
         a.sdk.as_deref(),
         color,
     );
+    // (marked as the diagnosis is: a warning among its findings)
+    out[0] = format!("{} {}", marked(d.level == "warn", color), head.text);
     // the run replayed without its requests, under its saving
     if let Some(line) = replayed(d.simulated.as_ref(), a) {
         let at = out
@@ -195,22 +203,51 @@ pub(super) fn also_of(a: &Analysis, d: &sonde_analysis::fixes::Diagnosis) -> Vec
     also
 }
 
+/// [`also_of`] as the plan says each in full: each finding past its
+/// headline with where it was sent from and its own change, on its line
+/// (`· at etl.py:21 cleanup · fix: up to 1,000 keys a request…`): acting on
+/// the headline alone leaves it.
+fn also_lines(a: &Analysis, d: &sonde_analysis::fixes::Diagnosis) -> Vec<String> {
+    let mut also = also_of(a, d);
+    let others = d.findings[1..].iter().filter(|&&i| Some(i) != d.serial);
+    for (line, o) in also
+        .iter_mut()
+        .zip(others.filter_map(|&i| a.observations.get(i)))
+    {
+        if let Some(c) = o.callers.first() {
+            line.push_str(&format!(" · at {}", c.place));
+        }
+        let sdk = o.sdk.as_deref().or(a.sdk.as_deref());
+        if let Some(fix) = sonde_analysis::fixes::for_sdk(&o.fixes, sdk) {
+            let change = match &fix.setting {
+                Some(s) => s.line(),
+                None => fix
+                    .code
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim_start_matches(['#', '/', ' '])
+                    .to_string(),
+            };
+            if !change.is_empty() {
+                line.push_str(&format!(" · fix: {change}"));
+            }
+        }
+    }
+    also
+}
+
 /// The findings against the run before as a run again says them, in place
 /// of its plan: each fixed with what it saved; each still there (open, less,
 /// more) on a line with its first line of code; each diagnosis with a new
 /// finding in full, as the plan says it.
-fn changed_lines(
-    a: &Analysis,
-    findings: &[FindingChange],
-    uncounted: Option<&str>,
-    color: bool,
-) -> Vec<String> {
+fn changed_lines(a: &Analysis, findings: &[FindingChange], color: bool) -> Vec<String> {
     let change = |id: &str| findings.iter().find(|f| f.identity == id);
     let is_new = |id: &String| change(id).is_some_and(|f| f.state == State::New);
     let mut out: Vec<String> = findings
         .iter()
         .filter(|f| f.state == State::Fixed)
-        .map(|f| change_line(f, uncounted, color))
+        .map(|f| change_line(f, color))
         .collect();
     let (new, kept): (Vec<_>, Vec<_>) = a
         .diagnoses
@@ -234,7 +271,7 @@ fn changed_lines(
             rest.iter().partition(|o| moved(o));
         for (n, o) in std::iter::once(head).chain(&moved).enumerate() {
             let mut line = match change(&o.identity) {
-                Some(f) => change_line(f, uncounted, color),
+                Some(f) => change_line(f, color),
                 None => format!(
                     "  {} {:<5}  {}",
                     paint("·", "2", color),
@@ -264,7 +301,7 @@ fn changed_lines(
         findings
             .iter()
             .filter(|f| f.state != State::Fixed && !found(&f.identity))
-            .map(|f| change_line(f, uncounted, color)),
+            .map(|f| change_line(f, color)),
     );
     for d in new {
         let Some(head) = d.findings.first().and_then(|&i| a.observations.get(i)) else {
@@ -273,7 +310,7 @@ fn changed_lines(
         let mut lines = diagnosis_full(a, d, head, color);
         // (its head as it stands: new, or still there with a new finding beside it)
         lines[0] = match change(&head.identity) {
-            Some(f) if f.state != State::New => change_line(f, uncounted, color),
+            Some(f) if f.state != State::New => change_line(f, color),
             _ => format!(
                 "  {} {:<5}  {}",
                 paint("!", "33", color),
@@ -299,10 +336,10 @@ pub(super) fn comparable(since: &SinceLast) -> bool {
 }
 
 /// A finding between two runs, on one line: `✓ fixed  … · 1.2 s less
-/// (predicted 1.5 s)`, or `· within noise`; with the command changed or the workload grown
-/// between the runs (`uncounted`, [`RunChange::uncounted`]), fixed, less
-/// and more say so in place of a saving.
-pub(super) fn change_line(f: &FindingChange, uncounted: Option<&str>, color: bool) -> String {
+/// (predicted 1.5 s)`, or `· within noise`. With the command changed or the
+/// workload grown between the runs ([`RunChange::uncounted`]) it counts no
+/// saving, and the head of the change says why, once.
+pub(super) fn change_line(f: &FindingChange, color: bool) -> String {
     let (mark, tone) = match f.state {
         State::Fixed => ("✓", "32"),
         State::Less => ("↓", "36"),
@@ -335,22 +372,17 @@ pub(super) fn change_line(f: &FindingChange, uncounted: Option<&str>, color: boo
     if let Some(saved) = &f.saved_text {
         line.push_str(&paint(&format!(" · {saved}"), "32", color));
     }
-    if let Some(why) = uncounted
-        && matches!(f.state, State::Fixed | State::Less | State::More)
-    {
-        line.push_str(&paint(&format!(" · {why}"), "33", color));
-    }
     line
 }
 
 /// The findings of a change worth a line (fixed, less, more, new),
 /// then those still open as they were, counted: each is listed above, with
 /// its line and fix (`show`).
-fn change_lines(findings: &[FindingChange], uncounted: Option<&str>, color: bool) -> Vec<String> {
+fn change_lines(findings: &[FindingChange], color: bool) -> Vec<String> {
     let mut out: Vec<String> = findings
         .iter()
         .filter(|f| f.state != State::Open)
-        .map(|f| change_line(f, uncounted, color))
+        .map(|f| change_line(f, color))
         .collect();
     let open: Vec<&FindingChange> = findings.iter().filter(|f| f.state == State::Open).collect();
     // (each is listed above, with its line and fix: counted here)
@@ -528,7 +560,6 @@ pub(super) fn since_lines(
     if asked && let Some(t) = caveat {
         out.push(paint(&format!("  {t}"), "33", color));
     }
-    let uncounted = c.uncounted(false);
     if let Some(why) = c.uncounted(true) {
         out.push(paint(&format!("  {}", uncounted_line(&why)), "33", color));
     }
@@ -544,8 +575,8 @@ pub(super) fn since_lines(
         out.extend(kinds_moved(c));
     }
     out.extend(match again {
-        Some(a) => changed_lines(a, &since.findings, uncounted.as_deref(), color),
-        None => change_lines(&since.findings, uncounted.as_deref(), color),
+        Some(a) => changed_lines(a, &since.findings, color),
+        None => change_lines(&since.findings, color),
     });
     out
 }
@@ -858,7 +889,6 @@ mod tests {
                 change(State::Open, "small uploads", None),
                 change(State::Open, "hot key", None),
             ],
-            None,
             false,
         );
         assert_eq!(
@@ -872,7 +902,7 @@ mod tests {
             ]
         );
         // nothing moved: no "still open" alone
-        assert!(change_lines(&[change(State::Open, "x", None)], None, false).is_empty());
+        assert!(change_lines(&[change(State::Open, "x", None)], false).is_empty());
     }
 
     #[test]
@@ -897,7 +927,7 @@ mod tests {
         let mut grew = change(State::More, "b/logs/ was listed 216 times", None);
         grew.counts = Some([92, 216]);
         assert_eq!(
-            change_line(&grew, None, false),
+            change_line(&grew, false),
             "  ↑ more   b/logs/ was listed 216 times · 92 → 216"
         );
     }

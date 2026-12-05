@@ -509,7 +509,7 @@ pub(crate) fn limit(
         };
         phrases.push(p(key, &[("pct", pct(next_ms))]));
     }
-    if header.endpoint == "demo" {
+    if crate::summary::indicative(header) {
         phrases.push(p("time.indicative", &[]));
     }
     let round = |v: f64| (v * 10.0).round() / 10.0;

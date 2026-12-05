@@ -620,6 +620,39 @@ fn diagnoses_are_ranked_by_the_time_they_save() {
     assert!(small.keeps_bytes);
 }
 
+/// On the demo store, whose times say little, requests one after another
+/// are no warning and do not come first: the plan is ranked by what it
+/// saves in requests and money (35.0 warned of them, first).
+#[test]
+fn on_the_demo_store_a_finding_of_time_alone_is_no_warning_nor_first() {
+    use sonde_analysis::run::RunHeader;
+    use sonde_analysis::view::Analysis;
+    let mut recs: Vec<Record> = (0..60u64)
+        .map(|i| {
+            rec(
+                i + 1,
+                i as i64 * 101,
+                "GetObject",
+                Some(&format!("data/{i}")),
+                200,
+                100.0,
+            )
+        })
+        .collect();
+    for i in 0..200u64 {
+        recs.push(put(61 + i, 7000 + i as i64 * 3, &format!("out/{i}.json")));
+        recs.last_mut().unwrap().latency_ms = 1.0;
+    }
+    let header = RunHeader::new("demo", "http://demo", "", Some("python3 job.py".into()));
+    let a = Analysis::of_records(&header, &recs, &Default::default());
+    let head = |d: &sonde_analysis::fixes::Diagnosis| a.observations[d.findings[0]].kind.as_str();
+    let order: Vec<&str> = a.diagnoses.iter().map(head).collect();
+    assert_eq!(order, ["obs.small", "obs.serial"], "{order:?}");
+    let serial = &a.diagnoses[1];
+    assert_eq!(serial.level, "info");
+    assert!(a.observations.iter().all(|o| o.level == "info"));
+}
+
 /// The time account: the program's own time, the round trips, and on the
 /// demo store, times said as indicative.
 #[test]
@@ -640,13 +673,17 @@ fn a_run_says_where_its_time_went() {
         })
         .collect();
     let demo = RunHeader::new("demo", "http://demo", "", Some("python3 job.py".into()));
-    let t = Analysis::of_records(&demo, &recs, &Default::default())
-        .time
-        .unwrap();
+    let a = Analysis::of_records(&demo, &recs, &Default::default());
+    let t = a.time.unwrap();
     assert_eq!((t.wall_ms, t.waiting_ms, t.most), (910.0, 100.0, "program"));
+    // the program's own work said once, by what limits the run; the demo's
+    // times said indicative once, on the time account's line
+    let l = a.limit.unwrap();
+    assert_eq!(l.kind, "program");
+    assert!(!l.text.contains("indicative"), "{}", l.text);
     assert_eq!(
         t.text,
-        "first request to last 910 ms: your program's own 810 ms (89%) · waiting on the store 100 ms (10 requests, median 10 ms) · most of the time is your program's own, not S3's (the demo store's times are indicative)"
+        "first request to last 910 ms: your program's own 810 ms (89%) · waiting on the store 100 ms (10 requests, median 10 ms) (the demo store's times are indicative)"
     );
     // a log's times, to the second: none said
     let mut log = RunHeader::new("aws", "", "", Some("imported".into()));
@@ -735,4 +772,94 @@ fn requests_that_need_one_before_them_go_at_once_after_it() {
     // 60 waited; the 20 reads and the first manifest read in 3 waves, the
     // 39 manifest requests after it one after another
     assert_eq!(serial_ms(&kv), Some(3000.0 - 150.0 - 39.0 * 50.0));
+}
+
+/// 35.0's audit: 80 records of 8 B written one PUT each, an object a
+/// folder (`out/part-NNNN/rec.json`), were no finding (it asked for folders
+/// of two or more), though nearly all the run's cost. Small objects of one
+/// shape of key are a kind of them, whatever their folders; two config
+/// files side by side are not.
+#[test]
+fn small_objects_one_a_folder_are_small_files_and_a_few_configs_are_not() {
+    let mut recs: Vec<Record> = (0..80u64)
+        .map(|i| {
+            let mut r = put(i + 1, i as i64 * 10, &format!("out/part-{i:04}/rec.json"));
+            r.request_bytes = Some(8).into();
+            r
+        })
+        .collect();
+    for (i, k) in ["cfg/a", "cfg/b"].iter().enumerate() {
+        let mut r = put(81 + i as u64, 900 + i as i64, k);
+        r.request_bytes = Some(1).into();
+        recs.push(r);
+    }
+    let obs = findings(&recs);
+    let small = obs
+        .iter()
+        .find(|o| key(o) == "obs.small")
+        .unwrap_or_else(|| panic!("{obs:#?}"));
+    assert_eq!(small.impact, 80, "{}", small.text);
+    assert_eq!(small.saves_requests, 79, "{}", small.text);
+    assert!(small.text.contains("b/out/"), "{}", small.text);
+}
+
+/// 35.0's audit: each diagnosis was ranked and said by what it saves
+/// alone, so sending requests at once and packing the small files they are
+/// counted each other's requests. Ranked greedily, each says what it adds
+/// after those above it: together they save what all of them at once do.
+#[test]
+fn each_diagnosis_saves_what_it_adds_after_those_above_it() {
+    use sonde_analysis::run::RunHeader;
+    use sonde_analysis::view::Analysis;
+    let mut recs = Vec::new();
+    let mut at = 0i64;
+    for i in 0..100u64 {
+        let mut r = put(i + 1, at, &format!("out/{i:04}.json"));
+        r.request_bytes = Some(100).into();
+        recs.push(r);
+        at += 21;
+    }
+    for i in 0..30u64 {
+        recs.push(rec(
+            101 + i,
+            at,
+            "GetObject",
+            Some(&format!("in/{i}.bin")),
+            200,
+            20.0,
+        ));
+        at += 21;
+    }
+    let header = RunHeader::new(
+        "aws",
+        "https://s3",
+        "us-east-1",
+        Some("python3 job.py".into()),
+    );
+    let a = Analysis::of_records(&header, &recs, &Default::default());
+    assert_eq!(a.diagnoses.len(), 2, "{:#?}", a.diagnoses);
+    let (first, second) = (&a.diagnoses[0], &a.diagnoses[1]);
+    let alone = |d: &sonde_analysis::fixes::Diagnosis| a.observations[d.findings[0]].saves_ms;
+    // the second adds less than it saves alone, and says so
+    assert!(second.saves_ms < alone(second) - 1.0, "{second:#?}");
+    assert!(first.saves_ms >= second.saves_ms, "{:#?}", a.diagnoses);
+    assert!(
+        second.saving_text.ends_with("after the changes above"),
+        "{}",
+        second.saving_text
+    );
+    assert!(
+        !first.saving_text.contains("after"),
+        "{}",
+        first.saving_text
+    );
+    // their savings add up to all of them at once
+    let w = a.what_if.as_ref().unwrap();
+    let all = w.waiting_ms.map(|(x, y)| x - y).unwrap();
+    assert!(
+        (first.saves_ms + second.saves_ms - all).abs() < 1.0,
+        "{} + {} against {all}",
+        first.saves_ms,
+        second.saves_ms
+    );
 }

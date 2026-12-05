@@ -1209,15 +1209,17 @@ fn show_json_is_lean_and_each_diagnosis_names_what_to_change_and_where() {
         assert!(d.get(gone).is_none(), "{gone}: {d}");
     }
     assert!(j.get("findings").is_none(), "{text}");
-    for gone in [
-        "\"phrases\"",
-        "\"impact\"",
-        "\"level\"",
-        "\"kinds\"",
-        "\"sumMs\"",
-    ] {
+    for gone in ["\"phrases\"", "\"impact\"", "\"kinds\"", "\"sumMs\""] {
         assert!(!text.contains(gone), "{gone} in {text}");
     }
+    // a level, as `check` holds warnings: a diagnosis's alone (35.0)
+    let diagnoses = j["diagnoses"].as_array().unwrap();
+    assert_eq!(text.matches("\"level\"").count(), diagnoses.len(), "{text}");
+    assert!(
+        diagnoses
+            .iter()
+            .all(|d| d["level"] == "warn" || d["level"] == "info")
+    );
     // a program's first run: nothing to compare
     assert!(j["since"].is_null(), "{}", j["since"]);
     // a time to a tenth of a millisecond, a figure to six digits
@@ -2495,8 +2497,9 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
         "    at etl.py:14 <module> (20 requests)",
         "    fix for boto3:",
         "      with ThreadPoolExecutor(8) as pool:",
-        "the GET alone answers both · ≈65 ms of 739 ms attributed (9%) (at etl.py:19 <module>)",
-        " · ≈50 ms of 739 ms attributed (7%) (at etl.py:33 <module>)",
+        // each of the others what it adds after those above it (35.0: alone, 65 ms and 50 ms)
+        "the GET alone answers both · ≈20 ms of 739 ms attributed (3%) after the changes above (at etl.py:19 <module>)",
+        " · ≈16 ms of 739 ms attributed (2%) after the changes above (at etl.py:33 <module>)",
     ] {
         assert!(first.contains(said), "no {said:?} in:\n{first}");
     }

@@ -3095,8 +3095,8 @@ impl Run {
         let episodes = crate::episode::episodes(records);
         let mut observations = crate::episode::observations_of(header, records, &episodes);
         // ranked as a plan ranks them: what each is predicted to save
-        let reckoning = crate::fixes::Reckoning::of(records, &profile, !header.whole_seconds)
-            .program(header.program_ms);
+        let reckoning =
+            crate::fixes::Reckoning::of(records, &profile, !header.whole_seconds).on(header);
         crate::fixes::rank_by_saving(&mut observations, &reckoning);
         drop(reckoning);
         let traces = crate::episode::traces_of(header, records, &episodes);

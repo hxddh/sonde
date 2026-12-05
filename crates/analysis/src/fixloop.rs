@@ -420,6 +420,23 @@ fn saved_requests(o: &Observation, a: &Run, b: &Run) -> Option<usize> {
     }))
 }
 
+/// The requests of `a`'s findings that `b` no longer sends, each thing
+/// asked once though two findings name it ([`saved_requests`]'s, of every
+/// finding).
+fn gone_requests(a: &Run, b: &Run) -> usize {
+    if !b.measured {
+        return 0;
+    }
+    let mut by_ask: HashMap<&str, usize> = HashMap::new();
+    for ask in a.asks.values().flatten() {
+        let now = b.counts.get(&ask.asked).copied().unwrap_or(0);
+        let n = ask.all.saturating_sub(now).min(ask.saved);
+        let at = by_ask.entry(&ask.asked).or_default();
+        *at = (*at).max(n);
+    }
+    by_ask.values().sum()
+}
+
 /// How much of a finding a run had: its count (times a prefix was listed, a
 /// key read, requests throttled), else the requests it bears on.
 pub fn count_of(o: &Observation) -> usize {
@@ -657,6 +674,16 @@ pub fn changes(a: &Run, b: &Run) -> Vec<FindingChange> {
         saved: None,
         saved_text: None,
     };
+    // each finding against the rest of each run, less what `a`'s other
+    // findings' requests `b` no longer sends ([`gone_requests`]): a run
+    // that shrank because those went away is no smaller workload to
+    // weigh a finding's count against
+    let all_gone = gone_requests(a, b);
+    let of_for = |o: Option<&Observation>| {
+        let own = o.and_then(|o| saved_requests(o, a, b)).unwrap_or(0);
+        let others = all_gone.saturating_sub(own);
+        (a.requests.saturating_sub(others).max(1), b.requests)
+    };
     let mut out = Vec::new();
     for (id, &i) in &ia {
         let o = &a.observations[i];
@@ -664,7 +691,7 @@ pub fn changes(a: &Run, b: &Run) -> Vec<FindingChange> {
             .get(id)
             .map(|&j| &b.observations[j])
             .or_else(|| in_b.of_finding(id, o));
-        let of = (a.requests, b.requests);
+        let of = of_for(Some(o));
         let state = match (varying_count(o), left) {
             // requests one after another, or throttled: their count moves
             // with the timing and the store, and is there or not by chance
@@ -725,7 +752,7 @@ pub fn changes(a: &Run, b: &Run) -> Vec<FindingChange> {
         let now = &b.observations[j];
         // under its threshold before and over it now: by its counts, as
         // any other (6 then 6 is as much, not back)
-        let of = (a.requests, b.requests);
+        let of = of_for(None);
         let was = in_a.of_finding(id, now);
         let c = match (varying_count(now), was) {
             // one whose count moves with the timing: new only past chance
