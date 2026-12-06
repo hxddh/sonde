@@ -807,8 +807,7 @@ fn toml_plan_of(path: &str) -> Result<Option<TomlPlan>, String> {
         .filter(|p| p.is_file());
     // (a run that cannot be a baseline, a file from elsewhere, is held to
     // the one the program is given later)
-    let settable = own_run(path).is_ok()
-        || opened_in_place(&sonde().paths().runs(), Path::new(path)).is_some();
+    let settable = baseline_name(&sonde().paths().runs(), path).is_ok();
     let held = match &base {
         None if settable => sonde_analysis::program::Held::Set,
         _ => sonde_analysis::program::Held::Baseline,
@@ -4020,6 +4019,7 @@ mod tests {
         std::fs::create_dir_all(&runs_dir).unwrap();
         let digest = sonde_analysis::index::digest_of(&path).unwrap();
         sonde_analysis::index::note_recorded(&runs_dir, &path, digest);
+        sonde_analysis::index::note_elsewhere(&runs_dir, &path);
         let path = path.to_string_lossy().into_owned();
         let plan = Runs::toml_plan(path.clone()).await.unwrap();
         assert!(plan["before"].is_null(), "{plan:#}");
