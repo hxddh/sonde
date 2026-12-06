@@ -19,7 +19,7 @@ impl Throttle {
     /// `concurrency` requests at once; `rate` per second at most (`None`: no limit).
     pub fn new(concurrency: usize, rate: Option<f64>) -> Self {
         let concurrency = concurrency.max(1);
-        let rate = rate.filter(|r| *r > 0.0);
+        let rate = rate.filter(|r| r.is_finite() && *r > 0.0);
         Throttle {
             permits: Arc::new(Semaphore::new(concurrency)),
             concurrency,
@@ -56,7 +56,10 @@ impl Throttle {
                         b.0 -= 1.0;
                         None
                     } else {
-                        Some(Duration::from_secs_f64((1.0 - b.0) / rate))
+                        Some(
+                            Duration::try_from_secs_f64((1.0 - b.0) / rate)
+                                .unwrap_or(Duration::from_secs(3600)),
+                        )
                     }
                 };
                 match wait {

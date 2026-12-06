@@ -292,7 +292,37 @@ fn redact_text_once(text: &str) -> String {
     for tag in ["AWSAccessKeyId", "AccessKeyId"] {
         out = replace_element(&out, tag, mask_key_id);
     }
+    let out = redact_url_passwords(&out);
     redact_parameters(&out)
+}
+
+/// Masks `scheme://user:password@host` passwords anywhere in free text (such
+/// as transport error messages echoing a configured endpoint URL).
+fn redact_url_passwords(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find("://") {
+        let after_scheme = pos + 3;
+        out.push_str(&rest[..after_scheme]);
+        rest = &rest[after_scheme..];
+        let auth_end = rest
+            .find(|c: char| {
+                c.is_whitespace()
+                    || matches!(c, '/' | '?' | '#' | '"' | '\'' | '<' | '>' | ')' | ']')
+            })
+            .unwrap_or(rest.len());
+        let auth = &rest[..auth_end];
+        if let Some(at) = auth.rfind('@')
+            && let Some(colon) = auth[..at].find(':')
+        {
+            out.push_str(&auth[..=colon]);
+            out.push_str(MASK);
+            out.push_str(&auth[at..]);
+            rest = &rest[auth_end..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Presign parameters in text (a URL, a canonical query line, either in

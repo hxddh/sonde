@@ -273,7 +273,9 @@ impl Guard {
             confirm_hint_text,
             created: self.now(),
         };
-        self.plans.lock().insert(plan.id.clone(), plan.clone());
+        let mut plans = self.plans.lock();
+        plans.retain(|_, p| !self.stale(p));
+        plans.insert(plan.id.clone(), plan.clone());
         plan
     }
 
@@ -360,35 +362,27 @@ impl Guard {
             )
         };
         let path = self.plans_dir.join(scope.file());
-        // a plan asked for by id is left for its own `--yes` when another is there
-        if let Some(id) = id {
-            let there = read_saved(&path).ok_or_else(none)?;
-            if there.plan.id != id {
-                return Err(S3Error::refused(format!(
-                    "plan {id} is not this command's latest dry run ({}): nothing was done",
-                    there.plan.id
-                )));
-            }
-        }
         // one taker at a time, by a file only one can make (`create_new` is
         // exclusive on every platform; a rename is not: on Windows several
         // handles to one file each rename it in turn, and each would read it)
         let claim = self.plans_dir.join(format!(".{}.taken", scope.file()));
         let _held = Claim::make(&claim).ok_or_else(none)?;
-        let saved = read_saved(&path);
-        // gone before anything is sent, whatever is read of it
-        let gone = std::fs::remove_file(&path).is_ok();
-        if !gone {
+        let saved = read_saved(&path).ok_or_else(none)?;
+        // a plan asked for by id is left intact for its own `--yes` when another is there
+        if let Some(id) = id
+            && saved.plan.id != id
+        {
+            return Err(S3Error::refused(format!(
+                "plan {id} is not this command's latest dry run ({}): nothing was done",
+                saved.plan.id
+            )));
+        }
+        // gone before anything is sent, whatever happens next
+        if std::fs::remove_file(&path).is_err() {
             return Err(none());
         }
-        let saved = saved.ok_or_else(none)?;
         if &saved.scope != scope {
             return Err(none());
-        }
-        if id.is_some_and(|id| id != saved.plan.id) {
-            return Err(S3Error::refused(
-                "another dry run replaced the plan: nothing was done; run the dry run again",
-            ));
         }
         if self.stale(&saved.plan) {
             return Err(S3Error::refused(
@@ -427,23 +421,33 @@ impl Guard {
     }
 }
 
-/// The right to take a kept plan: a file made new, which only one taker
-/// can do, removed when the taking is over. One a taker left behind (it
-/// died holding it) is no claim after [`CLAIM_STALE`].
-struct Claim(PathBuf);
+/// The right to take a kept plan: a file made new with a unique token, which
+/// only one taker can do, removed on drop only while it still holds that token.
+/// One a taker left behind (it died holding it) is no claim after [`CLAIM_STALE`].
+struct Claim {
+    path: PathBuf,
+    token: String,
+}
 
 /// How long a claim left behind keeps a plan from being taken.
 const CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Claim {
     fn make(path: &Path) -> Option<Claim> {
+        let token = uuid::Uuid::new_v4().simple().to_string();
         for _ in 0..2 {
             match reqlog::private::options()
                 .write(true)
                 .create_new(true)
                 .open(path)
             {
-                Ok(_) => return Some(Claim(path.to_path_buf())),
+                Ok(mut f) => {
+                    let _ = f.write_all(token.as_bytes());
+                    return Some(Claim {
+                        path: path.to_path_buf(),
+                        token,
+                    });
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     let left_behind = std::fs::metadata(path)
                         .and_then(|m| m.modified())
@@ -463,7 +467,9 @@ impl Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if std::fs::read_to_string(&self.path).ok().as_deref() == Some(self.token.as_str()) {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 

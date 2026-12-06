@@ -19,15 +19,18 @@ if [ -z "${APPLE_API_KEY:-}" ] || [ -z "${APPLE_API_KEY_ID:-}" ] || [ -z "${APPL
   echo "::$level title=Not notarized::no App Store Connect API key (APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER): $target is not notarized"
   exit 0
 fi
+umask 077
 key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
+zip=""
+trap 'rm -f "$key" ${zip:+"$zip"}' EXIT
 case "$APPLE_API_KEY" in
   *"BEGIN PRIVATE KEY"*) printf '%s\n' "$APPLE_API_KEY" > "$key" ;;
   *) printf '%s' "$APPLE_API_KEY" | base64 --decode > "$key" ;;
 esac
-trap 'rm -f "$key"' EXIT
 sent="$target"
 if [ -d "$target" ]; then
-  sent="$RUNNER_TEMP/$(basename "$target").zip"
+  zip="$RUNNER_TEMP/$(basename "$target").zip"
+  sent="$zip"
   ditto -c -k --keepParent "$target" "$sent"
 fi
 xcrun notarytool submit "$sent" --key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait

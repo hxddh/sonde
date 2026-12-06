@@ -2,6 +2,83 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [35.0.1] - 2026-12-06
+
+Security, correctness, concurrency and supply-chain hardening across the proxy, analysis engine, decoders, CLI, desktop
+app, GitHub Action and release pipeline. No schema or contract change.
+
+### Fixed
+
+- **Proxy `no-delete` and protocol hardening**:
+  - `x-id` query markers can no longer classify a request across incompatible HTTP methods (blocking `GET ?x-id=PutObject`
+    from registering a pre-existing key as created by the run); `Made::object` only records `PUT`/`POST` writes.
+  - Non-read requests carrying multiple S3 subresources (such as `?cors&publicAccessBlock`, `?tagging&renameObject`,
+    `?tagging&legal-hold`, `?uploads&delete`) and duplicate `uploadId`/`versionId` delete parameters are refused under
+    `no-delete`.
+  - SigV2 admission rejects unsigned non-V2 subresources; invalid bucket host characters are rejected and fall back to
+    path-style in `s3raw`; `s3raw` propagates response body read errors, guards non-finite throttle rates and accepts
+    namespace-prefixed `VersioningConfiguration` XML.
+  - Chunked decoding caps trailers at 64, rejects bare CR/LF and `+`-prefixed chunk lengths, clamps zero chunk sizes and
+    checks encoded length arithmetic for overflow.
+  - Fault rule `most` caps are checked and updated atomically under one lock; caller header extraction strips control
+    characters; container network detection stops at `--`; default TLS `ClientConfig` is cached across `asis` requests.
+- **Redaction and secrets**:
+  - `Record::redacted()` is strictly idempotent on truncated error and request bodies; URL passwords in `transport_error`
+    and SigV2 presign query parameters in `copy::curl` are masked; single-quoted literal `$(...)` assignments
+    (`'TOKEN=$(...)'`) are scrubbed consistently in Rust and the app.
+  - Shared report redaction clears `header.name`, handles unclosed `<Code>` tags, masks `If-Range` ETags, malformed
+    `traceparent` values and unknown `x-sonde-*` headers.
+  - Probe responses redact headers and error bodies before logging, and register temporary buckets before `CreateBucket`.
+- **Core credentials, guard plans and cache paths**:
+  - Endpoint IDs reject `.` and `..`; `du` scan cache paths sanitize endpoint and bucket segments and write atomically.
+  - Credential HTTP clients disable redirects; `ProcessSource` enforces a 30 s timeout and kills child processes on drop;
+    IMDS and container credential sources check HTTP status, sanitize decode errors and enforce the AWS container URI
+    allowlist.
+  - Guard plans sweep expired in-memory entries, avoid deleting newer plans on stale `--plan` IDs and verify claim tokens
+    before unlocking; `EndpointView` redacts embedded URL passwords; `Sonde::client` guards cache insertion against
+    concurrent config reloads; `JobManager::wait` reads state and result under one lock; `DemoServer` aborts its task on
+    drop and bounds request header/body sizes.
+- **Analysis, decoders and formatting**:
+  - `waits_ms` ignores zero-duration records so trailing 0 ms requests no longer absorb cumulative wait time.
+  - `fixedit` rejects drive/root-relative paths, creates temporary files with `0600` permissions and `O_EXCL` (`create_new`),
+    and eliminates concurrent temp-file collisions.
+  - `RunWriter::seal` synchronizes with `Queue::send` under the queue mutex; live `read_on` caps per-poll reads at 64 MiB;
+    `Calls::add` uses an index hint; `index::update` avoids cloning on every write; replay seed generation and OTLP early
+    span buffers are bounded; OTLP timestamp and `size_text` conversions check overflow; `sonde_fmt::to_fixed` handles
+    non-finite values without panicking.
+  - FlatBuffers offsets use checked arithmetic; SSTable decoding accounts for per-entry overhead and lowers the memory
+    budget floor to 16 MiB; `DirSource::get` verifies regular files and performs ranged seeks; quadratic loops in SlateDB
+    and Woodpecker decoders are reduced to linear time.
+- **Desktop app, Web Viewer and CLI**:
+  - Bridge restricts `open_page` to regular `.html` files inside `shared/`, blocks `toml_plan_of` and `code_change` on
+    external runs, preserves original recording policy in `run_again`, blocks deleting runs with active trials, quotes
+    shell exports, filters blank credential fields and sanitizes `du` export filenames.
+  - CLI `run --listen` handles `SIGINT` and `SIGTERM` synchronously without a startup signal race and quotes shell exports;
+    `share` uses secure temporary files; `runs prune` updates the index; `endpoints`, `layout`, `replay`, `show --app` and
+    `mpu abort --yes` align exit codes and avoid burning saved plans on informational re-scans.
+  - Frontend aligns `types.ts` with Rust, cancels in-flight scans on unmount across Browse/Capacity/Layouts/Multipart,
+    prevents stale async callbacks in Endpoints/Browse/Runs/run.ts, hashes full paths in `windowId`, fixes `kindRates`
+    O(N²) copying and wires `onCaller` and bounds checks in `RunViewer`.
+- **GitHub Action, `install.sh` and release supply chain**:
+  - `action/sonde-action.sh` checks non-empty `.trials` with `jq` instead of `grep '"standing"'` and only updates PR
+    comments authored by `github-actions[bot]`.
+  - `install.sh` strictly validates dotted versions (blocking path traversal), enforces HTTPS/TLS 1.2 in `curl` and pins
+    `--signer-workflow` in `gh attestation verify`.
+  - `fuzz.yml` validates numeric `seconds` via `env:`; `release.yml` checks versions across `Cargo.toml`, `app/nsh.json`
+    and `viewer/nsh.json`, runs `sha256sum -c SHA256SUMS` before attesting/publishing and protects temporary signing keys
+    with `umask 077` and `trap`; `build.yml` normalizes Windows desktop `.sha256` output; macOS signing/notarization/DMG
+    scripts add `umask 077` and `trap` cleanup; `deny.toml` denies crates.io wildcard versions; Dependabot covers
+    `sign-windows`, `fuzz` and `gen-slatedb`.
+
+### 中文
+
+- 修复（代理与协议边界）：限制 `x-id` 不能跨 HTTP 方法伪造分类，`Made::object` 仅记录 `PUT`/`POST` 写入；在 `no-delete` 下拒绝多子资源组合请求与重复的 `uploadId`/`versionId` 删除参数；SigV2 拒绝未签名的非 V2 子资源；收紧桶名校验与 `s3raw` 路径回退、传播响应体传输错误、防护非有限限速并支持带命名空间的 `VersioningConfiguration` XML；分片解码限制 trailer 数量并拒绝裸回车换行与 `+` 前缀，校验编码长度溢出；故障计数 `most` 原子加锁防并发超发；清理调用者控制字符并缓存默认 TLS 配置。
+- 修复（脱敏与凭证安全）：`Record::redacted()` 在截断响应体上保持严格幂等，脱敏 `transport_error` 中的 URL 密码与 `copy::curl` 的 SigV2 参数，Rust 与应用同步修复单引号内字面量 `$(...)` 的脱敏；分享脱敏清空程序名、修复未闭合 `<Code>` 并收紧 `If-Range`/`traceparent`/未知 `x-sonde-*` 头；探针日志脱敏并在建桶前登记临时桶。
+- 修复（核心与并发）：拒绝 `.`/`..` 端点 ID，消毒并原子写入 `du` 扫描缓存；凭证 HTTP 客户端禁用重定向，`ProcessSource` 加 30 秒超时与退出清理，IMDS/容器凭证校验状态码与 URI 允许列表；`Guard` 清理过期计划、校验 claim 令牌并防止旧 `--plan` 删新计划；`Sonde::client` 用代次防止配置重载后缓存旧客户端；`DemoServer` 退出中止任务并限制头/体大小。
+- 修复（分析、解码与格式）：`waits_ms` 忽略 0 ms 记录修复等待时间误归因；`fixedit` 拒绝盘符/根路径并以 `0600`+`O_EXCL` 原子替换；线性化 `RunWriter::seal`、限制单次读取 64 MiB、消除多处平方复杂度与 FlatBuffers/SSTable/OTLP 溢出边界；`DirSource::get` 校验常规文件并按范围 `seek` 读取；`to_fixed` 防护 `NaN`/`Inf` 免 panic。
+- 修复（应用、Viewer 与 CLI）：桌面桥接限定 `open_page` 仅打开 `shared/` 内的 `.html` 文件，阻止外部运行调用 `toml_plan_of`/`code_change`，`run_again` 继承原策略，禁止删除试验中的运行；CLI `run --listen` 同步注册 `SIGINT`/`SIGTERM` 消除启动竞态并转义导出值，修复 `share` 临时文件、`runs prune` 索引与各命令退出码；前端对齐类型定义、修复多页面卸载/切换异步竞态、消除 `kindRates` 二次拷贝并补全 `RunViewer` 调用者筛选。
+- 修复（Action、`install.sh` 与发布供应链）：Action 用 `jq` 判断 `trials` 且仅更新 `github-actions[bot]` 的 PR 评论；`install.sh` 严格校验版本号、强制 HTTPS/TLS 1.2 并固定 `--signer-workflow`；发布流程校验全部版本清单并在签名发布前执行 `sha256sum -c`，所有临时密钥脚本补充 `umask 077` 与 `trap` 清理；`deny.toml` 禁止通配符依赖并扩展 Dependabot 覆盖范围。
+
 ## [35.0.0] - 2026-12-05
 
 sonde's figures tell one truth: a run has one time, every count between runs moves only past chance, a finding's

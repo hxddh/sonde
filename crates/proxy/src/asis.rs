@@ -100,6 +100,15 @@ fn host_port(authority: &str, default: u16) -> Result<(String, u16), String> {
 /// The operating system verifies, as for sonde's other connections (D-227),
 /// with the endpoint's own authorities (`--ca-file`) beside its roots.
 fn client_config(ca_pem: Option<&[u8]>) -> Result<Arc<rustls::ClientConfig>, String> {
+    if ca_pem.is_none() {
+        static DEFAULT: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>, String>> =
+            std::sync::OnceLock::new();
+        return DEFAULT.get_or_init(|| build_client_config(None)).clone();
+    }
+    build_client_config(ca_pem)
+}
+
+fn build_client_config(ca_pem: Option<&[u8]>) -> Result<Arc<rustls::ClientConfig>, String> {
     use rustls::pki_types::CertificateDer;
     use rustls::pki_types::pem::PemObject;
     let extra: Vec<CertificateDer<'static>> = ca_pem

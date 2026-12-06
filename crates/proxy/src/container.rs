@@ -168,7 +168,7 @@ pub fn with_settings(words: &[String], names: &[String], files: &[String]) -> Op
 pub fn own_network(words: &[String]) -> Option<String> {
     let mut it = words.iter().skip(1);
     while let Some(w) = it.next() {
-        if !w.starts_with('-') && !matches!(w.as_str(), "run" | "container") {
+        if w == "--" || (!w.starts_with('-') && !matches!(w.as_str(), "run" | "container")) {
             return None;
         }
         if let Some(v) = w

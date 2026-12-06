@@ -80,8 +80,22 @@ pub fn plan(cwd: &Path, s: &Setting) -> Option<Edit> {
     let at = s.at.as_deref()?;
     let (rel, n) = at.rsplit_once(':')?;
     let n: usize = n.parse().ok().filter(|n| *n > 0)?;
-    // inside the folder, by a path of its own
-    if Path::new(rel).is_absolute() || rel.split(['/', '\\']).any(|p| p == "..") {
+    // inside the folder, by a relative path of its own (no root, drive prefix, or `..`)
+    let rel_path = Path::new(rel);
+    let has_drive = rel.split(['/', '\\']).next().is_some_and(|first| {
+        first.len() >= 2 && first.as_bytes()[0].is_ascii_alphabetic() && first.as_bytes()[1] == b':'
+    });
+    if rel_path.is_absolute()
+        || has_drive
+        || rel.starts_with(['/', '\\'])
+        || rel.split(['/', '\\']).any(|p| p == "..")
+        || !rel_path.components().all(|c| {
+            matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+    {
         return None;
     }
     let file = cwd.join(rel);
@@ -234,6 +248,8 @@ pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
 /// leaves the file as it was (a new one: not there).
 fn replace(file: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let (file, permissions) = match std::fs::canonicalize(file) {
         Ok(f) => {
             let p = std::fs::metadata(&f)?.permissions();
@@ -254,12 +270,21 @@ fn replace(file: &Path, text: &str) -> std::io::Result<()> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let beside = file.with_file_name(format!(".{name}.sonde-edit.{}", std::process::id()));
+    let beside = file.with_file_name(format!(
+        ".{name}.sonde-edit.{}.{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    // Existing files (which may be 0600 `.env` files holding secrets) are
+    // created 0600 first so contents are never world-readable before
+    // restoring the file's own permissions.
+    let mut open = if permissions.is_some() {
+        reqlog::private::options()
+    } else {
+        std::fs::OpenOptions::new()
+    };
+    let mut f = open.write(true).create_new(true).open(&beside)?;
     let written = (|| {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&beside)?;
         f.write_all(text.as_bytes())?;
         if let Some(p) = permissions {
             f.set_permissions(p)?;
@@ -672,5 +697,44 @@ mod tests {
             std::fs::write(many.join(format!("m{i:05}.py")), "").unwrap();
         }
         assert_eq!(plan(dir.path(), &s), None);
+    }
+
+    #[test]
+    fn plan_rejects_drive_and_rooted_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        for at in [
+            "C:/evil.toml:1",
+            "c:\\evil.toml:1",
+            "/etc/passwd:1",
+            "\\share\\a.toml:1",
+        ] {
+            assert_eq!(
+                plan(dir.path(), &setting("flush_interval", "1s", &[], at)),
+                None,
+                "{at}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn editing_private_env_keeps_0600_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".env");
+        std::fs::write(&file, "FLUSH_INTERVAL=100ms\nSECRET=hunter2\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let s = setting("FLUSH_INTERVAL", "1s", &[], ".env:1");
+        let e = plan(dir.path(), &s).unwrap();
+        apply(&e).unwrap();
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("FLUSH_INTERVAL=1s")
+        );
     }
 }

@@ -594,10 +594,22 @@ struct OneSpan<'s, F> {
 impl<'de, F: FnMut(Value, &Resource)> DeserializeSeed<'de> for OneSpan<'_, F> {
     type Value = ();
     fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        const MAX_EARLY_SPANS: usize = 65_536;
         let span = Value::deserialize(d)?;
         match self.resource {
             Some(r) => (self.f)(span, r),
-            None => self.early.push(span),
+            None => {
+                if self.early.len() >= MAX_EARLY_SPANS {
+                    // flush without resource metadata rather than growing unboundedly in RAM
+                    let empty = Resource::default();
+                    for s in self.early.drain(..) {
+                        (self.f)(s, &empty);
+                    }
+                    (self.f)(span, &empty);
+                } else {
+                    self.early.push(span);
+                }
+            }
         }
         Ok(())
     }

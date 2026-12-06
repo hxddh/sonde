@@ -1,7 +1,7 @@
 // Endpoints: add, edit, import from AWS profiles, test connectivity. (Whether a program works on one is asked
 // from its run: Compare › On another store…)
 
-import { batch, effect, platform, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, effect, platform, signal, Text, untracked, View } from "nsh";
 import { count, duration } from "../format";
 import { t } from "../i18n";
 import { vendorName } from "../labels";
@@ -43,7 +43,8 @@ export function refusedField(why: string): RefusedField | null {
 function Form(props: { initial: Draft; editing: boolean; onDone: () => void; onSaved?: (id: string) => void }) {
   const d = signal<Draft>(props.initial);
   const set = (k: keyof Draft, v: string | boolean) => {
-    if (refused()?.field === k) refused.set(null);
+    const f = refused()?.field;
+    if (f === k || (k === "name" && f === "id")) refused.set(null);
     d.update((x) => ({ ...x, [k]: v }));
   };
   const vendors = api.vendors();
@@ -213,13 +214,19 @@ export function Endpoints() {
     const m = endpointsMode();
     if (m !== "list") untracked(() => batch(() => (mode.set(m), endpointsMode.set("list"))));
   });
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
   const tests = signal<Record<string, ConnectivityReport | "running">>({});
   const test = async (id: string) => {
     tests.update((x) => ({ ...x, [id]: "running" }));
     try {
       const r = await api.testEndpoint(id);
+      if (!alive || !endpoints().some((e) => e.id === id)) return;
       tests.update((x) => ({ ...x, [id]: r }));
     } catch (e) {
+      if (!alive) return;
       report(e);
       tests.update((x) => {
         const { [id]: _, ...rest } = x;

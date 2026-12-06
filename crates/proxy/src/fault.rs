@@ -1026,7 +1026,19 @@ impl Faults {
                 counted = Met(Some((i, id)));
             }
             if r.most > 0 {
-                *self.most.lock().entry(i).or_insert(0) += 1;
+                let mut most = self.most.lock();
+                let count = most.entry(i).or_insert(0);
+                if *count >= r.most {
+                    drop(most);
+                    if let Some(key) = counted.0 {
+                        let mut met = self.met.lock();
+                        if let Some(n) = met.get_mut(&key) {
+                            *n = n.saturating_sub(1);
+                        }
+                    }
+                    continue;
+                }
+                *count += 1;
             }
             return Some(match &r.effect {
                 Effect::Status { status, code } => Verdict::Answer {

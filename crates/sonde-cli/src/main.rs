@@ -1,4 +1,4 @@
-//! `sonde`: headless diagnosis for scripts and CI, and the terminal UI.
+//! `sonde`: headless diagnosis for scripts and CI.
 //!
 //! Exit codes (also in docs/cli.md):
 //!

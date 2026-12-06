@@ -4,6 +4,7 @@ set -euo pipefail
 app="$1"
 dmg="$2"
 stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
 cp -R "$app" "$stage/"
 ln -s /Applications "$stage/Applications"
 # hdiutil's own size estimate is sometimes too small ("No space left on

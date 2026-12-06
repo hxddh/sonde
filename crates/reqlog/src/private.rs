@@ -59,12 +59,11 @@ pub fn replace_with(
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     ));
-    let written = create(&tmp)
-        .and_then(|mut f| {
-            fill(&mut f)?;
-            f.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&tmp, path));
+    let mut f = create_new(&tmp)?;
+    let written = fill(&mut f).and_then(|()| f.sync_all()).and_then(|()| {
+        drop(f);
+        std::fs::rename(&tmp, path)
+    });
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }

@@ -749,3 +749,57 @@ async fn the_first_request_on_each_connection_is_marked() {
     let first = all.iter().find(|r| r.opened_connection()).unwrap();
     assert_eq!(first.header(reqlog::CONN_HEADER), Some(reqlog::CONN_NEW));
 }
+
+/// Regression tests for NoDelete policy boundaries:
+/// - GET with ?x-id=PutObject cannot register a pre-existing key as made by the run.
+/// - Multi-subresource PUTs (?cors&publicAccessBlock, ?tagging&renameObject, ?tagging&legal-hold)
+///   are refused instead of being misclassified as benign tagging/cors writes.
+/// - Duplicate versionId query parameters on DELETE cannot bypass Made::may_remove.
+#[tokio::test]
+async fn no_delete_blocks_x_id_get_poisoning_multi_subresources_and_duplicate_version_id() {
+    let (store, _proxy, app, _log) = bench(Policy::NoDelete).await;
+
+    // 1. GET with ?foo=1&x-id=PutObject must NOT poison Made::object for pre-existing `old`
+    let spoof = S3Request::new("Unknown", http::Method::GET)
+        .bucket("data")
+        .key("old")
+        .query("foo", "1")
+        .query("x-id", "PutObject");
+    let _ = app.send_raw(spoof).await;
+    assert_eq!(
+        app.send_raw(delete("old")).await.unwrap().status,
+        403,
+        "pre-existing object must still be protected after GET ?x-id=PutObject"
+    );
+    assert_eq!(body_of(&store, "old").as_deref(), Some("before"));
+
+    // 2. Multi-subresource PUTs must be refused under NoDelete
+    let multi_bucket = S3Request::new("Unknown", http::Method::PUT)
+        .bucket("data")
+        .query("cors", "")
+        .query("publicAccessBlock", "");
+    assert_eq!(app.send_raw(multi_bucket).await.unwrap().status, 403);
+
+    let multi_obj = S3Request::new("Unknown", http::Method::PUT)
+        .bucket("data")
+        .key("old")
+        .query("tagging", "")
+        .query("renameObject", "");
+    assert_eq!(app.send_raw(multi_obj).await.unwrap().status, 403);
+
+    let multi_hold = S3Request::new("Unknown", http::Method::PUT)
+        .bucket("data")
+        .key("old")
+        .query("tagging", "")
+        .query("legal-hold", "");
+    assert_eq!(app.send_raw(multi_hold).await.unwrap().status, 403);
+
+    // 3. Duplicate versionId on DELETE of an object made by this run is refused
+    assert_eq!(app.send_raw(put("mine", "v1")).await.unwrap().status, 200);
+    let dup_ver = S3Request::new("DeleteObject", http::Method::DELETE)
+        .bucket("data")
+        .key("mine")
+        .query("versionId", "v1")
+        .query("versionId", "v2");
+    assert_eq!(app.send_raw(dup_ver).await.unwrap().status, 403);
+}

@@ -47,7 +47,9 @@ export function Multipart() {
       key === "age" ? (u.ageDays ?? -1) : key === "parts" ? u.parts : key === "bytes" ? u.bytes : key === "cost" ? u.costPerMonth : key === "key" ? u.key : key === "uploadId" ? u.uploadId : u.stale ? 1 : 0,
     );
   let job: string | null = null;
+  let gone = false;
   cleanup(() => {
+    gone = true;
     if (job) api.cancelJob(job);
   });
   const scan = async () => {
@@ -58,17 +60,21 @@ export function Multipart() {
     progress.set(t("common.loading"));
     failure.set(null);
     try {
-      job = await api.mpuScan(ep, b, pfx());
+      const started = await api.mpuScan(ep, b, pfx());
+      if (gone) return void api.cancelJob(started);
+      job = started;
       const r = await watch<MpuReport>(job, (e) => e.type === "Progress" && progress.set(core(e.progress.messageText, e.progress.message)));
+      if (gone) return;
       report_.set(r);
       remember(r.endpoint, r.bucket, r.prefix, { mpu: r });
     } catch (e) {
       const err = asError(e);
       // over a report already shown, a toast; with nothing to show, the reason in its place
-      if (err.kind !== "cancelled") report_() ? report(e) : failure.set(err.message);
+      if (!gone && err.kind !== "cancelled") report_() ? report(e) : failure.set(err.message);
+    } finally {
+      job = null;
+      if (!gone) progress.set(null);
     }
-    job = null;
-    progress.set(null);
   };
   const cancel = () => job && api.cancelJob(job);
   const planAbort = () => {

@@ -185,7 +185,7 @@ record() {
   [ -f "$file" ] || fail "sonde run wrote no run (exit $status)"
   # with --trial, 1 is a trial that broke (`check` fails the run for it), not
   # the program's: trials run only after a clean run that exited 0
-  if [ "$status" = 1 ] && sonde show "$file" -f json 2>/dev/null | grep -q '"standing"'; then
+  if [ "$status" = 1 ] && sonde show "$file" -f json 2>/dev/null | jq -e '(.trials // []) | length > 0' >/dev/null 2>&1; then
     status=0
   fi
   out exit "$status"
@@ -393,7 +393,7 @@ comment() {
   local marker="<!-- sonde: ${SONDE_ARTIFACT:-sonde} -->" body id url
   body="$(printf '%s\n%s' "$marker" "$(cat "$md")")"
   id="$(SONDE_MARKER="$marker" gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$SONDE_PR/comments" \
-    --jq '.[] | select(.body | startswith(env.SONDE_MARKER)) | .id' 2>/dev/null | head -n 1 || true)"
+    --jq '.[] | select((.user.login // "") == "github-actions[bot]" and ((.body // "") | startswith(env.SONDE_MARKER))) | .id' 2>/dev/null | head -n 1 || true)"
   if [ -n "$id" ]; then
     url="$(gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" --jq .html_url)" ||
       { warn "the comment could not be updated (the token needs pull-requests: write)"; return; }

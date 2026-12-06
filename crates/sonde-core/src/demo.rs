@@ -322,12 +322,20 @@ impl DemoServer {
     }
 }
 
+impl Drop for DemoServer {
+    fn drop(&mut self) {
+        self._task.abort();
+    }
+}
+
 /// Starts the server on an ephemeral port of 127.0.0.1.
 pub async fn start() -> std::io::Result<DemoServer> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let state = Arc::new(Mutex::new(State::seeded()));
     let task = tokio::spawn(async move {
+        const MAX_HEAD: usize = 64 << 10;
+        const MAX_BODY: usize = 64 << 20;
         loop {
             let Ok((mut sock, _)) = listener.accept().await else {
                 continue;
@@ -342,6 +350,9 @@ pub async fn start() -> std::io::Result<DemoServer> {
                     let head_end = loop {
                         if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                             break Some(i);
+                        }
+                        if buf.len() > MAX_HEAD {
+                            break None;
                         }
                         let mut chunk = [0u8; 8192];
                         match sock.read(&mut chunk).await {
@@ -364,14 +375,21 @@ pub async fn start() -> std::io::Result<DemoServer> {
                         .find(|(k, _)| k == "content-length")
                         .and_then(|(_, v)| v.parse().ok())
                         .unwrap_or(0);
-                    while buf.len() < head_end + 4 + len {
+                    if len > MAX_BODY {
+                        return;
+                    }
+                    let Some(total) = head_end.checked_add(4).and_then(|n| n.checked_add(len))
+                    else {
+                        return;
+                    };
+                    while buf.len() < total {
                         let mut chunk = [0u8; 65536];
                         match sock.read(&mut chunk).await {
                             Ok(0) | Err(_) => return,
                             Ok(n) => buf.extend_from_slice(&chunk[..n]),
                         }
                     }
-                    let mut body = buf[head_end + 4..head_end + 4 + len].to_vec();
+                    let mut body = buf[head_end + 4..total].to_vec();
                     if headers
                         .iter()
                         .any(|(k, v)| k == "x-amz-content-sha256" && v.starts_with("STREAMING-"))
@@ -380,7 +398,7 @@ pub async fn start() -> std::io::Result<DemoServer> {
                         body = payload;
                         headers.extend(trailer);
                     }
-                    buf.drain(..head_end + 4 + len);
+                    buf.drain(..total);
                     let read = tokio::time::Instant::now();
                     let (status, extra, payload) = handle(&state, &request_line, &headers, body);
                     if let Some(t) = tour_time(&request_line, &headers) {

@@ -596,8 +596,9 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
             .map(|r| format!("SR {}", r.id))
             .unwrap_or_else(|| "—".into())
     };
+    let live = latest.referenced();
     for (n, o) in &compacted {
-        let state = if latest.referenced().contains(n) {
+        let state = if live.contains(n) {
             "live"
         } else if kept.contains(n) {
             "checkpoint"

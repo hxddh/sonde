@@ -224,12 +224,35 @@ impl Source for DirSource {
         Ok(Listing { objects: out, cut })
     }
     async fn get(&self, key: &str, range: Option<(u64, u64)>) -> Result<Bytes, SourceError> {
+        use std::io::{Read, Seek, SeekFrom};
         if !inside(key) {
             return Err(SourceError(format!("{key}: not a path inside the folder")));
         }
-        let b =
-            std::fs::read(self.root.join(key)).map_err(|e| SourceError(format!("{key}: {e}")))?;
-        Ok(slice(&Bytes::from(b), range))
+        let path = self.root.join(key);
+        let mut f = std::fs::File::open(&path).map_err(|e| SourceError(format!("{key}: {e}")))?;
+        let meta = f
+            .metadata()
+            .map_err(|e| SourceError(format!("{key}: {e}")))?;
+        if !meta.is_file() {
+            return Err(SourceError(format!("{key}: not a regular file")));
+        }
+        let Some((from, to)) = range else {
+            let mut b = Vec::new();
+            f.read_to_end(&mut b)
+                .map_err(|e| SourceError(format!("{key}: {e}")))?;
+            return Ok(Bytes::from(b));
+        };
+        if from > to || from >= meta.len() {
+            return Ok(Bytes::new());
+        }
+        let want = to.min(meta.len() - 1) - from + 1;
+        f.seek(SeekFrom::Start(from))
+            .map_err(|e| SourceError(format!("{key}: {e}")))?;
+        let mut b = Vec::with_capacity(want.min(1 << 20) as usize);
+        f.take(want)
+            .read_to_end(&mut b)
+            .map_err(|e| SourceError(format!("{key}: {e}")))?;
+        Ok(Bytes::from(b))
     }
 }
 
@@ -348,5 +371,26 @@ mod tests {
         ] {
             assert!(src.get(key, None).await.is_err(), "{key}");
         }
+    }
+
+    #[tokio::test]
+    async fn dir_source_reads_ranges_without_reading_whole_file_and_rejects_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("data.bin"), b"0123456789abcdef").unwrap();
+        std::fs::create_dir(dir.path().join("subdir")).unwrap();
+        let src = DirSource::new(dir.path());
+        assert_eq!(
+            src.get("data.bin", Some((4, 9))).await.unwrap(),
+            Bytes::from_static(b"456789")
+        );
+        assert_eq!(
+            src.get("data.bin", Some((12, u64::MAX))).await.unwrap(),
+            Bytes::from_static(b"cdef")
+        );
+        assert_eq!(
+            src.get("data.bin", Some((100, 200))).await.unwrap(),
+            Bytes::new()
+        );
+        assert!(src.get("subdir", None).await.is_err());
     }
 }

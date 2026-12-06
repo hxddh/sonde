@@ -68,7 +68,7 @@ moves with a shared runner: it is said in the job's summary and fails only past 
 | --- | --- | --- | --- |
 | a million read and analysed (`show`) | 333–368 MiB, 8.4–9.1 s | 400 MiB | 45 s |
 | two runs of a million compared | 490–548 MiB, 20–21 s | 560 MiB | 120 s |
-| an outage of 300 thousand | 217–234 MiB, 3.6–3.8 s | 260 MiB | 30 s |
+| an outage of 300 thousand | 217–234 MiB, 3.6–3.8 s | 275 MiB | 30 s |
 | small multipart uploads, 300 thousand | 195–199 MiB, 1.9–2.0 s | 270 MiB | 30 s |
 | the app's first view of 100 thousand (records whole) | 221–229 MiB, 1.7–2.1 s | 255 MiB | 6 s |
 | a sorted page of operations | 48–57 ms | | 1.5 s |

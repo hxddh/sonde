@@ -60,17 +60,23 @@ impl ProbeCx {
                 let err = resp.error();
                 let mut body = reqlog::redact::redact_text(&resp.text());
                 truncate(&mut body);
+                let headers = resp
+                    .headers
+                    .iter()
+                    .map(|(k, v)| (k.clone(), reqlog::redact::redact_header(k, v)))
+                    .collect();
                 Step {
                     label: label.into(),
                     status: Some(resp.status),
                     code: err.and_then(|e| e.code),
-                    headers: resp.headers.clone(),
+                    headers,
                     body,
                     record_id: Some(resp.record_id),
                 }
             }
             Err(e) => {
-                let mut body = e.body.clone().unwrap_or_else(|| e.message.clone());
+                let raw = e.body.as_deref().unwrap_or(e.message.as_str());
+                let mut body = reqlog::redact::redact_text(raw);
                 truncate(&mut body);
                 Step {
                     label: label.into(),
@@ -167,15 +173,15 @@ impl ProbeCx {
             "{prefix}-{}",
             &uuid::Uuid::new_v4().simple().to_string()[..8]
         );
+        // register before sending so cancellation or timeout mid-create still cleans up
+        self.temp_buckets.lock().push(name.clone());
         let r = self.client.create_bucket(&name, object_lock).await;
-        // no answer (or a retry told it is ours): it may exist all the same,
-        // so the runner looks for it to remove
         let maybe = r.as_ref().is_err_and(|e| {
             e.status.is_none() || e.code.as_deref() == Some("BucketAlreadyOwnedByYou")
         });
         let ok = self.record(label, r).is_some_and(|r| r.is_success());
-        if ok || maybe {
-            self.temp_buckets.lock().push(name.clone());
+        if !ok && !maybe {
+            self.temp_buckets.lock().retain(|b| b != &name);
         }
         ok.then_some(name)
     }

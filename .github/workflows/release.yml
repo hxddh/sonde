@@ -40,7 +40,9 @@ jobs:
       - name: Version
         run: |
           v="${VERSION#v}"
-          grep -q "^version = \"$v\"" Cargo.toml || { echo "::error::Cargo.toml is not at $v"; exit 1; }
+          grep -Fqx "version = \"$v\"" Cargo.toml || { echo "::error::Cargo.toml is not at $v"; exit 1; }
+          grep -Fq "\"version\": \"$v\"" app/nsh.json || { echo "::error::app/nsh.json is not at $v"; exit 1; }
+          grep -Fq "\"version\": \"$v\"" viewer/nsh.json || { echo "::error::viewer/nsh.json is not at $v"; exit 1; }
           echo "VERSION=$v" >> "$GITHUB_ENV"
       - name: CI's green run of this commit
         id: ci
@@ -67,9 +69,9 @@ jobs:
             [ -f "$f" ] && [ -f "$f.sha256" ] || { echo "::error::$f (or its .sha256) is missing"; exit 1; }
           done
           app=(sonde-"$VERSION"-macos-*.tar.gz)
-          [ ${#app[@]} -gt 0 ] || { echo "::error::the macOS app's updater archive is missing"; exit 1; }
+          [ ${#app[@]} -gt 0 ] && [ -f "${app[0]}.sha256" ] || { echo "::error::the macOS app's updater archive (or its .sha256) is missing"; exit 1; }
       - name: Checksums
-        run: cd dist && cat ./*.sha256 > SHA256SUMS && cat SHA256SUMS
+        run: cd dist && cat ./*.sha256 > SHA256SUMS && sha256sum -c SHA256SUMS && cat SHA256SUMS
       # English, and Chinese where the version's section has a `### 中文` part
       # (the updater shows the English when there is none)
       - name: Release notes from CHANGELOG.md
@@ -105,10 +107,11 @@ jobs:
           NSH_PACKAGE_CERT: ${{ secrets.NSH_PACKAGE_CERT }}
         if: env.NSH_PACKAGE_KEY != '' && env.NSH_PACKAGE_CERT != ''
         run: |
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/release.secret" "$RUNNER_TEMP/release.cert"' EXIT
           printf '%s' "$NSH_PACKAGE_KEY" > "$RUNNER_TEMP/release.secret"
           printf '%s' "$NSH_PACKAGE_CERT" > "$RUNNER_TEMP/release.cert"
           cd app && nsh publish --key "$RUNNER_TEMP/release.secret" --cert "$RUNNER_TEMP/release.cert" -o "../dist/sonde-$VERSION.nshpkg"
-          rm -f "$RUNNER_TEMP/release.secret"
       - name: No signed package of the app's code
         env:
           NSH_PACKAGE_KEY: ${{ secrets.NSH_PACKAGE_KEY }}

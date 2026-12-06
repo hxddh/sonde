@@ -389,6 +389,7 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
                     sonde_analysis::trial::remove(run);
                     // and what was counted of it, kept beside it
                     sonde_analysis::summary::forget(run);
+                    sonde_analysis::index::set(run, sonde_analysis::index::Change::Gone);
                 }
                 println!(
                     "{}{}",

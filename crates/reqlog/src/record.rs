@@ -698,22 +698,28 @@ impl Record {
         x.url = crate::redact::redact_url(&x.url);
         if let Some(body) = &mut x.error_body {
             // cut, then redacted (an element cut open is masked to the
-            // end), then marked: the mark is not part of what is redacted
-            let cut = body.len() > MAX_ERROR_BODY;
+            // end), then marked: the mark is not part of what is redacted,
+            // and a body already cut keeps its redacted length on a second pass
+            let had_mark = body.ends_with(TRUNCATED);
+            let core = body.strip_suffix(TRUNCATED).unwrap_or(body.as_str());
+            let cut = had_mark || core.len() > MAX_ERROR_BODY;
+            let slice = if !had_mark && core.len() > MAX_ERROR_BODY {
+                &core[..core.floor_char_boundary(MAX_ERROR_BODY)]
+            } else {
+                core
+            };
+            let mut out = crate::redact::redact_text(slice);
             if cut {
-                body.truncate(body.floor_char_boundary(MAX_ERROR_BODY));
+                out.push_str(TRUNCATED);
             }
-            *body = crate::redact::redact_text(body);
-            if cut {
-                body.push_str(TRUNCATED);
-            }
+            *body = out;
         }
         if let Some(e) = &mut x.transport_error {
             // it can name the URL it failed on
             *e = crate::redact::redact_text(e);
         }
         if let Some(body) = &mut x.request_body {
-            if body.len() > MAX_REQUEST_BODY {
+            if !x.request_body_truncated && body.len() > MAX_REQUEST_BODY {
                 body.truncate(body.floor_char_boundary(MAX_REQUEST_BODY));
                 x.request_body_truncated = true;
             }
@@ -877,5 +883,29 @@ mod tests {
         // a row without the mark reads as the store's own answer
         let old: RecordSummary = serde_json::from_value(plain).unwrap();
         assert_eq!(old.injected, None);
+    }
+
+    #[test]
+    fn redacted_is_idempotent_on_truncated_error_body_and_masks_transport_error_urls() {
+        let mut r = Record {
+            id: 9,
+            kind: "GetObject".into(),
+            ..Default::default()
+        };
+        // Long error body with a short token that expands when redacted
+        let mut body = "x".repeat(MAX_ERROR_BODY - 4);
+        body.push_str("Authorization: a");
+        r.rare_mut().error_body = Some(body);
+        r.rare_mut().transport_error =
+            Some("error sending request for url (https://alice:hunter2@s3.internal/b/k)".into());
+        let once = r.redacted();
+        let twice = once.clone().redacted();
+        assert_eq!(once, twice, "redacted() must be strictly idempotent");
+        let te = once.rare().transport_error.as_deref().unwrap();
+        assert!(!te.contains("hunter2"), "password leaked in {te}");
+        assert!(
+            te.contains(&format!("alice:{}", crate::redact::MASK)),
+            "expected masked password in {te}"
+        );
     }
 }

@@ -512,7 +512,18 @@ impl S3Client {
             Ok(resp) => {
                 let status = resp.status().as_u16();
                 let headers = header_pairs(resp.headers());
-                let body = resp.bytes().await.unwrap_or_default();
+                let body = match resp.bytes().await {
+                    Ok(b) => b,
+                    Err(e) => {
+                        let msg = e.to_string();
+                        record.status = Some(status);
+                        record.rare_mut().transport_error = Some(msg.clone());
+                        let record_id = self.log.push(record);
+                        let mut err = S3Error::new(ErrorKind::Transport, msg);
+                        err.record_id = Some(record_id);
+                        return Err(err);
+                    }
+                };
                 record.status = Some(status);
                 record.response_bytes = Some(body.len() as u64).into();
                 fill_ids(&mut record, &headers);
@@ -556,12 +567,19 @@ impl S3Client {
     }
 
     fn path_style(&self, bucket: &str) -> bool {
+        let unsafe_host = bucket.is_empty()
+            || bucket.bytes().any(|b| {
+                b.is_ascii_control()
+                    || b.is_ascii_whitespace()
+                    || matches!(b, b'/' | b'\\' | b'?' | b'#' | b'@' | b':')
+            });
         match self.cfg.addressing {
             Addressing::Path => true,
-            Addressing::Virtual => false,
+            Addressing::Virtual => unsafe_host,
             Addressing::Auto => {
                 let host = self.cfg.endpoint.host_str().unwrap_or("");
-                is_ip_or_local(host)
+                unsafe_host
+                    || is_ip_or_local(host)
                     || !dns_compatible(bucket, self.cfg.endpoint.scheme() == "https")
             }
         }

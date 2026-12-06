@@ -149,13 +149,15 @@ impl EndpointConfig {
     /// client is not made), so one endpoint's never stops every command.
     pub fn validate_shape(&self) -> Result<(), String> {
         if self.id.is_empty()
+            || self.id == "."
+            || self.id == ".."
             || !self
                 .id
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
         {
             return Err(format!(
-                "endpoint id {:?}: letters, digits, '-', '_' and '.' only",
+                "endpoint id {:?}: letters, digits, '-', '_' and '.' only (not '.' or '..')",
                 self.id
             ));
         }
@@ -514,6 +516,8 @@ credentials = { kind = "profile", name = "prod" }
     #[test]
     fn rejects_bad() {
         assert!(Config::parse("[[endpoint]]\nid='a b'\nname='x'\nurl='http://x'").is_err());
+        assert!(Config::parse("[[endpoint]]\nid='.'\nname='x'\nurl='http://x'").is_err());
+        assert!(Config::parse("[[endpoint]]\nid='..'\nname='x'\nurl='http://x'").is_err());
         assert!(Config::parse("[[endpoint]]\nid='a'\nname='x'\nurl='ftp://x'").is_err());
         assert!(Config::parse("[[endpoint]]\nid='a'\nname='x'\nurl='http://x'\n[[endpoint]]\nid='a'\nname='y'\nurl='http://y'").is_err());
         assert!(

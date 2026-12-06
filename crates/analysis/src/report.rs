@@ -250,8 +250,9 @@ impl Redactor {
             reqlog::NOT_DELETED_HEADER | "x-sonde-hidden" => self.path(value),
             "traceparent" => {
                 let p: Vec<&str> = value.split('-').collect();
+                let hex2 = |s: &str| s.len() == 2 && s.bytes().all(|b| b.is_ascii_hexdigit());
                 match p.as_slice() {
-                    [v, trace, span, flags] => format!(
+                    [v, trace, span, flags] if hex2(v) && hex2(flags) => format!(
                         "{v}-{}-{}-{flags}",
                         self.hex(trace, trace.len()),
                         self.hex(span, span.len())
@@ -276,6 +277,27 @@ impl Redactor {
                     self.token(value)
                 }
             }
+            "if-range" => {
+                let t = value.trim();
+                if t.starts_with('"') || t.starts_with("W/") {
+                    self.token(value)
+                } else {
+                    value.to_string()
+                }
+            }
+            // known safe sonde metadata headers; any unknown x-sonde-* is tokenized
+            "x-sonde-conn"
+            | "x-sonde-error"
+            | "x-sonde-delete-errors"
+            | "x-sonde-keys"
+            | "x-sonde-given-up"
+            | "x-sonde-proxy"
+            | "x-sonde-policy"
+            | "x-sonde-fault"
+            | "x-sonde-store-status"
+            | "x-sonde-cut-at"
+            | "x-sonde-note" => value.to_string(),
+            _ if n.starts_with("x-sonde-") => self.token(value),
             _ => value.to_string(),
         }
     }
@@ -317,6 +339,7 @@ fn redact_with(s: &mut RunFile, r: &Redactor) {
     s.header.url = String::new();
     s.header.endpoint = "endpoint".into();
     s.header.region = String::new();
+    s.header.name = None;
     s.header.cwd = None;
     s.header.ca_file = None;
     // a trial's clean run by its file's name: the user's words (a name given
@@ -374,7 +397,8 @@ fn redact_with(s: &mut RunFile, r: &Redactor) {
         x.region = None;
         // the S3 error code says what went wrong; the message may name things
         x.error_body = x.error_body.as_deref().and_then(|b| {
-            let code = b.split("<Code>").nth(1)?.split("</Code>").next()?;
+            let (_, after) = b.split_once("<Code>")?;
+            let (code, _) = after.split_once("</Code>")?;
             Some(format!("<Error><Code>{code}</Code></Error>"))
         });
     }
@@ -768,5 +792,36 @@ mod tests {
         for secret in ["123456789012", "alice", "eu-west-3"] {
             assert!(!doc.contains(secret), "{secret} leaked");
         }
+    }
+
+    #[test]
+    fn redaction_clears_program_name_unclosed_code_and_sensitive_headers() {
+        let mut s = run();
+        s.header.name = Some("acme-secret-pipeline".into());
+        s.records[0].rare_mut().error_body = Some("<Error><Code>secret-unclosed-payload".into());
+        s.records[0].lists_mut().request_headers.extend([
+            reqlog::Header::new("if-range", "\"deadbeef-secret-etag\""),
+            reqlog::Header::new("traceparent", "secret-trace-id-01"),
+            reqlog::Header::new("x-sonde-custom", "secret-custom-val"),
+        ]);
+        s.records[0]
+            .lists_mut()
+            .response_headers
+            .push(reqlog::Header::new("x-sonde-keys", "42"));
+        redact(&mut s);
+        assert_eq!(s.header.name, None);
+        assert_eq!(s.records[0].rare().error_body, None);
+        let doc =
+            serde_json::to_string(&crate::share::run_json(&s, &RequestPrices::default())).unwrap();
+        for secret in [
+            "acme-secret-pipeline",
+            "secret-unclosed-payload",
+            "deadbeef-secret-etag",
+            "secret-trace-id",
+            "secret-custom-val",
+        ] {
+            assert!(!doc.contains(secret), "{secret} leaked");
+        }
+        assert_eq!(s.records[0].header("x-sonde-keys"), Some("42"));
     }
 }

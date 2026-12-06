@@ -287,7 +287,8 @@ export function linkable(path: string): boolean {
 export function openLink(url: string) {
   const m = /^sonde:\/\/([a-z]+)(\/[^?#]*)?(\?[^#]*)?/i.exec(url.trim());
   if (!m) return;
-  const [, what, rest = "", query = ""] = m;
+  const [, rawWhat, rest = "", query = ""] = m;
+  const what = rawWhat.toLowerCase();
   // a stretch of the run's time: its Time pane opens over it
   const range = rangeOf(query);
   const part = (s: string) => {

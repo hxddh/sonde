@@ -136,6 +136,7 @@ impl Decoder {
                     self.state = State::Head;
                 }
                 State::Head | State::Trailers => {
+                    const TRAILERS_MAX: usize = 64;
                     let Some(end) = rest.windows(2).position(|w| w == b"\r\n") else {
                         return Ok(());
                     };
@@ -150,10 +151,16 @@ impl Decoder {
                             self.state = State::Done;
                             continue;
                         }
+                        if line.contains(&b'\r') || line.contains(&b'\n') {
+                            return Err("aws-chunked: bare CR or LF in trailer".into());
+                        }
                         let l = String::from_utf8_lossy(line);
                         if let Some((k, v)) = l.split_once(':') {
                             let k = k.trim().to_ascii_lowercase();
                             if k != "x-amz-trailer-signature" {
+                                if self.trailers.len() >= TRAILERS_MAX {
+                                    return Err("aws-chunked: too many trailers".into());
+                                }
                                 self.trailers.push((k, v.trim().to_string()));
                             }
                         }
@@ -162,6 +169,9 @@ impl Decoder {
                     let head = std::str::from_utf8(line)
                         .map_err(|_| "aws-chunked: chunk header not UTF-8")?;
                     let size_hex = head.split(';').next().unwrap_or("").trim();
+                    if size_hex.is_empty() || !size_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(format!("aws-chunked: chunk size {size_hex:?}"));
+                    }
                     let size = usize::from_str_radix(size_hex, 16)
                         .map_err(|_| format!("aws-chunked: chunk size {size_hex:?}"))?;
                     self.state = if size == 0 {
@@ -198,6 +208,7 @@ pub struct Encoder {
 
 impl Encoder {
     pub fn new(chunk: usize) -> Encoder {
+        let chunk = chunk.max(1);
         Encoder {
             chunk,
             pending: Vec::with_capacity(chunk),
@@ -237,19 +248,37 @@ impl Encoder {
         out
     }
 
+    /// Checked variant of [`Encoder::len`]: `None` on overflow or `chunk == 0`.
+    pub fn checked_len(decoded: u64, chunk: u64, trailers: &[(usize, usize)]) -> Option<u64> {
+        if chunk == 0 {
+            return None;
+        }
+        let framed = |n: u64| -> Option<u64> {
+            (format!("{n:x}").len() as u64)
+                .checked_add(2)?
+                .checked_add(n)?
+                .checked_add(2)
+        };
+        let (whole, rest) = (decoded / chunk, decoded % chunk);
+        let mut total = whole.checked_mul(framed(chunk)?)?;
+        if rest > 0 {
+            total = total.checked_add(framed(rest)?)?;
+        }
+        total = total.checked_add(3)?;
+        for &(k, v) in trailers {
+            let line = (k as u64)
+                .checked_add(1)?
+                .checked_add(v as u64)?
+                .checked_add(2)?;
+            total = total.checked_add(line)?;
+        }
+        total.checked_add(2)
+    }
+
     /// The length of a payload of `decoded` bytes framed in chunks of
     /// `chunk`, with trailers of these name and value lengths.
     pub fn len(decoded: u64, chunk: u64, trailers: &[(usize, usize)]) -> u64 {
-        let framed = |n: u64| format!("{n:x}").len() as u64 + 2 + n + 2;
-        let (whole, rest) = (decoded / chunk, decoded % chunk);
-        whole * framed(chunk)
-            + if rest > 0 { framed(rest) } else { 0 }
-            + 3
-            + trailers
-                .iter()
-                .map(|(k, v)| (k + 1 + v + 2) as u64)
-                .sum::<u64>()
-            + 2
+        Self::checked_len(decoded, chunk, trailers).unwrap_or(u64::MAX)
     }
 }
 
@@ -437,5 +466,27 @@ mod tests {
             assert!(failed && m.held.is_empty(), "pieces of {piece}");
         }
         assert!(decode(b"3\r\nabc\r\n0\r\n").is_ok());
+    }
+
+    #[test]
+    fn rejects_excess_trailers_bare_crlf_plus_prefix_and_overflow() {
+        // +5 must be rejected (ASCII hex digits only)
+        assert!(decode(b"+5\r\nhello\r\n0\r\n\r\n").is_err());
+        // bare LF inside trailer line
+        assert!(decode(b"0\r\nx-amz-checksum-crc32:AA\nBB\r\n\r\n").is_err());
+        // more than TRAILERS_MAX trailers
+        let mut many = b"0\r\n".to_vec();
+        for i in 0..70 {
+            many.extend_from_slice(format!("x-amz-t-{i}:v\r\n").as_bytes());
+        }
+        many.extend_from_slice(b"\r\n");
+        assert!(decode(&many).is_err());
+        // checked_len detects overflow instead of wrapping
+        assert!(Encoder::checked_len(u64::MAX, 1, &[(24, 12)]).is_none());
+        // chunk size 0 is clamped to 1 rather than panicking
+        let mut enc = Encoder::new(0);
+        let mut out = enc.push(b"ab");
+        out.extend(enc.finish(&[]));
+        assert_eq!(decode(&out).unwrap().payload, b"ab");
     }
 }

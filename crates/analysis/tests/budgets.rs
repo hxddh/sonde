@@ -11,7 +11,7 @@
 //! Ignored by default (they make runs of up to a million requests); CI
 //! runs them optimised, each in a process of its own, with the runs made
 //! once for all of them in `SONDE_BUDGET_RUNS`:
-//! `cargo test --release -p sonde-proxy --test budgets -- --ignored --exact NAME`.
+//! `cargo test --release -p sonde-analysis --test budgets -- --ignored --exact NAME`.
 
 mod support;
 

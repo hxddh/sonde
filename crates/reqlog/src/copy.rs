@@ -565,14 +565,17 @@ fn curl(r: &Record, shell: Shell) -> Result<Command, &'static str> {
     if r.method.is_empty() || !r.method.chars().all(|c| c.is_ascii_uppercase()) {
         return Err("its method is not an HTTP method's name");
     }
-    if url
-        .query_pairs()
-        .any(|(k, _)| k.eq_ignore_ascii_case("X-Amz-Signature"))
-    {
-        // a presigned URL: drop the presign query, curl signs anew
+    if url.query_pairs().any(|(k, _)| {
+        k.eq_ignore_ascii_case("X-Amz-Signature") || k.eq_ignore_ascii_case("Signature")
+    }) {
+        // a presigned URL (SigV4 or SigV2): drop the presign query, curl signs anew
         let kept: Vec<(String, String)> = url
             .query_pairs()
-            .filter(|(k, _)| !k.to_ascii_lowercase().starts_with("x-amz-"))
+            .filter(|(k, _)| {
+                let lower = k.to_ascii_lowercase();
+                !lower.starts_with("x-amz-")
+                    && !matches!(lower.as_str(), "awsaccesskeyid" | "expires" | "signature")
+            })
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
             .collect();
         url.set_query(None);

@@ -442,7 +442,12 @@ pub(super) fn kinds_table(
                 },
             ];
             if priced {
-                row.push(share_text(g.cost / p.cost.amount));
+                let share = if p.cost.amount > 0.0 {
+                    g.cost / p.cost.amount
+                } else {
+                    0.0
+                };
+                row.push(share_text(share));
             }
             if all {
                 row.push(time(g.p50_ms, star));

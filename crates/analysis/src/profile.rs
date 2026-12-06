@@ -1044,19 +1044,19 @@ pub fn waiting_ms_of<'a>(records: impl Iterator<Item = &'a Record>) -> f64 {
 pub fn waits_ms(records: &[Record]) -> Vec<f64> {
     let n = records.len();
     let ends: Vec<i64> = records.iter().map(|r| end_us(r).max(start_us(r))).collect();
-    // the places in order of their ends, and of their starts: records are
-    // mostly in the order they started, sorted only when not (what is held
-    // at once is what a million's peak memory is made of)
-    let mut by_end: Vec<u32> = (0..n as u32).collect();
-    if !ends.is_sorted() {
+    // zero-duration records contribute no waiting time and must be skipped
+    // (otherwise their end fires before their start, leaking cumulative wait)
+    let mut by_end: Vec<u32> = (0..n as u32)
+        .filter(|&i| ends[i as usize] > start_us(&records[i as usize]))
+        .collect();
+    let mut by_start: Vec<u32> = by_end.clone();
+    if !by_end.is_sorted_by_key(|&i| ends[i as usize]) {
         by_end.sort_unstable_by_key(|&i| ends[i as usize]);
     }
-    let by_start: Option<Vec<u32>> = (!records.is_sorted_by_key(start_us)).then(|| {
-        let mut o: Vec<u32> = (0..n as u32).collect();
-        o.sort_by_cached_key(|&i| start_us(&records[i as usize]));
-        o
-    });
-    let start_at = |a: usize| by_start.as_ref().map_or(a, |o| o[a] as usize);
+    if !by_start.is_sorted_by_key(|&i| start_us(&records[i as usize])) {
+        by_start.sort_by_cached_key(|&i| start_us(&records[i as usize]));
+    }
+    let m = by_start.len();
     // the time so far, each moment divided by the requests then in flight:
     // a request's part is this at its end less this at its start
     let mut out = vec![0f64; n];
@@ -1064,8 +1064,8 @@ pub fn waits_ms(records: &[Record]) -> Vec<f64> {
     for &e in &by_end {
         let e = e as usize;
         // the starts before this end, then the end (an end before a start at the same moment)
-        while a < n && start_us(&records[start_at(a)]) < ends[e] {
-            let i = start_at(a);
+        while a < m && start_us(&records[by_start[a] as usize]) < ends[e] {
+            let i = by_start[a] as usize;
             let t = start_us(&records[i]);
             if flying > 0 && t > last {
                 so_far += (t - last) as f64 / flying as f64;
@@ -4631,5 +4631,29 @@ mod prefixes {
             super::prefix_of(&r),
             sonde_proxy::fault::rate_prefix(r.bucket.as_deref(), r.key.as_deref())
         );
+    }
+
+    #[test]
+    fn waits_ms_ignores_zero_duration_records() {
+        let base = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let make = |id: u64, off_ms: i64, lat_ms: f64| reqlog::Record {
+            id,
+            time: base + chrono::Duration::milliseconds(off_ms),
+            latency_ms: lat_ms,
+            kind: "GetObject".into(),
+            ..Default::default()
+        };
+        let rs = vec![
+            make(1, 0, 100.0),
+            make(2, 50, 0.0),
+            make(3, 100, 100.0),
+            make(4, 200, 0.0),
+        ];
+        let w = super::waits_ms(&rs);
+        assert_eq!(w.len(), 4);
+        assert!((w[0] - 100.0).abs() < 1e-6, "{w:?}");
+        assert_eq!(w[1], 0.0, "{w:?}");
+        assert!((w[2] - 100.0).abs() < 1e-6, "{w:?}");
+        assert_eq!(w[3], 0.0, "{w:?}");
     }
 }

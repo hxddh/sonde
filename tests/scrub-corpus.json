@@ -439,6 +439,10 @@
   {
    "in": "sh -c 'cd x && '\"TOKEN=S47\"' ./y'",
    "out": "sh -c 'cd x && TOKEN=… ./y'"
+  },
+  {
+   "in": "env 'TOKEN=$(hunter2)' cmd",
+   "out": "env 'TOKEN=…' cmd"
   }
  ]
 }

@@ -420,7 +420,7 @@ pub struct VersioningConfiguration {
 pub fn versioning(text: &str) -> Result<VersioningConfiguration, crate::S3Error> {
     if !text.contains('<')
         || text.contains("<VersioningConfiguration/>")
-        || !text.contains("</VersioningConfiguration>")
+        || !text.contains("VersioningConfiguration>")
     {
         return Ok(VersioningConfiguration::default());
     }

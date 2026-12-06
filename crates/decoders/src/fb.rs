@@ -33,8 +33,8 @@ impl<'a> Buf<'a> {
         Ok(())
     }
     fn read<const N: usize>(&self, at: usize) -> R<[u8; N]> {
-        self.0
-            .get(at..at + N)
+        at.checked_add(N)
+            .and_then(|end| self.0.get(at..end))
             .and_then(|s| s.try_into().ok())
             .ok_or_else(|| FbError(format!("read of {N} bytes at {at} past {}", self.0.len())))
     }
@@ -71,11 +71,12 @@ pub struct Table<'a> {
 impl<'a> Table<'a> {
     pub fn at(buf: Buf<'a>, pos: usize) -> R<Table<'a>> {
         let soff = buf.i32(pos)? as i64;
-        let vtable = pos as i64 - soff;
-        if vtable < 0 || vtable as usize >= buf.0.len() {
-            return Err(FbError(format!("vtable out of range at {pos}")));
-        }
-        let vtable = vtable as usize;
+        let vtable = i64::try_from(pos)
+            .ok()
+            .and_then(|p| p.checked_sub(soff))
+            .and_then(|v| usize::try_from(v).ok())
+            .filter(|&v| v < buf.0.len())
+            .ok_or_else(|| FbError(format!("vtable out of range at {pos}")))?;
         let vlen = buf.u16(vtable)?;
         if vlen < 4 {
             return Err(FbError("vtable too short".into()));
@@ -90,12 +91,27 @@ impl<'a> Table<'a> {
 
     /// The field's absolute position, if present.
     fn field(&self, id: usize) -> R<Option<usize>> {
-        let entry = 4 + 2 * id;
-        if entry + 2 > self.vlen as usize {
+        let Some(entry) = id.checked_mul(2).and_then(|x| x.checked_add(4)) else {
+            return Ok(None);
+        };
+        if entry
+            .checked_add(2)
+            .is_none_or(|end| end > self.vlen as usize)
+        {
             return Ok(None);
         }
-        let off = self.buf.u16(self.vtable + entry)? as usize;
-        Ok(if off == 0 { None } else { Some(self.pos + off) })
+        let vt_at = self
+            .vtable
+            .checked_add(entry)
+            .ok_or_else(|| FbError("vtable offset overflow".into()))?;
+        let off = self.buf.u16(vt_at)? as usize;
+        if off == 0 {
+            return Ok(None);
+        }
+        self.pos
+            .checked_add(off)
+            .map(Some)
+            .ok_or_else(|| FbError("field offset overflow".into()))
     }
 
     pub fn u64(&self, id: usize, default: u64) -> R<u64> {
@@ -120,7 +136,12 @@ impl<'a> Table<'a> {
     fn indirect(&self, id: usize) -> R<Option<usize>> {
         match self.field(id)? {
             None => Ok(None),
-            Some(p) => Ok(Some(p + self.buf.u32(p)? as usize)),
+            Some(p) => {
+                let rel = self.buf.u32(p)? as usize;
+                p.checked_add(rel)
+                    .map(Some)
+                    .ok_or_else(|| FbError("indirect offset overflow".into()))
+            }
         }
     }
 
@@ -136,9 +157,15 @@ impl<'a> Table<'a> {
             Some(p) => {
                 let len = self.buf.u32(p)? as usize;
                 self.buf.spend(len)?;
+                let start = p
+                    .checked_add(4)
+                    .ok_or_else(|| FbError("vector past the end".into()))?;
+                let end = start
+                    .checked_add(len)
+                    .ok_or_else(|| FbError("vector past the end".into()))?;
                 self.buf
                     .0
-                    .get(p + 4..p + 4 + len)
+                    .get(start..end)
                     .map(Some)
                     .ok_or_else(|| FbError("vector past the end".into()))
             }
@@ -160,11 +187,20 @@ impl<'a> Table<'a> {
         if len > self.buf.0.len() / 4 {
             return Err(FbError(format!("vector length {len} too large")));
         }
+        let base = p
+            .checked_add(4)
+            .ok_or_else(|| FbError("vector past the end".into()))?;
         self.buf.spend(4 * len)?;
         (0..len)
             .map(|i| {
-                let e = p + 4 + 4 * i;
-                Table::at(self.buf, e + self.buf.u32(e)? as usize)
+                let e = base
+                    .checked_add(4 * i)
+                    .ok_or_else(|| FbError("vector past the end".into()))?;
+                let rel = self.buf.u32(e)? as usize;
+                let target = e
+                    .checked_add(rel)
+                    .ok_or_else(|| FbError("table offset overflow".into()))?;
+                Table::at(self.buf, target)
             })
             .collect()
     }

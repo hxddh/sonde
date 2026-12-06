@@ -154,10 +154,10 @@ pub(super) fn span_of(
         *malformed += 1;
         return None;
     };
-    let time = DateTime::<Utc>::from_timestamp(
-        (start / 1_000_000_000) as i64,
-        (start % 1_000_000_000) as u32,
-    );
+    let time = i64::try_from(start / 1_000_000_000)
+        .ok()
+        .zip(u32::try_from(start % 1_000_000_000).ok())
+        .and_then(|(s, ns)| DateTime::<Utc>::from_timestamp(s, ns));
     let Some(time) = time else {
         *malformed += 1;
         return None;

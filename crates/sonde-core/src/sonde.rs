@@ -40,7 +40,7 @@ impl From<&EndpointConfig> for EndpointView {
         EndpointView {
             id: e.id.clone(),
             name: e.name.clone(),
-            url: e.url.clone(),
+            url: reqlog::redact::redact_url(&e.url),
             region: e.region.clone(),
             path_style: e.path_style,
             vendor: e.vendor.id().into(),
@@ -108,6 +108,9 @@ pub struct Sonde {
     jobs: JobManager,
     guard: Guard,
     clients: RwLock<HashMap<String, S3Client>>,
+    /// Bumped whenever `clients` is cleared or an entry removed so an
+    /// in-flight `build_client` never caches a stale client.
+    clients_gen: std::sync::atomic::AtomicU64,
 }
 
 impl Sonde {
@@ -153,6 +156,7 @@ impl Sonde {
             jobs: JobManager::new(),
             guard,
             clients: RwLock::new(HashMap::new()),
+            clients_gen: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -201,8 +205,22 @@ impl Sonde {
                 }
             }
         }
-        self.clients.write().clear();
+        self.clear_clients();
         Ok(())
+    }
+
+    fn clear_clients(&self) {
+        let mut c = self.clients.write();
+        c.clear();
+        self.clients_gen
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
+    fn remove_client(&self, id: &str) {
+        let mut c = self.clients.write();
+        c.remove(id);
+        self.clients_gen
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
     }
 
     /// Applies `change` to the configuration and writes it. The file is
@@ -242,7 +260,7 @@ impl Sonde {
         // an edit made outside may have changed any endpoint: no client
         // made from the old file is kept
         if outside {
-            self.clients.write().clear();
+            self.clear_clients();
         }
         Ok(())
     }
@@ -357,7 +375,7 @@ impl Sonde {
             }
             Ok(())
         })?;
-        self.clients.write().remove(&e.id);
+        self.remove_client(&e.id);
         Ok(EndpointView::from(&e))
     }
 
@@ -372,7 +390,7 @@ impl Sonde {
             st.transient.push(e.clone());
             st.refresh();
         }
-        self.clients.write().remove(&e.id);
+        self.remove_client(&e.id);
         Ok(EndpointView::from(&e))
     }
 
@@ -389,7 +407,7 @@ impl Sonde {
                 Ok(())
             })?;
         }
-        self.clients.write().remove(id);
+        self.remove_client(id);
         Ok(())
     }
 
@@ -420,11 +438,15 @@ impl Sonde {
         if let Some(c) = self.clients.read().get(id) {
             return Ok(c.clone());
         }
+        let epoch = self.clients_gen.load(std::sync::atomic::Ordering::Acquire);
         let e = self
             .endpoint_config(id)
             .ok_or_else(|| S3Error::config(format!("no endpoint {id:?}")))?;
         let c = build_client(&e, self.log.clone())?;
-        self.clients.write().insert(id.into(), c.clone());
+        let mut clients = self.clients.write();
+        if self.clients_gen.load(std::sync::atomic::Ordering::Acquire) == epoch {
+            clients.insert(id.into(), c.clone());
+        }
         Ok(c)
     }
 

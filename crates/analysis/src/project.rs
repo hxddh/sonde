@@ -353,8 +353,9 @@ pub fn size_text(text: &str) -> Option<u64> {
     };
     n.parse::<f64>()
         .ok()
-        .filter(|v| v.is_finite() && *v >= 0.0)
-        .map(|v| (v * scale).round() as u64)
+        .map(|v| v * scale)
+        .filter(|v| v.is_finite() && *v >= 0.0 && *v <= u64::MAX as f64)
+        .map(|v| v.round() as u64)
 }
 
 /// A size as `sonde.toml` writes it: bytes as a number, or "10 GiB".
