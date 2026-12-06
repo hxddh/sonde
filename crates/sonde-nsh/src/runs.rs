@@ -3991,16 +3991,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("repo");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
-        let runs_dir = sonde().paths().runs();
-        std::fs::create_dir_all(&runs_dir).unwrap();
-        let path = runs_dir.join(format!("test-toml-{}.sonde", std::process::id()));
-        struct Rm(PathBuf);
-        impl Drop for Rm {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_file(&self.0);
-            }
-        }
-        let _rm = Rm(path.clone());
+        let path = dir.path().join("r.sonde");
         let mut h = RunHeader::new("ep", "http://s3", "", Some("python etl.py".into()));
         h.cwd = Some(repo.to_string_lossy().into_owned());
         let w = RunWriter::create(&path, &h).unwrap();
@@ -4018,15 +4009,17 @@ mod tests {
             });
         }
         drop(w);
-        // a run from outside the runs folder is never planned or written for
-        let elsewhere = dir.path().join("elsewhere.sonde");
-        std::fs::copy(&path, &elsewhere).unwrap();
+        // before being recorded by this sonde, a run from elsewhere is refused
         assert!(
-            Runs::toml_plan(elsewhere.to_string_lossy().into_owned())
+            Runs::toml_plan(path.to_string_lossy().into_owned())
                 .await
                 .unwrap()
                 .is_null()
         );
+        let runs_dir = sonde().paths().runs();
+        std::fs::create_dir_all(&runs_dir).unwrap();
+        let digest = sonde_analysis::index::digest_of(&path).unwrap();
+        sonde_analysis::index::note_recorded(&runs_dir, &path, digest);
         let path = path.to_string_lossy().into_owned();
         let plan = Runs::toml_plan(path.clone()).await.unwrap();
         assert!(plan["before"].is_null(), "{plan:#}");
