@@ -10,6 +10,6 @@ publish = false
 [workspace]
 
 [dependencies]
-slatedb = { version = "=0.18.0", features = ["aws"] }
+slatedb = { version = "=0.18.1", features = ["aws"] }
 tokio = { version = "1", features = ["full"] }
 anyhow = "1"
