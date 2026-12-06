@@ -387,7 +387,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const trialNote = (v: () => RunView) => (
     <If when={v().trial}>
       {(x) => (
-        <Notice testID="trial-note" icon="flask-conical" text={trialSaid(v(), program(v().header.command) ?? x().of, scenarioLabel(x().scenario))}>
+        <Notice testID="trial-note" icon="flask-conical" text={trialSaid(v(), program(v().header.command) ?? x().of ?? "", scenarioLabel(x().scenario))}>
           <If when={x().clean}>
             <Button small variant="outline" icon="chevron-left" label={t("trial.openClean")} onPress={() => open(x().clean!)} testID="trial-open-clean" />
           </If>
