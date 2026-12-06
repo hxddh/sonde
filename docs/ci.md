@@ -9,7 +9,7 @@ report. The budget and the baseline are `sonde check`'s ([cli](cli.md#sonde-chec
 on:
   push: { branches: [main] }
   pull_request:
-permissions: { contents: read, actions: read, pull-requests: write }
+permissions: { contents: read, actions: read, attestations: read, pull-requests: write }
 jobs:
   s3:
     runs-on: ubuntu-24.04

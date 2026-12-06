@@ -398,11 +398,17 @@ impl JobManager {
             .subscribe(id)
             .ok_or_else(|| S3Error::config(format!("no job {id}")))?;
         loop {
-            if let Some(info) = self.info(id) {
-                match info.state {
-                    JobState::Finished => return Ok(self.result(id).unwrap_or(Value::Null)),
+            let done = {
+                let inner = self.inner.lock();
+                inner
+                    .get(id)
+                    .map(|e| (e.info.state, e.info.error.clone(), e.result.clone()))
+            };
+            if let Some((state, error, result)) = done {
+                match state {
+                    JobState::Finished => return Ok(result.unwrap_or(Value::Null)),
                     JobState::Failed => {
-                        return Err(info.error.unwrap_or_else(|| S3Error::config("failed")));
+                        return Err(error.unwrap_or_else(|| S3Error::config("failed")));
                     }
                     JobState::Cancelled => return Err(S3Error::cancelled()),
                     JobState::Running => {}

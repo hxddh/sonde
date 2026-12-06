@@ -176,8 +176,10 @@ export function RunViewer(props: { data: SharedRun }) {
     if (ls.length) outRef?.scrollToRow(ls[0]);
   };
   const chooseLine = (i: number) => {
+    const line = d.lines[i];
+    if (!line) return;
     outHighlight.set([i]);
-    const ops = source.at(d.lines[i].time);
+    const ops = source.at(line.time);
     opHighlight.set(ops);
     if (ops.length) {
       op.set(ops[0]);
@@ -188,12 +190,14 @@ export function RunViewer(props: { data: SharedRun }) {
     }
   };
   // an operation or a request shown gives way to the chosen diagnosis's fix; the fix closed lets the diagnosis go
-  const close = () => {
-    if (op() === null && rec() === null) filter.set(null);
-    op.set(null);
-    rec.set(null);
-    opHighlight.set([]);
-  };
+  const close = () =>
+    batch(() => {
+      if (op() === null && rec() === null) filter.set(null);
+      op.set(null);
+      rec.set(null);
+      opHighlight.set([]);
+      outHighlight.set([]);
+    });
 
   const operations = () => <OperationsTable view={d} source={source} onSelect={chooseOperation} ref={(r) => (opsRef = r)} highlight={opHighlight()} />;
   const output = () => <OutputTable lines={d.lines} onSelect={chooseLine} ref={(r) => (outRef = r)} highlight={outHighlight()} />;
@@ -214,7 +218,7 @@ export function RunViewer(props: { data: SharedRun }) {
           <RunChangeView change={c.change} profiles={c.profiles} />
         </View>
       );
-    if (pane() === "time" && d.profile) return <TimePane view={d} onRequest={(id) => rec.set(id)} reveal={reveal()} range={hashRange} onRange={keepRange} kind={kind()} onKind={toOperations(kind.set)} onFailures={toOperations(failedIn.set)} status={status()} onStatus={toOperations(status.set)} latency={latency()} onLatency={toOperations(latency.set)} prefix={prefix()} onPrefix={toOperations(prefix.set)} />;
+    if (pane() === "time" && d.profile) return <TimePane view={d} onRequest={(id) => rec.set(id)} reveal={reveal()} range={hashRange} onRange={keepRange} kind={kind()} onKind={toOperations(kind.set)} onFailures={toOperations(failedIn.set)} status={status()} onStatus={toOperations(status.set)} latency={latency()} onLatency={toOperations(latency.set)} prefix={prefix()} onPrefix={toOperations(prefix.set)} onCaller={chooseCaller} />;
     // Output: the output beside the operations, each lighting up the other
     if (pane() === "output" && d.lines.length)
       return (

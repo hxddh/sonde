@@ -272,7 +272,7 @@ function scrubWord(word: string, command = false, depth = 0): string {
     let inner = whole[1];
     const at = inner.indexOf("=");
     const name = inner.slice(0, at);
-    if (!command && at > 0 && (ASSIGNMENT.test(inner) || namesSecret(name)) && !runsCode(inner.slice(at + 1))) return `${q}${name}=…${q}`;
+    if (!command && at > 0 && (ASSIGNMENT.test(inner) || namesSecret(name)) && (q === "'" || !runsCode(inner.slice(at + 1)))) return `${q}${name}=…${q}`;
     // (a quoted command in a quoted command is read as one this deep: past it, a word is a word)
     // (one word quoted is no command; but a shell's script is one, spaces or none: `sh -c 'TOKEN=a;./x'`)
     if (depth < NESTED_MOST && (command || /\s/.test(inner))) {

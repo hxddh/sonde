@@ -67,6 +67,7 @@ fn http() -> reqwest::Client {
     s3raw::http_client()
         .timeout(Duration::from_secs(10))
         .connect_timeout(Duration::from_secs(2))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("sonde/", env!("CARGO_PKG_VERSION")))
         .build()
         .expect("http client")
@@ -146,11 +147,11 @@ impl Source for ProcessSource {
         } else {
             ("sh", "-c")
         };
-        let out = tokio::process::Command::new(shell.0)
-            .arg(shell.1)
-            .arg(&self.command)
-            .output()
+        let mut cmd = tokio::process::Command::new(shell.0);
+        cmd.arg(shell.1).arg(&self.command).kill_on_drop(true);
+        let out = tokio::time::timeout(Duration::from_secs(30), cmd.output())
             .await
+            .map_err(|_| "credential_process timed out after 30s".to_string())?
             .map_err(|e| format!("credential_process: {e}"))?;
         // what the process printed may hold a secret, and an error is
         // shown, sent to a recorded program and kept in its run: how it
@@ -226,6 +227,7 @@ impl Source for ImdsSource {
         let c = s3raw::http_client()
             .timeout(Duration::from_secs(2))
             .connect_timeout(Duration::from_secs(1))
+            .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .build()
             .map_err(|e| e.to_string())?;
@@ -250,22 +252,29 @@ impl Source for ImdsSource {
         if role.status().as_u16() == 404 {
             return Ok(None);
         }
+        if !role.status().is_success() {
+            return Err(format!("IMDS role list: HTTP {}", role.status()));
+        }
         let role = role.text().await.map_err(|e| e.to_string())?;
         let role = role.lines().next().unwrap_or("").trim().to_string();
         if role.is_empty() {
             return Ok(None);
         }
-        let creds: MetadataCredentials = c
+        let resp = c
             .get(format!(
                 "{base}/latest/meta-data/iam/security-credentials/{role}"
             ))
             .header("x-aws-ec2-metadata-token", &token)
             .send()
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("IMDS credentials: HTTP {}", resp.status()));
+        }
+        let creds: MetadataCredentials = resp
             .json()
             .await
-            .map_err(|e| format!("IMDS credentials: {e}"))?;
+            .map_err(|_| "IMDS credentials: invalid JSON".to_string())?;
         Ok(Some(
             Credentials::new(
                 creds.access_key_id,
@@ -285,13 +294,49 @@ impl Source for ImdsSource {
 
 pub struct ContainerSource;
 
+fn allowed_container_uri(raw: &str) -> Result<url::Url, String> {
+    let u = url::Url::parse(raw).map_err(|e| format!("container credentials URI: {e}"))?;
+    if u.scheme() == "https" {
+        return Ok(u);
+    }
+    if u.scheme() != "http" {
+        return Err("container credentials URI must be http or https".into());
+    }
+    let host = u.host_str().unwrap_or("");
+    let ok = host.eq_ignore_ascii_case("localhost")
+        || host
+            .trim_matches(|c| c == '[' || c == ']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| {
+                ip.is_loopback()
+                    || matches!(
+                        ip,
+                        std::net::IpAddr::V4(v4) if v4.octets() == [169, 254, 170, 2]
+                            || v4.octets() == [169, 254, 170, 23]
+                    )
+                    || matches!(
+                        ip,
+                        std::net::IpAddr::V6(v6) if v6 == std::net::Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0023)
+                    )
+            });
+    if !ok {
+        return Err(format!(
+            "container credentials URI host {host:?} is not allowed over http"
+        ));
+    }
+    Ok(u)
+}
+
 #[async_trait::async_trait]
 impl Source for ContainerSource {
     async fn fetch(&self) -> Result<Option<Credentials>, String> {
         let url = if let Ok(rel) = std::env::var("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI") {
+            if !rel.starts_with('/') {
+                return Err("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI must start with '/'".into());
+            }
             format!("http://169.254.170.2{rel}")
         } else if let Ok(full) = std::env::var("AWS_CONTAINER_CREDENTIALS_FULL_URI") {
-            full
+            allowed_container_uri(&full)?.to_string()
         } else {
             return Ok(None);
         };
@@ -307,13 +352,17 @@ impl Source for ContainerSource {
         if let Some(t) = token {
             req = req.header("authorization", t);
         }
-        let c: MetadataCredentials = req
+        let resp = req
             .send()
             .await
-            .map_err(|e| format!("container credentials: {e}"))?
+            .map_err(|e| format!("container credentials: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("container credentials: HTTP {}", resp.status()));
+        }
+        let c: MetadataCredentials = resp
             .json()
             .await
-            .map_err(|e| format!("container credentials: {e}"))?;
+            .map_err(|_| "container credentials: invalid JSON".to_string())?;
         Ok(Some(
             Credentials::new(c.access_key_id, c.secret_access_key, c.token.as_deref())
                 .with_expiry(c.expiration.as_deref().and_then(parse_time))

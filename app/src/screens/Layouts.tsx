@@ -75,19 +75,27 @@ export function Layouts() {
   // why the first scan gave nothing: said in place, with Try again
   const failure = signal<string | null>(null);
   let job: string | null = null;
+  let gone = false;
   cleanup(() => {
+    gone = true;
     if (job) api.cancelJob(job);
   });
   // one job at a time, busy from the press: every command that starts one is off until it ends
   const busy = () => progress() !== null;
-  const follow = async <R,>(start: () => Promise<string>): Promise<R> => {
+  const follow = async <R,>(start: () => Promise<string>): Promise<R | null> => {
     progress.set(t("common.loading"));
     try {
-      job = await start();
-      return await watch<R>(job, (e) => e.type === "Progress" && progress.set(core(e.progress.messageText, e.progress.message)));
+      const started = await start();
+      if (gone) {
+        api.cancelJob(started);
+        return null;
+      }
+      job = started;
+      const res = await watch<R>(job, (e) => e.type === "Progress" && !gone && progress.set(core(e.progress.messageText, e.progress.message)));
+      return gone ? null : res;
     } finally {
       job = null;
-      progress.set(null);
+      if (!gone) progress.set(null);
     }
   };
   const detect = async () => {
@@ -97,12 +105,13 @@ export function Layouts() {
     failure.set(null);
     try {
       const f = await follow<Detection[]>(() => api.detectLayouts(ep, b, pfx()));
+      if (!f || gone) return;
       found.set(f);
       remember(ep, b, pfx(), { layouts: f });
     } catch (e) {
       const err = asError(e);
       // over a list already shown, a toast; with nothing to show, the reason in its place
-      if (err.kind !== "cancelled") found() ? report(e) : failure.set(err.message);
+      if (!gone && err.kind !== "cancelled") found() ? report(e) : failure.set(err.message);
     }
   };
   const analyze = async (format: string, root: string) => {
@@ -112,9 +121,10 @@ export function Layouts() {
     try {
       let id = "";
       const l = await follow<Layout>(async () => (id = await api.analyzeLayout(ep, b, format, root)));
+      if (!l || gone) return;
       layout.set({ job: id, layout: l });
     } catch (e) {
-      report(e);
+      if (!gone && asError(e).kind !== "cancelled") report(e);
     }
   };
   const tone = (s: string) => (s === "error" ? "fail" : s === "warning" ? "warn" : "info");

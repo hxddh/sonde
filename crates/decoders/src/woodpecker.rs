@@ -36,16 +36,19 @@ pub fn records(b: &[u8]) -> Vec<Record> {
         let crc = u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
         let kind = b[p + 4];
         let len = u32::from_le_bytes(b[p + 5..p + 9].try_into().unwrap()) as usize;
-        if !(1..=5).contains(&kind) || p + 9 + len > b.len() {
+        let Some(end) = p.checked_add(9).and_then(|n| n.checked_add(len)) else {
+            break;
+        };
+        if !(1..=5).contains(&kind) || end > b.len() {
             break;
         }
-        let crc_ok = crc32fast::hash(&b[p + 4..p + 9 + len]) == crc;
+        let crc_ok = crc32fast::hash(&b[p + 4..end]) == crc;
         out.push(Record {
             kind,
-            payload: b[p + 9..p + 9 + len].to_vec(),
+            payload: b[p + 9..end].to_vec(),
             crc_ok,
         });
-        p += 9 + len;
+        p = end;
     }
     out
 }
@@ -124,9 +127,8 @@ fn parse_key(rel: &str) -> Option<(i64, i64, String)> {
     let ok = name == "footer.blk"
         || name == "write.lock"
         || name.strip_suffix(".blk").is_some_and(|n| {
-            n.trim_start_matches("m_")
-                .bytes()
-                .all(|b| b.is_ascii_digit())
+            let digits = n.strip_prefix("m_").unwrap_or(n);
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
         });
     ok.then_some((log, seg, name))
 }
@@ -433,29 +435,34 @@ pub async fn analyze(src: &dyn Source, root: &str) -> Result<Layout, SourceError
     ];
     l.tables = vec![table];
     l.timeline.sort_by_key(|e| e.time);
-    // replay: segments started / sealed by each event
-    let times: Vec<Option<DateTime<Utc>>> = l.timeline.iter().map(|e| e.time).collect();
-    for t in times {
-        let started = l
-            .timeline
-            .iter()
-            .filter(|e| e.kind == "segment" && e.time <= t)
-            .count();
-        let sealed_by = l
-            .timeline
-            .iter()
-            .filter(|e| e.kind == "seal" && e.time <= t)
-            .count();
-        l.snapshots.push(Snapshot {
-            time: t,
-            label: time_str(t),
-            facts: vec![
-                fact("Segments started", started),
-                fact("Sealed", sealed_by),
-                fact("Open", started.saturating_sub(sealed_by)),
-            ],
-            tables: vec![],
-        });
+    // replay: segments started / sealed by each event (O(T) sweep over sorted timeline)
+    let mut started = 0usize;
+    let mut sealed_by = 0usize;
+    let mut i = 0usize;
+    while i < l.timeline.len() {
+        let t = l.timeline[i].time;
+        let mut j = i;
+        while j < l.timeline.len() && l.timeline[j].time == t {
+            if l.timeline[j].kind == "segment" {
+                started += 1;
+            } else if l.timeline[j].kind == "seal" {
+                sealed_by += 1;
+            }
+            j += 1;
+        }
+        for _ in i..j {
+            l.snapshots.push(Snapshot {
+                time: t,
+                label: time_str(t),
+                facts: vec![
+                    fact("Segments started", started),
+                    fact("Sealed", sealed_by),
+                    fact("Open", started.saturating_sub(sealed_by)),
+                ],
+                tables: vec![],
+            });
+        }
+        i = j;
     }
     l.say_headline(ph!(
         "wp.headline",

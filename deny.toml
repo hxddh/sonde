@@ -45,8 +45,9 @@ confidence-threshold = 0.9
 # not refused
 multiple-versions = "warn"
 # the workspace's own crates are path dependencies without a version (none is
-# published); every crates.io dependency names one in Cargo.toml
-wildcards = "allow"
+# published); every crates.io dependency must pin a version in Cargo.toml
+wildcards = "deny"
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

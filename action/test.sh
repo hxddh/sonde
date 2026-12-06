@@ -20,7 +20,14 @@ case "$1 $2" in
     [ "$3" = "${FAKE_HAS:-}" ] || exit 1
     while [ $# -gt 0 ]; do [ "$1" = -D ] && dir="$2"; shift; done
     mkdir -p "$dir" && touch "$dir/run.sonde" ;;
-  "api --paginate") [ -z "${FAKE_COMMENT:-}" ] || echo "$FAKE_COMMENT" ;;
+  "api --paginate")
+    if [ -n "${FAKE_COMMENTS_JSON:-}" ]; then
+      expr=""
+      while [ $# -gt 0 ]; do [ "$1" = --jq ] && expr="$2"; shift; done
+      printf '%s\n' "$FAKE_COMMENTS_JSON" | jq -r "$expr"
+    elif [ -n "${FAKE_COMMENT:-}" ]; then
+      echo "$FAKE_COMMENT"
+    fi ;;
   "api -X")
     for a in "$@"; do case "$a" in body=*) printf '%s' "${a#body=}" >"$FAKE/body" ;; esac; done
     echo "https://github.test/$4" ;;
@@ -104,6 +111,7 @@ is "install @v19.3 (a prerelease alone) fails before downloading" "$(fetched v19
 is "it says so" "$(grep -c 'no release of sonde 19.3 found' "$t/said")" 1
 is "install with a version that is none fails before downloading" "$(fetched v19 19.x)" ""
 is "it says what a version is" "$(grep -c 'SONDE_VERSION=19.x: a version (34.0.0), a major (34)' "$t/said")" 1
+is "install with path traversal in a dotted version fails before downloading" "$(fetched v19 '1.2.3/../../evil')" ""
 is "install of a major with no release fails before downloading" "$(fetched v7)" ""
 # a branch, a commit, a local checkout: the newest release of its own major, never `latest`
 is "install @main of 19.1.0: the newest 19.x" "$(fetched main)" download/v19.2.10
@@ -260,6 +268,8 @@ SONDE_RUN="python3 etl.py" SONDE_RUN_ARGS="--trial" FAKE_RUN_EXIT=1 FAKE_SHOW_OU
 is "a trial that broke is not the program's exit" "$(output exit)" 0
 SONDE_RUN="python3 etl.py" SONDE_RUN_ARGS="--trial" FAKE_RUN_EXIT=1 FAKE_SHOW_OUT='{"trials":[]}' step record >/dev/null
 is "a clean run that exited 1 is the program's" "$(output exit)" 1
+SONDE_RUN="python3 etl.py" FAKE_RUN_EXIT=1 FAKE_SHOW_OUT='{"command":"echo \"standing\"","trials":[]}' step record >/dev/null
+is "a non-trial run whose JSON mentions standing keeps exit 1" "$(output exit)" 1
 # a plain command is run itself, so sonde sets up what it knows (a container's network, a JVM engine's endpoint)
 SONDE_RUN="docker run --rm 'amazon/aws-cli' s3 ls" step record >/dev/null
 is "a plain command is run itself, its words as typed" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "docker|run|--rm|amazon/aws-cli|s3|ls"
@@ -370,6 +380,10 @@ SONDE_EXIT=1 step comment
 is "the program's status is the run's: no flag carries it" "$(grep -c -- '--program-exit' "$t/sonde.check")" 0
 FAKE_COMMENT=99 step comment
 is "a comment there: it is edited" "$(output url)" "https://github.test/repos/o/r/issues/comments/99"
+FAKE_COMMENTS_JSON='[{"id":77,"user":{"login":"attacker"},"body":"<!-- sonde: etl -->\nspoof"}]' step comment
+is "a non-bot comment with the marker is not edited" "$(output url)" "https://github.test/repos/o/r/issues/7/comments"
+FAKE_COMMENTS_JSON='[{"id":77,"user":{"login":"attacker"},"body":"<!-- sonde: etl -->\nspoof"},{"id":88,"user":{"login":"github-actions[bot]"},"body":"<!-- sonde: etl -->\nold"}]' step comment
+is "only github-actions[bot]'s own comment is edited" "$(output url)" "https://github.test/repos/o/r/issues/comments/88"
 SONDE_COMMENT=false FAKE_COMMENT=99 step comment
 is "comment: false writes none" "$(output url)" ""
 # the fix and the command that sees it work, folded, reach the pull request as

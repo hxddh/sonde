@@ -228,7 +228,7 @@ export async function launch(kind: "program" | "demo", cmd: string, endpoint: st
           // a run's command again is the newest command, once it has started (never one not yet confirmed)
           if (again) {
             command.set(cmd);
-            if (dir) cwd.set(dir);
+            cwd.set(dir ?? "");
           }
           lastRun.set(null);
           startedAt.set(Date.now());
@@ -270,10 +270,13 @@ export async function launch(kind: "program" | "demo", cmd: string, endpoint: st
   }
 }
 
+let stopRecordPending = false;
+
 /** Records with no program (Record…): the recording is the newest run, open there as it goes, saying what to point
  * an application at; Stop ends it. Whether it began. */
 export async function record(endpoint: string, policy: Policy): Promise<boolean> {
   if (running()) return (busy(), false);
+  stopRecordPending = false;
   running.set({ kind: "record", command: "", path: null });
   try {
     const v = await api.runs.start(endpoint, policy);
@@ -282,8 +285,14 @@ export async function record(endpoint: string, policy: Policy): Promise<boolean>
       openRun.set(v.path);
       runsChanged();
     });
+    if (stopRecordPending) {
+      stopRecordPending = false;
+      stoppedRun.set(v.path);
+      void endRecording();
+    }
     return true;
   } catch (e) {
+    stopRecordPending = false;
     running.set(null);
     report(e);
     return false;
@@ -299,6 +308,10 @@ export const stoppedRun = signal<string | null>(null);
 export function stop() {
   const r = running();
   if (r?.kind === "record") {
+    if (r.path === null) {
+      stopRecordPending = true;
+      return;
+    }
     stoppedRun.set(r.path);
     return void endRecording();
   }
@@ -312,16 +325,17 @@ let ending = false;
 async function endRecording() {
   if (ending) return;
   ending = true;
+  let path: string | null = null;
   try {
     // (once the file is whole: what reads it next reads all of it)
-    const path = await api.runs.stop();
-    running.set(null);
-    runsChanged();
-    if (path) openRun.set(path);
+    path = await api.runs.stop();
   } catch (e) {
     report(e);
   } finally {
     ending = false;
+    if (running()?.kind === "record") running.set(null);
+    runsChanged();
+    if (path) openRun.set(path);
   }
 }
 

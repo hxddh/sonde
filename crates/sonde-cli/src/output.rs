@@ -162,9 +162,13 @@ fn one_line(c: &str) -> String {
 
 /// `label  value` lines, aligned.
 pub fn kv(rows: &[(String, String)]) -> String {
-    let w = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
+    let w = rows
+        .iter()
+        .map(|r| sonde_fmt::width(&r.0))
+        .max()
+        .unwrap_or(0);
     rows.iter()
-        .map(|(k, v)| format!("{k}{}  {v}", " ".repeat(w - k.chars().count())))
+        .map(|(k, v)| format!("{k}{}  {v}", " ".repeat(w - sonde_fmt::width(k))))
         .collect::<Vec<_>>()
         .join("\n")
 }

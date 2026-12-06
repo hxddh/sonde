@@ -27,19 +27,16 @@ export interface VendorInfo {
 
 export interface Prices {
   "default-per-gib-month": number;
-  "by-class": Record<string, number>;
   currency: string;
+  "per-1000-writes": number;
+  "per-1000-reads": number;
+  "per-gib-out": number;
 }
 
 export interface Settings {
-  /** sonde's own jobs: in config.toml only. */
-  concurrency: number;
-  "rate-limit": number | null;
   prices: Prices;
   theme: string;
   language: string;
-  "exports-dir": string | null;
-  "downloads-dir": string | null;
 }
 
 export interface SondeError {
@@ -457,6 +454,10 @@ export interface RunInfo {
   elsewhere?: boolean;
   /** How many findings it had, once it has been read (its figures kept): the sidebar says what the next run fixed. */
   findings?: number | null;
+  /** Duration of the run in seconds, when indexed. */
+  seconds?: number;
+  /** Number of failed requests, when indexed. */
+  errors?: number;
 }
 
 /** A phrase of what sonde says of a run: a key and its arguments (crates/analysis/src/phrase.rs); its words are
@@ -1159,7 +1160,7 @@ export interface TrialPlan {
   sharesPlace: boolean;
   /** And the store is not the demo's: the trial is not run unless that is asked for (`samePlace`). */
   confirmPlace?: boolean;
-  cleanExit: number;
+  cleanExit: number | null;
   /** The run was not recorded here (opened from a file or a link): its command is confirmed before it runs. */
   external: boolean;
 }
@@ -1177,7 +1178,7 @@ export interface RunView {
   /** The run's four signals. */
   signals: Signals;
   /** A trial's run: its scenario, the clean run it is a trial of (and that run's file, when it is still there). */
-  trial?: { scenario: string; of: string; clean: string | null };
+  trial?: { scenario: string; of: string | null; clean: string | null };
   /** A clean run's trials, each with its own run's path. */
   trials?: Trial[];
   /** The requests a fault scenario answered, by id. */

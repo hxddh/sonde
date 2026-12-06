@@ -474,6 +474,7 @@ pub fn update<T>(
     let now = of(dir);
     let before = crate::summary::stamp(&file);
     let (changes, out) = f(&now);
+    drop(now);
     if changes.is_empty() {
         return Ok(out);
     }

@@ -260,7 +260,7 @@ jobs:
           mkdir -p dist
           ls -la app/.nsh/out
           cp app/.nsh/out/sonde-[0-9]*-*.* dist/
-          (cd dist && for f in sonde-[0-9]*; do sha256sum "$f" > "$f.sha256"; done)
+          (cd dist && for f in sonde-[0-9]*; do echo "$(sha256sum < "$f" | cut -d' ' -f1)  $f" > "$f.sha256"; done)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonde-desktop-${{ matrix.name }}

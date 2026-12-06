@@ -202,6 +202,9 @@ fn round(v: f64) -> f64 {
 /// exact value rounded to `digits` decimals, a tie away from zero (Rust's
 /// own formatting takes a tie to the even digit).
 pub fn to_fixed(v: f64, digits: usize) -> String {
+    if !v.is_finite() {
+        return v.to_string();
+    }
     // the exact value, far enough past `digits` that a tie shows as one: a
     // double's expansion that is not a tie differs from one well within
     // these places at the magnitudes a figure has
@@ -414,5 +417,12 @@ mod tests {
         assert_eq!(terminal("\u{1b}[2J\u{1b}[1;31m"), "\\e[2J\u{1b}[1;31m");
         assert_eq!(terminal("a\rb"), "a\\rb");
         assert_eq!(terminal("\u{1b}"), "\\e");
+    }
+
+    #[test]
+    fn to_fixed_handles_non_finite_values_without_panicking() {
+        assert_eq!(to_fixed(f64::NAN, 2), "NaN");
+        assert_eq!(to_fixed(f64::INFINITY, 2), "inf");
+        assert_eq!(to_fixed(f64::NEG_INFINITY, 2), "-inf");
     }
 }

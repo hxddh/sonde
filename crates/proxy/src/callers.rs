@@ -26,7 +26,14 @@ fn header<'a>(r: &'a Record, name: &str) -> Option<&'a str> {
 /// CloudTrail identity: an IAM principal).
 pub fn caller(r: &Record) -> Option<String> {
     header(r, CALLER_HEADER)
-        .map(|v| unescape(v).chars().take(200).collect())
+        .map(|v| {
+            unescape(v)
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect::<String>()
+        })
+        .filter(|s| !s.trim().is_empty())
         .or_else(|| r.rare().requester.clone())
 }
 

@@ -98,7 +98,7 @@ const SNAPPY_MOST: usize = 32;
 /// a square of it (a 1 MiB block, tens of GB). Real tables restart sharing
 /// every 16 entries and make a few times their size.
 fn budget(len: usize) -> usize {
-    len.saturating_mul(64).max(256 << 20)
+    len.saturating_mul(64).max(16 << 20)
 }
 
 /// Entries of one block: (key, value), their bytes taken from `left`.
@@ -107,9 +107,13 @@ fn entries(b: &[u8], left: &mut usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>, SstErr
         return Err(SstError("block too short".into()));
     }
     let restarts = u32::from_le_bytes(b[b.len() - 4..].try_into().unwrap()) as usize;
+    let footer = restarts
+        .checked_mul(4)
+        .and_then(|n| n.checked_add(4))
+        .ok_or_else(|| SstError("bad restart count".into()))?;
     let end = b
         .len()
-        .checked_sub(4 + 4 * restarts)
+        .checked_sub(footer)
         .ok_or_else(|| SstError("bad restart count".into()))?;
     let mut out = vec![];
     let mut pos = 0;
@@ -132,8 +136,12 @@ fn entries(b: &[u8], left: &mut usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>, SstErr
             .ok_or_else(|| SstError("value past the block".into()))?
             .to_vec();
         pos += vlen;
+        let charge = key
+            .len()
+            .saturating_add(v.len())
+            .saturating_add(std::mem::size_of::<(Vec<u8>, Vec<u8>)>());
         *left = left
-            .checked_sub(key.len() + v.len())
+            .checked_sub(charge)
             .ok_or_else(|| SstError("entries past what the table can hold".into()))?;
         out.push((key.clone(), v));
     }
@@ -372,5 +380,14 @@ mod tests {
         let f = protobuf(&[0x0a, 0x02, b'h', b'i', 0x18, 0x06]).unwrap();
         assert_eq!(pb_bytes(&f, 1), Some(&b"hi"[..]));
         assert_eq!(pb_int(&f, 3), Some(6));
+    }
+
+    #[test]
+    fn zero_byte_entries_consume_per_entry_budget() {
+        // Each 3-byte [0, 0, 0] entry allocates an empty (Vec<u8>, Vec<u8>).
+        let mut b = vec![0u8; 3 * 10_000];
+        b.extend_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0]);
+        let mut tight = 1024;
+        assert!(entries(&b, &mut tight).is_err());
     }
 }

@@ -7,7 +7,7 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directories: ["/", "/.github/actions/nsh"]
+    directories: ["/", "/.github/actions/nsh", "/.github/actions/sign-windows"]
     schedule: { interval: monthly }
     ignore:
       # pinned to its `stable` and `nightly` branches (the fuzz job needs nightly)
@@ -16,7 +16,7 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: cargo
-    directories: ["/", "/tools/fix-check/rust"]
+    directories: ["/", "/tools/fix-check/rust", "/fuzz", "/tools/gen-slatedb"]
     schedule: { interval: monthly }
     open-pull-requests-limit: 20
     ignore:

@@ -609,7 +609,7 @@ fn open_in_app(file: &Path) -> anyhow::Result<i32> {
         Ok(s) if s.success() => Ok(0),
         _ => {
             eprintln!("could not open the sonde app; the link is {url}");
-            Ok(1)
+            Ok(70)
         }
     }
 }

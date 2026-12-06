@@ -59,7 +59,8 @@ def _sonde_hook():
                 # one separator on every system (Windows' relpath gives backslashes)
                 shown = shown.replace("\\", "/")
                 at = "%s:%d %s" % (shown, f.f_lineno, f.f_code.co_name)
-                # a header is ASCII: other characters are written as escapes
+                # a header is printable ASCII: control characters become '?' and non-ASCII escapes
+                at = "".join(c if ord(c) >= 0x20 and ord(c) != 0x7F else "?" for c in at)
                 return at.encode("ascii", "backslashreplace").decode("ascii")
             f = f.f_back
         # a worker thread: the place that handed it the work
@@ -86,10 +87,10 @@ def _sonde_hook():
             return
         try:
             at = place()
+            if at:
+                request.headers["x-sonde-caller"] = at[:200]
         except Exception:
             return
-        if at:
-            request.headers["x-sonde-caller"] = at[:200]
 
     def patch_session(module):
         init = module.Session.__init__

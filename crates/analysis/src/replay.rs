@@ -336,16 +336,21 @@ pub fn seeds(records: &[Record], opts: &ReplayOptions) -> Vec<Seed> {
                     "continuation-token" | "marker" | "start-after" | "key-marker"
                 )
             });
+            const MAX_LIST_SEEDS: usize = 10_000;
             let Some(n) = r
                 .header(reqlog::KEYS_HEADER)
                 .and_then(|n| n.parse::<usize>().ok())
                 .filter(|_| !paged)
+                .map(|n| n.min(MAX_LIST_SEEDS))
             else {
                 continue;
             };
             let prefix = query(r, "prefix").unwrap_or("").to_string();
             let have = listed(&present, b, &prefix, query(r, "delimiter"));
             for _ in have..n {
+                if out.len() >= MAX_LIST_SEEDS * 10 {
+                    break;
+                }
                 let i = fillers.entry((b.to_string(), prefix.clone())).or_default();
                 *i += 1;
                 let key = format!("{prefix}sonde-seed-{i}");

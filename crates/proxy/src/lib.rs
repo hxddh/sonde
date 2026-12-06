@@ -97,12 +97,22 @@ impl Policy {
         let q = |n: &str| query.iter().any(|(k, _)| k == n);
         let read = method == "GET" || method == "HEAD";
         // by the table, and by the method and the query whatever the name
-        // (a bucket policy can deny its owner the bucket)
+        // (a bucket policy can deny its owner the bucket; combining multiple
+        // subresources is ambiguous across stores with different precedence)
         let removes = !read
             && (matches!(no_delete(op), NoDelete::Refused | NoDelete::Own)
+                || op::has_multiple_subresources(query)
                 || method == "DELETE"
                 || (method == "POST" && q("delete"))
-                || (method == "PUT" && (q("lifecycle") || q("policy"))));
+                || (method == "PUT"
+                    && (q("lifecycle")
+                        || q("policy")
+                        || q("publicAccessBlock")
+                        || q("ownershipControls")
+                        || q("acl")
+                        || q("renameObject")
+                        || (q("versioning") && op != "PutBucketVersioning")
+                        || (q("legal-hold") && op != "PutObjectLegalHold"))));
         match self {
             Policy::Allow => None,
             Policy::NoDelete if removes => Some("no-delete"),
@@ -494,15 +504,32 @@ impl Made {
         query: &[(String, String)],
         document: Option<&str>,
     ) -> bool {
-        let q = |n: &str| query.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
+        let one = |n: &str| -> Result<Option<&str>, ()> {
+            let mut found = None;
+            for (k, v) in query {
+                if k == n {
+                    if found.is_some() {
+                        return Err(());
+                    }
+                    found = Some(v.as_str());
+                }
+            }
+            Ok(found)
+        };
         match (op, bucket, key) {
-            ("AbortMultipartUpload", Some(b), Some(k)) => q("uploadId").is_some_and(|id| {
+            ("AbortMultipartUpload", Some(b), Some(k)) => {
+                let Ok(Some(id)) = one("uploadId") else {
+                    return false;
+                };
                 self.uploads
                     .lock()
                     .contains(&(b.to_string(), k.to_string(), id.to_string()))
-            }),
+            }
             ("DeleteObject" | "PutObjectAcl", Some(b), Some(k)) => {
-                self.own_object(b, k, q("versionId"))
+                let Ok(version) = one("versionId") else {
+                    return false;
+                };
+                self.own_object(b, k, version)
             }
             ("DeleteObjects", Some(b), None) => document
                 .and_then(reqlog::deleted_objects_strict)
@@ -1242,6 +1269,27 @@ fn admit_v2(
             "it is signed with the key {key:?}, not the one sonde gave the program"
         ));
     }
+    // SigV2 signs only V2_SUBRESOURCES; newer S3 subresources would be
+    // unsigned on entry yet re-signed under SigV4 on the way to the store
+    const UNSIGNED_V2_SUBRESOURCES: &[&str] = &[
+        "renameObject",
+        "legal-hold",
+        "retention",
+        "attributes",
+        "publicAccessBlock",
+        "ownershipControls",
+        "encryption",
+        "intelligent-tiering",
+        "x-id",
+    ];
+    if let Some((bad, _)) = query
+        .iter()
+        .find(|(k, _)| UNSIGNED_V2_SUBRESOURCES.contains(&k.as_str()))
+    {
+        return Err(format!(
+            "its SigV2 signature does not cover the {bad:?} subresource"
+        ));
+    }
     let now = chrono::Utc::now();
     match q("Expires") {
         Some(e) if q("AWSAccessKeyId").is_some() => {
@@ -1774,10 +1822,21 @@ async fn handle(
         return Ok(xml_error(400, "InvalidURI", msg));
     }
 
-    // `.` or `..` in the bucket's place names no bucket: a store would fold
-    // it, `/../demo` read as a listing of `demo`
-    if dot_bucket(bucket.as_deref()) {
-        let msg = "sonde refused the request: its bucket is . or .., which would reach the store as another place";
+    // `.` or `..` (or authority/path-breaking chars) in the bucket's place names no bucket
+    let bad_bucket = bucket.as_deref().is_some_and(|b| {
+        dot_bucket(Some(b))
+            || b.bytes().any(|c| {
+                c.is_ascii_control()
+                    || c.is_ascii_whitespace()
+                    || matches!(c, b'/' | b'\\' | b'?' | b'#' | b'@' | b':')
+            })
+    });
+    if bad_bucket {
+        let msg = if dot_bucket(bucket.as_deref()) {
+            "sonde refused the request: its bucket is . or .."
+        } else {
+            "sonde refused the request: its bucket name contains invalid characters"
+        };
         record.status = Some(400);
         record.rare_mut().error_body = Some(msg.into());
         record
@@ -2406,6 +2465,7 @@ async fn handle(
     // (a completion, a copy) is made once that body has gone through clean
     let mut made_on_answer: Option<MadeOnAnswer> = None;
     if status.is_success()
+        && matches!(method.as_str(), "PUT" | "POST")
         && writes_object(&operation)
         && let (Some(b), Some(k)) = (bucket.as_deref(), made_key)
     {
@@ -3265,16 +3325,23 @@ impl Streamed {
         let decoded = header_value(headers, "x-amz-decoded-content-length")
             .parse()
             .ok()?;
-        let trailers = header_list(headers, "x-amz-trailer")
-            .split(',')
-            .map(|t| t.trim().to_ascii_lowercase())
-            .filter(|t| !t.is_empty())
-            .map(|t| chunked::checksum_len(&t).map(|n| (t, n)))
-            .collect::<Option<Vec<_>>>()?;
+        let mut trailers = Vec::new();
+        for raw in header_list(headers, "x-amz-trailer").split(',') {
+            let t = raw.trim().to_ascii_lowercase();
+            if t.is_empty() || trailers.iter().any(|(seen, _)| *seen == t) {
+                continue;
+            }
+            let n = chunked::checksum_len(&t)?;
+            trailers.push((t, n));
+        }
         // nothing to send: the store, told a length of 0, would never ask
         // for the body, and its framing would go unread (read whole instead)
         if decoded == 0 && trailers.is_empty() {
             return None;
+        }
+        if !trailers.is_empty() {
+            let names: Vec<(usize, usize)> = trailers.iter().map(|(t, n)| (t.len(), *n)).collect();
+            chunked::Encoder::checked_len(decoded, RECHUNK as u64, &names)?;
         }
         Some(Streamed { decoded, trailers })
     }

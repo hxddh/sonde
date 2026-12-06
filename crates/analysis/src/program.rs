@@ -660,7 +660,7 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
             if !command
                 && let Some((name, value)) = inner.split_once('=')
                 && (is_assignment(inner) || names_secret(name))
-                && !runs_code(value)
+                && (q == '\'' || !runs_code(value))
             {
                 return format!("{q}{name}=…{q}");
             }

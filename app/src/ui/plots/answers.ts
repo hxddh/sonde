@@ -451,7 +451,9 @@ export function kindRates(p: Profile, domainMs?: [number, number] | null, max = 
     const bin = sliceAt(p, x.tMs);
     const slices = by.get(x.group) ?? new Map<number, { ms: number; w: number }[]>();
     by.set(x.group, slices);
-    slices.set(bin, [...(slices.get(bin) ?? []), { ms: Math.max(0, x.ms), w: !slowest || slowest.has(i) ? 1 : spread }]);
+    let arr = slices.get(bin);
+    if (!arr) slices.set(bin, (arr = []));
+    arr.push({ ms: Math.max(0, x.ms), w: !slowest || slowest.has(i) ? 1 : spread });
   }
   // a weighed percentile: the first latency by which `q` of the weight is done
   const at = (xs: { ms: number; w: number }[], q: number) => {

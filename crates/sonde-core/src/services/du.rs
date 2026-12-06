@@ -601,20 +601,38 @@ pub async fn scan_inner(
     Ok(report)
 }
 
+fn safe_segment(raw: &str) -> String {
+    use sha1::Digest;
+    let plain = !raw.is_empty()
+        && raw != "."
+        && raw != ".."
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if plain {
+        raw.to_string()
+    } else {
+        format!(
+            "h-{}",
+            hex::encode(&sha1::Sha1::digest(raw.as_bytes())[..8])
+        )
+    }
+}
+
 fn cache_file(s: &Sonde, ep: &str, b: &str, p: &str) -> PathBuf {
     use sha1::Digest;
     let h = hex::encode(&sha1::Sha1::digest(p.as_bytes())[..8]);
     s.paths()
         .scan_cache()
-        .join(ep)
-        .join(b)
+        .join(safe_segment(ep))
+        .join(safe_segment(b))
         .join(format!("{h}.json"))
 }
 
 pub fn save_cache(s: &Sonde, r: &DuReport) -> Result<PathBuf, String> {
     let f = cache_file(s, &r.endpoint, &r.bucket, &r.prefix);
     std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
-    reqlog::private::write(&f, serde_json::to_vec_pretty(r).map_err(|e| e.to_string())?)
+    reqlog::private::replace(&f, serde_json::to_vec_pretty(r).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     Ok(f)
 }
@@ -933,5 +951,29 @@ mod tests {
         let f = findings(&r);
         assert_eq!(f[0], "b holds no bytes in current objects.");
         assert!(f[1].contains("were not counted"), "{f:?}");
+    }
+
+    #[test]
+    fn cache_file_never_escapes_scan_cache_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Sonde::open(crate::Paths::rooted(dir.path())).unwrap();
+        let root = s.paths().scan_cache();
+        for (ep, bucket) in [
+            ("..", "../../etc/passwd"),
+            ("prod", "/tmp/evil"),
+            ("a/b", "c\\d"),
+            (".", ".."),
+        ] {
+            let p = cache_file(&s, ep, bucket, "prefix/");
+            assert!(
+                p.starts_with(&root),
+                "{p:?} escaped scan_cache {root:?} for ep={ep:?}, bucket={bucket:?}"
+            );
+            assert!(
+                !p.components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir)),
+                "{p:?} contains parent traversal"
+            );
+        }
     }
 }

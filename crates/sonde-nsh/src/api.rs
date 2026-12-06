@@ -140,10 +140,12 @@ impl Sonde {
                 role_arn: i
                     .role_arn
                     .clone()
+                    .filter(|s| !s.trim().is_empty())
                     .ok_or_else(|| err_msg("a role ARN is required"))?,
                 token_file: i
                     .token_file
                     .clone()
+                    .filter(|s| !s.trim().is_empty())
                     .ok_or_else(|| err_msg("a token file is required"))?
                     .into(),
                 session_name: None,
@@ -152,6 +154,7 @@ impl Sonde {
                 command: i
                     .command
                     .clone()
+                    .filter(|s| !s.trim().is_empty())
                     .ok_or_else(|| err_msg("a command is required"))?,
             },
             "anonymous" => CredentialSource::Anonymous,
@@ -586,7 +589,24 @@ impl Sonde {
         } else {
             ("json", serde_json::to_vec_pretty(&r).unwrap_or_default())
         };
-        write_export(&format!("du-{}-{}.{ext}", r.bucket, stamp()), &body)
+        let safe_bucket: String = r
+            .bucket
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(64)
+            .collect();
+        let safe_bucket = if safe_bucket.is_empty() {
+            "bucket".to_string()
+        } else {
+            safe_bucket
+        };
+        write_export(&format!("du-{safe_bucket}-{}.{ext}", stamp()), &body)
     }
 
     // --- layouts ---------------------------------------------------------------------------

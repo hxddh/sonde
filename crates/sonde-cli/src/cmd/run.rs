@@ -109,15 +109,7 @@ async fn listen(
         eprintln!("warning: sonde takes requests from other machines on {addr}");
     }
     let mut started = start(s, rec, addr, None, allow_remote).await?;
-    // Ctrl-C is sonde's before it says so: the handler is installed at the
-    // future's first poll, and one sent between "Ctrl-C stops" and that poll
-    // would kill sonde with its run unfinished
-    let mut stop = std::pin::pin!(tokio::signal::ctrl_c());
-    let stopped = tokio::select! {
-        biased;
-        r = &mut stop => { r?; true }
-        _ = std::future::ready(()) => false,
-    };
+    let mut stop = Stop::listen();
     let (set, unset) = started.proxy.env();
     eprintln!(
         "sonde is listening on {}. Point the application at it:\n",
@@ -127,12 +119,22 @@ async fn listen(
         eprintln!("  unset {k}");
     }
     for (k, v) in &set {
-        eprintln!("  export {k}={v}");
+        let plain = !v.is_empty()
+            && v.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(b, b'/' | b'.' | b':' | b'_' | b'-' | b'+' | b'=')
+            });
+        if plain {
+            eprintln!("  export {k}={v}");
+        } else {
+            let quoted = v.replace('\'', "'\\''");
+            eprintln!("  export {k}='{quoted}'");
+        }
     }
     eprintln!("\nCtrl-C stops.\n");
     let printer = follow(&started.log, false);
-    if !stopped {
-        stop.await?;
+    if stop.signal().is_none() {
+        let _ = stop.0.changed().await;
     }
     printer.abort();
     // requests still in flight are recorded before the file is read and packed
@@ -183,27 +185,28 @@ struct Stop(tokio::sync::watch::Receiver<i32>);
 impl Stop {
     fn listen() -> Stop {
         let (tx, rx) = tokio::sync::watch::channel(0);
-        tokio::spawn(async move {
-            #[cfg(unix)]
-            {
-                use tokio::signal::unix::{SignalKind, signal};
-                let (Ok(mut int), Ok(mut term)) = (
-                    signal(SignalKind::interrupt()),
-                    signal(SignalKind::terminate()),
-                ) else {
-                    return;
-                };
-                loop {
-                    let n = tokio::select! {
-                        _ = int.recv() => 2,
-                        _ = term.recv() => 15,
-                    };
-                    if tx.send(n).is_err() {
-                        return;
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            if let (Ok(mut int), Ok(mut term)) = (
+                signal(SignalKind::interrupt()),
+                signal(SignalKind::terminate()),
+            ) {
+                tokio::spawn(async move {
+                    loop {
+                        let n = tokio::select! {
+                            _ = int.recv() => 2,
+                            _ = term.recv() => 15,
+                        };
+                        if tx.send(n).is_err() {
+                            return;
+                        }
                     }
-                }
+                });
             }
-            #[cfg(not(unix))]
+        }
+        #[cfg(not(unix))]
+        tokio::spawn(async move {
             while tokio::signal::ctrl_c().await.is_ok() {
                 if tx.send(2).is_err() {
                     return;

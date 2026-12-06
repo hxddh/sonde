@@ -70,7 +70,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
     let ep = super::endpoint_to_record(s, a.endpoint.first().map(String::as_str)).await?;
     let base = s.client(&ep)?;
     let prefix = match &a.prefix {
-        Some(p) => rp::normalize_prefix(p).map_err(|e| anyhow::anyhow!(e))?,
+        Some(p) => rp::normalize_prefix(p).map_err(super::usage)?,
         None => rp::default_prefix(),
     };
     let opts = ReplayOptions {
@@ -241,7 +241,7 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
     use sonde_analysis::replay::{self as rp, ReplayOptions};
     let (asked, original) = super::runs::open(s, &a.file)?;
     let prefix = match &a.prefix {
-        Some(p) => rp::normalize_prefix(p).map_err(|e| anyhow::anyhow!(e))?,
+        Some(p) => rp::normalize_prefix(p).map_err(super::usage)?,
         None => rp::default_prefix(),
     };
     let opts = ReplayOptions {

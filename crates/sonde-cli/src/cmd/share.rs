@@ -166,14 +166,16 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
         }
     };
     // written whole beside it, then put in its place: a page that could not be made leaves nothing
-    let part = PathBuf::from(format!("{}.part", out.display()));
-    let written = std::fs::File::create(&part).and_then(|page| {
-        sonde_analysis::share::write_page(&run, full, &prices, compare.as_ref(), page)
-    });
-    if let Err(e) = written.and_then(|()| std::fs::rename(&part, &out)) {
-        let _ = std::fs::remove_file(&part);
-        return Err(e.into());
-    }
+    let parent = out
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let mut part = tempfile::Builder::new()
+        .prefix(".sonde-share-")
+        .suffix(".part")
+        .tempfile_in(parent)?;
+    sonde_analysis::share::write_page(&run, full, &prices, compare.as_ref(), part.as_file_mut())?;
+    part.persist(&out).map_err(|e| e.error)?;
     eprintln!(
         "Wrote {} — one file: open it in a browser, or send it as you would the run",
         out.display()

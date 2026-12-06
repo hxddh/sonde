@@ -748,6 +748,9 @@ fn edit_of(path: &str, identity: &str) -> Result<Option<sonde_analysis::fixedit:
 /// baseline as it is written (one with none yet: as `check --init` sets it).
 type TomlPlan = (PathBuf, Option<String>, String, bool);
 fn toml_plan_of(path: &str) -> Result<Option<TomlPlan>, String> {
+    if origin(path) == Origin::Elsewhere {
+        return Ok(None);
+    }
     let Some(header) = header_of(Path::new(path)) else {
         return Ok(None);
     };
@@ -804,8 +807,7 @@ fn toml_plan_of(path: &str) -> Result<Option<TomlPlan>, String> {
         .filter(|p| p.is_file());
     // (a run that cannot be a baseline, a file from elsewhere, is held to
     // the one the program is given later)
-    let settable = own_run(path).is_ok()
-        || opened_in_place(&sonde().paths().runs(), Path::new(path)).is_some();
+    let settable = baseline_name(&sonde().paths().runs(), path).is_ok();
     let held = match &base {
         None if settable => sonde_analysis::program::Held::Set,
         _ => sonde_analysis::program::Held::Baseline,
@@ -1956,7 +1958,17 @@ fn shell_exports(set: &[(String, String)], unset: &[String]) -> String {
         s.push_str(&format!("unset {k}\n"));
     }
     for (k, v) in set {
-        s.push_str(&format!("export {k}={v}\n"));
+        let plain = !v.is_empty()
+            && v.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(b, b'/' | b'.' | b':' | b'_' | b'-' | b'+' | b'=')
+            });
+        if plain {
+            s.push_str(&format!("export {k}={v}\n"));
+        } else {
+            let quoted = v.replace('\'', "'\\''");
+            s.push_str(&format!("export {k}='{quoted}'\n"));
+        }
     }
     s
 }
@@ -2042,7 +2054,11 @@ async fn try_under(
     output: &Callback<JsonValue>,
 ) -> Result<JsonValue, String> {
     use std::sync::atomic::Ordering::SeqCst;
-    if RUNNING.lock().is_some() || RECORDING.lock().is_some() || TRYING.swap(true, SeqCst) {
+    if LAUNCHING.load(SeqCst)
+        || RUNNING.lock().is_some()
+        || RECORDING.lock().is_some()
+        || TRYING.swap(true, SeqCst)
+    {
         return Err(busy());
     }
     struct Trying;
@@ -2490,7 +2506,7 @@ impl Runs {
 
     /// Starts recording: a local endpoint forwarding to `endpoint`, refusing
     /// what `policy` (`allow`, `no-delete`, `read-only`; empty:
-    /// no-delete) forbids. What to point an application at, and the run file.
+    /// allow) forbids. What to point an application at, and the run file.
     pub async fn start(endpoint: String, policy: String) -> Result<JsonValue, String> {
         begin(endpoint, policy, None, None, None).await
     }
@@ -2541,11 +2557,14 @@ impl Runs {
         #[args(event)] output: Callback<JsonValue>,
     ) -> Result<JsonValue, String> {
         let (command, cwd, endpoint) = again_in(&sonde().paths().runs(), &path, &confirmed)?;
+        let policy = header_of(Path::new(&path))
+            .and_then(|h| h.policy)
+            .unwrap_or_else(|| "allow".into());
         let (code, path) = run_recorded(
             &command,
             cwd.as_deref(),
             endpoint,
-            "allow".into(),
+            policy,
             cols,
             rows,
             &output,
@@ -3154,6 +3173,11 @@ impl Runs {
     /// lines of the later run's findings. `{ from, to, files: [{ path, old,
     /// new, notes: [{ line, text }] }], more }`.
     pub async fn code_change(before: String, after: String) -> Result<JsonValue, String> {
+        if origin(&after) == Origin::Elsewhere {
+            return Err(err_msg(
+                "code change is only shown for runs recorded on this machine",
+            ));
+        }
         tokio::task::spawn_blocking(move || code_change_of(&before, &after))
             .await
             .map_err(err_msg)?
@@ -3438,6 +3462,9 @@ impl Runs {
         if RECORDING.lock().as_ref().is_some_and(|r| r.path == p) {
             return Err(err_msg("this run is being recorded: stop it first"));
         }
+        if TRIAL_OF.lock().as_ref().is_some_and(|t| t == &p) {
+            return Err(err_msg("a trial of this run is running: stop it first"));
+        }
         let abs = std::path::absolute(&p).map_err(err_msg)?;
         // to the trash, which gives it back; deleted only where there is
         // no trash at all (a terminal, a test host), never because moving failed
@@ -3470,9 +3497,26 @@ impl Runs {
     }
 
     /// Opens a page sonde wrote ([`Runs::share`]) in the system's browser:
-    /// openUrl opens no `file:` address.
+    /// restricted to `.html` files inside sonde's shared directory so the
+    /// bridge can never launch arbitrary local files.
     pub async fn open_page(path: String) -> Result<(), String> {
-        let abs = std::path::absolute(Path::new(&path)).map_err(err_msg)?;
+        let shared = sonde()
+            .paths()
+            .shared()
+            .canonicalize()
+            .map_err(|_| err_msg("no shared page to open"))?;
+        let abs = Path::new(&path)
+            .canonicalize()
+            .map_err(|e| err_msg(format!("{path}: {e}")))?;
+        let is_html = abs
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("html"));
+        if !abs.starts_with(&shared) || !abs.is_file() || !is_html {
+            return Err(err_msg(
+                "only a shared HTML page written by sonde can be opened",
+            ));
+        }
         nsh_core::element::open_path(abs).await
     }
 
@@ -3964,6 +4008,18 @@ mod tests {
             });
         }
         drop(w);
+        // before being recorded by this sonde, a run from elsewhere is refused
+        assert!(
+            Runs::toml_plan(path.to_string_lossy().into_owned())
+                .await
+                .unwrap()
+                .is_null()
+        );
+        let runs_dir = sonde().paths().runs();
+        std::fs::create_dir_all(&runs_dir).unwrap();
+        let digest = sonde_analysis::index::digest_of(&path).unwrap();
+        sonde_analysis::index::note_recorded(&runs_dir, &path, digest);
+        sonde_analysis::index::note_elsewhere(&runs_dir, &path);
         let path = path.to_string_lossy().into_owned();
         let plan = Runs::toml_plan(path.clone()).await.unwrap();
         assert!(plan["before"].is_null(), "{plan:#}");

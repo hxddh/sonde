@@ -46,20 +46,25 @@ asset="sonde-$os-$arch$libc.tar.gz"
 # A major alone (34) is its newest release (34.x.y), a major and minor (34.0)
 # the newest 34.0.y; prereleases left out
 case "$version" in
-  latest | *.*.*) ;;
+  latest) ;;
   *)
     want="${version#v}"
     case "$want" in
-      *[!0-9.]* | *..* | .* | *.) fail "SONDE_VERSION=$version: a version (34.0.0), a major (34), a major and minor (34.0), or latest" ;;
-      *.*) pattern="^$(echo "$want" | sed 's/\./\\./')\.[0-9]*$" ;;
-      *) pattern="^$want\.[0-9]*\.[0-9]*$" ;;
+      *[!0-9.]* | *..* | .* | *. | *.*.*.*) fail "SONDE_VERSION=$version: a version (34.0.0), a major (34), a major and minor (34.0), or latest" ;;
+      *.*.*) version="$want" ;;
+      *)
+        case "$want" in
+          *.*) pattern="^$(echo "$want" | sed 's/\./\\./')\.[0-9]*$" ;;
+          *) pattern="^$want\.[0-9]*\.[0-9]*$" ;;
+        esac
+        auth=""
+        [ -z "${GH_TOKEN:-}" ] || auth="Authorization: Bearer $GH_TOKEN"
+        version="$(curl --proto '=https' --tlsv1.2 -fsSL ${auth:+-H "$auth"} "https://api.github.com/repos/$repo/releases?per_page=100" |
+          sed -n 's/.*"tag_name": *"v\{0,1\}\([0-9][0-9.]*\)".*/\1/p' | grep "$pattern" |
+          sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" || version=""
+        [ -n "$version" ] || fail "no release of sonde $want found"
+        ;;
     esac
-    auth=""
-    [ -z "${GH_TOKEN:-}" ] || auth="Authorization: Bearer $GH_TOKEN"
-    version="$(curl -fsSL ${auth:+-H "$auth"} "https://api.github.com/repos/$repo/releases?per_page=100" |
-      sed -n 's/.*"tag_name": *"v\{0,1\}\([0-9][0-9.]*\)".*/\1/p' | grep "$pattern" |
-      sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" || version=""
-    [ -n "$version" ] || fail "no release of sonde $want found"
     ;;
 esac
 if [ "$version" = latest ]; then
@@ -74,8 +79,8 @@ trap 'rm -rf "$tmp"' EXIT
 fetch() {
   a="$1"
   echo "downloading $base/$a"
-  curl -fsSL "$base/$a" -o "$tmp/$a" || fail "could not download $base/$a"
-  curl -fsSL "$base/$a.sha256" -o "$tmp/$a.sha256" || fail "could not download $base/$a.sha256"
+  curl --proto '=https' --tlsv1.2 -fsSL "$base/$a" -o "$tmp/$a" || fail "could not download $base/$a"
+  curl --proto '=https' --tlsv1.2 -fsSL "$base/$a.sha256" -o "$tmp/$a.sha256" || fail "could not download $base/$a.sha256"
   expected="$(cut -d' ' -f1 "$tmp/$a.sha256")"
   if command -v sha256sum >/dev/null 2>&1; then actual="$(sha256sum "$tmp/$a" | cut -d' ' -f1)"; else actual="$(shasum -a 256 "$tmp/$a" | cut -d' ' -f1)"; fi
   [ "$expected" = "$actual" ] || fail "checksum mismatch: expected $expected, got $actual"
@@ -86,7 +91,7 @@ fetch() {
   verify="${SONDE_VERIFY:-auto}"
   if [ "$verify" != 0 ]; then
     if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-      gh attestation verify "$tmp/$a" --repo "$repo" >/dev/null ||
+      gh attestation verify "$tmp/$a" --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" >/dev/null ||
         fail "$a has no build provenance from $repo (gh attestation verify failed)"
       echo "verified: $a was built by $repo's release workflow"
     elif [ "$verify" = 1 ]; then

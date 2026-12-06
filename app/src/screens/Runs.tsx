@@ -387,7 +387,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const trialNote = (v: () => RunView) => (
     <If when={v().trial}>
       {(x) => (
-        <Notice testID="trial-note" icon="flask-conical" text={trialSaid(v(), program(v().header.command) ?? x().of, scenarioLabel(x().scenario))}>
+        <Notice testID="trial-note" icon="flask-conical" text={trialSaid(v(), program(v().header.command) ?? x().of ?? "", scenarioLabel(x().scenario))}>
           <If when={x().clean}>
             <Button small variant="outline" icon="chevron-left" label={t("trial.openClean")} onPress={() => open(x().clean!)} testID="trial-open-clean" />
           </If>
@@ -640,7 +640,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const again = async (confirmed: Confirmed | null) => {
     const h = view()?.header;
     if (!h?.command) return;
-    if (!endpoints().some((e) => e.id === h.endpoint) && !(await startDemo())) return;
+    if (!endpoints().some((e) => e.id === h.endpoint) && (h.endpoint !== "demo" || !(await startDemo()))) return;
     runAgain({ path: props.path, confirmed, onAsk: (ask) => askAgain.set(ask) }, h.command, h.endpoint, h.cwd);
   };
   const actions = () => (
@@ -709,7 +709,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // version looked at every second or so while the window is there (a stat, never a read), and once it is another
   // that has stayed so and is whole, the run read again in place — where the reader is at rest; else said, with
   // its Reload. (The app's own run, recorded now, grows by its tick; one it finished does not change.)
-  const follows = () => !live() && (!!view()?.external || !!info()?.elsewhere || !info());
+  const follows = () => !live() && !view()?.trial && (!!view()?.external || !!info()?.elsewhere || !info());
   /** Nothing chosen, narrowed, grouped or open over the run: reading it again moves nothing under its reader. */
   const atRest = () => !filtered() && !inspecting() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
   /** The file is another than the view's, and not read again yet: said, with its Reload. */
@@ -947,7 +947,11 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   );
 }
 
-const windowId = (path: string) => `run-${fileName(path)}`;
+const windowId = (path: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < path.length; i++) h = Math.imul(h ^ path.charCodeAt(i), 16777619);
+  return `run-${fileName(path)}-${(h >>> 0).toString(36)}`;
+};
 
 /** Opens a run in a window of its own, or brings its window forward: one
  * window per run, titled as the run is named everywhere. */

@@ -253,9 +253,7 @@ pub struct RunWriter {
     out: Arc<Mutex<Out>>,
     queue: Arc<Queue>,
     thread: Option<std::thread::JoinHandle<()>>,
-    /// The recording ended ([`RunWriter::seal`]): a request sent after is
-    /// not written, and counted in `late`.
-    sealed: std::sync::atomic::AtomicBool,
+    /// Requests sent after [`RunWriter::seal`]: not written.
     late: std::sync::atomic::AtomicU64,
 }
 
@@ -296,6 +294,8 @@ struct Jobs {
     idle: bool,
     /// A flush was asked: the batch is written now.
     now: bool,
+    /// The recording ended ([`RunWriter::seal`]): no further records are queued.
+    sealed: bool,
     /// Dropped: what is left is written, and the thread ends.
     closed: bool,
     /// The thread ended: nothing sent is written.
@@ -394,15 +394,26 @@ impl Out {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Enqueue {
+    Queued,
+    Sealed,
+    Gone,
+}
+
 impl Queue {
     /// Hands a job to the writer thread: whether it took it.
-    fn send(&self, job: Job) -> bool {
+    fn send(&self, job: Job) -> Enqueue {
         let mut q = self.jobs.lock();
-        while q.sent.len() >= QUEUED && !q.gone {
+        let request = matches!(job, Job::Record(_));
+        while q.sent.len() >= QUEUED && !q.gone && !(request && q.sealed) {
             self.room.wait(&mut q);
         }
+        if request && q.sealed {
+            return Enqueue::Sealed;
+        }
         if q.gone {
-            return false;
+            return Enqueue::Gone;
         }
         let flush = matches!(job, Job::Flush(_));
         q.sent.push(job);
@@ -411,7 +422,7 @@ impl Queue {
             q.idle = false;
             self.work.notify_one();
         }
-        true
+        Enqueue::Queued
     }
 
     /// The jobs of the next batch: what is sent within [`FLUSH_EVERY`] of
@@ -516,7 +527,6 @@ impl RunWriter {
             out,
             queue,
             thread: Some(thread),
-            sealed: Default::default(),
             late: Default::default(),
         })
     }
@@ -526,7 +536,8 @@ impl RunWriter {
     /// packed and put elsewhere by then, but counted ([`RunWriter::late`]).
     /// The program's output is still written.
     pub fn seal(&self) {
-        self.sealed.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.queue.jobs.lock().sealed = true;
+        self.queue.room.notify_all();
     }
 
     /// The requests that finished after [`RunWriter::seal`]: not in the run.
@@ -579,18 +590,20 @@ impl RunWriter {
     /// stopped) is a request not written.
     fn send(&self, job: Job) -> bool {
         let request = matches!(job, Job::Record(_));
-        if request && self.sealed.load(std::sync::atomic::Ordering::SeqCst) {
-            self.late.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            return false;
+        match self.queue.send(job) {
+            Enqueue::Queued => true,
+            Enqueue::Sealed => {
+                self.late.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                false
+            }
+            Enqueue::Gone => {
+                let mut out = self.out.lock();
+                out.lost += request as u64;
+                out.why
+                    .get_or_insert_with(|| "the run's writer stopped".into());
+                false
+            }
         }
-        if self.queue.send(job) {
-            return true;
-        }
-        let mut out = self.out.lock();
-        out.lost += request as u64;
-        out.why
-            .get_or_insert_with(|| "the run's writer stopped".into());
-        false
     }
 }
 
@@ -1012,10 +1025,11 @@ impl RunFile {
         from: u64,
         mut calls: Option<&mut Calls>,
     ) -> std::io::Result<u64> {
+        const READ_CHUNK_MAX: u64 = 64 * 1024 * 1024;
         let mut f = std::fs::File::open(path)?;
         f.seek(SeekFrom::Start(from))?;
         let mut buf = Vec::new();
-        f.read_to_end(&mut buf)?;
+        f.take(READ_CHUNK_MAX).read_to_end(&mut buf)?;
         let Some(end) = buf.iter().rposition(|&b| b == b'\n') else {
             return Ok(from);
         };
@@ -1182,10 +1196,10 @@ impl RunFile {
 }
 
 /// The call ids a lean run took out of its records ([`take_call`]), by
-/// their hash: the id of the record that had it while it is its call's only
-/// attempt, none once a second put it back.
+/// their hash: the id (and last-seen index) of the record that had it while
+/// it is its call's only attempt, none once a second put it back.
 #[derive(Default, Debug)]
-pub struct Calls(std::collections::HashMap<u64, Option<u64>>);
+pub struct Calls(std::collections::HashMap<u64, Option<(u64, usize)>>);
 
 /// A call's id where a lean read puts it back: its hash, the same on each
 /// of its attempts (an id is only ever compared), with no id's text held.
@@ -1209,7 +1223,7 @@ fn paired(records: &mut [Record], calls: Vec<Vec<u64>>, live: bool) -> Calls {
         .collect();
     drop(sorted);
     let mut out = Calls::default();
-    for (r, &h) in records.iter_mut().zip(calls.iter().flatten()) {
+    for (idx, (r, &h)) in records.iter_mut().zip(calls.iter().flatten()).enumerate() {
         if h == 0 {
             continue;
         }
@@ -1218,8 +1232,8 @@ fn paired(records: &mut [Record], calls: Vec<Vec<u64>>, live: bool) -> Calls {
             put_call(r, &call_of(h));
         }
         if live {
-            // (by record id: the places change as records are put in order)
-            out.0.insert(h, (!paired).then_some(r.id));
+            // (by record id, with index hint: places may change when sorted)
+            out.0.insert(h, (!paired).then_some((r.id, idx)));
         }
     }
     out
@@ -1240,13 +1254,15 @@ impl Calls {
         let id = &call_of(hash);
         match self.0.entry(hash) {
             std::collections::hash_map::Entry::Vacant(v) => {
-                v.insert(Some(r.id));
+                v.insert(Some((r.id, before.len())));
             }
             std::collections::hash_map::Entry::Occupied(mut o) => {
-                if let Some(first) = o.get_mut().take()
-                    && let Some(f) = before.iter_mut().find(|f| f.id == first)
-                {
-                    put_call(f, id);
+                if let Some((first, hint)) = o.get_mut().take() {
+                    if let Some(f) = before.get_mut(hint).filter(|f| f.id == first) {
+                        put_call(f, id);
+                    } else if let Some(f) = before.iter_mut().find(|f| f.id == first) {
+                        put_call(f, id);
+                    }
                 }
                 put_call(r, id);
             }

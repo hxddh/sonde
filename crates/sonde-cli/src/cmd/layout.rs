@@ -158,10 +158,10 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &LayoutArgs) -> anyhow::Result<i
         .as_deref()
         .map(|t| chrono::DateTime::parse_from_rfc3339(t).map(|d| d.with_timezone(&chrono::Utc)))
         .transpose()
-        .map_err(|e| anyhow::anyhow!("--at: {e}"))?;
+        .map_err(|e| super::usage(format!("--at: {e}")))?;
     let kind = kind
         .as_deref()
-        .map(|k| Lf::from_id(k).ok_or_else(|| anyhow::anyhow!("--kind {k}: unknown")))
+        .map(|k| Lf::from_id(k).ok_or_else(|| super::usage(format!("--kind {k}: unknown"))))
         .transpose()?;
     let layouts: Vec<Layout> = if let Some(d) = dir {
         let src = decoders::DirSource::new(d);
@@ -175,6 +175,9 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &LayoutArgs) -> anyhow::Result<i
                 .collect()
         };
         let Some(targets) = targets(kind, prefix, found) else {
+            if matches!(format, Format::Json) {
+                output::print_json(&Vec::<Layout>::new());
+            }
             return Ok(4);
         };
         let mut v = vec![];
@@ -186,7 +189,7 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &LayoutArgs) -> anyhow::Result<i
         let ep = super::endpoint(s, endpoint.as_deref())?;
         let b = bucket
             .clone()
-            .ok_or_else(|| anyhow::anyhow!("--bucket (or --dir)"))?;
+            .ok_or_else(|| super::usage("--bucket (or --dir)"))?;
         let found = if kind == Some(Lf::Generic) {
             Vec::new()
         } else {
@@ -202,6 +205,9 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &LayoutArgs) -> anyhow::Result<i
                 .collect()
         };
         let Some(targets) = targets(kind, prefix, found) else {
+            if matches!(format, Format::Json) {
+                output::print_json(&Vec::<Layout>::new());
+            }
             return Ok(4);
         };
         let mut v = vec![];
@@ -221,6 +227,9 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &LayoutArgs) -> anyhow::Result<i
         eprintln!(
             "no known layout under {prefix:?}; --kind generic shows the write cadence of any prefix"
         );
+        if matches!(format, Format::Json) {
+            output::print_json(&layouts);
+        }
         return Ok(4);
     }
     match format {

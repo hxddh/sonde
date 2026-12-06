@@ -311,15 +311,15 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
                 println!("the dry run listed no upload older than {min} days: nothing to abort");
                 return Ok(0);
             }
-            let r: mpu::MpuReport = serde_json::from_value(
-                super::wait(s, &mpu::scan(s, &ep, &t.bucket, &t.prefix), true).await?,
-            )?;
-            let chosen: Vec<mpu::UploadRow> = r
-                .uploads
-                .into_iter()
-                .filter(|u| u.age_days.unwrap_or(0.0) > min)
-                .collect();
             let Some(plan) = confirmed else {
+                let r: mpu::MpuReport = serde_json::from_value(
+                    super::wait(s, &mpu::scan(s, &ep, &t.bucket, &t.prefix), true).await?,
+                )?;
+                let chosen: Vec<mpu::UploadRow> = r
+                    .uploads
+                    .into_iter()
+                    .filter(|u| u.age_days.unwrap_or(0.0) > min)
+                    .collect();
                 let plan = mpu::plan_abort(s, &ep, &t.bucket, &chosen);
                 let kept = keep(s, &scope, &plan)?;
                 if chosen.is_empty() {
@@ -333,15 +333,23 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
             // each upload it listed, as it listed it, else nothing is aborted:
             // [`exec::run`] reads them again before the first request
             print_items(&plan);
-            let unlisted = chosen
-                .iter()
-                .filter(|u| {
-                    !plan
-                        .items
-                        .iter()
-                        .any(|i| i.key == u.key && i.id.as_deref() == Some(u.upload_id.as_str()))
-                })
-                .count();
+            let unlisted = match super::wait(s, &mpu::scan(s, &ep, &t.bucket, &t.prefix), true)
+                .await
+                .ok()
+                .and_then(|v| serde_json::from_value::<mpu::MpuReport>(v).ok())
+            {
+                Some(r) => r
+                    .uploads
+                    .into_iter()
+                    .filter(|u| {
+                        u.age_days.unwrap_or(0.0) > min
+                            && !plan.items.iter().any(|i| {
+                                i.key == u.key && i.id.as_deref() == Some(u.upload_id.as_str())
+                            })
+                    })
+                    .count(),
+                None => 0,
+            };
             let o = exec::run(s, plan).await?;
             println!("aborted {}, failed {}", o.succeeded, o.failed);
             for e in &o.errors {

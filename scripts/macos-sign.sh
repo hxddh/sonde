@@ -17,17 +17,20 @@ if [ -z "${MACOS_CERTIFICATE_P12:-}" ]; then
   codesign --verify --verbose "$app"
   exit 0
 fi
+umask 077
 keychain="$RUNNER_TEMP/sonde-signing.keychain-db"
+cert="$RUNNER_TEMP/cert.p12"
+trap 'rm -f "$cert"' EXIT
 password="$(uuidgen)"
 security create-keychain -p "$password" "$keychain"
 security set-keychain-settings -lut 21600 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
-echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$cert"
+security import "$cert" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
 security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
 # shellcheck disable=SC2046 # the keychains, one word each
 security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-rm -f "$RUNNER_TEMP/cert.p12"
+rm -f "$cert"
 
 sign() {
   codesign --force --options runtime --timestamp --sign "$MACOS_SIGNING_IDENTITY" "$@"

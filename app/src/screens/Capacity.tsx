@@ -66,9 +66,11 @@ export function Capacity() {
   // why the first scan gave nothing: said in place, with Try again
   const failure = signal<string | null>(null);
   let job: string | null = null;
+  let gone = false;
   // the place (endpoint, bucket, prefix) the scan under way is of
   let scanning: string | null = null;
   cleanup(() => {
+    gone = true;
     if (job) api.cancelJob(job);
   });
   const load = () => {
@@ -92,24 +94,24 @@ export function Capacity() {
     let mine: string | null = null;
     try {
       mine = await api.duScan(ep, b, p, mpu());
-      // the place left while the scan started: it does not run on unseen
-      if (shown !== of) api.cancelJob(mine);
+      // the place left (or screen unmounted) while the scan started: it does not run on unseen
+      if (gone || shown !== of) api.cancelJob(mine);
       else {
         job = mine;
-        const r = await watch<DuReport>(mine, (e) => e.type === "Progress" && shown === of && progress.set(`${core(e.progress.messageText, e.progress.message)} · ${bytes(e.progress.bytes)}`));
+        const r = await watch<DuReport>(mine, (e) => e.type === "Progress" && !gone && shown === of && progress.set(`${core(e.progress.messageText, e.progress.message)} · ${bytes(e.progress.bytes)}`));
         remember(ep, b, p, { size: r });
         // the answer of a place since left is kept for it, not shown here
-        if (shown === of) result.set(r);
+        if (!gone && shown === of) result.set(r);
       }
     } catch (e) {
       const err = asError(e);
       // over a report already shown, a toast; with nothing to show, the reason in its place
-      if (err.kind !== "cancelled" && shown === of) result() ? report(e) : failure.set(err.message);
+      if (!gone && err.kind !== "cancelled" && shown === of) result() ? report(e) : failure.set(err.message);
     }
     if (scanning !== of) return;
     if (job === mine) job = null;
     scanning = null;
-    progress.set(null);
+    if (!gone) progress.set(null);
   };
   // the sheet follows the endpoint, the bucket and the prefix: another one's
   // report is never left under this one's name, nor its scan left running

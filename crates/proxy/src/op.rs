@@ -70,6 +70,50 @@ fn has<K: AsRef<str>, V>(query: &[(K, V)], name: &str) -> bool {
     query.iter().any(|(k, _)| k.as_ref() == name)
 }
 
+/// Whether `op` is a valid S3 operation for HTTP `method`: prevents a
+/// client-supplied `x-id` query marker from turning a read into a write (or
+/// vice versa) in [`classify`].
+fn method_allows(method: &str, op: &str) -> bool {
+    match method {
+        "GET" => op.starts_with("Get") || op.starts_with("List") || op == "CreateSession",
+        "HEAD" => op.starts_with("Head"),
+        "PUT" => {
+            op.starts_with("Put")
+                || op.starts_with("Upload")
+                || matches!(
+                    op,
+                    "CreateBucket" | "CopyObject" | "RenameObject" | "UpdateObjectEncryption"
+                )
+        }
+        "POST" => matches!(
+            op,
+            "DeleteObjects"
+                | "CreateMultipartUpload"
+                | "CompleteMultipartUpload"
+                | "RestoreObject"
+                | "SelectObjectContent"
+        ),
+        "DELETE" => op.starts_with("Delete") || op == "AbortMultipartUpload",
+        _ => false,
+    }
+}
+
+/// Whether `query` names more than one distinct known bucket or object
+/// subresource (e.g. `?cors&publicAccessBlock` or `?tagging&renameObject`):
+/// ambiguous under stores with differing precedence.
+pub(crate) fn has_multiple_subresources<K: AsRef<str>, V>(query: &[(K, V)]) -> bool {
+    let bucket_count = BUCKET_SUBRESOURCES
+        .iter()
+        .filter(|(k, _)| has(query, k))
+        .count()
+        + ["delete", "uploads", "versions", "location", "session"]
+            .iter()
+            .filter(|k| has(query, k))
+            .count();
+    let object_count = OBJECT_SUBRESOURCES.iter().filter(|k| has(query, k)).count();
+    bucket_count > 1 || object_count > 1
+}
+
 /// The operation name, as the S3 API reference spells it.
 pub fn classify<K: AsRef<str>, V: AsRef<str>>(
     method: &str,
@@ -121,13 +165,14 @@ pub fn classify<K: AsRef<str>, V: AsRef<str>>(
                     .any(|(k, _)| OBJECT_SUBRESOURCES.contains(&k.as_ref())) =>
         {
             // a subresource sonde does not know: the SDKs' own marker, when
-            // it names an operation sonde does, or none (never the plain
-            // read, write or delete it would otherwise look like)
+            // it names an operation sonde does and matches the HTTP method,
+            // or none (never the plain read, write or delete it would
+            // otherwise look like)
             let marked = query
                 .iter()
                 .find(|(k, _)| k.as_ref() == "x-id")
                 .map(|(_, v)| v.as_ref().to_string())
-                .filter(|n| operation_names().contains(n));
+                .filter(|n| operation_names().contains(n) && method_allows(method, n));
             return marked.unwrap_or_else(|| "Unknown".to_string());
         }
         (Some(_), Some(_)) => match method {
@@ -435,5 +480,49 @@ mod tests {
         // a rename takes its source's key away; re-encrypting keeps the data
         assert!(is_destructive("RenameObject"));
         assert!(!is_destructive("UpdateObjectEncryption"));
+    }
+
+    #[test]
+    fn x_id_cannot_cross_methods_and_multi_subresources_are_detected() {
+        let none: &[(String, String)] = &[];
+        assert_eq!(
+            classify(
+                "GET",
+                Some("b"),
+                Some("k"),
+                &q(&["foo=1", "x-id=PutObject"]),
+                none
+            ),
+            "Unknown"
+        );
+        assert_eq!(
+            classify(
+                "HEAD",
+                Some("b"),
+                Some("k"),
+                &q(&["foo=1", "x-id=PutObject"]),
+                none
+            ),
+            "Unknown"
+        );
+        assert_eq!(
+            classify(
+                "POST",
+                Some("b"),
+                Some("k"),
+                &q(&["foo=1", "x-id=DeleteObject"]),
+                none
+            ),
+            "Unknown"
+        );
+        assert!(has_multiple_subresources(&q(&[
+            "cors",
+            "publicAccessBlock"
+        ])));
+        assert!(has_multiple_subresources(&q(&["tagging", "renameObject"])));
+        assert!(has_multiple_subresources(&q(&["tagging", "legal-hold"])));
+        assert!(has_multiple_subresources(&q(&["uploads", "delete"])));
+        assert!(!has_multiple_subresources(&q(&["tagging", "versionId=1"])));
+        assert!(!has_multiple_subresources(&q(&["cors", "cors"])));
     }
 }

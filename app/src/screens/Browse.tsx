@@ -7,7 +7,7 @@ import { isAvailable } from "nsh/desktop";
 import { bytes, count, date } from "../format";
 import { t } from "../i18n";
 import { core } from "../phrases";
-import { api, Listing, watch } from "../native";
+import { api, asError, Listing, watch } from "../native";
 import { bucket, copy, endpoint, notify, offerCommands, type PlaceCommand, prefix, report } from "../store";
 import { KeyVersions } from "./Versions";
 import type { Entry, ObjectDetail } from "../types";
@@ -238,6 +238,7 @@ function Objects(props: { /** an object chosen: its inspector, on its versions w
       searchState.set(null);
       searchHits.set(null);
       loading.set(false);
+      loadingAll.set(false);
       failure.set(null);
     });
     // the row chosen was the place before's
@@ -261,7 +262,7 @@ function Objects(props: { /** an object chosen: its inspector, on its versions w
     try {
       await l.loadMore();
     } catch (e) {
-      failed = report(e).message;
+      if (listing() === l) failed = report(e).message;
     }
     if (reading === l) {
       reading = null;
@@ -272,7 +273,7 @@ function Objects(props: { /** an object chosen: its inspector, on its versions w
           failure.set(failed);
         });
     }
-    version.update((v) => v + 1);
+    if (listing() === l) version.update((v) => v + 1);
   }
 
   // the rows held: read once per change, whatever asks (the table, its cells)
@@ -306,10 +307,12 @@ function Objects(props: { /** an object chosen: its inspector, on its versions w
     try {
       await l.loadAll(1_000_000);
     } catch (e) {
-      report(e);
+      if (listing() === l) report(e);
     }
-    loadingAll.set(false);
-    version.update((v) => v + 1);
+    if (listing() === l) {
+      loadingAll.set(false);
+      version.update((v) => v + 1);
+    }
   };
   const refresh = () => {
     // the listing again, and what the tiles over it say
@@ -333,8 +336,9 @@ function Objects(props: { /** an object chosen: its inspector, on its versions w
     searchHits.set([]);
     const where = `${ep}|${b}|${prefix()}`;
     const here = () => `${endpoint()}|${bucket()}|${prefix()}` === where;
+    let job: string | null = null;
     try {
-      const job = await api.search(ep, b, prefix(), filter());
+      job = await api.search(ep, b, prefix(), filter());
       // a newer search, or the place left, while this one started: it does not run on unseen
       if (mine !== searches) return void api.cancelJob(job);
       searchJob = job;
@@ -351,7 +355,11 @@ function Objects(props: { /** an object chosen: its inspector, on its versions w
       });
       searchJob = null;
     } catch (e) {
-      if (here()) report(e);
+      if (job !== null && searchJob === job) {
+        searchJob = null;
+        if (here()) searchState.set(null);
+      }
+      if (here() && asError(e).kind !== "cancelled") report(e);
     }
   };
 

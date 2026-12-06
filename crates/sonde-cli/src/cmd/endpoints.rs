@@ -113,6 +113,9 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
             if let Some(name) = profile {
                 e.credentials = sonde_core::CredentialSource::Profile { name: name.clone() };
             }
+            if let Err(err) = e.validate() {
+                return Err(super::usage(err));
+            }
             match s.upsert_endpoint(e) {
                 Ok(v) => {
                     eprintln!(
@@ -123,7 +126,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
                 }
                 Err(e) => {
                     eprintln!("sonde: {e}");
-                    Ok(64)
+                    Ok(70)
                 }
             }
         }
@@ -140,7 +143,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
                 }
                 Err(e) => {
                     eprintln!("sonde: {e}");
-                    Ok(64)
+                    Ok(70)
                 }
             }
         }
