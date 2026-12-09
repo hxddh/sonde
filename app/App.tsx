@@ -13,7 +13,7 @@ import { StoreArea } from "./src/screens/StoreArea";
 import { type Area, area, areaOf, endpoints, go, init, openDropped, openLaunch, openLink, openSystemFiles, wouldOpen, openRun, report, shellHeight, setOverlay, settings, shellWidth, STORE_TABS } from "./src/store";
 import { openSettingsWindow, SettingsBody } from "./src/screens/SettingsWindow";
 import { Activity, activityAnchor, activityOpen, atWork, runningJobs, watchJobs } from "./src/ui/activity";
-import { BREAK, confirmAlert, FocusRest, oneAtATime, PANE, Recoverable, SidePanel, SPLIT_HANDLE, TEXT, Title, windowFace } from "./src/ui/kit";
+import { BREAK, confirmAlert, oneAtATime, PANE, Recoverable, SidePanel, SPLIT_HANDLE, TEXT, Title, windowFace } from "./src/ui/kit";
 import { rememberedSize } from "./src/ui/sizes";
 import { Palette } from "./src/ui/palette";
 import { appMenus, Sidebar, sidebarOpen, tallSidebar, Toolbar, windowMaterial } from "./src/ui/shell";
@@ -100,7 +100,6 @@ function Shell() {
       onFileDragEnter={(e) => dragging.set(wouldOpen(e.uris))}
       onFileDragLeave={() => dragging.set(null)}
     >
-      <FocusRest />
       {/* the toolbar across the window (Windows); on macOS and Linux over the place only, the sidebar running the
           window's height with its toggle (and on macOS the window's buttons) in it */}
       {tallSidebar ? null : <Toolbar open={open} />}

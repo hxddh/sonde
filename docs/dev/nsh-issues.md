@@ -100,12 +100,6 @@ Native Shell.
 - **What**: a `DataTable` column title is `flex-1`, so the chevrons sit at the column's far end.
 - **Expected**: the button beside the title, or a `headerContent` part the app can size.
 
-## A DataTable column taken from the middle leaves the titles a column off
-
-- **What**: when `columns` loses a non-last column, cells follow at once but titles keep old places for a frame or
-  more.
-- **Expected**: column state kept by `key`, not position.
-
 ## DataTable cannot open at its end, or tell where its viewport starts
 
 - **What**: `List` has `initialScrollAtEnd` and `measureScrollPosition()` (0.5.0); `DataTable` has only
@@ -137,12 +131,14 @@ Native Shell.
 - **Repro**: `<Combobox … />` first, an `<Input />` below; type in the input, `Keyboard.dismiss()`: the combobox is
   focused, its query selected (visible under `nsh test --target linux`).
 - **Expected**: no text field focused (as on macOS); `focus()` on a focusable view takes the keyboard there.
-- **sonde today**: an invisible read-only first field (`FocusRest`) per window, Linux only.
+- **sonde today**: an invisible read-only first field (`FocusRest`) in the Settings window, Linux only.
 - **At `32f1635`**: a removed view takes the focus with it (#2092), as pages and dialogs did; the triggers above
   are not removals, so `FocusRest` stays.
 - **At `v0.9.0`**: GTK no longer hands a window's first focus to a field on its own (#4267, #4266), focus left in a
-  removed subtree is blurred (#4767) and `focus()` waits for the first frame (#4096). Headless runs cannot show
-  whether the triggers above are gone: `FocusRest` stays until the Linux tour does without it.
+  removed subtree is blurred (#4767) and `focus()` waits for the first frame (#4096). Under `--target linux`
+  (Xvfb) without `FocusRest`, after Settings was opened and closed, a dialog opened and closed, and a typed field's
+  page went away, no field took the focus and a key typed nowhere: the main window's went (35.1.0, D-554).
+  Settings' goes with that window's own GTK work; then this entry moves to the resolved ones.
 
 ## `nsh test --jobs` does not help an app with Rust code
 

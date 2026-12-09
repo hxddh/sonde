@@ -199,7 +199,7 @@ export function Multipart() {
                               <Text class={`${TEXT.body} line-clamp-1`} style={{ textOverflow: "ellipsis-middle" }}>{c.text}</Text>
                             ) : (
                               <View class="flex-1 items-end justify-center">
-                                <Text class={TEXT.small}>{c.text}</Text>
+                                <Text class={`${TEXT.small} tabular-nums`}>{c.text}</Text>
                               </View>
                             )
                     }

@@ -116,6 +116,32 @@ test("Store: browse the demo bucket and show object details", async () => {
   await app.waitFor("text:x-amz-request-id");
 });
 
+test("a column the window had no room for comes back at the width it was dragged to", async () => {
+  const app = await open("../App.tsx", desktop);
+  await place(app, "endpoints");
+  await openDemo(app);
+  await place(app, "browse");
+  await app.waitFor("id:bucket-demo", { timeout: 10000 });
+  await app.press("id:bucket-demo");
+  await app.waitFor("text:README.md", { timeout: 10000 });
+  // a column's width: from the edge of the one before it to its own
+  const wide = () => app.layout("id:resize:parts")!.x - app.layout("id:resize:class")!.x;
+  await app.waitUntil(() => app.shows("id:resize:parts"));
+  const was = wide();
+  // (narrower: a wider one would reach past the table's edge, out of sight)
+  await app.drag("id:resize:parts", { x: -20, y: 0 });
+  await app.waitUntil(() => wide() <= was - 15);
+  const dragged = wide();
+  // narrow: the last-ranked columns go, whole
+  await app.setViewport(560, 600);
+  await app.waitUntil(() => !app.shows("id:resize:parts"));
+  // wide again: back, as the user left it, not at its own width
+  await app.setViewport(desktop.width, desktop.height);
+  await app.waitUntil(() => app.shows("id:resize:parts"));
+  await app.wait(200);
+  expect(wide()).toBe(dragged);
+});
+
 test("a new run is found three ways: ⌘N, File › New run, and the sidebar's Runs pressed in Runs; it says Runs once", async () => {
   const { appMenus } = await import("../src/ui/shell");
   const file = appMenus(() => {})[0].submenu;
@@ -968,6 +994,12 @@ test("the sidebar's toggle: in the sidebar's own strip on macOS and Linux, at th
     expect(app.shows("id:toolbar >> id:toggle-sidebar")).toBe(true);
     app.dispose();
   }
+});
+
+test("on Linux the main window has no hidden field for the keyboard to rest in: Tab stops only where something is", async () => {
+  const app = await open("../App.tsx", { ...desktop, platform: "linux" });
+  await app.waitFor("id:sidebar");
+  expect(app.count("id:focus-rest")).toBe(0);
 });
 
 test("an endpoint's commands are behind its ⋯, in full at rest: test, edit, remove", async () => {
