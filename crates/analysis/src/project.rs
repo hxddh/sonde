@@ -279,9 +279,12 @@ pub fn of(from: &Path) -> Result<Option<Project>, String> {
 /// Whether a run is the project's (`sonde.toml` at `toml`): of its program
 /// by name when it names one, else recorded in the project's folder or
 /// below it. Another program's run is never held to the project's `[check]`.
+/// A proxy left listening recorded before 35.1 names no folder: it is no
+/// program's, so a project of no program's name holds it.
 pub fn holds(h: &crate::run::RunHeader, toml: &Path, name: Option<&str>) -> bool {
     match name {
         Some(n) => crate::program::key_of(h).as_deref() == Some(n),
+        None if h.command.is_none() && h.cwd.is_none() => true,
         None => {
             let root = toml.parent().map(|d| d.canonicalize().unwrap_or(d.into()));
             let cwd = h

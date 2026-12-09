@@ -1592,7 +1592,9 @@ pub fn init_file(
     text.extend([
         match held_to {
             Held::Set => "baseline = \"auto\"   # the program's baseline: this run, set by --init (--set-baseline sets another)".to_string(),
-            _ => "baseline = \"auto\"   # the baseline set for the program (in the app, or --set-baseline)".to_string(),
+            Held::Baseline => "baseline = \"auto\"   # the baseline set for the program (in the app, or --set-baseline)".to_string(),
+            // a run of no program has no baseline set: `auto` would find none
+            Held::Budget => "# baseline = \"other.sonde\"   # a run to hold it to: a run of no program has no baseline set".to_string(),
         },
         "# baseline = \"https://…/main.sonde\"   # or the main branch's run, kept by CI".into(),
         String::new(),

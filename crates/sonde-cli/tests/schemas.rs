@@ -1751,6 +1751,35 @@ async fn every_json_output_is_as_its_schema_says() {
             );
         }
         assert!(was, "a finding that reads otherwise than before");
+        // `--init` of a run over the baseline its program has (the base
+        // run, with the HEADs the later one left out): `overBaseline`
+        let set = tokio::process::Command::new(env!("CARGO_BIN_EXE_sonde"))
+            .current_dir(b.path(""))
+            .env("SONDE_CONFIG_DIR", b.path("config"))
+            .env("SONDE_DATA_DIR", b.path("data"))
+            .args(["check", &etl[2], "--set-baseline"])
+            .output()
+            .await
+            .unwrap();
+        assert_eq!(set.status.code(), Some(0));
+        let toml = b.path("etl/sonde.toml");
+        let over = b
+            .json(
+                &[
+                    "check",
+                    &etl[0],
+                    "--init",
+                    "--config",
+                    toml.to_str().unwrap(),
+                    "-f",
+                    "json",
+                ],
+                0,
+            )
+            .await;
+        assert!(over["overBaseline"].is_array(), "{over}");
+        holds("check-init", &over);
+        std::fs::remove_file(&toml).unwrap();
         // what each engine's and SDK's recording shows of the plan
         for n in [
             "delta",

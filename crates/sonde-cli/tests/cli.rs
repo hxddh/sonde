@@ -3230,6 +3230,171 @@ fn check_init_says_the_baseline_s_limit() {
     let (later, toml) = init(t.path());
     assert_eq!(later, first, "held to the baseline's figures");
     assert!(toml.contains("the baseline set for the program"), "{toml}");
+    // 35.0.1 said the later run, over that baseline, passed the file it
+    // wrote; `check` then failed it. Said over, in text and JSON
+    let c = sonde_in(t.path(), t.path(), &["check", "--init", "-f", "json"]);
+    assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+    let doc: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
+    assert!(
+        doc["overBaseline"]
+            .as_array()
+            .is_some_and(|o| o.iter().any(|w| w == "requests")),
+        "{doc}"
+    );
+    std::fs::remove_file(t.path().join("sonde.toml")).unwrap();
+    let c = sonde_in(t.path(), t.path(), &["check", "--init"]);
+    assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+    assert!(
+        stderr(&c).contains("a [check] this run fails (")
+            && stderr(&c).contains("over its baseline (requests"),
+        "{}",
+        stderr(&c)
+    );
+    let c = sonde_in(t.path(), t.path(), &["check"]);
+    assert_eq!(c.status.code(), Some(1), "{}", stdout(&c));
+    assert!(stdout(&c).contains("over its baseline"), "{}", stdout(&c));
+}
+
+/// 35.0.1's `check --init` took a budget or a baseline given with it and
+/// wrote neither: the file held the next run to another than the one asked.
+#[test]
+fn check_init_refuses_a_limit_or_a_baseline_it_would_not_write() {
+    let t = tempfile::tempdir().unwrap();
+    let r = sonde_in(
+        t.path(),
+        t.path(),
+        &[&["run", "--demo", "--"][..], &one_request(t.path())].concat(),
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    for flags in [
+        &["--max-requests", "5"][..],
+        &["--max-waiting", "2s"],
+        &["--max-errors", "0"],
+        &["--max-transfer", "1GiB"],
+        &["--baseline", "auto"],
+    ] {
+        let c = sonde_in(
+            t.path(),
+            t.path(),
+            &[&["check", "--init"][..], flags].concat(),
+        );
+        assert_eq!(c.status.code(), Some(64), "{flags:?}: {}", stderr(&c));
+        assert!(
+            stderr(&c).contains(&format!("not {}: edit the file it writes", flags[0])),
+            "{}",
+            stderr(&c)
+        );
+        assert!(!t.path().join("sonde.toml").exists());
+    }
+    // --tolerance it writes
+    let c = sonde_in(t.path(), t.path(), &["check", "--init", "--tolerance", "20"]);
+    assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+    let toml = std::fs::read_to_string(t.path().join("sonde.toml")).unwrap();
+    assert!(toml.contains("tolerance = 20"), "{toml}");
+}
+
+/// 35.0.1's `--set-baseline` fetched the baseline sonde.toml names first:
+/// a store that did not answer kept the run from being made one.
+#[test]
+fn set_baseline_fetches_no_baseline() {
+    let t = tempfile::tempdir().unwrap();
+    let r = sonde_in(
+        t.path(),
+        t.path(),
+        &[&["run", "--demo", "--"][..], &one_request(t.path())].concat(),
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    std::fs::write(
+        t.path().join("sonde.toml"),
+        "[check]\nbaseline = \"https://127.0.0.1:9/main.sonde\"\n",
+    )
+    .unwrap();
+    let c = sonde_in(t.path(), t.path(), &["check", "--set-baseline"]);
+    assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+    assert!(stderr(&c).contains("baseline for `get`"), "{}", stderr(&c));
+    let c = sonde_in(
+        t.path(),
+        t.path(),
+        &[
+            "check",
+            "--set-baseline",
+            "--baseline",
+            "https://127.0.0.1:9/other.sonde",
+        ],
+    );
+    assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+}
+
+/// 35.0.1's `check --init` of a proxy left listening (a run of no command)
+/// wrote a file `check` never applied (the run named no folder), with
+/// `baseline = "auto"` for a program it is not. The file it writes holds
+/// the run, recorded now or before.
+#[test]
+fn check_init_of_a_listening_proxy_writes_a_file_check_applies() {
+    let t = tempfile::tempdir().unwrap();
+    let r = sonde_in(
+        t.path(),
+        t.path(),
+        &[&["run", "--demo", "--"][..], &one_request(t.path())].concat(),
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    let run = std::fs::read_dir(t.path().join("data/runs"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "sonde"))
+        .unwrap();
+    let rewrite = |cwd: Option<&Path>| {
+        // (written as a run is, gzipped; read back plain or not)
+        let bytes = std::fs::read(&run).unwrap();
+        let mut text = String::new();
+        if bytes.starts_with(&[0x1f, 0x8b]) {
+            std::io::Read::read_to_string(
+                &mut flate2::read::MultiGzDecoder::new(&bytes[..]),
+                &mut text,
+            )
+            .unwrap();
+        } else {
+            text = String::from_utf8(bytes).unwrap();
+        }
+        let (head, rest) = text.split_once('\n').unwrap();
+        let mut h: serde_json::Value = serde_json::from_str(head).unwrap();
+        let o = h.as_object_mut().unwrap();
+        o.remove("command");
+        o.remove("git");
+        match cwd {
+            Some(d) => o.insert("cwd".into(), d.to_string_lossy().into_owned().into()),
+            None => o.remove("cwd"),
+        };
+        std::fs::write(&run, format!("{h}\n{rest}")).unwrap();
+    };
+    // as `run --listen` records it now: in the folder it was started in
+    rewrite(Some(t.path()));
+    let c = sonde_in(t.path(), t.path(), &["check", "--init"]);
+    assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+    let toml = std::fs::read_to_string(t.path().join("sonde.toml")).unwrap();
+    assert!(
+        toml.contains("max-requests = ") && !toml.contains("\nbaseline = \"auto\""),
+        "{toml}"
+    );
+    let c = sonde_in(t.path(), t.path(), &["check"]);
+    assert_eq!(c.status.code(), Some(0), "{}{}", stdout(&c), stderr(&c));
+    assert!(
+        !stderr(&c).contains("is not applied") && stdout(&c).contains("within budget"),
+        "{}{}",
+        stdout(&c),
+        stderr(&c)
+    );
+    // as it was recorded before 35.1: no folder named
+    rewrite(None);
+    let c = sonde_in(t.path(), t.path(), &["check", run.to_str().unwrap()]);
+    assert_eq!(c.status.code(), Some(0), "{}{}", stdout(&c), stderr(&c));
+    assert!(
+        !stderr(&c).contains("is not applied") && stdout(&c).contains("within budget"),
+        "{}{}",
+        stdout(&c),
+        stderr(&c)
+    );
 }
 
 /// 34.8.0's review: `check --init` wrote a command's secret into the step
@@ -3555,6 +3720,7 @@ fn run_listen_serves_until_ctrl_c_and_keeps_its_run() {
     let addr = format!("127.0.0.1:{port}");
     let mut child = Command::new(env!("CARGO_BIN_EXE_sonde"))
         .args(["run", "--listen", &addr, "--url", "http://127.0.0.1:9"])
+        .current_dir(t.path())
         .env("SONDE_CONFIG_DIR", t.path().join("config"))
         .env("SONDE_DATA_DIR", t.path().join("data"))
         .no_aws(t.path())
@@ -3586,6 +3752,17 @@ fn run_listen_serves_until_ctrl_c_and_keeps_its_run() {
     let status = child.wait().unwrap();
     assert_eq!(status.code(), Some(0));
     assert_eq!(runs_in(t.path()), 1);
+    // the folder it was started in, as a program's run names it: `check`
+    // holds it to that folder's sonde.toml (35.0.1 named none)
+    let run = std::fs::read_dir(t.path().join("data/runs"))
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().ends_with(".sonde"))
+        .unwrap()
+        .path();
+    let h = sonde_analysis::run::read_header(&run).unwrap();
+    let cwd = std::path::PathBuf::from(h.cwd.as_deref().unwrap());
+    assert_eq!(cwd.canonicalize().unwrap(), t.path().canonicalize().unwrap());
 }
 
 /// A CloudTrail file cut short is bad data (65), said where it broke.

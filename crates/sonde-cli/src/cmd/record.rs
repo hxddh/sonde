@@ -131,9 +131,10 @@ pub(super) async fn start_under(
             )
         }
     };
-    let ran = command.is_some();
     let mut header = RunHeader::new(&ep, cfg.endpoint.as_str(), &cfg.region, command);
-    if ran && let Ok(dir) = std::env::current_dir() {
+    // the folder it was recorded in, a proxy left listening's too: `check`
+    // holds it to that folder's sonde.toml (docs/cli.md, `--init`)
+    if let Ok(dir) = std::env::current_dir() {
         header = header.ran_in(&dir);
     }
     header.name = of.name.clone().filter(|n| !n.trim().is_empty());

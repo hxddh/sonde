@@ -153,14 +153,8 @@ use sonde_analysis::program::Held;
 /// with room to grow, and its findings known (`[check.findings]`: a new
 /// one, or more of one, fails); and the CI step that holds every run to
 /// it, with the program's own command.
-fn init_project(
-    a: &CheckArgs,
-    run: &sonde_analysis::program::RunPoint,
-    base: Option<&sonde_analysis::program::RunPoint>,
-    findings: &[sonde_analysis::episode::Observation],
-    header: &RunHeader,
-    held_to: Held,
-) -> anyhow::Result<i32> {
+fn init_project(a: &CheckArgs, checked: &Checked, base: Option<&Checked>, held_to: Held) -> anyhow::Result<i32> {
+    let (run, findings, header) = (&checked.0, &checked.2[..], &checked.3);
     let path = a
         .config
         .clone()
@@ -174,7 +168,17 @@ fn init_project(
     }
     let tolerance = a.tolerance.unwrap_or(10.0);
     // one text with the app's "Write sonde.toml…" (History)
-    let init = sonde_analysis::program::init_file(run, base, findings, header, tolerance, held_to);
+    let init = sonde_analysis::program::init_file(
+        run,
+        base.map(|b| &b.0),
+        findings,
+        header,
+        tolerance,
+        held_to,
+    );
+    // what `check` will say of this run against the file: a program's
+    // baseline set before may be below it
+    let over = over_baseline(checked, base, &init.text, tolerance);
     let (max_requests, known, wrong) = (init.max_requests, init.known, init.wrong);
     std::fs::write(&path, &init.text)?;
     // the program's own command, and the store it ran against as the run
@@ -208,13 +212,16 @@ fn init_project(
         if !wrong.is_empty() {
             doc["notKnown"] = wrong.iter().map(|(id, _)| id.clone()).collect();
         }
+        if !over.is_empty() {
+            doc["overBaseline"] = over.clone().into();
+        }
         output::print_json(&doc);
         return Ok(0);
     }
     eprintln!(
         "wrote {}: a [check] {} ({}, {} of room{}) and its {} known",
         path.display(),
-        if wrong.is_empty() {
+        if wrong.is_empty() && over.is_empty() {
             "this run passes"
         } else {
             "this run fails"
@@ -228,6 +235,12 @@ fn init_project(
         },
         output::count(known.len(), "finding"),
     );
+    if !over.is_empty() {
+        eprintln!(
+            "  over its baseline ({}): `sonde check` says `over its baseline` until a run is within it (`--set-baseline` makes another run the baseline)",
+            over.join(", ")
+        );
+    }
     for (_, text) in &wrong {
         eprintln!("  not known, a fault to fix (the check fails until it is): {text}");
     }
@@ -274,6 +287,40 @@ fn init_project(
         sonde_analysis::program::scrub_command(&command)
     );
     Ok(0)
+}
+
+/// What of the run is over its program's baseline (`requests`, `waiting`,
+/// `cost`, `errors`, `warnings`: one it did not have) as `check` will hold
+/// it to the `[check]` of `text`: none when it is within it, or has no
+/// baseline set before.
+fn over_baseline(run: &Checked, base: Option<&Checked>, text: &str, tolerance: f64) -> Vec<String> {
+    let Some(base) = base else {
+        return Vec::new();
+    };
+    let known = sonde_analysis::project::parse(text)
+        .ok()
+        .and_then(|p| p.file.check.known());
+    let budget = sonde_analysis::program::Budget {
+        tolerance: Some(tolerance / 100.0),
+        known,
+        ..Default::default()
+    }
+    .timed_by(&run.3, Some(&base.3));
+    let c = sonde_analysis::program::check(
+        (&run.0, &[][..], &run.1, &run.2),
+        Some((&base.0, &[][..], &base.1, &base.2[..])),
+        &budget,
+    );
+    let mut over: Vec<String> = c
+        .verdicts
+        .iter()
+        .filter(|v| !v.ok && v.against == "baseline")
+        .map(|v| v.what.to_string())
+        .collect();
+    if !c.new_warnings.is_empty() {
+        over.push("warnings".into());
+    }
+    over
 }
 
 /// Makes `file` the baseline of program `key` in the runs folder `dir`: a
@@ -472,9 +519,32 @@ pub(super) async fn fetch_baseline(url: &str) -> anyhow::Result<tempfile::TempPa
 
 pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     use sonde_analysis::program::{Budget, check, run_point};
+    // --init writes the [check] from the run: a limit or a baseline given
+    // with it would not be in the file, and `check` would hold the next run
+    // to another than the one said
+    if a.init {
+        let given: Vec<&str> = [
+            (a.max_requests.is_some(), "--max-requests"),
+            (a.max_waiting.is_some(), "--max-waiting"),
+            (a.max_errors.is_some(), "--max-errors"),
+            (a.max_transfer.is_some(), "--max-transfer"),
+            (a.baseline.is_some(), "--baseline"),
+            (a.set_baseline, "--set-baseline"),
+        ]
+        .into_iter()
+        .filter_map(|(on, flag)| on.then_some(flag))
+        .collect();
+        if !given.is_empty() {
+            return Err(super::usage(format!(
+                "--init writes the [check] from the run (and --tolerance), not {}: edit the file it writes",
+                given.join(", ")
+            )));
+        }
+    }
     // the project's budget, which the flags override
-    // --init writes the file: there is none to read yet
-    let loaded = if a.init {
+    // --init writes the file: there is none to read yet; --set-baseline
+    // checks nothing (the file names the program, when no run is named)
+    let loaded = if a.init || (a.set_baseline && a.file.is_some()) {
         Project::default()
     } else {
         load_project(a.config.as_ref())?
@@ -539,8 +609,10 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         .or(project_baseline)
         .filter(|b| b != "none");
     let mut fetched: Option<tempfile::TempPath> = None;
+    // (--set-baseline sets this run: no other is fetched)
     if let Some(u) = baseline_arg
         .as_deref()
+        .filter(|_| !a.set_baseline && !a.init)
         .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
     {
         fetched = Some(fetch_baseline(u).await?);
@@ -654,14 +726,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         };
         // the baseline's figures: what a later run is held to
         let base = set.as_ref().map(read).transpose()?;
-        let code = init_project(
-            a,
-            &run.0,
-            base.as_ref().map(|b| &b.0),
-            &run.2,
-            &header,
-            held,
-        )?;
+        let code = init_project(a, &run, base.as_ref(), held)?;
         // the program's baseline, this run when it has none yet (once the file is written)
         if code == 0
             && held == Held::Set
