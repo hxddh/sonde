@@ -2,6 +2,33 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [35.1.0] - Unreleased
+
+### Changed
+
+- The app is built on Native Shell 0.9.0 (was 0.7.2); a menu button and the import's list say to a screen reader
+  that they open a menu or are open.
+
+### Fixed
+
+- A run another program writes with `-o` is read again until the version on disk is shown: a reading that gave the
+  version before no longer stopped the follow for good, and one that cannot be read says so, with its Reload.
+- A run read again in place lets go of the finding, operation, request or stretch chosen in the version before,
+  which would have pointed at something else.
+- A run's view is never given a version older than what it read from a file written again meanwhile.
+- History offers "Show code change" only between runs recorded on this machine (an imported run's did nothing).
+- A file dropped on Windows (`file:///C:/…`, or `file://C:/…`) opens as a local path.
+
+### 中文
+
+- 变更：应用改为基于 Native Shell 0.9.0（原为 0.7.2）；菜单按钮和导入列表会告诉读屏软件它们会打开菜单或已展开。
+- 修复：另一个程序用 `-o` 写入的运行会一直重新读取，直到显示磁盘上的版本：读到旧版本的读取不再让跟随永久停止，
+  无法读取时会说明，并提供“重新读取”。
+- 修复：原地重新读取运行后，会放开在旧版本中按位置选中的发现、操作、请求或时间段，以免指向别的内容。
+- 修复：文件在读取期间被重新写入时，运行视图不会再带上比所读内容更旧的版本。
+- 修复：“历史”只在本机录制的运行之间提供“查看代码变更”（导入的运行点了没有反应）。
+- 修复：在 Windows 上拖入的文件（`file:///C:/…` 或 `file://C:/…`）按本地路径打开。
+
 ## [35.0.1] - 2026-12-06
 
 Security, correctness, concurrency and supply-chain hardening across the proxy, analysis engine, decoders, CLI, desktop

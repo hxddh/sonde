@@ -1,8 +1,11 @@
 # Native Shell issues found by sonde
 
-Drafts for `longbridge/nsh`, last checked at `v0.7.0` (`3f8ecd8`; sonde is at `v0.7.2`, whose changes touch none of them): those below still stand (the GTK focus one seen
-again in the Linux tour; the macOS backdrop one waits on CI's macOS pictures), and the last four are new. sonde works
-around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native Shell.
+Drafts for `longbridge/nsh`, last checked at `v0.9.0` (`24aaed6`, sonde's pin since 35.1.0): those below still stand (the
+GTK focus one changed by 0.9.0 and waiting on the Linux tour; the macOS backdrop one waits on CI's macOS pictures). 0.9.0
+resolved two, gone from here: a `Button` says it is expanded or opens a popup (`expanded`, `hasPopup`: the kit's
+`Button`, `IconButton` and `Pressable`), and `open`'s `width` and `height` size an app's first window (the tests' own
+`setViewport` after it went). sonde works around the rest in its own code (FINDINGS 18, 19, 22, 23) and does not patch
+Native Shell.
 
 ## A theme font token keeps only the first family of its list
 
@@ -24,12 +27,6 @@ around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native 
   NSApplication, so `nsh test --target macos` hides it.
 - **Expected**: `setColorScheme` sets the main NSWindow's appearance too.
 - **Repro**: macOS light mode, `"backdrop": "sidebar"`, a transparent root, `setColorScheme("dark")`.
-
-## A Button cannot say it is expanded
-
-- **What**: `ButtonProps` has `selected` but no `accessibilityState`, so a disclosure button cannot report open/closed.
-- **Expected**: `accessibilityState` (or `expanded`) on `Button`, as `Collapsible`'s docs ask of its trigger.
-- **Repro**: `<Button accessibilityState={{ expanded: true }} />`: TS2322.
 
 ## Plot has no press, selection or brush
 
@@ -128,15 +125,9 @@ around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native 
 - **sonde today**: an invisible read-only first field (`FocusRest`) per window, Linux only.
 - **At `32f1635`**: a removed view takes the focus with it (#2092), as pages and dialogs did; the triggers above
   are not removals, so `FocusRest` stays.
-
-## `open`'s `width` and `height` do not size an app's implicit first window (`nsh test`)
-
-- **What** (0.7.0): `open("App.tsx", { width: 900, height: 560 })` of an app whose root is a plain view (the implicit
-  `"main"` window) lays it out at nsh.json's `window.defaultSize`, not 900 × 560; `app.setViewport(900, 560)` after
-  it does size it.
-- **Expected**: `open`'s viewport is the first window's size, as before Window Model v2 and as the docs say ("The
-  window opens at the viewport's size").
-- **sonde today**: its tests open through a helper that calls `setViewport` after `open` (`app/tests/helpers.ts`).
+- **At `v0.9.0`**: GTK no longer hands a window's first focus to a field on its own (#4267, #4266), focus left in a
+  removed subtree is blurred (#4767) and `focus()` waits for the first frame (#4096). Headless runs cannot show
+  whether the triggers above are gone: `FocusRest` stays until the Linux tour does without it.
 
 ## `nsh test --jobs` does not help an app with Rust code
 
@@ -162,6 +153,9 @@ around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native 
   application-level").
 - **sonde today**: on Windows and Linux it binds its menus' shortcuts itself (`keymap.bind(…, { scope: "app" })`
   in `App.tsx`).
+- **At `v0.9.0`**: Windows shows the menu on each window with the system's title bar and its shortcuts reach the
+  window they are pressed in (#3620; the app's own bindings are heard first, so nothing runs twice); Linux's still go
+  to the host ("Window model v2 does not yet show it on Linux"), so the bindings stay.
 
 ## On GTK a window can shrink as the app lays itself out anew
 
@@ -170,3 +164,13 @@ around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native 
   on a row past the new edge does nothing.
 - **Expected**: a window keeps the size it was given unless the user or the app resizes it.
 - **sonde today**: the tour sets the variant's size again after each such step (`setViewport`).
+
+## `nsh check` wants every language to take English's grammar placeholders
+
+- **What** (0.9.0): `nsh check` warns of a key whose `%{name}`s differ from English's in any way. English's plurals
+  and pronouns are placeholders (`%{n} request%{s}`, `%{it}`, `%{was}`) that Chinese has no use for: 62 of sonde's
+  phrases warn though nothing is missing.
+- **Expected**: a language may leave out a placeholder (warn only of one English does not have), or a way to mark a
+  placeholder optional.
+- **sonde today**: the warnings stand; `scripts/check-locales.py` holds a phrase's other language to a subset of
+  English's placeholders.
