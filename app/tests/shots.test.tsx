@@ -155,11 +155,12 @@ for (const v of variants) {
     // points off each run). The board builds a chart as it comes near, so it is reached, not measured.
     // A wheel lands in the pane's middle, and over a table there it is the table's and moves nothing (Native Shell
     // 0.9's DataTable: docs/dev/nsh-issues.md): a pane that did not move is scrolled again with its middle elsewhere,
-    // the window a little shorter, then its size back
-    const paneBy = async (by: number) => {
-      const before = app.texts().join("\n");
+    // the window a little shorter, then its size back. (Moved is what `probe` says: a short scroll leaves the same
+    // words on screen, so one by a few points is told by where a thing it moved now is)
+    const paneBy = async (by: number, probe: () => unknown = () => app.texts().join("\n")) => {
+      const before = probe();
       await app.scroll("id:time-pane", by);
-      if (app.texts().join("\n") !== before) return;
+      if (probe() !== before) return;
       await app.setViewport(width, height - 160).catch(() => {});
       await app.scroll("id:time-pane", by);
       await app.setViewport(width, height).catch(() => {});
@@ -173,7 +174,7 @@ for (const v of variants) {
         if (!at || !pane) return;
         const off = Math.round(at.y - pane.y - from);
         if (Math.abs(off) < 2) return;
-        await paneBy(off);
+        await paneBy(off, () => app.layout(query)?.y);
         await settle();
       }
     };
