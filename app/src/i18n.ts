@@ -3,7 +3,7 @@
 // `%{n}`). The setting picks the language, or follows the system's.
 
 import { effect, locale, signal } from "nsh";
-import { setLocale, t as translate } from "nsh/i18n";
+import { setLocale, t as typed } from "nsh/i18n";
 import { count } from "./format";
 import en from "../locales/en.json";
 
@@ -26,6 +26,10 @@ effect(() => {
   const l = language();
   setLocale(l === "en" || l === "zh" ? l : null);
 });
+
+// Native Shell's `t`, asked by a key made at run time: a count's `.one`, a phrase Rust names (its `%{name}`s are filled
+// here, [`phrases.ts`](./phrases.ts), not checked against the locale). `t` below is the app's typed one.
+const translate = typed as (key: string, options: Record<string, unknown>) => string;
 
 /** The keys there are words for: English has them all. Asked first, so a key with none (a count's `.one`, a phrase
  * Rust has no words for) is not asked of Native Shell, which warns of it. */
