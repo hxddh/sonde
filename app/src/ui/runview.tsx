@@ -866,8 +866,8 @@ export function operationsText(view: RunView, rows: EpisodeRow[]): string {
  * long it took always show; then, while the operation keeps `OP_NAME` of
  * room: requests, time, when (its bar), format, notes — in that order, so a
  * table that narrows loses its last-ranked columns whole and none is ever
- * clipped. They stand in rank order too: DataTable keeps a column's state
- * by its place, so only columns at the end may go. */
+ * clipped. A column that goes is hidden (DataTable's `hidden`), not taken
+ * out: back, it has its width and place again. */
 export type OpColumn = "status" | "title" | "duration" | "requests" | "time" | "bar" | "format" | "notes";
 export const OP_NAME = 240;
 const OP_WIDTH: Record<Exclude<OpColumn, "title" | "bar" | "notes">, number> = { status: 26, duration: 96, requests: 92, time: 128, format: 86 };
@@ -966,7 +966,9 @@ export function OperationsTable(props: {
           return { key, title: t("column.notes"), width: l.widths.notes, minWidth: COLUMN.notesLeast };
       }
     };
-    return l.shown.map(column);
+    // every column, those with no room (or not wanted) hidden rather than taken out: a column keeps the width it was
+    // dragged to and its place while it is away
+    return (["status", "title", "duration", ...OP_RANKED] as OpColumn[]).map((key) => ({ ...column(key), hidden: !l.shown.includes(key) }));
   };
   const data = () =>
     held().map((e) => ({

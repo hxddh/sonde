@@ -1648,10 +1648,10 @@ export function Page(props: { children: JSX.Element; testID?: string }) {
  * of `ranked` (first the one that matters most) as many as fit beside what
  * always shows (`used` points of it) while the column that takes the rest
  * keeps `room`. The first that does not fit goes, and every one ranked after
- * it with it: a column is dropped whole, none is ever clipped, and (the
- * ranked ones standing last, in rank order) only columns at the table's end
- * go — DataTable keeps a column's state by its place. A width of 0 (not
- * measured yet) keeps them all. */
+ * it with it: a column goes whole, none is ever clipped. The tables hide the
+ * ones that go (DataTable's `hidden`), so each keeps its place and the width
+ * it was dragged to until it is back. A width of 0 (not measured yet) keeps
+ * them all. */
 export function fitColumns<K extends string>(width: number, used: number, room: number, ranked: { key: K; width: number }[]): K[] {
   const shown: K[] = [];
   for (const c of ranked) {
@@ -1730,9 +1730,9 @@ export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?:
     // a column is measured where it shows)
     const from = props.ranked === undefined || !fitted().length ? props.columns.length : props.ranked;
     const kept = new Set(fitColumns(width(), own.reduce((n, w, c) => (c < from ? n + w : n), 2), 0, own.slice(from).map((w, k) => ({ key: `${from + k}`, width: w }))));
-    const shown = props.columns.map((_, c) => c).filter((c) => c < from || kept.has(`${c}`));
-    // (the one that fills grows from its least into the room the others leave)
-    return shown.map((c) => ({ key: `c${c}`, title: props.columns[c], width: own[c], grow: c === props.fill ? 1 : undefined, sortable: true, align: props.end?.includes(c) ? ("end" as const) : undefined, fitPadding: FIT_PADDING + (props.cell ? FIT_PADDING : 0) }));
+    // (the one that fills grows from its least into the room the others leave; one with no room is hidden, not
+    // taken out, so its place and width stay)
+    return props.columns.map((title, c) => ({ key: `c${c}`, title, width: own[c], grow: c === props.fill ? 1 : undefined, sortable: true, align: props.end?.includes(c) ? ("end" as const) : undefined, fitPadding: FIT_PADDING + (props.cell ? FIT_PADDING : 0), hidden: c >= from && !kept.has(`${c}`) }));
   };
   // the rows by their place in `rows`, in the order the sort says
   const order = () => sortRows(props.rows.map((_, i) => i), sort(), (i, key) => sortValue(props.rows[i][Number(key.slice(1))] ?? ""));

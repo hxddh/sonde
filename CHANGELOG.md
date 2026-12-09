@@ -45,6 +45,8 @@ where the store offers it). `check --init -f json` gains `overBaseline`; nothing
   which would have pointed at something else.
 - A run's view is never given a version older than what it read from a file written again meanwhile.
 - History offers "Show code change" only between runs recorded on this machine (an imported run's did nothing).
+- A table column a narrow window had no room for (Buckets' objects, a run's operations) comes back at the width it was
+  dragged to, not its own.
 - A file dropped on Windows (`file:///C:/…`, or `file://C:/…`) opens as a local path.
 
 ### Changed
@@ -91,6 +93,7 @@ where the store offers it). `check --init -f json` gains `overBaseline`; nothing
 - 修复：原地重新读取运行后，会放开在旧版本中按位置选中的发现、操作、请求或时间段，以免指向别的内容。
 - 修复：文件在读取期间被重新写入时，运行视图不会再带上比所读内容更旧的版本。
 - 修复：“历史”只在本机录制的运行之间提供“查看代码变更”（导入的运行点了没有反应）。
+- 修复：窗口变窄时放不下的表格列（桶中的对象、运行的操作）恢复显示时保持用户拖动后的宽度，而不是回到默认宽度。
 - 修复：在 Windows 上拖入的文件（`file:///C:/…` 或 `file://C:/…`）按本地路径打开。
 
 ## [35.0.1] - 2026-12-06

@@ -100,12 +100,6 @@ Native Shell.
 - **What**: a `DataTable` column title is `flex-1`, so the chevrons sit at the column's far end.
 - **Expected**: the button beside the title, or a `headerContent` part the app can size.
 
-## A DataTable column taken from the middle leaves the titles a column off
-
-- **What**: when `columns` loses a non-last column, cells follow at once but titles keep old places for a frame or
-  more.
-- **Expected**: column state kept by `key`, not position.
-
 ## DataTable cannot open at its end, or tell where its viewport starts
 
 - **What**: `List` has `initialScrollAtEnd` and `measureScrollPosition()` (0.5.0); `DataTable` has only
