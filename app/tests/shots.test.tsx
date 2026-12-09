@@ -522,7 +522,12 @@ for (const v of variants) {
       await app.scroll("id:time-pane", 60);
       await charts("03ka-cost");
     }
-    // to the board's end: where requests went
+    // to the board's end: where requests went (a step at a time: on Windows one long gesture can land before the
+    // board has built what it passes, and the end's chart is not yet there to show)
+    for (let i = 0; i < 20 && !app.shows("id:flows-chart"); i++) {
+      await app.scroll("id:time-pane", 400);
+      await app.waitUntil(() => app.shows("id:flows-chart"), { timeout: 100 }).catch(() => {});
+    }
     await app.scroll("id:time-pane", 4000);
     await app.waitFor("id:flows-chart");
     await charts("03l-flows");
