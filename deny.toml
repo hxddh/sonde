@@ -11,9 +11,6 @@ all-features = true
 version = 2
 yanked = "deny"
 ignore = [
-    # Native Shell's tree (the app), not sonde's code:
-    # raised upstream, gone when the pin moves past them
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser, unmaintained, in nsh-core (Native Shell)" },
     { id = "RUSTSEC-2026-0543", reason = "chrono, unmaintained (no vulnerability), in sonde and in nsh-base (Native Shell): a move to jiff needs both" },
 ]
 
