@@ -1264,12 +1264,11 @@ export function Field(props: { label: string; value: string; onChange: (v: strin
   );
 }
 
-/** Where the keyboard rests when no field has it. On GTK a window whose
- * focused field is unfocused by the program (a dialog opens after another
- * window closed, a field goes with its page) gives its first text field the
- * focus: the toolbar's endpoint then stood ringed, its name selected, in
- * every picture (FINDINGS 22). The first text field is this one: nothing to
- * see, nothing to read out, nothing to type into. */
+/** Where the keyboard rests when no field has it, in the Settings window
+ * alone: on GTK before Native Shell 0.9 a window whose focused field the
+ * program unfocused gave its first text field the focus (FINDINGS 22). 0.9
+ * no longer does in the main window (D-554), which has none; Settings' goes
+ * with the work on that window. Nothing to see, read out or type into. */
 export function FocusRest() {
   return (
     <If when={platform.os === "linux"}>
