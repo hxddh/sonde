@@ -11,7 +11,9 @@ OUT_DIR. Prints a Markdown table (CI appends it to the job summary), new and
 missing screens included. With `--approved`, a screen that changed past 0.5%,
 or is new, must match the picture approved for it in FILE (the committed
 baseline, `app/shots.approved.json`): else it is an unapproved change and the
-exit is 1. A platform FILE has no pictures for is reported, never failed.
+exit is 1. So is a screen FILE approves that AFTER_DIR lacks (a part of the
+tour that did not run, or a screen gone that was not approved gone). A
+platform FILE has no pictures for is reported, never failed.
 
 The second form approves a tour: it writes each screenshot's fingerprint
 into FILE under PLATFORM (the pictures of a CI run's `sonde-shots-<platform>`
@@ -128,11 +130,14 @@ def diff(before: Path, after: Path, out: Path, approved: Path | None, platform: 
     if approved and platform:
         pictures = (json.loads(approved.read_text()).get("pictures", {}) if approved.exists() else {}).get(platform)
     verdict = {}
+    # the approved screens the tour did not take: a part that did not run is no pass
+    missing = sorted(set(pictures or {}) - b_names)
     if pictures is not None:
         for name in held:
             verdict[name] = "approved" if approved_as(pictures.get(name), fingerprint(after / name), name) else "**not approved**"
     print("### Screens against the last green run\n")
-    print(f"{len(a_names & b_names)} compared · {len(b_names - a_names)} new · {len(a_names - b_names)} gone\n")
+    print(f"{len(a_names & b_names)} compared · {len(b_names - a_names)} new · {len(a_names - b_names)} gone"
+          + (f" · {len(missing)} approved and not taken" if missing else "") + "\n")
     print("| screen | changed | |\n|---|---:|---|")
     for changed, name, note in sorted(rows, reverse=True):
         if changed > CHANGED_PCT or note:
@@ -140,16 +145,21 @@ def diff(before: Path, after: Path, out: Path, approved: Path | None, platform: 
     for name in sorted(b_names - a_names):
         print(f"| {name} | new | {verdict.get(name, '')} |")
     for name in sorted(a_names - b_names):
-        print(f"| {name} | gone | |")
+        print(f"| {name} | gone | {'**approved, not taken**' if name in missing else ''} |")
+    for name in sorted(set(missing) - a_names):
+        print(f"| {name} | not taken | **approved, not taken** |")
     unapproved = sorted(n for n, v in verdict.items() if v != "approved")
     print()
     if pictures is None:
         print(f"No approved pictures for {platform or 'this platform'}: reported, not held." if approved else "")
-    elif unapproved:
-        print(f"**{len(unapproved)} changed screens are not approved.** Look at the before | after | difference images (the `sonde-shots-diff-{platform}` artifact); to approve them, download this run's `sonde-shots-{platform}` artifact and run `scripts/shots-diff.py approve DIR app/shots.approved.json {platform}`, then commit the file.")
     else:
-        print(f"Every changed screen is approved ({len(verdict)}).")
-    return 1 if unapproved else 0
+        if missing:
+            print(f"**{len(missing)} approved screens were not taken** (a part of the tour that did not run, or a screen gone): run the tour again, or approve the tour without them with `scripts/shots-diff.py approve DIR app/shots.approved.json {platform}`, then commit the file.\n")
+        if unapproved:
+            print(f"**{len(unapproved)} changed screens are not approved.** Look at the before | after | difference images (the `sonde-shots-diff-{platform}` artifact); to approve them, download this run's `sonde-shots-{platform}` artifact and run `scripts/shots-diff.py approve DIR app/shots.approved.json {platform}`, then commit the file.")
+        elif not missing:
+            print(f"Every changed screen is approved ({len(verdict)}).")
+    return 1 if unapproved or missing else 0
 
 
 def main(argv: list[str]) -> int:
