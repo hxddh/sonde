@@ -520,10 +520,10 @@ function Objects(props: { /** an object chosen: its inspector, on its versions w
                         </View>
                       );
                     }
-                    // sizes as figures at the end, under their title (no tabular digits in a cell: GTK cuts the last one); the rest quiet
+                    // sizes as even figures at the end, under their title; the rest quiet
                     return c.key === "size" || c.key === "parts" ? (
                       <View class="flex-1 items-end justify-center">
-                        <Text class={TEXT.small}>{c.text}</Text>
+                        <Text class={`${TEXT.small} tabular-nums`}>{c.text}</Text>
                       </View>
                     ) : (
                       <Text class={`${TEXT.note} line-clamp-1`}>{c.text}</Text>

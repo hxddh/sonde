@@ -76,9 +76,9 @@ Latin and figures alone are halfwidth in Chinese, "(94%)", not "（94%）", whos
 The interface is the platform's font (in Chinese on Linux, a Latin face first, so "·" is not full-width, then a Simplified Chinese face: `windowFace`), and
 monospace the platform's (SF Mono or Menlo, Cascadia Mono or Consolas, DejaVu Sans Mono): for identifiers, keys,
 commands, URLs and code. A shortcut is the interface's face (⌘K, Ctrl+K), as the platforms' menus set it, and so
-are times in a column (the program's output: its times sans, its lines mono). Figures outside tables use `tabular-nums` so live
-counters do not jitter, except on Linux, whose faces have even figures of their own and whose GTK measures the feature
-narrower than it draws (FINDINGS 15; a shipped face was dropped for the same reason).
+are times in a column (the program's output: its times sans, its lines mono). Figures use `tabular-nums`, in tables
+too, so live counters do not jitter and a column's figures line up (a shipped face was dropped: GTK mismeasures it,
+FINDINGS 15).
 
 ## Color
 

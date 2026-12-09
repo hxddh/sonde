@@ -1029,8 +1029,8 @@ export function OperationsTable(props: {
         return <Text class={TEXT.time}>{clock(e.start)}</Text>;
       case "requests":
       case "duration":
-        // figures line up at their end, under their titles
-        return <View class="flex-1 items-end justify-center"><Text class={TEXT.small}>{c.text}</Text></View>;
+        // even figures line up at their end, under their titles
+        return <View class="flex-1 items-end justify-center"><Text class={`${TEXT.small} tabular-nums`}>{c.text}</Text></View>;
       default:
         return <Text class={`${TEXT.body} line-clamp-1`}>{c.text}</Text>;
     }

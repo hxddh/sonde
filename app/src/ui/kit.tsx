@@ -97,12 +97,8 @@ export const TEXT = {
     return `font-mono ${captionSize()} text-muted-foreground`;
   },
   /** a clock time in a list or a table (14:02:11.204, 2:02:11.204 PM): the interface's face, as the figures beside
-   * it are. Even figures by the font feature, except on Linux, whose interface faces (DejaVu Sans, Noto Sans,
-   * Cantarell) have even figures of their own, and whose GTK measures the feature narrower than it draws
-   * (FINDINGS 15: the last digit was cut) */
-  get time() {
-    return platform.os === "linux" ? "text-small text-muted-foreground" : "text-small tabular-nums text-muted-foreground";
-  },
+   * it are, its figures even (D-553) */
+  time: "text-small tabular-nums text-muted-foreground",
 };
 
 /** Code inside a sentence (a command, a file's name), set in mono a step smaller than the words around it, in
@@ -1749,9 +1745,8 @@ export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?:
     const column = Number(c.key.slice(1));
     const own = props.cell?.({ column, text: c.text, cells: sorted()[c.row] ?? [] });
     const end = props.end?.includes(column);
-    // (figures even by the font feature, except on Linux, where GTK measures the feature narrower than it draws and a
-    // fitted column would cut its figures: FINDINGS 15)
-    const body = own ?? <Text class={`${TEXT.small} line-clamp-1 ${end && platform.os !== "linux" ? "tabular-nums" : ""} ${props.mono ? "font-mono" : ""}`}>{c.text}</Text>;
+    // (figures even, so a column of them lines up)
+    const body = own ?? <Text class={`${TEXT.small} line-clamp-1 ${end ? "tabular-nums" : ""} ${props.mono ? "font-mono" : ""}`}>{c.text}</Text>;
     // figures line up at their cell's end, under their titles
     return end ? <View class="flex-1 items-end justify-center">{body}</View> : body;
   };
