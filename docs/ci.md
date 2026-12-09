@@ -51,23 +51,23 @@ the repository's secrets (`env:`), and any other secret is written `…`, to rep
 | Check | `sonde check -f github`: annotations on the run, findings on the code lines that sent them. |
 | Report | `sonde share RUN --baseline BASE` in `working-directory` (`--redact` with `redact: true`): one HTML file, the comparison first, then the run. Kept as the artifact `<artifact>-report`. |
 | Keep | The run, as the artifact `<artifact>`, when the program exited 0: the next runs' baseline (the repository's artifact retention, 90 days by default). |
-| Comment | `sonde check -f markdown` (the report's link from `SONDE_REPORT_URL`): the job's summary, and one pull-request comment found by `<!-- sonde: <artifact> -->` and edited in place. |
+| Comment | `sonde check -f markdown` (the report's link from `SONDE_REPORT_URL`): the job's summary, and one pull-request comment found by `<!-- sonde: <artifact> -->` and edited in place: the token's own (the workflow's token: `github-actions[bot]`'s; a personal token: its user's; an app's token: a bot's), never another person's. |
 | Verdict | Fails when the program failed, else when the check failed (`fail: false` keeps the job green). |
 
 | Input | Default | |
 |---|---|---|
-| `run` | (required) | The command, as typed; with shell syntax it is run by bash (`bash -c`). A folder goes in `working-directory`, not `cd x &&`: the annotations' file paths are taken from where the command starts. |
+| `run` | (required) | The command, as typed; with shell syntax it is run by bash (`bash -c`). A folder goes in `working-directory`, not `cd x &&`: the annotations' file paths are taken from where the command starts. The run kept as the artifact `artifact` holds the command as typed, the program's output and its folder, as any run does ([security](security.md#what-a-recorded-program-may-do)): a secret goes in `env:`, not in the command. |
 | `run-args` | | `sonde run` flags: `--url`, `--region`, `--path-style`, `--policy no-delete`, `--demo`, `--trial` (the check fails a trial that broke; the program's exit stays its clean run's). Words as a shell splits them (`'…'`, `"…"`, `\`), nothing run or expanded (`$VAR`, `$(…)` are text). |
 | `name` | | The program's name (else `[program] name` in `sonde.toml` for the program it `runs`, else what the command runs). |
 | `check-args` | | `sonde check` flags: `--tolerance 5`, `--max-requests N`. Words as `run-args`'. |
 | `config` | found upward | `sonde.toml`. |
 | `baseline` | `auto` | `none` (no baseline, not sonde.toml's either), a run's path, or an https URL. |
-| `setup` | | What the merge-base's checkout needs before RUN, run there in `working-directory` (`npm ci`, `pip install -r requirements.txt`): it has none of this checkout's untracked files. Fails: held to the budget, said. |
+| `setup` | | What the merge-base's checkout needs before RUN, run there in `working-directory` (`npm ci`, `pip install -r requirements.txt`): it has none of this checkout's untracked files. Neither it nor RUN is given `github-token`. Fails: held to the budget, said. |
 | `artifact` | `sonde` | One per job (a matrix names each). |
 | `comment` | `true` | Needs `pull-requests: write`. A fork's pull request has a read-only token: no comment (a warning), the summary still has it. |
 | `redact` | `false` | Bucket and key names in the report become tokens. |
 | `fail` | `true` | |
-| `version` | the action's tag; at a branch or commit, its own major | `35.0.0`, `35`, `35.0` (the newest 35.0.x), `latest`, `path`. Tag `@v35` installs the newest 35.x; `@v35.0.0` that release. At a branch or a commit (`@main`, `@<sha>`): the newest release of the major its `Cargo.toml` says (none released yet fails the step); `latest` is refused there. |
+| `version` | the action's tag; at a branch, its own major; at a commit, its own version | `35.0.0`, `35`, `35.0` (the newest 35.0.x), `latest`, `path`. Tag `@v35` installs the newest 35.x; `@v35.0.0` that release. At a branch (`@main`): the newest release of the major its `Cargo.toml` says (none released yet fails the step); at a commit (`@<40-hex sha>`), the release its `Cargo.toml` says; `latest` is refused there. |
 | `working-directory` | `.` | |
 | `github-token` | `github.token` | Needs `actions: read` for the baseline. |
 

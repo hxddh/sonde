@@ -152,6 +152,8 @@ runs:
         SONDE_PR: ${{ github.event.pull_request.number }}
         SONDE_EXIT: ${{ steps.record.outputs.exit }}
         GH_TOKEN: ${{ inputs.github-token }}
+        # (whether the token is the workflow's own: its comments are github-actions[bot]'s)
+        SONDE_WORKFLOW_TOKEN: ${{ inputs.github-token == github.token }}
       run: bash "$GITHUB_ACTION_PATH/action/sonde-action.sh" comment
 
     - name: Verdict
