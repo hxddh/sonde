@@ -522,13 +522,22 @@ for (const v of variants) {
       await app.scroll("id:time-pane", 60);
       await charts("03ka-cost");
     }
-    // to the board's end: where requests went (a step at a time: on Windows one long gesture can land before the
-    // board has built what it passes, and the end's chart is not yet there to show)
+    // to the board's end: where requests went. A wheel lands in the pane's middle, and over a table there it is the
+    // table's and moves nothing (Native Shell 0.9's DataTable on macOS and Windows: docs/dev/nsh-issues.md): a pane
+    // that did not move is scrolled again with its middle elsewhere, the window a little shorter, then its size back
+    const down = async (by: number) => {
+      const before = app.texts().join("\n");
+      await app.scroll("id:time-pane", by);
+      if (app.texts().join("\n") !== before) return;
+      await app.setViewport(width, height - 160).catch(() => {});
+      await app.scroll("id:time-pane", by);
+      await app.setViewport(width, height).catch(() => {});
+    };
     for (let i = 0; i < 20 && !app.shows("id:flows-chart"); i++) {
-      await app.scroll("id:time-pane", 400);
+      await down(400);
       await app.waitUntil(() => app.shows("id:flows-chart"), { timeout: 100 }).catch(() => {});
     }
-    await app.scroll("id:time-pane", 4000);
+    await down(4000);
     // (what the pane showed instead, for a tour that did not find it)
     await app.waitFor("id:flows-chart").catch(async (e) => {
       await shot("03l-flows-missing");

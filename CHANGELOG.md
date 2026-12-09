@@ -58,6 +58,9 @@ where the store offers it). `check --init -f json` gains `overBaseline`; nothing
 - A table's figures (sizes, durations, counts, times) are even on every platform, so a column of them lines up.
 - **Linux**: the main window has no hidden field for the keyboard to rest in (Native Shell 0.9.0 no longer hands a
   field the focus): Tab no longer stops on it.
+- **Known**: a mouse wheel over a table (the Time pane's answers, prefixes and kinds) scrolls neither the table nor the
+  pane around it: Native Shell 0.9's tables keep a wheel they cannot use. The pane scrolls with the pointer beside the
+  table, or by its scroll bar ([docs/dev/nsh-issues.md](docs/dev/nsh-issues.md)).
 - **Dependencies**: serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659), hyper 1.13.1, http 1.6, rustls 0.23.48 (a record
   past its cipher's limit is an error), rcgen 0.14.12, serde 1.0.230 and other patches; the SDKs the smoke programs and the
   fix check pin: boto3 1.44.21, JavaScript 3.1187.0, Go (aws-sdk-go-v2 1.49.1, S3 1.117.2), Java 2.60.2; SlateDB 0.18.1
@@ -98,6 +101,7 @@ where the store offers it). `check --init -f json` gains `overBaseline`; nothing
 - 变更：应用改为基于 Native Shell 0.9.0（原为 0.7.2）；菜单按钮和导入列表会告诉读屏软件它们会打开菜单或已展开。
 - 变更：表格中的数字（大小、耗时、数量、时间）在所有平台上等宽，同一列的数字上下对齐。
 - 变更（Linux）：主窗口不再有供键盘停留的隐藏输入框（Native Shell 0.9.0 不再自行把焦点交给输入框），Tab 不再停在它上面。
+- 已知问题：鼠标滚轮停在表格（“时间”面板的回应、前缀和请求类型表）上时，表格和外面的面板都不滚动：Native Shell 0.9 的表格会留住它用不上的滚轮。把指针移到表格旁边或拖动滚动条即可滚动面板。
 - 修复：另一个程序用 `-o` 写入的运行会一直重新读取，直到显示磁盘上的版本：读到旧版本的读取不再让跟随永久停止，
   无法读取时会说明，并提供“重新读取”。
 - 修复：原地重新读取运行后，会放开在旧版本中按位置选中的发现、操作、请求或时间段，以免指向别的内容。

@@ -123,6 +123,21 @@ Native Shell.
 - **sonde today**: Settings and a run's window are made one point wider and back as they show, Linux only
   (`app/src/ui/windows.ts`, D-560).
 
+## A DataTable keeps a wheel it cannot use
+
+- **What** (desktops, from `v0.8.0`): a `DataTable` listens to the wheel itself (`pan_by_wheel`,
+  `nsh-base/src/data_table/view.rs`, 4a54043 #3320), and an element that listens is nearer than the scroll view around
+  it, so it takes the wheel and nothing scrolls natively (`on_wheel`, `nsh-core/src/element/builder.rs`). A table
+  that has nothing to scroll that way (all its rows shown) moves nothing, and the page it is on does not move either:
+  with the pointer over a table, a scrolling page stops.
+- **Repro**: a `Scroll` holding a tall `View`, then a `DataTable` of three rows, then another tall `View`; `nsh test
+  --target macos` (or `windows`): `app.scroll` on the scroll view with the table in its middle does not move it.
+- **Expected**: the wheel the table cannot use goes on to the scroll view around it (as a nested scroll view's does at
+  its end), as in `v0.7.2`: `pan_by_wheel` says when it moved nothing, and the event goes on.
+- **sonde today**: the Time pane's tables (its answers, prefixes and kinds) stop a wheel over them; the pane scrolls
+  with the pointer beside them. The tour scrolls again with the window a little shorter when the pane did not move
+  (`app/tests/shots.test.tsx`).
+
 ## `nsh test --jobs` does not help an app with Rust code
 
 - **What**: `--jobs N` runs test files in parallel, but an app with a Rust crate runs on a headless runner (a host),
