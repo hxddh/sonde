@@ -38,7 +38,7 @@ pub(crate) async fn send(
     let (host, port) = host_port(authority, if tls { 443 } else { 80 })?;
     let mut req = http::Request::builder().method(method.clone()).uri(target);
     for (k, v) in headers {
-        req = req.header(k.as_str(), v.as_str());
+        req = req.header(k.as_str(), v.as_bytes());
     }
     let req = req.body(body).map_err(|e| e.to_string())?;
     let tcp = tokio::time::timeout(

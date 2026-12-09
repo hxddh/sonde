@@ -2344,7 +2344,7 @@ async fn handle(
         let mut rb = client.http_streaming().request(parts.method.clone(), &url);
         for (k, v) in &out {
             if !k.eq_ignore_ascii_case("host") {
-                rb = rb.header(k.as_str(), v.as_str());
+                rb = rb.header(k.as_str(), v.as_bytes());
             }
         }
         rb.body(upstream_body).send().await.map_err(|e| {
@@ -2415,7 +2415,7 @@ async fn handle(
             let mut rb = client.http_streaming().request(parts.method.clone(), &url);
             for (k, v) in &again {
                 if !k.eq_ignore_ascii_case("host") {
-                    rb = rb.header(k.as_str(), v.as_str());
+                    rb = rb.header(k.as_str(), v.as_bytes());
                 }
             }
             if let Ok(r) = rb.body(Bytes::new()).send().await {

@@ -1006,7 +1006,7 @@ impl S3Client {
             if k.eq_ignore_ascii_case("host") {
                 continue;
             }
-            rb = rb.header(k.as_str(), v.as_str());
+            rb = rb.header(k.as_str(), v.as_bytes());
         }
         if body_bytes.is_empty() && matches!(req.method, http::Method::PUT | http::Method::POST) {
             // hyper sends no Content-Length for an empty body; S3 wants one
