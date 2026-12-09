@@ -489,10 +489,7 @@ pub(super) fn store_args(h: &RunHeader) -> Option<String> {
         super::ADHOC => {
             let url = super::check::url_shown(&h.url);
             (!url.is_empty()).then(|| {
-                let mut args = format!(
-                    "--url {}",
-                    sonde_analysis::program::shell_join(&[url])
-                );
+                let mut args = format!("--url {}", sonde_analysis::program::shell_join(&[url]));
                 if h.path_style {
                     args.push_str(" --path-style");
                 }

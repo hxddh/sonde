@@ -456,8 +456,7 @@ async fn too_large(sock: &mut tokio::net::TcpStream, read: &[u8], len: usize) {
     let mut left = len.saturating_sub(read.len());
     let mut chunk = vec![0u8; 65536];
     while left > 0 {
-        match tokio::time::timeout(std::time::Duration::from_secs(1), sock.read(&mut chunk)).await
-        {
+        match tokio::time::timeout(std::time::Duration::from_secs(1), sock.read(&mut chunk)).await {
             Ok(Ok(n)) if n > 0 => left = left.saturating_sub(n),
             _ => break,
         }
@@ -2282,7 +2281,10 @@ mod too_large {
         let mut answer = Vec::new();
         sock.read_to_end(&mut answer).await.unwrap();
         let answer = String::from_utf8_lossy(&answer);
-        assert!(answer.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{answer}");
+        assert!(
+            answer.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+            "{answer}"
+        );
         assert!(answer.contains("<Code>EntityTooLarge</Code>"), "{answer}");
         assert!(answer.contains("connection: close"), "{answer}");
     }

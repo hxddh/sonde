@@ -1009,14 +1009,13 @@ impl Spool {
         // one document, a span at a time (those before their resource
         // past the bound held beside the spool's own file)
         let early = self.spill.with_extension("early");
-        let document =
-            OtlpDocument(
-                &mut |span: Value, resource: &Resource| self.span(&span, resource),
-                MAX_EARLY_SPANS,
-                &early,
-            )
-            .deserialize(&mut de)
-                .and_then(|()| de.end());
+        let document = OtlpDocument(
+            &mut |span: Value, resource: &Resource| self.span(&span, resource),
+            MAX_EARLY_SPANS,
+            &early,
+        )
+        .deserialize(&mut de)
+        .and_then(|()| de.end());
         drop(de);
         match document {
             Ok(()) => return Ok(()),
@@ -1301,9 +1300,7 @@ mod tests {
     /// none: their service and region were lost.
     #[test]
     fn spans_before_their_resource_have_it_past_the_bound_too() {
-        let spans: Vec<String> = (0..7)
-            .map(|i| format!(r#"{{"name":"s{i}"}}"#))
-            .collect();
+        let spans: Vec<String> = (0..7).map(|i| format!(r#"{{"name":"s{i}"}}"#)).collect();
         let doc = format!(
             r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}]}}],"resource":{{"attributes":[{{"key":"service.name","value":{{"stringValue":"etl"}}}},{{"key":"cloud.region","value":{{"stringValue":"eu-west-1"}}}}]}}}}]}}"#,
             spans.join(",")
@@ -1314,7 +1311,11 @@ mod tests {
         let spill = dir.path().join("early");
         OtlpDocument(
             &mut |span: Value, r: &Resource| {
-                got.push((span["name"].as_str().unwrap().to_string(), r.service(), r.region()))
+                got.push((
+                    span["name"].as_str().unwrap().to_string(),
+                    r.service(),
+                    r.region(),
+                ))
             },
             2,
             &spill,

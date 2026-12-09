@@ -265,10 +265,7 @@ fn replace(file: &Path, text: &str) -> std::io::Result<()> {
             if !f.starts_with(std::fs::canonicalize(folder)?) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
-                    format!(
-                        "a link to {}, outside its folder: not written",
-                        f.display()
-                    ),
+                    format!("a link to {}, outside its folder: not written", f.display()),
                 ));
             }
             let p = std::fs::metadata(&f)?.permissions();
@@ -730,7 +727,12 @@ mod tests {
         assert!(why.contains("outside its folder"), "{why}");
         assert!(write_whole(&link, "x").is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), was);
-        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 
     #[test]

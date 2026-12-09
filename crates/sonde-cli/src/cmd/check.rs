@@ -153,7 +153,12 @@ use sonde_analysis::program::Held;
 /// with room to grow, and its findings known (`[check.findings]`: a new
 /// one, or more of one, fails); and the CI step that holds every run to
 /// it, with the program's own command.
-fn init_project(a: &CheckArgs, checked: &Checked, base: Option<&Checked>, held_to: Held) -> anyhow::Result<i32> {
+fn init_project(
+    a: &CheckArgs,
+    checked: &Checked,
+    base: Option<&Checked>,
+    held_to: Held,
+) -> anyhow::Result<i32> {
     let (run, findings, header) = (&checked.0, &checked.2[..], &checked.3);
     let path = a
         .config
@@ -1474,7 +1479,10 @@ mod tests {
             url_shown("https://me:pw@ci.example.com:8443/a@b/base.sonde?sig=1"),
             "https://ci.example.com:8443/a@b/base.sonde"
         );
-        assert_eq!(url_shown("http://127.0.0.1:9000/"), "http://127.0.0.1:9000/");
+        assert_eq!(
+            url_shown("http://127.0.0.1:9000/"),
+            "http://127.0.0.1:9000/"
+        );
     }
 
     #[tokio::test]
@@ -1489,6 +1497,9 @@ mod tests {
             .unwrap_err();
         assert!(e.to_string().contains("only https"), "{e}");
         assert!(!e.to_string().contains("sig=1"));
-        assert!(!e.to_string().contains("hunter2") && !e.to_string().contains("me@"), "{e}");
+        assert!(
+            !e.to_string().contains("hunter2") && !e.to_string().contains("me@"),
+            "{e}"
+        );
     }
 }

@@ -3958,7 +3958,10 @@ mod budget_tests {
         let m = Made::default();
         m.object("b", "k", None, true);
         let q = |names: &[&str]| -> Vec<(String, String)> {
-            names.iter().map(|n| (n.to_string(), String::new())).collect()
+            names
+                .iter()
+                .map(|n| (n.to_string(), String::new()))
+                .collect()
         };
         assert!(m.may_remove("PutObjectAcl", Some("b"), Some("k"), &q(&["acl"]), None));
         assert_eq!(
@@ -3972,7 +3975,13 @@ mod budget_tests {
             &q(&["acl", "renameObject"]),
             None
         ));
-        assert!(!m.may_remove("DeleteObject", Some("b"), Some("k"), &q(&["tagging", "legal-hold"]), None));
+        assert!(!m.may_remove(
+            "DeleteObject",
+            Some("b"),
+            Some("k"),
+            &q(&["tagging", "legal-hold"]),
+            None
+        ));
     }
 
     #[test]

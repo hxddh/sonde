@@ -2848,7 +2848,10 @@ fn exit_codes_say_a_flag_wrong_and_what_could_not_be_done() {
     let o = sonde(t.path(), &["layout", "--dir", dir, "-f", "json"]);
     assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
     assert_eq!(stdout(&o).trim(), "[]");
-    let o = sonde(t.path(), &["layout", "--dir", dir, "--kind", "slatedb", "-f", "json"]);
+    let o = sonde(
+        t.path(),
+        &["layout", "--dir", dir, "--kind", "slatedb", "-f", "json"],
+    );
     assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
     assert_eq!(stdout(&o).trim(), "[]");
     let run = demo_run(t.path());
@@ -2867,7 +2870,11 @@ fn exit_codes_say_a_flag_wrong_and_what_could_not_be_done() {
             .output()
             .unwrap();
         assert_eq!(o.status.code(), Some(70), "{}", stderr(&o));
-        assert!(stderr(&o).contains("could not open the sonde app"), "{}", stderr(&o));
+        assert!(
+            stderr(&o).contains("could not open the sonde app"),
+            "{}",
+            stderr(&o)
+        );
     }
     // an endpoint the configuration could not take (its folder read-only;
     // not to root, which writes there all the same)
@@ -2879,7 +2886,10 @@ fn exit_codes_say_a_flag_wrong_and_what_could_not_be_done() {
         std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o555)).unwrap();
         let root = std::fs::File::create(config.join("probe")).is_ok();
         if !root {
-            let o = sonde(t.path(), &["endpoints", "add", "x", "https://s3.example.com"]);
+            let o = sonde(
+                t.path(),
+                &["endpoints", "add", "x", "https://s3.example.com"],
+            );
             assert_eq!(o.status.code(), Some(70), "{}", stderr(&o));
         }
         std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -3346,7 +3356,11 @@ fn check_init_refuses_a_limit_or_a_baseline_it_would_not_write() {
         assert!(!t.path().join("sonde.toml").exists());
     }
     // --tolerance it writes
-    let c = sonde_in(t.path(), t.path(), &["check", "--init", "--tolerance", "20"]);
+    let c = sonde_in(
+        t.path(),
+        t.path(),
+        &["check", "--init", "--tolerance", "20"],
+    );
     assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
     let toml = std::fs::read_to_string(t.path().join("sonde.toml")).unwrap();
     assert!(toml.contains("tolerance = 20"), "{toml}");
@@ -3821,7 +3835,10 @@ fn run_listen_serves_until_ctrl_c_and_keeps_its_run() {
         .path();
     let h = sonde_analysis::run::read_header(&run).unwrap();
     let cwd = std::path::PathBuf::from(h.cwd.as_deref().unwrap());
-    assert_eq!(cwd.canonicalize().unwrap(), t.path().canonicalize().unwrap());
+    assert_eq!(
+        cwd.canonicalize().unwrap(),
+        t.path().canonicalize().unwrap()
+    );
 }
 
 /// A CloudTrail file cut short is bad data (65), said where it broke.
@@ -5619,7 +5636,11 @@ fn layout_json_says_the_state_at_a_time() {
     let json = |extra: &[&str]| -> serde_json::Value {
         let o = sonde(
             t.path(),
-            &[&["layout", "-e", "demo", "-b", "demo-layouts", "-f", "json"][..], extra].concat(),
+            &[
+                &["layout", "-e", "demo", "-b", "demo-layouts", "-f", "json"][..],
+                extra,
+            ]
+            .concat(),
         );
         assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
         serde_json::from_slice(&o.stdout).unwrap()
