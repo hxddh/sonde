@@ -415,9 +415,16 @@ fn gh_property(t: &str) -> String {
 }
 
 /// A URL as it may be printed: without its query, which may be a presigned
-/// URL's signature.
-pub(super) fn url_shown(url: &str) -> &str {
-    url.split(['?', '#']).next().unwrap_or(url)
+/// URL's signature, and without the user and password of its authority.
+pub(super) fn url_shown(url: &str) -> String {
+    let url = url.split(['?', '#']).next().unwrap_or(url);
+    if let Some((scheme, rest)) = url.split_once("://") {
+        let end = rest.find('/').unwrap_or(rest.len());
+        if let Some(at) = rest[..end].rfind('@') {
+            return format!("{scheme}://{}", &rest[at + 1..]);
+        }
+    }
+    url.to_string()
 }
 
 /// A baseline at an https URL (a CI artifact, a presigned URL), fetched to a
@@ -1397,6 +1404,12 @@ mod tests {
             url_shown("https://b.s3.amazonaws.com/base.sonde?X-Amz-Signature=abc"),
             "https://b.s3.amazonaws.com/base.sonde"
         );
+        // nor its user and password
+        assert_eq!(
+            url_shown("https://me:pw@ci.example.com:8443/a@b/base.sonde?sig=1"),
+            "https://ci.example.com:8443/a@b/base.sonde"
+        );
+        assert_eq!(url_shown("http://127.0.0.1:9000/"), "http://127.0.0.1:9000/");
     }
 
     #[tokio::test]
@@ -1406,10 +1419,11 @@ mod tests {
             let e = fetch_baseline(url).await.unwrap_err();
             assert!(e.to_string().contains("only https"), "{e}");
         }
-        let e = fetch_baseline("http://example.com/base.sonde?sig=1")
+        let e = fetch_baseline("http://me:hunter2@example.com/base.sonde?sig=1")
             .await
             .unwrap_err();
         assert!(e.to_string().contains("only https"), "{e}");
         assert!(!e.to_string().contains("sig=1"));
+        assert!(!e.to_string().contains("hunter2") && !e.to_string().contains("me@"), "{e}");
     }
 }

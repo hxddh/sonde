@@ -83,6 +83,12 @@ fn compared_name(
     }
 }
 
+/// A run's endpoint URL as a page may show it: a run recorded before 35.1
+/// kept the password of its authority (`https://me:pw@host`).
+fn scrub_url(header: &mut sonde_analysis::run::RunHeader) {
+    header.url = reqlog::redact::redact_url(&header.url);
+}
+
 pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
     if a.files.len() == 2 && a.baseline.is_some() {
         return Err(super::usage("two runs, or --baseline: not both"));
@@ -123,6 +129,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
         sonde_analysis::run::Keep::AnalysisAndLogs
     };
     let mut run = super::runs::read(&file, keep)?;
+    scrub_url(&mut run.header);
     // priced before redaction hides the endpoint
     let prices = super::record::request_prices_for(s, &run.header.endpoint);
     let full = (!a.redact).then_some(file.as_path());
@@ -136,6 +143,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
         }
         Some((path, _)) => {
             let mut before = super::runs::read(path, keep)?;
+            scrub_url(&mut before.header);
             let name = compared_name(path, &before.header, a.redact);
             if a.redact {
                 // both together: their names become the same tokens
@@ -186,6 +194,15 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_names_no_password_of_the_store() {
+        let mut h = sonde_analysis::run::RunHeader::new("adhoc", "https://s3", "r", None);
+        // as a run before 35.1 kept it
+        h.url = "https://me:hunter2@s3.example.com/".into();
+        scrub_url(&mut h);
+        assert_eq!(h.url, "https://me@s3.example.com/");
+    }
 
     /// 33.0's review: a redacted comparison still named the baseline's file.
     #[test]
