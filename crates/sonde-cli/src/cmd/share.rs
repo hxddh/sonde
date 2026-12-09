@@ -83,6 +83,28 @@ fn compared_name(
     }
 }
 
+/// The page, written beside where it goes: with the permissions a file the
+/// user asks for gets (docs/security.md), the umask's for a new file, the
+/// file's own for one written over (`--force`), not a temporary file's 0600.
+fn page_file(
+    out: &std::path::Path,
+    parent: &std::path::Path,
+) -> std::io::Result<tempfile::NamedTempFile> {
+    let mut b = tempfile::Builder::new();
+    b.prefix(".sonde-share-").suffix(".part");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // made with 0666, as File::create makes a file: the umask takes its share
+        b.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let part = b.tempfile_in(parent)?;
+    if let Ok(was) = std::fs::metadata(out) {
+        part.as_file().set_permissions(was.permissions())?;
+    }
+    Ok(part)
+}
+
 /// A run's endpoint URL as a page may show it: a run recorded before 35.1
 /// kept the password of its authority (`https://me:pw@host`).
 fn scrub_url(header: &mut sonde_analysis::run::RunHeader) {
@@ -178,10 +200,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(std::path::Path::new("."));
-    let mut part = tempfile::Builder::new()
-        .prefix(".sonde-share-")
-        .suffix(".part")
-        .tempfile_in(parent)?;
+    let mut part = page_file(&out, parent)?;
     sonde_analysis::share::write_page(&run, full, &prices, compare.as_ref(), part.as_file_mut())?;
     part.persist(&out).map_err(|e| e.error)?;
     eprintln!(
@@ -194,6 +213,25 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 35.0.1 wrote the page 0600, as the temporary file it was made as.
+    #[cfg(unix)]
+    #[test]
+    fn a_page_has_the_permissions_of_a_file_made_here() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let plain = t.path().join("plain");
+        std::fs::File::create(&plain).unwrap();
+        let out = t.path().join("page.html");
+        let part = page_file(&out, t.path()).unwrap();
+        part.persist(&out).unwrap();
+        assert_eq!(mode(&out), mode(&plain));
+        // a file written over keeps its own
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o640)).unwrap();
+        page_file(&out, t.path()).unwrap().persist(&out).unwrap();
+        assert_eq!(mode(&out), 0o640);
+    }
 
     #[test]
     fn a_page_names_no_password_of_the_store() {
