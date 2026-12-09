@@ -153,6 +153,30 @@ for (const v of variants) {
     // a few points with the board let settle between them, then hovered (the board brings a hovered chart into view).
     // Where a scroll ends otherwise depends on when the board measured the cards above it (34.8.0: a picture a few
     // points off each run). The board builds a chart as it comes near, so it is reached, not measured.
+    // A wheel lands in the pane's middle, and over a table there it is the table's and moves nothing (Native Shell
+    // 0.9's DataTable: docs/dev/nsh-issues.md): a pane that did not move is scrolled again with its middle elsewhere,
+    // the window a little shorter, then its size back
+    const paneBy = async (by: number) => {
+      const before = app.texts().join("\n");
+      await app.scroll("id:time-pane", by);
+      if (app.texts().join("\n") !== before) return;
+      await app.setViewport(width, height - 160).catch(() => {});
+      await app.scroll("id:time-pane", by);
+      await app.setViewport(width, height).catch(() => {});
+    };
+    // what `query` names put `from` points below the pane's top, whatever the scroll that reached it moved (a wheel
+    // is smoothed into steps that end where they end): the same picture each run
+    const pin = async (query: string, from: number) => {
+      for (let n = 0; n < 4; n++) {
+        const at = app.layout(query);
+        const pane = app.layout("id:time-pane");
+        if (!at || !pane) return;
+        const off = Math.round(at.y - pane.y - from);
+        if (Math.abs(off) < 2) return;
+        await paneBy(off);
+        await settle();
+      }
+    };
     const align = async (chart: string) => {
       // (to its top: a drag moves a few points a frame, so a few long ones)
       for (let n = 0; n < 3; n++) await app.scroll("id:time-pane", -1500);
@@ -420,6 +444,7 @@ for (const v of variants) {
     await app.press("id:signal-errors");
     await app.waitFor("id:time-pane");
     await align("id:chart-errors");
+    await pin("id:chart-errors", 16);
     await charts("02c-errors");
     await app.press("id:signal-latency");
     // (the committed run has a large object: its first byte against the rest has a chart; the board builds it as it
@@ -469,6 +494,7 @@ for (const v of variants) {
     await reach(app, "id:group-by");
     await chooseFrom(() => app.press("id:group-by"), v.lang ? "前缀" : "Prefix");
     await reach(app, "id:by-group");
+    await pin("id:by-group", 120);
     await shot("03e-group-by");
     await app.press("id:run-pane-mode-operations");
     await app.waitFor("id:operations");
@@ -522,22 +548,12 @@ for (const v of variants) {
       await app.scroll("id:time-pane", 60);
       await charts("03ka-cost");
     }
-    // to the board's end: where requests went. A wheel lands in the pane's middle, and over a table there it is the
-    // table's and moves nothing (Native Shell 0.9's DataTable on macOS and Windows: docs/dev/nsh-issues.md): a pane
-    // that did not move is scrolled again with its middle elsewhere, the window a little shorter, then its size back
-    const down = async (by: number) => {
-      const before = app.texts().join("\n");
-      await app.scroll("id:time-pane", by);
-      if (app.texts().join("\n") !== before) return;
-      await app.setViewport(width, height - 160).catch(() => {});
-      await app.scroll("id:time-pane", by);
-      await app.setViewport(width, height).catch(() => {});
-    };
+    // to the board's end: where requests went
     for (let i = 0; i < 20 && !app.shows("id:flows-chart"); i++) {
-      await down(400);
+      await paneBy(400);
       await app.waitUntil(() => app.shows("id:flows-chart"), { timeout: 100 }).catch(() => {});
     }
-    await down(4000);
+    await paneBy(4000);
     // (what the pane showed instead, for a tour that did not find it)
     await app.waitFor("id:flows-chart").catch(async (e) => {
       await shot("03l-flows-missing");
