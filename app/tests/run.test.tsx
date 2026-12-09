@@ -313,9 +313,15 @@ test("a setting's fix made in the program's own file: the line shown, written on
   await app.press("id:run-start");
   await runView(app);
   const path = api.runs.list().find((r) => r.command === job)!.path;
-  const identity = (await api.runs.view(path)).observations.find((o) => o.identity?.startsWith("obs.headget"))!.identity!;
+  const view = await api.runs.view(path);
+  const finding = view.observations.find((o) => o.identity?.startsWith("obs.headget"))!;
+  const identity = finding.identity!;
   const plan = () => api.runs.fixPlan(path, identity);
-  expect((await plan())?.before).toBe("SET enable_http_metadata_cache = false;");
+  // (where none is planned, what it was planned from: the folder the run says it ran in, and where its fix says the
+  // setting is)
+  const planned = await plan();
+  const from = planned ? "" : ` (ran in ${view.header.cwd}; data ${api.paths().data}; setting ${JSON.stringify(finding.fixes?.map((f) => f.setting))})`;
+  expect(`${planned?.before}${from}`).toBe("SET enable_http_metadata_cache = false;");
   const runs = api.runs.list().length;
   // the finding's Apply names the line it changes, and changes nothing until it is shown and confirmed
   // (the finding there once the run's findings are drawn; pressed again should a press made as they settled not
