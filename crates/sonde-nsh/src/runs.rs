@@ -574,6 +574,12 @@ fn cached_run(path: &str) -> Result<(Arc<RunFile>, bool), String> {
 
 /// [`cached_run`], with the version of the file it is of.
 fn cached_stamped(path: &str) -> Result<(Arc<RunFile>, bool, Stamp), String> {
+    cached_stamped_within(path, 3)
+}
+
+/// [`cached_stamped`], a whole file written again as it is read read again
+/// up to `tries` times in all.
+fn cached_stamped_within(path: &str, tries: u8) -> Result<(Arc<RunFile>, bool, Stamp), String> {
     let p = Path::new(path);
     let now = stamp(p)?;
     let used = USE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -626,6 +632,17 @@ fn cached_stamped(path: &str) -> Result<(Arc<RunFile>, bool, Stamp), String> {
             } else {
                 (RunFile::open(p).map_err(err_msg)?, Default::default())
             };
+            // a whole file written again while it was read: what was read may be newer than the version taken
+            // before it (a view would carry content newer than its stamp), so it is read again; past the tries it
+            // keeps the version taken before, older than what was read, which the app sees is not the file's and
+            // reads again. (A file still written grows as it is read: its view carries no version, and what it
+            // appends is read from `to` on.)
+            if (compressed || sonde_analysis::run::is_compressed(p))
+                && tries > 1
+                && stamp(p).ok() != Some(now)
+            {
+                return cached_stamped_within(path, tries - 1);
+            }
             (Arc::new(s), to, lean, calls)
         }
     };
