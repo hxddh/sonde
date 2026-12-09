@@ -2,6 +2,51 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [35.1.0] - Unreleased
+
+Fixes from the review of 35.0.1. `check --init -f json` gains `overBaseline`; nothing else in the contract changes.
+
+### Fixed
+
+- **No-delete**: a request of several subresources (`PUT /b/k?acl&renameObject`) on an object the run made is
+  refused, as on any other: it is no longer let through as the run's own write.
+- **Passwords and keys**: a run keeps its endpoint's URL without the password (`https://me@host`); `check` says a
+  baseline's URL, and `check --init` and `verify` the store, without user, password or query; `share` scrubs the
+  URL of a run recorded before. A refusal names another access key masked (`AKIA…67`).
+- **`share -o`** writes the page with a file's usual permissions again (the umask's; a file written over keeps
+  its own), not 0600.
+- **A setting's fix** is never written through a link that leads out of its folder: no edit is offered, and one
+  asked for is refused.
+- **`import` of an OpenTelemetry trace** keeps each span's service and region however many spans come before
+  their resource (past 65,536 they wait in a file beside the import, not in memory).
+- **The demo store** answers a PUT over 64 MiB with S3's `EntityTooLarge` (400), not a dropped connection.
+- **`check --init`**: of a proxy left listening (`run --listen`, now recorded in the folder it was started in),
+  it writes a file `check` applies, with no `baseline = "auto"`; a run over its program's baseline is said to fail
+  the file, as `check` will (`overBaseline`); a budget flag or `--baseline` with it is refused (64) rather than
+  left out of the file. `--set-baseline` fetches no baseline first.
+- **`layout -f json`** says the state at `--at` (its `snapshots`), as text does.
+- **`run --listen`** runs until Ctrl-C where no signal can be listened for (it stopped at once).
+- **`abort-uploads --yes`** says on stderr when the uploads could not be listed again.
+- **Windows**: Stop and quit in the app end the program and every process it started, and the run is marked
+  stopped (portable-pty reported the kill failed when it worked); `sonde run` ends a trial's program's tree too.
+- **Docs**: the exit codes 35.0.1 changed are named and tested; `check -f json`'s `programNamed` and `verify`
+  are listed.
+
+### 中文
+
+- 修复（不删除策略）：对运行自己创建的对象发出多子资源请求（如 `PUT /b/k?acl&renameObject`）同样被拒绝，不再当作运行自身的写入放行。
+- 修复（密码与密钥）：运行只保存去掉密码的端点 URL（`https://me@host`）；`check` 显示基线 URL、`check --init` 与 `verify` 显示存储时均去掉用户、密码与查询参数；`share` 会清理旧运行中的 URL。拒绝消息中的其他访问密钥 ID 改为掩码显示（`AKIA…67`）。
+- 修复：`share -o` 写出的页面恢复普通权限（遵循 umask；覆盖已有文件时保留其权限），不再是 0600。
+- 修复：设置修复从不经由指向文件夹之外的链接写入：不提供该编辑，强制请求则被拒绝。
+- 修复：`import` OpenTelemetry 追踪时，无论资源之前有多少 span，每个 span 都保留其服务与区域（超过 65,536 个时暂存于导入旁的文件，而非内存）。
+- 修复：演示存储对超过 64 MiB 的 PUT 返回 S3 的 `EntityTooLarge`（400），不再直接断开连接。
+- 修复（`check --init`）：对监听中的代理（`run --listen`，现记录其启动所在文件夹）写出 `check` 会应用的文件，且不含 `baseline = "auto"`；运行超出其程序基线时如实说明该文件不通过，与 `check` 一致（`overBaseline`）；同时给出预算参数或 `--baseline` 时拒绝（64），而不是不写入文件。`--set-baseline` 不再先下载基线。
+- 修复：`layout -f json` 按 `--at` 给出该时刻的状态（`snapshots`），与文本输出一致。
+- 修复：无法监听信号时，`run --listen` 运行到 Ctrl-C 为止（此前会立即停止）。
+- 修复：`abort-uploads --yes` 无法再次列出上传时在 stderr 说明。
+- 修复（Windows）：应用中的停止与退出会结束程序及其启动的所有进程，并将运行标记为已停止（portable-pty 在终止成功时报告失败）；`sonde run` 同样结束试验程序的进程树。
+- 文档：列出并测试 35.0.1 变更的退出码；补充 `check -f json` 的 `programNamed` 与 `verify`。
+
 ## [35.0.1] - 2026-12-06
 
 Security, correctness, concurrency and supply-chain hardening across the proxy, analysis engine, decoders, CLI, desktop
