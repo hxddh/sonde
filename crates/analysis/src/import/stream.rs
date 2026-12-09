@@ -413,6 +413,20 @@ impl<'de, F: FnMut(Value)> Visitor<'de> for TrailDocument<'_, F> {
 /// ([`Early`]: this many in memory, the rest in the file named).
 struct OtlpDocument<'f, F>(&'f mut F, usize, &'f Path);
 
+thread_local! {
+    /// The error writing or reading [`Early`]'s file gave: serde's own
+    /// errors keep no kind, and a failed write is the reader's to say, not
+    /// a document to read again a line at a time.
+    static SPILL_FAILED: std::cell::RefCell<Option<std::io::Error>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `e` kept for [`SPILL_FAILED`], and said to serde as an error.
+fn spill_failed<E: serde::de::Error>(e: std::io::Error) -> E {
+    let said = E::custom(&e);
+    SPILL_FAILED.with(|f| *f.borrow_mut() = Some(e));
+    said
+}
+
 impl<'de, F: FnMut(Value, &Resource)> DeserializeSeed<'de> for OtlpDocument<'_, F> {
     type Value = ();
     fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
@@ -542,7 +556,7 @@ impl<'de, F: FnMut(Value, &Resource)> Visitor<'de> for OneResource<'_, F> {
         let resource = resource.unwrap_or_default();
         early
             .hand_over(&resource, &mut *self.f)
-            .map_err(serde::de::Error::custom)
+            .map_err(spill_failed)
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         while seq.next_element::<IgnoredAny>()?.is_some() {}
@@ -609,7 +623,7 @@ impl<'de, F: FnMut(Value, &Resource)> DeserializeSeed<'de> for OneSpan<'_, F> {
         let span = Value::deserialize(d)?;
         match self.resource {
             Some(r) => (self.f)(span, r),
-            None => self.early.push(span).map_err(serde::de::Error::custom)?,
+            None => self.early.push(span).map_err(spill_failed)?,
         }
         Ok(())
     }
@@ -1009,6 +1023,7 @@ impl Spool {
         // one document, a span at a time (those before their resource
         // past the bound held beside the spool's own file)
         let early = self.spill.with_extension("early");
+        SPILL_FAILED.with(|f| f.borrow_mut().take());
         let document = OtlpDocument(
             &mut |span: Value, resource: &Resource| self.span(&span, resource),
             MAX_EARLY_SPANS,
@@ -1017,6 +1032,9 @@ impl Spool {
         .deserialize(&mut de)
         .and_then(|()| de.end());
         drop(de);
+        if let Some(e) = SPILL_FAILED.with(|f| f.borrow_mut().take()) {
+            return Err(Refused::Read(e));
+        }
         match document {
             Ok(()) => return Ok(()),
             Err(e) if e.is_io() => return Err(Refused::Read(e.into())),
@@ -1329,6 +1347,24 @@ mod tests {
             assert_eq!(service.as_deref(), Some("etl"), "{name}");
             assert_eq!(region.as_deref(), Some("eu-west-1"), "{name}");
         }
+    }
+
+    /// The file the spans past the bound go to cannot be written: said as
+    /// that, not taken for a document of another shape.
+    #[test]
+    fn spans_past_the_bound_that_cannot_be_kept_are_said() {
+        let spans: Vec<String> = (0..7).map(|i| format!(r#"{{"name":"s{i}"}}"#)).collect();
+        let doc = format!(
+            r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}]}}],"resource":{{}}}}]}}"#,
+            spans.join(",")
+        );
+        let mut de = serde_json::Deserializer::from_str(&doc);
+        let dir = tempfile::tempdir().unwrap();
+        let spill = dir.path().join("no-such-folder").join("early");
+        SPILL_FAILED.with(|f| f.borrow_mut().take());
+        let r = OtlpDocument(&mut |_: Value, _: &Resource| {}, 2, &spill).deserialize(&mut de);
+        assert!(r.is_err());
+        assert!(SPILL_FAILED.with(|f| f.borrow_mut().take()).is_some());
     }
 
     #[test]

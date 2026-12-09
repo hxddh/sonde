@@ -102,8 +102,9 @@ pub fn plan(cwd: &Path, s: &Setting) -> Option<Edit> {
     if !settings_file(&file) || !file.is_file() {
         return None;
     }
-    // a link that leads out of the folder is not the folder's to change
-    let root = std::fs::canonicalize(cwd).ok()?;
+    // a link that leads out of the file's folder is not the folder's to
+    // change (as `replace` holds it, so what is offered can be written)
+    let root = std::fs::canonicalize(file.parent()?).ok()?;
     if !std::fs::canonicalize(&file).ok()?.starts_with(&root) {
         return None;
     }
