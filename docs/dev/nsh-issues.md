@@ -1,8 +1,8 @@
 # Native Shell issues found by sonde
 
 Drafts for `longbridge/nsh`, last checked at `v0.9.0` (`24aaed6`, sonde's pin since 35.1.0): those below still stand (the
-GTK focus one changed by 0.9.0 and waiting on the Linux tour; the macOS backdrop one waits on CI's macOS pictures). 0.9.0
-resolved two, gone from here: a `Button` says it is expanded or opens a popup (`expanded`, `hasPopup`: the kit's
+macOS backdrop one waits on CI's macOS pictures). 0.9.0
+resolved three, gone from here: GTK no longer focuses a window's first field on its own (`FocusRest` went, D-554), a `Button` says it is expanded or opens a popup (`expanded`, `hasPopup`: the kit's
 `Button`, `IconButton` and `Pressable`), and `open`'s `width` and `height` size an app's first window (the tests' own
 `setViewport` after it went). sonde works around the rest in its own code (FINDINGS 18, 19, 22, 23) and does not patch
 Native Shell.
@@ -122,23 +122,6 @@ Native Shell.
   branch fixes it.
 - **sonde today**: Settings and a run's window are made one point wider and back as they show, Linux only
   (`app/src/ui/windows.ts`, D-560).
-
-## On GTK, a programmatic unfocus focuses the first text field
-
-- **What** (Linux, GTK 4): when the focused `Input` loses focus by the program, the first text field in the window
-  takes it with its text selected. Triggers: `Keyboard.dismiss()`; `ref.focus()` on a `focusable` `View`; a `Dialog`
-  opened after another window was opened and closed; the focused input's page going away.
-- **Repro**: `<Combobox … />` first, an `<Input />` below; type in the input, `Keyboard.dismiss()`: the combobox is
-  focused, its query selected (visible under `nsh test --target linux`).
-- **Expected**: no text field focused (as on macOS); `focus()` on a focusable view takes the keyboard there.
-- **sonde today**: an invisible read-only first field (`FocusRest`) in the Settings window, Linux only.
-- **At `32f1635`**: a removed view takes the focus with it (#2092), as pages and dialogs did; the triggers above
-  are not removals, so `FocusRest` stays.
-- **At `v0.9.0`**: GTK no longer hands a window's first focus to a field on its own (#4267, #4266), focus left in a
-  removed subtree is blurred (#4767) and `focus()` waits for the first frame (#4096). Under `--target linux`
-  (Xvfb) without `FocusRest`, after Settings was opened and closed, a dialog opened and closed, and a typed field's
-  page went away, no field took the focus and a key typed nowhere: the main window's went (35.1.0, D-554).
-  Settings' goes with that window's own GTK work; then this entry moves to the resolved ones.
 
 ## `nsh test --jobs` does not help an app with Rust code
 

@@ -1264,19 +1264,6 @@ export function Field(props: { label: string; value: string; onChange: (v: strin
   );
 }
 
-/** Where the keyboard rests when no field has it, in the Settings window
- * alone: on GTK before Native Shell 0.9 a window whose focused field the
- * program unfocused gave its first text field the focus (FINDINGS 22). 0.9
- * no longer does in the main window (D-554), which has none; Settings' goes
- * with the work on that window. Nothing to see, read out or type into. */
-export function FocusRest() {
-  return (
-    <If when={platform.os === "linux"}>
-      <Input testID="focus-rest" value="" readonly accessibilityElementsHidden class="absolute left-0 top-0 h-px w-px opacity-0" />
-    </If>
-  );
-}
-
 /** A control that has no label of its own (a row of options, a switch, a
  * value only shown) under the label a `Field` has, on a field's height: in a
  * form, every control's name is above it. */
