@@ -28,7 +28,10 @@
    "dark-03b-operation.png": "eNqNU0sORCEIiy3e/8rzFD+gYEY3agptAVHihW+5O4HzLYkbh28XDycZEzWsSe6JcyrutUMpQ2kSCCUNEvuoflbBnIFEIH/jyW4FXQ+631a2CB3UWrmx9VkxyzAotQpMYRJcQa2VRUWBplrtqowLJ8N88wtTPtgW9XzO8Mk7cdB52T4Q4UTgGnz1bOHcYKWTcnRZx8o1Pat+ufW9fwTmiI9HXKp9Pp2M/3nxxHmOx180+n4vZwWt",
    "dark-03c-request.png": "eNqFUgkOBCEIC+3+/82rguEQRyaZKEJLAUhvGJbuBKrvkmeH8UkOJ9ETzdgAnok/uPhjdcnw4SgVDgMl7YBTzkLgwudOtPpXwcbgRQOkvnAKhbpQGFoZmqmN8PpCOdgMcG1oJoXo0Z9Ccx7MDCc3V2Gn3kBh70kE7ryOg7UvriNPFjnjtnJS+3vGQWK38oOu1XOJLnHnpE691Mm1C9315cm796ouojz1Pu0PbU8FTA==",
    "dark-03d-filtered.png": "eNqlUoENwCAIC8X/b54KAzUqLGPJIlpoq4D2gRpTzsC6d6jTRf0ohAtRw56aJ1pMaC6qFCuPaIMmUePegVlw1b0d1C0qZDYx+gAzK3dLNHWuzP2ZvuC2cXipBSWCuo/bC77yQ14/vALbvLgPJHxERvzGEQ8FkriZFmM5IcbtJnTwC/tjU/Zd3494AJTkBMg=",
-   "dark-03e-group-by.png": "eNqtkssWgCAIRA8z9f+/nAg+UkkXYQu1qwyMkHUgxWtNYNwLzvkkDdnilkjZ6PKDK160yWQoFZb0SJeQe8wne/QoL4o+kISOuNSugTUmitk49s6gfDmbG2BtY3a6ZXBO0HYw1bLi1AFjIF9c+5/qZTPR30OfF2O9n+/g71A/cnhZZTXJGNUhkLO2qnZoImvfed1CoZqFBVbzKaNGXMo9kH0FFw==",
+   "dark-03e-group-by.png": [
+    "eNqtkssWgCAIRA8z9f+/nAg+UkkXYQu1qwyMkHUgxWtNYNwLzvkkDdnilkjZ6PKDK160yWQoFZb0SJeQe8wne/QoL4o+kISOuNSugTUmitk49s6gfDmbG2BtY3a6ZXBO0HYw1bLi1AFjIF9c+5/qZTPR30OfF2O9n+/g71A/cnhZZTXJGNUhkLO2qnZoImvfed1CoZqFBVbzKaNGXMo9kH0FFw==",
+    "eNqNklsSxSAIQ8dEu/8lXxDHAS622n5Ye3gYglYvyArfBPLZIW5t5GmfuBVS9pT8IkWgrU0eW4UVveqrkfq+Y1sg8lMh/Yuw6nzw2u09wmSQFTcQXnhoW1MPf+eSM9mEo+MkTlXYnE8DN+qqrt01OemPC/fAi8cuvBd9oPOgtTFb14M5o8J/y4R7PDdGVIpXvfQhIM3m5ahNB2JMy42eaplibCue/RGE4xmZg9dTInrn1EHOfsfKBVI="
+   ],
    "dark-03f-slice.png": "eNqVUwkOwCAIC8X/v3kIaHCTwFh2aLqWAoLuAYljzcB7L/nPP+SiEm5CE5uRNygONA/PFBlCRUtiZWA2nLjXx3zJFg3aNhF9gJmdey5sGbQ69dv5FdVG0qkXSjMArwTTsnj65K1IOdHVNQ+rwbWPirApvEltrOoZCrivyfuJQD3QAYdwF7rd/P7HA5oOBMo=",
    "dark-03g-time.png": "eNqNUwEOxCAICy14///xgU6nRqdsiUoKloKQtcFtOBOYfZu4Z+OfHOHlosDukl+kGNCFJrdUUS6VUymZDylHWNswbj2jUe0jH26E2yiEFp5lZW4cH5y+OHdFeejagOwwUFNSVeYoo1pyQ6XfB7y19If4WcE4qH3Z4CrYLN1aTDQ/ZMG3Q1JLpbGETh+Do6axmOKrRQhl29KegmuPmeJYPpSRn2kcOsztDqLeOvuZmNzOyR8kEAV9",
    "dark-03h-requests.png": "eNqlUgEOxCAIiy27/f/HA1GZbjqTw0SF1EIFpHeDWucTGGOTd+WiK33CPZFhZ+QbFB3ay+S0VHjSrboS+Q0LPO+sNJ94olEVx4ehWuWz1GLGZLtSpYegRmAQP9BJcybmxtFcepS3z7KjPMswtmjQ8DhEdznFnobgsT9ZLSGKljwvRe+Aw+rEyNn2WUPf4/tTo5r1i7g3qCka9a/xt4eTM+7nIi9kibsAKVIFMw==",
@@ -186,7 +189,8 @@
    "zh-03d-filtered.png": "eNqNkwESgCAIBD8gx/9/m3ggFWoxk4613gEadBMA+tNnLkQEFvoRIGZ7bdCDfHJOHzkmNBRXKCmBTn4JxGdRPZdCrDVyJhzRt2qbDsDs1WjS6JPRfYiladBdnr6oWbB/g8siEE7Z0Y7A3704V0VyXi+nHYed71IPvuPOKfPzPNkIWXBFb9bxwYVvNiFPKy6Fn7L7lv65RDnpwtXrsdarZ7j1fd3Kc73PH1F/cOe4AD94OQU=",
    "zh-03e-group-by.png": [
     "eNqVkwEOxSAIQy9g2/vf9iu4OZ3CPslcTJ4FKlKHIFm/+vcNALZQEnSsnW2LAvnBdTrkvCBT3KFOgbr5MC/SPixKETOue4UPegKqQQWpf5XriXnkwL0Tb877XU3hQ/6yzfJyhhbungNq5ThzuPSiKkcf8XBxnr/4fpXf71N4grHsNy+C+jc+lePTxkNzIytkHA9zxHECVnEzWD8gvTln",
-    "eNqNkgESxCAIAx+gCf//7YHgHfUsykxtna6BIJSXIKmPvn0DgBZyCDpmZ22RQv7HBV1yXtBQ3KFOgfLly7w4+hjRuxrqKLnoVXhlpSfAXf+MW00wyatNvQ/P/sC449wvZeWYOaa8rOpDuo+Sg+uVbUk+Tn2JvCacf+C5n1D44JX4X+AGGtORmrgZjBAb3NsczalWvdYg6K0vipxDFiOmUvql4LlEb50uH/2aOTo="
+    "eNqNkgESxCAIAx+gCf//7YHgHfUsykxtna6BIJSXIKmPvn0DgBZyCDpmZ22RQv7HBV1yXtBQ3KFOgfLly7w4+hjRuxrqKLnoVXhlpSfAXf+MW00wyatNvQ/P/sC449wvZeWYOaa8rOpDuo+Sg+uVbUk+Tn2JvCacf+C5n1D44JX4X+AGGtORmrgZjBAb3NsczalWvdYg6K0vipxDFiOmUvql4LlEb50uH/2aOTo=",
+    "eNqNkgEOhTAIQw8gLfe/7WfDfRfUIsk0i88CBfpLkIwT77wA4AhvgomNf8fDhfzFnbTksqCp+IQmBfqfl3nR9jHDzNFxyysYOj0HVvWU/qGvL+aRWrXZXZ6Ty36rJ4XjygtuCPPbTS/zUtaH1NNLc/XhypYt74e5BX2bR9QDsekqt8j2CYItJ6UGfHJ82aO1/aF3BAI7rChWd8YIToP9BwrkOUk="
    ],
    "zh-03f-slice.png": "eNqNkgsOwCAIQy9gy/1vOxEVNxgb2ScmTwoFykuQ7G//2wEANeQjaJje1Y8U6Z2bdMlZQSNjhhoFyuZLXYjUrRjWmnGaeNXYr0rbCuT2apikPplvWMdhohWFuy5jFebf4LwJLiV3lLCSIjez0rnZrw+QB333z3QVr/P90YXnY+CGSfqcfSRcqhu5bcxcJ8i5UmtGUzM6HnxOViidB+MMH7o7X+SEkvnynAyqfv/GBUUHOQM=",
    "zh-03g-time.png": "eNq1k8kOwzAIRO/2zPD/f1tjkiZeak5FSiKUxzbGsh8mqT3tGw5JuVliCsxj/WWH9A930UcuGuoZd2hQlH35Y10akzm6AaaMu7VqCmX5LBCl+pG5ztReiZXr80ZZvP4M4ZcsjRNE1AIgoipZay0lYrTbg8HVXZd/mMPPl5qFXXT2zqf9e2FjfBvUe4A3fD5tossHTK3NblyZZ8NCSCvJiKxoHFlgqWzJFq32AaCAORM=",
