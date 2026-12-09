@@ -97,7 +97,7 @@ fn host_port(authority: &str, default: u16) -> Result<(String, u16), String> {
     }
 }
 
-/// The operating system verifies, as for sonde's other connections (D-227),
+/// The operating system verifies, as for sonde's other connections (D-549),
 /// with the endpoint's own authorities (`--ca-file`) beside its roots.
 fn client_config(ca_pem: Option<&[u8]>) -> Result<Arc<rustls::ClientConfig>, String> {
     if ca_pem.is_none() {
@@ -114,7 +114,7 @@ fn build_client_config(ca_pem: Option<&[u8]>) -> Result<Arc<rustls::ClientConfig
     let extra: Vec<CertificateDer<'static>> = ca_pem
         .map(|pem| CertificateDer::pem_slice_iter(pem).flatten().collect())
         .unwrap_or_default();
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier =
         rustls_platform_verifier::Verifier::new_with_extra_roots(extra, provider.clone())
             .map_err(|e| format!("the system's certificate verifier: {e}"))?;

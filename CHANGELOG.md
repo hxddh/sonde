@@ -41,10 +41,12 @@ Fixes from the review of 35.0.1. `check --init -f json` gains `overBaseline`; no
 
 ### Changed
 
-- **Dependencies**: serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659), hyper 1.13.1, rustls 0.23.47 (a record past
-  its cipher's limit is an error), rcgen 0.14.12, serde 1.0.230 and other patches; the SDKs the smoke programs and the
+- **Dependencies**: serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659), hyper 1.13.1, http 1.6, rustls 0.23.48 (a record
+  past its cipher's limit is an error), rcgen 0.14.12, serde 1.0.230 and other patches; the SDKs the smoke programs and the
   fix check pin: boto3 1.44.21, JavaScript 3.1187.0, Go (aws-sdk-go-v2 1.49.1, S3 1.117.2), Java 2.60.2; SlateDB 0.18.1
   for its fixtures' generator.
+- **TLS**: sonde's connections and the proxy's use aws-lc-rs in place of ring, so a store that offers post-quantum key
+  exchange (X25519MLKEM768) is reached with it; others as before.
 - **CI**: the tour's pictures are compared with this repository's own green runs only, never a pull request's; an
   approved screen the tour did not take fails the check; the macOS and Windows tours start from a saved build.
 
@@ -67,9 +69,10 @@ Fixes from the review of 35.0.1. `check --init -f json` gains `overBaseline`; no
 - 修复：以提交引用的 Action（`uses: hxddh/sonde@<sha>`）安装其 `Cargo.toml` 所写的那个版本，不再安装该主版本的最新版；以分支引用时
   仍安装该主版本的最新版。
 - 修复：Action 的令牌不再传给 `setup` 和合并基点上运行的程序（与被记录的程序一样）；Action 也不再需要运行器上有 `jq`。
-- 变更：依赖：serde_json 1.0.157（RUSTSEC-2026-0649、-0650、-0659）、hyper 1.13.1、rustls 0.23.47（记录超出其密码套件的限制时报错）、
+- 变更：依赖：serde_json 1.0.157（RUSTSEC-2026-0649、-0650、-0659）、hyper 1.13.1、http 1.6、rustls 0.23.48（记录超出其密码套件的限制时报错）、
   rcgen 0.14.12、serde 1.0.230 及其他补丁版本；冒烟程序与修复检查固定的 SDK：boto3 1.44.21、JavaScript 3.1187.0、Go（aws-sdk-go-v2
   1.49.1、S3 1.117.2）、Java 2.60.2；夹具生成器使用 SlateDB 0.18.1。
+- 变更：TLS：sonde 的连接与代理改用 aws-lc-rs 取代 ring，存储支持后量子密钥交换（X25519MLKEM768）时即用它连接；其他存储照旧。
 - 变更：CI：导览截图只与本仓库自己的成功运行比较，绝不与拉取请求的运行比较；已批准的界面若导览未截取则检查失败；macOS 与 Windows 的导览
   从已保存的构建开始。
 
