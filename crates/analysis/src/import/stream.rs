@@ -409,8 +409,9 @@ impl<'de, F: FnMut(Value)> Visitor<'de> for TrailDocument<'_, F> {
 /// An OTLP JSON document (`{"resourceSpans": …}`): each span handed over
 /// with what its resource says, as it is read and let go. What it holds is a
 /// span, and its resource's attributes; a resource written after its spans
-/// (no exporter writes one so) has those spans held until it is read.
-struct OtlpDocument<'f, F>(&'f mut F);
+/// (no exporter writes one so) has those spans held until it is read
+/// ([`Early`]: this many in memory, the rest in the file named).
+struct OtlpDocument<'f, F>(&'f mut F, usize, &'f Path);
 
 impl<'de, F: FnMut(Value, &Resource)> DeserializeSeed<'de> for OtlpDocument<'_, F> {
     type Value = ();
@@ -427,7 +428,11 @@ impl<'de, F: FnMut(Value, &Resource)> Visitor<'de> for OtlpDocument<'_, F> {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         while let Some(key) = map.next_key::<std::borrow::Cow<str>>()? {
             if key == "resourceSpans" {
-                map.next_value_seed(Each(ResourceSpans { f: &mut *self.0 }))?;
+                map.next_value_seed(Each(ResourceSpans {
+                    f: &mut *self.0,
+                    max: self.1,
+                    spill: self.2,
+                }))?;
             } else {
                 map.next_value::<IgnoredAny>()?;
             }
@@ -478,6 +483,8 @@ impl<'de, S: Seeds> Visitor<'de> for Each<S> {
 /// The `resourceSpans` of a document, each a [`OneResource`].
 struct ResourceSpans<'f, F> {
     f: &'f mut F,
+    max: usize,
+    spill: &'f Path,
 }
 
 impl<F: FnMut(Value, &Resource)> Seeds for ResourceSpans<'_, F> {
@@ -486,7 +493,11 @@ impl<F: FnMut(Value, &Resource)> Seeds for ResourceSpans<'_, F> {
     where
         Self: 's;
     fn seed(&mut self) -> OneResource<'_, F> {
-        OneResource { f: &mut *self.f }
+        OneResource {
+            f: &mut *self.f,
+            max: self.max,
+            spill: self.spill,
+        }
     }
 }
 
@@ -494,6 +505,8 @@ impl<F: FnMut(Value, &Resource)> Seeds for ResourceSpans<'_, F> {
 /// (`scopeSpans`, `instrumentationLibrarySpans` before OTLP 0.15).
 struct OneResource<'f, F> {
     f: &'f mut F,
+    max: usize,
+    spill: &'f Path,
 }
 
 impl<'de, F: FnMut(Value, &Resource)> DeserializeSeed<'de> for OneResource<'_, F> {
@@ -510,7 +523,7 @@ impl<'de, F: FnMut(Value, &Resource)> Visitor<'de> for OneResource<'_, F> {
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         let mut resource: Option<Resource> = None;
-        let mut early: Vec<Value> = Vec::new();
+        let mut early = Early::new(self.max, self.spill);
         while let Some(key) = map.next_key::<std::borrow::Cow<str>>()? {
             match &*key {
                 "resource" => resource = Some(Resource::of(&map.next_value::<Value>()?)),
@@ -527,10 +540,9 @@ impl<'de, F: FnMut(Value, &Resource)> Visitor<'de> for OneResource<'_, F> {
             }
         }
         let resource = resource.unwrap_or_default();
-        for span in early {
-            (self.f)(span, &resource);
-        }
-        Ok(())
+        early
+            .hand_over(&resource, &mut *self.f)
+            .map_err(serde::de::Error::custom)
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         while seq.next_element::<IgnoredAny>()?.is_some() {}
@@ -544,7 +556,7 @@ impl<'de, F: FnMut(Value, &Resource)> Visitor<'de> for OneResource<'_, F> {
 struct Scopes<'f, 'r, F> {
     f: &'f mut F,
     resource: Option<&'r Resource>,
-    early: &'f mut Vec<Value>,
+    early: &'f mut Early,
 }
 
 impl<F: FnMut(Value, &Resource)> Seeds for Scopes<'_, '_, F> {
@@ -568,7 +580,7 @@ impl<F: FnMut(Value, &Resource)> Seeds for Scopes<'_, '_, F> {
 struct Spans<'s, F> {
     f: &'s mut F,
     resource: Option<&'s Resource>,
-    early: &'s mut Vec<Value>,
+    early: &'s mut Early,
 }
 
 impl<F: FnMut(Value, &Resource)> Seeds for Spans<'_, F> {
@@ -588,27 +600,98 @@ impl<F: FnMut(Value, &Resource)> Seeds for Spans<'_, F> {
 struct OneSpan<'s, F> {
     f: &'s mut F,
     resource: Option<&'s Resource>,
-    early: &'s mut Vec<Value>,
+    early: &'s mut Early,
 }
 
 impl<'de, F: FnMut(Value, &Resource)> DeserializeSeed<'de> for OneSpan<'_, F> {
     type Value = ();
     fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
-        const MAX_EARLY_SPANS: usize = 65_536;
         let span = Value::deserialize(d)?;
         match self.resource {
             Some(r) => (self.f)(span, r),
-            None => {
-                if self.early.len() >= MAX_EARLY_SPANS {
-                    // flush without resource metadata rather than growing unboundedly in RAM
-                    let empty = Resource::default();
-                    for s in self.early.drain(..) {
-                        (self.f)(s, &empty);
-                    }
-                    (self.f)(span, &empty);
-                } else {
-                    self.early.push(span);
-                }
+            None => self.early.push(span).map_err(serde::de::Error::custom)?,
+        }
+        Ok(())
+    }
+}
+
+/// Spans held until their resource is read, which comes after them: the
+/// first `max` in memory, the rest written to the file `path` (0600, as a
+/// run is; removed when they are handed over), so that a resource's service
+/// and region are each one's however many there are, in memory of a bound.
+struct Early {
+    kept: Vec<Value>,
+    spilled: Option<std::io::BufWriter<File>>,
+    max: usize,
+    path: PathBuf,
+}
+
+impl Drop for Early {
+    fn drop(&mut self) {
+        if self.spilled.take().is_some() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// A file removed when this is let go.
+struct Gone<'p>(&'p Path);
+
+impl Drop for Gone<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
+    }
+}
+
+/// Spans held in memory before their resource ([`Early`]).
+const MAX_EARLY_SPANS: usize = 65_536;
+
+impl Early {
+    fn new(max: usize, path: &Path) -> Early {
+        Early {
+            kept: Vec::new(),
+            spilled: None,
+            max,
+            path: path.to_path_buf(),
+        }
+    }
+
+    fn push(&mut self, span: Value) -> std::io::Result<()> {
+        use std::io::Write;
+        if self.kept.len() < self.max {
+            self.kept.push(span);
+            return Ok(());
+        }
+        let w = match &mut self.spilled {
+            Some(w) => w,
+            None => self.spilled.insert(std::io::BufWriter::new(
+                reqlog::private::options()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(&self.path)?,
+            )),
+        };
+        serde_json::to_writer(&mut *w, &span)?;
+        w.write_all(b"\n")
+    }
+
+    /// Each span held, in the order it was read, with its resource.
+    fn hand_over(
+        mut self,
+        resource: &Resource,
+        f: &mut impl FnMut(Value, &Resource),
+    ) -> std::io::Result<()> {
+        for span in std::mem::take(&mut self.kept) {
+            f(span, resource);
+        }
+        if let Some(w) = self.spilled.take() {
+            let _gone = Gone(&self.path);
+            let mut file = w.into_inner().map_err(|e| e.into_error())?;
+            file.seek(SeekFrom::Start(0))?;
+            for line in BufReader::new(file).lines() {
+                f(serde_json::from_str(&line?)?, resource);
             }
         }
         Ok(())
@@ -923,10 +1006,16 @@ impl Spool {
         let mark = self.mark();
         let (reader, _) = input.open()?;
         let mut de = serde_json::Deserializer::from_reader(reader);
-        // one document, a span at a time
+        // one document, a span at a time (those before their resource
+        // past the bound held beside the spool's own file)
+        let early = self.spill.with_extension("early");
         let document =
-            OtlpDocument(&mut |span: Value, resource: &Resource| self.span(&span, resource))
-                .deserialize(&mut de)
+            OtlpDocument(
+                &mut |span: Value, resource: &Resource| self.span(&span, resource),
+                MAX_EARLY_SPANS,
+                &early,
+            )
+            .deserialize(&mut de)
                 .and_then(|()| de.end());
         drop(de);
         match document {
@@ -1207,6 +1296,39 @@ impl Sealed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 35.0.1 gave the spans past its bound, read before their resource,
+    /// none: their service and region were lost.
+    #[test]
+    fn spans_before_their_resource_have_it_past_the_bound_too() {
+        let spans: Vec<String> = (0..7)
+            .map(|i| format!(r#"{{"name":"s{i}"}}"#))
+            .collect();
+        let doc = format!(
+            r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}]}}],"resource":{{"attributes":[{{"key":"service.name","value":{{"stringValue":"etl"}}}},{{"key":"cloud.region","value":{{"stringValue":"eu-west-1"}}}}]}}}}]}}"#,
+            spans.join(",")
+        );
+        let mut got = Vec::new();
+        let mut de = serde_json::Deserializer::from_str(&doc);
+        let dir = tempfile::tempdir().unwrap();
+        let spill = dir.path().join("early");
+        OtlpDocument(
+            &mut |span: Value, r: &Resource| {
+                got.push((span["name"].as_str().unwrap().to_string(), r.service(), r.region()))
+            },
+            2,
+            &spill,
+        )
+        .deserialize(&mut de)
+        .unwrap();
+        assert!(!spill.exists(), "the spans held are let go");
+        assert_eq!(got.len(), 7);
+        for (i, (name, service, region)) in got.iter().enumerate() {
+            assert_eq!(name, &format!("s{i}"));
+            assert_eq!(service.as_deref(), Some("etl"), "{name}");
+            assert_eq!(region.as_deref(), Some("eu-west-1"), "{name}");
+        }
+    }
 
     #[test]
     fn bytes_that_are_no_text_are_replaced_as_the_whole_would_be() {
