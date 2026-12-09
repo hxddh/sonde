@@ -66,7 +66,7 @@ export function Welcome() {
           {/* one column, aligned with the card above: never a ragged wrap */}
           <View class="items-stretch gap-1">
             <If when={profiles.length > 0}>
-              <Button small variant="ghost" icon="key-round" label={t("welcome.importFound", { n: profiles.length })} onPress={() => showProfiles.set(!showProfiles())} testID="welcome-import" class="justify-start" />
+              <Button small variant="ghost" icon="key-round" label={t("welcome.importFound", { n: profiles.length })} expanded={showProfiles()} onPress={() => showProfiles.set(!showProfiles())} testID="welcome-import" class="justify-start" />
             </If>
             <Button
               small

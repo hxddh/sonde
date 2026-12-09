@@ -235,7 +235,7 @@ function GroupMenu(props: { by: GroupBy; onBy: (by: GroupBy) => void }) {
   let head: ViewRef | undefined;
   const items = () => GROUP_BY.map((g) => ({ label: t(`split.by.${g}`), checked: props.by === g, onSelect: () => props.onBy(g) }));
   return (
-    <Pressable ref={(r) => (head = r)} label={`${t("split.groupBy")}: ${t(`split.by.${props.by}`)}`} tip={t("split.groupBy")} onPress={() => void popupMenu(items(), head)} testID="group-by">
+    <Pressable ref={(r) => (head = r)} label={`${t("split.groupBy")}: ${t(`split.by.${props.by}`)}`} tip={t("split.groupBy")} hasPopup onPress={() => void popupMenu(items(), head)} testID="group-by">
       <View class="flex-row items-center gap-1">
         <Text class={`${TEXT.meta} line-clamp-1`}>{t(`split.by.${props.by}`)}</Text>
         <Icon name="chevron-down" size={ICON.small} tint="muted-foreground" />

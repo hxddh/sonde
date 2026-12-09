@@ -673,7 +673,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       {/* one primary, and the rest behind ⋯ by their words (and in the palette): Try under faults, Compare…, On
           another store… — the command keeps its room */}
       <If when={isAvailable}>
-        <IconButton ref={(r) => (moreButton = r)} icon="ellipsis" label={t("common.more")} onPress={moreMenu} testID="run-more" />
+        <IconButton ref={(r) => (moreButton = r)} icon="ellipsis" label={t("common.more")} hasPopup onPress={moreMenu} testID="run-more" />
       </If>
     </View>
   );
