@@ -5552,6 +5552,45 @@ fn verify_says_no_flag_the_command_takes_anyway_and_runs_names_the_program() {
 /// `-e demo` is the built-in store wherever an endpoint is taken, started
 /// for the command with its buckets; a dry run's `--yes` finds its plan
 /// though the store's port is new each time.
+/// 35.0.1's `layout -f json` read no `--at`: every state, not the one at
+/// that time the text says.
+#[test]
+fn layout_json_says_the_state_at_a_time() {
+    let t = tempfile::tempdir().unwrap();
+    let json = |extra: &[&str]| -> serde_json::Value {
+        let o = sonde(
+            t.path(),
+            &[&["layout", "-e", "demo", "-b", "demo-layouts", "-f", "json"][..], extra].concat(),
+        );
+        assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    let iceberg = |v: &serde_json::Value| {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["format"] == "iceberg")
+            .unwrap()["snapshots"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let all = iceberg(&json(&[]));
+    assert!(all.len() > 2, "{all:?}");
+    let at = all[1]["time"].as_str().unwrap().to_string();
+    let then = json(&["--at", &at]);
+    let one = iceberg(&then);
+    assert_eq!(one.len(), 1, "{one:?}");
+    assert_eq!(one[0]["time"], at.as_str());
+    assert!(
+        then.as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["snapshots"].as_array().unwrap().len() <= 1),
+        "{then}"
+    );
+}
+
 #[test]
 fn every_command_that_takes_an_endpoint_reaches_the_demo_store() {
     let t = tempfile::tempdir().unwrap();

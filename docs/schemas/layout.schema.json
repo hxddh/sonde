@@ -9,7 +9,7 @@
     "properties": {
       "format": {
         "type": "string",
-        "description": "`iceberg`, `delta`, `slatedb`, … or `generic`."
+        "description": "`slatedb`, `lakefs`, `woodpecker`, `iceberg`, `turbopuffer`, `warpstream`, or `generic` (any prefix: its write cadence)."
       },
       "root": {
         "type": "string"
@@ -145,7 +145,7 @@
       },
       "snapshots": {
         "type": "array",
-        "description": "The logical states over time, oldest first (`--at` picks the last at or before a time).",
+        "description": "The logical states over time, oldest first. With `--at`, the state at that time alone: the last taken at or before it (one of no time, else none) (35.1; before, `--at` was not read with `-f json`).",
         "items": {
           "type": "object",
           "properties": {
