@@ -693,6 +693,7 @@ for (const v of variants) {
     await app.type("id:palette-command", "nightly");
     await shot("06b-palette-search");
     // a whole tour of the app: minutes on a slow runner, not seconds
-    // (seven minutes: a macOS runner takes nearly five for a half of the tour, a hang still fails)
-  }, 420000);
+    // (ten minutes: a macOS runner takes nearly five for a half of the tour, the small window's six on Linux and
+    // more where a table under the pane's middle has the window resized to scroll past it; a hang still fails)
+  }, 600000);
 }
