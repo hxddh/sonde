@@ -2,7 +2,7 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
-## [35.1.0] - Unreleased
+## [35.1.0] - 2026-12-09
 
 Fixes from the review of 35.0.1, every dependency at its newest (Native Shell 0.9.0; TLS by aws-lc-rs, post-quantum
 where the store offers it). `check --init -f json` gains `overBaseline`; nothing else in the contract changes.
