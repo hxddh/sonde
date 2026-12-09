@@ -38,13 +38,16 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   // the fix applied and the job run again: the finding fixed, its requests saved beside the time attributed to them
   // (or the time measured, or within the runs' noise)
   await app.press("id:finding-apply");
-  // gone elsewhere while it plays: its end does not pull the user back
-  await app.waitFor("id:running-pill", { timeout: 10000 });
+  // gone elsewhere while it plays: its end does not pull the user back. (A step waits up to 2 s for an app that draws
+  // all the time, as one at work does, since Native Shell 0.9: the job, under a second, may have ended within the
+  // press, and its end is then not elsewhere: run.test.tsx's "a run that ends while another is shown" holds the same
+  // with a program that runs longer)
+  const playing = app.shows("id:running-pill");
   await app.press("id:nav-store");
   await app.waitFor("id:screen-runs", { state: "gone" });
   await app.waitFor("id:running-pill", { state: "gone", timeout: 30000 });
   // (its end told, elsewhere, by its toast: what would pull the user back has been)
-  await app.waitFor("text:/^Demo exited with /", { timeout: 15000 });
+  if (playing) await app.waitFor("text:/^Demo exited with /", { timeout: 15000 });
   expect(app.shows("id:screen-runs")).toBe(false);
   await app.press("id:nav-runs");
   // (in the headline: short, and whole where the pointer rests)
