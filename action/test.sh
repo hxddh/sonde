@@ -7,6 +7,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 t="$(mktemp -d)"
 trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/bin"
+# (the stand-in gh's --jq is jq's; the steps themselves never call jq: a stand-in jq fails them)
+REAL_JQ="$(command -v jq)"
+export REAL_JQ
 
 cat >"$t/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -20,11 +23,15 @@ case "$1 $2" in
     [ "$3" = "${FAKE_HAS:-}" ] || exit 1
     while [ $# -gt 0 ]; do [ "$1" = -D ] && dir="$2"; shift; done
     mkdir -p "$dir" && touch "$dir/run.sonde" ;;
+  "api user")
+    # a personal token's user; the workflow's token and an app's are refused
+    [ -n "${FAKE_LOGIN:-}" ] || { echo "Resource not accessible by integration" >&2; exit 1; }
+    echo "$FAKE_LOGIN" ;;
   "api --paginate")
     if [ -n "${FAKE_COMMENTS_JSON:-}" ]; then
       expr=""
       while [ $# -gt 0 ]; do [ "$1" = --jq ] && expr="$2"; shift; done
-      printf '%s\n' "$FAKE_COMMENTS_JSON" | jq -r "$expr"
+      printf '%s\n' "$FAKE_COMMENTS_JSON" | "$REAL_JQ" -r "$expr"
     elif [ -n "${FAKE_COMMENT:-}" ]; then
       echo "$FAKE_COMMENT"
     fi ;;
@@ -44,6 +51,7 @@ case "$1" in
     ls >"$FAKE/sonde.ls"
     # where it wrote, and its data folder; with FAKE_EXEC, the program, under it
     printf '%s\n' "${SONDE_DATA_DIR:-}" >"$FAKE/sonde.data"
+    printf '%s\n' "${GH_TOKEN-none}" >"$FAKE/sonde.token"
     while [ $# -gt 0 ] && [ "$1" != -- ]; do [ "$1" = -o ] && touch "$2"; shift; done
     [ -z "${FAKE_EXEC:-}" ] || { shift; SONDE_UNDER=1 "$@" || true; }
     exit "${FAKE_RUN_EXIT:-0}" ;;
@@ -55,7 +63,12 @@ case "$1" in
   share) while [ $# -gt 0 ]; do [ "$1" = -o ] && echo page >"$2"; shift; done ;;
 esac
 EOF
-chmod +x "$t/bin/gh" "$t/bin/sonde"
+cat >"$t/bin/jq" <<'EOF'
+#!/usr/bin/env bash
+echo "jq $*" >>"$FAKE/jq.log"
+exit 3
+EOF
+chmod +x "$t/bin/gh" "$t/bin/sonde" "$t/bin/jq"
 
 # (none of the runner's own: CI runs this in a workflow of its own)
 unset GITHUB_EVENT_NAME GITHUB_BASE_REF GITHUB_REF_NAME GITHUB_RUN_ID GITHUB_ACTION_REF SONDE_VERSION SONDE_DATA_DIR
@@ -116,7 +129,11 @@ is "install of a major with no release fails before downloading" "$(fetched v7)"
 # a branch, a commit, a local checkout: the newest release of its own major, never `latest`
 is "install @main of 19.1.0: the newest 19.x" "$(fetched main)" download/v19.2.10
 is "it says why" "$(grep -c 'is sonde 19.1.0.s: installing the newest 19.x' "$t/said")" 1
-is "install @<sha> of 18.0.0: the newest 18.x" "$(OWN=18.0.0 fetched 0123abc)" download/v18.4.0
+# a commit does not move: exactly the version its Cargo.toml says
+is "install @<commit> of 19.2.9: that release" "$(OWN=19.2.9 fetched 0123456789abcdef0123456789abcdef01234567)" download/v19.2.9
+is "it says why" "$(grep -c 'at commit 0123456 is sonde 19.2.9.s: installing 19.2.9' "$t/said")" 1
+is "install @<commit> with a version: that version" "$(OWN=19.2.9 fetched 0123456789abcdef0123456789abcdef01234567 19)" download/v19.2.10
+is "install @0123abc (no commit's 40 digits: a branch) of 18.0.0: the newest 18.x" "$(OWN=18.0.0 fetched 0123abc)" download/v18.4.0
 is "install from ./ of 19.1.0: the newest 19.x" "$(fetched "")" download/v19.2.10
 is "install @main of an unreleased 21.0.0 fails before downloading" "$(OWN=21.0.0 fetched main)" ""
 is "it says so" "$(grep -c '^::error title=sonde::sonde 21 could not be installed' "$t/said")" 1
@@ -209,8 +226,10 @@ is "its checkout is gone after" "$(git worktree list | wc -l | tr -d ' ')" 1
 is "in a data folder of its own, not the runner's" "$(cat "$t/sonde.data")" "$t/runner/sonde/merge-base-data"
 is "in a folder of its own, not the run's (never its run before)" "$(dirname "$(sed -n '/^-o$/{n;p;}' "$t/sonde.run")")" "$t/runner/sonde/merge-base-run"
 # shellcheck disable=SC2016 # (expanded by setup, in its folder)
-SONDE_RUN="python3 etl.py" SONDE_SETUP='echo "$PWD" >"$FAKE/setup.pwd"' FAKE_RUNS="" step baseline >/dev/null
+GH_TOKEN=secret SONDE_RUN="python3 etl.py" SONDE_SETUP='echo "$PWD" >"$FAKE/setup.pwd"; echo "${GH_TOKEN-none}" >"$FAKE/setup.token"' FAKE_RUNS="" step baseline >/dev/null
 is "setup runs first, in the same folder" "$(cat "$t/setup.pwd")" "$(cat "$t/sonde.pwd")"
+is "setup is not given the action's token" "$(cat "$t/setup.token")" none
+is "nor is the merge-base's program" "$(cat "$t/sonde.token")" none
 SONDE_RUN="python3 etl.py" SONDE_SETUP="false" step baseline >"$t/said"
 is "setup failed: held to its budget" "$(output baseline)" auto
 is "it says why" "$(grep -c 'could not be recorded (setup failed in the merge-base.s checkout)' "$t/said")" 1
@@ -270,6 +289,11 @@ SONDE_RUN="python3 etl.py" SONDE_RUN_ARGS="--trial" FAKE_RUN_EXIT=1 FAKE_SHOW_OU
 is "a clean run that exited 1 is the program's" "$(output exit)" 1
 SONDE_RUN="python3 etl.py" FAKE_RUN_EXIT=1 FAKE_SHOW_OUT='{"command":"echo \"standing\"","trials":[]}' step record >/dev/null
 is "a non-trial run whose JSON mentions standing keeps exit 1" "$(output exit)" 1
+SONDE_RUN="python3 etl.py" SONDE_RUN_ARGS="--trial" FAKE_RUN_EXIT=1 FAKE_SHOW_OUT="$(printf '{\n  "run": "x",\n  "trials": [\n    {\n      "standing": "broke"\n    }\n  ]\n}')" step record >/dev/null
+is "show's JSON as it prints it, a trial in it" "$(output exit)" 0
+SONDE_RUN="python3 etl.py" FAKE_RUN_EXIT=1 FAKE_SHOW_OUT='{"command":"echo \"trials\":[{","trials":null}' step record >/dev/null
+is "a command that spells a trial is none" "$(output exit)" 1
+is "and jq is never called" "$(cat "$t/jq.log" 2>/dev/null)" ""
 # a plain command is run itself, so sonde sets up what it knows (a container's network, a JVM engine's endpoint)
 SONDE_RUN="docker run --rm 'amazon/aws-cli' s3 ls" step record >/dev/null
 is "a plain command is run itself, its words as typed" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "docker|run|--rm|amazon/aws-cli|s3|ls"
@@ -380,10 +404,26 @@ SONDE_EXIT=1 step comment
 is "the program's status is the run's: no flag carries it" "$(grep -c -- '--program-exit' "$t/sonde.check")" 0
 FAKE_COMMENT=99 step comment
 is "a comment there: it is edited" "$(output url)" "https://github.test/repos/o/r/issues/comments/99"
-FAKE_COMMENTS_JSON='[{"id":77,"user":{"login":"attacker"},"body":"<!-- sonde: etl -->\nspoof"}]' step comment
-is "a non-bot comment with the marker is not edited" "$(output url)" "https://github.test/repos/o/r/issues/7/comments"
-FAKE_COMMENTS_JSON='[{"id":77,"user":{"login":"attacker"},"body":"<!-- sonde: etl -->\nspoof"},{"id":88,"user":{"login":"github-actions[bot]"},"body":"<!-- sonde: etl -->\nold"}]' step comment
-is "only github-actions[bot]'s own comment is edited" "$(output url)" "https://github.test/repos/o/r/issues/comments/88"
+# the comment edited is the token's own account's, never another person's
+spoof='{"id":77,"user":{"login":"attacker","type":"User"},"body":"<!-- sonde: etl -->\nspoof"}'
+actions='{"id":88,"user":{"login":"github-actions[bot]","type":"Bot"},"body":"<!-- sonde: etl -->\nold"}'
+app='{"id":66,"user":{"login":"our-app[bot]","type":"Bot"},"body":"<!-- sonde: etl -->\nold"}'
+alice='{"id":44,"user":{"login":"alice","type":"User"},"body":"<!-- sonde: etl -->\nold"}'
+FAKE_COMMENTS_JSON="[$spoof]" step comment
+is "a person's comment with the marker is not edited" "$(output url)" "https://github.test/repos/o/r/issues/7/comments"
+: >"$t/gh.log"
+SONDE_WORKFLOW_TOKEN=true FAKE_COMMENTS_JSON="[$spoof,$app,$actions]" step comment
+is "the workflow's token: github-actions[bot]'s comment is edited" "$(output url)" "https://github.test/repos/o/r/issues/comments/88"
+is "it asks no one who it is" "$(grep -c '^gh api user' "$t/gh.log")" 0
+SONDE_WORKFLOW_TOKEN=true FAKE_COMMENTS_JSON="[$spoof,$app]" step comment
+is "the workflow's token: no other bot's" "$(output url)" "https://github.test/repos/o/r/issues/7/comments"
+FAKE_LOGIN=alice FAKE_COMMENTS_JSON="[$spoof,$actions,$alice]" step comment
+is "a personal token: its user's comment is edited" "$(output url)" "https://github.test/repos/o/r/issues/comments/44"
+FAKE_LOGIN=alice FAKE_COMMENTS_JSON="[$spoof,$actions]" step comment
+is "a personal token: nobody else's" "$(output url)" "https://github.test/repos/o/r/issues/7/comments"
+FAKE_COMMENTS_JSON="[$spoof,$app]" step comment
+is "an app's token (no user): the bot's comment is edited" "$(output url)" "https://github.test/repos/o/r/issues/comments/66"
+is "the Comment step says whether its token is the workflow's" "$(awk '/^    - name: Comment/ { on = 1; next } /^    - name:/ { on = 0 } on && /SONDE_WORKFLOW_TOKEN: \$\{\{ inputs.github-token == github.token \}\}/ { print 1 }' "$here/../action.yml")" 1
 SONDE_COMMENT=false FAKE_COMMENT=99 step comment
 is "comment: false writes none" "$(output url)" ""
 # the fix and the command that sees it work, folded, reach the pull request as

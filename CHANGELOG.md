@@ -31,6 +31,22 @@ Fixes from the review of 35.0.1. `check --init -f json` gains `overBaseline`; no
   stopped (portable-pty reported the kill failed when it worked); `sonde run` ends a trial's program's tree too.
 - **Docs**: the exit codes 35.0.1 changed are named and tested; `check -f json`'s `programNamed` and `verify`
   are listed.
+- **The Action edits its own comment whatever its token**: with a personal or an app's token (`github-token`) every
+  push wrote a new comment; the comment edited is now the token's own account's (the workflow's token:
+  `github-actions[bot]`'s; a personal token: its user's; an app's: its bot's), never another person's.
+- **The Action at a commit installs its own version** (`uses: hxddh/sonde@<sha>`: the release its `Cargo.toml` says,
+  no longer the newest of its major); at a branch, the newest of its major as before.
+- **The Action's token reaches neither `setup` nor the merge-base's program**, as the recorded program never had it;
+  and the Action no longer needs `jq` on the runner.
+
+### Changed
+
+- **Dependencies**: serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659), hyper 1.13.1, rustls 0.23.47 (a record past
+  its cipher's limit is an error), rcgen 0.14.12, serde 1.0.230 and other patches; the SDKs the smoke programs and the
+  fix check pin: boto3 1.44.21, JavaScript 3.1187.0, Go (aws-sdk-go-v2 1.49.1, S3 1.117.2), Java 2.60.2; SlateDB 0.18.1
+  for its fixtures' generator.
+- **CI**: the tour's pictures are compared with this repository's own green runs only, never a pull request's; an
+  approved screen the tour did not take fails the check; the macOS and Windows tours start from a saved build.
 
 ### 中文
 
@@ -46,6 +62,17 @@ Fixes from the review of 35.0.1. `check --init -f json` gains `overBaseline`; no
 - 修复：`abort-uploads --yes` 无法再次列出上传时在 stderr 说明。
 - 修复（Windows）：应用中的停止与退出会结束程序及其启动的所有进程，并将运行标记为已停止（portable-pty 在终止成功时报告失败）；`sonde run` 同样结束试验程序的进程树。
 - 文档：列出并测试 35.0.1 变更的退出码；补充 `check -f json` 的 `programNamed` 与 `verify`。
+- 修复：Action 无论用哪种令牌都编辑自己的评论：此前用个人令牌或应用令牌（`github-token`）时每次推送都会新写一条评论；现在只编辑令牌
+  自身账号的评论（工作流令牌为 `github-actions[bot]`，个人令牌为其用户，应用令牌为其机器人），绝不编辑他人的评论。
+- 修复：以提交引用的 Action（`uses: hxddh/sonde@<sha>`）安装其 `Cargo.toml` 所写的那个版本，不再安装该主版本的最新版；以分支引用时
+  仍安装该主版本的最新版。
+- 修复：Action 的令牌不再传给 `setup` 和合并基点上运行的程序（与被记录的程序一样）；Action 也不再需要运行器上有 `jq`。
+- 变更：依赖：serde_json 1.0.157（RUSTSEC-2026-0649、-0650、-0659）、hyper 1.13.1、rustls 0.23.47（记录超出其密码套件的限制时报错）、
+  rcgen 0.14.12、serde 1.0.230 及其他补丁版本；冒烟程序与修复检查固定的 SDK：boto3 1.44.21、JavaScript 3.1187.0、Go（aws-sdk-go-v2
+  1.49.1、S3 1.117.2）、Java 2.60.2；夹具生成器使用 SlateDB 0.18.1。
+- 变更：CI：导览截图只与本仓库自己的成功运行比较，绝不与拉取请求的运行比较；已批准的界面若导览未截取则检查失败；macOS 与 Windows 的导览
+  从已保存的构建开始。
+
 
 ## [35.0.1] - 2026-12-06
 
