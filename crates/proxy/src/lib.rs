@@ -1098,8 +1098,10 @@ pub fn admit(cfg: &ProxyConfig, parts: &http::request::Parts, host: &str) -> Res
     let mut scope = credential.split('/');
     let key = scope.next().unwrap_or("");
     if key != cfg.client_key {
+        // (the id masked, as everywhere sonde says one: it may be a real key's)
         return Err(format!(
-            "it is signed with the key {key:?}, not the one sonde gave the program"
+            "it is signed with the key {:?}, not the one sonde gave the program",
+            reqlog::redact::mask_key_id(key)
         ));
     }
     let _day = scope.next();
@@ -1270,8 +1272,10 @@ fn admit_v2(
         }
     };
     if key != cfg.client_key {
+        // (the id masked, as everywhere sonde says one: it may be a real key's)
         return Err(format!(
-            "it is signed with the key {key:?}, not the one sonde gave the program"
+            "it is signed with the key {:?}, not the one sonde gave the program",
+            reqlog::redact::mask_key_id(&key)
         ));
     }
     // SigV2 signs only V2_SUBRESOURCES; newer S3 subresources would be
