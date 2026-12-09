@@ -61,7 +61,8 @@ Within a major:
 - `sonde.toml` may gain keys. An older sonde refuses an unknown key (exit 64) rather than half-reading the file.
 - An exit code keeps its meaning across commands: 1 is worse than asked (`check` past its budget, `run --verdict`
   worse, `replay` on a store the program won't run on: a check the store does not make is a caveat, not that), 2 is
-  only different ([cli.md](cli.md#exit-codes)). (35.0: `replay` exited 2 for a program that would not run.)
+  only different ([cli.md](cli.md#exit-codes)). (35.0: `replay` exited 2 for a program that would not run. 35.0.1: a
+  flag's value sonde cannot take is 64, not 70; `show --app` not opened and an endpoint not saved are 70, not 1 and 64.)
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

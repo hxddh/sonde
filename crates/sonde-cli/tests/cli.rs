@@ -2827,6 +2827,65 @@ fn a_layout_asked_for_by_kind_and_not_there_is_said() {
     assert!(!stderr(&o).contains("is not a"), "{}", stderr(&o));
 }
 
+/// 35.0.1's exit codes (docs/cli.md#exit-codes): a flag's value wrong is a
+/// usage error (64, not 70); what could not be done is 70 (`show --app`'s
+/// app, an endpoint not saved); a layout found nowhere is 4, with `[]` for
+/// `-f json`.
+#[test]
+fn exit_codes_say_a_flag_wrong_and_what_could_not_be_done() {
+    let t = tempfile::tempdir().unwrap();
+    let empty = t.path().join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let dir = empty.to_str().unwrap();
+    for args in [
+        &["layout", "--dir", dir, "--at", "yesterday"][..],
+        &["layout", "--dir", dir, "--kind", "parquet"],
+        &["layout", "-e", "demo"],
+    ] {
+        let o = sonde(t.path(), args);
+        assert_eq!(o.status.code(), Some(64), "{args:?}: {}", stderr(&o));
+    }
+    let o = sonde(t.path(), &["layout", "--dir", dir, "-f", "json"]);
+    assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    assert_eq!(stdout(&o).trim(), "[]");
+    let o = sonde(t.path(), &["layout", "--dir", dir, "--kind", "slatedb", "-f", "json"]);
+    assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    assert_eq!(stdout(&o).trim(), "[]");
+    let run = demo_run(t.path());
+    let o = sonde(t.path(), &["replay", &run, "-e", "demo", "--prefix", "/"]);
+    assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
+    assert!(stderr(&o).contains("a prefix of its own"), "{}", stderr(&o));
+    // the app not opened: no opener on the PATH
+    #[cfg(unix)]
+    {
+        let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+            .args(["show", &run, "--app"])
+            .env("SONDE_CONFIG_DIR", t.path().join("config"))
+            .env("SONDE_DATA_DIR", t.path().join("data"))
+            .env("PATH", &empty)
+            .no_aws(t.path())
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(70), "{}", stderr(&o));
+        assert!(stderr(&o).contains("could not open the sonde app"), "{}", stderr(&o));
+    }
+    // an endpoint the configuration could not take (its folder read-only;
+    // not to root, which writes there all the same)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let config = t.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let root = std::fs::File::create(config.join("probe")).is_ok();
+        if !root {
+            let o = sonde(t.path(), &["endpoints", "add", "x", "https://s3.example.com"]);
+            assert_eq!(o.status.code(), Some(70), "{}", stderr(&o));
+        }
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
 #[test]
 fn an_endpoint_id_taken_is_refused_and_test_says_how_to_name_one() {
     let t = tempfile::tempdir().unwrap();

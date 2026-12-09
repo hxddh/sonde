@@ -143,11 +143,11 @@ sonde bucket abort-uploads -b B --yes             # aborts what it listed; nothi
 | 1 | A probe failed (a guarantee broke), or a layout has errors; `check`: the program failed, nothing reached sonde, over its budget or baseline, or the run broke under a trial; `run --trial` when a trial broke; `run --verdict`: worse than the program's run before; `replay`: the program will not run on a store as it is (its fit) |
 | 2 | Probes behaved differently from AWS (and none failed); a replay answered differently |
 | 3 | `run --verdict`: the same as the program's run before |
-| 4 | Findings worth attention: stale uploads or no abort rule, layout warnings, a dry run |
+| 4 | Findings worth attention: stale uploads or no abort rule, layout warnings, no layout found (`-f json`: `[]`), a dry run |
 | 5 | `run --verdict`: not told against the program's run before (none, the command or the workload changed, nothing recorded) |
-| 64 | Usage or configuration error (an unknown command or option too; `--help` and `--version` exit 0) |
+| 64 | Usage or configuration error (an unknown command or option too, and a value sonde cannot take: `layout --at`, `--kind`, no `--bucket`; `replay --prefix /`; `--help` and `--version` exit 0) |
 | 65 | Bad data: not a run (no header, another format version, a bad line in its middle), an imported CloudTrail document cut short (said where), or an import with nothing in it (an empty file or folder, a log of no S3 requests). A torn last line or a cut gzip stream is read up to the cut (said on stderr) |
-| 70 | The operation failed (connection, credentials, permission); probes that could not run; a replay could not remove what it wrote; a change made whose outcome the audit log could not take (said on stderr) |
+| 70 | The operation failed (connection, credentials, permission); probes that could not run; a replay could not remove what it wrote; a change made whose outcome the audit log could not take (said on stderr); `show --app` could not open the app; `endpoints add` or `remove` could not write `config.toml` |
 | 77 | Refused by sonde before anything was changed: an endpoint it protects; a `--yes` with no dry run to confirm (none, older than 10 minutes, already run), or whose bucket changed since its dry run; `run --trial` after its clean run, before any run under a fault, when every run would write to the same place |
 | 130, 143 | `run --trial` interrupted by Ctrl-C or SIGTERM (`run` otherwise exits as its command did) |
 
