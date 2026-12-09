@@ -723,6 +723,7 @@
  "history.noCommit": "an earlier run",
  "history.codeChange": "Code change",
  "history.codeChangeOpen": "Show code change",
+ "history.codeChangeElsewhere": "A code change is shown only between runs recorded on this machine",
  "history.noCodeChange": "No file changed between the two commits.",
  "history.moreFiles": "and %{n} more files",
  "prefixUse.title": "Which prefixes were busiest?",

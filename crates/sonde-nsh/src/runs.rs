@@ -574,6 +574,12 @@ fn cached_run(path: &str) -> Result<(Arc<RunFile>, bool), String> {
 
 /// [`cached_run`], with the version of the file it is of.
 fn cached_stamped(path: &str) -> Result<(Arc<RunFile>, bool, Stamp), String> {
+    cached_stamped_within(path, 3)
+}
+
+/// [`cached_stamped`], a whole file written again as it is read read again
+/// up to `tries` times in all.
+fn cached_stamped_within(path: &str, tries: u8) -> Result<(Arc<RunFile>, bool, Stamp), String> {
     let p = Path::new(path);
     let now = stamp(p)?;
     let used = USE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -626,6 +632,17 @@ fn cached_stamped(path: &str) -> Result<(Arc<RunFile>, bool, Stamp), String> {
             } else {
                 (RunFile::open(p).map_err(err_msg)?, Default::default())
             };
+            // a whole file written again while it was read: what was read may be newer than the version taken
+            // before it (a view would carry content newer than its stamp), so it is read again; past the tries it
+            // keeps the version taken before, older than what was read, which the app sees is not the file's and
+            // reads again. (A file still written grows as it is read: its view carries no version, and what it
+            // appends is read from `to` on.)
+            if (compressed || sonde_analysis::run::is_compressed(p))
+                && tries > 1
+                && stamp(p).ok() != Some(now)
+            {
+                return cached_stamped_within(path, tries - 1);
+            }
             (Arc::new(s), to, lean, calls)
         }
     };
@@ -3140,7 +3157,17 @@ impl Runs {
             // where it went past the baseline, and the commits on either side
             let since = base_point
                 .as_ref()
-                .and_then(|b| sonde_analysis::program::since(&dated, b, tolerance));
+                .and_then(|b| sonde_analysis::program::since(&dated, b, tolerance))
+                .map(|s| {
+                    // whether its code change can be shown: only between runs recorded here, as
+                    // `code_change` refuses another's (an imported run, one written with `-o`)
+                    let mut s = json!(s);
+                    let here = s["firstPast"]
+                        .as_str()
+                        .is_some_and(|p| origin(p) == Origin::Recorded);
+                    s["recorded"] = json!(here);
+                    s
+                });
             // the CI loop: the sonde.toml that holds the program, what it
             // holds it to, and the GitHub Action's step that runs it
             let held = found.as_ref().map(|p| held_by(p, &project));
@@ -3174,9 +3201,13 @@ impl Runs {
     /// new, notes: [{ line, text }] }], more }`.
     pub async fn code_change(before: String, after: String) -> Result<JsonValue, String> {
         if origin(&after) == Origin::Elsewhere {
-            return Err(err_msg(
-                "code change is only shown for runs recorded on this machine",
-            ));
+            // (the app says it in its own words, by its kind)
+            return Err(json!({
+                "sonde": true,
+                "kind": "elsewhere",
+                "message": "code change is only shown for runs recorded on this machine",
+            })
+            .to_string());
         }
         tokio::task::spawn_blocking(move || code_change_of(&before, &after))
             .await

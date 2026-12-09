@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { elsewhereCommand, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open } from "./helpers";
+import { elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, nohup; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -414,7 +414,7 @@ test("runs are looked after: renamed, found, deleted, dropped on the window", as
   await app.waitFor("text:/^Deleted “/");
   expect(asked[0]).toMatch(/^Delete “/);
   // a file dropped on the window opens; anything else is said not to be a run
-  await app.dropFiles("id:shell", [`file://${path}`]);
+  await app.dropFiles("id:shell", [fileUrl(path)]);
   await app.waitFor("id:run-summary");
   await app.dropFiles("id:shell", ["file:///tmp/notes.txt"]);
   await app.waitFor("text:notes.txt is not a run file");
@@ -595,7 +595,7 @@ test("run again from a run: the program after a change, the newest run, shown as
   expect(app.shows("id:runs-by")).toBe(false);
   // the run in a line: its time account (in its headline, or its tooltip under the verdict) without the counts its
   // figures say; where most of it went in its tooltip
-  expect(app.shows("label:/Time .*: your program's own .* · waiting on the store /")).toBe(true);
+  await app.waitFor("label:/Time .*: your program's own .* · waiting on the store /", { timeout: 10000 });
   expect(app.shows("text:/indicative/")).toBe(false);
   await app.waitFor("id:run-again", { timeout: 10000 });
   const { api } = await import("../src/native");
@@ -1293,9 +1293,28 @@ function followCommand(name: string, first: string, then: string, program: strin
     `if command -v flock >/dev/null; then flock "$SONDE_DATA_DIR/runs/.index.lock" sh -c 'printf "%s\\n" "$0" >> "$1"' "$l" "$i"; else printf '%s\\n' "$l" >> "$i"; fi`,
     // written again once the app has read it (the fix loop notes its program's findings as its view is made), not
     // after a fixed time: a slow machine opens the view later than a fast one (34.8.0: CI's run never saw it moved)
-    `(nohup sh -c 'n=0; until grep -q "\\"name\\":\\"$1\\",\\"set\\":\\"findings\\"" "$2" 2>/dev/null || [ $n -ge 240 ]; do sleep 0.5; n=$((n+1)); done; sleep 3; mv "$0.next" "$0"' "$f" ${program} "$i" </dev/null >/dev/null 2>&1 &)`,
+    // (it leaves a marker of how its wait ended, beside the file, for a test that failed to say: `.read`, the app read
+    // it; `.late`, it never said so and the file was written again at the end of the wait)
+    `(nohup sh -c 'n=0; until grep -q "\\"name\\":\\"$1\\",\\"set\\":\\"findings\\"" "$2" 2>/dev/null || [ $n -ge 240 ]; do sleep 0.5; n=$((n+1)); done; if [ $n -ge 240 ]; then : > "$0.late"; else : > "$0.read"; fi; sleep 3; mv "$0.next" "$0"' "$f" ${program} "$i" </dev/null >/dev/null 2>&1 &)`,
     get,
   ].join(" && ");
+}
+
+/** What a followed run's file stands at, for a test that failed waiting for it to be read again: its version now, the
+ * one written beside it (none once it was moved over it), and how the writer's wait ended. */
+async function followState(name: string): Promise<string> {
+  const { api } = await import("../src/native");
+  const at = api.runs.list().find((r) => r.path.endsWith(name))?.path;
+  if (!at) return `${name}: not listed`;
+  const stamp = (p: string) => api.runs.stamp(p)?.stamp ?? "none";
+  const wait = api.runs.stamp(`${at}.read`) ? "read" : api.runs.stamp(`${at}.late`) ? "late" : "waiting";
+  let view = "?";
+  try {
+    view = (await api.runs.view(at)).stamp ?? "none";
+  } catch (e) {
+    view = `failed: ${e}`;
+  }
+  return `file ${stamp(at)} (complete: ${api.runs.stamp(at)?.complete}), next ${stamp(`${at}.next`)}, writer ${wait}, a view read now ${view}`;
 }
 
 /** How long a run written again is waited for: what followCommand's writer waits for the app (up to two minutes,
@@ -1326,9 +1345,13 @@ posix("a run another program writes with -o is followed: written again, the run 
   // the agent runs its program again, writing the same file: the run shown follows it, nothing pressed (read again in
   // place, not a notice: were one said, what kept the pane from rest is named)
   // (as long as the writer may wait for the app to have read the file, and more: 41 seconds on a loaded runner)
-  await app.waitUntil(() => app.shows("label:/^Requests: 45(,|$)/") || app.shows("id:run-changed"), { timeout: followed });
+  const followedAgain = await app.waitUntil(() => app.shows("label:/^Requests: 45(,|$)/") || app.shows("id:run-changed"), { timeout: followed }).then(
+    () => true,
+    () => false,
+  );
   const open = ["clear-filter", "inspector", "compare", "operation-detail", "record-detail"].filter((id) => app.shows(`id:${id}`));
-  expect(app.shows("id:run-changed") ? `a notice, not a reload; open: ${open.join(", ") || "nothing named"}` : "read again").toBe("read again");
+  const state = followedAgain && !app.shows("id:run-changed") ? "" : `; ${await followState("follow-agent.sonde")}`;
+  expect(!followedAgain ? `not read again${state}` : app.shows("id:run-changed") ? `a notice, not a reload; open: ${open.join(", ") || "nothing named"}${state}` : "read again").toBe("read again");
   // its operations are the new file's, a page and an operation alike
   await app.press("id:operations >> text:/data\\/part-0003/ >> nth=0");
   await app.waitFor("id:operation-detail");
@@ -1343,7 +1366,9 @@ posix("a run written again while the reader has it narrowed says so, with its Re
   await reach(app, "id:by-operation");
   await app.press("id:by-operation >> text:GetObject");
   await app.waitFor("id:clear-filter", { timeout: 5000 });
-  await app.waitFor("id:run-changed", { timeout: followed });
+  await app.waitFor("id:run-changed", { timeout: followed }).catch(async (e) => {
+    throw new Error(`${e}; ${await followState("follow-narrowed.sonde")}`);
+  });
   expect(app.shows("label:/^Requests: 20(,|$)/")).toBe(true);
   expect(app.shows("id:clear-filter")).toBe(true);
   // Reload: the new file, read in place

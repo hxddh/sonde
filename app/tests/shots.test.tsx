@@ -113,14 +113,24 @@ for (const v of variants) {
       const at = (i: number) => ((png[i] << 24) | (png[i + 1] << 16) | (png[i + 2] << 8) | png[i + 3]) >>> 0;
       return [at(16), at(20)];
     };
+    // A screen smaller than the size asked holds the window smaller (macOS's runner: 1024 × 674 of 1024 × 768, under
+    // its menu bar): a size that stays the same when asked again twice is the most the window gets, and is the size held from
+    // then on (35.0.0 asked ten times before each picture there, and the tour ran out of time).
     // (a window just closed, Settings', can leave the host a moment without one to ask: the picture's own settle
     // waits for it, so a look that fails is left to it)
+    let most: [number, number] = [width - 8, height - 8];
     const hold = async () => {
+      let was = "";
+      let kept = 0;
       for (let n = 0; n < 10; n++) {
         const png = await app.screenshot().catch(() => null);
         if (!png) return;
         const [w, h] = size(png);
-        if (w >= width - 8 && h >= height - 8) return;
+        if (w >= most[0] && h >= most[1]) return;
+        // (asked twice, and still that size)
+        kept = `${w}×${h}` === was ? kept + 1 : 0;
+        if (kept >= 2) return void (most = [Math.min(most[0], w), Math.min(most[1], h)]);
+        was = `${w}×${h}`;
         await app.setViewport(width, height).catch(() => {});
         await settle().catch(() => {});
       }

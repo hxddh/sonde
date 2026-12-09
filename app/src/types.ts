@@ -929,6 +929,8 @@ export interface Since {
   firstPastCommit?: GitStamp;
   lastWithin?: string;
   lastWithinCommit?: GitStamp;
+  /** `firstPast` was recorded here: its code change can be shown (not an imported run's, nor one written with `-o`). */
+  recorded?: boolean;
 }
 
 /** What changed in a program's code between two runs, file by file, with the later run's findings on their lines. */
