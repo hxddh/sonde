@@ -46,6 +46,8 @@ where the store offers it). `check --init -f json` gains `overBaseline`; nothing
 - A run's view is never given a version older than what it read from a file written again meanwhile.
 - History offers "Show code change" only between runs recorded on this machine (an imported run's did nothing).
 - A file dropped on Windows (`file:///C:/…`, or `file://C:/…`) opens as a local path.
+- On Linux, Settings and a run's window are laid out at their own size as they open, not at the main window's
+  (Native Shell 0.9.0 left their buttons out of the window until it was resized).
 
 ### Changed
 
@@ -92,6 +94,7 @@ where the store offers it). `check --init -f json` gains `overBaseline`; nothing
 - 修复：文件在读取期间被重新写入时，运行视图不会再带上比所读内容更旧的版本。
 - 修复：“历史”只在本机录制的运行之间提供“查看代码变更”（导入的运行点了没有反应）。
 - 修复：在 Windows 上拖入的文件（`file:///C:/…` 或 `file://C:/…`）按本地路径打开。
+- 修复：在 Linux 上，“设置”窗口和运行窗口打开时按自身大小排版，而不是按主窗口的大小（Native Shell 0.9.0 下，窗口未调整大小前其按钮会落在窗口外）。
 
 ## [35.0.1] - 2026-12-06
 

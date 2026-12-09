@@ -4,6 +4,7 @@
 import { platform, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { t } from "../i18n";
+import { laidOutAtOwnSize } from "../ui/windows";
 import { sectionLabel } from "../labels";
 import { SETTINGS_TABS, type SettingsTab, settingsTab } from "../store";
 import type { IconName } from "../ui/icon";
@@ -38,7 +39,7 @@ export function openSettingsWindow() {
     open.focus();
     return;
   }
-  Window.open(
+  const opened = Window.open(
     () => (
       <View class={`flex-1 ${windowFace()}`}>
         <SettingsBody />
@@ -47,4 +48,5 @@ export function openSettingsWindow() {
     ),
     { id: "settings", title: t("nav.settings"), defaultSize: { width: 780, height: 680 }, minSize: { width: 620, height: 480 }, restoreBounds: true },
   );
+  laidOutAtOwnSize(opened);
 }

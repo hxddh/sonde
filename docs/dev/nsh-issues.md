@@ -114,6 +114,21 @@ Native Shell.
   `scrollToRow` can restore.
 - **Would remove**: `OperationsTable`'s `follow` bookkeeping.
 
+## On GTK, a window `Window.open` opens is laid out at the main window's size
+
+- **What** (Linux, GTK 4, from `v0.9.0`): a window opened by `Window.open` at an integer `defaultSize` (or at the
+  bounds it restores) is drawn at its size but laid out at the main window's (or the host's 390 × 844) until it is
+  first resized. Its root is presented first as a dialog in the host surface, which reports the host's size
+  (`navigation::present` → `size_modal`); a0d2909 (#5029) then takes the window as laid out already
+  (`already_laid_out`, `nsh-platform-linux/src/window.rs`) and skips `resize()`, so `set_root_size` never says its
+  own. macOS and Windows always report it.
+- **Repro**: `Window.open(() => <View testID="r" class="flex-1" />, { id: "w", defaultSize: { width: 780, height: 680 } })`
+  from an app whose main view is the host surface; `nsh test --target linux`: `r` is 390 wide.
+- **Expected**: laid out at 780 × 680, as in `v0.7.2`. A `set_root_size(id, content, …)` in the `already_laid_out`
+  branch fixes it.
+- **sonde today**: Settings and a run's window are made one point wider and back as they show, Linux only
+  (`app/src/ui/windows.ts`, D-560).
+
 ## On GTK, a programmatic unfocus focuses the first text field
 
 - **What** (Linux, GTK 4): when the focused `Input` loses focus by the program, the first text field in the window
