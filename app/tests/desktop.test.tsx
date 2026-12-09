@@ -996,7 +996,7 @@ test("the sidebar's toggle: in the sidebar's own strip on macOS and Linux, at th
   }
 });
 
-test("on Linux the main window has no hidden field for the keyboard to rest in: Tab stops only where something is", async () => {
+test("on Linux the main window keeps no hidden field for focus to rest in: since Native Shell 0.9, GTK's first focus passes over text fields", async () => {
   const app = await open("../App.tsx", { ...desktop, platform: "linux" });
   await app.waitFor("id:sidebar");
   expect(app.count("id:focus-rest")).toBe(0);
