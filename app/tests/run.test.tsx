@@ -297,10 +297,8 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
 test("a setting's fix made in the program's own file: the line shown, written on a yes, undone, and the program run again", async () => {
   const app = await demo();
   const { api } = await import("../src/native");
-  const { cwd } = await import("../src/run");
   // a DuckDB job in a folder of its own, whose settings file sets the cache off on its second line; then its HEAD
   // before each GET, of three objects
-  cwd.set(api.paths().data);
   const curl = (args: string) => sh.curl(args, "duckdb/v1.1.0");
   const keys = ["a", "b", "c"].map((k) => sh.url(`demo/duckdb-job/${k}.parquet`));
   // (cmd.exe's echo writes each line up to the & after it: no space is left at its end)
@@ -308,19 +306,28 @@ test("a setting's fix made in the program's own file: the line shown, written on
     ? "(if not exist duckdb-job mkdir duckdb-job) & (echo -- settings of the job& echo SET enable_http_metadata_cache = false;) > duckdb-job\\settings.sql"
     : "mkdir -p duckdb-job && printf '%s\\n' '-- settings of the job' 'SET enable_http_metadata_cache = false;' > duckdb-job/settings.sql";
   const job = sh.seq(settings, ...keys.map((u) => curl(`-X PUT --data x -o ${sh.sink} ${u}`)), ...keys.flatMap((u) => [curl(`-I -o ${sh.sink} ${u}`), curl(`-o ${sh.sink} ${u}`)]));
-  await app.type("id:run-command", job);
-  await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
-  await app.press("id:run-start");
+  // run in the data folder as the app runs a program in a folder: Run again of a run that names it, confirmed (a
+  // test's own import of the app's modules is not the app's: a folder set there would leave it running in the home
+  // folder, which is looked through whole only where it is small)
+  const dir = api.paths().data;
+  await importRun(app, "duckdb-job.sonde", runText(1, job, "2026-03-01T10:00:00Z").replace('"cwd":"/home/me/job"', `"cwd":${JSON.stringify(dir)}`));
+  const imported = api.runs.list().find((r) => r.command === job)!.path;
+  await app.waitFor("id:run-again", { timeout: 10000 });
+  await app.press("id:run-again");
+  await app.waitFor("id:external-run", { timeout: 5000 });
+  await app.press("id:external-run-start");
+  await app.waitFor("id:external-run", { state: "gone", timeout: 5000 });
+  await app.waitUntil(() => api.runs.list().some((r) => r.command === job && r.path !== imported), { timeout: 60000 });
   await runView(app);
-  const path = api.runs.list().find((r) => r.command === job)!.path;
+  const path = api.runs.list().find((r) => r.command === job && r.path !== imported)!.path;
   const view = await api.runs.view(path);
+  expect(view.header.cwd).toBe(dir);
   const finding = view.observations.find((o) => o.identity?.startsWith("obs.headget"))!;
   const identity = finding.identity!;
   const plan = () => api.runs.fixPlan(path, identity);
-  // (where none is planned, what it was planned from: the folder the run says it ran in, and where its fix says the
-  // setting is)
+  // (where none is planned, where its fix says the setting is)
   const planned = await plan();
-  const from = planned ? "" : ` (ran in ${view.header.cwd}; data ${api.paths().data}; setting ${JSON.stringify(finding.fixes?.map((f) => f.setting))})`;
+  const from = planned ? "" : ` (setting ${JSON.stringify(finding.fixes?.map((f) => f.setting))})`;
   expect(`${planned?.before}${from}`).toBe("SET enable_http_metadata_cache = false;");
   const runs = api.runs.list().length;
   // the finding's Apply names the line it changes, and changes nothing until it is shown and confirmed
@@ -381,7 +388,6 @@ test("a setting's fix made in the program's own file: the line shown, written on
   await app.press("id:fix-edit-again");
   await app.waitUntil(() => api.runs.list().length === runs + 1, { timeout: 60000 });
   await runView(app);
-  cwd.set("");
 });
 
 test("runs are looked after: renamed, found, deleted, dropped on the window", async () => {
