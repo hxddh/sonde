@@ -949,7 +949,8 @@ async fn run_once(
                 // ended, and so is any run sonde is told to terminate: the
                 // whole of it, not its first process alone.
                 if under.is_some() || n == 15 {
-                    if !(own_group && signal_group(&child, true)) {
+                    // (Windows: its tree, there being no group)
+                    if !((own_group || cfg!(windows)) && signal_group(&child, true)) {
                         let _ = child.start_kill();
                     }
                 } else if own_group {
@@ -1234,7 +1235,15 @@ fn signal_group(child: &tokio::process::Child, kill: bool) -> bool {
         .is_some_and(|pid| kill_process_group(pid, signal).is_ok())
 }
 
-#[cfg(not(unix))]
+/// Windows: its end is the process and every process it started (there is
+/// no group to signal; `start_kill` ends the first process alone). An
+/// interrupt is not sent: Ctrl-C reaches every process of the console.
+#[cfg(windows)]
+fn signal_group(child: &tokio::process::Child, kill: bool) -> bool {
+    kill && child.id().is_some_and(sonde_core::process::end_tree)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn signal_group(_child: &tokio::process::Child, _kill: bool) -> bool {
     false
 }

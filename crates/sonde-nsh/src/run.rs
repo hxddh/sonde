@@ -40,7 +40,13 @@ impl Running {
     /// it is interrupted: not its first process alone.
     pub fn kill(&mut self) -> bool {
         let group = self.pid.is_some_and(kill_group);
-        self.killer.kill().is_ok() || group
+        let killed = self.killer.kill();
+        // portable-pty 0.9.0's WinChildKiller::kill gives Err when
+        // TerminateProcess succeeds and Ok when it fails (its
+        // src/win/mod.rs:70-79 reads the result the wrong way round): on
+        // Windows it says nothing, and the kill is sent (the tree ended
+        // by kill_group first)
+        cfg!(windows) || killed.is_ok() || group
     }
 }
 
@@ -51,7 +57,14 @@ fn kill_group(pid: u32) -> bool {
     Pid::from_raw(pid as i32).is_some_and(|p| kill_process_group(p, Signal::KILL).is_ok())
 }
 
-#[cfg(not(unix))]
+/// Ends the process `pid` and every process it started: Windows has no
+/// group to signal (cmd.exe's program, and what that started).
+#[cfg(windows)]
+fn kill_group(pid: u32) -> bool {
+    sonde_core::process::end_tree(pid)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn kill_group(_pid: u32) -> bool {
     false
 }
