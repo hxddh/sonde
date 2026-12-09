@@ -84,9 +84,11 @@ for (const v of variants) {
     // sonde: its first screen (Welcome) is shot in them (the settings keep "system" and "auto")
     // (reduced motion: a chart is drawn whole at once, not caught mid-draw on a loaded machine; the pictures are of
     // the app at rest either way)
-    const app: App = await open("../App.tsx", { width, height, colorScheme: v.theme ?? "light", locale: v.lang ? "zh-CN" : "en-US", reducedMotion: true });
+    // (no size asked of `open`: from Native Shell 0.9 that size is given the app's first window of its own, Settings
+    // here, laid out at 1280 in its 780 points; the main window is sized just after)
+    const app: App = await open("../App.tsx", { colorScheme: v.theme ?? "light", locale: v.lang ? "zh-CN" : "en-US", reducedMotion: true });
     // at the variant's size: Windows' development host opens the window at nsh.json's defaultSize once the app has
-    // loaded, after the size asked here (30.0's Windows "min" pictures were the wide ones, 1280×820 fitted to the screen)
+    // loaded (30.0's Windows "min" pictures were the wide ones, 1280×820 fitted to the screen)
     await app.setViewport(width, height);
     // the pointer rested where nothing shows a tip (the toolbar's middle), so the last press's button is no longer
     // under it: no tooltip in the picture (where a dialog covers the toolbar, it stays where it was)
