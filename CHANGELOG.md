@@ -64,6 +64,8 @@ where the store offers it). `check --init -f json` gains `overBaseline`; nothing
   exchange (X25519MLKEM768) is reached with it; others as before.
 - **CI**: the tour's pictures are compared with this repository's own green runs only, never a pull request's; an
   approved screen the tour did not take fails the check; the macOS and Windows tours start from a saved build.
+- **CI**: the nightly 100,000-row test holds its scroll to the work it does (commits, layouts, texts measured), the same
+  on every machine, not only to its time.
 
 ### 中文
 
@@ -90,6 +92,7 @@ where the store offers it). `check --init -f json` gains `overBaseline`; nothing
 - 变更：TLS：sonde 的连接与代理改用 aws-lc-rs 取代 ring，存储支持后量子密钥交换（X25519MLKEM768）时即用它连接；其他存储照旧。
 - 变更：CI：导览截图只与本仓库自己的成功运行比较，绝不与拉取请求的运行比较；已批准的界面若导览未截取则检查失败；macOS 与 Windows 的导览
   从已保存的构建开始。
+- 变更：CI：每晚的十万行测试除耗时外，还以滚动所做的工作量（提交、布局、文字测量次数）为限，这些数字在任何机器上都相同。
 - 变更：应用改为基于 Native Shell 0.9.0（原为 0.7.2）；菜单按钮和导入列表会告诉读屏软件它们会打开菜单或已展开。
 - 变更：表格中的数字（大小、耗时、数量、时间）在所有平台上等宽，同一列的数字上下对齐。
 - 变更（Linux）：主窗口不再有供键盘停留的隐藏输入框（Native Shell 0.9.0 不再自行把焦点交给输入框），Tab 不再停在它上面。
