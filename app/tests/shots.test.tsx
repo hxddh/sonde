@@ -529,7 +529,11 @@ for (const v of variants) {
       await app.waitUntil(() => app.shows("id:flows-chart"), { timeout: 100 }).catch(() => {});
     }
     await app.scroll("id:time-pane", 4000);
-    await app.waitFor("id:flows-chart");
+    // (what the pane showed instead, for a tour that did not find it)
+    await app.waitFor("id:flows-chart").catch(async (e) => {
+      await shot("03l-flows-missing");
+      throw e;
+    });
     await charts("03l-flows");
     // a signal pressed in the header brings its chart into view: latency's bands, then bytes each way
     await app.press("id:signal-latency");
