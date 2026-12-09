@@ -12,6 +12,12 @@ export async function open(entry: string, options: Parameters<typeof openEntry>[
   return app;
 }
 
+/** A file's URL as a file manager drops it: `file:///C:/a%20b/x.sonde` on Windows, `file:///tmp/x.sonde` elsewhere. */
+export function fileUrl(path: string): string {
+  const p = path.replace(/\\/g, "/");
+  return `file://${/^[A-Za-z]:/.test(p) ? "/" : ""}${encodeURI(p)}`;
+}
+
 const STORE = ["browse", "capacity", "multipart", "layouts"];
 const SETTINGS = ["settings", "endpoints"];
 const ACTIVITY = ["jobs", "audit"];

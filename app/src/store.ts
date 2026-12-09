@@ -248,6 +248,8 @@ export function init() {
 /** A local path from a `file:` URL (a file manager's drop). */
 export function pathOf(uri: string): string {
   let rest = uri.replace(/^file:/i, "");
+  // file://C:/x (a drive written where the host goes): local, as file:///C:/x
+  if (/^\/\/[A-Za-z]:/.test(rest)) rest = rest.slice(1);
   // file://host/share/x is a UNC path; file:///x and file://localhost/x are local
   const unc = /^\/\/(?!localhost\/)[^/]+\//i.test(rest);
   rest = rest.replace(/^\/\/(localhost)?(?=\/)/i, "");

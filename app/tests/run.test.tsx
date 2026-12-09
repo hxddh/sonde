@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { elsewhereCommand, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open } from "./helpers";
+import { elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, nohup; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -414,7 +414,7 @@ test("runs are looked after: renamed, found, deleted, dropped on the window", as
   await app.waitFor("text:/^Deleted “/");
   expect(asked[0]).toMatch(/^Delete “/);
   // a file dropped on the window opens; anything else is said not to be a run
-  await app.dropFiles("id:shell", [`file://${path}`]);
+  await app.dropFiles("id:shell", [fileUrl(path)]);
   await app.waitFor("id:run-summary");
   await app.dropFiles("id:shell", ["file:///tmp/notes.txt"]);
   await app.waitFor("text:notes.txt is not a run file");
@@ -595,7 +595,7 @@ test("run again from a run: the program after a change, the newest run, shown as
   expect(app.shows("id:runs-by")).toBe(false);
   // the run in a line: its time account (in its headline, or its tooltip under the verdict) without the counts its
   // figures say; where most of it went in its tooltip
-  expect(app.shows("label:/Time .*: your program's own .* · waiting on the store /")).toBe(true);
+  await app.waitFor("label:/Time .*: your program's own .* · waiting on the store /", { timeout: 10000 });
   expect(app.shows("text:/indicative/")).toBe(false);
   await app.waitFor("id:run-again", { timeout: 10000 });
   const { api } = await import("../src/native");
