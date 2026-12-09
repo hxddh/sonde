@@ -723,6 +723,7 @@
  "history.noCommit": "更早的一次运行",
  "history.codeChange": "代码变化",
  "history.codeChangeOpen": "查看代码变更",
+ "history.codeChangeElsewhere": "只有在本机录制的运行之间才能查看代码变更",
  "history.noCodeChange": "两次提交之间没有文件变化。",
  "history.moreFiles": "另有 %{n} 个文件",
  "prefixUse.title": "哪些前缀最忙？",

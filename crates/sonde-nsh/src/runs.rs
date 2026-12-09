@@ -3140,7 +3140,17 @@ impl Runs {
             // where it went past the baseline, and the commits on either side
             let since = base_point
                 .as_ref()
-                .and_then(|b| sonde_analysis::program::since(&dated, b, tolerance));
+                .and_then(|b| sonde_analysis::program::since(&dated, b, tolerance))
+                .map(|s| {
+                    // whether its code change can be shown: only between runs recorded here, as
+                    // `code_change` refuses another's (an imported run, one written with `-o`)
+                    let mut s = json!(s);
+                    let here = s["firstPast"]
+                        .as_str()
+                        .is_some_and(|p| origin(p) == Origin::Recorded);
+                    s["recorded"] = json!(here);
+                    s
+                });
             // the CI loop: the sonde.toml that holds the program, what it
             // holds it to, and the GitHub Action's step that runs it
             let held = found.as_ref().map(|p| held_by(p, &project));
@@ -3174,9 +3184,13 @@ impl Runs {
     /// new, notes: [{ line, text }] }], more }`.
     pub async fn code_change(before: String, after: String) -> Result<JsonValue, String> {
         if origin(&after) == Origin::Elsewhere {
-            return Err(err_msg(
-                "code change is only shown for runs recorded on this machine",
-            ));
+            // (the app says it in its own words, by its kind)
+            return Err(json!({
+                "sonde": true,
+                "kind": "elsewhere",
+                "message": "code change is only shown for runs recorded on this machine",
+            })
+            .to_string());
         }
         tokio::task::spawn_blocking(move || code_change_of(&before, &after))
             .await
