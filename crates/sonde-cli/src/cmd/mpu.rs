@@ -333,12 +333,13 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
             // each upload it listed, as it listed it, else nothing is aborted:
             // [`exec::run`] reads them again before the first request
             print_items(&plan);
-            let unlisted = match super::wait(s, &mpu::scan(s, &ep, &t.bucket, &t.prefix), true)
-                .await
-                .ok()
-                .and_then(|v| serde_json::from_value::<mpu::MpuReport>(v).ok())
+            let scanned = match super::wait(s, &mpu::scan(s, &ep, &t.bucket, &t.prefix), true).await
             {
-                Some(r) => r
+                Ok(v) => serde_json::from_value::<mpu::MpuReport>(v).map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            let unlisted = match scanned {
+                Ok(r) => r
                     .uploads
                     .into_iter()
                     .filter(|u| {
@@ -348,7 +349,14 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
                             })
                     })
                     .count(),
-                None => 0,
+                // (what is left is said on stderr: that it could not be told is too)
+                Err(e) => {
+                    eprintln!(
+                        "the uploads could not be listed again ({}): one begun or come of age since the dry run, left, is not said",
+                        e.lines().next().unwrap_or_default()
+                    );
+                    0
+                }
             };
             let o = exec::run(s, plan).await?;
             println!("aborted {}, failed {}", o.succeeded, o.failed);

@@ -84,9 +84,11 @@ for (const v of variants) {
     // sonde: its first screen (Welcome) is shot in them (the settings keep "system" and "auto")
     // (reduced motion: a chart is drawn whole at once, not caught mid-draw on a loaded machine; the pictures are of
     // the app at rest either way)
-    const app: App = await open("../App.tsx", { width, height, colorScheme: v.theme ?? "light", locale: v.lang ? "zh-CN" : "en-US", reducedMotion: true });
+    // (no size asked of `open`: from Native Shell 0.9 that size is given the app's first window of its own, Settings
+    // here, laid out at 1280 in its 780 points; the main window is sized just after)
+    const app: App = await open("../App.tsx", { colorScheme: v.theme ?? "light", locale: v.lang ? "zh-CN" : "en-US", reducedMotion: true });
     // at the variant's size: Windows' development host opens the window at nsh.json's defaultSize once the app has
-    // loaded, after the size asked here (30.0's Windows "min" pictures were the wide ones, 1280×820 fitted to the screen)
+    // loaded (30.0's Windows "min" pictures were the wide ones, 1280×820 fitted to the screen)
     await app.setViewport(width, height);
     // the pointer rested where nothing shows a tip (the toolbar's middle), so the last press's button is no longer
     // under it: no tooltip in the picture (where a dialog covers the toolbar, it stays where it was)
@@ -113,14 +115,24 @@ for (const v of variants) {
       const at = (i: number) => ((png[i] << 24) | (png[i + 1] << 16) | (png[i + 2] << 8) | png[i + 3]) >>> 0;
       return [at(16), at(20)];
     };
+    // A screen smaller than the size asked holds the window smaller (macOS's runner: 1024 × 674 of 1024 × 768, under
+    // its menu bar): a size that stays the same when asked again twice is the most the window gets, and is the size held from
+    // then on (35.0.0 asked ten times before each picture there, and the tour ran out of time).
     // (a window just closed, Settings', can leave the host a moment without one to ask: the picture's own settle
     // waits for it, so a look that fails is left to it)
+    let most: [number, number] = [width - 8, height - 8];
     const hold = async () => {
+      let was = "";
+      let kept = 0;
       for (let n = 0; n < 10; n++) {
         const png = await app.screenshot().catch(() => null);
         if (!png) return;
         const [w, h] = size(png);
-        if (w >= width - 8 && h >= height - 8) return;
+        if (w >= most[0] && h >= most[1]) return;
+        // (asked twice, and still that size)
+        kept = `${w}×${h}` === was ? kept + 1 : 0;
+        if (kept >= 2) return void (most = [Math.min(most[0], w), Math.min(most[1], h)]);
+        was = `${w}×${h}`;
         await app.setViewport(width, height).catch(() => {});
         await settle().catch(() => {});
       }
@@ -141,6 +153,31 @@ for (const v of variants) {
     // a few points with the board let settle between them, then hovered (the board brings a hovered chart into view).
     // Where a scroll ends otherwise depends on when the board measured the cards above it (34.8.0: a picture a few
     // points off each run). The board builds a chart as it comes near, so it is reached, not measured.
+    // A wheel lands in the pane's middle, and over a table there it is the table's and moves nothing (Native Shell
+    // 0.9's DataTable: docs/dev/nsh-issues.md): a pane that did not move is scrolled again with its middle elsewhere,
+    // the window a little shorter, then its size back. (Moved is what `probe` says: a short scroll leaves the same
+    // words on screen, so one by a few points is told by where a thing it moved now is)
+    const paneBy = async (by: number, probe: () => unknown = () => app.texts().join("\n")) => {
+      const before = probe();
+      await app.scroll("id:time-pane", by);
+      if (probe() !== before) return;
+      await app.setViewport(width, height - 160).catch(() => {});
+      await app.scroll("id:time-pane", by);
+      await app.setViewport(width, height).catch(() => {});
+    };
+    // what `query` names put `from` points below the pane's top, whatever the scroll that reached it moved (a wheel
+    // is smoothed into steps that end where they end): the same picture each run
+    const pin = async (query: string, from: number) => {
+      for (let n = 0; n < 4; n++) {
+        const at = app.layout(query);
+        const pane = app.layout("id:time-pane");
+        if (!at || !pane) return;
+        const off = Math.round(at.y - pane.y - from);
+        if (Math.abs(off) < 2) return;
+        await paneBy(off, () => app.layout(query)?.y);
+        await settle();
+      }
+    };
     const align = async (chart: string) => {
       // (to its top: a drag moves a few points a frame, so a few long ones)
       for (let n = 0; n < 3; n++) await app.scroll("id:time-pane", -1500);
@@ -408,6 +445,7 @@ for (const v of variants) {
     await app.press("id:signal-errors");
     await app.waitFor("id:time-pane");
     await align("id:chart-errors");
+    await pin("id:chart-errors", 16);
     await charts("02c-errors");
     await app.press("id:signal-latency");
     // (the committed run has a large object: its first byte against the rest has a chart; the board builds it as it
@@ -457,6 +495,7 @@ for (const v of variants) {
     await reach(app, "id:group-by");
     await chooseFrom(() => app.press("id:group-by"), v.lang ? "前缀" : "Prefix");
     await reach(app, "id:by-group");
+    await pin("id:by-group", 120);
     await shot("03e-group-by");
     await app.press("id:run-pane-mode-operations");
     await app.waitFor("id:operations");
@@ -511,8 +550,16 @@ for (const v of variants) {
       await charts("03ka-cost");
     }
     // to the board's end: where requests went
-    await app.scroll("id:time-pane", 4000);
-    await app.waitFor("id:flows-chart");
+    for (let i = 0; i < 20 && !app.shows("id:flows-chart"); i++) {
+      await paneBy(400);
+      await app.waitUntil(() => app.shows("id:flows-chart"), { timeout: 100 }).catch(() => {});
+    }
+    await paneBy(4000);
+    // (what the pane showed instead, for a tour that did not find it)
+    await app.waitFor("id:flows-chart").catch(async (e) => {
+      await shot("03l-flows-missing");
+      throw e;
+    });
     await charts("03l-flows");
     // a signal pressed in the header brings its chart into view: latency's bands, then bytes each way
     await app.press("id:signal-latency");
@@ -663,6 +710,7 @@ for (const v of variants) {
     await app.type("id:palette-command", "nightly");
     await shot("06b-palette-search");
     // a whole tour of the app: minutes on a slow runner, not seconds
-    // (seven minutes: a macOS runner takes nearly five for a half of the tour, a hang still fails)
-  }, 420000);
+    // (ten minutes: a macOS runner takes nearly five for a half of the tour, the small window's six on Linux and
+    // more where a table under the pane's middle has the window resized to scroll past it; a hang still fails)
+  }, 600000);
 }

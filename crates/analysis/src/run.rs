@@ -151,6 +151,8 @@ pub fn header_line(path: &Path) -> Option<String> {
 }
 
 impl RunHeader {
+    /// A run's header: the endpoint's URL as it may be kept, without the
+    /// password of its authority (`https://me:pw@host` is `https://me@host`).
     pub fn new(endpoint: &str, url: &str, region: &str, command: Option<String>) -> Self {
         RunHeader {
             format: FORMAT.into(),
@@ -158,7 +160,7 @@ impl RunHeader {
             sonde: Some(env!("CARGO_PKG_VERSION").into()),
             created: Utc::now(),
             endpoint: endpoint.into(),
-            url: url.into(),
+            url: reqlog::redact::redact_url(url),
             region: region.into(),
             command,
             name: None,
@@ -1630,6 +1632,13 @@ fn read_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 35.1: an endpoint's URL with a password kept it in every run.
+    #[test]
+    fn a_header_keeps_no_password_of_its_url() {
+        let h = RunHeader::new("adhoc", "https://me:hunter2@s3.example.com/", "r", None);
+        assert_eq!(h.url, "https://me@s3.example.com/");
+    }
 
     /// Many runs begun in one second: each its own file, none written
     /// over (the name is taken with `create_new`, not checked then opened).

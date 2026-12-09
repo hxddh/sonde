@@ -161,6 +161,11 @@ the table 500 frames down and back, in a 960 × 640 window. CI's nightly `ui-per
 | Mount items per commit | median 16, p95 17, max 153 (the first frame after *Load all*) | |
 
 32.0's on a Linux container (4 vCPU Xeon @ 2.30 GHz, 15 GB) with other builds running beside it.
+
+The scroll's work, counted by Native Shell 0.9's `workCounts()` (35.1.0): 1,332 commits, 17,632 mount items, 11,264
+layouts and 898 texts measured, down and back, the same on every run (three, one under `--trace`; their times were 348–371 ms
+down). The test fails past a quarter more of any (`tests/perf.test.tsx`), so a regression shows on a machine whose
+times say nothing.
 The DataTable is virtual: JS holds one 400-row window, fetched from Rust's `Listing` by range.
 
 ## Opening the Time pane

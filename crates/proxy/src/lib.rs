@@ -516,6 +516,11 @@ impl Made {
             }
             Ok(found)
         };
+        // more than one subresource is a removal whatever the name says
+        // (`refuses`): what the store does with it is not the run's own write
+        if op::has_multiple_subresources(query) {
+            return false;
+        }
         match (op, bucket, key) {
             ("AbortMultipartUpload", Some(b), Some(k)) => {
                 let Ok(Some(id)) = one("uploadId") else {
@@ -1093,8 +1098,10 @@ pub fn admit(cfg: &ProxyConfig, parts: &http::request::Parts, host: &str) -> Res
     let mut scope = credential.split('/');
     let key = scope.next().unwrap_or("");
     if key != cfg.client_key {
+        // (the id masked, as everywhere sonde says one: it may be a real key's)
         return Err(format!(
-            "it is signed with the key {key:?}, not the one sonde gave the program"
+            "it is signed with the key {:?}, not the one sonde gave the program",
+            reqlog::redact::mask_key_id(key)
         ));
     }
     let _day = scope.next();
@@ -1265,8 +1272,10 @@ fn admit_v2(
         }
     };
     if key != cfg.client_key {
+        // (the id masked, as everywhere sonde says one: it may be a real key's)
         return Err(format!(
-            "it is signed with the key {key:?}, not the one sonde gave the program"
+            "it is signed with the key {:?}, not the one sonde gave the program",
+            reqlog::redact::mask_key_id(&key)
         ));
     }
     // SigV2 signs only V2_SUBRESOURCES; newer S3 subresources would be
@@ -2335,7 +2344,7 @@ async fn handle(
         let mut rb = client.http_streaming().request(parts.method.clone(), &url);
         for (k, v) in &out {
             if !k.eq_ignore_ascii_case("host") {
-                rb = rb.header(k.as_str(), v.as_str());
+                rb = rb.header(k.as_str(), v.as_bytes());
             }
         }
         rb.body(upstream_body).send().await.map_err(|e| {
@@ -2406,7 +2415,7 @@ async fn handle(
             let mut rb = client.http_streaming().request(parts.method.clone(), &url);
             for (k, v) in &again {
                 if !k.eq_ignore_ascii_case("host") {
-                    rb = rb.header(k.as_str(), v.as_str());
+                    rb = rb.header(k.as_str(), v.as_bytes());
                 }
             }
             if let Ok(r) = rb.body(Bytes::new()).send().await {
@@ -3940,6 +3949,39 @@ mod budget_tests {
         setrlimit(Resource::Nofile, lim).unwrap();
         raise_open_files();
         assert_eq!(getrlimit(Resource::Nofile).current, Some(max));
+    }
+
+    /// `?acl&renameObject` on an object the run made is named PutObjectAcl,
+    /// but the store may rename it: never excused as the run's own write.
+    #[test]
+    fn several_subresources_are_never_the_runs_own() {
+        let m = Made::default();
+        m.object("b", "k", None, true);
+        let q = |names: &[&str]| -> Vec<(String, String)> {
+            names
+                .iter()
+                .map(|n| (n.to_string(), String::new()))
+                .collect()
+        };
+        assert!(m.may_remove("PutObjectAcl", Some("b"), Some("k"), &q(&["acl"]), None));
+        assert_eq!(
+            Policy::NoDelete.refuses("PUT", "PutObjectAcl", &q(&["acl", "renameObject"])),
+            Some("no-delete")
+        );
+        assert!(!m.may_remove(
+            "PutObjectAcl",
+            Some("b"),
+            Some("k"),
+            &q(&["acl", "renameObject"]),
+            None
+        ));
+        assert!(!m.may_remove(
+            "DeleteObject",
+            Some("b"),
+            Some("k"),
+            &q(&["tagging", "legal-hold"]),
+            None
+        ));
     }
 
     #[test]

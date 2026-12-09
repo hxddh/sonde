@@ -976,7 +976,18 @@ fn a_sigv2_presigned_url_with_the_keys_is_admitted_and_one_without_is_not() {
     // the right key with another secret, or another key
     let bad = sign("not-the-secret", "/data/a%20b.txt", &expires);
     assert!(request(&bad, &cfg.client_key, "127.0.0.1:9000", "/data/a%20b.txt").is_err());
-    assert!(request(&good, "AKIDOTHER", "127.0.0.1:9000", "/data/a%20b.txt").is_err());
+    let other = request(
+        &good,
+        "AKIAOTHERKEY4567",
+        "127.0.0.1:9000",
+        "/data/a%20b.txt",
+    );
+    // the key named masked, as everywhere sonde says one
+    let other = other.unwrap_err();
+    assert!(
+        other.contains("AKIA…67") && !other.contains("AKIAOTHERKEY4567"),
+        "{other}"
+    );
     // rightly signed, but good for years: refused, as SigV4 refuses past a week
     let forever = sign(&cfg.client_secret, "/data/k", "1900000000");
     let r = request_until(
@@ -1016,6 +1027,29 @@ fn an_expired_presigned_url_or_a_stale_signature_is_refused() {
         sonde_proxy::admit(&cfg, &parts, host)
     };
     assert_eq!(v4(Utc::now(), 60), Ok(()));
+    // signed with another key: the key named masked
+    let (query, _) = sigv4::presign(
+        "GET",
+        "/data/k",
+        host,
+        &[],
+        "us-east-1",
+        "s3",
+        Utc::now(),
+        60,
+        &Credentials::new("AKIAOTHERKEY4567", &cfg.client_secret, None),
+    );
+    let (parts, _) = Request::builder()
+        .uri(format!("/data/k?{}", sigv4::canonical_query(&query)))
+        .header("host", host)
+        .body(())
+        .unwrap()
+        .into_parts();
+    let why = sonde_proxy::admit(&cfg, &parts, host).unwrap_err();
+    assert!(
+        why.contains("AKIA…67") && !why.contains("AKIAOTHERKEY4567"),
+        "{why}"
+    );
     // made a minute ago for ten seconds
     let old = v4(Utc::now() - chrono::Duration::seconds(60), 10);
     assert!(old.unwrap_err().contains("expired"));

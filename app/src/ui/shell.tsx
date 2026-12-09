@@ -225,6 +225,7 @@ export function Toolbar(props: { open: (a: Area) => void; extra?: JSX.Element })
           testID="app-menu"
           icon={platform.os === "linux" ? "menu" : "ellipsis"}
           label={t("menu.menu")}
+          hasPopup
           ref={(r) => (menuButton = r)}
           onPress={() => void popupMenu(appMenus(props.open).map((m) => ({ label: m.label, submenu: m.submenu })), menuButton)}
         />

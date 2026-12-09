@@ -1,8 +1,8 @@
 {
   "name": "sonde-viewer",
   "id": "dev.sonde.viewer",
-  "version": "35.0.1",
-  "nsh": ">=0.7, <0.8",
+  "version": "35.1.0",
+  "nsh": ">=0.9, <0.10",
   "theme": "../app/theme.json",
   "tailwind": {
     "fontSize": {

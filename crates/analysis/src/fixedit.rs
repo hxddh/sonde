@@ -102,6 +102,12 @@ pub fn plan(cwd: &Path, s: &Setting) -> Option<Edit> {
     if !settings_file(&file) || !file.is_file() {
         return None;
     }
+    // a link that leads out of the file's folder is not the folder's to
+    // change (as `replace` holds it, so what is offered can be written)
+    let root = std::fs::canonicalize(file.parent()?).ok()?;
+    if !std::fs::canonicalize(&file).ok()?.starts_with(&root) {
+        return None;
+    }
     let text = std::fs::read_to_string(&file).ok()?;
     let names: Vec<&str> = std::iter::once(s.key.as_str())
         .chain(s.also.iter().copied())
@@ -242,16 +248,27 @@ pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Puts `text` in `file`'s place: written whole to a file of its own beside
-/// it (where a link leads: the link stays one), flushed to the disk, given
-/// the file's permissions (a new file, the folder's usual), then renamed
-/// over it. A write that fails or is cut short (a full disk, a crash)
-/// leaves the file as it was (a new one: not there).
+/// it (where a link leads, inside the file's folder: the link stays one),
+/// flushed to the disk, given the file's permissions (a new file, the
+/// folder's usual), then renamed over it. A link that leads out of the
+/// file's folder is refused. A write that fails or is cut short (a full
+/// disk, a crash) leaves the file as it was (a new one: not there).
 fn replace(file: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
+    let folder = file
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let (file, permissions) = match std::fs::canonicalize(file) {
         Ok(f) => {
+            if !f.starts_with(std::fs::canonicalize(folder)?) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("a link to {}, outside its folder: not written", f.display()),
+                ));
+            }
             let p = std::fs::metadata(&f)?.permissions();
             (f, Some(p))
         }
@@ -652,15 +669,23 @@ mod tests {
     #[test]
     fn an_edit_puts_the_whole_file_in_place_its_permissions_and_links_kept() {
         use std::os::unix::fs::PermissionsExt;
-        let (dir, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let real = outside.path();
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("conf");
+        std::fs::create_dir(&real).unwrap();
+        let real = real.as_path();
         let file = real.join("slatedb.toml");
         std::fs::write(&file, "[db]\nflush_interval = \"100ms\"\n").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
         // the folder's own file a link to it
         std::os::unix::fs::symlink(&file, dir.path().join("slatedb.toml")).unwrap();
-        let s = setting("flush_interval", "1s", &[], "slatedb.toml:2");
-        let e = plan(dir.path(), &s).unwrap();
+        // (made by hand: plan finds the file the link leads to as well)
+        let e = Edit {
+            file: dir.path().join("slatedb.toml"),
+            place: "slatedb.toml:2".into(),
+            line: 2,
+            before: "flush_interval = \"100ms\"".into(),
+            after: "flush_interval = \"1s\"".into(),
+        };
         apply(&e).unwrap();
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
@@ -676,6 +701,38 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             "[db]\nflush_interval = \"100ms\"\n"
+        );
+    }
+
+    /// 35.0.1 followed a link out of the folder and wrote where it led.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_folder_is_not_written_through() {
+        let (dir, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let file = outside.path().join("slatedb.toml");
+        let was = "[db]\nflush_interval = \"100ms\"\n";
+        std::fs::write(&file, was).unwrap();
+        let link = dir.path().join("slatedb.toml");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let s = setting("flush_interval", "1s", &[], "slatedb.toml:2");
+        assert_eq!(plan(dir.path(), &s), None);
+        // nor an edit made by hand, nor a whole file
+        let e = Edit {
+            file: link.clone(),
+            place: "slatedb.toml:2".into(),
+            line: 2,
+            before: "flush_interval = \"100ms\"".into(),
+            after: "flush_interval = \"1s\"".into(),
+        };
+        let why = apply(&e).unwrap_err();
+        assert!(why.contains("outside its folder"), "{why}");
+        assert!(write_whole(&link, "x").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), was);
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
         );
     }
 

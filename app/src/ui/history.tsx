@@ -11,7 +11,7 @@ import { say } from "../phrases";
 import { scenarioLabel, trialDone } from "../trials";
 import { running } from "../run";
 import { liveTrial, stopTrial, trialNow, trying } from "./trial";
-import { api } from "../native";
+import { api, asError } from "../native";
 import { copy, offerCommands, report, runsChanged, runsTick } from "../store";
 import type { CodeChange, GitStamp, HeldBy, ProgramHistory, RunPoint, TomlPlan, Trial } from "../types";
 import { Icon } from "./icon";
@@ -355,7 +355,8 @@ function SinceRow(props: { h: ProgramHistory }) {
       commit: named(s().firstPastCommit, s().firstPast),
       last: named(s().lastWithinCommit, s().lastWithin),
     });
-  const canDiff = () => !!(s().lastWithin && s().firstPastCommit && s().lastWithinCommit && s().firstPastCommit!.commit !== s().lastWithinCommit!.commit);
+  // (only between runs recorded here: a run from elsewhere has no code of this machine's to show)
+  const canDiff = () => !!(s().recorded && s().lastWithin && s().firstPastCommit && s().lastWithinCommit && s().firstPastCommit!.commit !== s().lastWithinCommit!.commit);
   return (
     <View testID="history-since" class="flex-row items-center gap-2">
       <Icon name="git-compare-arrows" tint="warn" />
@@ -384,7 +385,7 @@ function CodeChangeDialog(props: { before: string; after: string; onClose: () =>
     <Modal open steady size="wide" onClose={props.onClose} testID="code-change">
       <Title>{t("history.codeChange")}</Title>
       <ModalBody>
-      <Await loading={change.loading()} error={change.error()} retry={() => change.refetch()}>
+      <Await loading={change.loading()} error={change.error() && asError(change.error()).kind === "elsewhere" ? t("history.codeChangeElsewhere") : change.error()} retry={() => change.refetch()}>
         <If when={change()}>
           {(x) => (
             <View class="gap-3">

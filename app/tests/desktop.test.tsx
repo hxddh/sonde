@@ -38,13 +38,16 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   // the fix applied and the job run again: the finding fixed, its requests saved beside the time attributed to them
   // (or the time measured, or within the runs' noise)
   await app.press("id:finding-apply");
-  // gone elsewhere while it plays: its end does not pull the user back
-  await app.waitFor("id:running-pill", { timeout: 10000 });
+  // gone elsewhere while it plays: its end does not pull the user back. (A step waits up to 2 s for an app that draws
+  // all the time, as one at work does, since Native Shell 0.9: the job, under a second, may have ended within the
+  // press, and its end is then not elsewhere: run.test.tsx's "a run that ends while another is shown" holds the same
+  // with a program that runs longer)
+  const playing = app.shows("id:running-pill");
   await app.press("id:nav-store");
   await app.waitFor("id:screen-runs", { state: "gone" });
   await app.waitFor("id:running-pill", { state: "gone", timeout: 30000 });
   // (its end told, elsewhere, by its toast: what would pull the user back has been)
-  await app.waitFor("text:/^Demo exited with /", { timeout: 15000 });
+  if (playing) await app.waitFor("text:/^Demo exited with /", { timeout: 15000 });
   expect(app.shows("id:screen-runs")).toBe(false);
   await app.press("id:nav-runs");
   // (in the headline: short, and whole where the pointer rests)
@@ -111,6 +114,32 @@ test("Store: browse the demo bucket and show object details", async () => {
   expect(app.shows("text:x-amz-request-id")).toBe(false);
   await app.press("text:Response headers");
   await app.waitFor("text:x-amz-request-id");
+});
+
+test("a column the window had no room for comes back at the width it was dragged to", async () => {
+  const app = await open("../App.tsx", desktop);
+  await place(app, "endpoints");
+  await openDemo(app);
+  await place(app, "browse");
+  await app.waitFor("id:bucket-demo", { timeout: 10000 });
+  await app.press("id:bucket-demo");
+  await app.waitFor("text:README.md", { timeout: 10000 });
+  // a column's width: from the edge of the one before it to its own
+  const wide = () => app.layout("id:resize:parts")!.x - app.layout("id:resize:class")!.x;
+  await app.waitUntil(() => app.shows("id:resize:parts"));
+  const was = wide();
+  // (narrower: a wider one would reach past the table's edge, out of sight)
+  await app.drag("id:resize:parts", { x: -20, y: 0 });
+  await app.waitUntil(() => wide() <= was - 15);
+  const dragged = wide();
+  // narrow: the last-ranked columns go, whole
+  await app.setViewport(560, 600);
+  await app.waitUntil(() => !app.shows("id:resize:parts"));
+  // wide again: back, as the user left it, not at its own width
+  await app.setViewport(desktop.width, desktop.height);
+  await app.waitUntil(() => app.shows("id:resize:parts"));
+  await app.wait(200);
+  expect(wide()).toBe(dragged);
 });
 
 test("a new run is found three ways: ⌘N, File › New run, and the sidebar's Runs pressed in Runs; it says Runs once", async () => {
@@ -234,6 +263,7 @@ test("a dropped file's URL becomes its path on every platform", async () => {
   expect(pathOf("file:///home/me/a%20b.sonde")).toBe("/home/me/a b.sonde");
   expect(pathOf("file://localhost/home/me/x.sonde")).toBe("/home/me/x.sonde");
   expect(pathOf("file:///C:/Users/me/x.sonde")).toBe("C:/Users/me/x.sonde");
+  expect(pathOf("file://C:/Users/me/x.sonde")).toBe("C:/Users/me/x.sonde");
   expect(pathOf("file://server/share/x.sonde")).toBe("\\\\server\\share\\x.sonde");
   expect(pathOf("file:///tmp/100%.sonde")).toBe("/tmp/100%.sonde");
   expect(pathOf("file:///tmp/a%20b%.sonde")).toBe("/tmp/a b%.sonde");
@@ -964,6 +994,12 @@ test("the sidebar's toggle: in the sidebar's own strip on macOS and Linux, at th
     expect(app.shows("id:toolbar >> id:toggle-sidebar")).toBe(true);
     app.dispose();
   }
+});
+
+test("on Linux the main window keeps no hidden field for focus to rest in: since Native Shell 0.9, GTK's first focus passes over text fields", async () => {
+  const app = await open("../App.tsx", { ...desktop, platform: "linux" });
+  await app.waitFor("id:sidebar");
+  expect(app.count("id:focus-rest")).toBe(0);
 });
 
 test("an endpoint's commands are behind its ⋯, in full at rest: test, edit, remove", async () => {

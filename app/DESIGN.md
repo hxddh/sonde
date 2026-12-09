@@ -76,9 +76,9 @@ Latin and figures alone are halfwidth in Chinese, "(94%)", not "（94%）", whos
 The interface is the platform's font (in Chinese on Linux, a Latin face first, so "·" is not full-width, then a Simplified Chinese face: `windowFace`), and
 monospace the platform's (SF Mono or Menlo, Cascadia Mono or Consolas, DejaVu Sans Mono): for identifiers, keys,
 commands, URLs and code. A shortcut is the interface's face (⌘K, Ctrl+K), as the platforms' menus set it, and so
-are times in a column (the program's output: its times sans, its lines mono). Figures outside tables use `tabular-nums` so live
-counters do not jitter, except on Linux, whose faces have even figures of their own and whose GTK measures the feature
-narrower than it draws (FINDINGS 15; a shipped face was dropped for the same reason).
+are times in a column (the program's output: its times sans, its lines mono). Figures use `tabular-nums`, in tables
+too, so live counters do not jitter and a column's figures line up (a shipped face was dropped: GTK mismeasures it,
+FINDINGS 15).
 
 ## Color
 
@@ -114,7 +114,6 @@ piece wraps one nsh export with the theme's tokens:
 | `Segmented`, `Options` | `Tabs`, `RadioGroup` | what a place shows (a tab with nothing to show here is `disabled`, dimmed in its place: it does not go); a value of a few (a set of radios: one is checked) |
 | `Disclosure` | `Accordion` | a section that opens under its heading |
 | `SidePanel` + `PanelHeader`, `Modal` + `Actions` | `Sheet`, `Dialog` | supplementary work; short decisions, their foot always Cancel then the commit, at the end (on Windows the commit first, as its dialogs). A `Modal` that asks or warns gives its sentence as `describe`: a screen reader hears it after the dialog's name |
-| `FocusRest` | `Input` | where the keyboard rests in a window on Linux when no field has it (FINDINGS 22): each window's first element, nothing to see or hear |
 | `Stat`, `Figure` | `Card` (`tile`), — | a figure in a row of tiles; a figure in a line without a card (with how it changed, and with `preview` what it is made of). No third figure. `Tiles` lays tiles in rows of equal count |
 | `Icon`, `IconTile`, `ICON` | `Image` (the icon's SVG, tinted by a token) | an icon; the one tile an icon stands in; an icon's three sizes |
 | `Notice` | — | the one banner: a note, a caution or what went wrong, with what can be done at its end |

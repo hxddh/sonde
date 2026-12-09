@@ -358,15 +358,17 @@ const REQUEST_ID_HEADERS: &[&str] = &[
     "x-bz-request-id",
 ];
 
-/// Every HTTP client sonde makes starts here: TLS through rustls and ring,
+/// Every HTTP client sonde makes starts here: TLS through rustls and
+/// aws-lc-rs (post-quantum key exchange where the store offers it, D-549),
 /// the certificate checked by the operating system's verifier (its roots,
-/// its policy, the trust an organisation manages). The first call makes ring
-/// the process's provider, which reqwest needs before it builds a client.
+/// its policy, the trust an organisation manages). The first call makes
+/// aws-lc-rs the process's provider, which reqwest needs before it builds a
+/// client.
 pub fn http_client() -> reqwest::ClientBuilder {
     static PROVIDER: std::sync::Once = std::sync::Once::new();
     PROVIDER.call_once(|| {
         // (a provider already installed, by the app or a test, is kept)
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
     reqwest::Client::builder()
 }
@@ -1006,7 +1008,7 @@ impl S3Client {
             if k.eq_ignore_ascii_case("host") {
                 continue;
             }
-            rb = rb.header(k.as_str(), v.as_str());
+            rb = rb.header(k.as_str(), v.as_bytes());
         }
         if body_bytes.is_empty() && matches!(req.method, http::Method::PUT | http::Method::POST) {
             // hyper sends no Content-Length for an empty body; S3 wants one

@@ -11,7 +11,15 @@
     },
     "maxRequests": {
       "type": "integer",
-      "description": "The requests a later run may send: the run's with `--tolerance` of room. Held through the program's baseline (this run, when `--init` set it); written as `[check] max-requests` only for a run of no program, which has no baseline (35.0)."
+      "description": "The requests a later run may send: its program's baseline's with `--tolerance` of room (this run's, when `--init` set it as the baseline, or for a run of no program). Held through the program's baseline; written as `[check] max-requests` only for a run of no program, which has no baseline (35.0). A run over its baseline (`overBaseline`) is past it."
+    },
+    "overBaseline": {
+      "type": "array",
+      "description": "Present when the run is over the baseline its program had before: what of it `check` holds over it (`requests`, `waiting`, `cost`, `errors`; `warnings`, one the baseline did not have). `check` fails the run, `over its baseline`, until a run is within it or another is made the baseline (35.1).",
+      "items": {
+        "type": "string",
+        "enum": ["requests", "waiting", "cost", "errors", "warnings"]
+      }
     },
     "findings": {
       "type": "object",

@@ -106,6 +106,16 @@ pub(super) struct Resource {
 }
 
 impl Resource {
+    #[cfg(test)]
+    pub(super) fn service(&self) -> Option<String> {
+        self.service.clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn region(&self) -> Option<String> {
+        self.region.clone()
+    }
+
     /// Of a `resource` (`{"attributes": […]}`).
     pub(super) fn of(resource: &Value) -> Resource {
         let attrs = attributes(&resource["attributes"]);

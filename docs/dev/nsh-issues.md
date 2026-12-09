@@ -1,8 +1,11 @@
 # Native Shell issues found by sonde
 
-Drafts for `longbridge/nsh`, last checked at `v0.7.0` (`3f8ecd8`; sonde is at `v0.7.2`, whose changes touch none of them): those below still stand (the GTK focus one seen
-again in the Linux tour; the macOS backdrop one waits on CI's macOS pictures), and the last four are new. sonde works
-around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native Shell.
+Drafts for `longbridge/nsh`, last checked at `v0.9.0` (`24aaed6`, sonde's pin since 35.1.0): those below still stand (the
+macOS backdrop one waits on CI's macOS pictures). 0.9.0
+resolved three, gone from here: GTK no longer focuses a window's first field on its own (`FocusRest` went, D-554), a `Button` says it is expanded or opens a popup (`expanded`, `hasPopup`: the kit's
+`Button`, `IconButton` and `Pressable`), and `open`'s `width` and `height` size an app's first window (the tests' own
+`setViewport` after it went). sonde works around the rest in its own code (FINDINGS 18, 19, 22, 23) and does not patch
+Native Shell.
 
 ## A theme font token keeps only the first family of its list
 
@@ -24,12 +27,6 @@ around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native 
   NSApplication, so `nsh test --target macos` hides it.
 - **Expected**: `setColorScheme` sets the main NSWindow's appearance too.
 - **Repro**: macOS light mode, `"backdrop": "sidebar"`, a transparent root, `setColorScheme("dark")`.
-
-## A Button cannot say it is expanded
-
-- **What**: `ButtonProps` has `selected` but no `accessibilityState`, so a disclosure button cannot report open/closed.
-- **Expected**: `accessibilityState` (or `expanded`) on `Button`, as `Collapsible`'s docs ask of its trigger.
-- **Repro**: `<Button accessibilityState={{ expanded: true }} />`: TS2322.
 
 ## Plot has no press, selection or brush
 
@@ -103,12 +100,6 @@ around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native 
 - **What**: a `DataTable` column title is `flex-1`, so the chevrons sit at the column's far end.
 - **Expected**: the button beside the title, or a `headerContent` part the app can size.
 
-## A DataTable column taken from the middle leaves the titles a column off
-
-- **What**: when `columns` loses a non-last column, cells follow at once but titles keep old places for a frame or
-  more.
-- **Expected**: column state kept by `key`, not position.
-
 ## DataTable cannot open at its end, or tell where its viewport starts
 
 - **What**: `List` has `initialScrollAtEnd` and `measureScrollPosition()` (0.5.0); `DataTable` has only
@@ -117,26 +108,35 @@ around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native 
   `scrollToRow` can restore.
 - **Would remove**: `OperationsTable`'s `follow` bookkeeping.
 
-## On GTK, a programmatic unfocus focuses the first text field
+## On GTK, a window `Window.open` opens is laid out at the main window's size
 
-- **What** (Linux, GTK 4): when the focused `Input` loses focus by the program, the first text field in the window
-  takes it with its text selected. Triggers: `Keyboard.dismiss()`; `ref.focus()` on a `focusable` `View`; a `Dialog`
-  opened after another window was opened and closed; the focused input's page going away.
-- **Repro**: `<Combobox … />` first, an `<Input />` below; type in the input, `Keyboard.dismiss()`: the combobox is
-  focused, its query selected (visible under `nsh test --target linux`).
-- **Expected**: no text field focused (as on macOS); `focus()` on a focusable view takes the keyboard there.
-- **sonde today**: an invisible read-only first field (`FocusRest`) per window, Linux only.
-- **At `32f1635`**: a removed view takes the focus with it (#2092), as pages and dialogs did; the triggers above
-  are not removals, so `FocusRest` stays.
+- **What** (Linux, GTK 4, from `v0.9.0`): a window opened by `Window.open` at an integer `defaultSize` (or at the
+  bounds it restores) is drawn at its size but laid out at the main window's (or the host's 390 × 844) until it is
+  first resized. Its root is presented first as a dialog in the host surface, which reports the host's size
+  (`navigation::present` → `size_modal`); a0d2909 (#5029) then takes the window as laid out already
+  (`already_laid_out`, `nsh-platform-linux/src/window.rs`) and skips `resize()`, so `set_root_size` never says its
+  own. macOS and Windows always report it.
+- **Repro**: `Window.open(() => <View testID="r" class="flex-1" />, { id: "w", defaultSize: { width: 780, height: 680 } })`
+  from an app whose main view is the host surface; `nsh test --target linux`: `r` is 390 wide.
+- **Expected**: laid out at 780 × 680, as in `v0.7.2`. A `set_root_size(id, content, …)` in the `already_laid_out`
+  branch fixes it.
+- **sonde today**: Settings and a run's window are made one point wider and back as they show, Linux only
+  (`app/src/ui/windows.ts`, D-560).
 
-## `open`'s `width` and `height` do not size an app's implicit first window (`nsh test`)
+## A DataTable keeps a wheel it cannot use
 
-- **What** (0.7.0): `open("App.tsx", { width: 900, height: 560 })` of an app whose root is a plain view (the implicit
-  `"main"` window) lays it out at nsh.json's `window.defaultSize`, not 900 × 560; `app.setViewport(900, 560)` after
-  it does size it.
-- **Expected**: `open`'s viewport is the first window's size, as before Window Model v2 and as the docs say ("The
-  window opens at the viewport's size").
-- **sonde today**: its tests open through a helper that calls `setViewport` after `open` (`app/tests/helpers.ts`).
+- **What** (desktops, from `v0.8.0`): a `DataTable` listens to the wheel itself (`pan_by_wheel`,
+  `nsh-base/src/data_table/view.rs`, 4a54043 #3320), and an element that listens is nearer than the scroll view around
+  it, so it takes the wheel and nothing scrolls natively (`on_wheel`, `nsh-core/src/element/builder.rs`). A table
+  that has nothing to scroll that way (all its rows shown) moves nothing, and the page it is on does not move either:
+  with the pointer over a table, a scrolling page stops.
+- **Repro**: a `Scroll` holding a tall `View`, then a `DataTable` of three rows, then another tall `View`; `nsh test
+  --target macos` (or `windows`): `app.scroll` on the scroll view with the table in its middle does not move it.
+- **Expected**: the wheel the table cannot use goes on to the scroll view around it (as a nested scroll view's does at
+  its end), as in `v0.7.2`: `pan_by_wheel` says when it moved nothing, and the event goes on.
+- **sonde today**: the Time pane's tables (its answers, prefixes and kinds) stop a wheel over them; the pane scrolls
+  with the pointer beside them. The tour scrolls again with the window a little shorter when the pane did not move
+  (`app/tests/shots.test.tsx`).
 
 ## `nsh test --jobs` does not help an app with Rust code
 
@@ -162,6 +162,9 @@ around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native 
   application-level").
 - **sonde today**: on Windows and Linux it binds its menus' shortcuts itself (`keymap.bind(…, { scope: "app" })`
   in `App.tsx`).
+- **At `v0.9.0`**: Windows shows the menu on each window with the system's title bar and its shortcuts reach the
+  window they are pressed in (#3620; the app's own bindings are heard first, so nothing runs twice); Linux's still go
+  to the host ("Window model v2 does not yet show it on Linux"), so the bindings stay.
 
 ## On GTK a window can shrink as the app lays itself out anew
 
@@ -170,3 +173,13 @@ around them in its own code (FINDINGS 18, 19, 22, 23) and does not patch Native 
   on a row past the new edge does nothing.
 - **Expected**: a window keeps the size it was given unless the user or the app resizes it.
 - **sonde today**: the tour sets the variant's size again after each such step (`setViewport`).
+
+## `nsh check` wants every language to take English's grammar placeholders
+
+- **What** (0.9.0): `nsh check` warns of a key whose `%{name}`s differ from English's in any way. English's plurals
+  and pronouns are placeholders (`%{n} request%{s}`, `%{it}`, `%{was}`) that Chinese has no use for: 62 of sonde's
+  phrases warn though nothing is missing.
+- **Expected**: a language may leave out a placeholder (warn only of one English does not have), or a way to mark a
+  placeholder optional.
+- **sonde today**: the warnings stand; `scripts/check-locales.py` holds a phrase's other language to a subset of
+  English's placeholders.

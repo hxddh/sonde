@@ -163,7 +163,7 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &LayoutArgs) -> anyhow::Result<i
         .as_deref()
         .map(|k| Lf::from_id(k).ok_or_else(|| super::usage(format!("--kind {k}: unknown"))))
         .transpose()?;
-    let layouts: Vec<Layout> = if let Some(d) = dir {
+    let mut layouts: Vec<Layout> = if let Some(d) = dir {
         let src = decoders::DirSource::new(d);
         let found = if kind == Some(Lf::Generic) {
             Vec::new()
@@ -233,7 +233,15 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &LayoutArgs) -> anyhow::Result<i
         return Ok(4);
     }
     match format {
-        Format::Json => output::print_json(&layouts),
+        Format::Json => {
+            // `--at`: the state at that time alone, as text says it
+            if let Some(t) = at {
+                for l in &mut layouts {
+                    l.snapshots = l.state_at(t).cloned().into_iter().collect();
+                }
+            }
+            output::print_json(&layouts)
+        }
         _ => {
             for (i, l) in layouts.iter().enumerate() {
                 if i > 0 {

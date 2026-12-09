@@ -97,9 +97,10 @@ jobs:
           git init -q "$RUNNER_TEMP/nsh" && cd "$RUNNER_TEMP/nsh"
           git fetch -q --depth 1 https://github.com/longbridge/nsh "$NSH_REV" && git checkout -q FETCH_HEAD
           # the installed nsh is this commit's nsh-cli: in the checkout's
-          # target/release it builds the web runtime from the checkout
+          # target/release it builds the web runtime from the checkout (from
+          # 0.9, a folder cargo locks: its .cargo-lock says it is one)
           nsh="$RUNNER_TEMP/nsh/target/release/nsh"
-          mkdir -p "$(dirname "$nsh")" && cp "$(command -v nsh)" "$nsh"
+          mkdir -p "$(dirname "$nsh")" && cp "$(command -v nsh)" "$nsh" && touch "$(dirname "$nsh")/.cargo-lock"
           (cd "$GITHUB_WORKSPACE/viewer" && "$nsh" package App.tsx --target web)
           web="$RUNNER_TEMP/nsh/target/wasm32-unknown-unknown/web"
           mkdir -p "$RUNNER_TEMP/nsh-runtime/web"

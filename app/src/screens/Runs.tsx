@@ -43,6 +43,7 @@ import { RunShape, SHAPE_STRIP, TICK_ROOM, faultMoments, began } from "../ui/plo
 import { RecordDetail } from "../ui/request";
 import { type Range, rangeOnOpen, rangeParam, shownRange } from "../range";
 import { busy, lastRun, recordingPath, running, runAgain, stop, stoppable, stoppedRun } from "../run";
+import { laidOutAtOwnSize } from "../ui/windows";
 import { NewRun, NoRequests, ProgramTerminal } from "./Run";
 
 type Pane = "operations" | "output" | "time" | "runs";
@@ -230,7 +231,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // its operations: the first page with the view, the rest in pages as the table scrolls,
   // sorted and narrowed where they are kept (a run of a hundred thousand is never whole here)
   // (each ask names the version of the file the view is of: one written again since is refused, and read again)
-  const source = pagedOperations(() => props.path, view, { stamp: () => (live() ? null : (view()?.stamp ?? null)), onChanged: () => fileMoved() });
+  const source = pagedOperations(() => props.path, view, { stamp: () => (live() ? null : (view()?.stamp ?? null)), onChanged: () => void Promise.resolve().then(fileMoved) });
   // the operation chosen, whole (every request's id): read once per choice, and again when the run is
   const episode = computed(() => {
     const i = op();
@@ -673,7 +674,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       {/* one primary, and the rest behind ⋯ by their words (and in the palette): Try under faults, Compare…, On
           another store… — the command keeps its room */}
       <If when={isAvailable}>
-        <IconButton ref={(r) => (moreButton = r)} icon="ellipsis" label={t("common.more")} onPress={moreMenu} testID="run-more" />
+        <IconButton ref={(r) => (moreButton = r)} icon="ellipsis" label={t("common.more")} hasPopup onPress={moreMenu} testID="run-more" />
       </If>
     </View>
   );
@@ -701,8 +702,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const filtered = () => filterNote() !== null;
   // Escape lets it go where nothing else has Escape: no dialog, no inspector, no comparison open
   const escapes = () => filtered() && !inspecting() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
-  // (heard wherever the focus is, before a focused view's own Escape, and passed on to it: on Linux the keyboard
-  // rests in a field, FocusRest, when no other has it, and the operations table may have it as a pane opens)
+  // (heard wherever the focus is, before a focused view's own Escape, and passed on to it: the operations table may
+  // have it as a pane opens)
   keymap.bind("escape", () => void (untracked(escapes) && clearFilter()), { when: "always", passThrough: true, overFocused: true });
 
   // A run's file another program writes (`sonde run -o`, an agent's; any file opened from elsewhere), followed: its
@@ -714,34 +715,43 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const atRest = () => !filtered() && !inspecting() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
   /** The file is another than the view's, and not read again yet: said, with its Reload. */
   const moved = signal(false);
-  // the version asked for last, and one seen once, waiting to be seen again (a file still being written moves on)
+  /** Read again as many times as it is tried and still not shown (each reading failed, or gave the version before):
+   * said, with its Reload, and not read again on its own until that is pressed. */
+  const stuck = signal(false);
+  // the version asked for last (a whole file's, `complete`), and one seen once, waiting to be seen again (a file still
+  // being written moves on)
   let asked: string | null = null;
   let seen: string | null = null;
-  // the version asked for and still not shown, the view the same (its reading failed, or was lost):
-  // asked again after `retry` milliseconds, each time twice as long (a file that cannot be read is not read on
-  // and on)
+  // the version asked for and still not shown: asked again after `retry` milliseconds, each time twice as long, a few
+  // times at most (each a reading asked, not a notice said). The versions are compared, not the views: a reading of the
+  // run's tick or its trials that lands the version before is no answer, and a view of a file still written has none
   let askedAt = 0;
   let retry = 0;
-  // the view shown when it was asked for, and the times asked: another view since is the reading done (asked again,
-  // the board is laid out anew under its reader each time), and a version is asked for a few times at most
-  let askedOver: unknown = null;
   let tries = 0;
+  const TRIES = 5;
+  /** Reads the file again in place: what was asked for once the reading is in. */
   const reload = () =>
     batch(() => {
       moved.set(false);
       reloads.set(reloads() + 1);
     });
-  function fileMoved(now?: string) {
-    untracked(() => {
-      if (now !== undefined && now !== asked) {
-        asked = now;
-        retry = FOLLOW_MS * 2;
-        tries = 0;
-      }
+  /** Reload pressed: read again now, and followed afresh. */
+  const reloadNow = () =>
+    batch(() => {
+      tries = 0;
+      retry = FOLLOW_MS * 2;
       askedAt = Date.now();
-      askedOver = view();
-      if (atRest()) reload();
-      else moved.set(true);
+      stuck.set(false);
+      reload();
+    });
+  /** The file is another than the view's: read again where the reader is at rest, else said (with its Reload). */
+  function fileMoved() {
+    untracked(() => {
+      askedAt = Date.now();
+      if (stuck()) return void moved.set(true);
+      if (!atRest()) return void moved.set(true);
+      tries++;
+      reload();
     });
   }
   const followTimer = setInterval(() => {
@@ -755,32 +765,50 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     } catch {
       return;
     }
-    // (gone: the pane says so when it is next read; the same as shown: nothing)
+    // (gone: the pane says so when it is next read; the version shown: nothing)
     if (!now || now.stamp === (v.stamp ?? null)) return void (seen = null);
-    // asked for already: the view still the one it was asked over, past a backoff, asked again (a reading that
-    // failed or was lost had left the old run shown for good, and said nowhere)
+    // asked for already and still not shown (a reading that failed or was lost, or gave the version before): asked
+    // again past its backoff, while tries are left; then said, with its Reload
     if (now.stamp === asked) {
       seen = null;
-      // (a reading under way and stuck past its backoff is asked again too: one lost never ends)
-      if (v !== askedOver || tries >= 5 || Date.now() - askedAt < retry) return;
-      tries++;
+      if (untracked(stuck) || Date.now() - askedAt < retry) return;
+      if (tries >= TRIES) return void untracked(() => batch(() => (stuck.set(true), moved.set(true))));
       retry = Math.min(retry * 2, 60000);
-      return void fileMoved(now.stamp);
+      return void fileMoved();
     }
     // written again, whole, and still so a moment later: another version to read
     if (!now.complete || now.stamp !== seen) return void (seen = now.stamp);
     seen = null;
-    fileMoved(now.stamp);
+    asked = now.stamp;
+    retry = FOLLOW_MS * 2;
+    tries = 0;
+    untracked(() => stuck.set(false));
+    fileMoved();
   }, FOLLOW_MS);
   cleanup(() => clearInterval(followTimer));
   // read again: what was asked for is what is shown, and nothing waits to be said
   effect(() => {
     const v = view();
-    if (v?.stamp && v.stamp === asked) untracked(() => moved.set(false));
+    if (v?.stamp && v.stamp === asked) untracked(() => batch(() => (moved.set(false), stuck.set(false))));
+  });
+  // a reading asked for that failed: said, with its Reload (not left showing the version before, saying nothing)
+  effect(() => {
+    if (read.error() && asked !== null && untracked(view)?.stamp !== asked) untracked(() => batch(() => (stuck.set(true), moved.set(true))));
   });
   // the reader back at rest (the filter let go, the inspector closed) with a newer file waiting: read it now
   effect(() => {
-    if (moved() && atRest()) untracked(reload);
+    if (moved() && atRest() && !stuck()) untracked(() => fileMoved());
+  });
+  // another version read in place: what was chosen in it by its place (a finding, an operation, a request, a stretch of
+  // slices) would point at something else in this one, and is let go
+  let shownStamp: string | undefined;
+  effect(() => {
+    const v = view();
+    if (!v) return;
+    const before = shownStamp;
+    shownStamp = v.stamp;
+    if (before && v.stamp && v.stamp !== before)
+      untracked(() => batch(() => (filter.set(null), op.set(null), rec.set(null), stretch.set(null), failedIn.set(null), opHighlight.set([]), outHighlight.set([]))));
   });
   // (a run's own window has no palette)
   if (!props.inWindow)
@@ -826,7 +854,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
           {/* its file written again by another program while the reader was at something: said, with the way to read it */}
           <If when={moved()}>
             <Notice testID="run-changed" icon="refresh-cw" text={t("runs.changedNote")}>
-              <Button small variant="outline" icon="refresh-cw" label={t("runs.reload")} onPress={reload} testID="run-reload" />
+              <Button small variant="outline" icon="refresh-cw" label={t("runs.reload")} onPress={reloadNow} testID="run-reload" />
             </Notice>
           </If>
         </RunHeader>
@@ -962,7 +990,7 @@ function openRunWindow(path: string) {
     return;
   }
   const me = api.runs.list().find((s) => s.path === path);
-  Window.open(
+  const opened = Window.open(
     () => (
       // a pane that fails to draw says so in its window, and can try again
       <View class={`flex-1 ${windowFace()}`}>
@@ -973,6 +1001,7 @@ function openRunWindow(path: string) {
     ),
     { id: windowId(path), title: me ? runName(me) : fileName(path), defaultSize: { width: 1100, height: 720 }, restoreBounds: true },
   );
+  laidOutAtOwnSize(opened);
 }
 
 /** The list a second later, while a run is live: its row's count from the recording (no folder read each

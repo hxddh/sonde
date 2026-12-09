@@ -131,9 +131,10 @@ pub(super) async fn start_under(
             )
         }
     };
-    let ran = command.is_some();
     let mut header = RunHeader::new(&ep, cfg.endpoint.as_str(), &cfg.region, command);
-    if ran && let Ok(dir) = std::env::current_dir() {
+    // the folder it was recorded in, a proxy left listening's too: `check`
+    // holds it to that folder's sonde.toml (docs/cli.md, `--init`)
+    if let Ok(dir) = std::env::current_dir() {
         header = header.ran_in(&dir);
     }
     header.name = of.name.clone().filter(|n| !n.trim().is_empty());
@@ -488,10 +489,7 @@ pub(super) fn store_args(h: &RunHeader) -> Option<String> {
         super::ADHOC => {
             let url = super::check::url_shown(&h.url);
             (!url.is_empty()).then(|| {
-                let mut args = format!(
-                    "--url {}",
-                    sonde_analysis::program::shell_join(&[url.into()])
-                );
+                let mut args = format!("--url {}", sonde_analysis::program::shell_join(&[url]));
                 if h.path_style {
                     args.push_str(" --path-style");
                 }
@@ -1178,6 +1176,13 @@ mod tests {
         named.path_style = true;
         named.ca_file = Some("/ca.pem".into());
         assert_eq!(store_args(&named).as_deref(), Some("-e prod"));
+        // 35.1: a run recorded before kept the URL's password: never said
+        let mut old = h(super::super::ADHOC, "");
+        old.url = "https://me:hunter2@minio.internal:9000/".into();
+        assert_eq!(
+            store_args(&old).as_deref(),
+            Some("--url https://minio.internal:9000/")
+        );
     }
 
     /// 24.0 said `from 12+ callers` of exactly 12.

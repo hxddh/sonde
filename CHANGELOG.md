@@ -2,6 +2,115 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [35.1.0] - 2026-12-09
+
+Fixes from the review of 35.0.1, every dependency at its newest (Native Shell 0.9.0; TLS by aws-lc-rs, post-quantum
+where the store offers it). `check --init -f json` gains `overBaseline`; nothing else in the contract changes.
+
+### Fixed
+
+- **No-delete**: a request of several subresources (`PUT /b/k?acl&renameObject`) on an object the run made is
+  refused, as on any other: it is no longer let through as the run's own write.
+- **Passwords and keys**: a run keeps its endpoint's URL without the password (`https://me@host`); `check` says a
+  baseline's URL, and `check --init` and `verify` the store, without user, password or query; `share` scrubs the
+  URL of a run recorded before. A refusal names another access key masked (`AKIA…67`).
+- **`share -o`** writes the page with a file's usual permissions again (the umask's; a file written over keeps
+  its own), not 0600.
+- **A setting's fix** is never written through a link that leads out of its folder: no edit is offered, and one
+  asked for is refused.
+- **`import` of an OpenTelemetry trace** keeps each span's service and region however many spans come before
+  their resource (past 65,536 they wait in a file beside the import, not in memory).
+- **The demo store** answers a PUT over 64 MiB with S3's `EntityTooLarge` (400), not a dropped connection.
+- **`check --init`**: of a proxy left listening (`run --listen`, now recorded in the folder it was started in),
+  it writes a file `check` applies, with no `baseline = "auto"`; a run over its program's baseline is said to fail
+  the file, as `check` will (`overBaseline`); a budget flag or `--baseline` with it is refused (64) rather than
+  left out of the file. `--set-baseline` fetches no baseline first.
+- **`layout -f json`** says the state at `--at` (its `snapshots`), as text does.
+- **`run --listen`** runs until Ctrl-C where no signal can be listened for (it stopped at once).
+- **`abort-uploads --yes`** says on stderr when the uploads could not be listed again.
+- **Windows**: Stop and quit in the app end the program and every process it started, and the run is marked
+  stopped (portable-pty reported the kill failed when it worked); `sonde run` ends a trial's program's tree too.
+- **Docs**: the exit codes 35.0.1 changed are named and tested; `check -f json`'s `programNamed` and `verify`
+  are listed.
+- **The Action edits its own comment whatever its token**: with a personal or an app's token (`github-token`) every
+  push wrote a new comment; the comment edited is now the token's own account's (the workflow's token:
+  `github-actions[bot]`'s; a personal token: its user's; an app's: its bot's), never another person's.
+- **The Action at a commit installs its own version** (`uses: hxddh/sonde@<sha>`: the release its `Cargo.toml` says,
+  no longer the newest of its major); at a branch, the newest of its major as before.
+- **The Action's token reaches neither `setup` nor the merge-base's program**, as the recorded program never had it;
+  and the Action no longer needs `jq` on the runner.
+- A run another program writes with `-o` is read again until the version on disk is shown: a reading that gave the
+  version before no longer stopped the follow for good, and one that cannot be read says so, with its Reload.
+- A run read again in place lets go of the finding, operation, request or stretch chosen in the version before,
+  which would have pointed at something else.
+- A run's view is never given a version older than what it read from a file written again meanwhile.
+- History offers "Show code change" only between runs recorded on this machine (an imported run's did nothing).
+- A table column a narrow window had no room for (Buckets' objects, a run's operations) comes back at the width it was
+  dragged to, not its own.
+- A file dropped on Windows (`file:///C:/…`, or `file://C:/…`) opens as a local path.
+- On Linux, Settings and a run's window are laid out at their own size as they open, not at the main window's
+  (Native Shell 0.9.0 left their buttons out of the window until it was resized).
+
+### Changed
+
+- The app is built on Native Shell 0.9.0 (was 0.7.2); a menu button and the import's list say to a screen reader
+  that they open a menu or are open.
+- A table's figures (sizes, durations, counts, times) are even on every platform, so a column of them lines up.
+- **Linux**: the main window has no hidden field for the keyboard to rest in (Native Shell 0.9.0 no longer hands a
+  field the focus): Tab no longer stops on it.
+- **Known**: a mouse wheel over a table (the Time pane's answers, prefixes and kinds) scrolls neither the table nor the
+  pane around it: Native Shell 0.9's tables keep a wheel they cannot use. The pane scrolls with the pointer beside the
+  table, or by its scroll bar ([docs/dev/nsh-issues.md](docs/dev/nsh-issues.md)).
+- **Dependencies**: serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659), hyper 1.13.1, http 1.6, rustls 0.23.48 (a record
+  past its cipher's limit is an error), rcgen 0.14.12, serde 1.0.230 and other patches; the SDKs the smoke programs and the
+  fix check pin: boto3 1.44.21, JavaScript 3.1187.0, Go (aws-sdk-go-v2 1.49.1, S3 1.117.2), Java 2.60.2; SlateDB 0.18.1
+  for its fixtures' generator.
+- **TLS**: sonde's connections and the proxy's use aws-lc-rs in place of ring, so a store that offers post-quantum key
+  exchange (X25519MLKEM768) is reached with it; others as before.
+- **CI**: the tour's pictures are compared with this repository's own green runs only, never a pull request's; an
+  approved screen the tour did not take fails the check; the macOS and Windows tours start from a saved build.
+- **CI**: the nightly 100,000-row test holds its scroll to the work it does (commits, layouts, texts measured), the same
+  on every machine, not only to its time.
+
+### 中文
+
+- 修复（不删除策略）：对运行自己创建的对象发出多子资源请求（如 `PUT /b/k?acl&renameObject`）同样被拒绝，不再当作运行自身的写入放行。
+- 修复（密码与密钥）：运行只保存去掉密码的端点 URL（`https://me@host`）；`check` 显示基线 URL、`check --init` 与 `verify` 显示存储时均去掉用户、密码与查询参数；`share` 会清理旧运行中的 URL。拒绝消息中的其他访问密钥 ID 改为掩码显示（`AKIA…67`）。
+- 修复：`share -o` 写出的页面恢复普通权限（遵循 umask；覆盖已有文件时保留其权限），不再是 0600。
+- 修复：设置修复从不经由指向文件夹之外的链接写入：不提供该编辑，强制请求则被拒绝。
+- 修复：`import` OpenTelemetry 追踪时，无论资源之前有多少 span，每个 span 都保留其服务与区域（超过 65,536 个时暂存于导入旁的文件，而非内存）。
+- 修复：演示存储对超过 64 MiB 的 PUT 返回 S3 的 `EntityTooLarge`（400），不再直接断开连接。
+- 修复（`check --init`）：对监听中的代理（`run --listen`，现记录其启动所在文件夹）写出 `check` 会应用的文件，且不含 `baseline = "auto"`；运行超出其程序基线时如实说明该文件不通过，与 `check` 一致（`overBaseline`）；同时给出预算参数或 `--baseline` 时拒绝（64），而不是不写入文件。`--set-baseline` 不再先下载基线。
+- 修复：`layout -f json` 按 `--at` 给出该时刻的状态（`snapshots`），与文本输出一致。
+- 修复：无法监听信号时，`run --listen` 运行到 Ctrl-C 为止（此前会立即停止）。
+- 修复：`abort-uploads --yes` 无法再次列出上传时在 stderr 说明。
+- 修复（Windows）：应用中的停止与退出会结束程序及其启动的所有进程，并将运行标记为已停止（portable-pty 在终止成功时报告失败）；`sonde run` 同样结束试验程序的进程树。
+- 文档：列出并测试 35.0.1 变更的退出码；补充 `check -f json` 的 `programNamed` 与 `verify`。
+- 修复：Action 无论用哪种令牌都编辑自己的评论：此前用个人令牌或应用令牌（`github-token`）时每次推送都会新写一条评论；现在只编辑令牌
+  自身账号的评论（工作流令牌为 `github-actions[bot]`，个人令牌为其用户，应用令牌为其机器人），绝不编辑他人的评论。
+- 修复：以提交引用的 Action（`uses: hxddh/sonde@<sha>`）安装其 `Cargo.toml` 所写的那个版本，不再安装该主版本的最新版；以分支引用时
+  仍安装该主版本的最新版。
+- 修复：Action 的令牌不再传给 `setup` 和合并基点上运行的程序（与被记录的程序一样）；Action 也不再需要运行器上有 `jq`。
+- 变更：依赖：serde_json 1.0.157（RUSTSEC-2026-0649、-0650、-0659）、hyper 1.13.1、http 1.6、rustls 0.23.48（记录超出其密码套件的限制时报错）、
+  rcgen 0.14.12、serde 1.0.230 及其他补丁版本；冒烟程序与修复检查固定的 SDK：boto3 1.44.21、JavaScript 3.1187.0、Go（aws-sdk-go-v2
+  1.49.1、S3 1.117.2）、Java 2.60.2；夹具生成器使用 SlateDB 0.18.1。
+- 变更：TLS：sonde 的连接与代理改用 aws-lc-rs 取代 ring，存储支持后量子密钥交换（X25519MLKEM768）时即用它连接；其他存储照旧。
+- 变更：CI：导览截图只与本仓库自己的成功运行比较，绝不与拉取请求的运行比较；已批准的界面若导览未截取则检查失败；macOS 与 Windows 的导览
+  从已保存的构建开始。
+- 变更：CI：每晚的十万行测试除耗时外，还以滚动所做的工作量（提交、布局、文字测量次数）为限，这些数字在任何机器上都相同。
+- 变更：应用改为基于 Native Shell 0.9.0（原为 0.7.2）；菜单按钮和导入列表会告诉读屏软件它们会打开菜单或已展开。
+- 变更：表格中的数字（大小、耗时、数量、时间）在所有平台上等宽，同一列的数字上下对齐。
+- 变更（Linux）：主窗口不再有供键盘停留的隐藏输入框（Native Shell 0.9.0 不再自行把焦点交给输入框），Tab 不再停在它上面。
+- 已知问题：鼠标滚轮停在表格（“时间”面板的回应、前缀和请求类型表）上时，表格和外面的面板都不滚动：Native Shell 0.9 的表格会留住它用不上的滚轮。把指针移到表格旁边或拖动滚动条即可滚动面板。
+- 修复：另一个程序用 `-o` 写入的运行会一直重新读取，直到显示磁盘上的版本：读到旧版本的读取不再让跟随永久停止，
+  无法读取时会说明，并提供“重新读取”。
+- 修复：原地重新读取运行后，会放开在旧版本中按位置选中的发现、操作、请求或时间段，以免指向别的内容。
+- 修复：文件在读取期间被重新写入时，运行视图不会再带上比所读内容更旧的版本。
+- 修复：“历史”只在本机录制的运行之间提供“查看代码变更”（导入的运行点了没有反应）。
+- 修复：窗口变窄时放不下的表格列（桶中的对象、运行的操作）恢复显示时保持用户拖动后的宽度，而不是回到默认宽度。
+- 修复：在 Windows 上拖入的文件（`file:///C:/…` 或 `file://C:/…`）按本地路径打开。
+- 修复：在 Linux 上，“设置”窗口和运行窗口打开时按自身大小排版，而不是按主窗口的大小（Native Shell 0.9.0 下，窗口未调整大小前其按钮会落在窗口外）。
+
 ## [35.0.1] - 2026-12-06
 
 Security, correctness, concurrency and supply-chain hardening across the proxy, analysis engine, decoders, CLI, desktop

@@ -30,3 +30,4 @@ order.
 | D-338 | A count's tolerance | exact; relative everywhere; relative from a floor | **Exact under 100, a hundredth from there**, one rule for the fix loop and `[check.findings]`. | D-501 |
 | D-456 | A run's time | first request to last; the program's | **The program's** (`programStart`, `programMs`, written as the run is closed): `runs`, trials, `show` and the run before use it when both have it; the span is named as such where it is all there is; one wording, "waiting on the store". | D-500 |
 | D-486 | UI tests on macOS and Windows | none; a gate; information | **Information** (D-482): on main and on a PR that changes the app. | D-516 |
+| D-227 | HTTP | reqwest 0.12, native roots; 0.13 | **reqwest 0.13, rustls with ring; the operating system verifies**; `--ca-file` adds roots. Supersedes D-004. | D-549 |

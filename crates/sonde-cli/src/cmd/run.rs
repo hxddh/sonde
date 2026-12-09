@@ -134,7 +134,7 @@ async fn listen(
     eprintln!("\nCtrl-C stops.\n");
     let printer = follow(&started.log, false);
     if stop.signal().is_none() {
-        let _ = stop.0.changed().await;
+        stop.asked().await;
     }
     printer.abort();
     // requests still in flight are recorded before the file is read and packed
@@ -188,32 +188,44 @@ impl Stop {
         #[cfg(unix)]
         {
             use tokio::signal::unix::{SignalKind, signal};
-            if let (Ok(mut int), Ok(mut term)) = (
+            match (
                 signal(SignalKind::interrupt()),
                 signal(SignalKind::terminate()),
             ) {
-                tokio::spawn(async move {
-                    loop {
-                        let n = tokio::select! {
-                            _ = int.recv() => 2,
-                            _ = term.recv() => 15,
-                        };
-                        if tx.send(n).is_err() {
-                            return;
+                (Ok(mut int), Ok(mut term)) => {
+                    tokio::spawn(async move {
+                        loop {
+                            let n = tokio::select! {
+                                _ = int.recv() => 2,
+                                _ = term.recv() => 15,
+                            };
+                            if tx.send(n).is_err() {
+                                return;
+                            }
                         }
-                    }
-                });
+                    });
+                }
+                // (35.0.1 let the sender go: `run --listen` stopped at once)
+                _ => Self::on_ctrl_c(tx),
             }
         }
         #[cfg(not(unix))]
+        Self::on_ctrl_c(tx);
+        Stop(rx)
+    }
+
+    /// Ctrl-C alone, as sonde is told to stop where no signal is listened for.
+    fn on_ctrl_c(tx: tokio::sync::watch::Sender<i32>) {
         tokio::spawn(async move {
             while tokio::signal::ctrl_c().await.is_ok() {
                 if tx.send(2).is_err() {
                     return;
                 }
             }
+            // nothing to listen for: the sender kept, so no stop is read
+            // into its going
+            std::future::pending::<()>().await;
         });
-        Stop(rx)
     }
 
     /// The signal received, if one was.
@@ -937,7 +949,8 @@ async fn run_once(
                 // ended, and so is any run sonde is told to terminate: the
                 // whole of it, not its first process alone.
                 if under.is_some() || n == 15 {
-                    if !(own_group && signal_group(&child, true)) {
+                    // (Windows: its tree, there being no group)
+                    if !((own_group || cfg!(windows)) && signal_group(&child, true)) {
                         let _ = child.start_kill();
                     }
                 } else if own_group {
@@ -1222,7 +1235,15 @@ fn signal_group(child: &tokio::process::Child, kill: bool) -> bool {
         .is_some_and(|pid| kill_process_group(pid, signal).is_ok())
 }
 
-#[cfg(not(unix))]
+/// Windows: its end is the process and every process it started (there is
+/// no group to signal; `start_kill` ends the first process alone). An
+/// interrupt is not sent: Ctrl-C reaches every process of the console.
+#[cfg(windows)]
+fn signal_group(child: &tokio::process::Child, kill: bool) -> bool {
+    kill && child.id().is_some_and(sonde_core::process::end_tree)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn signal_group(_child: &tokio::process::Child, _kill: bool) -> bool {
     false
 }
@@ -1261,6 +1282,19 @@ fn no_requests(command: &[String], demo: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// 35.0.1's `run --listen` ended at once when no signal could be
+    /// listened for: the sender gone read as a stop. Now it waits on.
+    #[tokio::test]
+    async fn no_signal_listened_for_is_no_stop() {
+        let (tx, rx) = tokio::sync::watch::channel(0);
+        drop(tx);
+        let mut stop = super::Stop(rx);
+        let waited =
+            tokio::time::timeout(std::time::Duration::from_millis(100), stop.asked()).await;
+        assert!(waited.is_err(), "a sender gone is no signal");
+        assert_eq!(stop.signal(), None);
+    }
+
     use super::*;
 
     /// 33.0's review: the init file (a copy of `~/.duckdbrc`, where a

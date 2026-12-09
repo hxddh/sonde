@@ -376,6 +376,9 @@ pub async fn start() -> std::io::Result<DemoServer> {
                         .and_then(|(_, v)| v.parse().ok())
                         .unwrap_or(0);
                     if len > MAX_BODY {
+                        // as S3 answers a body past its limit: said, then
+                        // the connection closed
+                        too_large(&mut sock, &buf[head_end + 4..], len).await;
                         return;
                     }
                     let Some(total) = head_end.checked_add(4).and_then(|n| n.checked_add(len))
@@ -427,6 +430,37 @@ pub async fn start() -> std::io::Result<DemoServer> {
         }
     });
     Ok(DemoServer { addr, _task: task })
+}
+
+/// A request whose body is past the limit: S3's `EntityTooLarge` (400), and the
+/// connection closed once what was sent of the body is read (a second at
+/// most between reads): closed with it unread, the answer may be lost.
+async fn too_large(sock: &mut tokio::net::TcpStream, read: &[u8], len: usize) {
+    let (_, _, payload) = err(
+        400,
+        "EntityTooLarge",
+        "Your proposed upload exceeds the maximum allowed size",
+    );
+    let rid = format!("DEMO{:012X}", rand_id());
+    let head = format!(
+        "HTTP/1.1 400 {}\r\nx-amz-request-id: {rid}\r\nx-amz-id-2: demo/{rid}\r\nserver: sonde-demo\r\ncontent-type: application/xml\r\nconnection: close\r\ncontent-length: {}\r\n\r\n",
+        reason(400),
+        payload.len()
+    );
+    let mut out = head.into_bytes();
+    out.extend_from_slice(&payload);
+    if sock.write_all(&out).await.is_err() {
+        return;
+    }
+    let _ = sock.shutdown().await;
+    let mut left = len.saturating_sub(read.len());
+    let mut chunk = vec![0u8; 65536];
+    while left > 0 {
+        match tokio::time::timeout(std::time::Duration::from_secs(1), sock.read(&mut chunk)).await {
+            Ok(Ok(n)) if n > 0 => left = left.saturating_sub(n),
+            _ => break,
+        }
+    }
 }
 
 /// The tour's job's wait for a HEAD or a LIST, and for an object's GET or PUT.
@@ -2224,6 +2258,35 @@ mod tests {
         .await
         .unwrap();
         assert!(found.len() >= 4, "{found:?}");
+    }
+}
+
+#[cfg(test)]
+mod too_large {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// 35.0.1 dropped the connection of a PUT past 64 MiB: no answer.
+    #[tokio::test]
+    async fn a_body_past_the_limit_is_s3s_entity_too_large() {
+        let server = super::start().await.unwrap();
+        let mut sock = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+        let len = (64usize << 20) + 1;
+        let head = format!(
+            "PUT /demo/big HTTP/1.1\r\nhost: {}\r\ncontent-length: {len}\r\n\r\n",
+            server.addr
+        );
+        sock.write_all(head.as_bytes()).await.unwrap();
+        // some of the body, as a client sends it before it reads
+        sock.write_all(&vec![b'x'; 1 << 20]).await.unwrap();
+        let mut answer = Vec::new();
+        sock.read_to_end(&mut answer).await.unwrap();
+        let answer = String::from_utf8_lossy(&answer);
+        assert!(
+            answer.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+            "{answer}"
+        );
+        assert!(answer.contains("<Code>EntityTooLarge</Code>"), "{answer}");
+        assert!(answer.contains("connection: close"), "{answer}");
     }
 }
 

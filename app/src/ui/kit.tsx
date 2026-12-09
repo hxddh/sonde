@@ -97,12 +97,8 @@ export const TEXT = {
     return `font-mono ${captionSize()} text-muted-foreground`;
   },
   /** a clock time in a list or a table (14:02:11.204, 2:02:11.204 PM): the interface's face, as the figures beside
-   * it are. Even figures by the font feature, except on Linux, whose interface faces (DejaVu Sans, Noto Sans,
-   * Cantarell) have even figures of their own, and whose GTK measures the feature narrower than it draws
-   * (FINDINGS 15: the last digit was cut) */
-  get time() {
-    return platform.os === "linux" ? "text-small text-muted-foreground" : "text-small tabular-nums text-muted-foreground";
-  },
+   * it are, its figures even (D-553) */
+  time: "text-small tabular-nums text-muted-foreground",
 };
 
 /** Code inside a sentence (a command, a file's name), set in mono a step smaller than the words around it, in
@@ -588,6 +584,9 @@ export function Button(props: {
   /** A hint on hover, with `shortcut`. */
   tip?: string;
   shortcut?: string;
+  /** what it shows in place is shown (a disclosure): heard by a screen reader, as `hasPopup`, what it opens is a popup */
+  expanded?: boolean;
+  hasPopup?: boolean;
   testID?: string;
   class?: string;
   ref?: (r: ViewRef) => void;
@@ -601,6 +600,8 @@ export function Button(props: {
       onPress={props.onPress}
       disabled={props.disabled || props.loading}
       busy={props.loading}
+      expanded={props.expanded}
+      hasPopup={props.hasPopup}
       // disabled, it says why (its tip) to a screen reader as to the pointer
       accessibilityLabel={props.disabled && props.tip ? `${props.label}, ${props.tip}` : props.label}
       tooltip={props.tip || props.shortcut ? <Tip text={props.tip ?? props.label} shortcut={props.shortcut} /> : undefined}
@@ -625,7 +626,7 @@ export function Button(props: {
 }
 
 /** A button that shows only its icon, named for screen readers, explained by its tooltip. */
-export function IconButton(props: { icon: IconName; label: string; onPress?: () => void; shortcut?: string; /** why it does nothing now, in its tooltip */ tip?: string; disabled?: boolean; selected?: boolean; tint?: Tint; testID?: string; class?: string; /** a small count at its corner (jobs running) */ badge?: string; /** at a field's end, inside it: as high as the field, no height of its own */ inField?: boolean; ref?: (r: ViewRef) => void }) {
+export function IconButton(props: { icon: IconName; label: string; onPress?: () => void; shortcut?: string; /** why it does nothing now, in its tooltip */ tip?: string; disabled?: boolean; selected?: boolean; tint?: Tint; testID?: string; class?: string; /** a small count at its corner (jobs running) */ badge?: string; /** at a field's end, inside it: as high as the field, no height of its own */ inField?: boolean; /** it opens a popup (a menu) */ hasPopup?: boolean; ref?: (r: ViewRef) => void }) {
   return (
     <BaseButton
       ref={props.ref}
@@ -633,6 +634,7 @@ export function IconButton(props: { icon: IconName; label: string; onPress?: () 
       onPress={props.onPress}
       disabled={props.disabled}
       selected={props.selected}
+      hasPopup={props.hasPopup}
       accessibilityLabel={props.label}
       tooltip={<Tip text={props.tip ?? props.label} shortcut={props.tip ? undefined : props.shortcut} />}
       class={`${props.inField ? "-mr-2 w-7 shrink-0 self-stretch" : "size-7 rounded-(--radius)"} items-center justify-center hover:bg-muted active:bg-muted selected:${SELECTED} ${DISABLED} ${PRESS.control} ${FOCUS} ${props.class ?? ""}`}
@@ -1262,20 +1264,6 @@ export function Field(props: { label: string; value: string; onChange: (v: strin
   );
 }
 
-/** Where the keyboard rests when no field has it. On GTK a window whose
- * focused field is unfocused by the program (a dialog opens after another
- * window closed, a field goes with its page) gives its first text field the
- * focus: the toolbar's endpoint then stood ringed, its name selected, in
- * every picture (FINDINGS 22). The first text field is this one: nothing to
- * see, nothing to read out, nothing to type into. */
-export function FocusRest() {
-  return (
-    <If when={platform.os === "linux"}>
-      <Input testID="focus-rest" value="" readonly accessibilityElementsHidden class="absolute left-0 top-0 h-px w-px opacity-0" />
-    </If>
-  );
-}
-
 /** A control that has no label of its own (a row of options, a switch, a
  * value only shown) under the label a `Field` has, on a field's height: in a
  * form, every control's name is above it. */
@@ -1642,10 +1630,10 @@ export function Page(props: { children: JSX.Element; testID?: string }) {
  * of `ranked` (first the one that matters most) as many as fit beside what
  * always shows (`used` points of it) while the column that takes the rest
  * keeps `room`. The first that does not fit goes, and every one ranked after
- * it with it: a column is dropped whole, none is ever clipped, and (the
- * ranked ones standing last, in rank order) only columns at the table's end
- * go — DataTable keeps a column's state by its place. A width of 0 (not
- * measured yet) keeps them all. */
+ * it with it: a column goes whole, none is ever clipped. The tables hide the
+ * ones that go (DataTable's `hidden`), so each keeps its place and the width
+ * it was dragged to until it is back. A width of 0 (not measured yet) keeps
+ * them all. */
 export function fitColumns<K extends string>(width: number, used: number, room: number, ranked: { key: K; width: number }[]): K[] {
   const shown: K[] = [];
   for (const c of ranked) {
@@ -1724,9 +1712,9 @@ export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?:
     // a column is measured where it shows)
     const from = props.ranked === undefined || !fitted().length ? props.columns.length : props.ranked;
     const kept = new Set(fitColumns(width(), own.reduce((n, w, c) => (c < from ? n + w : n), 2), 0, own.slice(from).map((w, k) => ({ key: `${from + k}`, width: w }))));
-    const shown = props.columns.map((_, c) => c).filter((c) => c < from || kept.has(`${c}`));
-    // (the one that fills grows from its least into the room the others leave)
-    return shown.map((c) => ({ key: `c${c}`, title: props.columns[c], width: own[c], grow: c === props.fill ? 1 : undefined, sortable: true, align: props.end?.includes(c) ? ("end" as const) : undefined, fitPadding: FIT_PADDING + (props.cell ? FIT_PADDING : 0) }));
+    // (the one that fills grows from its least into the room the others leave; one with no room is hidden, not
+    // taken out, so its place and width stay)
+    return props.columns.map((title, c) => ({ key: `c${c}`, title, width: own[c], grow: c === props.fill ? 1 : undefined, sortable: true, align: props.end?.includes(c) ? ("end" as const) : undefined, fitPadding: FIT_PADDING + (props.cell ? FIT_PADDING : 0), hidden: c >= from && !kept.has(`${c}`) }));
   };
   // the rows by their place in `rows`, in the order the sort says
   const order = () => sortRows(props.rows.map((_, i) => i), sort(), (i, key) => sortValue(props.rows[i][Number(key.slice(1))] ?? ""));
@@ -1743,9 +1731,8 @@ export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?:
     const column = Number(c.key.slice(1));
     const own = props.cell?.({ column, text: c.text, cells: sorted()[c.row] ?? [] });
     const end = props.end?.includes(column);
-    // (figures even by the font feature, except on Linux, where GTK measures the feature narrower than it draws and a
-    // fitted column would cut its figures: FINDINGS 15)
-    const body = own ?? <Text class={`${TEXT.small} line-clamp-1 ${end && platform.os !== "linux" ? "tabular-nums" : ""} ${props.mono ? "font-mono" : ""}`}>{c.text}</Text>;
+    // (figures even, so a column of them lines up)
+    const body = own ?? <Text class={`${TEXT.small} line-clamp-1 ${end ? "tabular-nums" : ""} ${props.mono ? "font-mono" : ""}`}>{c.text}</Text>;
     // figures line up at their cell's end, under their titles
     return end ? <View class="flex-1 items-end justify-center">{body}</View> : body;
   };
@@ -1862,7 +1849,7 @@ export function More(props: { actions: () => MenuAction[]; testID?: string }) {
         <Each of={props.actions()}>{(a) => <Button small variant="outline" icon={a().icon} label={a().label} onPress={a().run} disabled={a().disabled} />}</Each>
       }
     >
-      <IconButton ref={(r) => (button = r)} icon="ellipsis" label={t("common.more")} testID={props.testID} onPress={() => void popupMenu(props.actions(), button)} />
+      <IconButton ref={(r) => (button = r)} icon="ellipsis" label={t("common.more")} testID={props.testID} hasPopup onPress={() => void popupMenu(props.actions(), button)} />
     </If>
   );
 }
@@ -1922,9 +1909,9 @@ export function ActionRow(props: { room: number; actions: () => { id: string; la
 /** A press area around what is not a button's label (a verdict's badge in a
  * cell): hover, press and focus as every control, the place it stands in
  * decided where it is placed. */
-export function Pressable(props: { label: string; onPress: () => void; children: JSX.Element; testID?: string; /** said where the pointer rests */ tip?: string; ref?: (r: ViewRef) => void }) {
+export function Pressable(props: { label: string; onPress: () => void; children: JSX.Element; testID?: string; /** said where the pointer rests */ tip?: string; /** it opens a popup (a menu) */ hasPopup?: boolean; ref?: (r: ViewRef) => void }) {
   return (
-    <BaseButton ref={props.ref} testID={props.testID} accessibilityLabel={props.label} onPress={props.onPress} tooltip={props.tip ? <Tip text={props.tip} /> : undefined} class={`rounded-(--radius-sm) px-1 py-1 hover:bg-muted active:bg-muted ${PRESS.control} ${FOCUS}`}>
+    <BaseButton ref={props.ref} testID={props.testID} accessibilityLabel={props.label} onPress={props.onPress} hasPopup={props.hasPopup} tooltip={props.tip ? <Tip text={props.tip} /> : undefined} class={`rounded-(--radius-sm) px-1 py-1 hover:bg-muted active:bg-muted ${PRESS.control} ${FOCUS}`}>
       {props.children}
     </BaseButton>
   );

@@ -41,7 +41,8 @@ install() {
   else
     # a branch, a commit or a local checkout (`uses: ./`): its scripts are
     # of the version its Cargo.toml says, and run with a sonde of that
-    # major, never with whatever release is the newest
+    # major, never with whatever release is the newest; a commit (its 40
+    # hex digits) does not move, so it runs with exactly that version
     local own major
     own="$(sed -n 's/^version = "\([0-9][^"]*\)"$/\1/p' "$here/../Cargo.toml" 2>/dev/null | head -n 1)"
     [ -n "$own" ] || fail "no version in the action's Cargo.toml: set the version input (34, 34.0.0)"
@@ -49,8 +50,13 @@ install() {
     case "$version" in
       latest) fail "version: latest with the action at ${ref:-a local checkout} (sonde $own's scripts): latest may be of another major; set version: $major, or use the action at a release's tag (@v$major)" ;;
       "")
-        version="$major"
-        note "the action at ${ref:-a local checkout} is sonde $own's: installing the newest $major.x"
+        if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+          version="$own"
+          note "the action at commit ${ref:0:7} is sonde $own's: installing $own"
+        else
+          version="$major"
+          note "the action at ${ref:-a local checkout} is sonde $own's: installing the newest $major.x"
+        fi
         ;;
     esac
   fi
@@ -184,9 +190,14 @@ record() {
   run_to "$file" || status=$?
   [ -f "$file" ] || fail "sonde run wrote no run (exit $status)"
   # with --trial, 1 is a trial that broke (`check` fails the run for it), not
-  # the program's: trials run only after a clean run that exited 0
-  if [ "$status" = 1 ] && sonde show "$file" -f json 2>/dev/null | jq -e '(.trials // []) | length > 0' >/dev/null 2>&1; then
-    status=0
+  # the program's: trials run only after a clean run that exited 0. (Read
+  # with no jq: its JSON's blanks gone, a key `"trials"` with an object in
+  # its list is the only place `"trials":[{` can be, a quote in a string
+  # being escaped.)
+  if [ "$status" = 1 ]; then
+    local json
+    json="$(sonde show "$file" -f json 2>/dev/null | tr -d '[:space:]')" || json=""
+    [[ "$json" != *'"trials":[{'* ]] || status=0
   fi
   out exit "$status"
   out file "$file"
@@ -222,6 +233,9 @@ merge_base() {
   mkdir -p "$work/merge-base-run"
   (
     export SONDE_DATA_DIR="$work/merge-base-data"
+    # the token is the action's, never the program's nor its setup's (the
+    # Record step's program has none either)
+    unset GH_TOKEN
     cd "$dir/$prefix" 2>/dev/null || { echo "the working directory is not in the merge-base's checkout" >"$why"; exit 1; }
     if [ -n "${SONDE_SETUP:-}" ] && ! bash -ec "$SONDE_SETUP"; then
       echo "setup failed in the merge-base's checkout" >"$why"
@@ -390,10 +404,25 @@ comment() {
   if [ -z "${SONDE_PR:-}" ] || [ "${SONDE_COMMENT:-true}" != true ]; then
     return
   fi
-  local marker="<!-- sonde: ${SONDE_ARTIFACT:-sonde} -->" body id url
+  local marker="<!-- sonde: ${SONDE_ARTIFACT:-sonde} -->" body id url who mine
   body="$(printf '%s\n%s' "$marker" "$(cat "$md")")"
-  id="$(SONDE_MARKER="$marker" gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$SONDE_PR/comments" \
-    --jq '.[] | select((.user.login // "") == "github-actions[bot]" and ((.body // "") | startswith(env.SONDE_MARKER))) | .id' 2>/dev/null | head -n 1 || true)"
+  # whose comment is this action's: the token's own account. The workflow's
+  # token writes as github-actions[bot]; a personal token as its user (who
+  # `gh api user` names); an app's installation token, which `user` refuses,
+  # as the app's bot, whose name no endpoint gives it: then any bot's comment
+  # with the marker. Never another person's comment, whoever may edit it.
+  if [ "${SONDE_WORKFLOW_TOKEN:-}" = true ]; then
+    who="github-actions[bot]"
+  else
+    who="$(gh api user --jq .login 2>/dev/null || true)"
+  fi
+  if [ -n "$who" ]; then
+    mine='(.user.login // "") == env.SONDE_WHO'
+  else
+    mine='(.user.type // "") == "Bot" and ((.user.login // "") | endswith("[bot]"))'
+  fi
+  id="$(SONDE_MARKER="$marker" SONDE_WHO="$who" gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$SONDE_PR/comments" \
+    --jq ".[] | select($mine and ((.body // \"\") | startswith(env.SONDE_MARKER))) | .id" 2>/dev/null | head -n 1 || true)"
   if [ -n "$id" ]; then
     url="$(gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" --jq .html_url)" ||
       { warn "the comment could not be updated (the token needs pull-requests: write)"; return; }

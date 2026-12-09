@@ -83,6 +83,34 @@ fn compared_name(
     }
 }
 
+/// The page, written beside where it goes: with the permissions a file the
+/// user asks for gets (docs/security.md), the umask's for a new file, the
+/// file's own for one written over (`--force`), not a temporary file's 0600.
+fn page_file(
+    out: &std::path::Path,
+    parent: &std::path::Path,
+) -> std::io::Result<tempfile::NamedTempFile> {
+    let mut b = tempfile::Builder::new();
+    b.prefix(".sonde-share-").suffix(".part");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // made with 0666, as File::create makes a file: the umask takes its share
+        b.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let part = b.tempfile_in(parent)?;
+    if let Ok(was) = std::fs::metadata(out) {
+        part.as_file().set_permissions(was.permissions())?;
+    }
+    Ok(part)
+}
+
+/// A run's endpoint URL as a page may show it: a run recorded before 35.1
+/// kept the password of its authority (`https://me:pw@host`).
+fn scrub_url(header: &mut sonde_analysis::run::RunHeader) {
+    header.url = reqlog::redact::redact_url(&header.url);
+}
+
 pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
     if a.files.len() == 2 && a.baseline.is_some() {
         return Err(super::usage("two runs, or --baseline: not both"));
@@ -123,6 +151,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
         sonde_analysis::run::Keep::AnalysisAndLogs
     };
     let mut run = super::runs::read(&file, keep)?;
+    scrub_url(&mut run.header);
     // priced before redaction hides the endpoint
     let prices = super::record::request_prices_for(s, &run.header.endpoint);
     let full = (!a.redact).then_some(file.as_path());
@@ -136,6 +165,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
         }
         Some((path, _)) => {
             let mut before = super::runs::read(path, keep)?;
+            scrub_url(&mut before.header);
             let name = compared_name(path, &before.header, a.redact);
             if a.redact {
                 // both together: their names become the same tokens
@@ -170,10 +200,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(std::path::Path::new("."));
-    let mut part = tempfile::Builder::new()
-        .prefix(".sonde-share-")
-        .suffix(".part")
-        .tempfile_in(parent)?;
+    let mut part = page_file(&out, parent)?;
     sonde_analysis::share::write_page(&run, full, &prices, compare.as_ref(), part.as_file_mut())?;
     part.persist(&out).map_err(|e| e.error)?;
     eprintln!(
@@ -186,6 +213,34 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 35.0.1 wrote the page 0600, as the temporary file it was made as.
+    #[cfg(unix)]
+    #[test]
+    fn a_page_has_the_permissions_of_a_file_made_here() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let plain = t.path().join("plain");
+        std::fs::File::create(&plain).unwrap();
+        let out = t.path().join("page.html");
+        let part = page_file(&out, t.path()).unwrap();
+        part.persist(&out).unwrap();
+        assert_eq!(mode(&out), mode(&plain));
+        // a file written over keeps its own
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o640)).unwrap();
+        page_file(&out, t.path()).unwrap().persist(&out).unwrap();
+        assert_eq!(mode(&out), 0o640);
+    }
+
+    #[test]
+    fn a_page_names_no_password_of_the_store() {
+        let mut h = sonde_analysis::run::RunHeader::new("adhoc", "https://s3", "r", None);
+        // as a run before 35.1 kept it
+        h.url = "https://me:hunter2@s3.example.com/".into();
+        scrub_url(&mut h);
+        assert_eq!(h.url, "https://me@s3.example.com/");
+    }
 
     /// 33.0's review: a redacted comparison still named the baseline's file.
     #[test]

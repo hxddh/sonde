@@ -417,9 +417,10 @@ function Objects(props: { /** an object chosen: its inspector, on its versions w
   const objectColumns = () => [
     { key: "name", title: t("browse.name"), width: width() > 0 ? Math.max(NAME, width() - SIZE - 2 - ranked().reduce((n, k) => n + (OBJECT_COLUMNS.find((c) => c.key === k)?.width ?? 0), 0)) : COLUMN.name, minWidth: COLUMN.keyLeast },
     { key: "size", title: t("browse.size"), width: SIZE, align: "end" as const },
-    ...(ranked().includes("modified") ? [{ key: "modified", title: t("browse.modified"), width: COLUMN.date }] : []),
-    ...(ranked().includes("class") ? [{ key: "class", title: t("browse.class"), width: COLUMN.storageClass }] : []),
-    ...(ranked().includes("parts") ? [{ key: "parts", title: t("mpu.parts"), width: COLUMN.objectParts, align: "end" as const }] : []),
+    // (a column with no room is hidden, not taken out: shown again, it comes back at the width it was dragged to)
+    { key: "modified", title: t("browse.modified"), width: COLUMN.date, hidden: !ranked().includes("modified") },
+    { key: "class", title: t("browse.class"), width: COLUMN.storageClass, hidden: !ranked().includes("class") },
+    { key: "parts", title: t("mpu.parts"), width: COLUMN.objectParts, align: "end" as const, hidden: !ranked().includes("parts") },
     ];
   return (
     <View class="min-h-0 flex-1 gap-2">
@@ -519,10 +520,10 @@ function Objects(props: { /** an object chosen: its inspector, on its versions w
                         </View>
                       );
                     }
-                    // sizes as figures at the end, under their title (no tabular digits in a cell: GTK cuts the last one); the rest quiet
+                    // sizes as even figures at the end, under their title; the rest quiet
                     return c.key === "size" || c.key === "parts" ? (
                       <View class="flex-1 items-end justify-center">
-                        <Text class={TEXT.small}>{c.text}</Text>
+                        <Text class={`${TEXT.small} tabular-nums`}>{c.text}</Text>
                       </View>
                     ) : (
                       <Text class={`${TEXT.note} line-clamp-1`}>{c.text}</Text>
