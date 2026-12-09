@@ -516,6 +516,11 @@ impl Made {
             }
             Ok(found)
         };
+        // more than one subresource is a removal whatever the name says
+        // (`refuses`): what the store does with it is not the run's own write
+        if op::has_multiple_subresources(query) {
+            return false;
+        }
         match (op, bucket, key) {
             ("AbortMultipartUpload", Some(b), Some(k)) => {
                 let Ok(Some(id)) = one("uploadId") else {
@@ -3940,6 +3945,30 @@ mod budget_tests {
         setrlimit(Resource::Nofile, lim).unwrap();
         raise_open_files();
         assert_eq!(getrlimit(Resource::Nofile).current, Some(max));
+    }
+
+    /// `?acl&renameObject` on an object the run made is named PutObjectAcl,
+    /// but the store may rename it: never excused as the run's own write.
+    #[test]
+    fn several_subresources_are_never_the_runs_own() {
+        let m = Made::default();
+        m.object("b", "k", None, true);
+        let q = |names: &[&str]| -> Vec<(String, String)> {
+            names.iter().map(|n| (n.to_string(), String::new())).collect()
+        };
+        assert!(m.may_remove("PutObjectAcl", Some("b"), Some("k"), &q(&["acl"]), None));
+        assert_eq!(
+            Policy::NoDelete.refuses("PUT", "PutObjectAcl", &q(&["acl", "renameObject"])),
+            Some("no-delete")
+        );
+        assert!(!m.may_remove(
+            "PutObjectAcl",
+            Some("b"),
+            Some("k"),
+            &q(&["acl", "renameObject"]),
+            None
+        ));
+        assert!(!m.may_remove("DeleteObject", Some("b"), Some("k"), &q(&["tagging", "legal-hold"]), None));
     }
 
     #[test]
