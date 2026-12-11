@@ -21,7 +21,8 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
     await app.waitUntil(took, { timeout: 4000 }).catch(() => {});
   }
   // its run opens as it starts, at work as any program is (no empty command bar while it plays)
-  await app.waitFor("id:running-pill", { timeout: 10000 });
+  // (the job, under a second on a fast machine, may have ended before its pill is looked for: its run open is the same)
+  await app.waitUntil(() => app.shows("id:running-pill") || app.shows("id:run-pane"), { timeout: 10000 });
   await app.waitFor("id:run-pane", { timeout: 10000 });
   expect(app.shows("id:run-command")).toBe(false);
   // one press: the job ran, and its run is open on its first diagnosis — in the inspector, the line that sent it and
