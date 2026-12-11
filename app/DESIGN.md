@@ -453,11 +453,12 @@ constants): every constant a chart is drawn with is exported from `system.tsx` a
 
 ## Pictures
 
-The screenshot tour (`scripts/shots.sh`: wide, least, dark, Chinese) gates a merge: CI compares it with the last
-green tour, and a screen that changed or is new must match its approved picture in `app/shots.approved.json`.
-Approving is looking at the difference images and committing that file (`scripts/shots-diff.py approve`).
-Screens that chart what the tour's run measured (its timeline, latencies, a request's timings) move between runs of
-the same code: they are reported with their difference images, not held (`LIVE` in `scripts/shots-diff.py`).
+What a screen must hold is held by its layout, not its pixels: `tests/layout.test.tsx` walks the tour at the widest
+and the least window, in English and Chinese, and fails a view past the window, a text cut that is not clamped to
+whole lines (`line-clamp-*`, `truncate`), a button over another, or a chart with no room. The screenshot tour
+(`scripts/shots.sh`: wide, least, dark, Chinese) is the record: CI reports what changed since main's run before,
+with difference images, and holds nothing. Screens that chart what the tour's run measured move between runs of the
+same code (`LIVE` in `scripts/shots-diff.py`).
 
 ## Motion
 

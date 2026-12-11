@@ -1,7 +1,9 @@
 #!/usr/bin/env sh
 # UI tests, headless (nsh test). Each run uses fresh config and data
 # directories. `ui-tests.sh perf` runs the performance test
-# alone (100,000 rows loaded and scrolled; CI's nightly run).
+# alone (100,000 rows loaded and scrolled; CI's nightly run);
+# `ui-tests.sh layout` the layout tests alone (the tour's every stop held to
+# fit: tests/layout.test.tsx).
 set -eu
 cd "$(dirname "$0")/../app"
 tmp="$(mktemp -d)"
@@ -29,7 +31,24 @@ if [ "${1:-}" = perf ]; then
   nsh test tests/perf.test.tsx --trace
   exit
 fi
+# The layout tests walk the tour (tests/tour.ts), a variant at a time, each from a first launch (fresh config and
+# data) with the committed runs in its data folder and the tour's fixed now, as scripts/shots.sh gives the
+# screenshots' tour. (Their variants are the test file's: `name: "…"`.)
+layout() {
+  for v in $(sed -n 's/^  { name: "\([a-z-]*\)".*/\1/p' tests/layout.test.tsx); do
+    rm -rf "$tmp/layout"
+    mkdir -p "$tmp/layout/data/runs"
+    cp -R tests/fixtures/runs/. "$tmp/layout/data/runs/"
+    SONDE_CONFIG_DIR="$tmp/layout/config" SONDE_DATA_DIR="$tmp/layout/data" SONDE_NOW=2026-12-01T12:00:00Z \
+      nsh test tests/layout.test.tsx --filter "layout $v"
+  done
+}
+if [ "${1:-}" = layout ]; then
+  layout
+  exit
+fi
 nsh test tests/desktop.test.tsx
 nsh test tests/screens.test.tsx
 nsh test tests/run.test.tsx
+layout
 (cd ../viewer && nsh test tests/viewer.test.tsx)
