@@ -1,32 +1,19 @@
 // What sonde finds out of a bucket without being asked, as its objects open:
-// its size when it was measured, its incomplete uploads, the systems whose
-// layouts it holds. Kept per endpoint, bucket and prefix, so the sections
-// that say them (Size, Incomplete uploads, Layouts) open on what is known.
+// its size when it was measured and its incomplete uploads. Kept per
+// endpoint, bucket and prefix, so the sections that say them (Size,
+// Incomplete uploads) open on what is known.
 // The section row is the one way to each: no tiles repeat it.
 
 import { batch, cleanup, effect, signal, untracked } from "nsh";
 import { t } from "../i18n";
 import { api, watch } from "../native";
 import { bucket, endpoint, prefix } from "../store";
-import type { Detection, DuReport, MpuReport } from "../types";
+import type { DuReport, MpuReport } from "../types";
 
-export const LAYOUT_LABEL: Record<string, string> = {
-  slatedb: "SlateDB",
-  iceberg: "Apache Iceberg",
-  lakefs: "lakeFS",
-  woodpecker: "Milvus Woodpecker",
-  turbopuffer: "turbopuffer",
-  warpstream: "WarpStream",
-  get generic() {
-    return t("layouts.generic");
-  },
-};
-
-type Scanned = "mpu" | "layouts";
+type Scanned = "mpu";
 
 interface Known {
   mpu?: MpuReport | null;
-  layouts?: Detection[] | null;
   size?: DuReport | null;
   /** Why a fact could not be found out (a scan failed, access was denied). */
   failed?: Partial<Record<Scanned, string>>;
@@ -46,7 +33,7 @@ export function remember(ep: string, b: string, p: string, k: Known) {
   const key = knownKey(ep, b, p);
   const was = known()[key];
   const now = Date.now();
-  const asked = { ...was?.asked, ...(k.mpu !== undefined ? { mpu: now } : {}), ...(k.layouts !== undefined ? { layouts: now } : {}) };
+  const asked = { ...was?.asked, ...(k.mpu !== undefined ? { mpu: now } : {}) };
   known.set({ ...known(), [key]: { ...was, ...k, asked } });
 }
 export const here = (): Known => {
@@ -114,7 +101,6 @@ export function useBucketFacts() {
       // not known yet, not found out last time, or found out long ago (what is shown stays while it is asked again)
       const due = (what: Scanned) => have[what] === undefined || have.failed?.[what] !== undefined || now - (have.asked?.[what] ?? 0) > FRESH_MS;
       if (due("mpu")) void job<MpuReport>("mpu", api.mpuScan(ep, b, p), (r) => remember(ep, b, p, { mpu: r, failed: { ...known()[knownKey(ep, b, p)]?.failed, mpu: undefined } }));
-      if (due("layouts")) void job<Detection[]>("layouts", api.detectLayouts(ep, b, p), (r) => remember(ep, b, p, { layouts: r, failed: { ...known()[knownKey(ep, b, p)]?.failed, layouts: undefined } }));
     });
   });
 }

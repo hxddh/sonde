@@ -1757,7 +1757,7 @@ mod tests {
         assert!(gave_up(&run).iter().all(|g| !g));
         let s = signals(&run, &RequestPrices::default());
         assert_eq!((s.errors.count, s.errors.gave_up), (1, 0));
-        // what `check --max-errors` counts (`run_point`'s errors)
+        // what `[check] max-errors` counts (`run_point`'s errors)
         // one the store did not take is not owed a retry: alone, given up
         let mut denied = complete(1, 0);
         reqlog::Answered {

@@ -18,7 +18,7 @@ import { analysis } from "../analysis";
 import { pagedOperations } from "../paged";
 import { api, asError } from "../native";
 import { applyDemoFix, isDemoJob } from "../demo";
-import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, notify, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
+import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
 import type { Diagnosis, FixEdit, LogLine, Observation, RunInfo, RunView, StatusPick } from "../types";
 import { FixEditDialog } from "../ui/fixedit";
 import { ReplayDialog } from "../ui/compare";
@@ -29,7 +29,7 @@ import { paletteOpen } from "../ui/palette";
 import { fileName, removeRun, rename, RenameDialog, runName, shareRun } from "../ui/manage";
 import { rememberedSize } from "../ui/sizes";
 import { linesOf, OperationDetail, OperationsTable, OutputTable, RecordingNote, RunHeader, RunList } from "../ui/runparts";
-import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, layoutFormat, layoutRoot, operationsText, placeOf, runMeta, sharedFolder, storeFixOf } from "../ui/runview";
+import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, operationsText, placeOf, runMeta, sharedFolder, storeFixOf } from "../ui/runview";
 import { episodeTitle } from "../phrases";
 import { heldByCheck, programOf, ranCommand } from "../ui/runview";
 import { HistoryPane, scenarioLabel } from "../ui/history";
@@ -411,8 +411,6 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     return [
       { label: t("runs.copyTitle"), icon: "copy", run: () => copy(episodeTitle(e)) },
       { label: t("runs.copyKeys"), icon: "file", run: () => copy([...new Set(targets())].join("\n")) },
-      // a table Layouts decodes: its root there
-      ...(layoutFormat(e) ? [{ label: t("runs.openLayout", { format: layoutFormat(e)! }), icon: "boxes" as const, run: () => openLayout(i) }] : []),
     ];
   };
   const operationMenu = (i: number) => {
@@ -481,7 +479,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       when={record()}
       else={
         <If when={episode()} else={<If when={diagnosis()} else={<Empty icon="list-filter" text={t("runs.pickOperation")} />}>{(d) => fix(d)}</If>}>
-          {(e) => <OperationDetail path={props.path} episode={e()} shared={view()?.sharedNotes ?? []} onRecord={(id) => rec.set(id)} onBack={back ? () => op.set(null) : undefined} onLayout={layoutFormat(e()) ? () => openLayout(e().index) : undefined} />}
+          {(e) => <OperationDetail path={props.path} episode={e()} shared={view()?.sharedNotes ?? []} onRecord={(id) => rec.set(id)} onBack={back ? () => op.set(null) : undefined} />}
         </If>
       }
     >
@@ -536,7 +534,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     }
   };
   /** A section of Buckets, on the store the run went to, a bucket and a prefix of it. */
-  const openInBuckets = (to: "multipart" | "layouts", b: string | null, under: string) => {
+  const openInBuckets = (to: "multipart", b: string | null, under: string) => {
     const ep = view()?.header.endpoint;
     batch(() => {
       if (ep && (ep === "demo" || endpoints().some((e) => e.id === ep))) useEndpoint(ep);
@@ -546,19 +544,6 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       }
       go(to);
     });
-  };
-  /** An operation of a table sonde decodes (SlateDB, Iceberg): Buckets' Layouts, at the table's root. */
-  const openLayout = (i: number) => {
-    const e = view() ? source.episode(i) : null;
-    if (!e || !layoutFormat(e)) return;
-    try {
-      const root = layoutRoot(e, api.runs.records(props.path, e.records.slice(0, 64)));
-      // no folder of its log among its requests: said, not a press that does nothing
-      if (root) openInBuckets("layouts", root.bucket, root.root);
-      else notify(t("runs.layoutRootNotFound", { format: layoutFormat(e)! }), { kind: "info" });
-    } catch (err) {
-      report(err);
-    }
   };
 
   const findings = (v: () => RunView) => (
@@ -816,8 +801,6 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       () => t("palette.run"),
       () => [
         ...(filtered() ? [{ id: "run-clear-filter", label: t("runs.clearFilter"), icon: "x" as const, run: clearFilter }] : []),
-        // the operation shown, of a table Layouts decodes: its root there
-        ...(episode() && layoutFormat(episode()!) ? [{ id: "run-open-layout", label: t("runs.openLayout", { format: layoutFormat(episode()!)! }), icon: "boxes" as const, run: () => openLayout(episode()!.index) }] : []),
       ],
     );
 

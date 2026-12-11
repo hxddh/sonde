@@ -215,13 +215,6 @@ test("the Time pane's tables and bars narrow the operations: one chip, a second 
   await app.waitFor("text:/^slate\\/.* · \\d+ of 34 operations$/", { timeout: 5000 });
   await app.press("id:clear-filter");
   expect(app.shows("id:clear-filter")).toBe(false);
-  // a SlateDB operation opens its database in Buckets' Layouts, at its root (also behind the inspector's ⋯ and in the palette)
-  await app.press("text:manifest 3 written");
-  await app.waitFor("id:operation-layout");
-  await app.press("id:operation-layout");
-  // (the example's store is not one of this test's endpoints: its bucket is not there, so the root is not shown here;
-  // the root itself is desktop.test's)
-  await app.waitFor("id:screen-layouts", { timeout: 5000 });
   // (as the file's other heavy tests: the example's Time pane, reached four times, took just over 30 seconds on macOS's
   // runner)
 }, 120000);

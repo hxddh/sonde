@@ -16,7 +16,7 @@ inputs:
     description: The program's name (default `[program] name` in sonde.toml for the program it `runs`, else what the command runs).
     default: ""
   check-args:
-    description: Flags for `sonde check` (`--tolerance 5`, `--max-requests 5000`).
+    description: Flags for `sonde check` (`--config ci.toml`); the budget is `sonde.toml`'s `[check]`.
     default: ""
   config:
     description: The project's sonde.toml (default found from the working directory up).

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Writes a real Apache Iceberg table with pyiceberg (SQLite catalog, local
-warehouse) for sonde's decoder tests and integration scenario.
+warehouse), recorded for the analysis' Iceberg fixture
+(crates/analysis/tests/fixtures/iceberg.sonde).
 
-    pip install -r .github/requirements.txt   # pyiceberg 0.12
+    pip install "pyiceberg[sql-sqlite,pyarrow]==0.12.0"
     python3 tools/gen_iceberg.py <out-dir>
     sonde run -- python3 tools/gen_iceberg.py s3://bucket/prefix   # through S3, recorded
 

@@ -18,7 +18,7 @@ out, what it cost, and whether the program survives when the store misbehaves.
 | **Why slow, why costly** | `show --by kind\|prefix\|size\|caller\|key` splits the table and says where the slow and costly requests are. |
 | **Compare and replay** | `show --since` another run, or `replay` a run on another store to see where answers differ. |
 | **Import** | S3 access logs, CloudTrail, HAR files and OpenTelemetry traces read the same way. |
-| **Look at stores** | Browse buckets, find incomplete uploads, run 52 compatibility probes on an endpoint (50 run; two need a bucket of their own) (`endpoints test --probes`), decode table layouts. Each on a built-in store too, no account needed: `-e demo`. |
+| **Look at stores** | Browse buckets, find incomplete uploads, run 52 compatibility probes on an endpoint (50 run; two need a bucket of their own) (`endpoints test --probes`). Each on a built-in store too, no account needed: `-e demo`. |
 
 A desktop app (macOS, Linux, Windows) and a CLI, in English and Chinese.
 
@@ -109,7 +109,7 @@ member's fix of `diagnoses[0]` at its `at[]`, then run its `verify` ([docs/agent
 
 [CLI](docs/cli.md) · [For coding agents](docs/agents.md) · [CI](docs/ci.md) · [Recording](docs/recording.md) · [Trials](docs/trials.md) · [Configuration](docs/configuration.md) ·
 [Credentials](docs/credentials.md) · [Security](docs/security.md) · [Contract](docs/contract.md) ·
-[Probes](docs/probes.md) · [Decoders](docs/decoders.md) · [Changelog](CHANGELOG.md)
+[Probes](docs/probes.md) · [Changelog](CHANGELOG.md)
 
 To build, test or release sonde: [CONTRIBUTING.md](CONTRIBUTING.md), and for contributors [docs/dev](docs/dev)
 ([run format](docs/dev/run-format.md), [architecture](docs/dev/architecture.md),

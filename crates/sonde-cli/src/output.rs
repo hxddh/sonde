@@ -160,19 +160,6 @@ fn one_line(c: &str) -> String {
         .replace('\t', "\\t")
 }
 
-/// `label  value` lines, aligned.
-pub fn kv(rows: &[(String, String)]) -> String {
-    let w = rows
-        .iter()
-        .map(|r| sonde_fmt::width(&r.0))
-        .max()
-        .unwrap_or(0);
-    rows.iter()
-        .map(|(k, v)| format!("{k}{}  {v}", " ".repeat(w - sonde_fmt::width(k))))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// `v`'s fractions rounded, as `show` and `check` write them: a time (its
 /// key ends `Ms`, or is `ms`) to a tenth of a millisecond, any other figure
 /// to 6 significant digits.

@@ -14,7 +14,6 @@ workspace = true
 sonde-fmt.workspace = true
 s3raw.workspace = true
 reqlog.workspace = true
-decoders.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

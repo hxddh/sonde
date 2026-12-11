@@ -50,6 +50,25 @@ the program failed, the calibration is never `unknown`, `obs.serial` is one find
 - **The run before is found beside a run written with `-o`**, when the data directory has none.
 - **A run's command is kept with its secrets hidden**, as `share` hides them.
 - **An agent skill**: `.agents/skills/sonde/SKILL.md`, the loop in one page.
+- **`check -f json` compares as `show` does**: `since` is `show`'s comparison object (`verdict`: better, same,
+  worse or unclear; `change`; `findings`), what `since` was (past the baseline since which run) is `pastSince`, and
+  `check.verdicts` is `check.rows`. Its `verdict` sentence, top-level `change` and `check.newWarnings` are gone.
+- **A trial whose runs would write to one place runs, warned**, not refused (77).
+
+### Removed
+
+- **`sonde layout` and Buckets' Layouts section** (`nav.layouts`, `layouts.*`, `runs.openLayout`,
+  `runs.layoutRootNotFound`, `du.objects`), with the decoders of SlateDB, Iceberg, lakeFS and Woodpecker layouts
+  and the write cadence of a prefix (`core.slate.*`, `core.iceberg.*`, `core.lakefs.*`, `core.wp.*`,
+  `core.cadence.*`, their `core.fact.*`, `core.job.layout`, `core.job.layoutDetect`, `core.decode.failed`,
+  `core.headline.errors`, `core.listing.cut`, `core.progress.listed`, `core.read.failed`,
+  `core.referenced.missing`, `core.unexpected.object`), the demo store's `demo-layouts` bucket and
+  `layout.schema.json`. A run still recognises the commits of Iceberg, Delta, SlateDB, Lance and the other table
+  formats it reads. sonde is about what a program does to a store; what a table holds is its own tools' job.
+- **`check --max-requests`, `--max-waiting`, `--max-errors`, `--max-transfer` and `--tolerance`**: the budget is
+  `sonde.toml`'s `[check]` (`check --init` writes it). The Action's `check-args` takes the other flags.
+- **`show --app`**: the app opens a run from its list, a drop, the system's Open and `sonde://` links.
+- **`run --same-place`**: a trial whose runs share a place runs, warned.
 
 ### Fixed
 
@@ -101,6 +120,12 @@ the program failed, the calibration is never `unknown`, `obs.serial` is one find
 - 变更：数据目录中没有上一次运行时，到 `-o` 写出的运行旁边查找。
 - 变更：运行中保存的命令隐去其中的密钥，与 `share` 相同。
 - 变更：新增智能体技能文件 `.agents/skills/sonde/SKILL.md`，一页说明修复循环。
+- 变更：`check -f json` 与 `show` 用同一种比较：`since` 即 `show` 的比较对象（`verdict`：better、same、worse 或 unclear；`change`；`findings`），原来的 `since`（自哪次运行起超出基线）改名 `pastSince`，`check.verdicts` 改名 `check.rows`；去掉 `verdict` 句子、顶层的 `change` 和 `check.newWarnings`。
+- 变更：试验的各次运行会写到同一处时照常运行并给出警告，不再拒绝（77）。
+- 移除：`sonde layout` 与存储桶的“布局”一节（`nav.layouts`、`layouts.*` 等），连同 SlateDB、Iceberg、lakeFS、Woodpecker 布局的解码器、前缀的写入节奏、演示存储的 `demo-layouts` 存储桶和 `layout.schema.json`。运行仍能认出 Iceberg、Delta、SlateDB、Lance 等表格式的提交。sonde 关注程序对存储做了什么；表里有什么是表自己的工具的事。
+- 移除：`check --max-requests`、`--max-waiting`、`--max-errors`、`--max-transfer` 和 `--tolerance`：预算只写在 `sonde.toml` 的 `[check]` 中（`check --init` 会写出）。Action 的 `check-args` 只接受其余标志。
+- 移除：`show --app`：应用从运行列表、拖放、系统的“打开”和 `sonde://` 链接打开运行。
+- 移除：`run --same-place`：各次运行共用一处的试验照常运行并给出警告。
 - 修复：一百万个请求重新回到内存预算之内：36.0 的 `obs.rmw` 与 `obs.serial` 曾使峰值达到 400 MiB，现为 352 MiB。
 - 修复：`show.schema.json` 中步骤的 `format` 列出 sonde 读取的所有表格式（也包括 Delta、Lance、Hudi、Paimon）。
 

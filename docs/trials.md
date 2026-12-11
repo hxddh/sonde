@@ -29,7 +29,7 @@ Trial: the command runs 3 more times, each under one scenario.
   | sent no PUT, POST or DELETE | runs |
   | wrote, and the command has `{trial}` (or names `SONDE_TRIAL`) | runs |
   | wrote, and every write names its run (`clean` as a whole word in bucket or key, each key of a `DeleteObjects`): the program reads `SONDE_TRIAL` | runs, each run held to the keys that name it: a write elsewhere is refused as the policy's (`refused`) |
-  | wrote elsewhere | **not run** (exit 77): under a fault it would write where the clean run wrote. `--same-place` runs it there, warned once |
+  | wrote elsewhere | run there, warned once (36.0: before, not run, exit 77, unless `--same-place`): every run under a fault writes where the clean run wrote |
 
   The demo store (`--demo`) is sonde's own and is not asked.
 - A clean run that exits non-zero or is interrupted runs no trial.

@@ -9,7 +9,7 @@ The app's own decisions on top of Native Shell's Design Guides
 One task: see what a program does to S3. Two places — **Runs** (with no run chosen, the command bar; a program
 started there is the newest run, on its Output: its terminal beside its operations as they arrive, and once it ends with findings (or is stopped) on its Operations; what a run did, what stands out
 and how it stands against the run before, grouped, compared and replayed), **Buckets** (the store's side, in one row
-of sections: objects, size, incomplete uploads, layouts; an object's versions open from its inspector). The window has
+of sections: objects, size, incomplete uploads; an object's versions open from its inspector). The window has
 two columns and no more: the **sidebar** (the places, and under them the current place's own list — the runs, the
 buckets) and the place; a detail
 opens beside the place as an inspector, and nothing else moves when it does. Everything configured once lives in
@@ -108,7 +108,7 @@ piece wraps one nsh export with the theme's tokens:
 | `Card` | `View` / `Button` | `panel` (p-4, a group), `tile` (a figure in a row), `none` (a list drawing its rows); `onPress` makes the card the button; `onWidth` tells what it holds how wide it is |
 | `ListRow`, `Row` | `Button`, `View` | the one row a press opens (hover, pressed, selected, focus; `lines={2}`, `divided` in a card, `trailing`), and the one row that is only read (a hairline, 12 by 8; `stack` for lines one under another, `bare` over what pads itself). `ROWS` for a tree's and the palette's items, which take classes |
 | `ActionRow`, `More`, `popupMenu` | `Button`, the system's menu | commands in one row that never wraps: in rank order as many as the row has room for (each measures itself), the rest behind `⋯`; `More` alone is the `⋯`; `popupMenu(actions, anchor)` the one way to show the system's menu, under the button that opened it (at the pointer for a context menu) |
-| `Pressable`, `Crumb`, `Scrubber`, `confirmAlert` | `Button`, `Link`, `Slider`, `AlertDialog` | a press area around what is not a label; a part of a path as a link; a value dragged along a range; the system's short question before something goes |
+| `Pressable`, `Crumb`, `confirmAlert` | `Button`, `Link`, `AlertDialog` | a press area around what is not a label; a part of a path as a link; the system's short question before something goes |
 | `Title`, `Heading`, `Strong` | `Text` | the two heading levels (`page` for an introduction's one title; `quiet` over a list), and words set heavier that are not a heading |
 | `Field`, `SearchField`, `NumberField`, `Choice`, `Check`, `SwitchRow` | `Input`, `NumberInput`, `Select`, `Checkbox`, `Switch` | forms; a switch's label is its own. A `Field` that is refused says so in one way: `error` (its edge in `fail`, the reason under it, and to a screen reader the field is `invalid` with the reason as its description); `invalid` alone where the reason stands elsewhere; `rest` keeps its text at its start without the focus (the command bar) |
 | `Segmented`, `Options` | `Tabs`, `RadioGroup` | what a place shows (a tab with nothing to show here is `disabled`, dimmed in its place: it does not go); a value of a few (a set of radios: one is checked) |

@@ -1,9 +1,7 @@
 //! What sonde's services say, as data: a phrase is a key and its arguments,
 //! said in the reader's language from `core.<key>` of the app's locale files,
 //! by the app as by the CLI (in English, [`sonde_fmt::words`]). A text is
-//! phrases said one after the other. The type is here because every crate
-//! that says something depends on this one (`sonde-core` and `probes` use it
-//! as their own).
+//! phrases said one after the other (`probes` uses it as its own).
 
 use std::collections::BTreeMap;
 

@@ -41,7 +41,7 @@ pub enum Place {
     /// own name ([`sonde_proxy::Made::keep_to`]), should that be chance.
     Seen,
     /// Neither: every run under a fault would write where the clean run
-    /// wrote. Not tried unless asked to be (`--same-place`).
+    /// wrote. Tried all the same, warned (D-580).
     Shared,
 }
 

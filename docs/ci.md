@@ -59,7 +59,7 @@ the repository's secrets (`env:`), and any other secret is written `…`, to rep
 | `run` | (required) | The command, as typed; with shell syntax it is run by bash (`bash -c`). A folder goes in `working-directory`, not `cd x &&`: the annotations' file paths are taken from where the command starts. The run kept as the artifact `artifact` holds the command as typed, the program's output and its folder, as any run does ([security](security.md#what-a-recorded-program-may-do)): a secret goes in `env:`, not in the command. |
 | `run-args` | | `sonde run` flags: `--url`, `--region`, `--path-style`, `--policy no-delete`, `--demo`, `--trial` (the check fails a trial that broke; the program's exit stays its clean run's). Name the store (`--url`, `-e`, `--demo`): with none, and no endpoint configured, the run is refused (64). Words as a shell splits them (`'…'`, `"…"`, `\`), nothing run or expanded (`$VAR`, `$(…)` are text). |
 | `name` | | The program's name (else `[program] name` in `sonde.toml` for the program it `runs`, else what the command runs). |
-| `check-args` | | `sonde check` flags: `--tolerance 5`, `--max-requests N`. Words as `run-args`'. |
+| `check-args` | | `sonde check` flags (`--config ci.toml`); the budget is `sonde.toml`'s `[check]` ([cli](cli.md#sonde-check)). Words as `run-args`'. |
 | `config` | found upward | `sonde.toml`. |
 | `baseline` | `auto` | `none` (no baseline, not sonde.toml's either), a run's path, or an https URL. |
 | `setup` | | What the merge-base's checkout needs before RUN, run there in `working-directory` (`npm ci`, `pip install -r requirements.txt`): it has none of this checkout's untracked files. Neither it nor RUN is given `github-token`. Fails: held to the budget, said. |
@@ -143,7 +143,7 @@ s3:
         "$CI_API_V4_URL/projects/$CI_PROJECT_ID/jobs/artifacts/$CI_DEFAULT_BRANCH/raw/run.sonde?job=$CI_JOB_NAME"
         || rm -f main.sonde'
     - sonde share run.sonde $([ -f main.sonde ] && echo --baseline main.sonde) -o report.html
-    - sonde check run.sonde --max-errors 0 $([ -f main.sonde ] && echo --baseline main.sonde) -f markdown > check.md
+    - sonde check run.sonde $([ -f main.sonde ] && echo --baseline main.sonde) -f markdown > check.md
   after_script:
     - cat check.md
   artifacts:
@@ -153,5 +153,5 @@ s3:
 
 Each run is kept as the job's artifact; the default branch's newest is the next runs' baseline (fetched with the job's
 token, so a private project works too). `check` fails the job when the run is past its budget or baseline.
-`--max-errors 0` is the budget the first pipeline, with no baseline yet, is held to: without a budget or a baseline
+The committed `sonde.toml`'s `[check]` (`max-errors = 0`, or what `sonde check --init` writes) is the budget the first pipeline, with no baseline yet, is held to: without a budget or a baseline
 `check` has nothing to check and exits 64, failing the job. Jenkins takes the same three commands.

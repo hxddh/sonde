@@ -1,7 +1,7 @@
 // What sonde says, in the reader's language. Rust gives each title, note, finding, verdict, plan, job and probe
 // sentence as phrases (a key and its arguments) beside its English. Their words are in the locale files, the one
 // place a phrase lives in every language: a run's under `phrase.<key>` (sonde-proxy), a service's under
-// `core.<key>` (decoders, sonde-core, probes); Rust reads the English ones too. A phrase with no words in the
+// `core.<key>` (sonde-core, probes); Rust reads the English ones too. A phrase with no words in the
 // locale falls back to the English text, whole.
 
 import { UNIT_GAP } from "./format";

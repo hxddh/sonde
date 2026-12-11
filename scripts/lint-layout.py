@@ -11,7 +11,7 @@ in Chinese:
   by one of the formatters (a day, a date, a clock time, a size, a count, an
   age, a cost): 15.0 shipped "2026年8月1…" in a column 104 pt wide, and the
   old lint, which only added widths up, said ok;
-- the bucket's details (Incomplete uploads, Versions, Capacity, Layouts)
+- the bucket's details (Incomplete uploads, Versions, Capacity)
   open as Buckets' sections, at the least window: their tables' columns add up to no more
   than the panel holds (8.0's incomplete uploads lost Bytes and Cost);
 - a column of keys, paths, targets or names is cut in its middle or at its

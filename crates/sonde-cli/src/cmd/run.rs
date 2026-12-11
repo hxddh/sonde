@@ -20,16 +20,16 @@ pub struct RunArgs {
     rec: Recording,
     /// Without a command: the tour, a small job's finding with its line of
     /// code and fix, then the job fixed and the saving measured. With one:
-    /// `-e demo`, the built-in demo store (buckets `demo`, `demo-large`,
-    /// `demo-layouts`), no account needed; it lives in this process and
-    /// starts afresh each run.
+    /// `-e demo`, the built-in demo store (buckets `demo` and `demo-large`),
+    /// no account needed; it lives in this process and starts afresh each
+    /// run.
     #[arg(long, conflicts_with = "endpoint")]
     demo: bool,
     /// No command: serve the endpoint on ADDR (default 127.0.0.1:9000) for a
     /// program started elsewhere, print each request, and stop at Ctrl-C.
     #[arg(long, value_name = "ADDR", num_args = 0..=1,
           default_missing_value = "127.0.0.1:9000",
-          conflicts_with_all = ["trial", "faults", "same_place", "name", "no_callers"])]
+          conflicts_with_all = ["trial", "faults", "name", "no_callers"])]
     listen: Option<SocketAddr>,
     /// With --listen: take requests from other machines too (any Host).
     /// Anyone who has the keys sonde prints can then use the endpoint's
@@ -51,7 +51,8 @@ pub struct RunArgs {
     /// wrote), and say whether it survived each. The command runs several times, so give each run a place of
     /// its own: `{trial}` in the command is replaced by `clean`, then by
     /// each scenario's name, and the variable SONDE_TRIAL is set to the same
-    /// (`-- python etl.py s3://scratch/etl-{trial}/`).
+    /// (`-- python etl.py s3://scratch/etl-{trial}/`). A program that writes
+    /// with neither is warned: every run writes where the first run wrote.
     #[arg(long)]
     trial: bool,
     /// A fault scenario to try by name (repeatable): slowdown, error, skew,
@@ -61,12 +62,6 @@ pub struct RunArgs {
     /// `{trial}` and SONDE_TRIAL are as with --trial.
     #[arg(long = "fault", value_name = "SCENARIO")]
     faults: Vec<String>,
-    /// Run the trial though its runs share one place: the program writes,
-    /// its command has no `{trial}` and its keys do not name SONDE_TRIAL,
-    /// so every run under a fault writes where the first run wrote. Without
-    /// it such a trial is refused (exit 77).
-    #[arg(long)]
-    same_place: bool,
     /// The program's name: its runs, baseline and trial verdicts go by it
     /// (default: sonde.toml's `[program] name` for the program it `runs`,
     /// else what the command runs: `etl` for `python3 etl.py 5`).
@@ -463,11 +458,6 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         .filter(|n| !n.is_empty())
         .or_else(|| project.file.program.name_for(&command));
     let trying = a.trial || !asked.is_empty();
-    if a.same_place && !trying {
-        return Err(super::usage(
-            "--same-place is said of a trial: give it with --trial or --fault",
-        ));
-    }
     let ctx = RunCtx {
         trying,
         name,
@@ -529,19 +519,14 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     // store is sonde's own, made anew)
     match sonde_analysis::trial_plan::place(&command, &clean_run.records) {
         Place::Shared if demo => {}
-        Place::Shared if a.same_place => eprintln!(
-            "warning: the command has no {{trial}} and its keys do not name SONDE_TRIAL: every run of the trial writes to the same place (--same-place)"
+        // (warned, not refused: D-580)
+        Place::Shared => eprintln!(
+            "\nwarning: the program writes, and nothing gives each run a place of its own (no {{trial}} in the command, and the keys it wrote do not all name SONDE_TRIAL): every run of the trial writes to the same place.\n  Put {{trial}} in the command (-- python etl.py s3://scratch/etl-{{trial}}/), or SONDE_TRIAL in every key the program writes."
         ),
-        Place::Shared => {
-            eprintln!(
-                "\nNo trial: the program writes, and nothing gives each run a place of its own: the command has no {{trial}}, and the keys it wrote do not all name SONDE_TRIAL (clean). Under a fault it would write where this run wrote.\n  Put {{trial}} in the command (-- python etl.py s3://scratch/etl-{{trial}}/), or SONDE_TRIAL in every key the program writes;\n  --same-place runs the trial where it is."
-            );
-            return Ok(77);
-        }
         // the program reads SONDE_TRIAL, as far as one run shows: each run
         // under a fault is held to the keys that name it
-        Place::Seen if !a.same_place => ctx.held.store(true, std::sync::atomic::Ordering::Relaxed),
-        Place::Seen | Place::Named | Place::Reads => {}
+        Place::Seen => ctx.held.store(true, std::sync::atomic::Ordering::Relaxed),
+        Place::Named | Place::Reads => {}
     }
     let scenarios = if !asked.is_empty() {
         asked
@@ -654,13 +639,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             .unwrap_or_default();
         // as every command says its next step (`next: …`)
         let command = format!(
-            "sonde run {store}{}{} -- {}",
-            // (the demo store is not asked where a trial writes: no flag for it)
-            if a.same_place && !demo {
-                "--same-place "
-            } else {
-                ""
-            },
+            "sonde run {store}{} -- {}",
             again.join(" "),
             sonde_analysis::program::shell_join(&a.command)
         );
@@ -1051,9 +1030,9 @@ async fn run_once(
         // `diagnoses[0]` does not undo it
         sonde_analysis::program::expected_last(&mut analysis.diagnoses, &analysis.observations);
         // written with `-o`: the command that records it again beside it
-        let again = target.as_ref().and_then(|_| {
-            super::show::verify_command(s, &started.path, &run.header, &[], false, true)
-        });
+        let again = target
+            .as_ref()
+            .and_then(|_| super::show::verify_command(s, &started.path, &run.header, &[], true));
         // against the program's run before: what the change did. A trial's
         // clean run of another command is compared with none
         let apart = ctx.trying && sonde_analysis::fixloop::tried_apart(&started.path, &run.header);

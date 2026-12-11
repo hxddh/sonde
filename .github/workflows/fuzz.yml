@@ -25,11 +25,6 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - iceberg_metadata
-          - iceberg_avro
-          - slatedb
-          - lakefs
-          - woodpecker
           - import_access_log
           - import_cloudtrail
           - import_har

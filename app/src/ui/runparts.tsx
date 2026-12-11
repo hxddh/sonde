@@ -9,7 +9,7 @@ import { copy, endpoint, endpoints, report } from "../store";
 import { record } from "../run";
 import type { EpisodeRow } from "../types";
 import { Button, Card, Dot, Heading, IconTile, Options, Prose, Row, TEXT } from "./kit";
-import { layoutRoot, OperationView } from "./runview";
+import { OperationView } from "./runview";
 
 export { clock, episodeTone, linesOf, OperationsTable, OutputTable, RunHeader, RunList, statusTone } from "./runview";
 
@@ -91,7 +91,7 @@ export function RecordingNote(props: { url: string; exports: string }) {
 }
 
 /** An operation in the inspector, its requests read from its run (`episode`: whole, with every request's id). */
-export function OperationDetail(props: { path: string; episode: EpisodeRow; shared: string[]; onRecord: (id: number) => void; onBack?: () => void; /** a table Buckets' Layouts decodes: its root there */ onLayout?: () => void }) {
+export function OperationDetail(props: { path: string; episode: EpisodeRow; shared: string[]; onRecord: (id: number) => void; onBack?: () => void }) {
   const rows = () => {
     try {
       return api.runs.records(props.path, props.episode.records);
@@ -107,8 +107,6 @@ export function OperationDetail(props: { path: string; episode: EpisodeRow; shar
       rows={rows()}
       onRecord={props.onRecord}
       back={props.onBack ? <Button small variant="ghost" icon="chevron-left" label={t("common.back")} onPress={() => props.onBack?.()} testID="operation-back" /> : undefined}
-      // (only where its root is found among its requests: a press that went nowhere is not offered)
-      actions={props.onLayout && layoutRoot(props.episode, rows()) ? <Button small variant="outline" icon="boxes" label={t("runs.openLayout", { format: props.episode.format ?? "" })} onPress={() => props.onLayout?.()} testID="operation-layout" /> : undefined}
     />
   );
 }

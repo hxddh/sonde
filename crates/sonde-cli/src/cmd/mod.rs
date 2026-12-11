@@ -4,7 +4,6 @@ pub mod demo;
 pub mod du;
 pub mod endpoints;
 pub mod fixloop;
-pub mod layout;
 pub mod logs;
 pub mod mpu;
 pub mod record;
@@ -304,7 +303,7 @@ pub fn endpoint(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
 
 /// Starts the built-in demo store when `given` names it (`-e demo`) and no
 /// endpoint is configured under that id: for the command's duration, with
-/// its buckets (`demo`, `demo-large`, `demo-layouts`).
+/// its buckets (`demo`, `demo-large`).
 pub fn builtin_if_named(s: &Sonde, given: Option<&str>) -> anyhow::Result<()> {
     if names_builtin(s, given) {
         sonde_core::demo::builtin(s).map_err(|e| anyhow::anyhow!(e))?;

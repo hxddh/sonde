@@ -33,18 +33,15 @@ pub struct ShowArgs {
     /// whole.
     #[arg(long)]
     pub(super) all: bool,
-    /// Open it in the sonde app instead (a sonde:// link).
-    #[arg(long)]
-    pub(super) app: bool,
     /// What changed since another run (a file or a name), in place of the
     /// program's run before: the figures, each kind of request that moved,
     /// and each finding fixed, less, more, back or new.
-    #[arg(long, value_name = "RUN", conflicts_with = "app")]
+    #[arg(long, value_name = "RUN")]
     pub(super) since: Option<PathBuf>,
     /// The requests split by kind, prefix, size, caller or key, and where
     /// the slow and the costly requests are.
     #[arg(long, value_name = "DIMENSION", value_parser = by_arg,
-          conflicts_with_all = ["errors", "requests", "all", "app", "since"])]
+          conflicts_with_all = ["errors", "requests", "all", "since"])]
     pub(super) by: Option<Dimension>,
     /// The format written: text or json.
     #[arg(
@@ -254,9 +251,6 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
     // read for what it amounts to: a request in full (`-f json`) is written
     // from the file, never held with the rest
     let (file, run) = super::runs::open_lean(s, &file)?;
-    if a.app {
-        return open_in_app(&file);
-    }
     let all = &run.records;
     let prices = request_prices_for(s, &run.header.endpoint);
     // what it amounts to, once: every part below reads this
@@ -325,25 +319,12 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             .extend(sonde_analysis::trial::changes(&trials));
     }
     // what records it again, in every format: with what its trial did not
-    // survive (a trial whose runs write where the clean run wrote ran with
-    // --same-place: tried again, it needs it again); a trial's own run, its
-    // clean run's command under its fault
+    // survive; a trial's own run, its clean run's command under its fault
     let verify = match trial_source(&file, &run.header) {
         Some((clean, fault)) => super::runs::open_lean(s, &clean)
             .ok()
-            .and_then(|(clean, c)| {
-                let same_place = c.header.endpoint != "demo"
-                    && sonde_analysis::trial_plan::of(&c).is_ok_and(|p| p.shares_place);
-                verify_command(s, &clean, &c.header, &[fault], same_place, true)
-            }),
-        None => verify_of(
-            s,
-            &file,
-            &run.header,
-            &trials,
-            || sonde_analysis::trial_plan::of(&run).is_ok_and(|p| p.shares_place),
-            true,
-        ),
+            .and_then(|(clean, c)| verify_command(s, &clean, &c.header, &[fault], true)),
+        None => verify_of(s, &file, &run.header, &trials, true),
     };
     let trials: Vec<_> = trials.iter().map(|t| t.verdict()).collect();
     let missing = since_missing(s, &file, &run.header, since.as_ref());
@@ -599,44 +580,6 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
         }
     }
     Ok(0)
-}
-
-/// Hands `sonde://open?path=…` to the system, which opens the app on the run.
-fn open_in_app(file: &Path) -> anyhow::Result<i32> {
-    let abs = std::fs::canonicalize(file)?;
-    // Windows' canonical form starts \\?\ (a verbatim path): the app reads C:/…
-    let path = abs.to_string_lossy().replace('\\', "/");
-    let path = path
-        .strip_prefix("//?/UNC/")
-        .map(|p| format!("//{p}"))
-        .or_else(|| path.strip_prefix("//?/").map(String::from))
-        .unwrap_or(path);
-    let encoded: String = path
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect();
-    let url = format!("sonde://open?path={encoded}");
-    let status = if cfg!(target_os = "macos") {
-        std::process::Command::new("open").arg(&url).status()
-    } else if cfg!(windows) {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .status()
-    } else {
-        std::process::Command::new("xdg-open").arg(&url).status()
-    };
-    match status {
-        Ok(s) if s.success() => Ok(0),
-        _ => {
-            eprintln!("could not open the sonde app; the link is {url}");
-            Ok(70)
-        }
-    }
 }
 
 /// A run just made (`import`): its summary and findings on stderr, as
@@ -918,8 +861,9 @@ fn callers_json(
 /// (`savedRequests`) beside what was predicted; the run's time once, in the
 /// change (`wallMs`, `noiseMs`, `withinNoise`); the change keeps the figures, and each kind of request and
 /// prefix that moved when they are asked for (`moved`: `--since`, `--all`),
-/// as the text says them.
-fn since_json(
+/// as the text says them. `check` writes its run against its baseline so
+/// too (36.0: one comparison).
+pub(super) fn since_json(
     since: Option<&sonde_analysis::fixloop::SinceLast>,
     moved: bool,
 ) -> serde_json::Value {
@@ -950,6 +894,13 @@ fn since_json(
         f.remove("saved");
         if !f.contains_key("savedRequests") {
             f.remove("predicted");
+        }
+        // (a finding compared by `check` carries its level and phrases: the
+        // app's; `text` says it here)
+        f.remove("level");
+        f.remove("phrases");
+        if let Some(w) = f.get_mut("was").and_then(|w| w.as_object_mut()) {
+            w.remove("phrases");
         }
     }
     v
@@ -1064,19 +1015,15 @@ fn faults_to_retry(trials: &[sonde_analysis::trial::Trial]) -> Vec<String> {
 }
 
 /// What records `file` again, with what its trials did not survive:
-/// `show`'s and `check`'s `verify`. `shares_place`: whether its plan's runs
-/// write where the clean run wrote (asked only when it matters).
+/// `show`'s and `check`'s `verify`.
 pub(super) fn verify_of(
     s: &Sonde,
     file: &Path,
     header: &sonde_analysis::run::RunHeader,
     trials: &[sonde_analysis::trial::Trial],
-    shares_place: impl FnOnce() -> bool,
     dirs: bool,
 ) -> Option<String> {
-    let faults = faults_to_retry(trials);
-    let same_place = !faults.is_empty() && header.endpoint != "demo" && shares_place();
-    verify_command(s, file, header, &faults, same_place, dirs)
+    verify_command(s, file, header, &faults_to_retry(trials), dirs)
 }
 
 pub(super) fn verify_command(
@@ -1084,7 +1031,6 @@ pub(super) fn verify_command(
     path: &Path,
     header: &sonde_analysis::run::RunHeader,
     faults: &[String],
-    same_place: bool,
     dirs: bool,
 ) -> Option<String> {
     let command = header.command.as_deref()?;
@@ -1123,9 +1069,6 @@ pub(super) fn verify_command(
         ));
     }
     // what its trial did not survive, tried again with the run
-    if same_place {
-        args.push("--same-place".into());
-    }
     for f in faults {
         args.push(format!(
             "--fault {}",

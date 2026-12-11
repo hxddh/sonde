@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/hxddh/sonde/main/docs/schemas/check.schema.json",
   "title": "sonde check -f json",
-  "description": "A run against its budget, its baseline and its trials. Exit 1 when `passed` is false.",
+  "description": "A run against its budget, its baseline and its trials. Exit 1 when `passed` is false. The run against its baseline is `since`, as `show -f json` writes a run against another (one comparison: `since.verdict`, `since.change`).",
   "type": "object",
   "properties": {
     "run": {
@@ -31,17 +31,11 @@
           "type": "boolean",
           "description": "The run recorded no request: nothing reached sonde. Such a run fails."
         },
-        "verdicts": {
+        "rows": {
           "type": "array",
+          "description": "Each limit the run is held to: of the budget (`[check]` in sonde.toml) or of the baseline (with its `tolerance`).",
           "items": {
-            "$ref": "#/$defs/verdict"
-          }
-        },
-        "newWarnings": {
-          "type": "array",
-          "description": "Findings the baseline did not have.",
-          "items": {
-            "type": "string"
+            "$ref": "#/$defs/row"
           }
         },
         "findings": {
@@ -135,8 +129,7 @@
       "required": [
         "passed",
         "empty",
-        "verdicts",
-        "newWarnings"
+        "rows"
       ]
     },
     "trials": {
@@ -162,32 +155,31 @@
       "type": "string",
       "description": "The command that records the program again, as `show -f json`'s `verify` (34.7.0): run it after a change, then `sonde check`. Absent for a run no command can record again (an import, a replay)."
     },
-    "verdict": {
-      "type": "string",
-      "description": "The closing sentence (`within budget`, `past its baseline`, …)."
-    },
-    "since": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "description": "Since which run it is past its baseline.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/since"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
     "noBaseline": {
       "type": "string",
       "description": "`--baseline auto` found none: why, and for which program."
     },
-    "change": {
-      "$ref": "#/$defs/change",
-      "description": "With a baseline: the run against it, as `show --since` writes two runs in `since.change` (findings at any threshold, so less is not fixed). What the comment's figures, kinds and findings say."
+    "since": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/since"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "With a baseline: the run against it, as `show -f json`'s `since` says a run against the one before (`previous` is the baseline; `verdict`, `change` and `findings` the same reading, findings at any threshold, so less is not fixed). Null without a baseline."
+    },
+    "pastSince": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/pastSince"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Past its baseline: since which of the program's runs, and the commits around it (36.0: was `since`). Null when within it, or without a baseline."
     }
   },
   "required": [
@@ -197,8 +189,8 @@
     "check",
     "trials",
     "passed",
-    "verdict",
-    "since"
+    "since",
+    "pastSince"
   ],
   "$defs": {
     "git": {
@@ -283,31 +275,6 @@
         "errors",
         "warnings",
         "findings"
-      ]
-    },
-    "since": {
-      "type": "object",
-      "description": "Since which run the program is past its baseline.",
-      "properties": {
-        "runsAgo": {
-          "type": "integer"
-        },
-        "firstPast": {
-          "type": "string"
-        },
-        "firstPastCommit": {
-          "$ref": "#/$defs/git"
-        },
-        "lastWithin": {
-          "type": "string"
-        },
-        "lastWithinCommit": {
-          "$ref": "#/$defs/git"
-        }
-      },
-      "required": [
-        "runsAgo",
-        "firstPast"
       ]
     },
     "trial": {
@@ -533,7 +500,7 @@
         "retried"
       ]
     },
-    "verdict": {
+    "row": {
       "type": "object",
       "description": "One row of the check.",
       "properties": {
@@ -580,484 +547,30 @@
         "ok"
       ]
     },
-    "change": {
+    "pastSince": {
       "type": "object",
-      "description": "The run against its baseline, the baseline first: each figure a pair (baseline, this run).",
+      "description": "Since which run the program is past its baseline.",
       "properties": {
-        "requests": {
-          "type": "array",
-          "prefixItems": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "integer"
-            }
-          ],
-          "items": false
-        },
-        "objects": {
-          "type": "array",
-          "description": "The objects each run asked of (each key, each prefix listed, once): what its workload is judged by.",
-          "prefixItems": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "integer"
-            }
-          ],
-          "items": false
-        },
-        "wallMs": {
-          "type": "array",
-          "prefixItems": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "number"
-            }
-          ],
-          "items": false
-        },
-        "waitingMs": {
-          "type": "array",
-          "prefixItems": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "number"
-            }
-          ],
-          "items": false
-        },
-        "errors": {
-          "type": "array",
-          "prefixItems": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "integer"
-            }
-          ],
-          "items": false
-        },
-        "cost": {
-          "type": "array",
-          "prefixItems": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "number"
-            }
-          ],
-          "items": false
-        },
-        "currency": {
-          "type": "string"
-        },
-        "peakInFlight": {
-          "type": "array",
-          "prefixItems": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "integer"
-            }
-          ],
-          "items": false
-        },
-        "groups": {
-          "type": "array",
-          "description": "kinds of request, the largest change first.",
-          "items": {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string"
-              },
-              "missed": {
-                "type": "boolean"
-              },
-              "requests": {
-                "type": "array",
-                "prefixItems": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "integer"
-                  }
-                ],
-                "items": false
-              },
-              "waitingMs": {
-                "type": "array",
-                "prefixItems": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "number"
-                  }
-                ],
-                "items": false
-              }
-            },
-            "required": [
-              "kind",
-              "missed",
-              "requests",
-              "waitingMs"
-            ]
-          }
-        },
-        "resolved": {
-          "type": "array",
-          "description": "Findings of the baseline the run no longer has at any threshold (fixed).",
-          "items": {
-            "type": "object",
-            "properties": {
-              "text": {
-                "type": "string",
-                "description": "Display text, not stable."
-              },
-              "phrases": {
-                "type": "array",
-                "description": "Display text, not stable: `text` as phrases.",
-                "items": {
-                  "$ref": "#/$defs/phrase"
-                }
-              }
-            },
-            "required": [
-              "text"
-            ]
-          }
-        },
-        "appeared": {
-          "type": "array",
-          "description": "Findings only the run has.",
-          "items": {
-            "type": "object",
-            "properties": {
-              "text": {
-                "type": "string",
-                "description": "Display text, not stable."
-              },
-              "phrases": {
-                "type": "array",
-                "description": "Display text, not stable: `text` as phrases.",
-                "items": {
-                  "$ref": "#/$defs/phrase"
-                }
-              }
-            },
-            "required": [
-              "text"
-            ]
-          }
-        },
-        "findings": {
-          "type": "array",
-          "description": "Each finding of either run, where it stands (fixed, less, new, more, open).",
-          "items": {
-            "$ref": "#/$defs/findingChange"
-          }
-        },
-        "sameProgram": {
-          "type": "boolean",
-          "description": "Both are runs of one program: their findings compare."
-        },
-        "waitingKnown": {
-          "type": "boolean",
-          "description": "Whether both runs' waiting is known: false when either's times are to the second (an imported log's); `waitingMs` then says nothing."
-        },
-        "sdkChanged": {
-          "type": "object",
-          "description": "Present when the SDK that sent most requests (its name and version, from the User-Agent) or the checksum headers sent (`x-amz-checksum-*`, as the AWS SDK names the request's checksum among its user agent's features, `m/U`: CRC32) changed between the baseline and the run: no other header counts (35.0).",
-          "required": ["said", "sends", "stops"],
-          "properties": {
-            "said": {
-              "type": "string",
-              "description": "Display text, not stable: `the SDK changed: boto3 1.35 → 1.36, now sends x-amz-checksum-crc32`."
-            },
-            "sdk": {
-              "type": "array",
-              "description": "The SDK before and after, when it changed.",
-              "prefixItems": [{ "type": "string" }, { "type": "string" }]
-            },
-            "sends": {
-              "type": "array",
-              "items": { "type": "string" },
-              "description": "The checksum headers the run sends and the baseline did not (`x-amz-checksum-crc32`)."
-            },
-            "stops": {
-              "type": "array",
-              "items": { "type": "string" },
-              "description": "The checksum headers the baseline sent and the run does not."
-            },
-            "fix": {
-              "type": "string",
-              "description": "Present when the run sends a new checksum header to a store that is not AWS: the setting that sends one only where the operation needs it (`AWS_REQUEST_CHECKSUM_CALCULATION=when_required`, with the SDK's own setting when it is known)."
-            }
-          }
-        },
-        "latency": {
-          "type": "array",
-          "description": "Both runs' latency, bucket by bucket on the same edges: the baseline's, then the run's.",
-          "prefixItems": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "leMs": {
-                    "type": [
-                      "number",
-                      "null"
-                    ],
-                    "description": "The bucket's upper edge in ms; null for the last (everything slower)."
-                  },
-                  "n": {
-                    "type": "integer",
-                    "description": "Requests in it."
-                  }
-                },
-                "required": [
-                  "leMs",
-                  "n"
-                ]
-              }
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "leMs": {
-                    "type": [
-                      "number",
-                      "null"
-                    ],
-                    "description": "The bucket's upper edge in ms; null for the last (everything slower)."
-                  },
-                  "n": {
-                    "type": "integer",
-                    "description": "Requests in it."
-                  }
-                },
-                "required": [
-                  "leMs",
-                  "n"
-                ]
-              }
-            }
-          ],
-          "items": false
-        },
-        "prefixes": {
-          "type": "array",
-          "description": "the busiest prefixes.",
-          "items": {
-            "type": "object",
-            "properties": {
-              "prefix": {
-                "type": "string"
-              },
-              "requests": {
-                "type": "array",
-                "prefixItems": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "integer"
-                  }
-                ],
-                "items": false
-              }
-            },
-            "required": [
-              "prefix",
-              "requests"
-            ]
-          }
-        },
-        "failed": {
-          "type": "integer",
-          "description": "The exit code of a run compared that failed (the later's, when both did): its findings are not compared, and `findings`, `resolved` and `appeared` are empty."
-        },
-        "left": {
-          "type": "object",
-          "description": "How this run differs from the run before in what it leaves in the store: there only when it differs, between two runs of one program with the same command (34.0). Each key is followed to its last change and read without what changes from run to run (a UUID, a date, a number), then counted: which objects stand, never what is in them. A fix that packs small files into fewer leaves fewer on purpose.",
-          "required": [
-            "fewer",
-            "more",
-            "absent"
-          ],
-          "properties": {
-            "fewer": {
-              "type": "integer",
-              "description": "Objects the run before leaves and this run does not."
-            },
-            "more": {
-              "type": "integer",
-              "description": "Objects this run leaves and the run before does not."
-            },
-            "absent": {
-              "type": "integer",
-              "description": "Of the fewer, those of a kind this run leaves none of: an output it no longer writes."
-            },
-            "key": {
-              "type": "string",
-              "description": "One of them (an absent one first), its bucket and key read without what changes from run to run (`b/out/part-{n}.json`)."
-            }
-          }
-        }
-      },
-      "required": [
-        "requests",
-        "objects",
-        "wallMs",
-        "waitingMs",
-        "errors",
-        "cost",
-        "currency",
-        "peakInFlight",
-        "sameProgram",
-        "waitingKnown"
-      ]
-    },
-    "phrase": {
-      "type": "object",
-      "description": "A sentence as a key and its arguments: the app says it in the reader's language.",
-      "properties": {
-        "key": {
-          "type": "string",
-          "description": "The phrase's key in the app's locales (en, zh)."
-        },
-        "args": {
-          "type": "object",
-          "description": "Its arguments, as text.",
-          "additionalProperties": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "key"
-      ]
-    },
-    "saving": {
-      "type": "object",
-      "description": "Requests not sent, time not taken (ms) and money not spent (`cost`, in the run's currency).",
-      "properties": {
-        "requests": {
+        "runsAgo": {
           "type": "integer"
         },
-        "ms": {
-          "type": "number"
+        "firstPast": {
+          "type": "string"
         },
-        "cost": {
-          "type": "number"
+        "firstPastCommit": {
+          "$ref": "#/$defs/git"
         },
-        "low": {
-          "type": "number",
-          "description": "With `high`: the modelled range of the time it saves, as the plan said it (`show -f json`'s `simulated`); absent when not known (kept before 34.9.0)."
+        "lastWithin": {
+          "type": "string"
         },
-        "high": {
-          "type": "number",
-          "description": "See `low`."
-        },
-        "modelled": {
-          "type": "boolean",
-          "description": "`low`–`high` were modelled (35.0): absent `low` and `high` then mean a modelled saving of none, not one not known."
+        "lastWithinCommit": {
+          "$ref": "#/$defs/git"
         }
       },
       "required": [
-        "requests",
-        "ms",
-        "cost"
+        "runsAgo",
+        "firstPast"
       ]
-    },
-    "findingChange": {
-      "type": "object",
-      "properties": {
-        "identity": {
-          "type": "string",
-          "description": "The same finding across runs: its kind and what it is about ([fix loop](../cli.md#the-fix-loop))."
-        },
-        "state": {
-          "enum": [
-            "fixed",
-            "less",
-            "more",
-            "new",
-            "open"
-          ],
-          "description": "Judged by its count alone (`counts`), never by a share of the run: fixed: gone at any threshold; less and more: still there at any threshold, its count fallen or grown; new: none of it in the run before, at any threshold; open: as much in both."
-        },
-        "level": {
-          "enum": [
-            "warn",
-            "info"
-          ]
-        },
-        "text": {
-          "type": "string",
-          "description": "Display text, not stable."
-        },
-        "phrases": {
-          "type": "array",
-          "description": "Display text, not stable: `text` as phrases.",
-          "items": {
-            "$ref": "#/$defs/phrase"
-          }
-        },
-        "was": {
-          "type": "object",
-          "properties": {
-            "text": {
-              "type": "string",
-              "description": "Display text, not stable."
-            },
-            "phrases": {
-              "type": "array",
-              "description": "Display text, not stable: `text` as phrases.",
-              "items": {
-                "$ref": "#/$defs/phrase"
-              }
-            }
-          },
-          "required": [
-            "text"
-          ],
-          "description": "As it read in the baseline, when it reads otherwise now (less, more)."
-        },
-        "counts": {
-          "type": "array",
-          "description": "How much of it each run had (times listed, requests throttled or failed), the run before first.",
-          "items": {
-            "type": "integer"
-          }
-        },
-        "predicted": {
-          "$ref": "#/$defs/saving",
-          "description": "What acting on it was predicted to save, as the plan said it in the run it was found in. What it saved is not measured here: `show --since` says it (`savedRequests`)."
-        }
-      },
-      "required": [
-        "identity",
-        "state",
-        "text"
-      ],
-      "description": "A finding between the baseline and the run."
     }
   }
 }

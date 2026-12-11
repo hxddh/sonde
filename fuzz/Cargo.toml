@@ -1,8 +1,7 @@
-# Fuzz targets for what sonde reads from others: the layout decoders, the log
-# importers, S3's XML, a run's lines and a program's aws-chunked bodies. Not
-# a member of the workspace (it needs nightly and cargo-fuzz):
+# Fuzz targets for what sonde reads from others: the log importers, S3's XML,
+# a run's lines and a program's aws-chunked bodies. Not a member of the workspace (it needs nightly and cargo-fuzz):
 #
-#   fuzz/seeds.sh                      # each target's corpus from the samples
+#   fuzz/seeds.sh                      # each target's corpus from the tests' inputs
 #   cargo +nightly fuzz run <target> fuzz/corpus/<target> -- -max_total_time=60
 #
 # CI runs every target weekly (.github/workflows/fuzz.yml).
@@ -20,7 +19,6 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 bytes = "1"
 futures = "0.3"
-decoders = { path = "../crates/decoders" }
 s3raw = { path = "../crates/s3raw" }
 sonde-analysis = { path = "../crates/analysis" }
 sonde-proxy = { path = "../crates/proxy" }
@@ -32,41 +30,6 @@ members = ["."]
 
 [profile.release]
 debug = 1
-
-[[bin]]
-name = "iceberg_metadata"
-path = "fuzz_targets/iceberg_metadata.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "iceberg_avro"
-path = "fuzz_targets/iceberg_avro.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "slatedb"
-path = "fuzz_targets/slatedb.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "lakefs"
-path = "fuzz_targets/lakefs.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "woodpecker"
-path = "fuzz_targets/woodpecker.rs"
-test = false
-doc = false
-bench = false
 
 [[bin]]
 name = "import_access_log"

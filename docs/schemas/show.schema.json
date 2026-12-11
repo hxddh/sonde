@@ -109,108 +109,14 @@
       }
     },
     "since": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "program": {
-          "type": "string",
-          "description": "The program, as its runs are grouped (empty when the run is no run of a program, with `--since`)."
+      "anyOf": [
+        {
+          "$ref": "#/$defs/since"
         },
-        "previous": {
-          "type": "string",
-          "description": "The earlier run compared, by path: the program's run before, or the run `--since` names."
-        },
-        "change": {
-          "$ref": "#/$defs/change"
-        },
-        "findings": {
-          "type": "array",
-          "description": "Each finding of either run, where it stands: fixed first, then less, new, more, open; then each kind of failure whose count moved (`obs.errors|500 InternalError`: of the requests the program gave up on, a transient failure retried into a success none, since 35.0); a count moved only past chance, as a count and against the run's other requests (35.0: before, exactly under 100 and past a hundredth from there); a trial's finding against the program's trial before.",
-          "items": {
-            "type": "object",
-            "properties": {
-              "identity": {
-                "type": "string",
-                "description": "The same finding across runs: its kind and what it is about ([fix loop](../cli.md#the-fix-loop)). One about its bucket with objects in several names each, sorted (`obs.small|data,logs`; before 33.0, `obs.small|/`)."
-              },
-              "state": {
-                "enum": [
-                  "fixed",
-                  "less",
-                  "more",
-                  "new",
-                  "open"
-                ],
-                "description": "Judged by its count alone (`counts`), never by a share of the run: fixed: gone at any threshold; less and more: still there at any threshold, its count fallen or grown; new: none of it in the run before, at any threshold; open: as much in both. A count under 100 is exact; from 100, within a hundredth of the count before (rounded down) is as much (33.0: before, exact at any size)."
-              },
-              "text": {
-                "type": "string",
-                "description": "Display text, not stable."
-              },
-              "was": {
-                "type": "object",
-                "description": "As it read in the run before, when it reads otherwise now (less, more).",
-                "properties": {
-                  "text": {
-                    "type": "string",
-                    "description": "Display text, not stable."
-                  }
-                },
-                "required": [
-                  "text"
-                ]
-              },
-              "counts": {
-                "type": "array",
-                "description": "How much of it each run had (times listed, requests throttled, or failed and given up on), the run before first.",
-                "items": {
-                  "type": "integer"
-                }
-              },
-              "predicted": {
-                "$ref": "#/$defs/saving",
-                "description": "What acting on it was predicted to save, as the plan said it in the run it was found in (its time from the plan's ranking): beside `savedRequests`, when there is one."
-              },
-              "savedText": {
-                "type": "string",
-                "description": "Display text, not stable: its own requests saved, beside the time its plan attributed to them (`40 fewer requests (1.5 s attributed)`; the modelled range is the change's `calibration`). Absent when it saved no request and predicted no time. The run's time is said once, in the change (`wallMs`, `withinNoise`)."
-              },
-              "savedRequests": {
-                "type": "integer",
-                "description": "The requests of its own asks the later run did not send, measured between the runs (fixed, less). Never the run's time: that is the run's (`change.wallMs`), said once."
-              }
-            },
-            "required": [
-              "identity",
-              "state",
-              "text"
-            ]
-          }
-        },
-        "empty": {
-          "type": "boolean",
-          "description": "True: the run recorded no request (nothing reached sonde); it is not compared."
-        },
-        "failed": {
-          "type": "integer",
-          "description": "The exit code of a run that failed: not compared."
-        },
-        "unsaved": {
-          "type": "string",
-          "description": "Why the program's kept findings were not read or written, when so (the runs folder's `.index.jsonl` could not be written): the run is compared all the same."
-        },
-        "verdict": {
-          "enum": [
-            "better",
-            "same",
-            "worse",
-            "unclear"
-          ],
-          "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0): better (a finding fixed or less, or the time down past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up past the noise; a count moved only past chance, and a failure retried into a success is none: 35.0), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed)."
+        {
+          "type": "null"
         }
-      },
+      ],
       "description": "The run against its program's run before it, or against the run `--since` names, as `show` says it under \"since …\": `program`, `previous`, `change` (the figures), `findings` (each with its `state`: fixed, less, more, new, open; a trial's finding against the program's trial before: fixed, new, open); or `failed` (the exit code of a run that failed: not compared), or `empty` (true: the run recorded no request, nothing reached sonde; not compared). Null when nothing was compared (a program's first run: its findings, all new, are the plan), and for a run that is no run of a program with no `--since`."
     },
     "sinceMissing": {
@@ -2787,6 +2693,111 @@
         "verdict",
         "text"
       ]
+    },
+    "since": {
+      "type": "object",
+      "description": "A run against another of its program: in `show -f json`, the program's run before it or the run `--since` names; in `check -f json`, its baseline (36.0: one comparison, the same reading in both).",
+      "properties": {
+        "program": {
+          "type": "string",
+          "description": "The program, as its runs are grouped (empty when the run is no run of a program, with `--since`)."
+        },
+        "previous": {
+          "type": "string",
+          "description": "The earlier run compared, by path: the program's run before, the run `--since` names, or `check`'s baseline (a URL as given, its signature left out)."
+        },
+        "change": {
+          "$ref": "#/$defs/change"
+        },
+        "findings": {
+          "type": "array",
+          "description": "Each finding of either run, where it stands: fixed first, then less, new, more, open; then each kind of failure whose count moved (`obs.errors|500 InternalError`: of the requests the program gave up on, a transient failure retried into a success none, since 35.0); a count moved only past chance, as a count and against the run's other requests (35.0: before, exactly under 100 and past a hundredth from there); a trial's finding against the program's trial before.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "identity": {
+                "type": "string",
+                "description": "The same finding across runs: its kind and what it is about ([fix loop](../cli.md#the-fix-loop)). One about its bucket with objects in several names each, sorted (`obs.small|data,logs`; before 33.0, `obs.small|/`)."
+              },
+              "state": {
+                "enum": [
+                  "fixed",
+                  "less",
+                  "more",
+                  "new",
+                  "open"
+                ],
+                "description": "Judged by its count alone (`counts`), never by a share of the run: fixed: gone at any threshold; less and more: still there at any threshold, its count fallen or grown; new: none of it in the run before, at any threshold; open: as much in both. A count under 100 is exact; from 100, within a hundredth of the count before (rounded down) is as much (33.0: before, exact at any size)."
+              },
+              "text": {
+                "type": "string",
+                "description": "Display text, not stable."
+              },
+              "was": {
+                "type": "object",
+                "description": "As it read in the run before, when it reads otherwise now (less, more).",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "Display text, not stable."
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              },
+              "counts": {
+                "type": "array",
+                "description": "How much of it each run had (times listed, requests throttled, or failed and given up on), the run before first.",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "predicted": {
+                "$ref": "#/$defs/saving",
+                "description": "What acting on it was predicted to save, as the plan said it in the run it was found in (its time from the plan's ranking): beside `savedRequests`, when there is one."
+              },
+              "savedText": {
+                "type": "string",
+                "description": "Display text, not stable: its own requests saved, beside the time its plan attributed to them (`40 fewer requests (1.5 s attributed)`; the modelled range is the change's `calibration`). Absent when it saved no request and predicted no time. The run's time is said once, in the change (`wallMs`, `withinNoise`)."
+              },
+              "savedRequests": {
+                "type": "integer",
+                "description": "The requests of its own asks the later run did not send, measured between the runs (fixed, less). Never the run's time: that is the run's (`change.wallMs`), said once."
+              }
+            },
+            "required": [
+              "identity",
+              "state",
+              "text"
+            ]
+          }
+        },
+        "empty": {
+          "type": "boolean",
+          "description": "True: the run recorded no request (nothing reached sonde); it is not compared."
+        },
+        "failed": {
+          "type": "integer",
+          "description": "The exit code of a run that failed: not compared."
+        },
+        "unsaved": {
+          "type": "string",
+          "description": "Why the program's kept findings were not read or written, when so (the runs folder's `.index.jsonl` could not be written): the run is compared all the same."
+        },
+        "verdict": {
+          "$ref": "#/$defs/verdict"
+        }
+      }
+    },
+    "verdict": {
+      "enum": [
+        "better",
+        "same",
+        "worse",
+        "unclear"
+      ],
+      "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0; 0, 3, 1, 5) and `check --baseline` says it of the run against its baseline (36.0): better (a finding fixed or less, or the time down past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up past the noise; a count moved only past chance, and a failure retried into a success is none: 35.0), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed)."
     }
   }
 }

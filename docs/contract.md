@@ -30,15 +30,13 @@ The contract starts at 19.0 (D-138). A break comes only in a major, in the major
 | `sonde endpoints test --probes B -f json` | [endpoints-probes](schemas/endpoints-probes.schema.json) |
 | `sonde bucket size -f json` | [bucket-size](schemas/bucket-size.schema.json) |
 | `sonde bucket uploads -f json` | [bucket-uploads](schemas/bucket-uploads.schema.json) |
-| `sonde layout -f json` | [layout](schemas/layout.schema.json) |
 | Any command's `-f json` that failed (since 36.0) | [error](schemas/error.schema.json) |
 
 ## Not stable
 
 - Text for people: `-f text`, `-f markdown`, `-f github`, all of stderr. Use `-f json`.
 - Display text inside JSON: each property a schema says is "Display text, not stable": the `*Text` phrase arrays,
-  a finding's and an operation's sentences (`text`, `phrases`, `title`, `notes`), `show --by`'s sentence, and `layout
-  -f json`'s `headline`, `facts` and `tables` (which may also be absent). Read the figures and ids beside them.
+  a finding's and an operation's sentences (`text`, `phrases`, `title`, `notes`) and `show --by`'s sentence. Read the figures and ids beside them.
 - The desktop app, the shared HTML page, the app–Rust bridge.
 - The runs folder's index and the data directory's other files (caches); an unreadable
   cache is rebuilt.
@@ -63,7 +61,7 @@ Within a major:
 - An exit code keeps its meaning across commands: 1 is worse than asked (`check` past its budget, `run --verdict`
   worse, `replay` on a store the program won't run on: a check the store does not make is a caveat, not that), 2 is
   only different ([cli.md](cli.md#exit-codes)). (35.0: `replay` exited 2 for a program that would not run. 35.0.1: a
-  flag's value sonde cannot take is 64, not 70; `show --app` not opened and an endpoint not saved are 70, not 1 and 64.
+  flag's value sonde cannot take is 64, not 70; an endpoint not saved is 70, not 1 and 64.
 36.0: `run --verdict` exits 6 when the program failed, not its own status, which collided with 1, 3 and 5; the
 calibration's `verdict` is never `unknown` (the second run is judged against `check`'s room, `provisional`); identity
 rules 7: `obs.serial` is one finding a loop, `obs.serial|<shape of key>|<read, write>`. `show -f json` is what an
@@ -74,7 +72,7 @@ a diagnosis's `text`, `also`, `savingText`, `basis`, `simulated` and `atOnce`, a
 stdout is not a terminal. `verify` has `--verdict` and a data or config directory that is not the platform's. A failed
 command with `-f json` writes [error](schemas/error.schema.json) on stdout, not text on stderr. `run` with no store
 named nor configured, from a script, is refused (64), not sent where an AWS SDK would go. A run's `command` is kept
-with its secrets hidden, as `share` hid them.)
+with its secrets hidden, as `share` hid them. `layout` and its schema are gone (D-579). `check -f json` compares as `show` does (D-581): `since` is `show`'s comparison object (`verdict` better, same, worse or unclear; `change`; `findings`), what `since` was is `pastSince`, `check.verdicts` is `check.rows`; the top-level `verdict` sentence, `change` and `check.newWarnings` are gone. The budget is `sonde.toml`'s `[check]` only: `check --max-requests`, `--max-waiting`, `--max-errors`, `--max-transfer` and `--tolerance` are gone (D-582), as are `show --app` (D-583) and `run --same-place`: a trial whose runs share a place runs, warned, not refused (77) (D-580).)
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

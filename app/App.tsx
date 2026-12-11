@@ -178,7 +178,7 @@ const dragging = signal<{ opens: number; others: number } | null>(null);
 
 function App() {
   init();
-  // links into the app (sonde show --app, a shared page) and a pressed notification
+  // links into the app (a shared page, the docs) and a pressed notification
   try {
     UrlScheme.on("open", ({ url }) => openLink(url));
   } catch {

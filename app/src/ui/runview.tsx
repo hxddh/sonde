@@ -446,27 +446,6 @@ export function sharedFolder(keys: string[]): string {
   return p.slice(0, p.lastIndexOf("/") + 1);
 }
 
-/** The folders of a table's log its root is above, by the formats Buckets' Layouts decodes, the likeliest first. */
-const LAYOUT_DIRS = { SlateDB: ["manifest", "wal", "compacted", "compactions", "checkpoints", "gc"], Iceberg: ["metadata", "data"] } as const;
-/** An operation of a table Layouts decodes (SlateDB, Iceberg): its format; else null. */
-export const layoutFormat = (e: Pick<EpisodeRow, "format">) => (e.format === "SlateDB" || e.format === "Iceberg" ? e.format : null);
-/** The bucket and root (with its slash; "" at the bucket's) of the table an operation's requests went to, from
- * their targets (a listing's: its bucket and its prefix): what is above its log's folder. */
-export function layoutRoot(e: Pick<EpisodeRow, "format">, targets: (string | Pick<RecordSummary, "target" | "prefix">)[]): { bucket: string; root: string } | null {
-  const f = layoutFormat(e);
-  if (!f) return null;
-  for (const d of LAYOUT_DIRS[f])
-    for (const x of targets) {
-      const { bucket, key: k } = placeOf(typeof x === "string" ? x : x.target);
-      // a listing names its bucket alone: where it looked is its prefix
-      const key = typeof x !== "string" && !k && x.prefix ? x.prefix : k;
-      // (where the log's folder starts in `/key`: in the key, the slash before it, so the root keeps its slash)
-      const at = `/${key}`.indexOf(`/${d}/`);
-      if (bucket && at >= 0) return { bucket, root: key.slice(0, at) };
-    }
-  return null;
-}
-
 /** Where a finding's fix is in Buckets (an incomplete upload's: the uploads, to abort them or add a rule): a press goes there. */
 function StoreFixButton(props: { o: Observation; onStore?: (o: Observation) => void }) {
   return (
@@ -1140,7 +1119,7 @@ export function spanMs(rows: Pick<RecordSummary, "time" | "latencyMs">[]): numbe
   return rows.length ? Math.max(1, last - first) : 0;
 }
 
-export function OperationView(props: { episode: EpisodeRow; shared: string[]; rows: RecordSummary[]; onRecord: (id: number) => void; onBack?: () => void; back?: JSX.Element; /** what can be done with it, under its title (the app's: its table in Layouts) */ actions?: JSX.Element }) {
+export function OperationView(props: { episode: EpisodeRow; shared: string[]; rows: RecordSummary[]; onRecord: (id: number) => void; onBack?: () => void; back?: JSX.Element }) {
   // its requests' keys, their shared folders said short: what tells them apart stays in view
   const short = computed(() => shortKeys(props.rows.map((r) => r.target)));
   // one request of the operation: its status (a scenario's answer marked), what it was, how long it took
@@ -1197,9 +1176,6 @@ export function OperationView(props: { episode: EpisodeRow; shared: string[]; ro
         <Title class="leading-5">{episodeTitle(e())}</Title>
         <Text class={`tabular-nums ${TEXT.meta}`}>{`${clock(e().start)} · ${duration(episodeMs(e()))} · ${transfer(e().bytesUp, e().bytesDown)}`}</Text>
       </View>
-      <If when={props.actions}>
-        <View class="flex-row flex-wrap gap-2">{props.actions}</View>
-      </If>
       <If when={notes().length > 0}>
         <View class="gap-2">
           <Each of={notes()}>

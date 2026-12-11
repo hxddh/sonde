@@ -13,11 +13,10 @@ crates/analysis           runs (the file, its index and counts), operations,  �
                           budgets, trials, replay, comparison, import, the    │
                           HTML report                                         │
 crates/sonde-core         config, vendors, credentials, jobs, guard + audit,  │ no UI framework
-                          services: browse, mpu, versions, du, layout, exec;  │ (about three
+                          services: browse, mpu, versions, du, exec;          │ (about three
                           demo S3 server                                      │ fifths of the
 crates/probes             52 probes, runner, matrix, reports │ code, the app's
-crates/decoders           SlateDB, Iceberg, lakeFS, Woodpecker, cadence       │ TSX counted)
-crates/s3raw              SigV4, addressing, retries, throttle, XML, ops      │
+crates/s3raw              SigV4, addressing, retries, throttle, XML, ops      │ TSX counted)
 crates/reqlog             records, redaction, ring buffer, HAR                │
 crates/fmt (sonde-fmt)    a size, a count, a length of time; its English words ─┘
 hooks/java                the Java caller hook's sources (its jars are built into sonde-proxy)
@@ -27,11 +26,11 @@ fuzz/                     cargo-fuzz targets for what sonde reads from others (n
 Dependencies point down:
 
 ```
-sonde-fmt ← decoders ← sonde-core ← probes
+sonde-fmt ← sonde-core ← probes
 sonde-fmt ← sonde-analysis, sonde-core, sonde-cli
 reqlog ← s3raw ← sonde-core
 reqlog ← s3raw ← sonde-proxy ← sonde-analysis
-sonde-core, probes, decoders, sonde-proxy, sonde-analysis ← sonde-nsh, sonde-cli
+sonde-core, probes, sonde-proxy, sonde-analysis ← sonde-nsh, sonde-cli
 ```
 
 - `sonde-proxy` needs no sonde configuration, only an endpoint.

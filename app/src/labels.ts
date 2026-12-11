@@ -8,7 +8,6 @@ const LABEL: Record<Section, Key> = {
   browse: "nav.browse",
   multipart: "nav.multipart",
   capacity: "nav.capacity",
-  layouts: "nav.layouts",
   settings: "nav.general",
   endpoints: "nav.endpoints",
   jobs: "nav.jobs",

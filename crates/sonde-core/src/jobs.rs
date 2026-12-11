@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
+use crate::phrase::Phrase;
 use chrono::{DateTime, Utc};
-use decoders::Phrase;
 use parking_lot::Mutex;
 use s3raw::{S3Error, Throttle};
 use serde::{Deserialize, Serialize};
@@ -166,7 +166,7 @@ impl JobCtx {
 
 /// Jobs over that are kept (with their results) for views to read, of each
 /// kind: a view reads its job's result by id long after it ended (a
-/// layout's time slider), and a hundred downloads since must not take it.
+/// bucket's size report), and a hundred downloads since must not take it.
 pub const KEEP_FINISHED: usize = 100;
 
 /// All jobs of the process.
@@ -310,7 +310,7 @@ impl JobManager {
                 Err(S3Error::config(format!("the job panicked: {what}")))
             });
             jobs.finish(&job_id, outcome);
-            // results are big (reports, layouts, probe runs): keep the newest of each kind
+            // results are big (reports, probe runs): keep the newest of each kind
             jobs.prune(KEEP_FINISHED);
         });
         id
@@ -425,7 +425,7 @@ impl JobManager {
 
     /// Drops finished jobs but, of each kind, the `keep` that ended last:
     /// many jobs of one kind (downloads) never push out another kind's
-    /// result (a layout a screen still reads by its job's id).
+    /// result (a report a screen still reads by its job's id).
     pub fn prune(&self, keep: usize) {
         let mut g = self.inner.lock();
         let mut done: HashMap<String, Vec<(String, DateTime<Utc>)>> = HashMap::new();
@@ -587,11 +587,11 @@ mod tests {
     #[tokio::test]
     async fn many_jobs_of_one_kind_do_not_drop_a_result_of_another() {
         let jobs = JobManager::new();
-        // a layout a screen keeps reading by its job's id
-        let layout = jobs.spawn("layout", "decode", 1, None, |_| async {
-            Ok(serde_json::json!({"snapshots": 3}))
+        // a report a screen keeps reading by its job's id
+        let report = jobs.spawn("du", "scan", 1, None, |_| async {
+            Ok(serde_json::json!({"objects": 3}))
         });
-        jobs.wait(&layout).await.unwrap();
+        jobs.wait(&report).await.unwrap();
         let mut downloads = Vec::new();
         for _ in 0..KEEP_FINISHED + 5 {
             let id = jobs.spawn("download", "get", 1, None, |_| async { Ok(Value::Null) });
@@ -599,7 +599,7 @@ mod tests {
             downloads.push(id);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(jobs.result(&layout).unwrap()["snapshots"], 3);
+        assert_eq!(jobs.result(&report).unwrap()["objects"], 3);
         // the downloads themselves are still bounded
         assert!(jobs.info(&downloads[0]).is_none());
         assert_eq!(jobs.list().len(), KEEP_FINISHED + 1);

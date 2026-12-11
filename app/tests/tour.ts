@@ -595,17 +595,6 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await app.press("id:store-section-capacity");
   await app.waitFor("id:du-findings", { timeout: 15000 });
   await stops.at("04g-capacity", { charts: true });
-  // a table format's layout, decoded (the bucket that holds some, then its Layouts section)
-  await app.press("id:store-section-browse");
-  if (!app.shows("id:bucket-demo-layouts")) await app.keyboard.press("mod+b");
-  await app.press("id:bucket-demo-layouts");
-  await app.waitFor("text:slatedb/", { timeout: 15000 });
-  await app.press("id:store-section-layouts");
-  await app.waitFor("id:analyze-slatedb", { timeout: 15000 });
-  await app.press("id:analyze-slatedb");
-  await app.waitFor("id:layout-report", { timeout: 15000 });
-  await stops.at("04h-layouts");
-  await app.press("id:store-section-browse");
 
   await app.keyboard.press("mod+shift+a");
   await app.waitFor("id:activity");

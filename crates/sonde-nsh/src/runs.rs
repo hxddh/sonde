@@ -4980,7 +4980,7 @@ mod tests {
     }
 
     /// A run this sonde recorded with `-o`, opened from where it is (a
-    /// drop, `sonde show --app`), opens there as the list opens it: not as
+    /// drop, a `sonde://` link), opens there as the list opens it: not as
     /// an import's copy, from elsewhere and listed twice. Once another file
     /// is at its path, that file is imported as any other.
     #[test]

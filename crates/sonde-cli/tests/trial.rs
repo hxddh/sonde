@@ -13,6 +13,19 @@ use std::sync::Arc;
 use common::MiniS3;
 use s3raw::{Body, ClientConfig, Credentials, RetryPolicy, S3Client, S3Request, StaticProvider};
 
+/// A sonde.toml whose `[check]` holds `lines`, for `--config` (36.0: the
+/// budget is sonde.toml's alone, no flag).
+fn budget(lines: &str) -> String {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("budgets-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let p = dir.join(format!("{n}.toml"));
+    std::fs::write(&p, format!("[check]\n{lines}\n")).unwrap();
+    p.to_string_lossy().into_owned()
+}
+
 /// The program under trial. What it does is `SONDE_E2E`'s; without it this
 /// is a test that passes.
 #[test]
@@ -527,14 +540,6 @@ impl Bench {
         if args.first() == Some(&"run") && args.contains(&"-o") && !args.contains(&"--force") {
             c.arg("--force");
         }
-        // these programs write to fixed keys, of a store made for the test:
-        // their trials are asked for where they are
-        if args.first() == Some(&"run")
-            && (args.contains(&"--trial") || args.contains(&"--fault"))
-            && !args.contains(&"--same-place")
-        {
-            c.arg("--same-place");
-        }
         if program.is_some() {
             c.arg("--").args(the_program_command());
         }
@@ -811,13 +816,20 @@ async fn a_program_that_never_retries_and_writes_a_key_twice_did_not_survive() {
     let w = b
         .run(
             None,
-            &["check", name, "--max-requests", "100", "-f", "json"],
+            &[
+                "check",
+                name,
+                "--config",
+                &budget("max-requests = 100"),
+                "-f",
+                "json",
+            ],
         )
         .await;
     let doc: serde_json::Value = serde_json::from_str(&w.stdout).expect(&w.stdout);
     assert_eq!(doc["passed"], false);
-    assert_eq!(doc["verdict"], "within budget, and broke under a trial");
-    assert!(doc["check"]["verdicts"][0]["ok"].as_bool().unwrap());
+    assert_eq!(doc["reason"], "within budget, and broke under a trial");
+    assert!(doc["check"]["rows"][0]["ok"].as_bool().unwrap());
 
     // the program fixed and recorded again to the same file, with no trial:
     // the old verdict is not this run's
@@ -830,7 +842,12 @@ async fn a_program_that_never_retries_and_writes_a_key_twice_did_not_survive() {
     );
     let c = b.run(None, &["check", name]).await;
     assert_eq!(c.code, Some(64), "nothing to check now: {}", c.stdout);
-    let c = b.run(None, &["check", name, "--max-requests", "100"]).await;
+    let c = b
+        .run(
+            None,
+            &["check", name, "--config", &budget("max-requests = 100")],
+        )
+        .await;
     assert_eq!(c.code, Some(0), "{}{}", c.stdout, c.stderr);
 }
 
@@ -1097,7 +1114,7 @@ async fn the_place_of_a_run_is_named_only_when_a_trial_runs() {
         .await;
     assert_eq!(
         o.stderr
-            .matches("warning: the command has no {trial}")
+            .matches("every run of the trial writes to the same place")
             .count(),
         1,
         "{}",
@@ -1118,7 +1135,6 @@ async fn a_program_fed_by_a_pipe_reads_the_same_in_every_run() {
     let mut c = b.sonde(Some("stdin"));
     c.args([
         "run",
-        "--same-place",
         "--fault",
         "slowdown",
         "--fault",
@@ -1155,7 +1171,7 @@ async fn an_interrupt_ends_the_trial_and_writes_no_verdict() {
     for (signal, code) in [("INT", 130), ("TERM", 143)] {
         let b = Bench::new().await;
         let mut c = b.sonde(Some("hangs-under-trial"));
-        c.args(["run", "--trial", "--same-place", "-o", "run.sonde", "--"])
+        c.args(["run", "--trial", "-o", "run.sonde", "--"])
             .args(the_program_command())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -1193,7 +1209,15 @@ async fn an_interrupt_ends_the_trial_and_writes_no_verdict() {
         assert!(!b.path("trials").exists());
         // and `check` has no broken trial to fail the run on
         let c = b
-            .run(None, &["check", "run.sonde", "--max-requests", "10"])
+            .run(
+                None,
+                &[
+                    "check",
+                    "run.sonde",
+                    "--config",
+                    &budget("max-requests = 10"),
+                ],
+            )
             .await;
         assert_eq!(c.code, Some(0), "{}{}", c.stdout, c.stderr);
     }
@@ -1315,7 +1339,10 @@ async fn a_named_program_keeps_its_baseline_when_its_arguments_change() {
         .arg("E2E_KEY=third");
     assert_eq!(out(c.output().await.unwrap()).code, Some(0));
     let c = b
-        .run(None, &["check", "o.sonde", "--max-requests", "5"])
+        .run(
+            None,
+            &["check", "o.sonde", "--config", &budget("max-requests = 5")],
+        )
         .await;
     assert!(
         c.stdout.contains("program `other` (its name)"),
@@ -1365,10 +1392,6 @@ async fn run_keyed(b: &Bench, program: &str, key: &str, args: &[&str]) -> Out {
     c.args(args);
     if args.contains(&"-o") {
         c.arg("--force");
-    }
-    // a key without `{trial}` is one place for every run: asked for
-    if !key.contains("{trial}") && (args.contains(&"--trial") || args.contains(&"--fault")) {
-        c.arg("--same-place");
     }
     c.arg("--")
         .args(the_program_command())
@@ -1517,12 +1540,11 @@ async fn a_marker_created_if_absent_is_not_offered_a_race_and_survives_one() {
     );
 }
 
-/// A trial of a program that writes is run only where each run has a place
-/// of its own: `{trial}` in the command, or SONDE_TRIAL in every key it
-/// wrote. Otherwise no run under a fault starts (exit 77), unless
-/// `--same-place` asks for it.
+/// A trial of a program that writes where each run has no place of its
+/// own (no `{trial}` in the command, no SONDE_TRIAL in every key it wrote)
+/// runs where it is, and says so (36.0: no longer refused, D-580).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_trial_that_would_write_where_the_clean_run_wrote_is_refused_before_any_fault() {
+async fn a_trial_that_would_write_where_the_clean_run_wrote_is_warned_of() {
     let b = Bench::new().await;
     let run = |program: &'static str, flags: &'static [&'static str], key: &'static str| {
         let mut c = b.sonde(Some(program));
@@ -1535,33 +1557,11 @@ async fn a_trial_that_would_write_where_the_clean_run_wrote_is_refused_before_an
         }
         async move { out(c.output().await.unwrap()) }
     };
-    // a fixed key: refused once the clean run has shown it writes
-    for flags in [&["--trial"][..], &["--fault", "slowdown"]] {
-        let before = b.store.sent("PUT").len();
-        let o = run("never-placed", flags, "etl-fixed").await;
-        assert_eq!(o.code, Some(77), "{}", o.stderr);
-        assert!(
-            o.stderr.contains("No trial: the program writes")
-                && o.stderr.contains("{trial}")
-                && o.stderr.contains("--same-place"),
-            "{}",
-            o.stderr
-        );
-        // the clean run's two writes, and none under a fault
-        assert_eq!(b.store.sent("PUT").len(), before + 2, "{}", o.stderr);
-        assert!(trials(&b.path("run.sonde")).is_empty());
-        assert!(!b.path("trials").exists());
-    }
-    // asked for: run where it is, and said
-    let o = run(
-        "never-placed",
-        &["--fault", "slowdown", "--same-place"],
-        "etl-fixed",
-    )
-    .await;
+    // a fixed key: run where it is, and said
+    let o = run("never-placed", &["--fault", "slowdown"], "etl-fixed").await;
     assert_eq!(o.code, Some(1), "{}", o.stderr);
     assert!(
-        o.stderr.contains("writes to the same place"),
+        o.stderr.contains("writes to the same place") && o.stderr.contains("{trial}"),
         "{}",
         o.stderr
     );
@@ -1578,7 +1578,7 @@ async fn a_trial_that_would_write_where_the_clean_run_wrote_is_refused_before_an
             .keys("data")
             .contains(&"etl-slowdown/state".to_string())
     );
-    // the flag is a trial's: alone it is a mistake
+    // the flag is gone (36.0)
     let o = run("placed", &["--same-place"], "etl-fixed").await;
     assert_eq!(o.code, Some(64), "{}", o.stderr);
     // a program that only reads has nothing to write over
@@ -1735,12 +1735,6 @@ async fn a_listing_that_does_not_show_a_write_yet_is_listed_again_or_broke() {
         "{}",
         o.stderr
     );
-    // its runs wrote where the clean run wrote (--same-place): asked again (34.4)
-    assert!(
-        o.stderr.contains("--same-place --fault stale-list"),
-        "{}",
-        o.stderr
-    );
     // and the run's `verify` tries it again too
     let v = b
         .run(
@@ -1756,7 +1750,7 @@ async fn a_listing_that_does_not_show_a_write_yet_is_listed_again_or_broke() {
     let doc: serde_json::Value = serde_json::from_str(&v.stdout).unwrap();
     let verify = doc["verify"].as_str().unwrap_or_default();
     assert!(
-        verify.contains("--same-place --fault stale-list --"),
+        verify.contains(" --fault stale-list --") && !verify.contains("--same-place"),
         "{verify}"
     );
     // its run says which keys were left out
@@ -2389,7 +2383,7 @@ async fn an_interrupt_ends_what_the_program_started_too() {
     let pidfile = b.path("grandchild.pid");
     let mut c = b.sonde(Some("spawns-under-trial"));
     c.env("E2E_PIDFILE", &pidfile)
-        .args(["run", "--trial", "--same-place", "-o", "run.sonde", "--"])
+        .args(["run", "--trial", "-o", "run.sonde", "--"])
         .args(the_program_command())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -2436,19 +2430,11 @@ async fn an_input_too_large_to_hold_is_fed_to_every_run_all_the_same() {
     use tokio::io::AsyncWriteExt;
     let b = Bench::new().await;
     let mut c = b.sonde(Some("stdin-size"));
-    c.args([
-        "run",
-        "--same-place",
-        "--fault",
-        "slowdown",
-        "-o",
-        "run.sonde",
-        "--",
-    ])
-    .args(the_program_command())
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    c.args(["run", "--fault", "slowdown", "-o", "run.sonde", "--"])
+        .args(the_program_command())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = c.spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     // past the 8 MiB sonde keeps in memory: kept in a file for the trial

@@ -38,7 +38,7 @@ updates:
     schedule: { interval: monthly }
     groups: { sdk: { patterns: ["*"] } }
   - package-ecosystem: gomod
-    directories: ["/tools/sdk-smoke/go", "/tools/fix-check/go", "/tools/gen-woodpecker"]
+    directories: ["/tools/sdk-smoke/go", "/tools/fix-check/go"]
     schedule: { interval: monthly }
     groups: { go: { patterns: ["*"] } }
   - package-ecosystem: maven

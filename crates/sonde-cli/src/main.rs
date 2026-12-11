@@ -8,12 +8,12 @@
 //! | 1 | a probe failed (a guarantee broke), or the check found a problem |
 //! | 2 | probes behaved differently from AWS (no failure), a replay answered differently |
 //! | 3 | `run --verdict`: the same as the program's run before (0 better, 1 worse) |
-//! | 4 | findings worth attention (stale uploads, a missing lifecycle rule, layout warnings) |
+//! | 4 | findings worth attention (stale uploads, a missing lifecycle rule) |
 //! | 5 | `run --verdict`: not told against the program's run before |
 //! | 64 | usage error |
 //! | 65 | a run (or another file given to read) is not what it should be |
 //! | 70 | the operation failed (connection, credentials, permissions) |
-//! | 77 | refused by sonde before anything was changed (an endpoint it protects, a `--yes` with no dry run to confirm or whose bucket changed since; a trial whose runs would write to one place) |
+//! | 77 | refused by sonde before anything was changed (an endpoint it protects, a `--yes` with no dry run to confirm or whose bucket changed since) |
 
 // std's, but a closed pipe ends the output, not the command: `sonde check |
 // head` keeps check's exit code ([`output::Stdout`]); and a key's control
@@ -105,8 +105,6 @@ enum Command {
     Replay(cmd::replay::ReplayArgs),
     /// A bucket's size and why, and its incomplete uploads.
     Bucket(cmd::bucket::BucketArgs),
-    /// What a prefix holds, decoded: SlateDB, Iceberg, lakeFS, Woodpecker, turbopuffer, WarpStream, or any prefix's write cadence.
-    Layout(cmd::layout::LayoutArgs),
     /// Configured endpoints.
     Endpoints(cmd::endpoints::EndpointArgs),
     /// The tour's job in FILE, played against AWS_ENDPOINT_URL (what the app's demo runs).
@@ -164,7 +162,7 @@ fn generate() -> ExitCode {
 const GROUPS: &[(&str, &[&str])] = &[
     ("Record", &["run", "import", "replay"]),
     ("Read a run", &["runs", "show", "check", "share"]),
-    ("Buckets", &["bucket", "layout", "endpoints"]),
+    ("Buckets", &["bucket", "endpoints"]),
 ];
 
 /// The top-level command with its help grouped. Each line is the command's
@@ -318,7 +316,6 @@ fn main() -> ExitCode {
             Command::Replay(a) => cmd::replay::run(&sonde, a).await,
             Command::Check(a) => cmd::record::check(&sonde, a).await,
             Command::Bucket(a) => cmd::bucket::run(&sonde, &cli, a).await,
-            Command::Layout(a) => cmd::layout::run(&sonde, &cli, a).await,
             Command::Endpoints(a) => cmd::endpoints::run(&sonde, &cli, a).await,
             Command::DemoJob { file } => cmd::demo::job(file).await,
         };

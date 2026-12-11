@@ -62,10 +62,6 @@ export const api = {
   duScan: (ep: string, b: string, p: string, mpu: boolean) => Sonde.duScan(ep, b, p, mpu),
   duCached: (ep: string, b: string, p: string) => Sonde.duCached(ep, b, p) as T.DuReport | null,
   duExport: (ep: string, b: string, p: string, format: "json" | "csv") => Sonde.duExport(ep, b, p, format),
-  /** A chart's rows as CSV, written into the exports folder; the file's path. */
-  detectLayouts: (ep: string, b: string, p: string) => Sonde.detectLayouts(ep, b, p),
-  analyzeLayout: (ep: string, b: string, format: string, root: string) => Sonde.analyzeLayout(ep, b, format, root),
-  layoutState: (job: string, time: number) => Sonde.layoutState(job, time) as T.Snapshot | null,
   runs: {
     list: () => Runs.list() as T.RunInfo[],
     /** The programs run here, newest first, with their runs' trend. */
