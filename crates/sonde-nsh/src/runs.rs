@@ -407,6 +407,10 @@ async fn begin(
     };
     let cfg = client.config();
     let bare = command.is_none();
+    // the file keeps the command with its secrets hidden, as the CLI's does; as typed only
+    // here, beside the runs, to run it again (D-586)
+    let typed = command.clone();
+    let command = command.map(|c| sonde_analysis::program::scrub_command(&c));
     let mut header = RunHeader::new(&endpoint, cfg.endpoint.as_str(), &cfg.region, command);
     if let Some(dir) = &cwd {
         header = header.ran_in(dir);
@@ -422,6 +426,9 @@ async fn begin(
         .as_ref()
         .map(|u| Arc::new(sonde_proxy::fault::Faults::new(&u.scenario)));
     let made = under.as_ref().map(|u| u.made.clone()).unwrap_or_default();
+    if let Some(t) = &typed {
+        sonde_analysis::typed::keep(&dir, &header, t).map_err(err_msg)?;
+    }
     let writer = Arc::new(RunWriter::create(&path, &header).map_err(err_msg)?);
     let log = RequestLog::new(4096);
     log.set_sink(Some(writer.clone()));
