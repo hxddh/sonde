@@ -1329,7 +1329,8 @@ pub fn tried_apart(path: &Path, header: &RunHeader) -> bool {
 }
 
 /// The runs of program `key` recorded before `created`, in `dir` or
-/// written elsewhere and listed with it (`-o`: [`crate::index::elsewhere`]),
+/// written elsewhere and listed with it (`-o`: [`crate::index::elsewhere`])
+/// or beside the run (`not`'s folder),
 /// not `not` (the run itself), the newest first, that did not fail, recorded
 /// requests ([`empty`]) and are no trial of another command than `command`
 /// ([`tried_otherwise`]): what a run is compared with, and what its noise
@@ -1341,14 +1342,23 @@ fn earlier_runs<'a>(
     not: &Path,
     command: Option<&'a str>,
 ) -> impl Iterator<Item = (PathBuf, RunHeader)> + 'a {
+    // and those beside the run itself (`-o`), whatever data directory
+    // recorded them: an agent's sandbox with a HOME of its own finds the run
+    // before where it wrote it (36.0)
+    let beside = folder_of(not);
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let beside = (canon(&beside) != canon(dir)).then_some(beside);
     let not = not.canonicalize().ok();
+    let mut seen: std::collections::HashSet<PathBuf> = Default::default();
     let mut runs = std::fs::read_dir(dir)
         .into_iter()
+        .chain(beside.and_then(|b| std::fs::read_dir(b).ok()))
         .flatten()
         .flatten()
         .map(|e| e.path())
         .chain(crate::index::elsewhere(dir))
         .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("sonde"))
+        .filter(|p| seen.insert(canon(p)))
         .filter_map(|p| {
             let h = crate::run::read_header(&p)?;
             (h.is_recording()

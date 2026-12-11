@@ -796,7 +796,10 @@ pub fn ci_command(command: &str) -> CiCommand {
         }
     }
     let scrubbed = scrub_command(rest);
-    let hidden = scrubbed != shell_words(rest).join(" ");
+    // (a run recorded since 36.0 keeps its command scrubbed: what it hid
+    // is `…` already)
+    let hidden = scrubbed != shell_words(rest).join(" ")
+        || shell_words(rest).iter().any(|w| w.contains('…'));
     let mut run = kept.join(" ");
     if !run.is_empty() && !rest.is_empty() {
         run.push(' ');

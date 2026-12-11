@@ -71,7 +71,8 @@ One binary, needing only the C library (on Linux glibc 2.35+; on musl or older g
 
 ```sh
 sonde run --demo                        # the tour: a finding, its line of code, its fix, the fix measured
-sonde run -- python etl.py              # your program's requests, sent on with your AWS credentials
+sonde run -- python etl.py              # your program's requests, sent on with your AWS credentials (a terminal;
+                                        # from a script, name the store: --url URL, -e NAME)
 sonde run -- python etl.py              # after a change: what is fixed, and what it saved
 sonde run --trial -- python etl.py 's3://scratch/{trial}/'   # the same under faults
 sonde check --init && sonde check       # a budget for CI
@@ -82,6 +83,10 @@ No account: `--demo`, or `-e demo` on any command, uses a built-in store that an
 one run.
 
 Every command, its formats and exit codes: [docs/cli.md](docs/cli.md).
+
+For a coding agent: `sonde run --demo -o r.sonde -- <command>`, then `sonde show r.sonde -f json`; make every
+member's fix of `diagnoses[0]` at its `at[]`, then run its `verify` ([docs/agents.md](docs/agents.md); a skill file:
+[.agents/skills/sonde/SKILL.md](.agents/skills/sonde/SKILL.md)).
 
 ## Good to know
 

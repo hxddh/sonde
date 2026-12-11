@@ -31,6 +31,7 @@ The contract starts at 19.0 (D-138). A break comes only in a major, in the major
 | `sonde bucket size -f json` | [bucket-size](schemas/bucket-size.schema.json) |
 | `sonde bucket uploads -f json` | [bucket-uploads](schemas/bucket-uploads.schema.json) |
 | `sonde layout -f json` | [layout](schemas/layout.schema.json) |
+| Any command's `-f json` that failed (since 36.0) | [error](schemas/error.schema.json) |
 
 ## Not stable
 
@@ -65,7 +66,15 @@ Within a major:
   flag's value sonde cannot take is 64, not 70; `show --app` not opened and an endpoint not saved are 70, not 1 and 64.
 36.0: `run --verdict` exits 6 when the program failed, not its own status, which collided with 1, 3 and 5; the
 calibration's `verdict` is never `unknown` (the second run is judged against `check`'s room, `provisional`); identity
-rules 7: `obs.serial` is one finding a loop, `obs.serial|<shape of key>|<read, write>`.)
+rules 7: `obs.serial` is one finding a loop, `obs.serial|<shape of key>|<read, write>`. `show -f json` is what an
+agent acts on: `operationsTotal`, `waiting`, `cost`, `month`, `time`, `tail`, `headroom`, `ledger`, `whatIf`, `signals`,
+a diagnosis's `text`, `also`, `savingText`, `basis`, `simulated` and `atOnce`, and the run header's `format`, `version`,
+`sonde`, `url`, `region`, `pathStyle`, `caFile`, `tls`, `policy` and `programStart` only with `--all`; a diagnosis's own
+`at` and `fix` are gone (its members' say each), a caller's `place` too when it has `file` and `line`; one line when
+stdout is not a terminal. `verify` has `--verdict` and a data or config directory that is not the platform's. A failed
+command with `-f json` writes [error](schemas/error.schema.json) on stdout, not text on stderr. `run` with no store
+named nor configured, from a script, is refused (64), not sent where an AWS SDK would go. A run's `command` is kept
+with its secrets hidden, as `share` hid them.)
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

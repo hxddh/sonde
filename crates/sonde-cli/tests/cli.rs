@@ -1192,21 +1192,40 @@ fn show_json_is_lean_and_each_diagnosis_names_what_to_change_and_where() {
     assert_eq!(j["verify"], "sonde run --demo");
     let d = &j["diagnoses"][0];
     assert_eq!(d["kind"], "obs.headget", "{d}");
+    // each member says what, where and its fix; the headline's not twice
+    // (36.0: also as the diagnosis's `text`, `at` and `fix`)
+    let m = &d["members"][0];
     assert!(
-        d["text"]
+        m["text"]
             .as_str()
             .is_some_and(|t| t.contains("checked with HEAD")),
         "{d}"
     );
-    assert_eq!(d["at"][0]["file"], "export.py", "{d}");
-    assert!(d["at"][0]["line"].as_u64().is_some(), "{d}");
-    assert_eq!(d["at"][0]["function"], "read_reports", "{d}");
-    assert_eq!(d["fix"]["sdk"], "python", "{d}");
-    assert!(d["fix"]["code"].is_string(), "{d}");
-    assert!(
-        d["savesMs"].is_number() && d["savingText"].is_string(),
-        "{d}"
-    );
+    assert_eq!(m["at"][0]["file"], "export.py", "{d}");
+    assert!(m["at"][0]["line"].as_u64().is_some(), "{d}");
+    assert_eq!(m["at"][0]["function"], "read_reports", "{d}");
+    assert!(m["at"][0].get("place").is_none(), "{d}");
+    assert_eq!(m["fix"]["sdk"], "python", "{d}");
+    assert!(m["fix"]["code"].is_string(), "{d}");
+    assert!(d["savesMs"].is_number(), "{d}");
+    for gone in ["text", "at", "fix", "savingText", "also", "simulated"] {
+        assert!(d.get(gone).is_none(), "{gone}: {d}");
+    }
+    // the figures behind the app's panes, and how it was recorded, are --all's
+    for gone in [
+        "signals",
+        "waiting",
+        "time",
+        "ledger",
+        "whatIf",
+        "cost",
+        "operationsTotal",
+    ] {
+        assert!(j.get(gone).is_none(), "{gone}: {text}");
+    }
+    assert!(j["run"].get("url").is_none(), "{}", j["run"]);
+    // compact on a pipe: one line
+    assert_eq!(text.trim_end().lines().count(), 1, "{text}");
     // no join to make: the findings, their places and display phrases are --all's
     for gone in ["findings", "serial", "saving", "rest"] {
         assert!(d.get(gone).is_none(), "{gone}: {d}");
@@ -1223,8 +1242,14 @@ fn show_json_is_lean_and_each_diagnosis_names_what_to_change_and_where() {
             .iter()
             .all(|d| d["level"] == "warn" || d["level"] == "info")
     );
-    // a program's first run: nothing to compare
+    // a program's first run: nothing to compare, and where sonde looked
     assert!(j["since"].is_null(), "{}", j["since"]);
+    assert!(
+        j["sinceMissing"]
+            .as_str()
+            .is_some_and(|w| w.starts_with("no run before of this program in ")),
+        "{text}"
+    );
     // a time to a tenth of a millisecond, a figure to six digits
     fn walk(v: &serde_json::Value, key: &str, out: &mut Vec<String>) {
         match v {
@@ -1326,7 +1351,7 @@ fn a_run_recorded_with_o_has_its_lines_read_while_it_is_the_file_it_wrote() {
             &["show", file.to_str().unwrap(), "-f", "json"],
         )))
         .unwrap();
-        j["diagnoses"][0]["at"][0]["code"]
+        j["diagnoses"][0]["members"][0]["at"][0]["code"]
             .as_str()
             .map(str::to_string)
     };
@@ -1640,7 +1665,7 @@ fn what_a_command_cannot_do_is_said_with_what_does_it() {
     let o = sonde(t.path(), &["run", "--", "true"]);
     let e = stderr(&o);
     assert!(
-        e.contains("sonde endpoints add ID URL") && e.contains("--url URL --path-style"),
+        e.contains("sonde endpoints add") && e.contains("--url URL") && e.contains("--demo"),
         "{e}"
     );
     // a time on the command line reads as sonde.toml's does (of a run on a
@@ -1829,11 +1854,12 @@ fn run_of(dirs: &Path, name: &str, command: &str, created: &str) -> std::path::P
     file
 }
 
-/// With nothing configured, a recording goes where an AWS SDK would: the
-/// default credential chain and region, said; without credentials either,
-/// the usage error says both ways.
+/// With nothing configured and no store named, a recording from a script
+/// (no terminal on stdin or stdout: an agent, CI) is refused, never sent to
+/// the AWS account the default chain finds (36.0; on a terminal it goes there,
+/// said); with `-f json` on another command, its error as JSON.
 #[test]
-fn with_no_endpoint_a_run_goes_where_the_aws_default_chain_says() {
+fn with_no_endpoint_a_run_from_a_script_is_refused_and_names_the_stores() {
     let t = tempfile::tempdir().unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
         .args(["run", "--", "true"])
@@ -1843,23 +1869,23 @@ fn with_no_endpoint_a_run_goes_where_the_aws_default_chain_says() {
         .env("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
         .env("AWS_SECRET_ACCESS_KEY", "secret")
         .env("AWS_REGION", "eu-west-1")
+        .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
-    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
-    assert!(
-        stderr(&o).contains(
-            "no endpoint configured: the AWS default credentials and region eu-west-1 (AWS_REGION) → https://s3.eu-west-1.amazonaws.com"
-        ),
-        "{}",
-        stderr(&o)
-    );
-    let o = sonde(t.path(), &["run", "--", "true"]);
     assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
-    assert!(
-        stderr(&o).contains("no credentials found"),
-        "{}",
-        stderr(&o)
-    );
+    let e = stderr(&o);
+    for named in ["--demo", "-e NAME", "--url URL"] {
+        assert!(e.contains(named), "{named}: {e}");
+    }
+    // a store named: recorded as before
+    let o = sonde(t.path(), &["run", "--demo", "--", "true"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    // the same refusal's kind, as JSON, where JSON is asked for
+    let o = sonde(t.path(), &["show", "none.sonde", "-f", "json"]);
+    assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
+    let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(j["error"]["code"], "no-such-run", "{j}");
+    assert!(j["error"]["hint"].is_string(), "{j}");
 }
 
 /// A run of no request is a program whose S3 client went around sonde:
@@ -2091,8 +2117,11 @@ fn show_since_says_the_kinds_it_leaves_out_and_waiting_as_show_does() {
         &["show", "b", "--since", "a", "-f", "json"],
     )))
     .unwrap();
-    let shown: serde_json::Value =
-        serde_json::from_str(&stdout(&sonde(t.path(), &["show", "a", "-f", "json"]))).unwrap();
+    let shown: serde_json::Value = serde_json::from_str(&stdout(&sonde(
+        t.path(),
+        &["show", "a", "--all", "-f", "json"],
+    )))
+    .unwrap();
     let kinds = shown["waiting"]["byKind"].as_array().unwrap();
     for g in json["since"]["change"]["groups"].as_array().unwrap() {
         let s = kinds
@@ -2233,7 +2262,7 @@ fn show_writes_only_what_failed_as_json_too_and_the_ends_of_a_long_run() {
     // the requests only when asked for
     let lean: serde_json::Value =
         serde_json::from_str(&stdout(&sonde(t.path(), &["show", out, "-f", "json"]))).unwrap();
-    assert!(lean.get("requests").is_none() && lean["operationsTotal"].is_number());
+    assert!(lean.get("requests").is_none() && lean["diagnoses"].is_array());
     // its operations every one with --all
     let whole: serde_json::Value = serde_json::from_str(&stdout(&sonde(
         t.path(),
@@ -3889,8 +3918,11 @@ fn an_imported_logs_what_if_says_no_waiting_it_does_not_know() {
         .unwrap_or_else(|| panic!("{shown}"));
     assert_eq!(line, "    saving: 8 fewer requests (50% of the run)");
     assert!(!shown.contains(" ms of "), "{shown}");
-    let j: serde_json::Value =
-        serde_json::from_str(&stdout(&sonde(t.path(), &["show", s, "-f", "json"]))).unwrap();
+    let j: serde_json::Value = serde_json::from_str(&stdout(&sonde(
+        t.path(),
+        &["show", s, "--all", "-f", "json"],
+    )))
+    .unwrap();
     assert!(j["whatIf"]["waitingMs"].is_null(), "{}", j["whatIf"]);
     assert_eq!(j["whatIf"]["requests"], serde_json::json!([16, 8]));
 }
@@ -4239,6 +4271,9 @@ fn prune_keeps_a_run_still_being_recorded() {
 fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().canonicalize().unwrap();
+    // (36.0: with `--verdict`, and the data directory, not the platform's)
+    let tail = format!(" --verdict --data-dir {} -- ", dir.join("data").display());
+    let v = |s: &str| s.replace(" -- ", &tail);
     let newest = |n: usize| {
         let mut runs: Vec<_> = std::fs::read_dir(dir.join("data/runs"))
             .unwrap()
@@ -4284,7 +4319,7 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
     let h = header(&newest(1));
     assert_eq!(
         h["verify"],
-        "sonde run --url http://127.0.0.1:9/ --tls -- true"
+        v("sonde run --url http://127.0.0.1:9/ --tls -- true")
     );
     assert_eq!((&h["tls"], &h["policy"]), (&true.into(), &"allow".into()));
     assert!(
@@ -4313,10 +4348,10 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
     let verify = h["verify"].as_str().unwrap().to_string();
     assert_eq!(
         verify,
-        format!(
+        v(&format!(
             "sonde run --url http://127.0.0.1:9/ --path-style --ca-file '{}' --policy no-delete --tls -- true",
             ca.display()
-        )
+        ))
     );
     assert_eq!(
         (&h["pathStyle"], &h["caFile"], &h["tls"], &h["policy"]),
@@ -4342,7 +4377,8 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
         .no_aws(&dir)
         .output()
         .unwrap();
-    assert_eq!(o.status.code(), Some(0), "{again}: {}", stderr(&o));
+    // (the program sends nothing: not told, 5)
+    assert_eq!(o.status.code(), Some(5), "{again}: {}", stderr(&o));
     let third = header(&newest(3));
     for field in ["pathStyle", "caFile", "tls", "policy", "verify", "url"] {
         assert_eq!(third[field], h[field], "{field}");
@@ -4354,7 +4390,10 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
     record(&["--url", "http://127.0.0.1:9", "run", "--", "true"]);
     let h = header(&newest(4));
     assert_eq!(h["policy"], "read-only");
-    assert_eq!(h["verify"], "sonde run --url http://127.0.0.1:9/ -- true");
+    assert_eq!(
+        h["verify"],
+        v("sonde run --url http://127.0.0.1:9/ -- true")
+    );
     record(&[
         "--url",
         "http://127.0.0.1:9",
@@ -4366,7 +4405,7 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
     ]);
     assert_eq!(
         header(&newest(5))["verify"],
-        "sonde run --url http://127.0.0.1:9/ --policy allow -- true"
+        v("sonde run --url http://127.0.0.1:9/ --policy allow -- true")
     );
     std::fs::remove_file(dir.join("sonde.toml")).unwrap();
 
@@ -4392,7 +4431,7 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
         let beside = dir.join("old-2.sonde");
         assert_eq!(
             j["verify"].as_str().unwrap(),
-            verify.replace(" -- ", &format!(" -o {} -- ", beside.display()))
+            v(verify).replace(" --verdict", &format!(" -o {} --verdict", beside.display()))
         );
     }
 
@@ -4416,7 +4455,10 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
         assert_eq!(
             j["verify"],
             // (recorded under allow: a run with a fault takes no-delete by itself)
-            format!("sonde run --url http://127.0.0.1:9/ --policy allow --fault {fault} -- true"),
+            format!(
+                "sonde run --url http://127.0.0.1:9/ --policy allow --fault {fault} --data-dir {} -- true",
+                dir.join("data").display()
+            ),
             "{}",
             stderr(&o)
         );
@@ -4481,7 +4523,7 @@ fn a_run_written_elsewhere_is_in_its_programs_history_and_verify_writes_beside_i
     );
     // (quoted where the shell would need it: a Windows path)
     assert!(
-        verify.contains("job2.sonde -- ") || verify.contains("job2.sonde\" -- "),
+        verify.contains("job2.sonde --verdict ") || verify.contains("job2.sonde\" --verdict "),
         "{verify}"
     );
     // again, into the runs folder: the run written elsewhere is the one before
@@ -4948,7 +4990,7 @@ fn show_reads_a_callers_line_only_from_source_inside_the_folder_the_run_ran_in()
     let first_place = |run: &str| -> serde_json::Value {
         let j: serde_json::Value =
             serde_json::from_str(&stdout(&sonde(t.path(), &["show", run, "-f", "json"]))).unwrap();
-        j["diagnoses"][0]["at"][0].clone()
+        j["diagnoses"][0]["members"][0]["at"][0].clone()
     };
     // source inside the folder: its line is read, as before
     let inside = crafted("inside.sonde", &project, "etl/export.py");
@@ -5180,7 +5222,7 @@ fn the_comment_folds_the_fix_and_its_verdict_and_tightens_a_budget_bettered() {
     assert!(fold.contains("`job.py:"), "{fold}");
     assert!(fold.contains("```python\n"), "{fold}");
     assert!(fold.contains("s3.get_object("), "{fold}");
-    assert!(fold.contains("sonde run --verdict -e demo -- "), "{fold}");
+    assert!(fold.contains("sonde run -e demo --verdict -- "), "{fold}");
     assert!(!fold.contains(" -o "), "{fold}");
     assert!(!worse.contains("Tighten the budget"), "{worse}");
     let better = md(&["check", "fixed.sonde", "--baseline", "unfixed.sonde"]);

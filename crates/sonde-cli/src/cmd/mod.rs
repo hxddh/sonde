@@ -21,20 +21,39 @@ use sonde_core::{CredentialSource, EndpointConfig, Paths, Sonde, Vendor};
 use crate::Cli;
 
 /// A mistake in the command or in a file sonde is configured by
-/// (`sonde.toml`): exit 64, not the 70 of an operation that failed.
+/// (`sonde.toml`): exit 64, not the 70 of an operation that failed. `code`
+/// and `hint` are what `-f json` writes of it ([`Coded`]).
 #[derive(Debug)]
-pub struct Usage(pub String);
+pub struct Usage {
+    pub text: String,
+    pub code: &'static str,
+    pub hint: Option<String>,
+}
 
 impl std::fmt::Display for Usage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
 impl std::error::Error for Usage {}
 
 pub fn usage(msg: impl Into<String>) -> anyhow::Error {
-    anyhow::Error::new(Usage(msg.into()))
+    usage_as("usage", msg, None::<String>)
+}
+
+/// A usage error (64) of its own kind: `code`, a stable slug, and what to
+/// do instead (`hint`), as `-f json` writes them.
+pub fn usage_as(
+    code: &'static str,
+    msg: impl Into<String>,
+    hint: Option<impl Into<String>>,
+) -> anyhow::Error {
+    anyhow::Error::new(Usage {
+        text: msg.into(),
+        code,
+        hint: hint.map(Into::into),
+    })
 }
 
 /// A file given to read that is not what it should be (a run with a
@@ -53,6 +72,96 @@ impl std::error::Error for BadData {}
 
 pub fn bad_data(msg: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(BadData(msg.into()))
+}
+
+/// An operation that failed (70) of a kind `-f json` names (`cannot-start`).
+#[derive(Debug)]
+pub struct Failed {
+    pub text: String,
+    pub code: &'static str,
+    pub hint: Option<String>,
+}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for Failed {}
+
+/// An error as `-f json` writes it on stdout (`{"error": {…}}`,
+/// docs/schemas/error.schema.json): a stable `code`, the `message` stderr
+/// says, and a `hint`, what to do instead. 36.0.
+pub struct Coded {
+    pub code: &'static str,
+    pub message: String,
+    pub hint: String,
+}
+
+impl Coded {
+    pub fn new(code: &'static str, message: impl Into<String>, hint: Option<String>) -> Coded {
+        let hint = hint.unwrap_or_else(|| {
+            match code {
+                "bad-flag" | "usage" => "`sonde help <command>` lists its flags",
+                "no-such-run" | "no-run" => "`sonde runs` lists the runs; record one with `sonde run -o r.sonde -- <command>`",
+                "not-a-run" | "bad-data" => "give a file `sonde run` or `sonde import` wrote",
+                "refused" => "sonde refused before anything was changed: read the message",
+                _ => "read the message: the operation failed (connection, credentials, permissions)",
+            }
+            .to_string()
+        });
+        Coded {
+            code,
+            message: message.into(),
+            hint,
+        }
+    }
+
+    /// What an error the commands return is, as `-f json` writes it, with
+    /// the exit code it ends sonde with.
+    pub fn of(e: &anyhow::Error, refused: bool) -> (Coded, i32) {
+        let text = format!("{e:#}");
+        if let Some(u) = e.downcast_ref::<Usage>() {
+            return (Coded::new(u.code, text, u.hint.clone()), 64);
+        }
+        if e.downcast_ref::<BadData>().is_some() {
+            return (Coded::new("not-a-run", text, None), 65);
+        }
+        if let Some(f) = e.downcast_ref::<Failed>() {
+            return (Coded::new(f.code, said(&text), f.hint.clone()), 70);
+        }
+        if refused {
+            return (Coded::new("refused", said(&text), None), 77);
+        }
+        (Coded::new("failed", said(&text), None), 70)
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "error": {"code": self.code, "message": self.message, "hint": self.hint}
+        })
+    }
+}
+
+/// Whether the command line asks for JSON (`-f json`, `--format json`,
+/// `-fjson`, `--format=json`), read before `--` (what follows is the
+/// program's): its errors are then written as JSON on stdout too.
+pub fn asks_json(args: &[String]) -> bool {
+    let mut it = args.iter().skip(1).take_while(|a| *a != "--");
+    while let Some(a) = it.next() {
+        let value = match a.as_str() {
+            "-f" | "--format" => it.next().map(String::as_str),
+            _ => a
+                .strip_prefix("--format=")
+                .or_else(|| a.strip_prefix("-f="))
+                .or_else(|| a.strip_prefix("-f").filter(|v| !v.is_empty())),
+        };
+        if value == Some("json") {
+            return true;
+        }
+    }
+    false
 }
 
 /// An error as the CLI says it: where sonde's own text points at the app
@@ -157,9 +266,15 @@ pub fn endpoint(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
     builtin_if_named(s, given)?;
     if let Some(e) = given {
         if s.endpoint_config(e).is_none() {
-            return Err(usage(format!(
-                "no endpoint {e:?}: `sonde endpoints list` shows the configured ones, --url adds one for this run, `-e demo` is the built-in store"
-            )));
+            return Err(usage_as(
+                "no-such-endpoint",
+                format!(
+                    "no endpoint {e:?}: `sonde endpoints list` shows the configured ones, --url adds one for this run, `-e demo` is the built-in store"
+                ),
+                Some(
+                    "`sonde endpoints list` shows the configured ones; `--demo` is the built-in store",
+                ),
+            ));
         }
         return Ok(e.to_string());
     }
@@ -169,10 +284,14 @@ pub fn endpoint(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
     let all = s.endpoints();
     match all.len() {
         1 => Ok(all[0].id.clone()),
-        0 => Err(usage(format!(
-            "no endpoint configured: add one with `sonde endpoints add ID URL` (kept in {}), or name one for this run with `--url URL --path-style`",
-            s.paths().config_file().display()
-        ))),
+        0 => Err(usage_as(
+            "no-endpoint",
+            format!(
+                "no endpoint configured: add one with `sonde endpoints add ID URL` (kept in {}), or name one for this run with `--url URL --path-style`",
+                s.paths().config_file().display()
+            ),
+            Some(NAME_A_STORE),
+        )),
         _ => Err(usage(format!(
             "several endpoints configured: pass --endpoint ({})",
             all.iter()
@@ -223,12 +342,20 @@ pub async fn endpoint_to_record(s: &Sonde, given: Option<&str>) -> anyhow::Resul
             );
             Ok(AWS_DEFAULT.into())
         }
-        Err(why) => Err(usage(format!(
-            "no endpoint configured, and the AWS default chain: {why}. Add an endpoint with `sonde endpoints add ID URL` (kept in {}), or name one for this run with `--url URL --path-style`; or try sonde with no account on its built-in store: `sonde run --demo`, `-e demo`",
-            s.paths().config_file().display()
-        ))),
+        Err(why) => Err(usage_as(
+            "no-endpoint",
+            format!(
+                "no endpoint configured, and the AWS default chain: {why}. Add an endpoint with `sonde endpoints add ID URL` (kept in {}), or name one for this run with `--url URL --path-style`; or try sonde with no account on its built-in store: `sonde run --demo`, `-e demo`",
+                s.paths().config_file().display()
+            ),
+            Some(NAME_A_STORE),
+        )),
     }
 }
+
+/// What a command with no store to talk to is told to give: the ways to
+/// name one.
+pub const NAME_A_STORE: &str = "name the store: `--demo` (the built-in store, no account), `-e NAME` (a configured endpoint: `sonde endpoints add`), or `--url URL` (`--url https://s3.us-east-1.amazonaws.com` for AWS, credentials from its default chain)";
 
 /// The endpoint id a recording with nothing configured goes to
 /// ([`endpoint_to_record`]).

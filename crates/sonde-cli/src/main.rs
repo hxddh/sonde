@@ -200,7 +200,7 @@ fn grouped(cmd: clap::Command) -> clap::Command {
         }
     }
     help.push_str(
-        "\nFor coding agents: sonde run -o r.sonde -- <command>, then sonde show r.sonde -f json\n(the fields and exit codes: https://github.com/hxddh/sonde/blob/main/docs/agents.md)\n",
+        "\nFor coding agents: sonde run --demo -o r.sonde -- <command>, then sonde show r.sonde -f json;\nmake every member's fix of diagnoses[0] at its at[], then run its verify\n(the fields and exit codes: https://github.com/hxddh/sonde/blob/main/docs/agents.md)\n",
     );
     help.push_str("\nOptions:\n{options}");
     scoped(cmd.help_template(help))
@@ -272,11 +272,26 @@ fn main() -> ExitCode {
     let parsed = grouped(Cli::command())
         .try_get_matches()
         .and_then(|m| Cli::from_arg_matches(&m));
+    // asked for JSON: its errors are JSON on stdout too (36.0)
+    let json = cmd::asks_json(&std::env::args().collect::<Vec<_>>());
     let cli = match parsed {
         Ok(c) => c,
         Err(e) => {
             let _ = e.print();
-            return ExitCode::from(if e.use_stderr() { 64 } else { 0 });
+            if !e.use_stderr() {
+                return ExitCode::SUCCESS;
+            }
+            if json {
+                let text = e.render().to_string();
+                let message = text
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .trim_start_matches("error: ")
+                    .to_string();
+                output::print_json(&cmd::Coded::new("bad-flag", message, None).json());
+            }
+            return ExitCode::from(64);
         }
     };
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -288,6 +303,9 @@ fn main() -> ExitCode {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("sonde: {e}");
+                if json {
+                    output::print_json(&cmd::Coded::new("usage", e, None).json());
+                }
                 return 64;
             }
         };
@@ -304,18 +322,25 @@ fn main() -> ExitCode {
             Command::Endpoints(a) => cmd::endpoints::run(&sonde, &cli, a).await,
             Command::DemoJob { file } => cmd::demo::job(file).await,
         };
-        match code {
-            Ok(c) => c,
+        let e = match code {
+            Ok(c) => return c,
+            Err(e) => e,
+        };
+        // the same, as JSON on stdout, when JSON was asked for
+        let refused = e
+            .downcast_ref::<s3raw::S3Error>()
+            .is_some_and(|s3| s3.kind == s3raw::ErrorKind::Refused);
+        let (coded, exit) = cmd::Coded::of(&e, refused);
+        if json {
+            output::print_json(&coded.json());
+        }
+        match e {
             // a mistake in the command or in sonde.toml: 64, as the docs say
-            Err(e) if e.downcast_ref::<cmd::Usage>().is_some() => {
+            e if exit == 64 || exit == 65 => {
                 eprintln!("sonde: {e:#}");
-                64
+                exit
             }
-            Err(e) if e.downcast_ref::<cmd::BadData>().is_some() => {
-                eprintln!("sonde: {e:#}");
-                65
-            }
-            Err(e) => {
+            e => {
                 eprintln!("sonde: {}", cmd::said(&format!("{e:#}")));
                 if let Some(s3) = e.downcast_ref::<s3raw::S3Error>() {
                     if let Some(id) = s3.record_id

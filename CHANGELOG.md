@@ -5,8 +5,8 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 ## [36.0.0] - unreleased
 
 Truth: what sonde says of a run, and what it exits with, is what the run shows. A major: `run --verdict` exits 6 when
-the program failed, the calibration is never `unknown`, and `obs.serial` is one finding a loop (identity rules 7);
-[contract](docs/contract.md#versions).
+the program failed, the calibration is never `unknown`, `obs.serial` is one finding a loop (identity rules 7), and
+`show -f json` holds what an agent acts on (the rest with `--all`); [contract](docs/contract.md#versions).
 
 ### Changed
 
@@ -37,6 +37,20 @@ the program failed, the calibration is never `unknown`, and `obs.serial` is one 
 - **CI**: The advisory database, Maven Central and MinIO checks run nightly; macOS and Windows unit tests run on main
   and nightly. `scripts/check.sh quick|app|full` runs the checks in one command.
 
+- **For agents, `show -f json` is a quarter of the size**: what an agent acts on (`run`, `summary`, `limit`,
+  `diagnoses` with each member's `at` and `fix`, `since`, `verify`, `trials`); timings, cost, signals and the
+  rest with `--all`. A diagnosis no longer repeats its first member's `at` and `fix`. One line when stdout is not a
+  terminal. One rule, said in the help, `llms.txt` and `docs/agents.md`: make every member's fix of `diagnoses[0]`.
+- **`verify` is complete**: it has `--verdict`, and `--data-dir`/`--config-dir` when not the platform's. When there
+  is no run before, `sinceMissing` (and `run`'s text) says why: `no run before of this program in <runs folder>`.
+- **Errors as JSON**: with `-f json`, a failed command writes `{"error": {"code", "message", "hint"}}` on stdout with
+  its exit code ([error](docs/schemas/error.schema.json)).
+- **`run` from a script names its store**: with no endpoint configured or given and no terminal, it is refused (64),
+  naming `--demo`, `-e NAME` and `--url URL`; at a terminal it still goes where an AWS SDK would.
+- **The run before is found beside a run written with `-o`**, when the data directory has none.
+- **A run's command is kept with its secrets hidden**, as `share` hides them.
+- **An agent skill**: `.agents/skills/sonde/SKILL.md`, the loop in one page.
+
 ### Fixed
 
 - **Each request gone is credited once**: a key read again and HEAD before GET no longer both claim its HEADs
@@ -47,6 +61,9 @@ the program failed, the calibration is never `unknown`, and `obs.serial` is one 
   where the lines are known.
 - **Fix snippets compile**: JavaScript fixes carry their imports and no `p-limit`; `obs.connections` has fixes for
   Java, Go, JavaScript and Rust.
+- **A million requests within their memory again**: 36.0's `obs.rmw` and `obs.serial` had taken the peak to 400 MiB;
+  now 352 MiB.
+- **`show.schema.json`**: a step's `format` names every table format sonde reads (Delta, Lance, Hudi, Paimon too).
 
 ### 中文
 
@@ -73,6 +90,19 @@ the program failed, the calibration is never `unknown`, and `obs.serial` is one 
 - 变更（CI）：发布即晋升：CI 对该提交的运行中决定性任务全部通过即可发布，有失败则立即拒绝并列出任务名，最多等待一小时，从不等待信息性任务。决定性任务只在 `ci.yml` 的 `decisive.needs` 中定义。
 - 变更（CI）：截图不再阻止合并：巡览只作记录（main 上跑 Linux，夜间跑全部平台），附变化报告。新增布局测试，在宽窗口和最小窗口、中英文下检查巡览的每一站：不超出窗口、文字不被截断、按钮不重叠、图表有绘制空间。
 - 变更（CI）：漏洞公告库、Maven Central 和 MinIO 的检查改为夜间运行；macOS 和 Windows 单元测试在 main 推送和夜间运行。`scripts/check.sh quick|app|full` 一条命令完成检查。
+- 变更（面向智能体）：`show -f json` 缩小到原来的四分之一：只含智能体要据以行动的内容（`run`、`summary`、`limit`、带每个成员 `at` 与
+  `fix` 的 `diagnoses`、`since`、`verify`、`trials`）；耗时、费用、信号等其余内容需加 `--all`。诊断不再重复其首个成员的 `at` 与
+  `fix`。标准输出不是终端时输出为一行。帮助、`llms.txt` 与 `docs/agents.md` 只说一条规则：完成 `diagnoses[0]` 每个成员的修复。
+- 变更：`verify` 完整可用：带 `--verdict`，数据目录或配置目录不是平台默认时带上 `--data-dir`/`--config-dir`。没有上一次运行时，
+  `sinceMissing`（以及 `run` 的文本）说明原因：`no run before of this program in <runs folder>`。
+- 变更：带 `-f json` 的命令失败时，在标准输出写出 `{"error": {"code", "message", "hint"}}`，退出码不变。
+- 变更：从脚本运行 `run`（没有终端）且未配置或指定端点时拒绝执行（64），并列出 `--demo`、`-e NAME` 与 `--url URL`；在终端中仍按
+  AWS SDK 的默认方式连接。
+- 变更：数据目录中没有上一次运行时，到 `-o` 写出的运行旁边查找。
+- 变更：运行中保存的命令隐去其中的密钥，与 `share` 相同。
+- 变更：新增智能体技能文件 `.agents/skills/sonde/SKILL.md`，一页说明修复循环。
+- 修复：一百万个请求重新回到内存预算之内：36.0 的 `obs.rmw` 与 `obs.serial` 曾使峰值达到 400 MiB，现为 352 MiB。
+- 修复：`show.schema.json` 中步骤的 `format` 列出 sonde 读取的所有表格式（也包括 Delta、Lance、Hudi、Paimon）。
 
 ## [35.1.0] - 2026-12-09
 

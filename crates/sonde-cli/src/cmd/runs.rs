@@ -205,14 +205,23 @@ pub fn resolve(s: &Sonde, f: &PathBuf) -> PathBuf {
 pub fn open(s: &Sonde, f: &PathBuf) -> anyhow::Result<(PathBuf, sonde_analysis::run::RunFile)> {
     let file = resolve(s, f);
     if !file.exists() {
-        return Err(super::usage(format!(
-            "no run {}: not a file, and not a name in {} (`sonde runs` lists them)",
-            f.display(),
-            s.paths().runs().display()
-        )));
+        return Err(no_such_run(s, f));
     }
     let run = read(&file, sonde_analysis::run::Keep::All)?;
     Ok((file, run))
+}
+
+/// A run named that is not there (64): said with where it was looked for.
+pub(super) fn no_such_run(s: &Sonde, f: &std::path::Path) -> anyhow::Error {
+    super::usage_as(
+        "no-such-run",
+        format!(
+            "no run {}: not a file, and not a name in {} (`sonde runs` lists them)",
+            f.display(),
+            s.paths().runs().display()
+        ),
+        Some("`sonde runs` lists the runs by name; or give the path of a .sonde file"),
+    )
 }
 
 /// A run's file read: one that is not a run is bad data (65), one
@@ -243,11 +252,7 @@ pub fn open_lean(
 ) -> anyhow::Result<(PathBuf, sonde_analysis::run::RunFile)> {
     let file = resolve(s, f);
     if !file.exists() {
-        return Err(super::usage(format!(
-            "no run {}: not a file, and not a name in {} (`sonde runs` lists them)",
-            f.display(),
-            s.paths().runs().display()
-        )));
+        return Err(no_such_run(s, f));
     }
     let run = read(&file, sonde_analysis::run::Keep::Analysis)?;
     Ok((file, run))

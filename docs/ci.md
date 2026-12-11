@@ -57,7 +57,7 @@ the repository's secrets (`env:`), and any other secret is written `…`, to rep
 | Input | Default | |
 |---|---|---|
 | `run` | (required) | The command, as typed; with shell syntax it is run by bash (`bash -c`). A folder goes in `working-directory`, not `cd x &&`: the annotations' file paths are taken from where the command starts. The run kept as the artifact `artifact` holds the command as typed, the program's output and its folder, as any run does ([security](security.md#what-a-recorded-program-may-do)): a secret goes in `env:`, not in the command. |
-| `run-args` | | `sonde run` flags: `--url`, `--region`, `--path-style`, `--policy no-delete`, `--demo`, `--trial` (the check fails a trial that broke; the program's exit stays its clean run's). Words as a shell splits them (`'…'`, `"…"`, `\`), nothing run or expanded (`$VAR`, `$(…)` are text). |
+| `run-args` | | `sonde run` flags: `--url`, `--region`, `--path-style`, `--policy no-delete`, `--demo`, `--trial` (the check fails a trial that broke; the program's exit stays its clean run's). Name the store (`--url`, `-e`, `--demo`): with none, and no endpoint configured, the run is refused (64). Words as a shell splits them (`'…'`, `"…"`, `\`), nothing run or expanded (`$VAR`, `$(…)` are text). |
 | `name` | | The program's name (else `[program] name` in `sonde.toml` for the program it `runs`, else what the command runs). |
 | `check-args` | | `sonde check` flags: `--tolerance 5`, `--max-requests N`. Words as `run-args`'. |
 | `config` | found upward | `sonde.toml`. |

@@ -345,6 +345,11 @@ fn holds(name: &str, doc: &Value) {
 /// now and then (a loaded runner's requests fall otherwise): held or not.
 const UNEXERCISED: &[(&str, &str, &str)] = &[
     (
+        "show",
+        "/$defs/caller/properties/place",
+        "a caller that is no place in code (an imported log's requester) is said only of a finding of an imported log, and no log imported here has one; callers.rs's tests read such a place",
+    ),
+    (
         "check-init",
         "/properties/secrets",
         "`sonde run`'s command is its words, never a variable set before them (the app's can be): program.rs's ci_command tests hold it",
@@ -868,7 +873,7 @@ async fn every_json_output_is_as_its_schema_says() {
             .flush()
             .unwrap();
         let c = custom.to_str().unwrap();
-        let shown = b.json(&["show", c, "-f", "json"], 0).await;
+        let shown = b.json(&["show", c, "--all", "-f", "json"], 0).await;
         for (field, value) in [
             ("pathStyle", Value::Bool(true)),
             ("caFile", Value::String("/etc/ssl/store.pem".into())),
@@ -921,7 +926,7 @@ async fn every_json_output_is_as_its_schema_says() {
         w.flush().unwrap();
         drop(w);
         let t = timed.to_str().unwrap();
-        let shown = b.json(&["show", t, "-f", "json"], 0).await;
+        let shown = b.json(&["show", t, "--all", "-f", "json"], 0).await;
         assert_eq!(
             shown["summary"]["beforeFirstMs"], 400.0,
             "{}",
@@ -977,7 +982,7 @@ async fn every_json_output_is_as_its_schema_says() {
         w.flush().unwrap();
         drop(w);
         let shown = b
-            .json(&["show", even.to_str().unwrap(), "-f", "json"], 0)
+            .json(&["show", even.to_str().unwrap(), "--all", "-f", "json"], 0)
             .await;
         assert_eq!(shown["limit"]["second"], "throttled", "{}", shown["limit"]);
         assert_eq!(shown["tail"]["newConnections"], 5, "{}", shown["tail"]);
@@ -1000,7 +1005,7 @@ async fn every_json_output_is_as_its_schema_says() {
         let (_, run) = sonde_analysis::import::import(&text, "quiet").unwrap();
         sonde_analysis::import::save(&run, &q).unwrap();
         let q = q.to_str().unwrap();
-        let shown = b.json(&["show", q, "-f", "json"], 0).await;
+        let shown = b.json(&["show", q, "--all", "-f", "json"], 0).await;
         assert!(shown["whatIf"].is_null(), "{}", shown["whatIf"]);
         // a log's time is no program's: no time account
         assert!(shown["time"].is_null(), "{}", shown["time"]);
@@ -1033,7 +1038,7 @@ async fn every_json_output_is_as_its_schema_says() {
         let f = b.path("failing.sonde");
         sonde_analysis::import::save(&run, &f).unwrap();
         let f = f.to_str().unwrap();
-        let shown = b.json(&["show", f, "-f", "json"], 0).await;
+        let shown = b.json(&["show", f, "--all", "-f", "json"], 0).await;
         holds("show", &shown);
         let get = shown["waiting"]["byKind"]
             .as_array()
@@ -1088,7 +1093,9 @@ async fn every_json_output_is_as_its_schema_says() {
         holds("show-by", &split);
         // a log's month, at the rate of its span; and who sent its requests
         assert_eq!(split["run"]["wholeSeconds"], true, "{}", split["run"]);
-        let all = b.json(&["show", k, "--requests", "-f", "json"], 0).await;
+        let all = b
+            .json(&["show", k, "--all", "--requests", "-f", "json"], 0)
+            .await;
         assert!(
             all["requests"][0]["requester"].is_string(),
             "{}",
@@ -1186,9 +1193,10 @@ async fn every_json_output_is_as_its_schema_says() {
             .collect();
         let identities: Vec<&Value> = d["identities"].as_array().unwrap().iter().collect();
         assert_eq!(members, identities, "{d}");
-        assert_eq!(d["members"][0]["fix"], d["fix"], "{d}");
+        // the headline's lines and fix are its first member's, said once (36.0)
+        assert!(d.get("fix").is_none() && d.get("at").is_none(), "{d}");
     }
-    assert!(summary["time"]["wallMs"].is_number(), "{}", summary["time"]);
+    assert!(whole["time"]["wallMs"].is_number(), "{}", whole["time"]);
     // a verdict is its table's row: why, where and what to change are a
     // finding of the run's, with its caller and its fix
     let t = &summary["trials"][0];
@@ -1202,13 +1210,16 @@ async fn every_json_output_is_as_its_schema_says() {
         .find(|d| d["identities"][0] == "trial|slowdown")
         .unwrap_or_else(|| panic!("{}", summary["diagnoses"]));
     assert_eq!(found["kind"], "trial", "{found}");
-    assert_eq!(found["at"][0]["place"], "etl.py:12 in save", "{found}");
+    let head = &found["members"][0];
+    assert_eq!(head["at"][0]["file"], "etl.py", "{found}");
+    assert_eq!(head["at"][0]["line"], 12, "{found}");
+    assert!(head["at"][0].get("place").is_none(), "{found}");
     assert_eq!(
-        found["at"][0]["code"], "s3.put_object(Bucket=b, Key=\"state\")",
+        head["at"][0]["code"], "s3.put_object(Bucket=b, Key=\"state\")",
         "{found}"
     );
     assert!(
-        found["text"]
+        head["text"]
             .as_str()
             .is_some_and(|x| x.starts_with("degraded under slowdown: gave up on 1 failed read")),
         "{found}"
@@ -1270,7 +1281,7 @@ async fn every_json_output_is_as_its_schema_says() {
             .iter()
             .find(|d| d["kind"] == "obs.listed")
             .unwrap_or_else(|| panic!("{}", shown["diagnoses"]));
-        let s = &listed["fix"]["setting"];
+        let s = &listed["members"][0]["fix"]["setting"];
         assert_eq!(s["key"], "manifest_poll_interval", "{listed}");
         assert_eq!(s["value"], "10s", "{listed}");
         assert_eq!(s["engine"], "SlateDB DbReader", "{listed}");
@@ -1313,7 +1324,7 @@ async fn every_json_output_is_as_its_schema_says() {
     }
     // the run's cost split: its requests, its bytes out (said, not counted, when
     // where they were read from is not known) and what it left stored
-    let cost = &summary["cost"];
+    let cost = &whole["cost"];
     assert!(cost["requests"].is_number(), "{cost}");
     assert!(
         ["charged", "free", "unknown"].contains(&cost["transfer"]["egress"].as_str().unwrap()),
@@ -1352,7 +1363,7 @@ async fn every_json_output_is_as_its_schema_says() {
         )
         .unwrap();
         let k = kept.to_str().unwrap();
-        let shown = b.json(&["show", k, "-f", "json"], 0).await;
+        let shown = b.json(&["show", k, "--all", "-f", "json"], 0).await;
         assert!(
             shown["diagnoses"].as_array().unwrap().iter().any(
                 |d| d["expected"]["obs.serial|etl-bucket/run/out/small-{n}.bin|write"] == "kept"
@@ -1565,7 +1576,7 @@ async fn every_json_output_is_as_its_schema_says() {
             .collect();
         let mut last = Value::Null;
         for j in &steady {
-            last = b.json(&["show", j, "-f", "json"], 0).await;
+            last = b.json(&["show", j, "--all", "-f", "json"], 0).await;
             holds("show", &last);
         }
         assert_eq!(last["month"]["from"], "runs", "{}", last["month"]);
@@ -2193,6 +2204,36 @@ async fn every_json_output_is_as_its_schema_says() {
         );
         holds("runs", &listed);
     }
+    // a command asked for JSON that fails: its error as JSON on stdout, with
+    // the exit code it has without (36.0)
+    std::fs::write(b.path("notes.sonde"), "not a run\n").unwrap();
+    for (args, code, slug) in [
+        (
+            &["show", "-f", "json", "--no-such-flag"][..],
+            64,
+            "bad-flag",
+        ),
+        (
+            &["show", "nowhere.sonde", "-f", "json"][..],
+            64,
+            "no-such-run",
+        ),
+        (
+            &["show", "notes.sonde", "--format=json"][..],
+            65,
+            "not-a-run",
+        ),
+        (&["check", "nowhere.sonde", "-fjson"][..], 64, "no-such-run"),
+        (
+            &["endpoints", "test", "nope", "-f", "json"][..],
+            64,
+            "no-such-endpoint",
+        ),
+    ] {
+        let e = b.json(args, code).await;
+        assert_eq!(e["error"]["code"], slug, "{args:?}: {e}");
+        holds("error", &e);
+    }
     strictly(CHECKED);
 }
 
@@ -2236,6 +2277,7 @@ const CHECKED: &[&str] = &[
     "bucket-size",
     "bucket-uploads",
     "layout",
+    "error",
 ];
 
 /// The strict reading: a property an output holds and its schema does not

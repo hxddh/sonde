@@ -131,6 +131,10 @@ pub(super) async fn start_under(
             )
         }
     };
+    // a secret given as an argument (`--token …`, `PASSWORD=… cmd` under a
+    // shell) never reaches the file, which CI keeps and uploads: the command
+    // is kept as `share` scrubs it (D-410), by the whole argument (36.0)
+    let command = command.map(|c| sonde_analysis::program::scrub_command(&c));
     let mut header = RunHeader::new(&ep, cfg.endpoint.as_str(), &cfg.region, command);
     // the folder it was recorded in, a proxy left listening's too: `check`
     // holds it to that folder's sonde.toml (docs/cli.md, `--init`)
@@ -486,6 +490,12 @@ pub(super) fn kinds_table(
 pub(super) fn store_args(h: &RunHeader) -> Option<String> {
     match h.endpoint.as_str() {
         "" => None,
+        // where the AWS default chain went, nothing configured: its URL,
+        // which a script must name (36.0: `-e aws`, an endpoint no one has)
+        super::AWS_DEFAULT if h.url.contains(".amazonaws.com") => Some(format!(
+            "--url {}",
+            sonde_analysis::program::shell_join(&[super::check::url_shown(&h.url)])
+        )),
         super::ADHOC => {
             let url = super::check::url_shown(&h.url);
             (!url.is_empty()).then(|| {
@@ -1097,22 +1107,40 @@ pub fn which_run_of(
             p,
             format!("the newest run of program `{n}` ([program] name in sonde.toml)"),
         )),
-        (Some(n), None, ..) => Err(super::usage(format!(
-            "no run of program `{n}` ([program] name in sonde.toml) in {}: record one with `sonde run -- <command>`, or name the run",
-            dir.display()
-        ))),
+        (Some(n), None, ..) => Err(super::usage_as(
+            "no-run",
+            format!(
+                "no run of program `{n}` ([program] name in sonde.toml) in {}: record one with `sonde run -- <command>`, or name the run",
+                dir.display()
+            ),
+            Some(
+                "record one with `sonde run -o r.sonde -- <command>`, or name a run (`sonde runs` lists them)",
+            ),
+        )),
         (None, _, Some((_, p, key)), _) => Ok((
             p,
             format!("the newest run of program `{key}` recorded in this folder"),
         )),
         // another folder's program is not this one's: named, never taken
-        (None, _, None, Some((_, _, key))) => Err(super::usage(format!(
-            "no run recorded in this folder (the newest, of program `{key}`, was recorded in another): name the run (`sonde runs` lists them), or record one here with `sonde run -- <command>`"
-        ))),
-        (None, _, None, None) => Err(super::usage(format!(
-            "no recorded runs in {} yet: record one with `sonde run -- <command>`",
-            dir.display()
-        ))),
+        (None, _, None, Some((_, _, key))) => Err(super::usage_as(
+            "no-run",
+            format!(
+                "no run recorded in this folder (the newest, of program `{key}`, was recorded in another): name the run (`sonde runs` lists them), or record one here with `sonde run -- <command>`"
+            ),
+            Some(
+                "record one with `sonde run -o r.sonde -- <command>`, or name a run (`sonde runs` lists them)",
+            ),
+        )),
+        (None, _, None, None) => Err(super::usage_as(
+            "no-run",
+            format!(
+                "no recorded runs in {} yet: record one with `sonde run -- <command>`",
+                dir.display()
+            ),
+            Some(
+                "record one with `sonde run -o r.sonde -- <command>`, or name a run (`sonde runs` lists them)",
+            ),
+        )),
     }
 }
 

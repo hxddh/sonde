@@ -19,12 +19,24 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Paths {
-        let config_dir = std::env::var_os("SONDE_CONFIG_DIR")
+        Paths::of_env(true)
+    }
+
+    /// The platform's directories, as sonde takes them with neither
+    /// `SONDE_CONFIG_DIR` nor `SONDE_DATA_DIR` set: what a command line need
+    /// not name (`verify` names any other).
+    pub fn platform() -> Paths {
+        Paths::of_env(false)
+    }
+
+    fn of_env(own: bool) -> Paths {
+        let var = |k: &str| own.then(|| std::env::var_os(k)).flatten();
+        let config_dir = var("SONDE_CONFIG_DIR")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(|p| PathBuf::from(p).join("sonde")))
             .or_else(|| dirs::config_dir().map(|p| p.join("sonde")))
             .unwrap_or_else(|| PathBuf::from(".sonde"));
-        let data_dir = std::env::var_os("SONDE_DATA_DIR")
+        let data_dir = var("SONDE_DATA_DIR")
             .map(PathBuf::from)
             .or_else(|| dirs::data_dir().map(|p| p.join("sonde")))
             .unwrap_or_else(|| config_dir.join("data"));

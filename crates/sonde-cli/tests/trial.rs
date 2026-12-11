@@ -643,6 +643,7 @@ async fn a_program_that_retries_survives_every_scenario() {
             &[
                 "show",
                 b.path("trials/run.slowdown.sonde").to_str().unwrap(),
+                "--all",
                 "-f",
                 "json",
             ],
@@ -657,7 +658,7 @@ async fn a_program_that_retries_survives_every_scenario() {
         shown.stdout
     );
     // and the summary alone is the summary: no list of requests
-    assert!(doc.get("requests").is_none() && doc["operationsTotal"].is_number());
+    assert!(doc.get("requests").is_none() && doc["diagnoses"].is_array());
     assert!(doc["waiting"]["p95Ms"].is_number() && doc["waiting"]["peakInFlight"].is_number());
     assert!(doc["waiting"]["byKind"].is_array() && doc["cost"]["amount"].is_number());
 }

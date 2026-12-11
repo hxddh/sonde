@@ -272,7 +272,7 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             Format::Json => {
                 // rounded as every other `show -f json` (docs/agents.md)
                 let mut doc = serde_json::json!({
-                    "run": run_json(&run.header, &file, analysis.summary.requests == 0),
+                    "run": run_json(&run.header, &file, analysis.summary.requests == 0, true),
                     "split": split,
                 });
                 output::rounded(&mut doc["split"], "split");
@@ -334,13 +334,19 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             .and_then(|(clean, c)| {
                 let same_place = c.header.endpoint != "demo"
                     && sonde_analysis::trial_plan::of(&c).is_ok_and(|p| p.shares_place);
-                verify_command(s, &clean, &c.header, &[fault], same_place)
+                verify_command(s, &clean, &c.header, &[fault], same_place, true)
             }),
-        None => verify_of(s, &file, &run.header, &trials, || {
-            sonde_analysis::trial_plan::of(&run).is_ok_and(|p| p.shares_place)
-        }),
+        None => verify_of(
+            s,
+            &file,
+            &run.header,
+            &trials,
+            || sonde_analysis::trial_plan::of(&run).is_ok_and(|p| p.shares_place),
+            true,
+        ),
     };
     let trials: Vec<_> = trials.iter().map(|t| t.verdict()).collect();
+    let missing = since_missing(s, &file, &run.header, since.as_ref());
     match a.format {
         // the answer: the summary, the findings each cut to what to change
         // and where; every operation (--all), the failed ones (--errors), the
@@ -361,7 +367,7 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 1 << 16,
                 crate::output::Stdout,
             ));
-            let mut w = sonde_analysis::share::JsonOut::new(out, true);
+            let mut w = sonde_analysis::share::JsonOut::new(out, crate::output::pretty());
             // each part lean ([`lean`]) and rounded ([`crate::output::rounded`])
             let field = |w: &mut sonde_analysis::share::JsonOut<_>, key: &str, mut v: Value| {
                 lean(&mut v);
@@ -371,40 +377,53 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             w.begin_object()?;
             w.field(
                 "run",
-                &run_json(&run.header, &file, analysis.summary.requests == 0),
+                &run_json(&run.header, &file, analysis.summary.requests == 0, a.all),
             )?;
             field(&mut w, "summary", json!(analysis.summary))?;
-            w.field("operationsTotal", &eps.len())?;
-            field(
-                &mut w,
-                "waiting",
-                json!({
-                    "waitingMs": prof.waiting_ms,
-                    "wallMs": prof.wall_ms,
-                    "peakInFlight": prof.peak_in_flight,
-                    "p50Ms": prof.p50_ms,
-                    "p95Ms": prof.p95_ms,
-                    "p99Ms": prof.p99_ms,
-                    "byKind": prof.groups,
-                }),
-            )?;
-            field(&mut w, "signals", signals_json(&analysis.signals))?;
-            field(&mut w, "cost", json!(prof.cost))?;
-            field(&mut w, "month", json!(analysis.month))?;
-            field(&mut w, "time", json!(analysis.time))?;
-            // what limits it, its slowest requests, its prefixes' headroom,
-            // who sent what (34.9.0: each absent when there is none to say)
-            field(&mut w, "limit", json!(analysis.limit))?;
-            if let Some(t) = &analysis.tail {
-                field(&mut w, "tail", json!(t))?;
+            // what an agent acts on is all there is by default (36.0); the
+            // figures behind the app's panes with --all
+            if a.all {
+                w.field("operationsTotal", &eps.len())?;
+                field(
+                    &mut w,
+                    "waiting",
+                    json!({
+                        "waitingMs": prof.waiting_ms,
+                        "wallMs": prof.wall_ms,
+                        "peakInFlight": prof.peak_in_flight,
+                        "p50Ms": prof.p50_ms,
+                        "p95Ms": prof.p95_ms,
+                        "p99Ms": prof.p99_ms,
+                        "byKind": prof.groups,
+                    }),
+                )?;
+                field(&mut w, "signals", signals_json(&analysis.signals))?;
+                field(&mut w, "cost", json!(prof.cost))?;
+                field(&mut w, "month", json!(analysis.month))?;
+                field(&mut w, "time", json!(analysis.time))?;
             }
-            if !analysis.headroom.is_empty() {
-                field(&mut w, "headroom", json!(analysis.headroom))?;
+            // what limits it (its kind and share; whole with --all), its
+            // slowest requests, its prefixes' headroom, who sent what
+            // (34.9.0: each absent when there is none to say)
+            let mut limit = json!(analysis.limit);
+            if !a.all
+                && let Some(m) = limit.as_object_mut()
+            {
+                m.retain(|k, _| k == "kind" || k == "share");
             }
-            if let Some(l) = &analysis.ledger {
-                field(&mut w, "ledger", json!(l))?;
+            field(&mut w, "limit", limit)?;
+            if a.all {
+                if let Some(t) = &analysis.tail {
+                    field(&mut w, "tail", json!(t))?;
+                }
+                if !analysis.headroom.is_empty() {
+                    field(&mut w, "headroom", json!(analysis.headroom))?;
+                }
+                if let Some(l) = &analysis.ledger {
+                    field(&mut w, "ledger", json!(l))?;
+                }
+                field(&mut w, "whatIf", json!(analysis.what_if))?;
             }
-            field(&mut w, "whatIf", json!(analysis.what_if))?;
             // each diagnosis and finding with its level, as `check` holds
             // warnings (left out of the rest: [`LEFT_OUT`])
             let leveled =
@@ -443,6 +462,9 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             w.field("verify", &verify)?;
             let moved = a.all || a.since.is_some();
             field(&mut w, "since", since_json(since.as_ref(), moved))?;
+            if let Some(why) = &missing {
+                w.field("sinceMissing", why)?;
+            }
             field(&mut w, "trials", json!(trials))?;
             if a.all || a.errors {
                 w.array(
@@ -706,14 +728,21 @@ fn signals_json(s: &sonde_analysis::signals::Signals) -> serde_json::Value {
 /// The run's header as `show -f json` writes it (`run`), with what the
 /// folder's index knows of it: the program's exit code (`exitCode`, when
 /// sonde ran it and saw it end), and `empty` when nothing reached sonde
-/// (the run recorded no request). 36.0.
+/// (the run recorded no request). 36.0. Not `all`: what the program is
+/// and how it ended, not how it was recorded (`verify` says that again).
 fn run_json(
     header: &sonde_analysis::run::RunHeader,
     file: &Path,
     empty: bool,
+    all: bool,
 ) -> serde_json::Value {
     let mut v = serde_json::to_value(header).unwrap_or_default();
     if let Some(m) = v.as_object_mut() {
+        if !all {
+            for k in RECORDED_HOW {
+                m.remove(k);
+            }
+        }
         if let Some(code) = sonde_analysis::index::get(file).exit {
             m.insert("exitCode".into(), code.into());
         }
@@ -723,6 +752,21 @@ fn run_json(
     }
     v
 }
+
+/// How a run was recorded, which `show -f json`'s `run` says only with
+/// `--all` (36.0).
+const RECORDED_HOW: [&str; 10] = [
+    "format",
+    "version",
+    "sonde",
+    "url",
+    "region",
+    "pathStyle",
+    "caFile",
+    "tls",
+    "policy",
+    "programStart",
+];
 
 /// `v` without [`LEFT_OUT`], at any depth.
 fn lean(v: &mut serde_json::Value) {
@@ -739,12 +783,13 @@ fn lean(v: &mut serde_json::Value) {
 }
 
 /// A diagnosis as `show -f json` writes it: what an agent acts on, with no
-/// join to make. Its head finding's `kind` and `text`, its other findings
-/// said (`also`), why the project keeps any of them (`expected`, by
-/// identity), where (`at`: its head's callers, each with its line of code),
-/// what acting on it saves, and the `fix` for the SDK that sent its
-/// requests; and each of its findings with its own `at` and `fix`
-/// (`members`). `all` keeps its findings by place (`findings`, `serial`).
+/// join to make. Its head finding's `kind` and `text`, why the project
+/// keeps any of its findings (`expected`, by identity), what acting on it
+/// saves, and each of its findings, the headline first, with where its
+/// requests were sent from (`at`, each with its line of code) and the `fix`
+/// for the SDK that sent them (`members`). `all` adds its other findings
+/// said (`also`), the readings behind its saving, and its findings by place
+/// (`findings`, `serial`).
 fn diagnosis_json(
     d: &sonde_analysis::fixes::Diagnosis,
     a: &Analysis,
@@ -764,9 +809,8 @@ fn diagnosis_json(
         return v;
     };
     m.insert("kind".into(), head.kind.clone().into());
-    m.insert("text".into(), head.text.clone().into());
     let also = super::fixloop::also_of(a, d);
-    if !also.is_empty() {
+    if all && !also.is_empty() {
         m.insert("also".into(), also.into());
     }
     let expected: serde_json::Map<String, serde_json::Value> = d
@@ -778,15 +822,17 @@ fn diagnosis_json(
     if !expected.is_empty() {
         m.insert("expected".into(), expected.into());
     }
-    let at = callers_json(head, cwd);
-    if !at.is_empty() {
-        m.insert("at".into(), at.into());
+    // what an agent acts on, by default: what each member says, where and
+    // its fix; the readings behind its saving with --all (36.0)
+    if !all {
+        for k in ["also", "savingText", "basis", "simulated", "atOnce"] {
+            m.remove(k);
+        }
     }
-    if let Some(fix) = fix_of(head, a) {
-        m.insert("fix".into(), serde_json::json!(fix));
-    }
-    // every finding of it with its own lines and fix: acting on the
-    // headline alone leaves the others (35.0)
+    let text = all.then(|| head.text.clone());
+    // every finding of it with its own lines and fix, the headline first:
+    // acting on the headline alone leaves the others (35.0); the headline's
+    // are not said twice (36.0: also as the diagnosis's `at` and `fix`)
     let members: Vec<serde_json::Value> = d
         .findings
         .iter()
@@ -808,6 +854,10 @@ fn diagnosis_json(
         })
         .collect();
     m.insert("members".into(), members.into());
+    // the headline's text is `members[0].text` (36.0: said twice by default)
+    if let Some(text) = text {
+        m.insert("text".into(), text.into());
+    }
     v
 }
 
@@ -848,9 +898,13 @@ fn callers_json(
             let mut c = serde_json::to_value(caller).unwrap_or_default();
             if let (Some(file), Some(line), Some(m)) =
                 (caller.file.as_deref(), caller.line, c.as_object_mut())
-                && let Some(code) = sonde_analysis::code::line(cwd, file, line)
             {
-                m.insert("code".into(), code.into());
+                // a place in code is its file, line and function (36.0: and
+                // `place` again); a log's caller, an IAM principal, is `place`
+                m.remove("place");
+                if let Some(code) = sonde_analysis::code::line(cwd, file, line) {
+                    m.insert("code".into(), code.into());
+                }
             }
             c
         })
@@ -869,16 +923,7 @@ fn since_json(
     since: Option<&sonde_analysis::fixloop::SinceLast>,
     moved: bool,
 ) -> serde_json::Value {
-    let compared = |s: &&sonde_analysis::fixloop::SinceLast| {
-        s.previous.is_some()
-            || s.failed.is_some()
-            || s.empty
-            || s.unsaved.is_some()
-            || s.findings
-                .iter()
-                .any(|f| f.state != sonde_analysis::fixloop::State::New)
-    };
-    let Some(s) = since.filter(compared) else {
+    let Some(s) = since.filter(|s| compared(s)) else {
         return serde_json::Value::Null;
     };
     let mut v = serde_json::to_value(s).unwrap_or_default();
@@ -908,6 +953,57 @@ fn since_json(
         }
     }
     v
+}
+
+/// Whether a run was compared with another (or said why not: it failed,
+/// nothing reached sonde): `since` is null otherwise.
+fn compared(s: &sonde_analysis::fixloop::SinceLast) -> bool {
+    s.previous.is_some()
+        || s.failed.is_some()
+        || s.empty
+        || s.unsaved.is_some()
+        || s.findings
+            .iter()
+            .any(|f| f.state != sonde_analysis::fixloop::State::New)
+}
+
+/// Why `since` is null, said (`sinceMissing`, and in the text): no run
+/// before of the program where sonde looked (its history, and beside the
+/// run), or a run that is no program's. None when it is not null. 36.0.
+pub(super) fn since_missing(
+    s: &Sonde,
+    file: &Path,
+    header: &sonde_analysis::run::RunHeader,
+    since: Option<&sonde_analysis::fixloop::SinceLast>,
+) -> Option<String> {
+    if since.is_some_and(compared) {
+        return None;
+    }
+    if sonde_analysis::program::key_of(header).is_none() || !header.is_recording() {
+        return Some(
+            "not a run of a program sonde ran (an import, a replay, a trial, a proxy left listening): compared with none"
+                .into(),
+        );
+    }
+    if since.is_none() {
+        return Some("a trial's run of another command: compared with none".into());
+    }
+    let canon = |p: &Path| {
+        p.canonicalize()
+            .or_else(|_| std::path::absolute(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    };
+    let history = canon(&super::fixloop::history_of(s, file));
+    let beside = sonde_analysis::fixloop::folder_of(&canon(file));
+    Some(if history == beside {
+        format!("no run before of this program in {}", history.display())
+    } else {
+        format!(
+            "no run before of this program in {} or beside this run in {}",
+            history.display(),
+            beside.display()
+        )
+    })
 }
 
 /// The command that records the program again, to see a fix work: as it
@@ -976,10 +1072,11 @@ pub(super) fn verify_of(
     header: &sonde_analysis::run::RunHeader,
     trials: &[sonde_analysis::trial::Trial],
     shares_place: impl FnOnce() -> bool,
+    dirs: bool,
 ) -> Option<String> {
     let faults = faults_to_retry(trials);
     let same_place = !faults.is_empty() && header.endpoint != "demo" && shares_place();
-    verify_command(s, file, header, &faults, same_place)
+    verify_command(s, file, header, &faults, same_place, dirs)
 }
 
 pub(super) fn verify_command(
@@ -988,6 +1085,7 @@ pub(super) fn verify_command(
     header: &sonde_analysis::run::RunHeader,
     faults: &[String],
     same_place: bool,
+    dirs: bool,
 ) -> Option<String> {
     let command = header.command.as_deref()?;
     // the tour's runs: the tour again
@@ -1034,8 +1132,49 @@ pub(super) fn verify_command(
             sonde_analysis::program::shell_join(std::slice::from_ref(f))
         ));
     }
+    // the verdict against this run, its exit code the answer (36.0); a
+    // trial's runs say theirs as verdicts of their own
+    if faults.is_empty() {
+        args.push("--verdict".into());
+    }
+    // where this run's history is, and its endpoint, when not where sonde
+    // looks by itself: run elsewhere, the run before is found (36.0)
+    // (not in a pull request's comment: the runner's folders are no reader's)
+    if dirs {
+        args.extend(dirs_args(s, header));
+    }
     args.push(format!("-- {command}"));
     Some(args.join(" "))
+}
+
+/// `--data-dir D` when the data directory (the runs, each program's
+/// history) is not the platform's, and `--config-dir C` when the
+/// configuration a run's endpoint (`-e NAME`) is in is not: what a command
+/// run in another shell, without this one's variables or flags, needs to
+/// find the run before and the store.
+fn dirs_args(s: &Sonde, header: &sonde_analysis::run::RunHeader) -> Vec<String> {
+    let platform = sonde_core::Paths::platform();
+    let same = |a: &Path, b: &Path| {
+        let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        canon(a) == canon(b)
+    };
+    let quoted = |p: &Path| {
+        let p = p
+            .canonicalize()
+            .or_else(|_| std::path::absolute(p))
+            .unwrap_or_else(|_| p.to_path_buf());
+        sonde_analysis::program::shell_join(&[p.to_string_lossy().into_owned()])
+    };
+    let mut out = Vec::new();
+    let paths = s.paths();
+    if !same(&paths.data_dir, &platform.data_dir) {
+        out.push(format!("--data-dir {}", quoted(&paths.data_dir)));
+    }
+    let configured = !matches!(header.endpoint.as_str(), "" | "demo" | super::ADHOC);
+    if configured && !same(&paths.config_dir, &platform.config_dir) {
+        out.push(format!("--config-dir {}", quoted(&paths.config_dir)));
+    }
+    out
 }
 
 /// The sonde.toml of the folder a run ran in, read: what `sonde run` there

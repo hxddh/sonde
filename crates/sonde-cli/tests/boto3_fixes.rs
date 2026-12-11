@@ -66,7 +66,7 @@ fn fix(j: &Value, kind: &str) -> String {
     j["diagnoses"]
         .as_array()
         .and_then(|ds| ds.iter().find(|d| d["kind"] == kind))
-        .and_then(|d| d["fix"]["code"].as_str())
+        .and_then(|d| d["members"][0]["fix"]["code"].as_str())
         .unwrap_or_else(|| panic!("no {kind} with a fix: {j}"))
         .to_string()
 }
@@ -202,14 +202,14 @@ fn a_poll_backs_off_as_the_fix_says_and_is_not_much_later() {
         "{PRELUDE}{writer}while True:\n    try:\n        s3.head_object(Bucket=b, Key=k)\n        break\n    except s3.exceptions.ClientError:\n        time.sleep(0.2)\n"
     );
     let j = run(t.path(), "poll", &bad, &[]);
-    let before = j["time"]["wallMs"].as_f64().unwrap();
+    let before = j["run"]["programMs"].as_f64().unwrap();
     let fixed = format!("{PRELUDE}{writer}{}\n", fix(&j, "obs.polled"));
     let j = run(t.path(), "poll", &fixed, &[]);
     assert!(
         !kinds(&j).contains(&"\"obs.polled\"".into()),
         "{fixed}\n{j}"
     );
-    let after = j["time"]["wallMs"].as_f64().unwrap();
+    let after = j["run"]["programMs"].as_f64().unwrap();
     assert!(
         after < before + 2500.0,
         "{after} ms, {before} ms before: the fix waits too long"

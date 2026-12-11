@@ -379,9 +379,13 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         .first()
         .filter(|w| w.starts_with('-') && *w != "-")
     {
-        return Err(super::usage(format!(
-            "run: unknown option {first} (the command goes after `--`: sonde run [OPTIONS] -- COMMAND)"
-        )));
+        return Err(super::usage_as(
+            "bad-flag",
+            format!(
+                "run: unknown option {first} (the command goes after `--`: sonde run [OPTIONS] -- COMMAND)"
+            ),
+            Some("`sonde help run` lists its flags; the command goes after `--`"),
+        ));
     }
     if let Some(out) = &a.rec.out {
         refuse_existing(out, a.force)?;
@@ -396,6 +400,27 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     let mut rec = a.rec.clone();
     if a.demo {
         rec.endpoint = Some(sonde_core::demo::ID.into());
+    }
+    // no store named and none configured, from a script or an agent (no
+    // terminal either side): refused, never the real AWS account its
+    // default chain finds (36.0). On a terminal it goes there, said.
+    let tour = a.demo && a.command.is_empty();
+    if !demo
+        && !tour
+        && rec.endpoint.is_none()
+        && cli.url.is_none()
+        && s.endpoints().is_empty()
+        && !std::io::stdin().is_terminal()
+        && !std::io::stdout().is_terminal()
+    {
+        return Err(super::usage_as(
+            "no-endpoint",
+            format!(
+                "no endpoint configured and none given: from a script sonde does not record through the AWS default chain on its own; {}",
+                super::NAME_A_STORE
+            ),
+            Some(super::NAME_A_STORE),
+        ));
     }
     if let Some(addr) = a.listen {
         return listen(s, &rec, addr, a.allow_remote).await;
@@ -901,7 +926,13 @@ async fn run_once(
             let path = started.path.clone();
             drop(started);
             let _ = std::fs::remove_file(&path);
-            return Err(anyhow::anyhow!("cannot start {program}: {e}"));
+            return Err(anyhow::Error::new(super::Failed {
+                text: format!("cannot start {program}: {e}"),
+                code: "cannot-start",
+                hint: Some(
+                    "check the command after `--`: the program is on PATH, or give its path".into(),
+                ),
+            }));
         }
     };
     let feeder = match (&ctx.input, child.stdin.take()) {
@@ -1020,9 +1051,9 @@ async fn run_once(
         // `diagnoses[0]` does not undo it
         sonde_analysis::program::expected_last(&mut analysis.diagnoses, &analysis.observations);
         // written with `-o`: the command that records it again beside it
-        let again = target
-            .as_ref()
-            .and_then(|_| super::show::verify_command(s, &started.path, &run.header, &[], false));
+        let again = target.as_ref().and_then(|_| {
+            super::show::verify_command(s, &started.path, &run.header, &[], false, true)
+        });
         // against the program's run before: what the change did. A trial's
         // clean run of another command is compared with none
         let apart = ctx.trying && sonde_analysis::fixloop::tried_apart(&started.path, &run.header);
@@ -1032,9 +1063,11 @@ async fn run_once(
             })
             .flatten();
         verdict = Some(sonde_analysis::fixloop::verdict(since.as_ref()));
+        // or why there is nothing to tell it against (36.0)
         unclear = since
             .as_ref()
-            .and_then(sonde_analysis::fixloop::unclear_why);
+            .and_then(sonde_analysis::fixloop::unclear_why)
+            .or_else(|| super::show::since_missing(s, &started.path, &run.header, since.as_ref()));
         // a trial's clean run: its head line, then the verdicts (its plan
         // is `show`'s); a run again: what changed
         print_summary_of(

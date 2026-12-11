@@ -195,13 +195,27 @@ pub fn rounded(v: &mut serde_json::Value, key: &str) {
     }
 }
 
-/// JSON as every command writes it: pretty, and what serde_json leaves raw
+/// Whether JSON is written pretty: for a person at a terminal; compact
+/// for a program or an agent reading a pipe (36.0: always pretty, a third
+/// of it blanks).
+pub fn pretty() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdout().is_terminal()
+}
+
+/// JSON as every command writes it: pretty on a terminal, compact
+/// elsewhere ([`pretty`]), and what serde_json leaves raw
 /// in a string that a terminal would act on (DEL, C1, the marks that turn
 /// text's direction) as `\uXXXX`. The same text is then valid JSON and
 /// safe on a terminal: [`sonde_fmt::terminal`] finds nothing in it to write
 /// out.
 pub fn json(v: &impl serde::Serialize) -> String {
-    let text = serde_json::to_string_pretty(v).unwrap_or_default();
+    let text = if pretty() {
+        serde_json::to_string_pretty(v)
+    } else {
+        serde_json::to_string(v)
+    }
+    .unwrap_or_default();
     match json_safe(&text) {
         std::borrow::Cow::Borrowed(_) => text,
         std::borrow::Cow::Owned(o) => o,
