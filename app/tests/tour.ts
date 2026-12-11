@@ -52,6 +52,14 @@ async function enter(app: App, id: string, text: string) {
 }
 
 /** A window size, look and language the tour is walked in. */
+/** Scrolls `query` by `by`; a view with nothing to scroll (headless, a list that fits: "cannot scroll … 0 of 0") is
+ * already where a scroll would bring it. */
+export async function scroll(app: App, query: string, by: number) {
+  await app.scroll(query, by).catch((e: unknown) => {
+    if (!/cannot scroll/.test(String(e))) throw e;
+  });
+}
+
 export interface Variant {
   name: string;
   /** The half of the screenshots' tour it is in: CI runs macOS's and Windows' halves side by side (`--filter "part
@@ -96,10 +104,10 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // words on screen, so one by a few points is told by where a thing it moved now is)
   const paneBy = async (by: number, probe: () => unknown = () => app.texts().join("\n")) => {
     const before = probe();
-    await app.scroll("id:time-pane", by);
+    await scroll(app, "id:time-pane", by);
     if (probe() !== before) return;
     await app.setViewport(width, height - 160).catch(() => {});
-    await app.scroll("id:time-pane", by);
+    await scroll(app, "id:time-pane", by);
     await app.setViewport(width, height).catch(() => {});
   };
   // what `query` names put `from` points below the pane's top, whatever the scroll that reached it moved (a wheel
@@ -117,7 +125,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   };
   const align = async (chart: string) => {
     // (to its top: a drag moves a few points a frame, so a few long ones)
-    for (let n = 0; n < 3; n++) await app.scroll("id:time-pane", -1500);
+    for (let n = 0; n < 3; n++) await scroll(app, "id:time-pane", -1500);
     await stops.settle();
     // (built is not drawn: a small window has a chart built just below its edge, which a hover fails on)
     for (let n = 0; n < 50; n++) {
@@ -125,7 +133,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
         await stops.settle();
         if (await app.hover(chart).then(() => true, () => false)) break;
       }
-      await app.scroll("id:time-pane", 200);
+      await scroll(app, "id:time-pane", 200);
       await stops.settle();
     }
     await stops.settle();
@@ -199,8 +207,8 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     await go("runs");
     if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
     const label = `text:${name}`;
-    for (let n = 0; n < 30 && !app.shows(`id:run-list >> ${label}`); n++) await app.scroll("id:run-list", 800);
-    await app.scroll("id:run-list", 800);
+    for (let n = 0; n < 30 && !app.shows(`id:run-list >> ${label}`); n++) await scroll(app, "id:run-list", 800);
+    await scroll(app, "id:run-list", 800);
     await stops.settle();
     // (the rows drawn are a window of the list: the first of them that holds the name)
     const row = () => {
@@ -216,7 +224,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
       const at = app.layout(asked);
       const list = app.layout("id:run-list");
       if (at && list && (at.clipped || at.y < list.y || at.y + at.height > list.y + list.height)) {
-        await app.scroll("id:run-list", Math.round(at.y + at.height / 2 - (list.y + list.height / 2)));
+        await scroll(app, "id:run-list", Math.round(at.y + at.height / 2 - (list.y + list.height / 2)));
         await stops.settle();
       }
       await app.press(asked).catch(() => {});
@@ -229,7 +237,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
       throw new Error(`${asked} (${name}) pressed 6 times and not opened: selected ${node?.selected ?? "?"}, the header ${app.texts().some((x) => x.includes(header)) ? "says" : "does not say"} ${header}`);
     }
     if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
-    for (let n = 0; n < 30 && !app.shows("id:run-0"); n++) await app.scroll("id:run-list", -800);
+    for (let n = 0; n < 30 && !app.shows("id:run-0"); n++) await scroll(app, "id:run-list", -800);
     await stops.settle();
   };
   const fixture = () => openRow("nightly-report.sh", "./nightly-report.sh");
@@ -342,7 +350,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
       await app.press("id:trial-slowdown");
       await app.waitFor("id:trial-note", { timeout: 5000 }).catch(() => {});
     } else if (app.shows("id:history-pane")) {
-      await app.scroll("id:history-pane", 300);
+      await scroll(app, "id:history-pane", 300);
     }
     // (what is on screen next: the verdict to press, or the trial's run)
     await app.waitUntil(() => app.shows("id:trial-note") || app.shows("id:trial-slowdown"), { timeout: 1000 }).catch(() => {});
@@ -403,11 +411,11 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // (the operation's chart of its requests draws itself in: shot once drawn)
   await stops.at("03b-operation", { charts: true });
   // a narrow window's inspector comes in from the edge, its requests under the fold
-  if (width < 1000) await app.scroll("id:inspector-scroll", 400);
+  if (width < 1000) await scroll(app, "id:inspector-scroll", 400);
   await app.press("id:op-request-0");
   await app.waitFor("id:record-detail");
   // (a narrow window's inspector, scrolled to its requests, back at its start: where a drag stops differs run to run)
-  if (width < 1000) await app.scroll("id:inspector-scroll", -5000).catch(() => {});
+  if (width < 1000) await scroll(app, "id:inspector-scroll", -5000).catch(() => {});
   await stops.at("03c-request");
   await app.press("id:inspector-close");
   // the operations narrowed to a kind of request (the example has no finding to narrow them: SlateDB rewrites what
@@ -454,13 +462,13 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // further down the Time pane, a window at a time: every request and each
   // kind over time; pushback and the distribution; time spent and chains;
   // limits, heat and costs; the flows
-  await app.scroll("id:time-pane", 300);
+  await scroll(app, "id:time-pane", 300);
   await stops.at("03h-requests", { charts: true });
-  await app.scroll("id:time-pane", 400);
+  await scroll(app, "id:time-pane", 400);
   await stops.at("03i-distribution", { charts: true });
-  await app.scroll("id:time-pane", 400);
+  await scroll(app, "id:time-pane", 400);
   await stops.at("03j-spent", { charts: true });
-  await app.scroll("id:time-pane", 400);
+  await scroll(app, "id:time-pane", 400);
   await stops.at("03k-prefixes", { charts: true });
   // what the run cost, and when, the chart whole at every size. A hover brings a view into view, a gesture of up to
   // four tenths of the pane at a time, until it is clear of the pane's edges: its plot, then its title. A few lines
@@ -468,7 +476,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // scrolled to it first)
   // (34.7: a run that cost under a cent has no such chart; the flows come after it)
   for (let i = 0; i < 40 && !app.shows("id:cost-time-chart") && !app.shows("id:flows-chart"); i++) {
-    await app.scroll("id:time-pane", 300);
+    await scroll(app, "id:time-pane", 300);
     // (the chart it brought built)
     await app.waitUntil(() => app.shows("id:cost-time-chart") || app.shows("id:flows-chart"), { timeout: 50 }).catch(() => {});
   }
@@ -476,7 +484,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     await stops.settle();
     await app.hover("id:cost-over-time");
     await app.hover("id:cost-time-chart >> role:header");
-    await app.scroll("id:time-pane", 60);
+    await scroll(app, "id:time-pane", 60);
     await stops.at("03ka-cost", { charts: true });
   }
   // to the board's end: where requests went
@@ -497,7 +505,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // bytes, from the header's line of figures, the board at its top (should a narrow pane's line have no room for it,
   // the sidebar is put away for it, and taken back after; putting it away moves the board, so it goes back to its top)
   const top = async () => {
-    await app.scroll("id:time-pane", -10000);
+    await scroll(app, "id:time-pane", -10000);
     await stops.settle();
   };
   await top();

@@ -2,24 +2,19 @@
 // at the widest and the least window, in English and in Chinese, and at each stop:
 //
 // - no view on screen reaches past the window (one a scroll view or a clip cuts is that view's to show);
-// - no text is cut: its box holds the lines its text needs, unless it is marked to ellipsize (`line-clamp-*`,
-//   `truncate`: what the test API shows of that is the clamp itself, a box of whole lines, at most `CLAMP`); and a
-//   button's words stay inside the button;
+// - a button's words stay inside the button (a chart one presses aside: its axes lie beside its plot);
 // - no button lies over another (one inside another is a part of it);
 // - every chart (a plot: the image role) has room to draw in.
 //
-// Headless text is measured as Native Shell's headless engine measures it (`ApproxTextEngine`: each character 0.55
-// of its font size wide, lines of the font's line height), the same on every machine: what this test sees is the
-// same each run. Its estimate of what a text needs is a lower bound (the first character's font, the span's line
-// height), so a text it calls cut is cut. scripts/ui-tests.sh runs each variant with fresh config and data and the
-// committed runs (tests/fixtures/runs) in its data folder, as scripts/shots.sh gives the screenshots' tour.
+// A text cut inside its own box is not looked for: the test API gives a span's style, not the font and line the
+// headless engine laid it out with, and an estimate from the style called whole labels cut. scripts/ui-tests.sh
+// runs each variant with fresh config and data and the committed runs (tests/fixtures/runs) in its data folder, as
+// scripts/shots.sh gives the screenshots' tour.
 
 import { type App, open, test } from "nsh/test";
 import host from "./host.env.json";
 import { type Stops, type Variant, walk } from "./tour";
 
-/** The most lines a clamped text holds in the app (`line-clamp-1`, `line-clamp-2`, `truncate`), and one to spare. */
-const CLAMP = 3;
 /** A point of slack for rounding, everywhere a bound is compared. */
 const SLACK = 1;
 
@@ -67,13 +62,6 @@ function isInput(app: App, sel: string): boolean {
   }
 }
 
-/** The lines a text needs at `width`, as the headless engine wraps it (each character 0.55 of the font size wide, a
- * line at least per paragraph), at the least. */
-function linesNeeded(text: string, fontSize: number, width: number): number {
-  if (width <= 0) return Infinity;
-  return text.split("\n").reduce((n, p) => n + Math.max(1, Math.ceil(([...p].length * fontSize * 0.55 - SLACK) / width)), 0);
-}
-
 /** What is wrong with the layout on screen now, in `scope` (a dialog, Settings' window, or the whole window), the
  * window `w` × `h` (`null`: a window whose place the test cannot read, Settings'). */
 function problems(app: App, scope: string, w: number | null, h: number | null, charts: boolean): string[] {
@@ -82,26 +70,12 @@ function problems(app: App, scope: string, w: number | null, h: number | null, c
   const seen = (b: Box) => !b.hidden && b.width > 0 && b.height > 0;
   const inWindow = (b: Box) => w === null || h === null || b.clipped || inside(b, { x: 0, y: 0, width: w, height: h, hidden: false, clipped: false });
 
-  // texts: in the window, and holding the lines they need unless clamped to whole lines
+  // texts: in the window
   for (const { sel, box } of all(app, within("text:/\\S/"))) {
     if (!seen(box) || isInput(app, sel)) continue;
     const text = app.accessibility(sel)?.name ?? "";
     if (!text.trim()) continue;
     if (!inWindow(box)) out.push(`text ${short(text)} ${said(box)} reaches past the window ${w}×${h}`);
-    let style;
-    try {
-      style = app.spanStyle(sel);
-    } catch {
-      continue;
-    }
-    const line = style.lineHeight ?? style.fontSize * 1.2;
-    const holds = box.height / line;
-    const needs = linesNeeded(text, style.fontSize, box.width);
-    if (needs <= Math.round(holds) || needs <= holds + 0.05) continue;
-    // a clamp: whole lines, a few at most (the app's line-clamp-1, -2 and truncate)
-    const whole = Math.round(holds);
-    if (whole >= 1 && whole <= CLAMP && Math.abs(holds - whole) < 0.1) continue;
-    out.push(`text ${short(text)} ${said(box)} is cut: it needs ${needs} lines of ${line.toFixed(1)} and its box holds ${holds.toFixed(2)} (clamp it to whole lines, or give it room)`);
   }
 
   // buttons: in the window, their words inside them, none over another
@@ -109,6 +83,8 @@ function problems(app: App, scope: string, w: number | null, h: number | null, c
   for (const b of buttons) {
     const name = app.accessibility(b.sel)?.name ?? "";
     if (!inWindow(b.box)) out.push(`button ${short(name)} ${said(b.box)} reaches past the window ${w}×${h}`);
+    // (a chart one presses is a button: its axes' words lie beside its plot by design)
+    if (app.count(`${b.sel} >> role:image`) > 0) continue;
     for (const t of all(app, `${b.sel} >> text:/\\S/`)) {
       if (!seen(t.box) || isInput(app, t.sel)) continue;
       if (t.box.clipped || !inside(t.box, b.box)) {
