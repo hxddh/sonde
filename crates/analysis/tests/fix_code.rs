@@ -118,14 +118,24 @@ fn of(sdk: &[&str]) -> Vec<Snippet> {
         .collect()
 }
 
+/// A fix's code, as run here: a JavaScript fix without its imports (the
+/// small client a test runs it against stands in for what they import).
 fn fix(id: &str) -> String {
-    catalogue()
+    let code = catalogue()
         .into_iter()
         .find(|s| s.id == id)
         .unwrap_or_else(|| panic!("no fix {id}"))
         .fix
         .code
-        .into_owned()
+        .into_owned();
+    match id.ends_with("/js") {
+        true => code
+            .lines()
+            .filter(|l| !l.starts_with("import "))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        false => code,
+    }
 }
 
 /// A fix's lines numbered, for a failure.
@@ -395,15 +405,95 @@ sys.exit(1 if bad else 0)
 
 /// The JavaScript fixes as one module, each in a function of its own (they
 /// await).
+/// The fixes as one module after `prelude`, each in a function of its own;
+/// the imports a fix starts with go to the top, each name once (a name the
+/// prelude imports is not imported again).
 fn js_module(all: &[Snippet], prelude: &str) -> String {
-    let mut out = String::from(prelude);
+    let mut imported: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let names = |line: &str| -> Option<(Vec<String>, String)> {
+        let rest = line.strip_prefix("import ")?;
+        let (names, from) = rest.split_once(" from ")?;
+        let names = names.trim().trim_start_matches('{').trim_end_matches('}');
+        Some((
+            names
+                .split(',')
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .collect(),
+            from.trim().trim_end_matches(';').to_string(),
+        ))
+    };
+    for line in prelude.lines() {
+        if let Some((ns, _)) = names(line) {
+            imported.extend(ns);
+        }
+    }
+    // (a prelude's import over several lines: its names one a line)
+    imported.extend(
+        prelude
+            .split("import {")
+            .skip(1)
+            .filter_map(|r| r.split_once('}'))
+            .flat_map(|(ns, _)| ns.split(',').map(|n| n.trim().to_string()))
+            .filter(|n| !n.is_empty()),
+    );
+    let mut head = String::new();
+    let mut body = String::new();
     for (i, s) in all.iter().enumerate() {
-        out.push_str(&format!(
+        let mut code = Vec::new();
+        for line in s.fix.code.lines() {
+            match names(line) {
+                Some((ns, from)) => {
+                    let new: Vec<String> = ns
+                        .into_iter()
+                        .filter(|n| imported.insert(n.clone()))
+                        .collect();
+                    if !new.is_empty() {
+                        head.push_str(&format!("import {{ {} }} from {from};\n", new.join(", ")));
+                    }
+                }
+                None => code.push(line),
+            }
+        }
+        body.push_str(&format!(
             "\n// {}\nasync function fix{i}() {{\n{}\n}}\n",
-            s.id, s.fix.code
+            s.id,
+            code.join("\n")
         ));
     }
-    out
+    format!("{prelude}{head}{body}")
+}
+
+/// A JavaScript fix pasted as it is runs: each command, paginator and
+/// client of the SDK it names is imported in it, and it needs no package
+/// beyond the SDK (36.0: DeleteObjectsCommand was not imported, and
+/// requests at once needed p-limit).
+#[test]
+fn every_js_fix_imports_what_it_names() {
+    for s in of(&["js"]) {
+        let code = s.fix.code.as_ref();
+        let imports: Vec<&str> = code.lines().filter(|l| l.starts_with("import ")).collect();
+        let body: String = code
+            .lines()
+            .filter(|l| !l.starts_with("import ") && !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for word in body.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+            let sdk = (word.ends_with("Command")
+                && word.starts_with(|c: char| c.is_ascii_uppercase()))
+                || word.starts_with("paginate")
+                || word == "S3Client"
+                || word == "Upload";
+            if sdk {
+                assert!(
+                    imports.iter().any(|l| l.contains(word)),
+                    "{}: names {word} and does not import it\n{code}",
+                    s.id
+                );
+            }
+        }
+        assert!(!code.contains("pLimit"), "{}: needs p-limit\n{code}", s.id);
+    }
 }
 
 #[test]
@@ -519,6 +609,8 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
 import software.amazon.awssdk.core.*;
 import software.amazon.awssdk.core.async.*;
+import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
+import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.retry.RetryMode;
 import software.amazon.awssdk.core.sync.*;
 import software.amazon.awssdk.http.apache5.Apache5HttpClient;
@@ -1173,16 +1265,6 @@ const s3 = {
     if (name === "COMPLETE") this.completed = input.MultipartUpload;
     return {};
   },
-};
-// (p-limit's: at most `n` at once)
-const pLimit = (n) => {
-  let running = 0;
-  const waiting = [];
-  return async (f) => {
-    while (running >= n) await new Promise((go) => waiting.push(go));
-    running++;
-    try { return await f(); } finally { running--; waiting.shift()?.(); }
-  };
 };
 const b = "demo", key = "big", uploadId = "u";
 "#;

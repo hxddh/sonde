@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/hxddh/sonde/main/docs/schemas/show.schema.json",
   "title": "sonde show -f json",
-  "description": "A run: what it amounts to and its findings, each cut to what to change and where (`show -f json`). `--all` adds every operation and each finding's operations and fixes whole; `--errors` adds the failed operations; `--requests` adds the requests (with `--errors`, the failed ones).",
+  "description": "A run: what an agent acts on (`show -f json`): the run, its summary, what limits it, its diagnoses each cut to what to change and where, the run before (`since`), the command that records it again (`verify`) and its trials. Compact on a pipe, pretty on a terminal (36.0). `--all` adds the figures behind the app's panes (`signals`, `waiting`, `time`, `tail`, `headroom`, `ledger`, `whatIf`, `month`, `cost`), each finding whole (`findings`), and every operation and each finding's operations and fixes whole; `--errors` adds the failed operations; `--requests` adds the requests (with `--errors`, the failed ones).",
   "type": "object",
   "properties": {
     "run": {
@@ -13,11 +13,11 @@
     },
     "operationsTotal": {
       "type": "integer",
-      "description": "How many operations the run has."
+      "description": "How many operations the run has. With `--all` (36.0: in every output)."
     },
     "waiting": {
       "type": "object",
-      "description": "How long the program waited on the store.",
+      "description": "How long the program waited on the store. With `--all` (36.0: in every output).",
       "properties": {
         "waitingMs": {
           "type": "number",
@@ -58,10 +58,12 @@
       ]
     },
     "signals": {
-      "$ref": "#/$defs/signals"
+      "$ref": "#/$defs/signals",
+      "description": "With `--all` (36.0: in every output)."
     },
     "cost": {
-      "$ref": "#/$defs/cost"
+      "$ref": "#/$defs/cost",
+      "description": "With `--all` (36.0: in every output)."
     },
     "month": {
       "anyOf": [
@@ -71,10 +73,11 @@
         {
           "type": "null"
         }
-      ]
+      ],
+      "description": "With `--all` (36.0: in every output)."
     },
     "whatIf": {
-      "description": "The run with every finding's fix; null when no finding names what its fix saves (none, or none that can be counted).",
+      "description": "The run with every finding's fix; null when no finding names what its fix saves (none, or none that can be counted). With `--all` (36.0: in every output).",
       "anyOf": [
         {
           "$ref": "#/$defs/whatIf"
@@ -96,7 +99,7 @@
         "string",
         "null"
       ],
-      "description": "The command that records the program again, in the folder it ran in (`run.cwd`), as it was recorded (its store, policy and TLS), with `--fault S` for each scenario of its last trial it did not survive, to see a fix work: then `since.findings[].state` says fixed, less, more, new or open. Null for a run that is no program's (an import, a replay)."
+      "description": "The command that records the program again, in the folder it ran in (`run.cwd`), as it was recorded (its store, policy and TLS) and as it was typed (a run's file hides its secrets; the command as typed is kept only on the machine that recorded it), with `--fault S` for each scenario of its last trial it did not survive, to see a fix work: then `since.findings[].state` says fixed, less, more, new or open. Null for a run that is no program's (an import, a replay), and for one from elsewhere whose command hides a value (`verifyMissing`)."
     },
     "trials": {
       "type": "array",
@@ -106,109 +109,23 @@
       }
     },
     "since": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "program": {
-          "type": "string",
-          "description": "The program, as its runs are grouped (empty when the run is no run of a program, with `--since`)."
+      "anyOf": [
+        {
+          "$ref": "#/$defs/since"
         },
-        "previous": {
-          "type": "string",
-          "description": "The earlier run compared, by path: the program's run before, or the run `--since` names."
-        },
-        "change": {
-          "$ref": "#/$defs/change"
-        },
-        "findings": {
-          "type": "array",
-          "description": "Each finding of either run, where it stands: fixed first, then less, new, more, open; then each kind of failure whose count moved (`obs.errors|500 InternalError`: of the requests the program gave up on, a transient failure retried into a success none, since 35.0); a count moved only past chance, as a count and against the run's other requests (35.0: before, exactly under 100 and past a hundredth from there); a trial's finding against the program's trial before.",
-          "items": {
-            "type": "object",
-            "properties": {
-              "identity": {
-                "type": "string",
-                "description": "The same finding across runs: its kind and what it is about ([fix loop](../cli.md#the-fix-loop)). One about its bucket with objects in several names each, sorted (`obs.small|data,logs`; before 33.0, `obs.small|/`)."
-              },
-              "state": {
-                "enum": [
-                  "fixed",
-                  "less",
-                  "more",
-                  "new",
-                  "open"
-                ],
-                "description": "Judged by its count alone (`counts`), never by a share of the run: fixed: gone at any threshold; less and more: still there at any threshold, its count fallen or grown; new: none of it in the run before, at any threshold; open: as much in both. A count under 100 is exact; from 100, within a hundredth of the count before (rounded down) is as much (33.0: before, exact at any size)."
-              },
-              "text": {
-                "type": "string",
-                "description": "Display text, not stable."
-              },
-              "was": {
-                "type": "object",
-                "description": "As it read in the run before, when it reads otherwise now (less, more).",
-                "properties": {
-                  "text": {
-                    "type": "string",
-                    "description": "Display text, not stable."
-                  }
-                },
-                "required": [
-                  "text"
-                ]
-              },
-              "counts": {
-                "type": "array",
-                "description": "How much of it each run had (times listed, requests throttled, or failed and given up on), the run before first.",
-                "items": {
-                  "type": "integer"
-                }
-              },
-              "predicted": {
-                "$ref": "#/$defs/saving",
-                "description": "What acting on it was predicted to save, as the plan said it in the run it was found in (its time from the plan's ranking): beside `savedRequests`, when there is one."
-              },
-              "savedText": {
-                "type": "string",
-                "description": "Display text, not stable: its own requests saved, beside the time its plan attributed to them (`40 fewer requests (1.5 s attributed)`; the modelled range is the change's `calibration`). Absent when it saved no request and predicted no time. The run's time is said once, in the change (`wallMs`, `withinNoise`)."
-              },
-              "savedRequests": {
-                "type": "integer",
-                "description": "The requests of its own asks the later run did not send, measured between the runs (fixed, less). Never the run's time: that is the run's (`change.wallMs`), said once."
-              }
-            },
-            "required": [
-              "identity",
-              "state",
-              "text"
-            ]
-          }
-        },
-        "empty": {
-          "type": "boolean",
-          "description": "True: the run recorded no request (nothing reached sonde); it is not compared."
-        },
-        "failed": {
-          "type": "integer",
-          "description": "The exit code of a run that failed: not compared."
-        },
-        "unsaved": {
-          "type": "string",
-          "description": "Why the program's kept findings were not read or written, when so (the runs folder's `.index.jsonl` could not be written): the run is compared all the same."
-        },
-        "verdict": {
-          "enum": [
-            "better",
-            "same",
-            "worse",
-            "unclear"
-          ],
-          "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0): better (a finding fixed or less, or the time down past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up past the noise; a count moved only past chance, and a failure retried into a success is none: 35.0), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed)."
+        {
+          "type": "null"
         }
-      },
+      ],
       "description": "The run against its program's run before it, or against the run `--since` names, as `show` says it under \"since …\": `program`, `previous`, `change` (the figures), `findings` (each with its `state`: fixed, less, more, new, open; a trial's finding against the program's trial before: fixed, new, open); or `failed` (the exit code of a run that failed: not compared), or `empty` (true: the run recorded no request, nothing reached sonde; not compared). Null when nothing was compared (a program's first run: its findings, all new, are the plan), and for a run that is no run of a program with no `--since`."
+    },
+    "verifyMissing": {
+      "type": "string",
+      "description": "Why `verify` is null for a program's run, when it is (36.0): its command was recorded on another machine with a value hidden (`…`), and is not known here as typed, so no command runs it with `…` in its place. Display text, not stable; absent when `verify` is not null."
+    },
+    "sinceMissing": {
+      "type": "string",
+      "description": "Why `since` is null, when it is (36.0): `no run before of this program in DIR` (the data directory's runs, and the folder of a run written with `-o`, where sonde looked), or that the run is no program's (an import, a replay, a trial). Display text, not stable; absent when `since` is not null."
     },
     "operations": {
       "type": "array",
@@ -225,7 +142,7 @@
       }
     },
     "time": {
-      "description": "Where the run's time went (the time account a reading opens with); null for an imported log or a replay (no program's own time), or a run that sent nothing.",
+      "description": "Where the run's time went (the time account a reading opens with); null for an imported log or a replay (no program's own time), or a run that sent nothing. With `--all` (36.0: in every output).",
       "anyOf": [
         {
           "$ref": "#/$defs/timeAccount"
@@ -236,7 +153,7 @@
       ]
     },
     "limit": {
-      "description": "What limits the run (34.9.0); null for a run that sent nothing.",
+      "description": "What limits the run (34.9.0): `kind` and `share`, whole with `--all` (36.0: whole in every output); null for a run that sent nothing.",
       "anyOf": [
         {
           "$ref": "#/$defs/limit"
@@ -247,17 +164,19 @@
       ]
     },
     "tail": {
-      "$ref": "#/$defs/tail"
+      "$ref": "#/$defs/tail",
+      "description": "With `--all` (36.0: in every output)."
     },
     "headroom": {
       "type": "array",
-      "description": "The busiest prefixes' headroom, nearest throttling first (3 at most); absent when none has 20 requests, or the run's times are not known.",
+      "description": "The busiest prefixes' headroom, nearest throttling first (3 at most); absent when none has 20 requests, or the run's times are not known. With `--all` (36.0: in every output).",
       "items": {
         "$ref": "#/$defs/headroom"
       }
     },
     "ledger": {
-      "$ref": "#/$defs/ledger"
+      "$ref": "#/$defs/ledger",
+      "description": "With `--all` (36.0: in every output)."
     },
     "diagnoses": {
       "type": "array",
@@ -270,12 +189,6 @@
   "required": [
     "run",
     "summary",
-    "operationsTotal",
-    "waiting",
-    "cost",
-    "month",
-    "time",
-    "whatIf",
     "diagnoses",
     "verify",
     "trials"
@@ -522,6 +435,7 @@
             "obs.throttled",
             "obs.serial",
             "obs.connections",
+            "obs.checksum",
             "trial"
           ],
           "description": "What kind of finding it is, as `identity` begins (docs/cli.md#findings)."
@@ -607,16 +521,16 @@
       "properties": {
         "format": {
           "type": "string",
-          "description": "Always `sonde-run`.",
+          "description": "With `--all` (36.0: in every output; `verify` says the store and policy again). Always `sonde-run`.",
           "const": "sonde-run"
         },
         "version": {
           "type": "integer",
-          "description": "The run format's version (docs/dev/run-format.md)."
+          "description": "With `--all` (36.0: in every output; `verify` says the store and policy again). The run format's version (docs/dev/run-format.md)."
         },
         "sonde": {
           "type": "string",
-          "description": "The sonde that wrote the file (its version)."
+          "description": "With `--all` (36.0: in every output; `verify` says the store and policy again). The sonde that wrote the file (its version)."
         },
         "created": {
           "type": "string",
@@ -628,10 +542,11 @@
         },
         "url": {
           "type": "string",
-          "description": "The endpoint's URL."
+          "description": "With `--all` (36.0: in every output; `verify` says the store and policy again). The endpoint's URL."
         },
         "region": {
-          "type": "string"
+          "type": "string",
+          "description": "With `--all` (36.0: in every output; `verify` says the store and policy again). "
         },
         "command": {
           "type": "string",
@@ -662,36 +577,40 @@
         },
         "pathStyle": {
           "type": "boolean",
-          "description": "The store was given by its URL (`--url`) and addressed path-style (`--path-style`). Absent otherwise (33.0)."
+          "description": "With `--all` (36.0: in every output; `verify` says the store and policy again). The store was given by its URL (`--url`) and addressed path-style (`--path-style`). Absent otherwise (33.0)."
         },
         "caFile": {
           "type": "string",
-          "description": "The CA file a store given by its URL was trusted by (`--ca-file`): its path, never its content. Absent otherwise (33.0)."
+          "description": "With `--all` (36.0: in every output; `verify` says the store and policy again). The CA file a store given by its URL was trusted by (`--ca-file`): its path, never its content. Absent otherwise (33.0)."
         },
         "tls": {
           "type": "boolean",
-          "description": "The program was served TLS (`--tls`). Absent otherwise (33.0)."
+          "description": "With `--all` (36.0: in every output; `verify` says the store and policy again). The program was served TLS (`--tls`). Absent otherwise (33.0)."
         },
         "policy": {
           "type": "string",
-          "description": "What the recorded program was allowed to do: `allow`, `no-delete` or `read-only`. Absent in a run written before 33.0, and in one no program was recorded for (an import, a replay)."
+          "description": "With `--all` (36.0: in every output; `verify` says the store and policy again). What the recorded program was allowed to do: `allow`, `no-delete` or `read-only`. Absent in a run written before 33.0, and in one no program was recorded for (an import, a replay)."
         },
         "programStart": {
           "type": "string",
-          "description": "When the program sonde ran started (RFC 3339). Absent for an import, a replay, `--listen`, a run before 34.7.0."
+          "description": "With `--all` (36.0: in every output; `verify` says the store and policy again). When the program sonde ran started (RFC 3339). Absent for an import, a replay, `--listen`, a run before 34.7.0."
         },
         "programMs": {
           "type": "number",
           "description": "The program's time from its start to its exit, in ms. Absent as programStart is."
+        },
+        "exitCode": {
+          "type": "integer",
+          "description": "The program's exit code, when sonde ran it and saw it end (`sonde run`, the app); 128 + signal for one ended by a signal. Absent for an import, a replay, `--listen`, a run whose end was not seen (36.0)."
+        },
+        "empty": {
+          "type": "boolean",
+          "description": "Nothing reached sonde: the run recorded no request. Absent otherwise (36.0)."
         }
       },
       "required": [
-        "format",
-        "version",
         "created",
-        "endpoint",
-        "url",
-        "region"
+        "endpoint"
       ]
     },
     "summary": {
@@ -1108,7 +1027,16 @@
             "string",
             "null"
           ],
-          "description": "The storage format a step is of (`iceberg`, `delta`, …)."
+          "description": "The storage format a step is of, recognised from its keys (a step's requests are read as the format's commits, manifests and data files; recognised, not decoded): `SlateDB`, `Iceberg`, `Delta`, `Lance`, `Hudi` or `Paimon`; null for a request of none. (36.0: said `iceberg`, `delta`, as no output writes them.)",
+          "enum": [
+            "SlateDB",
+            "Iceberg",
+            "Delta",
+            "Lance",
+            "Hudi",
+            "Paimon",
+            null
+          ]
         },
         "title": {
           "type": "string",
@@ -1566,7 +1494,11 @@
         "sdkChanged": {
           "type": "object",
           "description": "Present when the SDK that sent most requests (its name and version, from the User-Agent) or the checksum headers sent (`x-amz-checksum-*`, as the AWS SDK names the request's checksum among its user agent's features, `m/U`: CRC32) changed between the two runs: no other header counts (35.0).",
-          "required": ["said", "sends", "stops"],
+          "required": [
+            "said",
+            "sends",
+            "stops"
+          ],
           "properties": {
             "said": {
               "type": "string",
@@ -1575,16 +1507,27 @@
             "sdk": {
               "type": "array",
               "description": "The SDK before and after, when it changed.",
-              "prefixItems": [{ "type": "string" }, { "type": "string" }]
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ]
             },
             "sends": {
               "type": "array",
-              "items": { "type": "string" },
+              "items": {
+                "type": "string"
+              },
               "description": "The checksum headers the later run sends and the earlier did not (`x-amz-checksum-crc32`)."
             },
             "stops": {
               "type": "array",
-              "items": { "type": "string" },
+              "items": {
+                "type": "string"
+              },
               "description": "The checksum headers the earlier run sent and the later does not."
             },
             "fix": {
@@ -1789,7 +1732,7 @@
     },
     "diagnosis": {
       "type": "object",
-      "description": "Findings that share a root cause (at least half of each one's objects are its headline's, and the headline's theirs), as one change, with what an agent needs to make it: what (`text`, `kind`), where (`at`), the `fix`, what it saves. Requests one after another join the diagnosis that owns most of them.",
+      "description": "Findings that share a root cause (at least half of each one's objects are its headline's, and the headline's theirs), as one change, with what an agent needs to make it: each finding (`members`), the headline first, with where (`at`) and its `fix`, and what it saves. Requests one after another join the diagnosis that owns most of them. (36.0: the headline's `at` and `fix` are no longer said again as the diagnosis's.)",
       "properties": {
         "id": {
           "type": "string",
@@ -1835,11 +1778,11 @@
         },
         "savingText": {
           "type": "string",
-          "description": "Display text, not stable."
+          "description": "Display text, not stable. With `--all` (36.0: in every output)."
         },
         "atOnce": {
           "type": "object",
-          "description": "Its requests one after another (`obs.serial`), counted: `requests`, those its other findings leave; sent `concurrency` at once, those save `savesMs`: the part of the finding's saving that is theirs, by their part of its requests' waiting (33.0: before, what all of its requests saved, those taken away too).",
+          "description": "With `--all` (36.0: in every output). Its requests one after another (`obs.serial`), counted: `requests`, those its other findings leave; sent `concurrency` at once, those save `savesMs`: the part of the finding's saving that is theirs, by their part of its requests' waiting (33.0: before, what all of its requests saved, those taken away too).",
           "properties": {
             "requests": {
               "type": "integer"
@@ -1863,14 +1806,14 @@
         },
         "text": {
           "type": "string",
-          "description": "Display text, not stable: its headline finding, what it is and what to change."
+          "description": "With `--all`: display text, not stable: its headline finding, what it is and what to change (36.0: in every output; by default it is `members[0].text`)."
         },
         "also": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Display text, not stable: its other findings, each said, and its requests one after another as the rest of the change (`and send the other 87 requests 8 at once`)."
+          "description": "With `--all` (36.0: in every output). Display text, not stable: its other findings, each said, and its requests one after another as the rest of the change (`and send the other 87 requests 8 at once`)."
         },
         "expected": {
           "type": "object",
@@ -1879,17 +1822,6 @@
           },
           "description": "Its findings the project keeps on purpose (`[check] expect` in sonde.toml), by identity, each with why: leave them."
         },
-        "at": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/caller"
-          },
-          "description": "Where its headline's requests were sent from, most first: `file` and `line` (relative to `run.cwd`), `function`, `code` (the line itself). Edit there; each other finding's lines are its `members[].at`."
-        },
-        "fix": {
-          "$ref": "#/$defs/fix",
-          "description": "The headline's change, for the SDK that sent its requests (an engine's: its `setting`); each other finding's is its `members[].fix`. Absent when none is known."
-        },
         "basis": {
           "type": "string",
           "enum": [
@@ -1897,15 +1829,15 @@
             "derived",
             "modelled"
           ],
-          "description": "What `savesMs`, `savesCost` and `savesRequests` rest on: `derived` (the requests counted, the waiting attributed). Absent when it saves nothing."
+          "description": "With `--all` (36.0: in every output). What `savesMs`, `savesCost` and `savesRequests` rest on: `derived` (the requests counted, the waiting attributed). Absent when it saves nothing."
         },
         "simulated": {
           "$ref": "#/$defs/range",
-          "description": "The time the run replayed without its requests, and those of the diagnoses above it, is shorter by than without theirs alone (35.0: alone; before 35.0, the moments only they were in flight to `savesMs`), its chains of requests timed again: `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
+          "description": "With `--all` (36.0: in every output). The time the run replayed without its requests, and those of the diagnoses above it, is shorter by than without theirs alone (35.0: alone; before 35.0, the moments only they were in flight to `savesMs`), its chains of requests timed again: `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
         },
         "members": {
           "type": "array",
-          "description": "Each of its findings, the headline first, with its own lines of code and its own change (35.0: before, only the headline's were given, in `at` and `fix`): make every member's `fix` at its `at`; acting on the headline alone leaves the others.",
+          "description": "Each of its findings, the headline first, with its own lines of code and its own change: make every member's `fix` at its `at[]`; acting on the headline alone leaves the others.",
           "items": {
             "type": "object",
             "properties": {
@@ -1926,7 +1858,7 @@
                 "items": {
                   "$ref": "#/$defs/caller"
                 },
-                "description": "Where its own requests were sent from, most first, as the diagnosis's `at`."
+                "description": "Where its own requests were sent from, most first: `file` and `line` (relative to `run.cwd`), `function`, `code` (the line itself). Of requests made again and again, the caller of a wrapper in another file first, then the wrapper."
               },
               "fix": {
                 "$ref": "#/$defs/fix",
@@ -1946,7 +1878,6 @@
         "identities",
         "level",
         "kind",
-        "text",
         "members"
       ]
     },
@@ -1955,7 +1886,7 @@
       "properties": {
         "place": {
           "type": "string",
-          "description": "As the program or the log said it: `etl.py:25 process`, `arn:aws:iam::1:role/etl`."
+          "description": "Who sent them when that is no place in code: an imported log's requester (`arn:aws:iam::1:role/etl`). Absent for a place in code, which is `file`, `line` and `function` (36.0: said again as `etl.py:25 process`)."
         },
         "file": {
           "type": "string",
@@ -1977,7 +1908,6 @@
         }
       },
       "required": [
-        "place",
         "requests"
       ]
     },
@@ -2345,7 +2275,7 @@
         },
         "prefixes": {
           "type": "array",
-          "description": "Each prefix's busiest second against what S3 serves a prefix (5,500 reads and 3,500 writes a second).",
+          "description": "Each prefix's busiest second against what S3 serves a prefix (11,000 reads and 3,500 writes a second).",
           "items": {
             "type": "object",
             "properties": {
@@ -2440,11 +2370,11 @@
         },
         "ms": {
           "type": "number",
-          "description": "Its time."
+          "description": "With `--all` (36.0: in every output). Its time."
         },
         "wallMs": {
           "type": "number",
-          "description": "The run's time: the program's where sonde ran it, else its requests' span."
+          "description": "With `--all` (36.0: in every output). The run's time: the program's where sonde ran it, else its requests' span."
         },
         "second": {
           "type": "string",
@@ -2455,7 +2385,7 @@
             "throttled",
             "failed"
           ],
-          "description": "The next, when no one limit stands out (the first under half of the run's time, this within a tenth of it). Absent otherwise."
+          "description": "With `--all` (36.0: in every output). The next, when no one limit stands out (the first under half of the run's time, this within a tenth of it). Absent otherwise."
         },
         "why": {
           "type": "string",
@@ -2463,11 +2393,11 @@
             "untimed",
             "nothing"
           ],
-          "description": "With `unknown`: the run's times are to the second (an imported log's), or none of its time is accounted for."
+          "description": "With `--all` (36.0: in every output). With `unknown`: the run's times are to the second (an imported log's), or none of its time is accounted for."
         },
         "parts": {
           "type": "object",
-          "description": "The run's time by what it went to, each request's part of the waiting split by what it did.",
+          "description": "With `--all` (36.0: in every output). The run's time by what it went to, each request's part of the waiting split by what it did.",
           "properties": {
             "programMs": {
               "type": "number",
@@ -2505,21 +2435,16 @@
             "derived",
             "modelled"
           ],
-          "description": "`derived`: each request's part of the waiting, from the times recorded."
+          "description": "With `--all` (36.0: in every output). `derived`: each request's part of the waiting, from the times recorded."
         },
         "text": {
           "type": "string",
-          "description": "Display text, not stable."
+          "description": "With `--all` (36.0: in every output). Display text, not stable."
         }
       },
       "required": [
         "kind",
-        "share",
-        "ms",
-        "wallMs",
-        "parts",
-        "basis",
-        "text"
+        "share"
       ]
     },
     "tail": {
@@ -2618,7 +2543,7 @@
         },
         "reference": {
           "type": "number",
-          "description": "The rate it is held to: S3's documented one for a prefix (5,500 reads, 3,500 writes a second), or, throttled 3 times or more, the median over its throttles of the requests of the throttled one's kind started in the second up to it."
+          "description": "The rate it is held to: S3's documented one for a prefix (11,000 reads, 3,500 writes a second), or, throttled 3 times or more, the median over its throttles of the requests of the throttled one's kind started in the second up to it."
         },
         "throttled": {
           "type": "integer",
@@ -2746,20 +2671,23 @@
           "type": "number",
           "description": "How much the program's runs vary, when known."
         },
+        "provisional": {
+          "type": "boolean",
+          "description": "Judged against the room of one run before, the program's noise not known yet: read it again on the next run. Absent otherwise (36.0)."
+        },
         "verdict": {
           "type": "string",
           "enum": [
             "within",
             "under",
             "over",
-            "noise",
-            "unknown"
+            "noise"
           ],
-          "description": "`within` the range (give or take the noise), `under` it (saved less than predicted), `over` it, `noise`: the change is within the runs' noise, or `unknown` (35.0): no noise band is known (fewer than two runs alike before), so it cannot be told, and `text` is empty."
+          "description": "`within` the range (give or take the noise), `under` it (saved less than predicted), `over` it, `noise`: the change is within the runs' noise. 36.0: never `unknown`; with no noise band known (the program's second run) it is judged against the room `check` allows one run's timing (a tenth and 50 ms), `provisional`."
         },
         "text": {
           "type": "string",
-          "description": "Display text, not stable; empty when the verdict is `unknown`."
+          "description": "Display text, not stable."
         }
       },
       "required": [
@@ -2770,6 +2698,111 @@
         "verdict",
         "text"
       ]
+    },
+    "since": {
+      "type": "object",
+      "description": "A run against another of its program: in `show -f json`, the program's run before it or the run `--since` names; in `check -f json`, its baseline (36.0: one comparison, the same reading in both).",
+      "properties": {
+        "program": {
+          "type": "string",
+          "description": "The program, as its runs are grouped (empty when the run is no run of a program, with `--since`)."
+        },
+        "previous": {
+          "type": "string",
+          "description": "The earlier run compared, by path: the program's run before, the run `--since` names, or `check`'s baseline (a URL as given, its signature left out)."
+        },
+        "change": {
+          "$ref": "#/$defs/change"
+        },
+        "findings": {
+          "type": "array",
+          "description": "Each finding of either run, where it stands: fixed first, then less, new, more, open; then each kind of failure whose count moved (`obs.errors|500 InternalError`: of the requests the program gave up on, a transient failure retried into a success none, since 35.0); a count moved only past chance, as a count and against the run's other requests (35.0: before, exactly under 100 and past a hundredth from there); a trial's finding against the program's trial before.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "identity": {
+                "type": "string",
+                "description": "The same finding across runs: its kind and what it is about ([fix loop](../cli.md#the-fix-loop)). One about its bucket with objects in several names each, sorted (`obs.small|data,logs`; before 33.0, `obs.small|/`)."
+              },
+              "state": {
+                "enum": [
+                  "fixed",
+                  "less",
+                  "more",
+                  "new",
+                  "open"
+                ],
+                "description": "Judged by its count alone (`counts`), never by a share of the run: fixed: gone at any threshold; less and more: still there at any threshold, its count fallen or grown; new: none of it in the run before, at any threshold; open: as much in both. A count under 100 is exact; from 100, within a hundredth of the count before (rounded down) is as much (33.0: before, exact at any size)."
+              },
+              "text": {
+                "type": "string",
+                "description": "Display text, not stable."
+              },
+              "was": {
+                "type": "object",
+                "description": "As it read in the run before, when it reads otherwise now (less, more).",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "Display text, not stable."
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              },
+              "counts": {
+                "type": "array",
+                "description": "How much of it each run had (times listed, requests throttled, or failed and given up on), the run before first.",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "predicted": {
+                "$ref": "#/$defs/saving",
+                "description": "What acting on it was predicted to save, as the plan said it in the run it was found in (its time from the plan's ranking): beside `savedRequests`, when there is one."
+              },
+              "savedText": {
+                "type": "string",
+                "description": "Display text, not stable: its own requests saved, beside the time its plan attributed to them (`40 fewer requests (1.5 s attributed)`; the modelled range is the change's `calibration`). Absent when it saved no request and predicted no time. The run's time is said once, in the change (`wallMs`, `withinNoise`)."
+              },
+              "savedRequests": {
+                "type": "integer",
+                "description": "The requests of its own asks the later run did not send, measured between the runs (fixed, less). Never the run's time: that is the run's (`change.wallMs`), said once."
+              }
+            },
+            "required": [
+              "identity",
+              "state",
+              "text"
+            ]
+          }
+        },
+        "empty": {
+          "type": "boolean",
+          "description": "True: the run recorded no request (nothing reached sonde); it is not compared."
+        },
+        "failed": {
+          "type": "integer",
+          "description": "The exit code of a run that failed: not compared."
+        },
+        "unsaved": {
+          "type": "string",
+          "description": "Why the program's kept findings were not read or written, when so (the runs folder's `.index.jsonl` could not be written): the run is compared all the same."
+        },
+        "verdict": {
+          "$ref": "#/$defs/verdict"
+        }
+      }
+    },
+    "verdict": {
+      "enum": [
+        "better",
+        "same",
+        "worse",
+        "unclear"
+      ],
+      "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0; 0, 3, 1, 5) and `check --baseline` says it of the run against its baseline (36.0): better (a finding fixed or less, or the time down past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up past the noise; a count moved only past chance, and a failure retried into a success is none: 35.0), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed)."
     }
   }
 }

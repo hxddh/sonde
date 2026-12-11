@@ -324,7 +324,7 @@ is "an = in a later word: still run itself" "$(sed -n '/^--$/,$p' "$t/sonde.run"
   is "braces are bash's to expand" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "bash|-c|echo data/{a,b}.csv"
   if SONDE_RUN="python3 etl.py" SONDE_RUN_ARGS="--url 'x" step record >/dev/null 2>&1; then is "run-args: an open quote fails the step" 0 1; fi
   rm -f "$t/pwned"
-  SONDE_CHECK_ARGS='--tolerance 5 $(touch "$FAKE/pwned") "a b"' SONDE_FILE=f SONDE_BASELINE=auto step check >/dev/null
+  SONDE_CHECK_ARGS='--config ci.toml $(touch "$FAKE/pwned") "a b"' SONDE_FILE=f SONDE_BASELINE=auto step check >/dev/null
   is "check-args: \$(...) never run" "$( [ -e "$t/pwned" ] && echo ran || echo not)" not
   is "check-args: words as quoted" "$(grep -c -x -e 'a b' -e '$(touch' "$t/sonde.check")" 2
 }
@@ -370,9 +370,9 @@ is "action-live.yml reads outputs with read-output.sh" "$(grep -c "sed -n 's/^[a
 
 # check: passed or not; anything else is the step's failure
 export SONDE_FILE="$t/runner/sonde/run.sonde" SONDE_BASELINE=none
-SONDE_CHECK_ARGS="--tolerance 5" step check >/dev/null
+SONDE_CHECK_ARGS="--config ci.toml" step check >/dev/null
 is "a check that passed" "$(output passed)" true
-is "check's flags" "$(paste -sd' ' "$t/sonde.check")" "check $SONDE_FILE --baseline none --tolerance 5 -f github"
+is "check's flags" "$(paste -sd' ' "$t/sonde.check")" "check $SONDE_FILE --baseline none --config ci.toml -f github"
 SONDE_BASELINE="" step check >/dev/null
 is "no baseline found: none passed, so sonde.toml's applies" "$(grep -c -- --baseline "$t/sonde.check")" 0
 FAKE_CHECK=1 step check >/dev/null

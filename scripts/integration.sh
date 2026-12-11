@@ -7,10 +7,9 @@
 # source first (tests/integration/minio/Dockerfile, a few minutes).
 #
 # Starts them with docker compose, waits until they answer, writes the
-# scenarios (incomplete uploads, versions, delete markers, a real SlateDB
-# database and Iceberg table), and runs the live tests of sonde-core
-# (browse, multipart, versions, capacity, the guard), probes (the whole
-# suite, with cleanup) and the layout lens through S3.
+# scenarios (incomplete uploads, versions, delete markers), and runs the
+# live tests of sonde-core (browse, multipart, versions, capacity, the
+# guard) and probes (the whole suite, with cleanup) through S3.
 set -eu
 cd "$(dirname "$0")/.."
 services="${*:-ceph rustfs}"
@@ -34,14 +33,6 @@ for s in $services; do
   esac
 done
 export SONDE_IT_TARGETS="${targets#;}"
-# fresh layouts written by the real systems
-layouts="$(mktemp -d)"
-trap 'rm -rf "$layouts"' EXIT
-if [ "${SONDE_IT_GENERATE:-1}" = 1 ]; then
-  (cd tools/gen-slatedb && cargo run --release -q -- "$layouts/slatedb")
-  python3 tools/gen_iceberg.py "$layouts/iceberg"
-  export SONDE_IT_LAYOUTS="$layouts"
-fi
-cargo test -p sonde-core --test live --test live_layouts -- --nocapture
+cargo test -p sonde-core --test live -- --nocapture
 cargo test -p probes --test live -- --nocapture
 echo "integration: ok ($SONDE_IT_TARGETS)"

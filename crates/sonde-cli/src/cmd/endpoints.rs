@@ -87,10 +87,9 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
             replace,
         } => {
             if !replace && s.endpoint_config(id).is_some() {
-                eprintln!(
-                    "sonde: there is an endpoint {id:?} already: --replace replaces it (`sonde endpoints list` shows it)"
-                );
-                return Ok(64);
+                return Err(super::usage(format!(
+                    "there is an endpoint {id:?} already: --replace replaces it (`sonde endpoints list` shows it)"
+                )));
             }
             // a profile alone: its endpoint and region, as an SDK reads them
             let mut e = match (endpoint_url, profile) {
@@ -312,13 +311,16 @@ async fn to_test(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
     };
     match given {
         Some(e) if s.endpoint_config(e).is_some() => Ok(e.to_string()),
-        Some(e) if all.is_empty() => Err(super::usage(format!(
-            "no endpoint {e:?}: none is configured (`sonde endpoints add ID URL`)"
-        ))),
-        Some(e) => Err(super::usage(format!(
-            "no endpoint {e:?}: the configured ones are {}",
-            ids()
-        ))),
+        Some(e) if all.is_empty() => Err(super::usage_as(
+            "no-such-endpoint",
+            format!("no endpoint {e:?}: none is configured (`sonde endpoints add ID URL`)"),
+            Some("`sonde endpoints add ID URL` adds one"),
+        )),
+        Some(e) => Err(super::usage_as(
+            "no-such-endpoint",
+            format!("no endpoint {e:?}: the configured ones are {}", ids()),
+            Some(format!("name one of {}", ids())),
+        )),
         None if all.len() == 1 => Ok(all[0].id.clone()),
         None if all.is_empty() => Err(super::usage(
             "no endpoint configured: add one with `sonde endpoints add ID URL`",

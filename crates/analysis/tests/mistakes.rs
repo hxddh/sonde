@@ -231,10 +231,78 @@ fn a_read_and_write_back_with_no_condition_is_found_and_fixed_by_if_match() {
     }
     let rmw = found(&job.0, "obs.rmw");
     assert_eq!(rmw.len(), 1);
+    // one writer, as far as the run shows: safe while it stays the only one,
+    // a note, not a warning (36.0: a warning, first, of a single writer)
     assert_eq!(
         rmw[0].text,
-        "an object was read and then written back with no If-Match 5 times (data/job/config.json the most): another writer's change in between is lost"
+        "an object was read and then written back with no If-Match 5 times (data/job/config.json the most), by one writer as far as the run shows: safe only while nothing else writes it"
     );
+    assert_eq!(rmw[0].level, "info");
+    // another process writing it back too (another SDK's user agent): a warning
+    let mut two = Job::new();
+    two.other(20);
+    for _ in 0..5 {
+        cycle(&mut two, false);
+    }
+    let other = two.add("GetObject", "job/config.json", 200);
+    other.lists_mut().request_headers = vec![Header::new("user-agent", "aws-sdk-java/2.21")];
+    let other = two.add("PutObject", "job/config.json", 200);
+    other.lists_mut().request_headers = vec![Header::new("user-agent", "aws-sdk-java/2.21")];
+    let warned = found(&two.0, "obs.rmw");
+    assert_eq!(
+        warned[0].text,
+        "an object was read and then written back with no If-Match 6 times (data/job/config.json the most): another writer's change in between is lost"
+    );
+    assert_eq!(warned[0].level, "warn");
+    assert_eq!(warned[0].identity, rmw[0].identity);
+    // reads of it from two places in the code before one writes it back:
+    // two cycles interleaved
+    let mut both = Job::new();
+    both.other(20);
+    for i in 0..5 {
+        for place in ["a.py:3 load", "b.py:9 load"] {
+            let read = both.add("GetObject", "job/config.json", 200);
+            read.lists_mut().request_headers = vec![Header::new("x-sonde-caller", place)];
+        }
+        let put = both.add("PutObject", "job/config.json", 200);
+        put.lists_mut().request_headers = vec![Header::new(
+            "x-sonde-caller",
+            if i % 2 == 0 {
+                "a.py:5 save"
+            } else {
+                "b.py:11 save"
+            },
+        )];
+    }
+    assert_eq!(found(&both.0, "obs.rmw")[0].level, "warn");
+    // threads of one process (one user agent, one line): two reads of it
+    // before either is written back, two cycles overlapping, a warning
+    let mut threads = Job::new();
+    threads.other(20);
+    for _ in 0..3 {
+        threads.add("GetObject", "job/config.json", 200);
+        threads.add("GetObject", "job/config.json", 200);
+        threads.add("PutObject", "job/config.json", 200);
+        threads.add("PutObject", "job/config.json", 200);
+    }
+    let warned = found(&threads.0, "obs.rmw");
+    assert_eq!(warned[0].level, "warn", "{}", warned[0].text);
+    assert_eq!(warned[0].phrases[0].key, "obs.rmw");
+    assert!(warned[0].text.contains("6 times"), "{}", warned[0].text);
+    // and as known by `check --init`: a fault, never a count to keep
+    let (known, wrong) = sonde_analysis::program::known_of(&warned);
+    assert!(known.is_empty() && wrong.len() == 1, "{known:?} {wrong:?}");
+    // read, write, read, write, one at a time: one writer, still a note
+    assert_eq!(rmw[0].level, "info");
+    assert_eq!(rmw[0].phrases[0].key, "obs.rmw.one");
+    // a CopyObject onto it writes it back too
+    let mut copied = Job::new();
+    copied.other(20);
+    for _ in 0..5 {
+        copied.add("GetObject", "job/config.json", 200);
+        copied.add("CopyObject", "job/config.json", 200);
+    }
+    assert_eq!(found(&copied.0, "obs.rmw").len(), 1);
     // nothing saved: what it is about is a lost update
     assert_eq!(rmw[0].saves_requests, 0);
     has_every_fix(&rmw[0]);

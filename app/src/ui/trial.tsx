@@ -194,7 +194,7 @@ export function TrialDialog(props: {
             <If when={p().sharesPlace}>
               <Notice testID="trial-shares" tone="warn" text={t("trial.sharesPlace")} />
             </If>
-            {/* on a store of the user's it is not started until this is ticked: the refusal `sonde run --trial` gives without --same-place */}
+            {/* on a store of the user's it is not started until this is ticked: the app's consent; `sonde run --trial` warns and runs */}
             <If when={p().confirmPlace}>
               <Check testID="trial-same-place" label={t("trial.samePlace")} checked={samePlace()} onChange={(on) => samePlace.set(on)} />
             </If>

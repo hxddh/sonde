@@ -120,11 +120,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
         None => super::record::which_run(s, super::record::project_name().as_deref())?.0,
     };
     if !file.exists() {
-        return Err(super::usage(format!(
-            "no run {}: not a file, and not a name in {} (`sonde runs` lists them)",
-            file.display(),
-            s.paths().runs().display()
-        )));
+        return Err(super::runs::no_such_run(s, &file));
     }
     // the page: -o, else the run's name here; a file that is there is not written over unasked
     let out = a.out.clone().unwrap_or_else(|| {

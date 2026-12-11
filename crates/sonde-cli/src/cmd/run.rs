@@ -20,16 +20,16 @@ pub struct RunArgs {
     rec: Recording,
     /// Without a command: the tour, a small job's finding with its line of
     /// code and fix, then the job fixed and the saving measured. With one:
-    /// `-e demo`, the built-in demo store (buckets `demo`, `demo-large`,
-    /// `demo-layouts`), no account needed; it lives in this process and
-    /// starts afresh each run.
+    /// `-e demo`, the built-in demo store (buckets `demo` and `demo-large`),
+    /// no account needed; it lives in this process and starts afresh each
+    /// run.
     #[arg(long, conflicts_with = "endpoint")]
     demo: bool,
     /// No command: serve the endpoint on ADDR (default 127.0.0.1:9000) for a
     /// program started elsewhere, print each request, and stop at Ctrl-C.
     #[arg(long, value_name = "ADDR", num_args = 0..=1,
           default_missing_value = "127.0.0.1:9000",
-          conflicts_with_all = ["trial", "faults", "same_place", "name", "no_callers"])]
+          conflicts_with_all = ["trial", "faults", "name", "no_callers"])]
     listen: Option<SocketAddr>,
     /// With --listen: take requests from other machines too (any Host).
     /// Anyone who has the keys sonde prints can then use the endpoint's
@@ -51,7 +51,8 @@ pub struct RunArgs {
     /// wrote), and say whether it survived each. The command runs several times, so give each run a place of
     /// its own: `{trial}` in the command is replaced by `clean`, then by
     /// each scenario's name, and the variable SONDE_TRIAL is set to the same
-    /// (`-- python etl.py s3://scratch/etl-{trial}/`).
+    /// (`-- python etl.py s3://scratch/etl-{trial}/`). A program that writes
+    /// with neither is warned: every run writes where the first run wrote.
     #[arg(long)]
     trial: bool,
     /// A fault scenario to try by name (repeatable): slowdown, error, skew,
@@ -61,12 +62,6 @@ pub struct RunArgs {
     /// `{trial}` and SONDE_TRIAL are as with --trial.
     #[arg(long = "fault", value_name = "SCENARIO")]
     faults: Vec<String>,
-    /// Run the trial though its runs share one place: the program writes,
-    /// its command has no `{trial}` and its keys do not name SONDE_TRIAL,
-    /// so every run under a fault writes where the first run wrote. Without
-    /// it such a trial is refused (exit 77).
-    #[arg(long)]
-    same_place: bool,
     /// The program's name: its runs, baseline and trial verdicts go by it
     /// (default: sonde.toml's `[program] name` for the program it `runs`,
     /// else what the command runs: `etl` for `python3 etl.py 5`).
@@ -77,8 +72,8 @@ pub struct RunArgs {
     force: bool,
     /// Exit with the verdict against the program's run before, not the
     /// command's status: 0 better, 1 worse, 3 the same, 5 not told (a first
-    /// run, a command or workload that changed, nothing recorded). The
-    /// command's own status when it failed.
+    /// run, a command or workload that changed, nothing recorded), 6 the
+    /// command failed.
     #[arg(long, conflicts_with_all = ["trial", "faults", "listen"])]
     verdict: bool,
     /// The command, after `--` (none with --demo: the tour; none with --listen).
@@ -367,6 +362,8 @@ struct Ran {
     signal: Option<i32>,
     /// Against the program's run before (a run of its own, not a trial's).
     verdict: Option<sonde_analysis::fixloop::Verdict>,
+    /// Why the verdict is unclear, when its findings and its time disagree.
+    unclear: Option<String>,
 }
 
 pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> {
@@ -377,9 +374,13 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         .first()
         .filter(|w| w.starts_with('-') && *w != "-")
     {
-        return Err(super::usage(format!(
-            "run: unknown option {first} (the command goes after `--`: sonde run [OPTIONS] -- COMMAND)"
-        )));
+        return Err(super::usage_as(
+            "bad-flag",
+            format!(
+                "run: unknown option {first} (the command goes after `--`: sonde run [OPTIONS] -- COMMAND)"
+            ),
+            Some("`sonde help run` lists its flags; the command goes after `--`"),
+        ));
     }
     if let Some(out) = &a.rec.out {
         refuse_existing(out, a.force)?;
@@ -394,6 +395,33 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     let mut rec = a.rec.clone();
     if a.demo {
         rec.endpoint = Some(sonde_core::demo::ID.into());
+    }
+    // no store named and none configured, from a script or an agent (no
+    // terminal either side): refused, never the real AWS account its
+    // default chain finds (36.0). On a terminal it goes there, said. A store
+    // the environment names as an AWS SDK reads it (`AWS_ENDPOINT_URL`,
+    // `AWS_ENDPOINT_URL_S3`) is named.
+    let tour = a.demo && a.command.is_empty();
+    let env_names_one = ["AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"]
+        .iter()
+        .any(|k| std::env::var(k).is_ok_and(|v| !v.trim().is_empty()));
+    if !demo
+        && !tour
+        && rec.endpoint.is_none()
+        && cli.url.is_none()
+        && !env_names_one
+        && s.endpoints().is_empty()
+        && !std::io::stdin().is_terminal()
+        && !std::io::stdout().is_terminal()
+    {
+        return Err(super::usage_as(
+            "no-endpoint",
+            format!(
+                "no endpoint configured and none given: from a script sonde does not record through the AWS default chain on its own; {}",
+                super::NAME_A_STORE
+            ),
+            Some(super::NAME_A_STORE),
+        ));
     }
     if let Some(addr) = a.listen {
         return listen(s, &rec, addr, a.allow_remote).await;
@@ -436,11 +464,6 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         .filter(|n| !n.is_empty())
         .or_else(|| project.file.program.name_for(&command));
     let trying = a.trial || !asked.is_empty();
-    if a.same_place && !trying {
-        return Err(super::usage(
-            "--same-place is said of a trial: give it with --trial or --fault",
-        ));
-    }
     let ctx = RunCtx {
         trying,
         name,
@@ -457,11 +480,25 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     let clean = run_once(s, a, None, &ctx).await?;
     let (file, code) = (clean.file.clone(), clean.code);
     if !trying {
-        // the program's own failure first: no verdict is read of it
+        // the program's own failure first: no verdict is read of it, and
+        // `--verdict` says so with a code of its own (36.0: the program's
+        // own 1 read as "worse"); its code is `show -f json`'s `run.exitCode`
         return Ok(match (clean.signal, clean.verdict) {
             (Some(15), _) => 143,
-            (None, Some(v)) if a.verdict && code == 0 => {
+            _ if a.verdict && code != 0 => {
+                eprintln!(
+                    "verdict: none, the program failed (exit {code}); sonde exits {}",
+                    sonde_analysis::fixloop::PROGRAM_FAILED
+                );
+                sonde_analysis::fixloop::PROGRAM_FAILED
+            }
+            (None, v) if a.verdict => {
+                // (no run of a program's own to compare: not told)
+                let v = v.unwrap_or(sonde_analysis::fixloop::Verdict::Unclear);
                 eprintln!("verdict: {} (exit {})", v.label(), v.exit_code());
+                if let Some(why) = &clean.unclear {
+                    eprintln!("  {why}");
+                }
                 v.exit_code()
             }
             _ => code,
@@ -488,19 +525,14 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     // store is sonde's own, made anew)
     match sonde_analysis::trial_plan::place(&command, &clean_run.records) {
         Place::Shared if demo => {}
-        Place::Shared if a.same_place => eprintln!(
-            "warning: the command has no {{trial}} and its keys do not name SONDE_TRIAL: every run of the trial writes to the same place (--same-place)"
+        // (warned, not refused: D-580)
+        Place::Shared => eprintln!(
+            "\nwarning: the program writes, and nothing gives each run a place of its own (no {{trial}} in the command, and the keys it wrote do not all name SONDE_TRIAL): every run of the trial writes to the same place.\n  Put {{trial}} in the command (-- python etl.py s3://scratch/etl-{{trial}}/), or SONDE_TRIAL in every key the program writes."
         ),
-        Place::Shared => {
-            eprintln!(
-                "\nNo trial: the program writes, and nothing gives each run a place of its own: the command has no {{trial}}, and the keys it wrote do not all name SONDE_TRIAL (clean). Under a fault it would write where this run wrote.\n  Put {{trial}} in the command (-- python etl.py s3://scratch/etl-{{trial}}/), or SONDE_TRIAL in every key the program writes;\n  --same-place runs the trial where it is."
-            );
-            return Ok(77);
-        }
         // the program reads SONDE_TRIAL, as far as one run shows: each run
         // under a fault is held to the keys that name it
-        Place::Seen if !a.same_place => ctx.held.store(true, std::sync::atomic::Ordering::Relaxed),
-        Place::Seen | Place::Named | Place::Reads => {}
+        Place::Seen => ctx.held.store(true, std::sync::atomic::Ordering::Relaxed),
+        Place::Named | Place::Reads => {}
     }
     let scenarios = if !asked.is_empty() {
         asked
@@ -613,13 +645,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             .unwrap_or_default();
         // as every command says its next step (`next: …`)
         let command = format!(
-            "sonde run {store}{}{} -- {}",
-            // (the demo store is not asked where a trial writes: no flag for it)
-            if a.same_place && !demo {
-                "--same-place "
-            } else {
-                ""
-            },
+            "sonde run {store}{} -- {}",
             again.join(" "),
             sonde_analysis::program::shell_join(&a.command)
         );
@@ -885,7 +911,13 @@ async fn run_once(
             let path = started.path.clone();
             drop(started);
             let _ = std::fs::remove_file(&path);
-            return Err(anyhow::anyhow!("cannot start {program}: {e}"));
+            return Err(anyhow::Error::new(super::Failed {
+                text: format!("cannot start {program}: {e}"),
+                code: "cannot-start",
+                hint: Some(
+                    "check the command after `--`: the program is on PATH, or give its path".into(),
+                ),
+            }));
         }
     };
     let feeder = match (&ctx.input, child.stdin.take()) {
@@ -979,6 +1011,7 @@ async fn run_once(
         eprintln!("sonde: {lost}");
     }
     let mut verdict = None;
+    let mut unclear = None;
     if under.is_none() {
         // read before it is put in its place: this run's, whatever another does
         let mut run = RunFile::open_lean(&started.path).map_err(|e| anyhow::anyhow!(e))?;
@@ -1005,7 +1038,7 @@ async fn run_once(
         // written with `-o`: the command that records it again beside it
         let again = target
             .as_ref()
-            .and_then(|_| super::show::verify_command(s, &started.path, &run.header, &[], false));
+            .and_then(|_| super::show::verify_command(s, &started.path, &run.header, &[], true));
         // against the program's run before: what the change did. A trial's
         // clean run of another command is compared with none
         let apart = ctx.trying && sonde_analysis::fixloop::tried_apart(&started.path, &run.header);
@@ -1015,6 +1048,11 @@ async fn run_once(
             })
             .flatten();
         verdict = Some(sonde_analysis::fixloop::verdict(since.as_ref()));
+        // or why there is nothing to tell it against (36.0)
+        unclear = since
+            .as_ref()
+            .and_then(sonde_analysis::fixloop::unclear_why)
+            .or_else(|| super::show::since_missing(s, &started.path, &run.header, since.as_ref()));
         // a trial's clean run: its head line, then the verdicts (its plan
         // is `show`'s); a run again: what changed
         print_summary_of(
@@ -1092,6 +1130,7 @@ async fn run_once(
         wall_ms,
         signal,
         verdict,
+        unclear,
     })
 }
 

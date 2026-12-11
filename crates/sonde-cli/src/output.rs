@@ -9,6 +9,16 @@ use clap::ValueEnum;
 /// written, and the command runs on to its own exit code.
 static CLOSED: AtomicBool = AtomicBool::new(false);
 
+/// Something was written on standard output: an error after it (a stream
+/// cut short, `show -f json --requests`) is said on stderr and by the exit
+/// code, never as a JSON error after half a document ([`wrote_any`]).
+static WROTE: AtomicBool = AtomicBool::new(false);
+
+/// Whether anything was written on standard output yet.
+pub fn wrote_any() -> bool {
+    WROTE.load(Ordering::Relaxed)
+}
+
 /// Standard output, where a closed pipe is no error: what is written after
 /// it is dropped ([`CLOSED`]). `println!` and `print!` write through it.
 pub struct Stdout;
@@ -27,6 +37,9 @@ impl Stdout {
 
 impl Write for Stdout {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if !buf.is_empty() {
+            WROTE.store(true, Ordering::Relaxed);
+        }
         if CLOSED.load(Ordering::Relaxed) {
             return Ok(buf.len());
         }
@@ -160,19 +173,6 @@ fn one_line(c: &str) -> String {
         .replace('\t', "\\t")
 }
 
-/// `label  value` lines, aligned.
-pub fn kv(rows: &[(String, String)]) -> String {
-    let w = rows
-        .iter()
-        .map(|r| sonde_fmt::width(&r.0))
-        .max()
-        .unwrap_or(0);
-    rows.iter()
-        .map(|(k, v)| format!("{k}{}  {v}", " ".repeat(w - sonde_fmt::width(k))))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// `v`'s fractions rounded, as `show` and `check` write them: a time (its
 /// key ends `Ms`, or is `ms`) to a tenth of a millisecond, any other figure
 /// to 6 significant digits.
@@ -195,13 +195,27 @@ pub fn rounded(v: &mut serde_json::Value, key: &str) {
     }
 }
 
-/// JSON as every command writes it: pretty, and what serde_json leaves raw
+/// Whether JSON is written pretty: for a person at a terminal; compact
+/// for a program or an agent reading a pipe (36.0: always pretty, a third
+/// of it blanks).
+pub fn pretty() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdout().is_terminal()
+}
+
+/// JSON as every command writes it: pretty on a terminal, compact
+/// elsewhere ([`pretty`]), and what serde_json leaves raw
 /// in a string that a terminal would act on (DEL, C1, the marks that turn
 /// text's direction) as `\uXXXX`. The same text is then valid JSON and
 /// safe on a terminal: [`sonde_fmt::terminal`] finds nothing in it to write
 /// out.
 pub fn json(v: &impl serde::Serialize) -> String {
-    let text = serde_json::to_string_pretty(v).unwrap_or_default();
+    let text = if pretty() {
+        serde_json::to_string_pretty(v)
+    } else {
+        serde_json::to_string(v)
+    }
+    .unwrap_or_default();
     match json_safe(&text) {
         std::borrow::Cow::Borrowed(_) => text,
         std::borrow::Cow::Owned(o) => o,

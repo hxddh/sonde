@@ -21,20 +21,57 @@ fn header<'a>(r: &'a Record, name: &str) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
-/// The place in the program's code that sent `r`, when it says; for an
-/// imported log's request, who sent it (the access log's requester, the
-/// CloudTrail identity: an IAM principal).
-pub fn caller(r: &Record) -> Option<String> {
-    header(r, CALLER_HEADER)
-        .map(|v| {
-            unescape(v)
-                .chars()
+/// Between the frames of one [`CALLER_HEADER`]: the innermost of the
+/// program's own first, then the first one further out in another file,
+/// its caller (`lib/store.py:4 get < job.py:4 load_conf`). 36.0's hooks
+/// send both; a header of one frame is that frame.
+pub const FRAMES: &str = " < ";
+
+/// The frames of `r`'s [`CALLER_HEADER`], innermost first ([`FRAMES`]),
+/// each as [`caller`] reads it.
+fn frames(r: &Record) -> Vec<String> {
+    let Some(v) = header(r, CALLER_HEADER) else {
+        return Vec::new();
+    };
+    unescape(v)
+        .split(FRAMES)
+        .map(|f| {
+            f.chars()
                 .filter(|c| !c.is_control())
                 .take(200)
                 .collect::<String>()
+                .trim()
+                .to_string()
         })
-        .filter(|s| !s.trim().is_empty())
+        .filter(|f| !f.is_empty())
+        .take(2)
+        .collect()
+}
+
+/// The place in the program's code that sent `r`, when it says (its
+/// innermost own frame); for an imported log's request, who sent it (the
+/// access log's requester, the CloudTrail identity: an IAM principal).
+pub fn caller(r: &Record) -> Option<String> {
+    frames(r)
+        .into_iter()
+        .next()
         .or_else(|| r.rare().requester.clone())
+}
+
+/// The place that called the one that sent `r`, when that one is a
+/// function of the program's own in another file (a wrapper of the SDK's
+/// call, `lib/store.py:4 get`, called from `job.py:4 load_conf`): where a
+/// request made again and again is made again, and where to change it.
+pub fn outer(r: &Record) -> Option<String> {
+    frames(r).into_iter().nth(1)
+}
+
+/// Where to change what sent `r` when what is wrong is that it was sent
+/// again and again (a key read again, requests one after another, small
+/// writes, deletes one at a time, HEAD before GET): the caller of a wrapper
+/// in another file ([`outer`]), else the place that sent it ([`caller`]).
+pub fn edit_place(r: &Record) -> Option<String> {
+    outer(r).or_else(|| caller(r))
 }
 
 /// A header is ASCII: the hook writes other characters of a path or a
@@ -338,22 +375,55 @@ impl Caller {
 
 /// The callers of `records`, most first (three at most), and their SDK.
 pub fn of(records: &[&Record]) -> (Vec<Caller>, Option<String>) {
+    of_at(records, false)
+}
+
+/// The callers of `records` ([`of`]); `repeated`, of a finding of requests
+/// made again and again, each by where to change it ([`edit_place`]: the
+/// caller of a wrapper in another file), most first, and after them the
+/// wrappers themselves: the line to edit first, the line that sends next.
+pub fn of_at(records: &[&Record], repeated: bool) -> (Vec<Caller>, Option<String>) {
     let mut places: HashMap<String, usize> = HashMap::new();
+    let mut wrappers: HashMap<String, usize> = HashMap::new();
     let mut sdks: HashMap<String, usize> = HashMap::new();
     for r in records {
-        if let Some(c) = caller(r) {
-            *places.entry(c).or_default() += 1;
+        match (repeated, outer(r)) {
+            (true, Some(o)) => {
+                *places.entry(o).or_default() += 1;
+                if let Some(c) = caller(r) {
+                    *wrappers.entry(c).or_default() += 1;
+                }
+            }
+            _ => {
+                if let Some(c) = caller(r) {
+                    *places.entry(c).or_default() += 1;
+                }
+            }
         }
         if let Some(s) = sdk(r) {
             *sdks.entry(s).or_default() += 1;
         }
     }
-    let mut callers: Vec<Caller> = places
+    let sorted = |m: HashMap<String, usize>| {
+        let mut v: Vec<Caller> = m
+            .into_iter()
+            .map(|(place, requests)| Caller::at(place, requests))
+            .collect();
+        v.sort_by(|a, b| b.requests.cmp(&a.requests).then(a.place.cmp(&b.place)));
+        v
+    };
+    let mut callers = sorted(places);
+    // (a wrapper also called directly from elsewhere is named there once)
+    let mut rest: Vec<Caller> = sorted(wrappers)
         .into_iter()
-        .map(|(place, requests)| Caller::at(place, requests))
+        .filter(|w| !callers.iter().any(|c| c.place == w.place))
         .collect();
-    callers.sort_by(|a, b| b.requests.cmp(&a.requests).then(a.place.cmp(&b.place)));
-    callers.truncate(3);
+    // the edit sites first, then the wrappers they go through: of three,
+    // at least one of each
+    let keep = if rest.is_empty() { 3 } else { 2 };
+    callers.truncate(keep);
+    rest.truncate(3 - callers.len());
+    callers.extend(rest);
     let sdk = sdks
         .into_iter()
         .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
@@ -390,6 +460,57 @@ pub fn code_place(place: &str) -> Option<(String, u32)> {
 
 #[cfg(test)]
 mod tests {
+    /// 35.1's eval: a read made through a wrapper (`lib/store.py:4 get`)
+    /// from three places named the wrapper first, the one line no fix is
+    /// made on. A header of two frames (` < `) says the caller of a wrapper
+    /// in another file: where a request made again and again is to be
+    /// changed comes first, then the wrapper.
+    #[test]
+    fn a_wrapper_s_callers_come_first_and_the_wrapper_after() {
+        let at = |id: u64, v: &str| {
+            let mut r = reqlog::Record {
+                id,
+                ..Default::default()
+            };
+            r.lists_mut().request_headers = vec![reqlog::Header::new(super::CALLER_HEADER, v)];
+            r
+        };
+        let rs = [
+            at(1, "lib/store.py:4 get < job.py:4 load_conf"),
+            at(2, "lib/store.py:4 get < job.py:4 load_conf"),
+            at(3, "lib/store.py:4 get < job.py:9 load_rows"),
+            at(4, "job.py:12 main"),
+        ];
+        assert_eq!(super::caller(&rs[0]).as_deref(), Some("lib/store.py:4 get"));
+        assert_eq!(super::outer(&rs[0]).as_deref(), Some("job.py:4 load_conf"));
+        assert_eq!(super::edit_place(&rs[3]).as_deref(), Some("job.py:12 main"));
+        let refs: Vec<&reqlog::Record> = rs.iter().collect();
+        let places = |repeated| {
+            super::of_at(&refs, repeated)
+                .0
+                .into_iter()
+                .map(|c| (c.place, c.requests))
+                .collect::<Vec<_>>()
+        };
+        // made again and again: the lines to edit, then the wrapper
+        assert_eq!(
+            places(true),
+            [
+                ("job.py:4 load_conf".to_string(), 2),
+                ("job.py:12 main".to_string(), 1),
+                ("lib/store.py:4 get".to_string(), 3)
+            ]
+        );
+        // a finding of each request (a slow one): the line that sent it
+        assert_eq!(
+            places(false),
+            [
+                ("lib/store.py:4 get".to_string(), 3),
+                ("job.py:12 main".to_string(), 1)
+            ]
+        );
+    }
+
     #[test]
     fn every_language_gets_its_hook_and_keeps_its_own_options() {
         let dir = tempfile::tempdir().unwrap();

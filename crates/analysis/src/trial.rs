@@ -2305,11 +2305,11 @@ fn fixes_for(advice: &Said) -> Vec<crate::fixes::Fix> {
                 Some(c) => format!("{comment} {said}\n{c}"),
                 None => format!("{comment} {said}"),
             };
-            crate::fixes::Fix {
+            crate::fixes::imported(crate::fixes::Fix {
                 sdk: lang,
                 code: std::borrow::Cow::Owned(text),
                 setting: None,
-            }
+            })
         })
         .collect()
 }

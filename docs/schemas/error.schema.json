@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hxddh/sonde/main/docs/schemas/error.schema.json",
+  "title": "sonde … -f json, failed",
+  "description": "What any command asked for JSON (`-f json`, `--format json`) writes on stdout when it fails before its answer: a usage error (64), a file that is no run (65), an operation that failed (70), a refusal (77). The exit code is the same as without `-f json`, and stderr still says it as text (36.0).",
+  "type": "object",
+  "properties": {
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "bad-flag",
+            "usage",
+            "no-such-run",
+            "no-run",
+            "no-endpoint",
+            "no-such-endpoint",
+            "not-a-run",
+            "cannot-start",
+            "failed",
+            "refused"
+          ],
+          "description": "What went wrong, a stable slug: `bad-flag` (a flag or value sonde does not take: 64), `usage` (another mistake in the command or in sonde.toml: 64), `no-such-run` (the run named is not there: 64), `no-run` (no run named, and none of this folder's program to take: 64), `no-endpoint` (no store given and none configured: 64), `no-such-endpoint` (`-e NAME` names none: 64), `not-a-run` (the file is not a run sonde reads: 65), `cannot-start` (the command after `--` could not be started: 70), `failed` (the operation failed: connection, credentials, permissions: 70), `refused` (sonde refused before anything was changed: 77)."
+        },
+        "message": {
+          "type": "string",
+          "description": "Display text, not stable: what stderr says."
+        },
+        "hint": {
+          "type": "string",
+          "description": "Display text, not stable: what to do instead (`--demo`, `-e NAME`, `--url URL`; `sonde runs`)."
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "hint"
+      ]
+    }
+  },
+  "required": [
+    "error"
+  ]
+}

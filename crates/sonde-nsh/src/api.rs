@@ -1,7 +1,7 @@
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use serde_json::json;
-use sonde_core::services::{browse, du, exec, layout, mpu, versions};
+use sonde_core::services::{browse, du, exec, mpu, versions};
 use sonde_core::{CredentialSource, EndpointConfig, JobEvent, JobState, Vendor};
 
 use crate::state::{err, err_msg, run, sonde, to_json};
@@ -607,43 +607,6 @@ impl Sonde {
             safe_bucket
         };
         write_export(&format!("du-{safe_bucket}-{}.{ext}", stamp()), &body)
-    }
-
-    // --- layouts ---------------------------------------------------------------------------
-
-    /// Detects layouts under a prefix (a job; result: `[{ format, root, evidence }]`).
-    pub async fn detect_layouts(
-        endpoint: String,
-        bucket: String,
-        prefix: String,
-    ) -> Result<String, String> {
-        spawn(move || layout::detect(&sonde(), &endpoint, &bucket, &prefix)).await
-    }
-
-    /// Decodes a layout (a job; result: the layout with its timeline and snapshots).
-    pub async fn analyze_layout(
-        endpoint: String,
-        bucket: String,
-        format: String,
-        root: String,
-    ) -> Result<String, String> {
-        let f = decoders::Format::from_id(&format)
-            .ok_or_else(|| err_msg(format!("unknown layout {format}")))?;
-        spawn(move || layout::analyze(&sonde(), &endpoint, &bucket, f, &root)).await
-    }
-
-    /// The logical state at `time` (ms since the epoch) of a finished layout job.
-    pub fn layout_state(job: String, time: f64) -> JsonValue {
-        let s = sonde();
-        let Some(v) = s.jobs().result(&job) else {
-            return JsonValue::Null;
-        };
-        let Ok(l) = serde_json::from_value::<decoders::Layout>(v) else {
-            return JsonValue::Null;
-        };
-        let t =
-            chrono::DateTime::from_timestamp_millis(time as i64).unwrap_or_else(chrono::Utc::now);
-        to_json(l.state_at(t))
     }
 }
 

@@ -151,7 +151,7 @@ file anyone can send is not believed about either.
 ## Shared runs
 
 `sonde share` writes one HTML file: the viewer and the computed document, holding only what the run's file holds (`--redact`:
-bucket and key names as tokens, an id made of digits among them (an account's 12, an address, a number in groups;
+bucket and key names as tokens (same name, same token; layout names and extensions kept), an id made of digits among them (an account's 12, an address, a number in groups;
 numbers of up to 8 digits, dates and zero-padded counters are the layout's and stay); of the headers, only those analysis
 reads, what names a thing in them a token and a user agent its SDK or engine alone (no signature, no SSE-C key); bodies,
 URLs, output and arguments dropped; the run it is compared with named by its time, not its file). It fetches nothing and runs no

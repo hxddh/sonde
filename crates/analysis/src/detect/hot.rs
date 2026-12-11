@@ -36,12 +36,12 @@ pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         }
         let stretches = unchanging(records, group, writes);
         let heads = !stretches.is_empty() && stretches.iter().all(|s| s.1);
+        // (a HEAD paired with the GET after it is `obs.headget`'s, read
+        // again or not: each request saved once)
         let stretches: Vec<Vec<u64>> = stretches
             .into_iter()
-            .map(|(mut s, heads)| {
-                if heads {
-                    s.retain(|id| !paired.contains(id));
-                }
+            .map(|(mut s, _)| {
+                s.retain(|id| !paired.contains(id));
                 s
             })
             .filter(|s| s.len() >= 2)
@@ -72,21 +72,46 @@ pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     hot.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
     for (k, ids, again, firsts, heads) in hot.into_iter().take(ctx.most()) {
         let n = ids.len();
-        out.push(
-            info(
-                p(
-                    if heads { "obs.hot.head" } else { "obs.hot" },
-                    &[
-                        ("key", k),
-                        ("n", n.to_string()),
-                        ("pct", share_pct(n, total).to_string()),
-                    ],
-                ),
-                ctx.of_records(&mut ids.into_iter()),
+        // read, checked with HEAD, or both: each said as what it was
+        let checked = ids
+            .iter()
+            .filter(|id| ctx.by_id.get(id).is_some_and(|r| r.method == "HEAD"))
+            .count();
+        let said = if heads {
+            p(
+                "obs.hot.head",
+                &[
+                    ("key", k),
+                    ("n", n.to_string()),
+                    ("pct", share_pct(n, total).to_string()),
+                ],
             )
-            .weigh(n, again.len(), total)
-            .saving_of(again)
-            .keeping(firsts),
+        } else if checked > 0 && checked < n {
+            p(
+                "obs.hot.mixed",
+                &[
+                    ("key", k),
+                    ("n", n.to_string()),
+                    ("reads", (n - checked).to_string()),
+                    ("heads", checked.to_string()),
+                    ("pct", share_pct(n, total).to_string()),
+                ],
+            )
+        } else {
+            p(
+                "obs.hot",
+                &[
+                    ("key", k),
+                    ("n", n.to_string()),
+                    ("pct", share_pct(n, total).to_string()),
+                ],
+            )
+        };
+        out.push(
+            info(said, ctx.of_records(&mut ids.into_iter()))
+                .weigh(n, again.len(), total)
+                .saving_of(again)
+                .keeping(firsts),
         );
     }
 }

@@ -23,11 +23,63 @@ pub struct Fix {
     pub setting: Option<crate::engines::Setting>,
 }
 
-const fn f(sdk: &'static str, code: &'static str) -> Fix {
-    Fix {
+fn f(sdk: &'static str, code: &'static str) -> Fix {
+    imported(Fix {
         sdk,
         code: Cow::Borrowed(code),
         setting: None,
+    })
+}
+
+/// A JavaScript fix with the imports it needs, after its first comment
+/// lines: each command, paginator and waiter of `@aws-sdk/client-s3` it
+/// names, `Upload` of `@aws-sdk/lib-storage`, `NodeHttpHandler`, node's
+/// `createHash` (36.0: a fix pasted as it is did not run). Others as they are.
+pub fn imported(fix: Fix) -> Fix {
+    if fix.sdk != "js" || fix.code.lines().any(|l| l.starts_with("import ")) {
+        return fix;
+    }
+    let code = fix.code.as_ref();
+    let words: std::collections::BTreeSet<&str> = code
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|w| {
+            (w.ends_with("Command") && w.starts_with(|c: char| c.is_ascii_uppercase()))
+                || w.starts_with("paginate")
+                || w.starts_with("waitUntil")
+                || *w == "S3Client"
+        })
+        .collect();
+    let mut imports = Vec::new();
+    if !words.is_empty() {
+        let names: Vec<&str> = words.into_iter().collect();
+        imports.push(format!(
+            "import {{ {} }} from \"@aws-sdk/client-s3\";",
+            names.join(", ")
+        ));
+    }
+    for (name, from) in [
+        ("Upload", "@aws-sdk/lib-storage"),
+        ("NodeHttpHandler", "@smithy/node-http-handler"),
+        ("createHash", "node:crypto"),
+    ] {
+        let used = code
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|w| w == name);
+        if used {
+            imports.push(format!("import {{ {name} }} from \"{from}\";"));
+        }
+    }
+    if imports.is_empty() {
+        return fix;
+    }
+    let lines: Vec<&str> = code.lines().collect();
+    let head = lines.iter().take_while(|l| l.starts_with("//")).count();
+    let mut out: Vec<String> = lines[..head].iter().map(|l| l.to_string()).collect();
+    out.extend(imports);
+    out.extend(lines[head..].iter().map(|l| l.to_string()));
+    Fix {
+        code: Cow::Owned(out.join("\n")),
+        ..fix
     }
 }
 
@@ -67,12 +119,12 @@ pub fn retries_on(sdk: &str) -> Option<&'static str> {
 /// The changes that act on a finding, by its phrase key.
 pub fn for_key(key: &str) -> Vec<Fix> {
     match key {
-        "obs.hot" => cached(false, false),
+        "obs.hot" | "obs.hot.mixed" => cached(false, false),
         "obs.rangeagain" => cached(true, false),
         "obs.small" => packed(true, false),
         "obs.smallreads" => packed(false, true),
         "obs.serial" => at_once("GET"),
-        "obs.headget" => vec![
+        "obs.headget" | "obs.headget.one" => vec![
             f(
                 "python",
                 "# GET alone: its response carries what HEAD would\nobj = s3.get_object(Bucket=b, Key=k)\nsize, etag = obj[\"ContentLength\"], obj[\"ETag\"]",
@@ -164,10 +216,50 @@ let span = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")
 let parts: Vec<Bytes> = ranges.iter().map(|&(a, z)| span.slice((a - start) as usize..=(z - start) as usize)).collect();"##,
             ),
         ],
-        "obs.connections" => vec![f(
-            "python",
-            "# one client for the whole program, made once: each new client opens connections of its own\ns3 = boto3.client(\"s3\")\n\ndef fetch(key):\n    return s3.get_object(Bucket=b, Key=key)[\"Body\"].read()",
-        )],
+        "obs.connections" => vec![
+            f(
+                "python",
+                "# one client for the whole program, made once: each new client opens connections of its own\ns3 = boto3.client(\"s3\")\n\ndef fetch(key):\n    return s3.get_object(Bucket=b, Key=key)[\"Body\"].read()",
+            ),
+            f(
+                "java",
+                "// one client for the whole program, made once and passed around: each new client opens connections of its own\nS3Client shared = S3Client.create();\nbyte[] body = shared.getObjectAsBytes(r -> r.bucket(b).key(k)).asByteArray();",
+            ),
+            f(
+                "go",
+                "// one client for the whole program, made once and passed around: each new client opens connections of its own\ncfg, err := config.LoadDefaultConfig(ctx)\nif err != nil {\n    return err\n}\nshared := s3.NewFromConfig(cfg)\nout, err := shared.GetObject(ctx, &s3.GetObjectInput{Bucket: &b, Key: &k})\nif err != nil {\n    return err\n}\ndefer out.Body.Close()",
+            ),
+            f(
+                "js",
+                "// one client for the whole program, made once and passed around: each new client opens connections of its own\nconst shared = new S3Client({});\nconst body = await (await shared.send(new GetObjectCommand({ Bucket: b, Key: k }))).Body.transformToByteArray();",
+            ),
+            f(
+                RUST_AWS,
+                "// one client for the whole program, made once and passed around (it is cheap to clone): each new client opens connections of its own\nlet shared = Client::new(&aws_config::load_defaults(BehaviorVersion::latest()).await);\nlet body = shared.get_object().bucket(b).key(k).send().await?.body.collect().await?.into_bytes();",
+            ),
+        ],
+        "obs.checksum" => vec![
+            f(
+                "python",
+                "# send a checksum only where the operation needs one: the store is not AWS and refuses the one newer SDKs add unasked\n# (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in the environment)\nfrom botocore.config import Config\ns3 = boto3.client(\"s3\", config=Config(request_checksum_calculation=\"when_required\", response_checksum_validation=\"when_required\"))",
+            ),
+            f(
+                "java",
+                "// send a checksum only where the operation needs one: the store is not AWS and refuses the one newer SDKs add unasked\n// (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in the environment)\nS3Client s3 = S3Client.builder()\n    .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)\n    .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)\n    .build();",
+            ),
+            f(
+                "go",
+                "// send a checksum only where the operation needs one: the store is not AWS and refuses the one newer SDKs add unasked\n// (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in the environment)\ncfg, err := config.LoadDefaultConfig(ctx,\n    config.WithRequestChecksumCalculation(aws.RequestChecksumCalculationWhenRequired),\n    config.WithResponseChecksumValidation(aws.ResponseChecksumValidationWhenRequired),\n)\nif err != nil {\n    return err\n}\ns3c = s3.NewFromConfig(cfg)",
+            ),
+            f(
+                "js",
+                "// send a checksum only where the operation needs one: the store is not AWS and refuses the one newer SDKs add unasked\n// (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in the environment)\nconst s3 = new S3Client({ requestChecksumCalculation: \"WHEN_REQUIRED\", responseChecksumValidation: \"WHEN_REQUIRED\" });",
+            ),
+            f(
+                RUST_AWS,
+                "// send a checksum only where the operation needs one: the store is not AWS and refuses the one newer SDKs add unasked\n// (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in the environment)\nlet conf = aws_sdk_s3::config::Builder::from(&aws_config::load_defaults(BehaviorVersion::latest()).await)\n    .request_checksum_calculation(aws_sdk_s3::config::RequestChecksumCalculation::WhenRequired)\n    .response_checksum_validation(aws_sdk_s3::config::ResponseChecksumValidation::WhenRequired)\n    .build();\nlet s3 = Client::from_conf(conf);",
+            ),
+        ],
         "obs.rename" => vec![f(
             "config",
             "# Spark: the S3A magic committer (Hadoop 3.3+), no rename\nspark.hadoop.fs.s3a.committer.name=magic\nspark.sql.sources.commitProtocolClass=org.apache.spark.internal.io.cloud.PathOutputCommitProtocol\nspark.sql.parquet.output.committer.class=org.apache.spark.internal.io.cloud.BindingParquetOutputCommitter",
@@ -240,7 +332,7 @@ for chunk in keys.chunks(1000) {
 }"##,
             ),
         ],
-        "obs.rmw" | "obs.rmw.log" => vec![
+        "obs.rmw" | "obs.rmw.log" | "obs.rmw.one" => vec![
             f(
                 "python",
                 "# write back only over what was read: another writer's change fails it (412), not lost\nobj = s3.get_object(Bucket=b, Key=k)\ns3.put_object(Bucket=b, Key=k, Body=changed(obj[\"Body\"].read()), IfMatch=obj[\"ETag\"])  # on 412, read again",
@@ -442,7 +534,7 @@ let manifest = s3.get_object().bucket(b).key(format!("{prefix}_manifest.json")).
 /// [`for_key`] for the rest.
 pub fn for_finding(key: &str, rs: &[&Record], rewritten: bool) -> Vec<Fix> {
     match key {
-        "obs.hot" => cached(false, rewritten),
+        "obs.hot" | "obs.hot.mixed" => cached(false, rewritten),
         "obs.rangeagain" => cached(true, rewritten),
         "obs.small" => packed(true, media(rs)),
         "obs.smallreads" => packed(false, media(rs)),
@@ -491,11 +583,11 @@ fn operation(rs: &[&Record]) -> &'static str {
 }
 
 fn owned(sdk: &'static str, code: String) -> Fix {
-    Fix {
+    imported(Fix {
         sdk,
         code: Cow::Owned(code),
         setting: None,
-    }
+    })
 }
 
 /// Read once and kept: a key (`range` false) or a range of one. For the
@@ -900,7 +992,7 @@ fn at_once(op: &str) -> Vec<Fix> {
         owned(
             "js",
             format!(
-                "// {head} (pLimit: npm's p-limit)\nconst limit = pLimit(8);\nconst results = await Promise.all({each}.map((k) => limit({js})));"
+                "// {head}: eight workers, each taking the next of {each} in turn (no dependency)\nconst results = new Array({each}.length);\nlet next = 0;\nawait Promise.all(Array.from({{ length: 8 }}, async () => {{\n  for (let i = next++; i < {each}.length; i = next++) {{\n    const k = {each}[i];\n    results[i] = await ({js})();\n  }}\n}}));"
             ),
         ),
         owned(
@@ -978,13 +1070,16 @@ _, err := s3c.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{{Buc
         owned(
             "js",
             format!(
-                r##"// {head} (pLimit: npm's p-limit); {with}
-const limit = pLimit(8);
-const parts = await Promise.all(chunks.map((Body, i) => limit(async () => {{
-  const PartNumber = i + 1; // part numbers start at 1
-  const {{ ETag }} = await s3.send(new UploadPartCommand({{ Bucket: b, Key: key, UploadId: uploadId, PartNumber, Body }}));
-  return {{ PartNumber, ETag }};
-}})));
+                r##"// {head}: eight workers, each taking the next chunk in turn (no dependency); {with}
+const parts = new Array(chunks.length);
+let next = 0;
+await Promise.all(Array.from({{ length: 8 }}, async () => {{
+  for (let i = next++; i < chunks.length; i = next++) {{
+    const PartNumber = i + 1; // part numbers start at 1
+    const {{ ETag }} = await s3.send(new UploadPartCommand({{ Bucket: b, Key: key, UploadId: uploadId, PartNumber, Body: chunks[i] }}));
+    parts[i] = {{ PartNumber, ETag }};
+  }}
+}}));
 await s3.send(new CompleteMultipartUploadCommand({{ Bucket: b, Key: key, UploadId: uploadId, MultipartUpload: {{ Parts: parts }} }}));"##
             ),
         ),
@@ -1063,7 +1158,7 @@ pub fn catalogue() -> Vec<Snippet> {
     keys.sort_unstable();
     for key in keys {
         match key {
-            "obs.hot" | "obs.rangeagain" => {
+            "obs.hot" | "obs.hot.mixed" | "obs.rangeagain" => {
                 add(key.into(), cached(key == "obs.rangeagain", false));
                 add(
                     format!("{key}[rewritten]"),
@@ -1303,6 +1398,7 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
                     .filter(|_| o.saves_ms > 0.0)
                     .map(|(low, high)| crate::depth::Range::ms(low, high));
             }
+            o.saves_ms = crate::depth::bounded(o.saves_ms, o.simulated);
             if let Some(s) = time_saved(o.saves_ms, r.wall_ms) {
                 o.saving_text = Some(s.en());
                 o.saving = Some(s);
@@ -1465,13 +1561,25 @@ pub fn diagnose(
         .collect();
     let joins = |i: usize| saves(&findings[i]) && key(&findings[i]) != "obs.serial";
     // half of each's objects the other's (a key read again among 600 small
-    // objects is not their cause)
+    // objects is not their cause), and sent from one place in the code where
+    // both say where: small files written at one line and read with HEAD
+    // before GET at another share their objects, not a cause (36.0)
+    let places = |i: usize| -> HashSet<&str> {
+        findings[i]
+            .callers
+            .iter()
+            .filter(|c| c.line.is_some())
+            .map(|c| c.place.as_str())
+            .collect()
+    };
     let alike = |a: usize, b: usize| {
         let (x, y) = (&objects[a], &objects[b]);
         let (small, large) = if x.len() <= y.len() { (x, y) } else { (y, x) };
+        let (pa, pb) = (places(a), places(b));
         !small.is_empty()
             && small.len() * 2 >= large.len()
             && small.iter().filter(|o| large.contains(*o)).count() * 2 >= large.len()
+            && (pa.is_empty() || pb.is_empty() || !pa.is_disjoint(&pb))
     };
     // groups in the findings' order (the first of each its headline): a
     // finding joins the first headline it is alike with
@@ -1612,6 +1720,8 @@ pub fn diagnose(
                 };
                 (o.saves_ms * part.clamp(0.0, 1.0) * 10.0).round() / 10.0
             });
+            let simulated = simulated.filter(|_| timed);
+            let ms = crate::depth::bounded(ms, simulated);
             let mut d = Diagnosis {
                 id: diagnosis_id(&ids),
                 findings: Vec::new(),
@@ -1623,7 +1733,7 @@ pub fn diagnose(
                 saves_cost: cost,
                 saves_requests: requests,
                 basis: (ms > 0.0 || cost > 0.0 || requests > 0).then_some(crate::depth::DERIVED),
-                simulated: simulated.filter(|_| timed),
+                simulated,
                 saving: Vec::new(),
                 saving_text: String::new(),
                 rest: None,
@@ -1688,10 +1798,10 @@ pub fn diagnose(
                     .collect();
                 let with = what_if_of(r, &both, both.len());
                 let (ms, cost, requests, simulated) = added(r, before.as_ref(), with.as_ref());
-                d.saves_ms = ms;
+                d.simulated = simulated.filter(|_| r.timed);
+                d.saves_ms = crate::depth::bounded(ms, d.simulated);
                 d.saves_cost = cost;
                 d.saves_requests = requests;
-                d.simulated = simulated.filter(|_| r.timed);
                 d.basis = some(d).then_some(crate::depth::DERIVED);
                 d.saving = saving_of(d, &findings[g[0]], r, month, r.records.len());
                 if !d.saving.is_empty() {
@@ -2104,6 +2214,7 @@ impl WhatIf {
 fn kind_name(key: &str) -> &'static str {
     match key {
         "obs.hot" => "a key read again and again",
+        "obs.hot.mixed" => "a key read and checked again and again",
         "obs.hot.head" => "a key asked with HEAD again and again",
         "obs.nearranges" => "near ranges read one by one",
         "obs.rename" => "a commit by rename",
@@ -2113,7 +2224,7 @@ fn kind_name(key: &str) -> &'static str {
         "obs.wholeread" => "objects read whole",
         "obs.smallreads" => "small objects read one by one",
         "obs.crawl" => "prefixes listed one by one",
-        "obs.headget" => "HEAD before GET",
+        "obs.headget" | "obs.headget.one" => "HEAD before GET",
         "obs.small" | "obs.small.parts" => "small files",
         "obs.deletes" => "objects deleted one at a time",
         "obs.polled" => "a missing key polled",

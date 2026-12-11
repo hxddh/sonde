@@ -1,16 +1,10 @@
 #!/usr/bin/env sh
-# Fills fuzz/corpus/<target> with real inputs to start from: the decoders'
-# samples, the runs the tests read, and a few lines of each log.
+# Fills fuzz/corpus/<target> with real inputs to start from: the runs the
+# tests read, and a few lines of each log.
 set -eu
 cd "$(dirname "$0")"
-samples=../crates/decoders/samples
 seed() { mkdir -p "corpus/$1"; }
 copy() { t="$1"; shift; seed "$t"; for f in "$@"; do cp "$f" "corpus/$t/$(echo "$f" | sed 's#^\.\./##; s#/#_#g')"; done; }
-copy iceberg_metadata $(find $samples/iceberg -name '*.metadata.json')
-copy iceberg_avro $(find $samples/iceberg -name '*.avro')
-copy slatedb $(find $samples/slatedb -type f)
-copy lakefs $(find $samples/lakefs/sample/_lakefs -type f)
-copy woodpecker $(find $samples/woodpecker -name '*.blk')
 copy run_lines ../crates/analysis/tests/fixtures/*.sonde
 # (what follows "79a5 lake [", which the target puts before each input)
 seed import_access_log

@@ -9,7 +9,8 @@
 //!
 //! The schemas keep to a part of JSON Schema 2020-12 that this file checks
 //! itself: `type`, `properties`, `required`, `items`, `prefixItems`, `enum`,
-//! `const`, `anyOf`, `$ref` into `$defs`, `additionalProperties` and the
+//! `const`, `anyOf`, `$ref` into `$defs` (its own, or another schema's:
+//! `show.schema.json#/$defs/since`), `additionalProperties` and the
 //! annotations. A keyword outside it is an error, so no schema says more
 //! than is checked.
 
@@ -24,6 +25,19 @@ use std::sync::Arc;
 use common::MiniS3;
 use s3raw::{Body, ClientConfig, Credentials, S3Client, S3Request, StaticProvider};
 use serde_json::Value;
+
+/// A sonde.toml whose `[check]` holds `lines`, for `--config` (36.0: the
+/// budget is sonde.toml's alone, no flag).
+fn budget(lines: &str) -> String {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("budgets-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let p = dir.join(format!("{n}.toml"));
+    std::fs::write(&p, format!("[check]\n{lines}\n")).unwrap();
+    p.to_string_lossy().into_owned()
+}
 
 fn schemas_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas")
@@ -131,10 +145,22 @@ fn check(schema: &Value, root: &Value, v: &Value, at: &str, ptr: &str, out: &mut
         ));
     }
     if let Some(r) = s.get("$ref").and_then(Value::as_str) {
-        let name = r.strip_prefix("#/$defs/").expect("a $ref into $defs");
+        let (file, name) = r.split_once("#/$defs/").expect("a $ref into $defs");
+        // another schema's definition (`show.schema.json#/$defs/since`): read
+        // there, and what it names is exercised as that schema's
+        let (root, base) = if file.is_empty() {
+            (root, ptr.split_once('#').map_or("", |(f, _)| f).to_string())
+        } else {
+            (other_schema(file), file.to_string())
+        };
+        let base = if base.is_empty() {
+            base
+        } else {
+            format!("{base}#")
+        };
         match root["$defs"].get(name) {
-            Some(d) => check(d, root, v, at, &format!("/$defs/{name}"), out),
-            None => out.errors.push(format!("{at}: no $defs/{name}")),
+            Some(d) => check(d, root, v, at, &format!("{base}/$defs/{name}"), out),
+            None => out.errors.push(format!("{at}: no {r}")),
         }
     }
     if let Some(t) = s.get("type") {
@@ -283,6 +309,18 @@ fn named(schema: &Value, ptr: &str, out: &mut BTreeSet<String>) {
     }
 }
 
+/// A schema another names in a `$ref` (`show.schema.json`), read once.
+fn other_schema(file: &str) -> &'static Value {
+    static READ: parking_lot::Mutex<BTreeMap<String, &'static Value>> =
+        parking_lot::Mutex::new(BTreeMap::new());
+    let name = file
+        .strip_suffix(".schema.json")
+        .unwrap_or_else(|| panic!("a $ref to {file}: not a schema's file"));
+    READ.lock()
+        .entry(name.to_string())
+        .or_insert_with(|| Box::leak(Box::new(schema(name))))
+}
+
 fn schema(name: &str) -> Value {
     let path = schemas_dir().join(format!("{name}.schema.json"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
@@ -331,11 +369,22 @@ fn holds(name: &str, doc: &Value) {
     for first in seen.undocumented.values_mut() {
         *first = format!("{first} of `{command}`");
     }
-    STRICT
-        .lock()
-        .entry(name.to_string())
-        .or_default()
-        .merge(seen);
+    // what another schema's definitions name is exercised there
+    let (theirs, ours): (BTreeSet<String>, BTreeSet<String>) = std::mem::take(&mut seen.exercised)
+        .into_iter()
+        .partition(|p| p.contains('#'));
+    seen.exercised = ours;
+    let mut strict = STRICT.lock();
+    for p in theirs {
+        let (file, ptr) = p.split_once('#').unwrap();
+        let other = file.strip_suffix(".schema.json").unwrap_or(file);
+        strict
+            .entry(other.to_string())
+            .or_default()
+            .exercised
+            .insert(ptr.to_string());
+    }
+    strict.entry(name.to_string()).or_default().merge(seen);
 }
 
 /// The schema's properties no output of this test holds, each with why: a
@@ -344,6 +393,11 @@ fn holds(name: &str, doc: &Value) {
 /// A why that starts `timed:` is of a property a run's live timing gives
 /// now and then (a loaded runner's requests fall otherwise): held or not.
 const UNEXERCISED: &[(&str, &str, &str)] = &[
+    (
+        "show",
+        "/$defs/caller/properties/place",
+        "a caller that is no place in code (an imported log's requester) is said only of a finding of an imported log, and no log imported here has one; callers.rs's tests read such a place",
+    ),
     (
         "check-init",
         "/properties/secrets",
@@ -725,9 +779,12 @@ async fn every_json_output_is_as_its_schema_says() {
             }
         }
         let cal = &fixed["since"]["change"]["calibration"];
-        assert_eq!(
-            (cal["verdict"].as_str(), cal["text"].as_str()),
-            (Some("unknown"), Some("")),
+        // one run before: judged against what one run can tell, provisional
+        assert_eq!(cal["provisional"], true, "{}", fixed["since"]);
+        assert!(
+            cal["text"].as_str().is_some_and(
+                |t| t.ends_with("(one run before: judged against 10% and 50 ms, provisional)")
+            ),
             "{}",
             fixed["since"]
         );
@@ -838,7 +895,14 @@ async fn every_json_output_is_as_its_schema_says() {
             "{}",
             shown["since"]
         );
+        // (36.0: said of the run itself, whatever its program)
+        assert_eq!(shown["run"]["empty"], Value::Bool(true), "{}", shown["run"]);
+        assert_eq!(shown["run"]["exitCode"], 0, "{}", shown["run"]);
         holds("show", &shown);
+        holds(
+            "show-by",
+            &b.json(&["show", e, "--by", "kind", "-f", "json"], 0).await,
+        );
     }
     // a run that says how it was recorded: a store given by its URL, path-style, a CA, TLS, a policy
     {
@@ -858,7 +922,7 @@ async fn every_json_output_is_as_its_schema_says() {
             .flush()
             .unwrap();
         let c = custom.to_str().unwrap();
-        let shown = b.json(&["show", c, "-f", "json"], 0).await;
+        let shown = b.json(&["show", c, "--all", "-f", "json"], 0).await;
         for (field, value) in [
             ("pathStyle", Value::Bool(true)),
             ("caFile", Value::String("/etc/ssl/store.pem".into())),
@@ -911,7 +975,7 @@ async fn every_json_output_is_as_its_schema_says() {
         w.flush().unwrap();
         drop(w);
         let t = timed.to_str().unwrap();
-        let shown = b.json(&["show", t, "-f", "json"], 0).await;
+        let shown = b.json(&["show", t, "--all", "-f", "json"], 0).await;
         assert_eq!(
             shown["summary"]["beforeFirstMs"], 400.0,
             "{}",
@@ -967,7 +1031,7 @@ async fn every_json_output_is_as_its_schema_says() {
         w.flush().unwrap();
         drop(w);
         let shown = b
-            .json(&["show", even.to_str().unwrap(), "-f", "json"], 0)
+            .json(&["show", even.to_str().unwrap(), "--all", "-f", "json"], 0)
             .await;
         assert_eq!(shown["limit"]["second"], "throttled", "{}", shown["limit"]);
         assert_eq!(shown["tail"]["newConnections"], 5, "{}", shown["tail"]);
@@ -990,7 +1054,7 @@ async fn every_json_output_is_as_its_schema_says() {
         let (_, run) = sonde_analysis::import::import(&text, "quiet").unwrap();
         sonde_analysis::import::save(&run, &q).unwrap();
         let q = q.to_str().unwrap();
-        let shown = b.json(&["show", q, "-f", "json"], 0).await;
+        let shown = b.json(&["show", q, "--all", "-f", "json"], 0).await;
         assert!(shown["whatIf"].is_null(), "{}", shown["whatIf"]);
         // a log's time is no program's: no time account
         assert!(shown["time"].is_null(), "{}", shown["time"]);
@@ -1023,7 +1087,7 @@ async fn every_json_output_is_as_its_schema_says() {
         let f = b.path("failing.sonde");
         sonde_analysis::import::save(&run, &f).unwrap();
         let f = f.to_str().unwrap();
-        let shown = b.json(&["show", f, "-f", "json"], 0).await;
+        let shown = b.json(&["show", f, "--all", "-f", "json"], 0).await;
         holds("show", &shown);
         let get = shown["waiting"]["byKind"]
             .as_array()
@@ -1078,7 +1142,9 @@ async fn every_json_output_is_as_its_schema_says() {
         holds("show-by", &split);
         // a log's month, at the rate of its span; and who sent its requests
         assert_eq!(split["run"]["wholeSeconds"], true, "{}", split["run"]);
-        let all = b.json(&["show", k, "--requests", "-f", "json"], 0).await;
+        let all = b
+            .json(&["show", k, "--all", "--requests", "-f", "json"], 0)
+            .await;
         assert!(
             all["requests"][0]["requester"].is_string(),
             "{}",
@@ -1123,9 +1189,53 @@ async fn every_json_output_is_as_its_schema_says() {
         );
         holds(
             "check",
-            &b.json(&["check", t, "--max-requests", "100000", "-f", "json"], 0)
-                .await,
+            &b.json(
+                &[
+                    "check",
+                    t,
+                    "--config",
+                    &budget("max-requests = 100000"),
+                    "-f",
+                    "json",
+                ],
+                0,
+            )
+            .await,
         );
+    }
+    // a run recorded elsewhere, its command's secret hidden: no `verify`
+    // with `…` in its place, and why (`verifyMissing`)
+    {
+        let mut theirs = sonde_analysis::run::RunFile::open(&run).unwrap();
+        theirs.header.command = Some("python etl.py --token …".into());
+        let file = b.path("theirs.sonde");
+        sonde_analysis::import::save(&theirs, &file).unwrap();
+        let t = file.to_str().unwrap();
+        let shown = b.json(&["show", t, "-f", "json"], 0).await;
+        assert!(shown["verify"].is_null(), "{}", shown["verify"]);
+        assert!(
+            shown["verifyMissing"]
+                .as_str()
+                .is_some_and(|w| w.contains("values hidden")),
+            "{shown}"
+        );
+        holds("show", &shown);
+        let checked = b
+            .json(
+                &[
+                    "check",
+                    t,
+                    "--config",
+                    &budget("max-requests = 100000"),
+                    "-f",
+                    "json",
+                ],
+                0,
+            )
+            .await;
+        assert!(checked.get("verify").is_none(), "{checked}");
+        assert!(checked["verifyMissing"].is_string(), "{checked}");
+        holds("check", &checked);
     }
     holds(
         "show",
@@ -1176,9 +1286,10 @@ async fn every_json_output_is_as_its_schema_says() {
             .collect();
         let identities: Vec<&Value> = d["identities"].as_array().unwrap().iter().collect();
         assert_eq!(members, identities, "{d}");
-        assert_eq!(d["members"][0]["fix"], d["fix"], "{d}");
+        // the headline's lines and fix are its first member's, said once (36.0)
+        assert!(d.get("fix").is_none() && d.get("at").is_none(), "{d}");
     }
-    assert!(summary["time"]["wallMs"].is_number(), "{}", summary["time"]);
+    assert!(whole["time"]["wallMs"].is_number(), "{}", whole["time"]);
     // a verdict is its table's row: why, where and what to change are a
     // finding of the run's, with its caller and its fix
     let t = &summary["trials"][0];
@@ -1192,13 +1303,16 @@ async fn every_json_output_is_as_its_schema_says() {
         .find(|d| d["identities"][0] == "trial|slowdown")
         .unwrap_or_else(|| panic!("{}", summary["diagnoses"]));
     assert_eq!(found["kind"], "trial", "{found}");
-    assert_eq!(found["at"][0]["place"], "etl.py:12 in save", "{found}");
+    let head = &found["members"][0];
+    assert_eq!(head["at"][0]["file"], "etl.py", "{found}");
+    assert_eq!(head["at"][0]["line"], 12, "{found}");
+    assert!(head["at"][0].get("place").is_none(), "{found}");
     assert_eq!(
-        found["at"][0]["code"], "s3.put_object(Bucket=b, Key=\"state\")",
+        head["at"][0]["code"], "s3.put_object(Bucket=b, Key=\"state\")",
         "{found}"
     );
     assert!(
-        found["text"]
+        head["text"]
             .as_str()
             .is_some_and(|x| x.starts_with("degraded under slowdown: gave up on 1 failed read")),
         "{found}"
@@ -1260,7 +1374,7 @@ async fn every_json_output_is_as_its_schema_says() {
             .iter()
             .find(|d| d["kind"] == "obs.listed")
             .unwrap_or_else(|| panic!("{}", shown["diagnoses"]));
-        let s = &listed["fix"]["setting"];
+        let s = &listed["members"][0]["fix"]["setting"];
         assert_eq!(s["key"], "manifest_poll_interval", "{listed}");
         assert_eq!(s["value"], "10s", "{listed}");
         assert_eq!(s["engine"], "SlateDB DbReader", "{listed}");
@@ -1303,7 +1417,7 @@ async fn every_json_output_is_as_its_schema_says() {
     }
     // the run's cost split: its requests, its bytes out (said, not counted, when
     // where they were read from is not known) and what it left stored
-    let cost = &summary["cost"];
+    let cost = &whole["cost"];
     assert!(cost["requests"].is_number(), "{cost}");
     assert!(
         ["charged", "free", "unknown"].contains(&cost["transfer"]["egress"].as_str().unwrap()),
@@ -1312,15 +1426,35 @@ async fn every_json_output_is_as_its_schema_says() {
     assert!(cost["storage"]["perMonth"].is_number(), "{cost}");
     // a budget on the bytes out: its own row, in bytes
     let held = b
-        .json(&["check", s, "--max-transfer", "1B", "-f", "json"], 1)
+        .json(
+            &[
+                "check",
+                s,
+                "--config",
+                &budget("max-transfer = \"1B\""),
+                "-f",
+                "json",
+            ],
+            1,
+        )
         .await;
-    assert_eq!(held["check"]["verdicts"][0]["what"], "transfer", "{held}");
+    assert_eq!(held["check"]["rows"][0]["what"], "transfer", "{held}");
     assert!(held["run"]["bytesOut"].as_u64().unwrap() > 1, "{held}");
     holds("check", &held);
     holds(
         "check",
-        &b.json(&["check", s, "--max-requests", "1", "-f", "json"], 1)
-            .await,
+        &b.json(
+            &[
+                "check",
+                s,
+                "--config",
+                &budget("max-requests = 1"),
+                "-f",
+                "json",
+            ],
+            1,
+        )
+        .await,
     );
     holds(
         "check",
@@ -1342,13 +1476,11 @@ async fn every_json_output_is_as_its_schema_says() {
         )
         .unwrap();
         let k = kept.to_str().unwrap();
-        let shown = b.json(&["show", k, "-f", "json"], 0).await;
+        let shown = b.json(&["show", k, "--all", "-f", "json"], 0).await;
         assert!(
-            shown["diagnoses"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|d| d["expected"]["obs.serial|"] == "kept"),
+            shown["diagnoses"].as_array().unwrap().iter().any(
+                |d| d["expected"]["obs.serial|etl-bucket/run/out/small-{n}.bin|write|etl.py <module>"] == "kept"
+            ),
             "{}",
             shown["diagnoses"]
         );
@@ -1358,11 +1490,9 @@ async fn every_json_output_is_as_its_schema_says() {
             .unwrap()
             .iter()
             .find(|d| {
-                d["identities"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|i| i == "obs.serial|")
+                d["identities"].as_array().unwrap().iter().any(|i| {
+                    i == "obs.serial|etl-bucket/run/out/small-{n}.bin|write|etl.py <module>"
+                })
             })
             .map(|d| d["atOnce"].clone())
             .unwrap();
@@ -1557,7 +1687,7 @@ async fn every_json_output_is_as_its_schema_says() {
             .collect();
         let mut last = Value::Null;
         for j in &steady {
-            last = b.json(&["show", j, "-f", "json"], 0).await;
+            last = b.json(&["show", j, "--all", "-f", "json"], 0).await;
             holds("show", &last);
         }
         assert_eq!(last["month"]["from"], "runs", "{}", last["month"]);
@@ -1623,9 +1753,9 @@ async fn every_json_output_is_as_its_schema_says() {
             )
             .await;
         assert!(
-            checked["change"]["sdkChanged"]["fix"].is_string(),
+            checked["since"]["change"]["sdkChanged"]["fix"].is_string(),
             "{}",
-            checked["change"]
+            checked["since"]
         );
         holds("check", &checked);
         // a folder whose index cannot be written: the run is shown, and why
@@ -1653,12 +1783,17 @@ async fn every_json_output_is_as_its_schema_says() {
                 1,
             )
             .await;
-        assert_eq!(past["since"]["runsAgo"], 1, "{}", past["since"]);
+        assert_eq!(past["pastSince"]["runsAgo"], 1, "{}", past["pastSince"]);
         assert!(
-            past["since"]["lastWithinCommit"]["commit"].is_string(),
+            past["pastSince"]["lastWithinCommit"]["commit"].is_string(),
             "{}",
-            past["since"]
+            past["pastSince"]
         );
+        // its baseline compared as `show` compares two runs: one verdict
+        // (its time did not move and no finding came: the budget fails it,
+        // not the comparison)
+        assert_eq!(past["since"]["verdict"], "same", "{}", past["since"]);
+        assert_eq!(past["passed"], false);
         holds("check", &past);
     }
     // a run whose program failed: not compared, and the check says its exit
@@ -1678,12 +1813,23 @@ async fn every_json_output_is_as_its_schema_says() {
         assert_eq!(o.status.code(), Some(3));
         let shown = b.json(&["show", f, "-f", "json"], 0).await;
         assert_eq!(shown["since"]["failed"], 3, "{}", shown["since"]);
+        assert_eq!(shown["run"]["exitCode"], 3, "{}", shown["run"]);
         holds("show", &shown);
         let since = b.json(&["show", f, "--since", s, "-f", "json"], 0).await;
         assert_eq!(since["since"]["change"]["failed"], 3, "{}", since["since"]);
         holds("show", &since);
         let checked = b
-            .json(&["check", f, "--max-requests", "100000", "-f", "json"], 1)
+            .json(
+                &[
+                    "check",
+                    f,
+                    "--config",
+                    &budget("max-requests = 100000"),
+                    "-f",
+                    "json",
+                ],
+                1,
+            )
             .await;
         assert_eq!(checked["programExit"], 3, "{checked}");
         holds("check", &checked);
@@ -1695,8 +1841,8 @@ async fn every_json_output_is_as_its_schema_says() {
                     s,
                     "--baseline",
                     "auto",
-                    "--max-requests",
-                    "100000",
+                    "--config",
+                    &budget("max-requests = 100000"),
                     "-f",
                     "json",
                 ],
@@ -1726,7 +1872,10 @@ async fn every_json_output_is_as_its_schema_says() {
         })
         .collect();
         let mut was = false;
-        for pair in etl.windows(2) {
+        // (and the last against the first, back: its loops' counts moved,
+        // each said as it read before)
+        let back = [etl[4].clone(), etl[0].clone()];
+        for pair in etl.windows(2).chain(std::iter::once(&back[..])) {
             let since = b
                 .json(&["show", &pair[1], "--since", &pair[0], "-f", "json"], 0)
                 .await;
@@ -1818,7 +1967,8 @@ async fn every_json_output_is_as_its_schema_says() {
                 &[0, 1],
             )
             .await;
-        assert_eq!(past["change"]["failed"], 3, "{}", past["change"]);
+        assert_eq!(past["since"]["change"]["failed"], 3, "{}", past["since"]);
+        assert_eq!(past["since"]["verdict"], "unclear", "{}", past["since"]);
         holds("check", &past);
     }
     // the same megabyte of three objects read a dozen times each, one
@@ -1886,6 +2036,12 @@ async fn every_json_output_is_as_its_schema_says() {
                 let mut r = if i % 2 == 0 { get.clone() } else { put.clone() };
                 r.id = i + 1;
                 r.time = f.header.created + chrono::Duration::milliseconds(i as i64 * 50);
+                // a second writer of it (another SDK): a lost update, not a note
+                if i == 5 {
+                    let hs = &mut r.lists_mut().request_headers;
+                    hs.retain(|h| !h.name.eq_ignore_ascii_case("user-agent"));
+                    hs.push(reqlog::Header::new("user-agent", "aws-sdk-java/2.21"));
+                }
                 r
             })
             .collect();
@@ -2057,25 +2213,6 @@ async fn every_json_output_is_as_its_schema_says() {
         )
         .await,
     );
-    holds(
-        "layout",
-        &b.json(
-            &[
-                "layout", "-e", "a", "-b", "data", "--kind", "generic", "-f", "json",
-            ],
-            0,
-        )
-        .await,
-    );
-    // real layouts (SlateDB, Iceberg, lakeFS): their snapshots, events and issues
-    holds(
-        "layout",
-        &b.json_of(
-            &["layout", "-e", "d", "-b", "demo-layouts", "-f", "json"],
-            &[0, 1, 4],
-        )
-        .await,
-    );
     // a bucket with versions, delete markers and uploads; then with an
     // abort rule of sonde's own (its dry run, then --yes)
     holds(
@@ -2175,6 +2312,36 @@ async fn every_json_output_is_as_its_schema_says() {
         );
         holds("runs", &listed);
     }
+    // a command asked for JSON that fails: its error as JSON on stdout, with
+    // the exit code it has without (36.0)
+    std::fs::write(b.path("notes.sonde"), "not a run\n").unwrap();
+    for (args, code, slug) in [
+        (
+            &["show", "-f", "json", "--no-such-flag"][..],
+            64,
+            "bad-flag",
+        ),
+        (
+            &["show", "nowhere.sonde", "-f", "json"][..],
+            64,
+            "no-such-run",
+        ),
+        (
+            &["show", "notes.sonde", "--format=json"][..],
+            65,
+            "not-a-run",
+        ),
+        (&["check", "nowhere.sonde", "-fjson"][..], 64, "no-such-run"),
+        (
+            &["endpoints", "test", "nope", "-f", "json"][..],
+            64,
+            "no-such-endpoint",
+        ),
+    ] {
+        let e = b.json(args, code).await;
+        assert_eq!(e["error"]["code"], slug, "{args:?}: {e}");
+        holds("error", &e);
+    }
     strictly(CHECKED);
 }
 
@@ -2217,7 +2384,7 @@ const CHECKED: &[&str] = &[
     "endpoints-probes",
     "bucket-size",
     "bucket-uploads",
-    "layout",
+    "error",
 ];
 
 /// The strict reading: a property an output holds and its schema does not
@@ -2319,8 +2486,7 @@ fn every_schema_is_checked_and_documented() {
 }
 
 /// The contract promises figures and ids, not wording: every phrase array
-/// (`…Text`) and `layout`'s display tables say so, those tables are
-/// not required, and no output names an S3 call `operation` (it is a
+/// (`…Text`) says so, and no output names an S3 call `operation` (it is a
 /// `kind`; an operation is a program's).
 #[test]
 fn display_text_is_marked_and_an_s3_call_is_a_kind() {
@@ -2328,22 +2494,12 @@ fn display_text_is_marked_and_an_s3_call_is_a_kind() {
         match v {
             Value::Object(o) => {
                 if let Some(Value::Object(props)) = o.get("properties") {
-                    let required: Vec<&str> = o
-                        .get("required")
-                        .and_then(Value::as_array)
-                        .map(|r| r.iter().filter_map(Value::as_str).collect())
-                        .unwrap_or_default();
                     for (k, p) in props {
                         let said = p["description"]
                             .as_str()
                             .is_some_and(|d| d.starts_with("Display text, not stable"));
-                        let layout = name == "layout"
-                            && ["headline", "facts", "tables"].contains(&k.as_str());
-                        if (k.ends_with("Text") || layout) && !said {
+                        if k.ends_with("Text") && !said {
                             out.push(format!("{name}: {k} is not marked display text"));
-                        }
-                        if layout && required.contains(&k.as_str()) {
-                            out.push(format!("{name}: {k} is required"));
                         }
                         if k == "operation" {
                             out.push(format!("{name}: an S3 call named `operation`"));

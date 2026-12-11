@@ -4,7 +4,8 @@
 # For boto3 / botocore it adds one header to each S3 request to sonde,
 # before it is signed: x-sonde-caller: <file>:<line> <function>, the first
 # frame of the program's own code (not the standard library's, not an
-# installed package's). A request sent from a worker thread (boto3's
+# installed package's), then ` < ` and the own frame that called it when
+# that one is in another file (the caller of a wrapper). A request sent from a worker thread (boto3's
 # transfer manager) is named by the place that handed the work to the pool.
 # sonde reads the header and never forwards it to the store.
 #
@@ -44,24 +45,41 @@ def _sonde_hook():
         lib.append(tuple(sorted({d.replace("\\", "/") for d in dirs if d}, key=len, reverse=True)))
         return lib[0]
 
+    def shown_of(f):
+        p = f.f_code.co_filename.replace("\\", "/")
+        try:
+            shown = os.path.relpath(p)
+        except ValueError:
+            shown = p
+        if shown.startswith(".."):
+            shown = p
+        # one separator on every system (Windows' relpath gives backslashes)
+        shown = shown.replace("\\", "/")
+        at = "%s:%d %s" % (shown, f.f_lineno, f.f_code.co_name)
+        # a header is printable ASCII: control characters become '?' and non-ASCII escapes
+        at = "".join(c if ord(c) >= 0x20 and ord(c) != 0x7F else "?" for c in at)
+        return at.encode("ascii", "backslashreplace").decode("ascii")[:200]
+
     def place():
         skip = libs()
+
+        def own(f):
+            p = f.f_code.co_filename.replace("\\", "/")
+            return not p.startswith("<") and not p.startswith(skip) and not p.startswith(here)
+
         f = sys._getframe(1)
         while f is not None:
-            p = f.f_code.co_filename.replace("\\", "/")
-            if not p.startswith("<") and not p.startswith(skip) and not p.startswith(here):
-                try:
-                    shown = os.path.relpath(p)
-                except ValueError:
-                    shown = p
-                if shown.startswith(".."):
-                    shown = p
-                # one separator on every system (Windows' relpath gives backslashes)
-                shown = shown.replace("\\", "/")
-                at = "%s:%d %s" % (shown, f.f_lineno, f.f_code.co_name)
-                # a header is printable ASCII: control characters become '?' and non-ASCII escapes
-                at = "".join(c if ord(c) >= 0x20 and ord(c) != 0x7F else "?" for c in at)
-                return at.encode("ascii", "backslashreplace").decode("ascii")
+            if own(f):
+                at = shown_of(f)
+                # and the own frame that called it, when that is in another
+                # file (a wrapper's caller): where a request made again is
+                # made again
+                g = f.f_back
+                while g is not None and not own(g):
+                    g = g.f_back
+                if g is not None and g.f_code.co_filename != f.f_code.co_filename:
+                    return at + " < " + shown_of(g)
+                return at
             f = f.f_back
         # a worker thread: the place that handed it the work
         return getattr(local, "place", None)
@@ -88,7 +106,7 @@ def _sonde_hook():
         try:
             at = place()
             if at:
-                request.headers["x-sonde-caller"] = at[:200]
+                request.headers["x-sonde-caller"] = at[:403]
         except Exception:
             return
 

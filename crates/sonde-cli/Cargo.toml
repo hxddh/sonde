@@ -18,7 +18,6 @@ workspace = true
 sonde-fmt.workspace = true
 sonde-core.workspace = true
 probes.workspace = true
-decoders.workspace = true
 s3raw.workspace = true
 http.workspace = true
 reqlog.workspace = true

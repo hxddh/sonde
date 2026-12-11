@@ -20,8 +20,8 @@ Two files, each setting in one of them:
 | Serving TLS to the program | `sonde.toml` | `[record] tls` |
 | Its fault scenarios | `sonde.toml` | `[[scenario]]` |
 
-A flag wins over either file (`--policy`, `--no-callers`, `--tls`, `--name`, `check`'s limits). Both files are
-in the contract ([contract](contract.md)).
+A flag wins over either file (`--policy`, `--no-callers`, `--tls`, `--name`, `check --baseline`); `check`'s
+budget has no flags. Both files are in the [contract](contract.md).
 
 ## config.toml
 

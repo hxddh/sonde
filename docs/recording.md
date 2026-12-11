@@ -14,12 +14,14 @@ The endpoint is `-e <id>`, `--url <url>`, or the only one configured; credential
 ([credentials](credentials.md)).
 
 **In the app**, Runs' command bar (⌘N, or Runs pressed again) does the same: a command, an endpoint (the folder
-behind its `⋯`), Return. It runs through your shell in a pseudo-terminal (ConPTY on Windows); its run is the
-newest in the list, on its Output tab, its terminal beside its operations; Stop ends it, a notification says how. Output is kept in the run with
-arrival times (`{"log": …}`), escape codes removed, `\r`-redrawn lines at their last state; choosing an operation
-highlights its lines and back. Output is kept as printed: do not print secrets. With a folder chosen and the field
-empty, the bar proposes what the folder runs: a Makefile's targets, `package.json`'s scripts, `pyproject.toml`'s entry
-points, Python programs (`spark-submit` for a Spark job), `go run .`, `cargo run`.
+behind its `⋯`), Return. It runs through your shell in a pseudo-terminal (ConPTY on Windows). Its run is the newest
+in the list, on its Output tab, its terminal beside its operations. Stop ends it; a notification says how.
+
+- Output is kept in the run as printed, with arrival times (`{"log": …}`): escape codes removed, `\r`-redrawn lines at
+  their last state. Do not print secrets. Choosing an operation highlights its lines, and back.
+- With a folder chosen and the field empty, the bar proposes what the folder runs: a Makefile's targets,
+  `package.json`'s scripts, `pyproject.toml`'s entry points, Python programs (`spark-submit` for a Spark job),
+  `go run .`, `cargo run`.
 
 ## What the program is given
 
@@ -48,7 +50,7 @@ points, Python programs (`spark-submit` for a Spark job), `go run .`, `cargo run
 | DuckDB in a program | `SET s3_endpoint` to the endpoint's host and port, `s3_url_style='path'`, `s3_use_ssl=false` (read it from `AWS_ENDPOINT_URL` in the program) |
 | a container | `sonde run -- docker run …` (or `podman run`) is given `--network host` (unless the command names a network) and `-e NAME` for each variable above, by name only; `--tls`'s certificate is mounted where it is. A network of its own cannot reach 127.0.0.1. Docker Desktop needs host networking turned on |
 
-Production that runs elsewhere (Kubernetes, serverless) is read from its logs: [`sonde import`](#production-traffic-access-logs-cloudtrail-har).
+Production that runs elsewhere (Kubernetes, serverless) is read from its logs: [`sonde import`](#production-traffic-access-logs-cloudtrail-har-traces).
 
 ### TLS
 
@@ -110,6 +112,27 @@ By hand, with what `sonde run --listen` prints (its address fixes the port; keys
 Findings for s3a: FileOutputCommitter renames out of `_temporary/` (copy plus delete) get a warning with the S3A
 committer settings; empty `…/` directory markers are reported with their delete cost.
 
+## Which code sent a request
+
+sonde reads an `x-sonde-caller: file:line function` header (never forwarded), the SDK from the user agent and the
+trace from `traceparent`. `sonde run` adds the header before signing (off: `--no-callers`, `[record] name-callers =
+false`):
+
+| Language | SDK | How |
+|---|---|---|
+| Python | boto3 / botocore | a `sitecustomize` first on `PYTHONPATH` (a program's own still runs), importing nothing until botocore is |
+| Node.js | AWS SDK for JavaScript v3 | `NODE_OPTIONS=--require …/sonde-caller.cjs`: a middleware on each client, CommonJS or ES modules, any Node.js the SDK runs on (no flag but `--require`); not a program bundled into one file |
+| Java | AWS SDK for Java 2 | `JAVA_TOOL_OPTIONS=-javaagent:…/sonde-agent.jar`: a global `ExecutionInterceptor`, when the SDK is on the class path (not a Spring Boot jar's loader) |
+
+- It names the program's first own frame and, when the next is the program's own in another file (a wrapper), that
+  too: `lib/store.py:4 get < job.py:4 load_conf`. Work handed to a thread pool (boto3's transfer manager) is named by
+  the line that handed it.
+- `obs.hot`, `obs.serial`, `obs.small`, `obs.deletes` and `obs.headget` name the wrapper's callers first (the lines
+  to edit), then the wrapper; others the line that sent the request.
+- A Java frame's file is looked for under the run's folder and build sources (`src/main/java`, `src/main/kotlin`, …).
+- The Java hook's sources: `hooks/java` (`build.sh`). Other SDKs can send the header themselves. Hooks are written
+  whole and only when changed, so runs at once never load half of one.
+
 ## How a request is handled
 
 1. Bucket and key from the path (`/bucket/key`), each `%XX` its byte (`a%2Fb` is the key `a/b`; bytes that are not
@@ -120,23 +143,25 @@ committer settings; empty `…/` directory markers are reported with their delet
    (`x-amz-meta-name: café`, as sent). Else `403 SignatureDoesNotMatch`, recorded as refused, never forwarded.
 4. The [policy](#what-a-recorded-program-may-do) may refuse it: `403 AccessDenied` naming the policy, recorded as
    refused. A path starting `//`, or a bucket `.` or `..`, gets `400 InvalidURI`.
-5. The key goes on as the program wrote it, byte for byte: an encoded slash (`a%2Fb`), `%25`, `+`, bytes that are
-   not UTF-8 (`%FF`), empty segments (`a//b`) and `.` and `..` segments (`a/../b`, a key of its own in S3) reach the
-   store as sent, path-style or virtual-hosted. Re-signed (SigV4) for the real endpoint, over the path as a store
-   reads it (decoded, then encoded once), in the bucket's region: a redirect that names another
-   (`x-amz-bucket-region`, as AWS answers for a bucket elsewhere) is kept for the bucket, a request with no body is
-   sent again signed for it (to that region's host, on AWS), and the bucket's next requests are signed for it. Bodies stream through:
-   signed `aws-chunked` (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD[-TRAILER]`) decoded as it arrives and sent unsigned (its
-   trailing checksum carried in an unsigned `aws-chunked` body; with a trailer sonde does not know, or as a control
-   document, read whole, up to 1 GiB, and sent with its SHA-256); `STREAMING-UNSIGNED-PAYLOAD-TRAILER` unchanged; a
-   body without a length is buffered (S3 needs `Content-Length`).
-6. A body is held to what its headers said. An `aws-chunked` payload shorter than `x-amz-decoded-content-length`, a
-   body cut before its last chunk or its `Content-Length`, or a program gone part way gets `400 IncompleteBody`; a
-   payload longer than said, or framing that does not read, `400 InvalidRequest`; a body that stops for the idle
-   limit (60 s), `400 RequestTimeout`. The store is not sent the body's last bytes before it has ended as said, so
-   it keeps no object of such an upload; the record says why (`transportError`).
-7. A presigned URL with the recording's key is re-signed with headers (`x-sonde-note` on the record).
-8. The response streams back unchanged; an error body's first 64 KiB is kept on the record.
+5. The key goes on as the program wrote it, byte for byte, path-style or virtual-hosted: an encoded slash
+   (`a%2Fb`), `%25`, `+`, bytes that are not UTF-8 (`%FF`), empty segments (`a//b`), `.` and `..` segments (`a/../b`,
+   a key of its own in S3).
+6. It is re-signed (SigV4) for the real endpoint, over the path as a store reads it (decoded, then encoded once), in
+   the bucket's region. A redirect naming another region (`x-amz-bucket-region`, as AWS answers for a bucket
+   elsewhere) is kept for the bucket: a request with no body is sent again signed for it (to that region's host, on
+   AWS), and the bucket's next requests are signed for it.
+7. Bodies stream through. Signed `aws-chunked` (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD[-TRAILER]`) is decoded as it
+   arrives and sent unsigned, its trailing checksum in an unsigned `aws-chunked` body. With a trailer sonde does not
+   know, or as a control document, it is read whole (up to 1 GiB) and sent with its SHA-256.
+   `STREAMING-UNSIGNED-PAYLOAD-TRAILER` goes unchanged. A body without a length is buffered (S3 needs
+   `Content-Length`).
+8. A body is held to what its headers said. Shorter than `x-amz-decoded-content-length`, cut before its last chunk or
+   its `Content-Length`, or the program gone part way: `400 IncompleteBody`. Longer than said, or framing that does
+   not read: `400 InvalidRequest`. Stopped for the idle limit (60 s): `400 RequestTimeout`. The store gets the body's
+   last bytes only once it has ended as said, so it keeps no object of such an upload; the record says why
+   (`transportError`).
+9. A presigned URL with the recording's key is re-signed with headers (`x-sonde-note` on the record).
+10. The response streams back unchanged; an error body's first 64 KiB is kept on the record.
 
 A record holds the program's headers (signatures redacted), the URL sonde sent to, status, bytes each way, request
 ids, the error body, **latency** (the whole exchange, until the body is through or the program stops reading) and
@@ -150,8 +175,22 @@ sonde's own destructive acts are each a dry run, then `--yes` ([security](securi
 | Policy | Allows | Refuses |
 |---|---|---|
 | `allow` (default) | everything: the program does with its data what it would without sonde | nothing |
-| `no-delete` (a trial's default) | reads, listings, every write (over an object or not); multipart uploads; tags; a retention set or lengthened, a legal hold turned on; turning versioning on; every bucket setting not at right; removing what this recording made, and its ACL (below) | every other delete (`DELETE`, `POST ?delete`) and `AbortMultipartUpload`, `RenameObject`; what removes data later or lifts what guards it: `PUT ?lifecycle`, `PUT`/`DELETE ?policy`, `PUT ?acl` (a bucket's, or an object's the recording did not make), `PUT`/`DELETE ?publicAccessBlock`, `PUT ?ownershipControls`, suspending versioning and turning a legal hold off (a document that does not read as plainly `Enabled` / `ON`), any request with `x-amz-bypass-governance-retention` (a delete or a shorter retention, of its own objects too; an aws-chunked body's trailers go on only as the checksums `x-amz-trailer` names); any write sonde cannot name |
+| `no-delete` (a trial's default) | reads, listings, writes, removing what this recording made ([below](#what-no-delete-allows-and-refuses)) | deletes, aborts, and what removes data later or lifts what guards it ([below](#what-no-delete-allows-and-refuses)) |
 | `read-only` | GET and HEAD | everything else |
+
+### What no-delete allows and refuses
+
+- **Allows**: reads, listings, every write (over an object or not); multipart uploads; tags; a retention set or
+  lengthened, a legal hold turned on; turning versioning on; every bucket setting not below; removing what this
+  recording made, and its ACL.
+- **Refuses**: every other delete (`DELETE`, `POST ?delete`), `AbortMultipartUpload`, `RenameObject`. What removes
+  data later or lifts what guards it: `PUT ?lifecycle`, `PUT`/`DELETE ?policy`, `PUT ?acl` (a bucket's, or an
+  object's the recording did not make), `PUT`/`DELETE ?publicAccessBlock`, `PUT ?ownershipControls`.
+- **Refuses** suspending versioning and turning a legal hold off: a document that does not read as plainly
+  `Enabled` / `ON`.
+- **Refuses** any request with `x-amz-bypass-governance-retention` (a delete or a shorter retention, of its own
+  objects too). An aws-chunked body's trailers go on only as the checksums `x-amz-trailer` names.
+- **Refuses** any write sonde cannot name.
 
 A program may remove what it made in the same recording: abort an upload it started, delete an object it made or
 a version it wrote (during a trial, also one under a `{trial}` place of its command, and what the clean run made), a
@@ -199,23 +238,33 @@ GET and HEAD answered 404 are **not found**, not errors. Errors: other 4xx/5xx, 
 sonde import access.log      # S3 server access log
 sonde import trail.json      # CloudTrail data events ({"Records": …} or one per line)
 sonde import browser.har     # a HAR; gzip read directly
-sonde import trace.json      # OpenTelemetry spans, OTLP JSON (a document, or one a line)
+sonde import trace.json      # OpenTelemetry spans, OTLP JSON ({"resourceSpans": …}, or one a line)
 sonde import s3://logs/s3/  # where a store writes its logs: what arrived since the last import
 ```
 
-Each becomes a run, read like a recording; the app opens them too (Open, or drop the file). Only `import s3://` makes a program (`logs of …`) that `check` holds to a baseline across imports; a file is a run of its own.
+Each becomes a run, read like a recording; the app opens them too (Open, or drop the file). A folder is every file
+under it, in name order, as one run. Only `import s3://` makes a program (`logs of …`) that `check` holds to a
+baseline across imports; a file is a run of its own.
 
-- Access-log lines that are not a program's request (lifecycle expiry, a batch delete's objects) and unreadable lines
-  are skipped and counted.
+- What is skipped is counted on stderr: access-log lines that are not a program's request (lifecycle expiry, a batch
+  delete's objects), unreadable lines, a HAR's other hosts, another service's CloudTrail events, a trace's other
+  spans. A line of more than 32 MiB is unreadable.
+- Log times in whole seconds are spread evenly over their second (`wholeSeconds` in the header, a line in `show`):
+  in-flight counts, the waiting, "one after another" and a throttling finding's rate are not given. Times not
+  recorded (CloudTrail) are "—".
+- Upload parts with no create in the file are not "never completed".
+- A HAR's `timings.wait` is the first byte; its status 0 (aborted, blocked) is no answer, and not priced.
 - CloudTrail keeps upload id, part, listing page and version; HAR keeps headers (secrets masked).
 - A 404 `NoSuchBucket` is an error; a missing key is a lookup.
 - A trace's requests are an AWS SDK's S3 calls (`rpc.system` `aws-api`, `rpc.service` `S3`), as its OpenTelemetry
   instrumentation names them; other spans (the program's own, the HTTP client's under a call, other services') are
   counted and left out. Where its `code.*` attributes say, a call's place in the program is its caller, as a recording's.
   OTLP protobuf is not read: export JSON (the Collector's `file` exporter, or `otlphttp` with `encoding: json`).
-- A file or folder is read as a stream and written as it is read: a CloudTrail file, a HAR or a trace of several GiB takes
-  some tens of MiB to import ([performance](dev/performance.md#import)), and disk beside the run for its requests
-  until it is written.
+- A file or folder is read as a stream and written as it is read: a CloudTrail file, a HAR or a trace of several GiB
+  takes some tens of MiB to import ([performance](dev/performance.md#import)), and disk beside the run for its
+  requests until it is written. A gzip file of more than 64 GiB of text is refused.
+- `import s3://` keeps where it got to. An upload not completed yet waits, up to a day of the logs' time, and is read
+  with the import that completes it.
 
 | Source | Times | Who sent it | SDK |
 |---|---|---|---|
@@ -285,7 +334,8 @@ Re-enacted (a run holds no object data):
   changes (lifecycle, policy) and requests naming a version id or a version or upload page marker are left out,
   and the plan says so.
 - One request at a time, in order, no retries.
-- A dry run first; `--yes` replays. It deletes what it wrote afterwards, always.
+- A dry run first; `--yes` replays. It deletes what it wrote afterwards, always: objects, unfinished multipart
+  uploads and, on a versioned bucket, every version and delete marker (each listing followed to its last page).
 - Each bucket must be there, its prefix empty and listable, else nothing is sent.
 - Never on the recorded keys: an empty prefix is refused.
 - Compared by status and S3 error code, and for an answer that succeeded, what it carried: a listing's keys

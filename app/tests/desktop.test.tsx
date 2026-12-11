@@ -21,7 +21,8 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
     await app.waitUntil(took, { timeout: 4000 }).catch(() => {});
   }
   // its run opens as it starts, at work as any program is (no empty command bar while it plays)
-  await app.waitFor("id:running-pill", { timeout: 10000 });
+  // (the job, under a second on a fast machine, may have ended before its pill is looked for: its run open is the same)
+  await app.waitUntil(() => app.shows("id:running-pill") || app.shows("id:run-pane"), { timeout: 10000 });
   await app.waitFor("id:run-pane", { timeout: 10000 });
   expect(app.shows("id:run-command")).toBe(false);
   // one press: the job ran, and its run is open on its first diagnosis — in the inspector, the line that sent it and
@@ -34,7 +35,8 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   expect(app.shows("id:clear-filter")).toBe(true);
   // the run's headline, said whole, says where its time went
   // (its figures kept with their units: "350 ms" never parted at a line's end)
-  expect(app.shows("label:/Time [\\d.]+\\u00a0m?s: your program's own /")).toBe(true);
+  // (or, where the program's own span was not measured, the time from its first request to its last)
+  expect(app.shows("label:/(Time|First request to last) [\\d.]+\\u00a0m?s: your program's own /")).toBe(true);
   // the fix applied and the job run again: the finding fixed, its requests saved beside the time attributed to them
   // (or the time measured, or within the runs' noise)
   await app.press("id:finding-apply");
@@ -753,14 +755,9 @@ test("a shared page's next step: run again only for a program's run, and an iden
   expect(sharedNext("etl", 'obs.hot|b/"k\u001b')[1].includes('"obs.hot|b/\\"k\\u001b"')).toBe(true);
 });
 
-test("a table's root from its operation's keys, the folder uploads share, and a straggling part", async () => {
-  const { layoutRoot, sharedFolder } = await import("../src/ui/runview");
+test("the folder uploads share, and a straggling part", async () => {
+  const { sharedFolder } = await import("../src/ui/runview");
   const { stragglersOf } = await import("../src/ui/plots");
-  expect(layoutRoot({ format: "SlateDB" }, ["slate/db/manifest/00001.manifest"])).toEqual({ bucket: "slate", root: "db/" });
-  expect(layoutRoot({ format: "SlateDB" }, ["slate/wal/00001.sst"])).toEqual({ bucket: "slate", root: "" });
-  // the log's folder before the data's: a warehouse may hold a folder named data above its tables
-  expect(layoutRoot({ format: "Iceberg" }, ["w/data/db/t/data/x.parquet", "w/data/db/t/metadata/v1.metadata.json"])).toEqual({ bucket: "w", root: "data/db/t/" });
-  expect(layoutRoot({ format: "Delta" }, ["w/t/_delta_log/0.json"])).toBe(null);
   expect(sharedFolder(["a/b/c/1", "a/b/d", "a/bx"])).toBe("a/");
   expect(sharedFolder(["x"])).toBe("");
   const part = (id: number, latencyMs: number) => ({ id, latencyMs, kind: "UploadPart", time: "2026-11-07T00:00:00Z", endpoint: "e", method: "PUT", target: "b/k", status: 200, retries: 0, requestId: null });
@@ -1141,7 +1138,6 @@ test("34.7: an operation's time to the µs, a request's moment from the run's st
   const { recordTime, newConnection } = await import("../src/ui/record");
   const { attemptGap } = await import("../src/ui/request");
   const { heldSaid } = await import("../src/ui/history");
-  const { datesIn } = await import("../src/format");
   // Rust's own, or read from the µs of its text: never "0 ms" of a 0.2 ms operation
   expect(Math.abs(episodeMs({ start: "2026-12-01T07:04:06.100100Z", end: "2026-12-01T07:04:06.100300Z" }) - 0.2) < 1e-6).toBe(true);
   expect(episodeMs({ start: "2026-12-01T07:04:06.100Z", end: "2026-12-01T07:04:06.107Z", tookMs: 6.85 })).toBe(6.85);
@@ -1167,15 +1163,12 @@ test("34.7: an operation's time to the µs, a request's moment from the run's st
   const held = { path: "~/proj/sonde.toml", maxRequests: null, maxErrors: 2, maxWaitingMs: 2000, maxTransferBytes: null, baseline: null, tolerance: null, findings: 0, expect: 0 };
   expect(heldSaid(held, true)).toBe(nb("Held by ~/proj/sonde.toml · max-errors 2 · max-waiting 2.00 s · baseline"));
   expect(heldSaid(null, false)).toBe("No sonde.toml holds this program");
-  // a decoder's raw stamp reads as every date does
-  expect(datesIn("7 (v2, 2026-12-01 07:04:06)")).not.toContain("2026-12-01 07:04:06");
-  expect(datesIn("no date here")).toBe("no date here");
 });
 
 test("34.8: a 2xx with S3's <Error> is a failure, not an OK", async () => {
   const { statusRows, failuresSaid, stragglersOf } = await import("../src/ui/plots");
   const { statusTone: tone } = await import("../src/ui/plots/system");
-  const { statusTone, layoutRoot } = await import("../src/ui/runview");
+  const { statusTone } = await import("../src/ui/runview");
   const sig = (x: object) => x as unknown as Signals;
   const st = (status: number | null, code: string | null, count: number) => ({ status, code, count, injected: 0, firstMs: 0, lastMs: 0 });
   // 99 plain 200s and one 200 InternalError are two rows, the plain ones not taken in
@@ -1192,8 +1185,4 @@ test("34.8: a 2xx with S3's <Error> is a failure, not an OK", async () => {
   expect([...late.keys()]).toEqual([7]);
   // fewer than three parts stored: none said
   expect(stragglersOf([part(1, 5, 1, 503), part(2, 5, 1, 503), part(3, 400, 1), part(4, 100, 2)]).size).toBe(0);
-  // a table's root: SlateDB's gc folder, and a listing by its prefix
-  expect(layoutRoot({ format: "SlateDB" }, ["slate/db/gc/00001.boundary"])).toEqual({ bucket: "slate", root: "db/" });
-  expect(layoutRoot({ format: "SlateDB" }, [{ target: "slate", prefix: "db/manifest/" }])).toEqual({ bucket: "slate", root: "db/" });
-  expect(layoutRoot({ format: "SlateDB" }, [{ target: "slate" }])).toBe(null);
 });

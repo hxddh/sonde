@@ -1,57 +1,177 @@
 use super::*;
 
-/// A key read and written back with no condition (`obs.rmw`).
+/// The writes a read of a key can be written back by: a PUT, an upload in
+/// parts completed onto it, a copy onto it.
+fn writes_back(r: &Record) -> bool {
+    matches!(
+        r.kind.as_str(),
+        "PutObject" | "CompleteMultipartUpload" | "CopyObject"
+    )
+}
+
+/// Who wrote a request, as far as a run tells writers apart: its process's
+/// SDK and version (its user agent) and, from an imported log, who sent it.
+fn writer(r: &Record) -> (Option<&str>, Option<&str>) {
+    (header(r, "user-agent"), r.rare().requester.as_deref())
+}
+
+/// A key read and written back with no condition (`obs.rmw`): a warning
+/// when the run shows more than one writer of a key so (a write-back sent
+/// before the read it writes back was answered, a read of it while another
+/// waits for its write (two cycles overlapping, as threads of one process
+/// do), reads of it from two places in the code or two processes before one
+/// writes it back, or
+/// writers of it of two processes, as their user agents or a log's
+/// requesters say); with one writer it is safe, and said as such
+/// (`obs.rmw.one`, info). A PUT, an upload completed onto it and a copy
+/// onto it each write it back.
 pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let total = ctx.total;
     // a key read and then written back with no condition (If-Match): a write
     // by another between the read and this one is lost
-    // each key written: the read of it since its last write, and the
-    // cycles found, the records taken as they were sent
-    type Cycles = (Option<u64>, Vec<u64>);
-    let mut of_key: HashMap<(&str, &str), Cycles> = records
-        .iter()
-        .filter(|r| r.kind == "PutObject" && !r.is_error())
-        .filter_map(|r| {
-            Some((
-                (r.bucket.as_deref()?, r.key.as_deref()?),
-                (None, Vec::new()),
-            ))
-        })
-        .collect();
-    if !of_key.is_empty() {
-        for r in records.iter().filter(|r| !r.is_error()) {
-            let get = r.kind == "GetObject";
-            if !get && r.kind != "PutObject" {
+    // (one of these for each key written back, a lake's every file: kept
+    // small, who read and wrote it as places in `who`, the cycles found in
+    // `found` by the key's place in `keys`)
+    const NONE: u64 = u64::MAX;
+    const NOBODY: u32 = u32::MAX;
+    const READERS: u8 = 1;
+    const WRITERS: u8 = 2;
+    const INTERLEAVED: u8 = 4;
+    #[derive(Clone, Copy)]
+    struct Key {
+        /// The read of it since its last write (`NONE`), and when it ended.
+        read: u64,
+        read_end: i64,
+        /// A read before that one no write has written back yet: two
+        /// cycles of it overlap (threads of one process, one user agent).
+        earlier: u64,
+        /// Who last read it since its last write, and who wrote it (`who`'s,
+        /// `NOBODY`); `READERS`, `WRITERS`: more than one did. `INTERLEAVED`:
+        /// a cycle of it overlapped another, or a read came between another
+        /// read and its write.
+        reader: u32,
+        writer: u32,
+        flags: u8,
+    }
+    const FRESH: Key = Key {
+        read: NONE,
+        read_end: 0,
+        earlier: NONE,
+        reader: NOBODY,
+        writer: NOBODY,
+        flags: 0,
+    };
+    /// A second one seen is "more than one".
+    fn saw(one: &mut u32, flags: &mut u8, many: u8, who: u32) {
+        if *one == NOBODY {
+            *one = who;
+        } else if *one != who {
+            *flags |= many;
+        }
+    }
+    fn at(r: &Record) -> Option<(&str, &str)> {
+        Some((r.bucket.as_deref()?, r.key.as_deref()?))
+    }
+    let mut readers: HashMap<((Option<&str>, Option<&str>), Option<String>), u32> = HashMap::new();
+    let mut writers: HashMap<(Option<&str>, Option<&str>), u32> = HashMap::new();
+    let mut slot: HashMap<(&str, &str), u32> = HashMap::new();
+    for r in records.iter().filter(|r| writes_back(r) && !r.is_error()) {
+        if let Some(k) = at(r) {
+            let n = slot.len() as u32;
+            slot.entry(k).or_insert(n);
+        }
+    }
+    let mut keys: Vec<Key> = vec![FRESH; slot.len()];
+    // (a cycle: the key's place, the read it writes back and the write)
+    let mut found: Vec<(u32, u64, u64)> = Vec::new();
+    if !slot.is_empty() {
+        let mut sent: Vec<(&Record, u32)> = records
+            .iter()
+            .filter(|r| !r.is_error() && (r.kind == "GetObject" || writes_back(r)))
+            .filter_map(|r| Some((r, *slot.get(&at(r)?)?)))
+            .collect();
+        sent.sort_by_key(|(r, _)| (crate::profile::start_us(r), r.id));
+        for (r, i) in sent {
+            let key = &mut keys[i as usize];
+            if r.kind == "GetObject" {
+                if header(r, "range").is_none() {
+                    let n = readers.len() as u32;
+                    let who = *readers
+                        .entry((writer(r), sonde_proxy::callers::caller(r)))
+                        .or_insert(n);
+                    saw(&mut key.reader, &mut key.flags, READERS, who);
+                    // a read while another waits for its write: whoever
+                    // sent them, two cycles of the key overlap
+                    if key.read != NONE {
+                        key.flags |= INTERLEAVED;
+                        if key.earlier == NONE {
+                            key.earlier = key.read;
+                        }
+                    }
+                    key.read = r.id;
+                    key.read_end = crate::profile::end_us(r);
+                }
                 continue;
             }
-            let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
-                continue;
+            let n = writers.len() as u32;
+            let who = *writers.entry(writer(r)).or_insert(n);
+            saw(&mut key.writer, &mut key.flags, WRITERS, who);
+            // (a copy's conditions on its source, `x-amz-copy-source-if-*`,
+            // are not on what it writes over)
+            // (the earliest read waiting is the one it writes back, as far as
+            // the run tells; the later stays for the next write)
+            let read = if key.earlier != NONE {
+                Some((std::mem::replace(&mut key.earlier, NONE), i64::MIN))
+            } else if key.read != NONE {
+                Some((std::mem::replace(&mut key.read, NONE), key.read_end))
+            } else {
+                None
             };
-            let Some((read, ids)) = of_key.get_mut(&(b, k)) else {
-                continue;
-            };
-            if get {
-                if header(r, "range").is_none() {
-                    *read = Some(r.id);
-                }
-            } else if let Some(got) = read.take()
+            if let Some((got, ended)) = read
                 && header(r, "if-match").is_none()
                 && header(r, "if-none-match").is_none()
             {
-                ids.extend([got, r.id]);
+                // reads of it from two places since its last write, or the
+                // write sent before the read it writes back ended
+                if key.flags & READERS != 0 || crate::profile::start_us(r) < ended {
+                    key.flags |= INTERLEAVED;
+                }
+                found.push((i, got, r.id));
+            }
+            if key.read == NONE {
+                key.reader = NOBODY;
+                key.flags &= !READERS;
             }
         }
     }
-    let mut cycles: Vec<(String, Vec<u64>)> = of_key
-        .into_iter()
-        .filter(|(_, (_, ids))| !ids.is_empty())
-        .map(|((b, k), (_, ids))| (format!("{b}/{k}"), ids))
-        .collect();
+    // each key's cycles, together
+    found.sort_unstable_by_key(|c| c.0);
+    let mut names: Vec<Option<(&str, &str)>> = vec![None; keys.len()];
+    if !found.is_empty() {
+        for (k, i) in &slot {
+            names[*i as usize] = Some(*k);
+        }
+    }
+    drop(slot);
+    let mut cycles: Vec<(String, Vec<u64>, bool)> = Vec::new();
+    for group in found.chunk_by(|a, b| a.0 == b.0) {
+        let i = group[0].0 as usize;
+        let Some((b, k)) = names[i] else { continue };
+        let several = keys[i].flags & (INTERLEAVED | WRITERS) != 0;
+        let ids = group.iter().flat_map(|c| [c.1, c.2]).collect();
+        cycles.push((format!("{b}/{k}"), ids, several));
+    }
     let n: usize = cycles.iter().map(|c| c.1.len() / 2).sum();
     if n >= ctx.at(3, 1) {
-        cycles.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+        // the key with more than one writer first, then the most written back
+        cycles.sort_by(|a, b| {
+            b.2.cmp(&a.2)
+                .then(b.1.len().cmp(&a.1.len()))
+                .then(a.0.cmp(&b.0))
+        });
         let key = cycles[0].0.clone();
+        let several = cycles[0].2;
         // (the key read and written back the most is one bucket's this
         // run and another's the next: the finding is about all of them)
         let buckets: BTreeSet<String> = cycles
@@ -60,17 +180,17 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             .collect();
         let mut ids: Vec<u64> = cycles.into_iter().flat_map(|c| c.1).collect();
         ids.sort_unstable();
-        // a warning: another writer's change is lost, which is wrong, not slow
+        let t = p(
+            if several { "obs.rmw" } else { "obs.rmw.one" },
+            &[("key", key), ("n", n.to_string()), ("s", plural(n))],
+        );
+        let eps = ctx.of_records(&mut ids.iter().copied());
+        // a warning when another writer's change is lost, which is wrong, not
+        // slow; with one writer, safe as it is
+        let o = if several { warn(t, eps) } else { info(t, eps) };
         out.push(
-            warn(
-                p(
-                    "obs.rmw",
-                    &[("key", key), ("n", n.to_string()), ("s", plural(n))],
-                ),
-                ctx.of_records(&mut ids.iter().copied()),
-            )
-            .weigh(ids.len(), 0, total)
-            .across(buckets.iter().map(String::as_str)),
+            o.weigh(ids.len(), 0, total)
+                .across(buckets.iter().map(String::as_str)),
         );
     }
 }

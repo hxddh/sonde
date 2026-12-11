@@ -16,16 +16,17 @@ permissions:
   actions: read
 
 jobs:
-  # Nothing is built here: CI's run of this very commit on main (its push,
-  # the nightly or one by hand; never a pull request's) builds every file a
-  # release ships, and runs the tours of every platform. The release waits
-  # for that run, is refused unless its decisive jobs are green (the macOS and
-  # Windows tours and UI tests, and the timed jobs, inform: scripts/release-wait.sh),
-  # and publishes its builds.
+  # Nothing is built or tested here: a release promotes CI's run of this very
+  # commit on main (its push, the nightly or one by hand; never a pull
+  # request's), which builds every file a release ships. It takes that run
+  # once its decisive jobs are green (the `needs` of ci.yml's `decisive` job),
+  # is refused at once when one of them is red, waits an hour at most for
+  # those still at work and never for the jobs that inform
+  # (scripts/release-wait.sh), and publishes its builds.
   publish:
     runs-on: ubuntu-24.04
-    # CI's run (about an hour on main) and the publishing after it
-    timeout-minutes: 150
+    # the wait for CI's decisive jobs (an hour at most) and the publishing after it
+    timeout-minutes: 90
     permissions:
       contents: write
       actions: read
@@ -50,7 +51,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-        run: scripts/release-wait.sh
+        run: |
+          # (it reads the decisive jobs from ci.yml with PyYAML: the runner's, else the one CI pins)
+          python3 -c "import yaml" 2>/dev/null || pip install -q "$(grep -i '^pyyaml==' .github/requirements.txt)"
+          scripts/release-wait.sh
       - name: Its builds
         env:
           GH_TOKEN: ${{ github.token }}

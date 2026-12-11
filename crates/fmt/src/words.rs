@@ -1,7 +1,7 @@
 //! What Rust says in English, from the one place every phrase lives in every
 //! language: the app's locale file (`app/locales/en.json`, built in). A
 //! phrase of a run is `phrase.<key>` there (`sonde-proxy`), one of sonde's
-//! services `core.<key>` (decoders, sonde-core, probes); `%{name}` takes the
+//! services `core.<key>` (sonde-core, probes); `%{name}` takes the
 //! argument of that name, as in the app.
 
 use std::collections::HashMap;

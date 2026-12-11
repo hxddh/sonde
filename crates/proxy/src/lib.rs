@@ -2040,7 +2040,7 @@ async fn handle(
         })
     {
         let msg = format!(
-            "sonde refused {operation}: this run of the trial writes only where its name ({word}) is, and this is elsewhere (--same-place lifts that)"
+            "sonde refused {operation}: this run of the trial writes only where its name ({word}) is, and this is elsewhere"
         );
         return Ok(refuse(&shared, record, msg));
     }

@@ -16,7 +16,7 @@ import type { EndpointView, Settings, SondeError } from "./types";
  * which the window shows over its place (a sheet, a window of their own). */
 export type Area = "runs" | "store" | "activity" | "settings";
 /** The tabs of Store: what is in a bucket. */
-export type StoreTab = "browse" | "capacity" | "multipart" | "layouts";
+export type StoreTab = "browse" | "capacity" | "multipart";
 /** The tabs of Settings. */
 export type SettingsTab = "settings" | "endpoints";
 /** The tabs of Activity: what sonde itself did. */
@@ -26,7 +26,7 @@ export type Section = "runs" | StoreTab | SettingsTab | ActivityTab;
 
 /** Every place, as the palette lists them. */
 export const AREAS: Area[] = ["runs", "store", "activity", "settings"];
-export const STORE_TABS: StoreTab[] = ["browse", "capacity", "multipart", "layouts"];
+export const STORE_TABS: StoreTab[] = ["browse", "capacity", "multipart"];
 export const SETTINGS_TABS: SettingsTab[] = ["settings", "endpoints"];
 export const ACTIVITY_TABS: ActivityTab[] = ["jobs", "audit"];
 
@@ -279,7 +279,7 @@ export function linkable(path: string): boolean {
 }
 
 /**
- * A `sonde://` link (from `sonde show --app`, a shared page, the docs). Its
+ * A `sonde://` link (from a shared page, the docs). Its
  * URL is anyone's to make: it only opens what sonde would open itself.
  *   sonde://open?path=/abs/file.sonde   a run file, added as a drop is
  *   sonde://run/<file name>         a run of the runs folder

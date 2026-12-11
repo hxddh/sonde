@@ -15,7 +15,7 @@ export function fileUrl(path: string): string {
   return `file://${/^[A-Za-z]:/.test(p) ? "/" : ""}${encodeURI(p)}`;
 }
 
-const STORE = ["browse", "capacity", "multipart", "layouts"];
+const STORE = ["browse", "capacity", "multipart"];
 const SETTINGS = ["settings", "endpoints"];
 const ACTIVITY = ["jobs", "audit"];
 

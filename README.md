@@ -12,13 +12,13 @@ out, what it cost, and whether the program survives when the store misbehaves.
 |---|---|
 | **Record** | `sonde run -- <command>` records every S3 request the program makes. |
 | **Read** | Requests become operations: multipart uploads, retries, listings, the commits of Iceberg, Delta, Hudi, Paimon, SlateDB and Lance. A table per operation (count, errors, p50/p95/p99) and charts over time. |
-| **Find and fix** | Hot keys, small files, deletes one at a time, writes back with no `If-Match`, a missing key polled, HEAD before GET, throttling, orphaned files, rename-based commits, requests one after another — each with what fixing it saves, a fix for your SDK and the line that sent it. Run again: the run's time against its own noise, and each finding **fixed** (with the requests saved and the time predicted), **less**, **more** or **new**. |
+| **Find and fix** | Hot keys, small files, deletes one at a time, writes back with no `If-Match`, a missing key polled, HEAD before GET, throttling, orphaned files, rename-based commits, requests one after another, a checksum a store refuses — each with what fixing it saves, a fix for your SDK and the line that sent it. Run again: the run's time against its own noise, and each finding **fixed** (with the requests saved and the time predicted), **less**, **more** or **new**. |
 | **Try under faults** | `--trial` runs the program again while sonde answers 503s, lost answers, cut downloads, clock skew, stale listings… and says whether it **survived**, **degraded** or **broke**, and what to change: what did not survive is a finding, fixed once it does. |
-| **Gate CI** | `sonde check` fails a job over its budget or its baseline; the GitHub Action (`hxddh/sonde@v35`) keeps one PR comment with what changed and a link to the report ([ci](docs/ci.md)). |
+| **Gate CI** | `sonde check` fails a job over its budget or its baseline; the GitHub Action (`hxddh/sonde@v36`) keeps one PR comment with what changed and a link to the report ([ci](docs/ci.md)). |
 | **Why slow, why costly** | `show --by kind\|prefix\|size\|caller\|key` splits the table and says where the slow and costly requests are. |
 | **Compare and replay** | `show --since` another run, or `replay` a run on another store to see where answers differ. |
 | **Import** | S3 access logs, CloudTrail, HAR files and OpenTelemetry traces read the same way. |
-| **Look at stores** | Browse buckets, find incomplete uploads, run 52 compatibility probes on an endpoint (50 run; two need a bucket of their own) (`endpoints test --probes`), decode table layouts. Each on a built-in store too, no account needed: `-e demo`. |
+| **Look at stores** | Browse buckets, find incomplete uploads, run 52 compatibility probes on an endpoint (50 run; two need a bucket of their own) (`endpoints test --probes`). Each on a built-in store too, no account needed: `-e demo`. |
 
 A desktop app (macOS, Linux, Windows) and a CLI, in English and Chinese.
 
@@ -71,7 +71,8 @@ One binary, needing only the C library (on Linux glibc 2.35+; on musl or older g
 
 ```sh
 sonde run --demo                        # the tour: a finding, its line of code, its fix, the fix measured
-sonde run -- python etl.py              # your program's requests, sent on with your AWS credentials
+sonde run -- python etl.py              # your program's requests, sent on with your AWS credentials (a terminal;
+                                        # from a script, name the store: --url URL, -e NAME)
 sonde run -- python etl.py              # after a change: what is fixed, and what it saved
 sonde run --trial -- python etl.py 's3://scratch/{trial}/'   # the same under faults
 sonde check --init && sonde check       # a budget for CI
@@ -82,6 +83,10 @@ No account: `--demo`, or `-e demo` on any command, uses a built-in store that an
 one run.
 
 Every command, its formats and exit codes: [docs/cli.md](docs/cli.md).
+
+For a coding agent: `sonde run --demo -o r.sonde -- <command>`, then `sonde show r.sonde -f json`; make every
+member's fix of `diagnoses[0]` at its `at[]`, then run its `verify` ([docs/agents.md](docs/agents.md); a skill file:
+[.agents/skills/sonde/SKILL.md](.agents/skills/sonde/SKILL.md)).
 
 ## Good to know
 
@@ -104,7 +109,7 @@ Every command, its formats and exit codes: [docs/cli.md](docs/cli.md).
 
 [CLI](docs/cli.md) · [For coding agents](docs/agents.md) · [CI](docs/ci.md) · [Recording](docs/recording.md) · [Trials](docs/trials.md) · [Configuration](docs/configuration.md) ·
 [Credentials](docs/credentials.md) · [Security](docs/security.md) · [Contract](docs/contract.md) ·
-[Probes](docs/probes.md) · [Decoders](docs/decoders.md) · [Changelog](CHANGELOG.md)
+[Probes](docs/probes.md) · [Changelog](CHANGELOG.md)
 
 To build, test or release sonde: [CONTRIBUTING.md](CONTRIBUTING.md), and for contributors [docs/dev](docs/dev)
 ([run format](docs/dev/run-format.md), [architecture](docs/dev/architecture.md),

@@ -1,7 +1,7 @@
 //! `sonde/native`: what TSX imports from Rust.
 //!
 //! Every function converts types and calls `sonde-core`, `probes` or
-//! `decoders`; work runs on the runtime's threads (`background`), never
+//! `sonde-analysis`; work runs on the runtime's threads (`background`), never
 //! on the engine thread. Credentials never cross: endpoints are exposed
 //! as ids and display names ([`sonde_core::EndpointView`]), and the
 //! request records are redacted before they are stored.

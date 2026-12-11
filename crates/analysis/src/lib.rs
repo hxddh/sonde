@@ -39,4 +39,5 @@ pub mod stored;
 pub mod summary;
 pub mod trial;
 pub mod trial_plan;
+pub mod typed;
 pub mod view;

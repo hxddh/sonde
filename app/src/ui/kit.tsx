@@ -1,7 +1,7 @@
 // sonde's styled controls, drawn on nsh/base's behavior with the theme's tokens.
 
 import { Animated, cleanup, Clipboard, createAnimatedValue, Easing, effect, ErrorBoundary, screenReaderEnabled, fontScale, type JSX, keymap, LayoutAnimation, platform, reduceMotion, Scroll, setAccessibilityFocus, signal, Text, token, untracked, View, windowSize, type InputRef, type ViewRef } from "nsh";
-import { Accordion, AccordionHeader, AccordionItem, AccordionPanel, AccordionTrigger, AlertDialog, Button as BaseButton, Checkbox as BaseCheckbox, ContextMenu, DataTable, type DataTableHeaderCell, type DataTableRef, type DataTableSort, Dialog, Link, MenuItem, Input, NumberInput, Popover, Progress, Radio, RadioGroup, Select, Sheet, Slider, Switch, Tab, Table, TableBody, TableCell, TableRow, Tabs, TitleBar, Tooltip } from "nsh/base";
+import { Accordion, AccordionHeader, AccordionItem, AccordionPanel, AccordionTrigger, AlertDialog, Button as BaseButton, Checkbox as BaseCheckbox, ContextMenu, DataTable, type DataTableHeaderCell, type DataTableRef, type DataTableSort, Dialog, Link, MenuItem, Input, NumberInput, Popover, Progress, Radio, RadioGroup, Select, Sheet, Switch, Tab, Table, TableBody, TableCell, TableRow, Tabs, TitleBar, Tooltip } from "nsh/base";
 import { lang, t } from "../i18n";
 import { count, separators } from "../format";
 import { currentWindow, isAvailable, Menu, type MenuItem as MenuItemSpec } from "nsh/desktop";
@@ -409,7 +409,7 @@ export const PANE = {
  * once (lint-kit fails a `w-N` and an arbitrary `[…]` size anywhere else):
  * fields by what they hold, columns of a hand-set row by what stands in them. */
 export const WIDTH = {
-  /** a folder, a filter, a snapshot among snapshots */
+  /** a folder, a filter */
   long: "w-64",
   /** a status and its code */
   status: "w-12",
@@ -417,8 +417,6 @@ export const WIDTH = {
   size: "w-20",
   /** a standing's badge */
   badge: "w-24",
-  /** a date and time */
-  date: "w-36",
   /** the title bar: the endpoint switcher at most (as wide as its name), wide and tight; the search field's stand-in; the running program's pill at most */
   switcher: "max-w-60",
   switcherTight: "max-w-48",
@@ -1924,25 +1922,6 @@ export function Crumb(props: { href: string; onOpen: () => void; current?: boole
     <Link testID={props.testID} href={props.href} openWith="app" onOpen={props.onOpen} current={props.current} accessibilityLabel={props.label} class={`flex-row items-center gap-1 rounded-(--radius-sm) px-1 py-1 hover:bg-muted ${TRANSITION} ${FOCUS}`}>
       {props.children}
     </Link>
-  );
-}
-
-/** A value along a range, dragged or stepped with the arrows (Native Shell's Slider). */
-export function Scrubber(props: { label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; testID?: string }) {
-  return (
-    <Slider
-      testID={props.testID}
-      accessibilityLabel={props.label}
-      value={props.value}
-      min={props.min}
-      max={props.max}
-      step={props.step}
-      onChange={({ value }) => props.onChange(typeof value === "number" ? value : value[0])}
-      class="h-6 justify-center"
-      trackClass="h-1.5 rounded-full bg-muted"
-      indicatorClass="h-1.5 rounded-full bg-primary"
-      thumbClass={`size-4 rounded-full border border-border bg-background ${SHADOW.control}`}
-    />
   );
 }
 

@@ -1,8 +1,7 @@
 //! A small S3 server inside the process, for demos, UI tests and the
-//! performance runs: three buckets — `demo` (folders, versions, delete
-//! markers, incomplete uploads), `demo-large` (100 000 synthetic keys,
-//! generated on the fly) and `demo-layouts` (real SlateDB, Iceberg, lakeFS
-//! and Woodpecker layouts). Requests are not authenticated; it listens on
+//! performance runs: two buckets — `demo` (folders, versions, delete
+//! markers, incomplete uploads) and `demo-large` (100 000 synthetic keys,
+//! generated on the fly). Requests are not authenticated; it listens on
 //! 127.0.0.1 only.
 //!
 //! It answers as S3 does for all that the compatibility probes check
@@ -28,10 +27,6 @@ use parking_lot::Mutex;
 use s3raw::checksum::Algorithm;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-
-mod samples {
-    include!(concat!(env!("OUT_DIR"), "/samples.rs"));
-}
 
 pub const LARGE_KEYS: usize = 100_000;
 
@@ -285,22 +280,6 @@ impl State {
                 ..Default::default()
             },
         );
-        let mut layouts = Bucket {
-            created: Some(now - Duration::days(1)),
-            ..Default::default()
-        };
-        for (k, data) in samples::SAMPLES {
-            layouts.objects.insert(
-                (*k).to_string(),
-                vec![Version::object(
-                    "null",
-                    data.to_vec(),
-                    now - Duration::hours(2),
-                    "STANDARD",
-                )],
-            );
-        }
-        s.buckets.insert("demo-layouts".into(), layouts);
         s
     }
 
@@ -2208,7 +2187,7 @@ mod tests {
         let buckets = crate::services::browse::list_buckets(&s, "demo")
             .await
             .unwrap();
-        assert_eq!(buckets.len(), 3);
+        assert_eq!(buckets.len(), 2);
         let root =
             crate::services::browse::list_page(&s, "demo", "demo", "", Some("/"), None, None)
                 .await
@@ -2246,18 +2225,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(d.storage_class, "STANDARD_IA");
-        let found = decoders::detect(
-            &crate::services::layout::S3Source {
-                client: s.client("demo").unwrap(),
-                bucket: "demo-layouts".into(),
-                max_objects: 10_000,
-                ctx: None,
-            },
-            "",
-        )
-        .await
-        .unwrap();
-        assert!(found.len() >= 4, "{found:?}");
     }
 }
 

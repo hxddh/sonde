@@ -226,7 +226,8 @@ export async function launch(kind: "program" | "demo", cmd: string, endpoint: st
         buffer = "";
         batch(() => {
           // a run's command again is the newest command, once it has started (never one not yet confirmed)
-          if (again) {
+          // (one with a secret its file hides is run as typed, but never put back with `…` in its place)
+          if (again && !cmd.includes("…")) {
             command.set(cmd);
             cwd.set(dir ?? "");
           }

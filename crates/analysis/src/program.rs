@@ -796,7 +796,10 @@ pub fn ci_command(command: &str) -> CiCommand {
         }
     }
     let scrubbed = scrub_command(rest);
-    let hidden = scrubbed != shell_words(rest).join(" ");
+    // (a run recorded since 36.0 keeps its command scrubbed: what it hid
+    // is `…` already)
+    let hidden = scrubbed != shell_words(rest).join(" ")
+        || shell_words(rest).iter().any(|w| w.contains('…'));
     let mut run = kept.join(" ");
     if !run.is_empty() && !rest.is_empty() {
         run.push(' ');
@@ -1471,7 +1474,11 @@ pub fn known_of(
         let id = crate::profile::finding_identity(o);
         // (a log's read written back is a note: whether it was conditional
         // the log does not say, so it is counted, not held as a fault)
-        let noted = o.phrases.first().is_some_and(|p| p.key == "obs.rmw.log");
+        // (nor one with one writer: safe as it is)
+        let noted = o
+            .phrases
+            .first()
+            .is_some_and(|p| matches!(p.key, "obs.rmw.log" | "obs.rmw.one"));
         if CORRECTNESS.contains(&crate::profile::kind_of(&id)) && !noted {
             wrong.push((id, o.text.clone()));
         } else {
@@ -3064,8 +3071,9 @@ mod tests {
             .find(|o| o.kind == "obs.serial")
             .expect("one after another");
         let n = crate::fixloop::count_of(s);
-        assert!(held(&serial, &[("obs.serial|", n * 9 / 10)]).passed);
-        assert!(!held(&serial, &[("obs.serial|", n * 3 / 4)]).passed);
+        let id = s.identity.as_str();
+        assert!(held(&serial, &[(id, n * 9 / 10)]).passed);
+        assert!(!held(&serial, &[(id, n * 3 / 4)]).passed);
     }
 
     /// `max-errors` counts the requests that failed after their retries:

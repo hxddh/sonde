@@ -2029,6 +2029,11 @@ pub fn traces_of(
 }
 
 fn of_header(header: &crate::run::RunHeader, mut out: Vec<Observation>) -> Vec<Observation> {
+    // a checksum AWS refused is no checksum it does not take (a lean
+    // record keeps no URL: the run's store says it)
+    if crate::profile::is_aws(&header.url) {
+        out.retain(|o| o.phrases.first().is_none_or(|p| p.key != "obs.checksum"));
+    }
     // where the program's folder sets each engine setting now
     crate::engines::locate_all(&mut out, header.cwd.as_deref());
     // times that say little (the demo store's): a finding of them alone is
@@ -2073,7 +2078,7 @@ fn of_header(header: &crate::run::RunHeader, mut out: Vec<Observation>) -> Vec<O
         }
         // a log says no request's headers: whether a write was conditional
         // is not known
-        if key(o) == "obs.rmw" {
+        if crate::profile::kind_of_phrase(key(o)) == "obs.rmw" {
             let said = &o.phrases[0];
             let arg = |n: &str| said.args.get(n).map(|v| v.to_string()).unwrap_or_default();
             let mut phrase = p(

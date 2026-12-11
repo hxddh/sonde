@@ -100,7 +100,7 @@ pub(super) fn prefixrate(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) 
                 ("prefix", prefix),
                 ("n", n.to_string()),
                 ("pct", pct.to_string()),
-                ("limit", limit.to_string()),
+                ("limit", sonde_fmt::count(limit as u64)),
             ],
         );
         let impact = ids.len();

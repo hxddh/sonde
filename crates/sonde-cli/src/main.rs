@@ -8,12 +8,13 @@
 //! | 1 | a probe failed (a guarantee broke), or the check found a problem |
 //! | 2 | probes behaved differently from AWS (no failure), a replay answered differently |
 //! | 3 | `run --verdict`: the same as the program's run before (0 better, 1 worse) |
-//! | 4 | findings worth attention (stale uploads, a missing lifecycle rule, layout warnings) |
+//! | 4 | findings worth attention (stale uploads, a missing lifecycle rule) |
 //! | 5 | `run --verdict`: not told against the program's run before |
+//! | 6 | `run --verdict`: no verdict, the program failed (its status is `run.exitCode`) |
 //! | 64 | usage error |
 //! | 65 | a run (or another file given to read) is not what it should be |
 //! | 70 | the operation failed (connection, credentials, permissions) |
-//! | 77 | refused by sonde before anything was changed (an endpoint it protects, a `--yes` with no dry run to confirm or whose bucket changed since; a trial whose runs would write to one place) |
+//! | 77 | refused by sonde before anything was changed (an endpoint it protects, a `--yes` with no dry run to confirm or whose bucket changed since) |
 
 // std's, but a closed pipe ends the output, not the command: `sonde check |
 // head` keeps check's exit code ([`output::Stdout`]); and a key's control
@@ -105,8 +106,6 @@ enum Command {
     Replay(cmd::replay::ReplayArgs),
     /// A bucket's size and why, and its incomplete uploads.
     Bucket(cmd::bucket::BucketArgs),
-    /// What a prefix holds, decoded: SlateDB, Iceberg, lakeFS, Woodpecker, turbopuffer, WarpStream, or any prefix's write cadence.
-    Layout(cmd::layout::LayoutArgs),
     /// Configured endpoints.
     Endpoints(cmd::endpoints::EndpointArgs),
     /// The tour's job in FILE, played against AWS_ENDPOINT_URL (what the app's demo runs).
@@ -164,7 +163,7 @@ fn generate() -> ExitCode {
 const GROUPS: &[(&str, &[&str])] = &[
     ("Record", &["run", "import", "replay"]),
     ("Read a run", &["runs", "show", "check", "share"]),
-    ("Buckets", &["bucket", "layout", "endpoints"]),
+    ("Buckets", &["bucket", "endpoints"]),
 ];
 
 /// The top-level command with its help grouped. Each line is the command's
@@ -200,7 +199,7 @@ fn grouped(cmd: clap::Command) -> clap::Command {
         }
     }
     help.push_str(
-        "\nFor coding agents: sonde run -o r.sonde -- <command>, then sonde show r.sonde -f json\n(the fields and exit codes: https://github.com/hxddh/sonde/blob/main/docs/agents.md)\n",
+        "\nFor coding agents: sonde run --demo -o r.sonde -- <command>, then sonde show r.sonde -f json;\nmake every member's fix of diagnoses[0] at its at[], then run its verify\n(the fields and exit codes: https://github.com/hxddh/sonde/blob/main/docs/agents.md)\n",
     );
     help.push_str("\nOptions:\n{options}");
     scoped(cmd.help_template(help))
@@ -272,11 +271,26 @@ fn main() -> ExitCode {
     let parsed = grouped(Cli::command())
         .try_get_matches()
         .and_then(|m| Cli::from_arg_matches(&m));
+    // asked for JSON: its errors are JSON on stdout too (36.0)
+    let json = cmd::asks_json(&std::env::args().collect::<Vec<_>>());
     let cli = match parsed {
         Ok(c) => c,
         Err(e) => {
             let _ = e.print();
-            return ExitCode::from(if e.use_stderr() { 64 } else { 0 });
+            if !e.use_stderr() {
+                return ExitCode::SUCCESS;
+            }
+            if json {
+                let text = e.render().to_string();
+                let message = text
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .trim_start_matches("error: ")
+                    .to_string();
+                output::print_json(&cmd::Coded::new("bad-flag", message, None).json());
+            }
+            return ExitCode::from(64);
         }
     };
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -288,6 +302,9 @@ fn main() -> ExitCode {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("sonde: {e}");
+                if json {
+                    output::print_json(&cmd::Coded::new("usage", e, None).json());
+                }
                 return 64;
             }
         };
@@ -300,22 +317,30 @@ fn main() -> ExitCode {
             Command::Replay(a) => cmd::replay::run(&sonde, a).await,
             Command::Check(a) => cmd::record::check(&sonde, a).await,
             Command::Bucket(a) => cmd::bucket::run(&sonde, &cli, a).await,
-            Command::Layout(a) => cmd::layout::run(&sonde, &cli, a).await,
             Command::Endpoints(a) => cmd::endpoints::run(&sonde, &cli, a).await,
             Command::DemoJob { file } => cmd::demo::job(file).await,
         };
-        match code {
-            Ok(c) => c,
+        let e = match code {
+            Ok(c) => return c,
+            Err(e) => e,
+        };
+        // the same, as JSON on stdout, when JSON was asked for and nothing
+        // was written there yet (a document cut short is not followed by
+        // another: stderr and the exit code say it)
+        let refused = e
+            .downcast_ref::<s3raw::S3Error>()
+            .is_some_and(|s3| s3.kind == s3raw::ErrorKind::Refused);
+        let (coded, exit) = cmd::Coded::of(&e, refused);
+        if json && !output::wrote_any() {
+            output::print_json(&coded.json());
+        }
+        match e {
             // a mistake in the command or in sonde.toml: 64, as the docs say
-            Err(e) if e.downcast_ref::<cmd::Usage>().is_some() => {
+            e if exit == 64 || exit == 65 => {
                 eprintln!("sonde: {e:#}");
-                64
+                exit
             }
-            Err(e) if e.downcast_ref::<cmd::BadData>().is_some() => {
-                eprintln!("sonde: {e:#}");
-                65
-            }
-            Err(e) => {
+            e => {
                 eprintln!("sonde: {}", cmd::said(&format!("{e:#}")));
                 if let Some(s3) = e.downcast_ref::<s3raw::S3Error>() {
                     if let Some(id) = s3.record_id

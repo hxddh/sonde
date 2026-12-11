@@ -781,6 +781,7 @@ pub fn changes(a: &Run, b: &Run) -> Vec<FindingChange> {
         };
         out.push(c);
     }
+    credit(&mut out, a, b, &ia);
     out.extend(error_changes(a, b));
     // fixed first, then less, new, more, open; a run's own order
     // within each, failures last
@@ -794,6 +795,100 @@ pub fn changes(a: &Run, b: &Run) -> Vec<FindingChange> {
     };
     out.sort_by_key(rank);
     out
+}
+
+/// What each finding fixed or less saved, each request the later run no
+/// longer sends credited once (36.0: a key read and checked 100 times then
+/// once said 98 fewer for the key and 50 for its HEADs, 148 of 99):
+///
+/// - of an ask two findings name, the finding that saves more of it first
+///   (the HEADs paired with a GET are `obs.headget`'s), a fixed finding
+///   before one less, then the rest of what it fell by to the other;
+/// - a finding less is credited its share of what its plan said, by the
+///   requests it saved (one of time alone, by its requests one after
+///   another the later run no longer sends that no other finding of the
+///   two runs took away: requests gone with a HEAD before GET fixed are
+///   that fix's, not a loop's less).
+fn credit(out: &mut [FindingChange], a: &Run, b: &Run, ia: &BTreeMap<String, usize>) {
+    let of = |c: &FindingChange| ia.get(&c.identity).map(|&i| &a.observations[i]);
+    let done = |c: &FindingChange| matches!(c.state, State::Fixed | State::Less);
+    if b.measured {
+        // each ask: what the later run asks it less often, to share out
+        let mut left: HashMap<&str, usize> = HashMap::new();
+        let mut claims: Vec<(bool, usize, usize, &Ask)> = Vec::new();
+        for (j, c) in out.iter().enumerate().filter(|(_, c)| done(c)) {
+            let Some(asks) = of(c).and_then(|o| a.asks.get(&o.identity)) else {
+                continue;
+            };
+            for ask in asks {
+                let now = b.counts.get(&ask.asked).copied().unwrap_or(0);
+                let fell = ask.all.saturating_sub(now);
+                let at = left.entry(ask.asked.as_str()).or_insert(fell);
+                *at = (*at).max(fell);
+                claims.push((c.state != State::Fixed, usize::MAX - ask.saved, j, ask));
+            }
+        }
+        claims.sort_by_key(|(less, more, j, _)| (*less, *more, *j));
+        let mut got: HashMap<usize, usize> = HashMap::new();
+        for (_, _, j, ask) in claims {
+            let at = left.get_mut(ask.asked.as_str()).expect("an ask's");
+            let take = ask.saved.min(*at);
+            *at -= take;
+            *got.entry(j).or_default() += take;
+        }
+        for (j, c) in out.iter_mut().enumerate() {
+            if c.saved_requests.is_some() {
+                c.saved_requests = Some(got.get(&j).copied().unwrap_or(0));
+            }
+        }
+    }
+    // what the other findings fixed or less take away, in the earlier run
+    let gone_by = |me: &str| -> HashSet<u64> {
+        out.iter()
+            .filter(|c| done(c) && c.identity != me)
+            .filter_map(of)
+            .flat_map(|o| {
+                let kept: HashSet<u64> = o.kept_ids.iter().copied().collect();
+                o.saved_ids
+                    .iter()
+                    .copied()
+                    .filter(move |id| !kept.contains(id))
+            })
+            .collect()
+    };
+    let shares: Vec<Option<f64>> = out
+        .iter()
+        .map(|c| {
+            if c.state != State::Less {
+                return None;
+            }
+            let o = of(c)?;
+            if of_time(o) {
+                let [was, now] = c.counts?;
+                let others = gone_by(&c.identity);
+                let theirs = o.timed_ids.iter().filter(|id| others.contains(id)).count();
+                let own = was.saturating_sub(now).saturating_sub(theirs);
+                Some(own as f64 / was.max(1) as f64)
+            } else {
+                let n = c.saved_requests?;
+                (c.predicted.requests > 0).then(|| n as f64 / c.predicted.requests as f64)
+            }
+        })
+        .collect();
+    for (c, share) in out.iter_mut().zip(shares) {
+        if let Some(share) = share {
+            let share = share.clamp(0.0, 1.0);
+            let r = |v: f64| (v * share * 10.0).round() / 10.0;
+            c.predicted.ms = r(c.predicted.ms);
+            c.predicted.low = r(c.predicted.low);
+            c.predicted.high = r(c.predicted.high);
+        }
+        if done(c) {
+            c.saved = None;
+            c.saved_text = None;
+            say_saved(c);
+        }
+    }
 }
 
 /// The kind a run's failures are said by, as a finding's identity begins.
@@ -1009,10 +1104,8 @@ impl Program {
     /// program's plan said it when it was last found (its findings ranked:
     /// the run before is read for its findings alone, never ranked again).
     pub fn predict(&self, changes: &mut [FindingChange]) {
-        for c in changes
-            .iter_mut()
-            .filter(|c| matches!(c.state, State::Fixed | State::Less))
-        {
+        // (one less is credited its share of the run's own figure: [`credit`])
+        for c in changes.iter_mut().filter(|c| c.state == State::Fixed) {
             if let Some(t) = self.findings.get(&c.identity)
                 && t.predicted.ms > c.predicted.ms
             {
@@ -1153,7 +1246,9 @@ impl Program {
         // (several buckets' `/` of rules 5 names none of them: let go, and
         // kept again by its buckets with the next run)
         by.retain(|id, same| {
-            let gone = crate::profile::of_no_bucket(id);
+            // (and rules 6's one finding of all requests one after another:
+            // each loop is kept again by its own with the next run)
+            let gone = crate::profile::of_no_bucket(id) || id == "obs.serial|";
             if gone {
                 dropped += same.len();
             }
@@ -1234,7 +1329,8 @@ pub fn tried_apart(path: &Path, header: &RunHeader) -> bool {
 }
 
 /// The runs of program `key` recorded before `created`, in `dir` or
-/// written elsewhere and listed with it (`-o`: [`crate::index::elsewhere`]),
+/// written elsewhere and listed with it (`-o`: [`crate::index::elsewhere`])
+/// or beside the run (`not`'s folder),
 /// not `not` (the run itself), the newest first, that did not fail, recorded
 /// requests ([`empty`]) and are no trial of another command than `command`
 /// ([`tried_otherwise`]): what a run is compared with, and what its noise
@@ -1246,14 +1342,23 @@ fn earlier_runs<'a>(
     not: &Path,
     command: Option<&'a str>,
 ) -> impl Iterator<Item = (PathBuf, RunHeader)> + 'a {
+    // and those beside the run itself (`-o`), whatever data directory
+    // recorded them: an agent's sandbox with a HOME of its own finds the run
+    // before where it wrote it (36.0)
+    let beside = folder_of(not);
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let beside = (canon(&beside) != canon(dir)).then_some(beside);
     let not = not.canonicalize().ok();
+    let mut seen: std::collections::HashSet<PathBuf> = Default::default();
     let mut runs = std::fs::read_dir(dir)
         .into_iter()
+        .chain(beside.and_then(|b| std::fs::read_dir(b).ok()))
         .flatten()
         .flatten()
         .map(|e| e.path())
         .chain(crate::index::elsewhere(dir))
         .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("sonde"))
+        .filter(|p| seen.insert(canon(p)))
         .filter_map(|p| {
             let h = crate::run::read_header(&p)?;
             (h.is_recording()
@@ -1348,6 +1453,12 @@ pub fn spread_ms(times: &[f64]) -> Option<f64> {
     Some((band.max(least) * 10.0).round() / 10.0)
 }
 
+/// What `run --verdict` exits with when the program itself failed (exited
+/// other than 0): no verdict is read of a run that failed, and its own
+/// code (1 would read as "worse") is `show -f json`'s `run.exitCode`
+/// (docs/cli.md#exit-codes). 36.0; it exited with the program's code.
+pub const PROGRAM_FAILED: i32 = 6;
+
 /// A run against the program's run before, in a word: what `run --verdict`
 /// exits with and `since.verdict` says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1388,10 +1499,32 @@ impl Verdict {
     }
 }
 
+/// The band a run's wall time is judged against, in ms: the program's
+/// noise ([`noise_ms`]) when its runs say it, else, with one run before
+/// (no band known yet), the room `sonde check` allows a timing over its
+/// baseline on one run's word ([`crate::program::timing_room`] of the run
+/// before's time: a tenth and 50 ms). A run 298 ms then 3.54 s is slower,
+/// band or none.
+pub fn band_ms(c: &RunChange) -> f64 {
+    c.noise_ms.unwrap_or_else(|| {
+        crate::program::timing_room(c.wall_ms.0, crate::program::DEFAULT_TOLERANCE)
+    })
+}
+
+/// How the run's wall time moved against the run before, past its band
+/// ([`band_ms`]): none within it.
+pub fn time_moved(c: &RunChange) -> Option<std::cmp::Ordering> {
+    let (a, b) = c.wall_ms;
+    ((b - a).abs() > band_ms(c)).then(|| b.total_cmp(&a))
+}
+
 /// The verdict of a run against the program's run before ([`Verdict`]):
-/// by its findings' states, then by its time where the program's runs say
-/// how much it varies (a time moved by no more than that is noise). Worse
-/// wins over better: a fix that adds a finding is no fix yet.
+/// by its findings' states, then by its time against its band
+/// ([`band_ms`]: the program's noise, else the room `check` allows). Worse
+/// wins over better: a fix that adds a finding is no fix yet. A run slower
+/// past its band is never better: worse when its findings say nothing
+/// else, or past the program's own noise; unclear when its findings say
+/// fixed or less and only the room of one run before says it is slower.
 pub fn verdict(s: Option<&SinceLast>) -> Verdict {
     let Some(s) = s else {
         return Verdict::Unclear;
@@ -1403,26 +1536,48 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
         return Verdict::Unclear;
     }
     let any = |states: &[State]| s.findings.iter().any(|f| states.contains(&f.state));
-    // the time, where the program's runs say how much it varies
-    let moved = c
-        .noise_ms
-        .filter(|_| !c.within_noise)
-        .map(|_| c.wall_ms.1.total_cmp(&c.wall_ms.0));
-    if any(&[State::New, State::More]) || moved == Some(std::cmp::Ordering::Greater) {
+    let moved = time_moved(c);
+    let fixed = any(&[State::Fixed, State::Less]);
+    if any(&[State::New, State::More]) {
         Verdict::Worse
-    } else if any(&[State::Fixed, State::Less]) || moved == Some(std::cmp::Ordering::Less) {
+    } else if moved == Some(std::cmp::Ordering::Greater) {
+        // (one run before: the room says slower, the findings say fixed)
+        if fixed && c.noise_ms.is_none() {
+            Verdict::Unclear
+        } else {
+            Verdict::Worse
+        }
+    } else if fixed || moved == Some(std::cmp::Ordering::Less) {
         Verdict::Better
     } else {
         Verdict::Same
     }
 }
 
-/// Says whether the run's wall time moved by no more than the program's
-/// runs vary (`noise`, ms: [`spread_ms`]): then what moved is not told
-/// from noise, and no time is said saved.
+/// Why a verdict is unclear when its run is compared: its findings say
+/// fixed and its time says slower (`Some`); none otherwise.
+pub fn unclear_why(s: &SinceLast) -> Option<String> {
+    let c = s.change.as_ref()?;
+    (verdict(Some(s)) == Verdict::Unclear
+        && s.previous.is_some()
+        && time_moved(c) == Some(std::cmp::Ordering::Greater))
+    .then(|| {
+        format!(
+            "a finding fixed, but the run took {}, not {}: past what one run before can tell from noise ({}); run it again",
+            sonde_fmt::duration(c.wall_ms.1),
+            sonde_fmt::duration(c.wall_ms.0),
+            sonde_fmt::duration(band_ms(c)),
+        )
+    })
+}
+
+/// Says whether the run's wall time moved by no more than its band
+/// ([`band_ms`]: the program's runs' noise, `noise`, else the room of one
+/// run before): then what moved is not told from noise, and no time is
+/// said saved.
 pub fn within_noise(c: &mut RunChange, noise: Option<f64>) {
     c.noise_ms = noise;
-    c.within_noise = noise.is_some_and(|b| (c.wall_ms.0 - c.wall_ms.1).abs() <= b);
+    c.within_noise = (c.wall_ms.0 - c.wall_ms.1).abs() <= band_ms(c);
 }
 
 /// A run against the program's run before it.

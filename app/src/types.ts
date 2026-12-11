@@ -1,4 +1,4 @@
-// The shapes sonde/native returns (serde JSON of sonde-core, probes and decoders).
+// The shapes sonde/native returns (serde JSON of sonde-core, probes and sonde-analysis).
 
 
 export interface EndpointView {
@@ -368,48 +368,6 @@ export interface StoreFit {
   reasons: { probe: string; verdict: Verdict; says: string; saysText?: CorePhrase[] }[];
 }
 
-export interface Detection {
-  format: string;
-  root: string;
-  evidence: string;
-}
-
-export interface Fact {
-  label: string;
-  value: string;
-  labelText?: CorePhrase[];
-  valueText?: CorePhrase[];
-}
-
-export interface Table {
-  title: string;
-  columns: string[];
-  rows: string[][];
-}
-
-export interface Snapshot {
-  time: string | null;
-  label: string;
-  facts: Fact[];
-  tables: Table[];
-}
-
-export interface Layout {
-  format: string;
-  root: string;
-  formatVersion: string | null;
-  decoded: boolean;
-  headline: string;
-  headlineText?: CorePhrase[];
-  facts: Fact[];
-  issues: { severity: "info" | "warning" | "error"; message: string; messageText?: CorePhrase[] }[];
-  timeline: { time: string | null; kind: string; label: string; detail: string; labelText?: CorePhrase[]; detailText?: CorePhrase[]; key: string | null; bytes: number | null }[];
-  tables: Table[];
-  snapshots: Snapshot[];
-  objects: number;
-  bytes: number;
-}
-
 export interface AuditEntry {
   time: string;
   /** A plan's id; a probe run's id for `runProbes`. */
@@ -467,7 +425,7 @@ export interface Phrase {
   args: Record<string, string>;
 }
 
-/** What a service says (decoders' `Phrase`): its words are `core.<key>` of the locale files. */
+/** What a service says (sonde-core's `Phrase`): its words are `core.<key>` of the locale files. */
 export type CorePhrase = { key: string; args?: Record<string, string> };
 
 /** What Group by splits the operations table by (crates/analysis/src/split.rs). */

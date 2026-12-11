@@ -151,8 +151,16 @@ fn eight_workers_save_about_an_eighth() {
         .sum();
     assert!((saved / heads - 0.125).abs() < 0.02, "{}", saved / heads);
     // attributed, the workers' own work between requests is not counted
-    // among them: more than they save
-    assert!(attributed > saved * 1.02, "{attributed} {saved}");
+    // among them, which would say more than they save: the figure said is
+    // held to the replayed range (36.0), within a tenth of what was saved
+    assert!(
+        attributed >= low && attributed <= high,
+        "{attributed} {low}–{high}"
+    );
+    assert!(
+        (attributed - saved).abs() < saved * 0.1,
+        "{attributed} {saved}"
+    );
 }
 
 #[test]
@@ -211,5 +219,14 @@ fn workers_busy_with_their_own_work_save_less_than_attributed() {
         6000,
     );
     near(low, high, saved);
-    assert!(attributed > saved * 1.3, "{attributed} {saved}");
+    // attributed alone it would be 1.3 times what is saved and more: said,
+    // it is held to the replayed range (36.0)
+    assert!(
+        attributed >= low && attributed <= high,
+        "{attributed} {low}–{high}"
+    );
+    assert!(
+        (attributed - saved).abs() < saved * 0.1,
+        "{attributed} {saved}"
+    );
 }

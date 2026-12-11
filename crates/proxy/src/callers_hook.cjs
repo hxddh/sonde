@@ -4,7 +4,8 @@
 // the app's "Name the code", only then. For the AWS SDK for JavaScript v3 it adds one
 // header to each request to sonde, before it is signed: x-sonde-caller:
 // <file>:<line> <function>, the first frame of the program's own code (not
-// Node's, not an installed package's). sonde reads it and never forwards it
+// Node's, not an installed package's), then ` < ` and the own frame that
+// called it when that one is in another file. sonde reads it and never forwards it
 // to the store. A program in CommonJS (require) or in ES modules (import) is
 // named; nothing else changes, and nothing here may stop the program.
 "use strict";
@@ -26,29 +27,48 @@
   // the program's own code: not Node's, not a package's, not this file
   const own = (file) => file && file !== here && !file.startsWith("node:") && !/^internal[\\/]/.test(file) && !/[\\/]node_modules[\\/]/.test(file);
 
+  // a frame of the stack as file, line and function: `at fn (file:1:2)`,
+  // `at file:1:2`, and an async function's `at async file:///…:1:2` (its
+  // `async ` is no part of the file)
+  function frame(line) {
+    const m = /^\s*at (?:async )?(?:(.+?) \()?(.+?):(\d+):\d+\)?$/.exec(line);
+    if (!m) return null;
+    let file = m[2];
+    if (file.startsWith("file://")) {
+      try {
+        file = fileURLToPath(file);
+      } catch {
+        return null;
+      }
+    }
+    return { file, line: m[3], fn: m[1] };
+  }
+
+  function shownOf(f) {
+    let shown = path.relative(process.cwd(), f.file);
+    if (!shown || shown.startsWith("..") || path.isAbsolute(shown)) shown = f.file;
+    // one separator on every system
+    shown = shown.split(path.sep).join("/");
+    const fn = (f.fn || "<anonymous>").replace(/^async /, "").replace(/^new /, "");
+    // a header is ASCII: anything else is written as ?
+    return `${shown}:${f.line} ${fn}`.replace(/[^\x20-\x7e]/g, "?").slice(0, 200);
+  }
+
+  // the first frame of the program's own code, then ` < ` and the own frame
+  // that called it when that one is in another file (a wrapper's caller)
   function place() {
     const lines = String(new Error().stack || "").split("\n").slice(1);
+    let first = null;
     for (const line of lines) {
-      const m = /^\s*at (?:(.+?) \()?(.+?):(\d+):\d+\)?$/.exec(line);
-      if (!m) continue;
-      let file = m[2];
-      if (file.startsWith("file://")) {
-        try {
-          file = fileURLToPath(file);
-        } catch {
-          continue;
-        }
+      const f = frame(line);
+      if (!f || !own(f.file)) continue;
+      if (!first) {
+        first = f;
+        continue;
       }
-      if (!own(file)) continue;
-      let shown = path.relative(process.cwd(), file);
-      if (!shown || shown.startsWith("..") || path.isAbsolute(shown)) shown = file;
-      // one separator on every system
-      shown = shown.split(path.sep).join("/");
-      const fn = (m[1] || "<anonymous>").replace(/^async /, "").replace(/^new /, "");
-      // a header is ASCII: anything else is written as ?
-      return `${shown}:${m[3]} ${fn}`.replace(/[^\x20-\x7e]/g, "?").slice(0, 200);
+      return f.file !== first.file ? `${shownOf(first)} < ${shownOf(f)}` : shownOf(first);
     }
-    return null;
+    return first ? shownOf(first) : null;
   }
 
   // only requests to sonde carry the header: never one to another store

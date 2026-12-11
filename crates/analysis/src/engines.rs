@@ -247,7 +247,7 @@ pub fn fix_for(said: &Phrase, engine: Engine, rs: &[&Record], records: &[Record]
         // slatedb/src/config.rs: `Settings::manifest_poll_interval` (a Db's,
         // 1 s by default), `DbReaderOptions::manifest_poll_interval` (10 s);
         // a reader also looks for new WAL files at that interval
-        (Some(Format::SlateDB), _) if matches!(key, "obs.listed" | "obs.hot") => {
+        (Some(Format::SlateDB), _) if matches!(key, "obs.listed" | "obs.hot" | "obs.hot.mixed") => {
             // the polls: the manifest listings (obs.listed) or reads (obs.hot)
             let polls: Vec<&Record> = rs
                 .iter()
@@ -384,7 +384,7 @@ pub fn fix_for(said: &Phrase, engine: Engine, rs: &[&Record], records: &[Record]
                 Some(setting("DuckDB", "enable_http_metadata_cache", "true", &[])),
             ))
         }
-        (_, Some(Tool::DuckDB)) if key == "obs.hot" => {
+        (_, Some(Tool::DuckDB)) if matches!(key, "obs.hot" | "obs.hot.mixed") => {
             let what = arg("key").unwrap_or_default();
             Some(fix(
                 format!(

@@ -62,11 +62,12 @@ runs `sonde --version` in `debian:bookworm-slim`.
 
 | Run | `ci.yml` jobs | `build.yml` builds |
 |---|---|---|
-| Pull request, Dependabot's too (a newer push cancels it) | lint, unit (Linux, macOS arm64, Windows), budgets, supply, action, integration, record, ui, Linux tour | Linux x86_64 (glibc, musl, desktop) |
-| Push to `main`, nightly, Actions › CI › Run workflow | the same, and the macOS and Windows tours and UI tests (a pull request that changes the app runs them too); nightly and by hand, `timed` and `ui-perf` | everything a release ships |
+| Pull request, Dependabot's too (a newer push cancels it) | the decisive jobs (`decisive.needs` in `ci.yml`) but the macOS and Windows unit tests | Linux x86_64 (glibc, musl, desktop) |
+| Push to `main` | every decisive job, and Linux's tour (`shots`, `shots-report`) | everything a release ships |
+| Nightly, Actions › CI › Run workflow | the same, and what informs: every platform's tour and UI tests, `timed`, `ui-perf`, `advisories`, `java` (Maven Central), `minio` | everything a release ships |
 
-A tour's variants run side by side (`shots`); `shots-check` holds each platform's pictures to its approved ones
-([the tour](../../CONTRIBUTING.md#the-tour-and-its-pictures)). Rust's caches are a few
+The tour's pictures are a record, not a gate ([the tour](../../CONTRIBUTING.md#the-tour-and-its-pictures)); a red
+nightly job (an advisory, Maven, MinIO) holds nothing and is seen the next morning. Rust's caches are a few
 shared keys (`debug`, `release`, `lint`, `app`, …), each saved by one job of `main`'s runs, so a pull request's
 never push out the ones every run reads. The Native Shell commit is read from `Cargo.toml` (`.github/actions/nsh`);
 the viewer's web runtime is kept by that commit and Rust's version. `fuzz.yml` runs the fuzzers weekly,
@@ -79,15 +80,13 @@ the viewer's web runtime is kept by that commit and Rust's version. `fuzz.yml` r
    `app/nsh.json` `version` and `build`, `viewer/nsh.json` `version`; a new major also the action's `@vN` in
    `README.md`, `docs/ci.md` and `action.yml` (`scripts/check-readme-images.py` fails on one left behind).
 2. Merge to `main`, then push tag `vx.y.z` on that commit, or run Actions › Release › Run workflow with `x.y.z` (it
-   tags the chosen commit). `release.yml` builds nothing: it waits (up to two hours from the CI run's start) for
-   CI's run of that commit on `main` (its push, the nightly or one by hand; never a pull request's), takes it as soon
-   as its decisive jobs are green — every build and test, Linux's tour (the macOS and Windows tours and UI tests,
-   `timed` and `ui-perf` inform: [CONTRIBUTING](../../CONTRIBUTING.md#releasing)) — whatever the informational jobs
-   are still at; a red run is given 45 minutes for its failed jobs to be re-run green — and publishes that run's
-   files (`scripts/release-wait.sh`). The release has the changelog
+   tags the chosen commit). `release.yml` builds nothing: it promotes CI's run of that commit on `main` (its push,
+   the nightly or one by hand; never a pull request's) once its decisive jobs are green (`decisive.needs` in
+   `ci.yml`), whatever the informational jobs are at; a decisive job red refuses it at once, by name; decisive jobs
+   at work are waited for an hour at most — and publishes that run's files (`scripts/release-wait.sh`). The release has the changelog
    section (`latest.json` carries its Chinese part as `notes.zh.md`), what it skipped for want of secrets (signing, notarization, Windows' Authenticode, the signed package),
    `SHA256SUMS` and a `.sha256` per file; each file is attested.
-3. `action-tag.yml` then moves the major tag (`v35`) to the release, so `uses: hxddh/sonde@v35` installs it (a
+3. `action-tag.yml` then moves the major tag (`v36`) to the release, so `uses: hxddh/sonde@v36` installs it (a
    pre-release does not move it; to repair one: Actions › Action tag › Run workflow with `x.y.z`), and
    `action-live.yml` runs the Action against it.
 

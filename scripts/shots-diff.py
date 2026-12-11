@@ -1,37 +1,23 @@
 #!/usr/bin/env python3
-"""What changed on screen, and whether it was approved.
+"""What changed on screen since the tour before: a report, never a verdict.
 
-    scripts/shots-diff.py BEFORE_DIR AFTER_DIR OUT_DIR [--approved FILE --platform NAME]
-    scripts/shots-diff.py approve SHOTS_DIR FILE PLATFORM
+    scripts/shots-diff.py BEFORE_DIR AFTER_DIR OUT_DIR
 
-The first form: for every screenshot in both runs, the share of pixels that
-changed (a pixel counts past a difference of 16 of 255, so font smoothing
-does not); those past 0.5% get a before | after | difference image in
-OUT_DIR. Prints a Markdown table (CI appends it to the job summary), new and
-missing screens included. With `--approved`, a screen that changed past 0.5%,
-or is new, must match the picture approved for it in FILE (the committed
-baseline, `app/shots.approved.json`): else it is an unapproved change and the
-exit is 1. So is a screen FILE approves that AFTER_DIR lacks (a part of the
-tour that did not run, or a screen gone that was not approved gone). A
-platform FILE has no pictures for is reported, never failed.
+For every screenshot in both runs, the share of pixels that changed (a pixel
+counts past a difference of 16 of 255, so font smoothing does not); those
+past 0.5% get a before | after | difference image in OUT_DIR. Prints a
+Markdown table (CI's shots-report appends it to the job summary), new and
+gone screens included, and exits 0: the tour's pictures are a record, and
+what a screen must hold is app/tests/layout.test.tsx's to say.
 
-The second form approves a tour: it writes each screenshot's fingerprint
-into FILE under PLATFORM (the pictures of a CI run's `sonde-shots-<platform>`
-artifact, downloaded), so the change is approved by committing FILE.
-
-A fingerprint is the picture's mean grey in a 40 × 25 grid, each cell one of
-16 levels, compressed: small enough to commit, coarse enough that font
-smoothing and a pixel's shift do not change it, fine enough that a change
-past 0.5% of the pixels does. Two match when no more than `TOLERANCE` cells
-differ by more than one level (the demo's live run, `DEMO_TOLERANCE`). A
-picture may carry a list of fingerprints, each approved: a screen that lands
-in one of two places from run to run (a chart a scroll step apart) matches
-either; `approve` keeps the others and puts the new one first.
+`fingerprint` and `same_picture` (a picture's mean grey in a 40 × 25 grid,
+each cell one of 16 levels; two match when no more than `tolerance` cells
+differ by more than one level) are what scripts/check-readme-images.py
+tells the README's pictures from the tour's with.
 """
 from __future__ import annotations
 
 import base64
-import json
 import sys
 import zlib
 from pathlib import Path
@@ -81,32 +67,15 @@ def distance(a: str, b: str) -> int:
     return sum(1 for p, q in zip(x, y) if abs(p - q) > 1)
 
 
-def approved_as(fps: str | list[str] | None, fp: str, name: str) -> bool:
-    """Whether a fingerprint matches one of a picture's approved ones."""
-    fps = [fps] if isinstance(fps, str) else (fps or [])
-    return any(distance(f, fp) <= tolerance(name) for f in fps)
+def same_picture(a: str, b: str, name: str) -> bool:
+    """Whether two fingerprints are of the same picture (within the cells `name` may differ by)."""
+    return distance(a, b) <= tolerance(name)
 
 
-def approve(shots: Path, file: Path, platform: str) -> None:
-    data = json.loads(file.read_text()) if file.exists() else {}
-    data.setdefault("about", "The approved screenshot tour, per platform: scripts/shots-diff.py approve writes it; CI fails a changed screen that does not match it")
-    data["pictures"] = data.get("pictures", {})
-    old = data["pictures"].get(platform, {})
-    new = {}
-    for p in sorted(shots.glob("*.png")):
-        fp, had = fingerprint(p), old.get(p.name)
-        # keep the other approved places of a screen that lands in one of two
-        others = [f for f in (had if isinstance(had, list) else []) if distance(f, fp) > tolerance(p.name)]
-        new[p.name] = [fp, *others] if others else fp
-    data["pictures"][platform] = new
-    file.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
-    print(f"{file}: {len(data['pictures'][platform])} pictures approved for {platform}")
-
-
-def diff(before: Path, after: Path, out: Path, approved: Path | None, platform: str | None) -> int:
+def diff(before: Path, after: Path, out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
     a_names = {p.name for p in before.glob("*.png")} if before.is_dir() else set()
-    b_names = {p.name for p in after.glob("*.png")}
+    b_names = {p.name for p in after.glob("*.png")} if after.is_dir() else set()
     rows = []
     for name in sorted(a_names & b_names):
         a = Image.open(before / name).convert("RGB")
@@ -124,59 +93,33 @@ def diff(before: Path, after: Path, out: Path, approved: Path | None, platform: 
             sheet.paste(Image.composite(Image.new("RGB", a.size, (230, 30, 60)), b.point(lambda v: v // 3), d), (w * 2, 0))
             sheet.save(out / name)
         rows.append((changed, name, ""))
-    # the screens to hold to the approved pictures: those that changed, and the new ones
-    held = [name for changed, name, note in rows if changed > CHANGED_PCT or note] + sorted(b_names - a_names)
-    pictures = None
-    if approved and platform:
-        pictures = (json.loads(approved.read_text()).get("pictures", {}) if approved.exists() else {}).get(platform)
-    verdict = {}
-    # the approved screens the tour did not take: a part that did not run is no pass
-    missing = sorted(set(pictures or {}) - b_names)
-    if pictures is not None:
-        for name in held:
-            verdict[name] = "approved" if approved_as(pictures.get(name), fingerprint(after / name), name) else "**not approved**"
-    print("### Screens against the last green run\n")
-    print(f"{len(a_names & b_names)} compared · {len(b_names - a_names)} new · {len(a_names - b_names)} gone"
-          + (f" · {len(missing)} approved and not taken" if missing else "") + "\n")
-    print("| screen | changed | |\n|---|---:|---|")
-    for changed, name, note in sorted(rows, reverse=True):
-        if changed > CHANGED_PCT or note:
-            print(f"| {name} | {changed:.1f}% | {' · '.join(x for x in (note, verdict.get(name, '')) if x)} |")
-    for name in sorted(b_names - a_names):
-        print(f"| {name} | new | {verdict.get(name, '')} |")
-    for name in sorted(a_names - b_names):
-        print(f"| {name} | gone | {'**approved, not taken**' if name in missing else ''} |")
-    for name in sorted(set(missing) - a_names):
-        print(f"| {name} | not taken | **approved, not taken** |")
-    unapproved = sorted(n for n, v in verdict.items() if v != "approved")
-    print()
-    if pictures is None:
-        print(f"No approved pictures for {platform or 'this platform'}: reported, not held." if approved else "")
+    changed_rows = [r for r in rows if r[0] > CHANGED_PCT or r[2]]
+    print("### Screens against the tour before\n")
+    print(f"{len(a_names & b_names)} compared · {len(changed_rows)} changed · {len(b_names - a_names)} new · {len(a_names - b_names)} gone\n")
+    if changed_rows or a_names ^ b_names:
+        print("| screen | changed | |\n|---|---:|---|")
+        for changed, name, note in sorted(changed_rows, reverse=True):
+            # (the screens that chart what the tour's own run measured move between runs of the same code)
+            live = "measured anew each tour" if any(x in name for x in LIVE) else ""
+            print(f"| {name} | {changed:.1f}% | {' · '.join(x for x in (note, live) if x)} |")
+        for name in sorted(b_names - a_names):
+            print(f"| {name} | new | |")
+        for name in sorted(a_names - b_names):
+            print(f"| {name} | gone | |")
+        print()
+        print("A record, not a gate: the before | after | difference images are the `sonde-shots-diff-<platform>` artifact. "
+              "What a screen must hold (in the window, nothing cut, nothing over a button) is held by app/tests/layout.test.tsx.")
     else:
-        if missing:
-            print(f"**{len(missing)} approved screens were not taken** (a part of the tour that did not run, or a screen gone): run the tour again, or approve the tour without them with `scripts/shots-diff.py approve DIR app/shots.approved.json {platform}`, then commit the file.\n")
-        if unapproved:
-            print(f"**{len(unapproved)} changed screens are not approved.** Look at the before | after | difference images (the `sonde-shots-diff-{platform}` artifact); to approve them, download this run's `sonde-shots-{platform}` artifact and run `scripts/shots-diff.py approve DIR app/shots.approved.json {platform}`, then commit the file.")
-        elif not missing:
-            print(f"Every changed screen is approved ({len(verdict)}).")
-    return 1 if unapproved or missing else 0
+        print("No screen changed.")
+    return 0
 
 
 def main(argv: list[str]) -> int:
-    if argv[:1] == ["approve"]:
-        approve(Path(argv[1]), Path(argv[2]), argv[3])
-        return 0
-    approved = platform = None
-    if "--approved" in argv:
-        i = argv.index("--approved")
-        approved = Path(argv[i + 1])
-        del argv[i : i + 2]
-    if "--platform" in argv:
-        i = argv.index("--platform")
-        platform = argv[i + 1]
-        del argv[i : i + 2]
-    before, after, out = (Path(a) for a in argv[:3])
-    return diff(before, after, out, approved, platform)
+    if len(argv) != 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    before, after, out = (Path(a) for a in argv)
+    return diff(before, after, out)
 
 
 if __name__ == "__main__":

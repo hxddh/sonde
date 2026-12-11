@@ -11,8 +11,9 @@ one), a member with no words fails, and so does a template whose family is
 not listed. A key nothing uses is a sentence nobody keeps true (14.0 had 48).
 
 And what the app stopped saying is said: every key en.json had at the last
-release tag (vX.Y.Z) and has no more is named — its key, or its English
-words — in CHANGELOG.md's newest Removed or Changed section, or listed in
+release tag (vX.Y.Z) and has no more is named — its key, its English words,
+or a family it was of (`core.wp.*`, for a part of sonde removed whole) — in
+CHANGELOG.md's newest Removed or Changed section, or listed in
 `GONE` below with the reason it is no loss (reworded under another key). 23.0
 dropped the sidebar's request count and nobody's list said so."""
 import json, pathlib, re, subprocess, sys
@@ -54,8 +55,6 @@ FAMILIES = {
     "flows.": "ok notfound clienterror servererror",
     "head.": "program firstByte store roundTrips concurrency transfer throttled failed",
     "jobs.state.": "running finished failed cancelled",
-    "layouts.kind.": "commit fence gap manifest object seal segment snapshot wal writes",
-    "layouts.severity.": "error warning info",
     "mpu.lifecycle.": "covered partial missing unknown",
     "palette.": "light dark system",
     "prefixUse.limit.": "reads writes",
@@ -65,7 +64,7 @@ FAMILIES = {
     "split.by.": "kind prefix size caller key",
     "trial.": "survived degraded broke untested refused",
     "verdict.": "pass fail differs unsupported error skipped requests waiting cost transfer errors warnings p95",
-    "why.": "obs.unfinished obs.orphans obs.small obs.small.parts obs.hot obs.hot.head obs.rangeagain obs.nearranges obs.wholeread obs.smallreads obs.listed obs.crawl obs.headget obs.deletes obs.rmw obs.rmw.log obs.polled obs.throttled obs.throttled.rate obs.serial obs.prefixrate obs.connections obs.connections.cli",
+    "why.": "obs.unfinished obs.orphans obs.small obs.small.parts obs.hot obs.hot.head obs.hot.mixed obs.rangeagain obs.nearranges obs.wholeread obs.smallreads obs.listed obs.crawl obs.headget obs.headget.one obs.deletes obs.rmw obs.rmw.log obs.rmw.one obs.polled obs.throttled obs.throttled.rate obs.serial obs.prefixrate obs.connections obs.connections.cli obs.checksum",
 }
 
 # used: the key's own text in the source, or a member of a listed family
@@ -155,14 +154,16 @@ if was is None:
     print(f"check-locales: no release's en.json to hold the changelog to ({tag or 'no vX.Y.Z tag'}): skipped")
 else:
     told = newest_sections()
+    families_told = re.findall(r"`([\w.-]+\.)\*`", told)
     words = lambda v: re.sub(r"\s+", " ", re.sub(r"%\{\w+\}", "", v)).strip().lower()
     for k in sorted(set(was) - set(en)):
-        if k.endswith(".one") and k[: -len(".one")] in en:
+        # a count of one goes with its key: kept with it, or gone and told with it
+        if k.endswith(".one") and (k[: -len(".one")] in en or k[: -len(".one")] in told):
             continue
         if k in GONE:
             continue
         w = words(was[k])
-        if k in told or (len(w) >= 8 and w in told.lower()):
+        if k in told or (len(w) >= 8 and w in told.lower()) or any(k.startswith(f) for f in families_told):
             continue
         print(f"en.json: {k} (\"{was[k]}\") was said at {tag} and is gone: name it in CHANGELOG.md's newest Removed or Changed section, or in GONE with why it is no loss")
         bad += 1

@@ -1,8 +1,8 @@
 // Buckets: the store's side, in one place. The endpoint's buckets in the
 // sidebar, buckets only (a prefix is the objects' own, opened there);
 // beside it one row of sections — the chosen prefix's objects (an object's
-// versions open from its inspector), its size, its incomplete uploads and
-// the layouts it holds. The row is the one way to each (a finding whose fix
+// versions open from its inspector), its size and its incomplete uploads.
+// The row is the one way to each (a finding whose fix
 // is one of them opens it too); a terminal has the same row. Each section's
 // commands are in the palette and on their shortcuts too.
 
@@ -16,10 +16,9 @@ import { bucket, chooseBucket, copy, endpoint, go, prefix, showInSidebar, STORE_
 import { Icon } from "../ui/icon";
 import { Button, IconButton, Loading, Notice, popupMenu, ROWS, Segmented, SideHeader, TEXT } from "../ui/kit";
 import { bytes, count } from "../format";
-import { here, LAYOUT_LABEL } from "../ui/overview";
+import { here } from "../ui/overview";
 import { Browse } from "./Browse";
 import { Capacity } from "./Capacity";
-import { Layouts } from "./Layouts";
 import { Multipart } from "./Multipart";
 
 function screen(s: StoreTab) {
@@ -30,8 +29,6 @@ function screen(s: StoreTab) {
       return <Multipart />;
     case "capacity":
       return <Capacity />;
-    case "layouts":
-      return <Layouts />;
   }
 }
 
@@ -107,21 +104,17 @@ function useBuckets() {
 }
 
 /** What is known of the bucket and prefix shown, said in its section's title: "Size · 1.2 GiB",
- * "Incomplete uploads · 12" (a warn dot while any is stale), "Layouts · SlateDB". What the v20 tiles said,
+ * "Incomplete uploads · 12" (a warn dot while any is stale). What the v20 tiles said,
  * without the tiles: found out as the objects open (`useBucketFacts`), nothing while it is not known. */
 const knownOf = (s: StoreTab): { said?: string; mark?: { tone: "warn"; label: string } } => {
   const k = here();
   if (s === "capacity" && k.size) return { said: bytes(k.size.totalBytes) };
   if (s === "multipart" && k.mpu && k.mpu.totalUploads > 0)
     return { said: count(k.mpu.totalUploads), mark: k.mpu.staleUploads > 0 ? { tone: "warn", label: t("mpu.stale", { n: count(k.mpu.staleUploads), age: t("common.days", { n: k.mpu.thresholdDays }) }) } : undefined };
-  if (s === "layouts" && k.layouts?.length) {
-    const names = [...new Set(k.layouts.map((d) => LAYOUT_LABEL[d.format] ?? d.format))];
-    return { said: names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", ") };
-  }
   return {};
 };
 
-/** The sections of Buckets, in one row: Objects, Size, Incomplete uploads, Layouts; each with what is known of it. */
+/** The sections of Buckets, in one row: Objects, Size, Incomplete uploads; each with what is known of it. */
 const sections = () =>
   STORE_TABS.map((s) => {
     const title = s === "browse" ? t("nav.objects") : sectionLabel(s);

@@ -407,6 +407,10 @@ async fn begin(
     };
     let cfg = client.config();
     let bare = command.is_none();
+    // the file keeps the command with its secrets hidden, as the CLI's does; as typed only
+    // here, beside the runs, to run it again (D-586)
+    let typed = command.clone();
+    let command = command.map(|c| sonde_analysis::program::scrub_command(&c));
     let mut header = RunHeader::new(&endpoint, cfg.endpoint.as_str(), &cfg.region, command);
     if let Some(dir) = &cwd {
         header = header.ran_in(dir);
@@ -422,6 +426,9 @@ async fn begin(
         .as_ref()
         .map(|u| Arc::new(sonde_proxy::fault::Faults::new(&u.scenario)));
     let made = under.as_ref().map(|u| u.made.clone()).unwrap_or_default();
+    if let Some(t) = &typed {
+        sonde_analysis::typed::keep(&dir, &header, t).map_err(err_msg)?;
+    }
     let writer = Arc::new(RunWriter::create(&path, &header).map_err(err_msg)?);
     let log = RequestLog::new(4096);
     log.set_sink(Some(writer.clone()));
@@ -1056,10 +1063,14 @@ fn again_in(
     confirmed: &JsonValue,
 ) -> Result<(String, Option<String>, String), String> {
     let h = header_of(Path::new(path)).ok_or_else(|| err_msg(format!("{path}: no run to read")))?;
-    let command = h
-        .command
-        .clone()
+    h.command
+        .as_deref()
         .filter(|c| h.scenario.is_none() && sonde_analysis::program::program_key(Some(c)).is_some())
+        .ok_or_else(|| err_msg("only a run of a command can be run again"))?;
+    // as typed, when recorded here: its file may hide a value in it, and a
+    // command from elsewhere that does is not run with `…` in its place
+    let command = sonde_analysis::typed::to_run(dir, &h)
+        .map_err(|why| err_msg(format!("not run again: {why}")))?
         .ok_or_else(|| err_msg("only a run of a command can be run again"))?;
     may_start(
         origin_in(dir, Path::new(path)),
@@ -2655,8 +2666,10 @@ impl Runs {
     /// `cleanExit` null when the run's exit code was not kept (0 is assumed).
     pub fn trial_plan(path: String) -> Result<JsonValue, String> {
         let s = open_run(&path)?;
-        let plan = sonde_analysis::trial_plan::of(&s).map_err(err_msg)?;
+        let plan = sonde_analysis::trial_plan::of(&s, &sonde().paths().runs()).map_err(err_msg)?;
         Ok(json!({
+            // shown whole, as it runs (the dialog asks before a command
+            // from elsewhere starts): as typed when recorded here
             "command": plan.command,
             "cwd": plan.cwd,
             "scenarios": plan
@@ -2711,7 +2724,8 @@ impl Runs {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let clean = open_run(&path)?;
-        let plan = sonde_analysis::trial_plan::of(&clean).map_err(err_msg)?;
+        let plan =
+            sonde_analysis::trial_plan::of(&clean, &sonde().paths().runs()).map_err(err_msg)?;
         let chosen = plan.named(&scenarios).map_err(err_msg)?;
         policy_of(&policy)?;
         may_start(
@@ -3872,7 +3886,7 @@ mod tests {
         };
         let asks = |endpoint: &str, command: &str, method: &str| {
             let s = run(endpoint, command, method);
-            let plan = sonde_analysis::trial_plan::of(&s).unwrap();
+            let plan = sonde_analysis::trial_plan::of(&s, Path::new("/nonexistent")).unwrap();
             shares_place(&plan, &s)
         };
         assert!(asks("minio", "python job.py", "PUT"));
@@ -4980,7 +4994,7 @@ mod tests {
     }
 
     /// A run this sonde recorded with `-o`, opened from where it is (a
-    /// drop, `sonde show --app`), opens there as the list opens it: not as
+    /// drop, a `sonde://` link), opens there as the list opens it: not as
     /// an import's copy, from elsewhere and listed twice. Once another file
     /// is at its path, that file is imported as any other.
     #[test]
@@ -5061,6 +5075,28 @@ mod tests {
         std::fs::remove_file(dir.join(sonde_analysis::index::FILE)).unwrap();
         assert_eq!(origin_in(&dir, Path::new(&recorded)), Origin::Elsewhere);
         assert_eq!(origin_in(&dir, Path::new(&copy)), Origin::Elsewhere);
+    }
+
+    /// Run again runs a command as it was typed, though its file hides a
+    /// value in it; one from elsewhere that hides a value is not run with
+    /// `…` in its place, and says why.
+    #[test]
+    fn run_again_runs_the_command_as_typed_never_with_a_hidden_value() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join("runs");
+        let typed = "AWS_PROFILE=dev python etl.py --partition-key dt";
+        let kept = sonde_analysis::program::scrub_command(typed);
+        assert!(sonde_analysis::typed::hides(&kept), "{kept}");
+        let (recorded, _, _) = run_and_trial(&dir, &kept, None);
+        let h = header_of(Path::new(&recorded)).unwrap();
+        sonde_analysis::typed::keep(&dir, &h, typed).unwrap();
+        let (command, _, _) = again_in(&dir, &recorded, &JsonValue::Null).unwrap();
+        assert_eq!(command, typed);
+        // the same file on another machine: nothing to run, said why
+        let other = data.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let e = again_in(&other, &recorded, &json!({ "command": kept, "cwd": null })).unwrap_err();
+        assert!(e.contains("values hidden"), "{e}");
     }
 
     /// The command of a run from elsewhere is not started by Run again or a
@@ -5180,7 +5216,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (clean, _, _) = run_and_trial(dir.path(), command, None);
         let plan =
-            sonde_analysis::trial_plan::of(&RunFile::open(Path::new(&clean)).unwrap()).unwrap();
+            sonde_analysis::trial_plan::of(&RunFile::open(Path::new(&clean)).unwrap(), dir.path())
+                .unwrap();
         assert_eq!(plan.command, command, "kept as written");
         assert_eq!(
             command_under(&plan.command, Some("slowdown")),

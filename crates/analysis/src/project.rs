@@ -252,7 +252,7 @@ pub fn parse(text: &str) -> Result<Project, String> {
     })
 }
 
-/// A tolerance as `[check] tolerance` and `--tolerance` take it: a percent,
+/// A tolerance as `[check] tolerance` takes it: a percent,
 /// 0 or more.
 pub fn tolerance(t: f64) -> Result<f64, String> {
     if t.is_finite() && t >= 0.0 {
