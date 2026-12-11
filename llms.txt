@@ -6,8 +6,8 @@
 
 For a coding agent: `sonde run --demo -o r.sonde -- <command>` (`-e NAME` or `--url URL` for a real store), then
 `sonde show r.sonde -f json`; make every member's fix of `diagnoses[0]` (`diagnoses[0].members[].fix`, each at its
-`at[].file:line`), run `verify` (the command it gives: `--verdict`, writing `r-2.sonde`), and read `since.verdict`
-and `since.findings[].state`. A failed command asked for `-f json` writes `{"error": {"code", "message", "hint"}}`.
+`at[].file:line`), run `verify` (the command it gives: `--verdict`, writing `r-2.sonde`; exit 0 better, 1 worse, 3 the
+same, 5 not told, 6 the program failed), and read `since.verdict` and `since.findings[].state`. A failed command asked for `-f json` writes `{"error": {"code", "message", "hint"}}`.
 
 ## Docs
 

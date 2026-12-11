@@ -29,7 +29,7 @@ Trial: the command runs 3 more times, each under one scenario.
   | sent no PUT, POST or DELETE | runs |
   | wrote, and the command has `{trial}` (or names `SONDE_TRIAL`) | runs |
   | wrote, and every write names its run (`clean` as a whole word in bucket or key, each key of a `DeleteObjects`): the program reads `SONDE_TRIAL` | runs, each run held to the keys that name it: a write elsewhere is refused as the policy's (`refused`) |
-  | wrote elsewhere | run there, warned once (36.0: before, not run, exit 77, unless `--same-place`): every run under a fault writes where the clean run wrote |
+  | wrote elsewhere | runs there, warned once: every run under a fault writes where the clean run wrote |
 
   The demo store (`--demo`) is sonde's own and is not asked.
 - A clean run that exits non-zero or is interrupted runs no trial.
@@ -42,8 +42,8 @@ Trial: the command runs 3 more times, each under one scenario.
   verdict history is kept.
 - A trial records under `no-delete` (a plain run's default is `allow`) unless `--policy` or `[record] policy` says
   otherwise: sonde's faults could push a program down a path it would not take. Every run may still remove what it
-  or the clean run made and what is under its `{trial}` places, its own uploads included, so a trial can be run
-  again as it is; a program that deletes what it did not make needs `--policy allow`
+  or the clean run made, and what is under its `{trial}` places (its own uploads too), so a trial can be run again as
+  it is. A program that deletes what it did not make needs `--policy allow`
   ([recording](recording.md#what-a-recorded-program-may-do)).
 
 **Matching a trial's requests to the clean run's**: they match when they differ only by the scenario's name in place
@@ -89,16 +89,16 @@ repeatable; duplicates run once.
 - **cut-body**: only a 2xx `GetObject` with `Content-Length` ≥ 64, at half; anything else passes and is not counted.
   `Range` is not part of identity, so the resume is the second attempt and is not cut. The record keeps the store's
   200/206, `injected`, `x-sonde-fault`, `x-sonde-cut-at`, and the bytes sent as its size.
-- **lost-race**: the write is answered 412 and not sent on: a write the program is told it lost is in no store,
-  so a writer that reads its log again finds no commit of its own there to take for another's and commit a second
-  time over. Attempts count per commit family (one race lost for a log), so the retry passes. Families: SlateDB
-  `manifest/`, `wal/`, compaction states; Iceberg `metadata/*.metadata.json`; Delta `_delta_log/*.json`; Lance
-  `_versions/`; Paimon `snapshot/snapshot-N` and `schema/schema-N`; a Hudi timeline's instants (`.hoodie/`, 1.x
-  `.hoodie/timeline/`, requested, inflight or completed); any other key is its own (a Paimon manifest, `LATEST`).
-  In a log numbered in a row (all but SlateDB's WAL, whose writer steps past a taken number, and Hudi's
-  instants) the retry is the lost number: a create past it is answered 412 too, until the store has shown the
-  lost number to stand (made, read, or refused by the store itself), so no gap is left. A store's own 412 is not
-  a fault.
+- **lost-race**: the write is answered 412 and not sent on. A write the program is told it lost is in no store, so a
+  writer that reads its log again finds no commit of its own there to mistake for another's. Attempts count per
+  commit family (one race lost for a log), so the retry passes. A store's own 412 is not a fault.
+  - Families: SlateDB `manifest/`, `wal/`, compaction states; Iceberg `metadata/*.metadata.json`; Delta
+    `_delta_log/*.json`; Lance `_versions/`; Paimon `snapshot/snapshot-N` and `schema/schema-N`; a Hudi timeline's
+    instants (`.hoodie/`, 1.x `.hoodie/timeline/`, requested, inflight or completed). Any other key is its own (a
+    Paimon manifest, `LATEST`).
+  - In a log numbered in a row, the retry is the lost number: a create past it is answered 412 too, until the store
+    has shown the lost number to stand (made, read, or refused by the store itself). So no gap is left. Not SlateDB's
+    WAL (its writer steps past a taken number) nor Hudi's instants.
 - **s3-limits**: a sliding one-second window per prefix (bucket plus up to three folder levels), as the "near S3's
   rate for one prefix" finding.
 
@@ -175,21 +175,26 @@ When the exit differs after the store refused a retried write, the reason says s
 CompleteMultipartUpload was answered 404 NoSuchUpload: the upload had completed*). "Survived" claims only what the
 requests show; sonde does not read data back.
 
-**What a run leaves** is read from its requests, too: each key followed to the last change the store made (a write
-sent twice leaves what it leaves sent once; a rename moves it; a delete of one version, or one sonde refused on a
-lost race, takes nothing away), then read without the runs' names (however the program spells them: `lost-answer`,
-`lost_answer`, `LostAnswer`) and without what changes from run to run (a UUID, a date, a number), and counted. Two runs of a table writer leave the same objects though no key of one
-is a key of the other. It says which objects stand, never what is in them (a size and an ETag differ between runs
-that did the same), and only a kind of object wholly missing is held against a run: one part more or fewer of many
-is what a writer that flushes by the clock does.
+**What a run leaves** is read from its requests too. Each key is followed to the last change the store made: a write
+sent twice leaves what it leaves sent once; a rename moves it; a delete of one version, or one sonde refused on a lost
+race, takes nothing away. Keys are then read without the runs' names (however spelled: `lost-answer`, `lost_answer`,
+`LostAnswer`) and without what changes from run to run (a UUID, a date, a number), and counted. So two runs of a table
+writer leave the same objects though no key of one is a key of the other. It says which objects stand, never what is
+in them (a size and an ETag differ between runs that did the same). Only a kind of object wholly missing is held
+against a run: one part more or fewer of many is what a writer that flushes by the clock does.
 
-**What did not survive is a finding** of the clean run (kind `trial`, identity `trial|<scenario as asked>`; broke
-is a warning, degraded a note), listed under the verdicts, in `show` and `check` with the run's other findings: why
-(the reasons above), the request it turned on (first that applies: a write never resent, a cut body taken, a race not
-run again, a listing gone on without or rewritten, a read given up, a stall waited out, else the last failed request)
-and its code line (named by default), and the fix for the SDK that sent it (boto3, AWS SDKs for Java, Go v2,
-JavaScript v3): its retry setting; for skew, re-sign using the answer's `Date`; for a stall, a per-attempt timeout;
-for a cut body, read it to its end; for a stale listing, keep the written keys or list again; else the rule itself.
+**What did not survive is a finding** of the clean run: kind `trial`, identity `trial|<scenario as asked>`; broke is
+a warning, degraded a note. It is listed under the verdicts, and in `show` and `check` with the run's other findings.
+It says:
+
+- why (the reasons above);
+- the request it turned on, the first that applies: a write never resent, a cut body taken, a race not run again, a
+  listing gone on without or rewritten, a read given up, a stall waited out, else the last failed request;
+- its code line (named by default);
+- the fix for the SDK that sent it (boto3, AWS SDKs for Java, Go v2, JavaScript v3): its retry setting; for skew,
+  re-sign using the answer's `Date`; for a stall, a per-attempt timeout; for a cut body, read it to its end; for a
+  stale listing, keep the written keys or list again; else the rule itself.
+
 No saving: what a fault costs is not a run's figure. The verdict's own line is its figures.
 
 ```text
@@ -206,8 +211,8 @@ The program broke under 1 of 1.
 
 ## Trying again
 
-Change the program and run the same command: every scenario runs again, and each finding of the trial is read
-against the program's trial before, as the [fix loop](cli.md#the-fix-loop) reads a run's: `✓ fixed  survives
+Change the program and run the same command: every scenario runs again. Each finding of the trial is read against
+the program's trial before, as the [fix loop](cli.md#the-fix-loop) reads a run's: `✓ fixed  survives
 slowdown now`, `· open`, `! new` (in `show`, among `since.findings`); `run` says it in each verdict (`survived  slowdown
 … broke on …, survived since`).
 
@@ -223,21 +228,23 @@ slowdown now`, `· open`, `! new` (in `show`, among `since.findings`); `run` say
 |---|---|
 | Trial runs | `trials/<run>.<scenario>.sonde` beside the run. Records carry `injected`; the run says first how many requests met a fault (sonde's 503s are not the store's); replay skips injected requests. Not runs of the program: excluded from "newest", trend, baseline. |
 | Verdicts | in the runs folder's index ([run format](dev/run-format.md#versions)); runs named by file name, never path. |
-| `sonde check` | each trial by its standing, as `run` says it, and its finding; **fails when the program broke**, budget or not. JSON: `trials` (the verdicts), `passed`, `verdict`. |
+| `sonde check` | each trial by its standing, as `run` says it, and its finding; **fails when the program broke**, budget or not. JSON: `trials` (the verdicts), `passed`. |
 | `sonde show` | *Under faults*: the run's verdicts with their history; their findings with the run's. JSON: `trials` (the verdicts), `findings` (kind `trial`). |
 | `sonde runs` | each run's worst verdict |
 | Deleting a run | removes its verdicts and its own `trials/` files; a verdict's file name is never followed as a path |
 | Exit | the command's status if the clean run failed; 130 / 143 interrupted; 1 if a trial broke; else 0 |
 
-**In the app**: *Try under faults…* in a run's `⋯`. The dialog lists the
-scenarios with a box to leave each out; where every run would write to one place it says so, and (as `run --trial`
-refuses, the demo store apart) starts only once *Run it there all the same* is ticked; what the program may do is
-the dialog's policy; Cancel keeps nothing.
-Of a run sonde did not record here it shows the command whole, with its folder, to read before it starts
-([runs from elsewhere](security.md#runs-from-elsewhere)).
-Verdicts stay on the run's History, a row per scenario; a row opens its trial run (cannot be run again, renamed or
-made a baseline), and what to change is the trial finding's fix, in the inspector.
-Injected requests are marked "Injected by sonde"; the runs list marks runs whose trial broke.
+**In the app**: *Try under faults…* in a run's `⋯`.
+
+- The dialog lists the scenarios, each with a box to leave it out. What the program may do is the dialog's policy.
+  Cancel keeps nothing.
+- Where every run would write to one place, it says so and starts only once *Run it there all the same* is ticked
+  (the CLI warns and runs; the demo store is not asked).
+- Of a run sonde did not record here, it shows the command whole, with its folder, to read before it starts
+  ([runs from elsewhere](security.md#runs-from-elsewhere)).
+- Verdicts stay on the run's History, a row per scenario. A row opens its trial run (it cannot be run again, renamed
+  or made a baseline); what to change is the trial finding's fix, in the inspector.
+- Injected requests are marked "Injected by sonde"; the runs list marks runs whose trial broke.
 
 ## A project's own scenarios
 
@@ -253,21 +260,24 @@ times = 2                  # attempts per request that fail (default 1; 0 = ever
 
 - With scenarios here, `--trial` runs those; `--fault flaky-wal` runs one.
 - A status fault: 400–599 with at most one code, letters and digits (`SlowDown`). `delay`: `200ms` or `2s`, up to 3600 s.
-- Checked before anything runs; configuration errors (64): an `on` name no request can have (`PutObjekt`);
-  `[[scenarios]]` or any unknown key; a built-in name, `clean` or a part of it (`lean`, `a`); a duplicate name; an extra word (`503 Slow Down`);
-  a `[program]` with an empty `name` or `runs`, or one without the other.
+- Checked before anything runs. Configuration errors (64):
+  - an `on` name no request can have (`PutObjekt`);
+  - `[[scenarios]]` or any unknown key;
+  - a built-in name, `clean` or a part of it (`lean`, `a`), or a duplicate name;
+  - an extra word (`503 Slow Down`);
+  - a `[program]` with an empty `name` or `runs`, or one without the other.
 
 ## Limits
 
 - Only traffic through the proxy is tried.
-- `SONDE_TRIAL` names no place sonde can read before a run: only a `{trial}` place is the run's own to delete from
-  under `no-delete`, and a program that reads `SONDE_TRIAL` is known by its keys alone (every one must name its run).
+- `SONDE_TRIAL` names no place sonde can read before a run. Only a `{trial}` place is the run's own to delete from
+  under `no-delete`. A program that reads `SONDE_TRIAL` is known by its keys alone (every one must name its run).
 - **cut-body**: sonde sees which bytes are asked for again, not what the program did with the half (a checksum
   failure with the clean exit reads as "took the half as whole"). Chunked bodies are not cut. One cut per object.
 - **lost-race**: no other writer exists, and sonde writes nothing: after the 412 the store holds no commit that won.
-  A writer that reads the log again finds it as it was and commits there; one that expects to find the winner
-  (reads the lost number and fails on its 404, or steps to the next number unread) cannot go on, and reads as
-  *broke* though it may be right against a real writer. A key of its own taken as made (`_SUCCESS`) is in no store
+  A writer that reads the log again finds it as it was and commits there. One that expects to find the winner (reads
+  the lost number and fails on its 404, or steps to the next number unread) cannot go on. It reads as *broke*, though
+  it may be right against a real writer. A key of its own taken as made (`_SUCCESS`) is in no store
   after the run. Commit contents are not read, only commits and extra objects counted. Unknown commit protocols
   are read key by key.
 - Waits are reported only for a single sender per request.

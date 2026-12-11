@@ -86,7 +86,7 @@ the viewer's web runtime is kept by that commit and Rust's version. `fuzz.yml` r
    at work are waited for an hour at most — and publishes that run's files (`scripts/release-wait.sh`). The release has the changelog
    section (`latest.json` carries its Chinese part as `notes.zh.md`), what it skipped for want of secrets (signing, notarization, Windows' Authenticode, the signed package),
    `SHA256SUMS` and a `.sha256` per file; each file is attested.
-3. `action-tag.yml` then moves the major tag (`v35`) to the release, so `uses: hxddh/sonde@v35` installs it (a
+3. `action-tag.yml` then moves the major tag (`v36`) to the release, so `uses: hxddh/sonde@v36` installs it (a
    pre-release does not move it; to repair one: Actions › Action tag › Run workflow with `x.y.z`), and
    `action-live.yml` runs the Action against it.
 

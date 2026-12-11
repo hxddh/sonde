@@ -2,25 +2,46 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
-## [36.0.0] - unreleased
+## [36.0.0] - 2026-12-11
 
-Truth: what sonde says of a run, and what it exits with, is what the run shows. A major: `run --verdict` exits 6 when
-the program failed, the calibration is never `unknown`, `obs.serial` is one finding a loop (identity rules 7), and
-`show -f json` holds what an agent acts on (the rest with `--all`); [contract](docs/contract.md#versions).
+Answers that cannot mislead: what sonde says of a run, and exits with, is what the run shows. A lean agent contract
+(`show -f json` holds what an agent acts on, errors as JSON, a complete `verify`), `sonde layout` removed, and CI
+where screenshots record but do not gate. A major: [contract](docs/contract.md#versions).
 
 ### Changed
 
+What breaks, and why this is a major:
+
+- **`run --verdict`** exits 6 when the program failed (`verdict: none, the program failed (exit N)`), not the
+  program's own status, which read as a verdict (1 worse, 3 the same, 5 not told). `show -f json` gains
+  `run.exitCode` and `run.empty`.
 - **`run --verdict`**: a finding fixed while the run got slower past what one run before can tell from noise is
   `unclear` (5), said why, no longer `better` (0); slower with nothing fixed is `worse`. On a program's second run,
   with no noise band yet, the time is judged against the room `check` allows one run (10% and 50 ms), and the
   calibration says so (`provisional`, never `unknown`).
-- **`run --verdict`** exits 6 when the program failed (`verdict: none, the program failed (exit N)`), not the
-  program's own status, which read as a verdict (1 worse, 3 the same, 5 not told). `show -f json` gains
-  `run.exitCode` and `run.empty`.
-- **Requests one after another** (`obs.serial`) are one finding a loop: a line of code and a shape of key
-  (`obs.serial|b/in/{n}.json|read`). Requests of other lines in the same chain (a manifest, a pointer followed, a read
-  written back) are no longer said to go at once with them, and fixing one loop reads fixed. A HEAD paired with its
-  GET goes with HEAD before GET. Loops that each save under 100 ms but together save it are each said.
+- **Requests one after another** (`obs.serial`) are one finding a loop (identity rules 7): a line of code and a shape
+  of key (`obs.serial|b/in/{n}.json|read`). Requests of other lines in the same chain (a manifest, a pointer
+  followed, a read written back) are no longer said to go at once with them, and fixing one loop reads fixed. A HEAD
+  paired with its GET goes with HEAD before GET. Loops that each save under 100 ms but together save it are each
+  said.
+- **For agents, `show -f json` is a quarter of the size**: what an agent acts on (`run`, `summary`, `limit`,
+  `diagnoses` with each member's `at` and `fix`, `since`, `verify`, `trials`); timings, cost, signals and the rest
+  with `--all`. A diagnosis no longer repeats its first member's `at` and `fix`. One line when stdout is not a
+  terminal. One rule, said in the help, `llms.txt` and `docs/agents.md`: make every member's fix of `diagnoses[0]`.
+- **Errors as JSON**: with `-f json`, a failed command writes `{"error": {"code", "message", "hint"}}` on stdout with
+  its exit code ([error](docs/schemas/error.schema.json)).
+- **`run` from a script names its store**: with no endpoint configured or given and no terminal, it is refused (64),
+  naming `--demo`, `-e NAME` and `--url URL`; at a terminal it still goes where an AWS SDK would.
+- **`check -f json` compares as `show` does**: `since` is `show`'s comparison object (`verdict`: better, same, worse
+  or unclear; `change`; `findings`), what `since` was (past the baseline since which run) is `pastSince`, and
+  `check.verdicts` is `check.rows`. Its `verdict` sentence, top-level `change` and `check.newWarnings` are gone.
+
+And:
+
+- **`verify` is complete**: it has `--verdict`, and `--data-dir`/`--config-dir` when not the platform's. When there
+  is no run before, `sinceMissing` (and `run`'s text) says why: `no run before of this program in <runs folder>`.
+- **The run before is found beside a run written with `-o`**, when the data directory has none.
+- **A run's command is kept with its secrets hidden**, as `share` hides them.
 - **A read written back** (`obs.rmw`) by one writer one at a time is a note, said as safe while nothing else writes
   it; two writers, or reads and writes of it interleaved, a warning as before. `CompleteMultipartUpload` and
   `CopyObject` count as write-backs.
@@ -28,37 +49,25 @@ the program failed, the calibration is never `unknown`, `obs.serial` is one find
   (`lib/store.py:4 get < job.py:4 load_conf`); findings of requests made again and again name that line first, the
   wrapper after. A Java frame's file is found under the build's sources (`src/main/java`, …). Node.js frames of an
   `async` module body (`at async file:///…`) read as the file and line.
-- **CI**: Releasing is a promotion: a release takes CI's run of its commit once its decisive jobs are green, is refused
-  at once naming a red one, and waits at most an hour, never for informational jobs. The decisive set is defined once,
-  in `decisive.needs` in `ci.yml`.
-- **CI**: Screenshots no longer gate a merge: the tour is a record (Linux on main, every platform nightly) with a change
-  report. New layout tests hold every tour stop, wide and narrow, in English and Chinese: nothing past the window, no
-  cut text, no overlapping buttons, charts with room.
-- **CI**: The advisory database, Maven Central and MinIO checks run nightly; macOS and Windows unit tests run on main
+- **S3's read rate per prefix is 11,000 a second** (was 5,500), as S3 raised it in November 2026: the busy-prefix
+  finding, the headroom, the `s3-limits` scenario and the app's prefix chart are held to it.
+- **The docs**: `docs/agents.md` is the front door (the loop, the fields, the exit codes), `docs/cli.md` the
+  reference, in short sentences; how the figures are reckoned is in `docs/dev/architecture.md`.
+- **CI: releasing is a promotion**: a release takes CI's run of its commit once its decisive jobs are green, is
+  refused at once naming a red one, and waits at most an hour, never for informational jobs. The decisive set is
+  defined once, in `decisive.needs` in `ci.yml`.
+- **CI: screenshots no longer gate a merge**: the tour is a record (Linux on main, every platform nightly) with a
+  change report. New layout tests hold every tour stop, wide and narrow, in English and Chinese: nothing past the
+  window, no cut text, no overlapping buttons, charts with room.
+- **CI**: the advisory database, Maven Central and MinIO checks run nightly; macOS and Windows unit tests run on main
   and nightly. `scripts/check.sh quick|app|full` runs the checks in one command.
 
-- **For agents, `show -f json` is a quarter of the size**: what an agent acts on (`run`, `summary`, `limit`,
-  `diagnoses` with each member's `at` and `fix`, `since`, `verify`, `trials`); timings, cost, signals and the
-  rest with `--all`. A diagnosis no longer repeats its first member's `at` and `fix`. One line when stdout is not a
-  terminal. One rule, said in the help, `llms.txt` and `docs/agents.md`: make every member's fix of `diagnoses[0]`.
-- **`verify` is complete**: it has `--verdict`, and `--data-dir`/`--config-dir` when not the platform's. When there
-  is no run before, `sinceMissing` (and `run`'s text) says why: `no run before of this program in <runs folder>`.
-- **Errors as JSON**: with `-f json`, a failed command writes `{"error": {"code", "message", "hint"}}` on stdout with
-  its exit code ([error](docs/schemas/error.schema.json)).
-- **`run` from a script names its store**: with no endpoint configured or given and no terminal, it is refused (64),
-  naming `--demo`, `-e NAME` and `--url URL`; at a terminal it still goes where an AWS SDK would.
-- **The run before is found beside a run written with `-o`**, when the data directory has none.
-- **A run's command is kept with its secrets hidden**, as `share` hides them.
-- **An agent skill**: `.agents/skills/sonde/SKILL.md`, the loop in one page.
-- **`check -f json` compares as `show` does**: `since` is `show`'s comparison object (`verdict`: better, same,
-  worse or unclear; `change`; `findings`), what `since` was (past the baseline since which run) is `pastSince`, and
-  `check.verdicts` is `check.rows`. Its `verdict` sentence, top-level `change` and `check.newWarnings` are gone.
-- **A trial whose runs would write to one place runs, warned**, not refused (77).
+### Added
+
 - **A checksum a store refuses** (`obs.checksum`, a warning): uploads a store that is not AWS refused (400 about the
   checksum, or 501) for the checksum a 2025-on AWS SDK adds unasked, with the fix for each SDK (`when_required`, or
   `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`). The fix loop's `sdkChanged` said it only against a run before.
-- **S3's read rate per prefix is 11,000 a second** (was 5,500), as S3 raised it in November 2026: the busy-prefix
-  finding, the headroom, the `s3-limits` scenario and the app's prefix chart are held to it.
+- **An agent skill**: `.agents/skills/sonde/SKILL.md`, the loop in one page.
 
 ### Removed
 
@@ -73,7 +82,7 @@ the program failed, the calibration is never `unknown`, `obs.serial` is one find
 - **`check --max-requests`, `--max-waiting`, `--max-errors`, `--max-transfer` and `--tolerance`**: the budget is
   `sonde.toml`'s `[check]` (`check --init` writes it). The Action's `check-args` takes the other flags.
 - **`show --app`**: the app opens a run from its list, a drop, the system's Open and `sonde://` links.
-- **`run --same-place`**: a trial whose runs share a place runs, warned.
+- **`run --same-place`**: a trial whose runs would write to one place runs, warned, not refused (77).
 
 ### Fixed
 
@@ -88,53 +97,74 @@ the program failed, the calibration is never `unknown`, `obs.serial` is one find
 - **A million requests within their memory again**: 36.0's `obs.rmw` and `obs.serial` had taken the peak to 400 MiB;
   now 352 MiB.
 - **`show.schema.json`**: a step's `format` names every table format sonde reads (Delta, Lance, Hudi, Paimon too).
+- **The help and the docs agree with the binary**: `run --verdict`'s help names exit 6, `show`'s default run is never
+  another folder's, and the docs drop `--same-place`, `check`'s budget flags and the trial's `verdict` field.
 
 ### 中文
 
-- 变更（`run --verdict`）：修复了某项发现、但运行变慢且超出上一次运行所能区分的噪声时，判定为 `unclear`（5）并说明原因，不再是
-  `better`（0）；没有修复任何发现却变慢则为 `worse`。程序的第二次运行尚无噪声带时，以 `check` 对单次运行的余量（10% 加 50 ms）
-  判断耗时，校准结果标明这一点（`provisional`，不再出现 `unknown`）。
-- 变更（`run --verdict`）：程序失败时退出码为 6（`verdict: none, the program failed (exit N)`），不再沿用程序自己的退出码（它会被读成
-  判定：1 更差、3 相同、5 无法判断）。`show -f json` 新增 `run.exitCode` 与 `run.empty`。
-- 变更：逐个发出的请求（`obs.serial`）按循环各成一项发现：同一行代码、同一种键形（`obs.serial|b/in/{n}.json|read`）。同一串请求中其他
-  代码行的请求（清单、逐个跟随的指针、读后写回）不再被说成可以与之同时发出；修好一个循环即显示为已修复。与 GET 配对的 HEAD 归入
-  “先 HEAD 后 GET”。每个循环节省不足 100 ms、但合起来达到的，各自列出。
+不会误导的答案：sonde 对一次运行的说法和退出码，只是运行所显示的。精简的智能体契约（`show -f json` 只含智能体据以行动的内容，
+错误以 JSON 给出，`verify` 完整可用），移除 `sonde layout`，CI 中截图只作记录、不阻止合并。这是一个大版本：
+[契约](docs/contract.md#versions)。
+
+- 变更（不兼容，`run --verdict`）：程序失败时退出码为 6（`verdict: none, the program failed (exit N)`），不再沿用程序自己的退出码
+  （它会被读成判定：1 更差、3 相同、5 无法判断）。`show -f json` 新增 `run.exitCode` 与 `run.empty`。
+- 变更（不兼容，`run --verdict`）：修复了某项发现、但运行变慢且超出上一次运行所能区分的噪声时，判定为 `unclear`（5）并说明原因，
+  不再是 `better`（0）；没有修复任何发现却变慢则为 `worse`。程序的第二次运行尚无噪声带时，以 `check` 对单次运行的余量（10% 加
+  50 ms）判断耗时，校准结果标明这一点（`provisional`，不再出现 `unknown`）。
+- 变更（不兼容）：逐个发出的请求（`obs.serial`）按循环各成一项发现（标识规则 7）：同一行代码、同一种键形
+  （`obs.serial|b/in/{n}.json|read`）。同一串请求中其他代码行的请求（清单、逐个跟随的指针、读后写回）不再被说成可以与之同时发出；
+  修好一个循环即显示为已修复。与 GET 配对的 HEAD 归入“先 HEAD 后 GET”。每个循环节省不足 100 ms、但合起来达到的，各自列出。
+- 变更（不兼容，面向智能体）：`show -f json` 缩小到原来的四分之一：只含智能体要据以行动的内容（`run`、`summary`、`limit`、带每个
+  成员 `at` 与 `fix` 的 `diagnoses`、`since`、`verify`、`trials`）；耗时、费用、信号等其余内容需加 `--all`。诊断不再重复其首个
+  成员的 `at` 与 `fix`。标准输出不是终端时输出为一行。帮助、`llms.txt` 与 `docs/agents.md` 只说一条规则：完成 `diagnoses[0]`
+  每个成员的修复。
+- 变更（不兼容）：带 `-f json` 的命令失败时，在标准输出写出 `{"error": {"code", "message", "hint"}}`，退出码不变。
+- 变更（不兼容）：从脚本运行 `run`（没有终端）且未配置或指定端点时拒绝执行（64），并列出 `--demo`、`-e NAME` 与 `--url URL`；
+  在终端中仍按 AWS SDK 的默认方式连接。
+- 变更（不兼容）：`check -f json` 与 `show` 用同一种比较：`since` 即 `show` 的比较对象（`verdict`：better、same、worse 或
+  unclear；`change`；`findings`），原来的 `since`（自哪次运行起超出基线）改名 `pastSince`，`check.verdicts` 改名 `check.rows`；
+  去掉 `verdict` 句子、顶层的 `change` 和 `check.newWarnings`。
+- 变更：`verify` 完整可用：带 `--verdict`，数据目录或配置目录不是平台默认时带上 `--data-dir`/`--config-dir`。没有上一次运行时，
+  `sinceMissing`（以及 `run` 的文本）说明原因：`no run before of this program in <runs folder>`。
+- 变更：数据目录中没有上一次运行时，到 `-o` 写出的运行旁边查找。
+- 变更：运行中保存的命令隐去其中的密钥，与 `share` 相同。
 - 变更：单一写入者逐次读后写回（`obs.rmw`）改为提示，说明在没有其他写入者时是安全的；两个写入者或读写交错时仍为警告。
   `CompleteMultipartUpload` 与 `CopyObject` 也算写回。
 - 变更（要改的位置）：调用位置钩子（Python、Node.js、Java）在包装函数位于另一文件时，同时记下其调用者
   （`lib/store.py:4 get < job.py:4 load_conf`）；反复发出请求的发现先列这一行，再列包装函数。Java 栈帧的文件会在构建的源码目录
   （`src/main/java` 等）中查找。Node.js 中 `async` 模块主体的栈帧（`at async file:///…`）读作文件与行号。
-- 修复：每个省去的请求只记给一项发现：反复读取的键与先 HEAD 后 GET 不再同时认领其 HEAD（省去 99 个却记为 98 + 50）；减少的发现
-  只记其应得的一份运行时间，而非全部降幅。
+- 变更：S3 每个前缀的读取速率改为每秒 11,000 次（原为 5,500），与 S3 在 2026 年 11 月的提升一致：繁忙前缀的发现、余量、
+  `s3-limits` 场景和应用的前缀图都按此计算。
+- 变更（文档）：`docs/agents.md` 是入口（修复循环、字段、退出码），`docs/cli.md` 是参考，句子简短；数字如何计算写在
+  `docs/dev/architecture.md`。
+- 变更（CI）：发布即晋升：CI 对该提交的运行中决定性任务全部通过即可发布，有失败则立即拒绝并列出任务名，最多等待一小时，从不等待
+  信息性任务。决定性任务只在 `ci.yml` 的 `decisive.needs` 中定义。
+- 变更（CI）：截图不再阻止合并：巡览只作记录（main 上跑 Linux，夜间跑全部平台），附变化报告。新增布局测试，在宽窗口和最小窗口、
+  中英文下检查巡览的每一站：不超出窗口、文字不被截断、按钮不重叠、图表有绘制空间。
+- 变更（CI）：漏洞公告库、Maven Central 和 MinIO 的检查改为夜间运行；macOS 和 Windows 单元测试在 main 推送和夜间运行。
+  `scripts/check.sh quick|app|full` 一条命令完成检查。
+- 新增：发现“存储拒绝校验和”（`obs.checksum`，警告）：不是 AWS 的存储拒绝了 2025 年起的 AWS SDK 自动附加校验和的上传（与校验和
+  有关的 400，或 501），并给出各 SDK 的修复（`when_required`，或 `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`）。此前只有修复
+  循环的 `sdkChanged` 在与上一次运行比较时提到。
+- 新增：智能体技能文件 `.agents/skills/sonde/SKILL.md`，一页说明修复循环。
+- 移除：`sonde layout` 与存储桶的“布局”一节（`nav.layouts`、`layouts.*` 等），连同 SlateDB、Iceberg、lakeFS、Woodpecker 布局的
+  解码器、前缀的写入节奏、演示存储的 `demo-layouts` 存储桶和 `layout.schema.json`。运行仍能认出 Iceberg、Delta、SlateDB、Lance
+  等表格式的提交。sonde 关注程序对存储做了什么；表里有什么是表自己的工具的事。
+- 移除：`check --max-requests`、`--max-waiting`、`--max-errors`、`--max-transfer` 和 `--tolerance`：预算只写在 `sonde.toml` 的
+  `[check]` 中（`check --init` 会写出）。Action 的 `check-args` 只接受其余标志。
+- 移除：`show --app`：应用从运行列表、拖放、系统的“打开”和 `sonde://` 链接打开运行。
+- 移除：`run --same-place`：各次运行会写到同一处的试验照常运行并给出警告，不再拒绝（77）。
+- 修复：每个省去的请求只记给一项发现：反复读取的键与先 HEAD 后 GET 不再同时认领其 HEAD（省去 99 个却记为 98 + 50）；减少的
+  发现只记其应得的一份运行时间，而非全部降幅。
 - 修复：节省（`savesMs`）不超出其回放范围（`simulated`），发现与诊断皆然。
 - 修复（措辞）：同一对象的先 HEAD 后 GET 直接说出该对象；既被读取又被 HEAD 检查的键分别说明次数。诊断只在已知代码行且发现共享
   某一行时才合并。
 - 修复：修复代码片段可以编译：JavaScript 片段带上所需的 import，不再使用 `p-limit`；`obs.connections` 新增 Java、Go、JavaScript 与
   Rust 的修复。
-- 变更（CI）：发布即晋升：CI 对该提交的运行中决定性任务全部通过即可发布，有失败则立即拒绝并列出任务名，最多等待一小时，从不等待信息性任务。决定性任务只在 `ci.yml` 的 `decisive.needs` 中定义。
-- 变更（CI）：截图不再阻止合并：巡览只作记录（main 上跑 Linux，夜间跑全部平台），附变化报告。新增布局测试，在宽窗口和最小窗口、中英文下检查巡览的每一站：不超出窗口、文字不被截断、按钮不重叠、图表有绘制空间。
-- 变更（CI）：漏洞公告库、Maven Central 和 MinIO 的检查改为夜间运行；macOS 和 Windows 单元测试在 main 推送和夜间运行。`scripts/check.sh quick|app|full` 一条命令完成检查。
-- 变更（面向智能体）：`show -f json` 缩小到原来的四分之一：只含智能体要据以行动的内容（`run`、`summary`、`limit`、带每个成员 `at` 与
-  `fix` 的 `diagnoses`、`since`、`verify`、`trials`）；耗时、费用、信号等其余内容需加 `--all`。诊断不再重复其首个成员的 `at` 与
-  `fix`。标准输出不是终端时输出为一行。帮助、`llms.txt` 与 `docs/agents.md` 只说一条规则：完成 `diagnoses[0]` 每个成员的修复。
-- 变更：`verify` 完整可用：带 `--verdict`，数据目录或配置目录不是平台默认时带上 `--data-dir`/`--config-dir`。没有上一次运行时，
-  `sinceMissing`（以及 `run` 的文本）说明原因：`no run before of this program in <runs folder>`。
-- 变更：带 `-f json` 的命令失败时，在标准输出写出 `{"error": {"code", "message", "hint"}}`，退出码不变。
-- 变更：从脚本运行 `run`（没有终端）且未配置或指定端点时拒绝执行（64），并列出 `--demo`、`-e NAME` 与 `--url URL`；在终端中仍按
-  AWS SDK 的默认方式连接。
-- 变更：数据目录中没有上一次运行时，到 `-o` 写出的运行旁边查找。
-- 变更：运行中保存的命令隐去其中的密钥，与 `share` 相同。
-- 变更：新增智能体技能文件 `.agents/skills/sonde/SKILL.md`，一页说明修复循环。
-- 变更：`check -f json` 与 `show` 用同一种比较：`since` 即 `show` 的比较对象（`verdict`：better、same、worse 或 unclear；`change`；`findings`），原来的 `since`（自哪次运行起超出基线）改名 `pastSince`，`check.verdicts` 改名 `check.rows`；去掉 `verdict` 句子、顶层的 `change` 和 `check.newWarnings`。
-- 变更：试验的各次运行会写到同一处时照常运行并给出警告，不再拒绝（77）。
-- 变更：新增发现“存储拒绝校验和”（`obs.checksum`，警告）：不是 AWS 的存储拒绝了 2025 年起的 AWS SDK 自动附加校验和的上传（与校验和有关的 400，或 501），并给出各 SDK 的修复（`when_required`，或 `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`）。此前只有修复循环的 `sdkChanged` 在与上一次运行比较时提到。
-- 变更：S3 每个前缀的读取速率改为每秒 11,000 次（原为 5,500），与 S3 在 2026 年 11 月的提升一致：繁忙前缀的发现、余量、`s3-limits` 场景和应用的前缀图都按此计算。
-- 移除：`sonde layout` 与存储桶的“布局”一节（`nav.layouts`、`layouts.*` 等），连同 SlateDB、Iceberg、lakeFS、Woodpecker 布局的解码器、前缀的写入节奏、演示存储的 `demo-layouts` 存储桶和 `layout.schema.json`。运行仍能认出 Iceberg、Delta、SlateDB、Lance 等表格式的提交。sonde 关注程序对存储做了什么；表里有什么是表自己的工具的事。
-- 移除：`check --max-requests`、`--max-waiting`、`--max-errors`、`--max-transfer` 和 `--tolerance`：预算只写在 `sonde.toml` 的 `[check]` 中（`check --init` 会写出）。Action 的 `check-args` 只接受其余标志。
-- 移除：`show --app`：应用从运行列表、拖放、系统的“打开”和 `sonde://` 链接打开运行。
-- 移除：`run --same-place`：各次运行共用一处的试验照常运行并给出警告。
 - 修复：一百万个请求重新回到内存预算之内：36.0 的 `obs.rmw` 与 `obs.serial` 曾使峰值达到 400 MiB，现为 352 MiB。
 - 修复：`show.schema.json` 中步骤的 `format` 列出 sonde 读取的所有表格式（也包括 Delta、Lance、Hudi、Paimon）。
+- 修复：帮助与文档和程序一致：`run --verdict` 的帮助写明退出码 6，`show` 的默认运行从不取其他文件夹的，文档去掉 `--same-place`、
+  `check` 的预算标志和试验的 `verdict` 字段。
 
 ## [35.1.0] - 2026-12-09
 

@@ -72,8 +72,8 @@ pub struct RunArgs {
     force: bool,
     /// Exit with the verdict against the program's run before, not the
     /// command's status: 0 better, 1 worse, 3 the same, 5 not told (a first
-    /// run, a command or workload that changed, nothing recorded). The
-    /// command's own status when it failed.
+    /// run, a command or workload that changed, nothing recorded), 6 the
+    /// command failed.
     #[arg(long, conflicts_with_all = ["trial", "faults", "listen"])]
     verdict: bool,
     /// The command, after `--` (none with --demo: the tour; none with --listen).

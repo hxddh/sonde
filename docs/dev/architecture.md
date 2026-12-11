@@ -90,6 +90,70 @@ What holds a release is CI's decisive jobs, not the whole run: the `needs` of `c
 alone (`scripts/decisive-jobs.py` reads them). The release takes main's run of its commit once that job is green, and
 every other job informs (`scripts/release-wait.sh`, [CONTRIBUTING](../../CONTRIBUTING.md#releasing)).
 
+## How the figures are reckoned
+
+The rules behind what [cli.md](../cli.md) says, for who wants them.
+
+**Time attributed** (`depth.rs`). Each moment with requests in flight is split evenly among them: alone, a request
+has its own time; one of eight at once, an eighth. A poll saves none: its loop would wait as long. Requests whose
+bytes would still be read, in fewer requests (`obs.smallreads`), save their round trips alone: each one's part up to
+its first byte, not its body's arrival (all of it when the run does not say when the first byte came). Small files
+written as fewer (`obs.small`) save at most their whole waiting: a PUT's first byte comes once its body is sent, so
+its upload is not told apart (a small part, for objects under 64 KiB).
+
+**A run replayed** (`Chains`). A request follows, on its chain, one answered before it started: a worker sends its
+next when the last is answered and its own work is done; an SDK's retry follows its first attempt (by
+`amz-sdk-invocation-id`). A chain is opened only when none is free, up to the most in flight. A chain's first request
+follows the last answered before it; one started with none in flight follows all. Each request starts as long after
+the one it follows as it did (the program's own work kept) and takes its time less what goes (of a request whose
+bytes are still read, its part up to its first byte); the run is shorter by what its last answer comes earlier by.
+Which free chain a request follows is read two ways (the one answered last, the one free longest): `low` and `high`.
+Apart by more than half, the chains cannot be told. Requests one after another sent 8 at once: at least the waiting
+less twice the 8-at-once time (half the concurrency won).
+
+**What waits for what** (`obs.serial`). A request reading, writing or listing what one before it wrote waits for that
+one only: those that need it go at once after it, the others around them. A listing's next page waits for the page
+before; an upload's parts wait for its start, and its end for them; a copy's source is read. Requests of another line
+or key shape in the same chain are never said to go at once with them.
+
+**Counts between runs** (`count_moved`). A count moved only when it moved past chance both as a count and against the
+run's other requests, each by an exact test of two Poisson counts: given both counts, the later one is binomial, and
+a move as large has a chance under one in twenty, one way. So a fix that cut the run's other requests leaves another
+finding's unchanged count as it was.
+
+**The noise band** (`spread_ms`): 2.77 × the range of the program's runs alike, over the range a sample of that many
+has: their range × 1.19 for five runs, 1.35 for four, 1.64 for three, 2.46 for two. A time that drifts 10 ms a run
+over five runs has a band of 48 ms, not 10. With two runs it is never under what `check` allows a waiting over its
+baseline by default (a tenth of their time and 50 ms); with three, never under half of that.
+
+**Identity rules** (`IDENTITY_RULES`, 7). 7 makes requests one after another one finding a loop (6 said
+`obs.serial|` of all of them). 6 names each bucket of a finding about several (5 said `obs.small|/`, and named a read
+written back by the bucket of the key written back the most). Findings kept under older rules are made again by these
+when read; two that become one, and a `…|/` that names no bucket, are let go (kept again with the next run). An
+`[check] expect` or `[check.findings]` entry written `"obs.small|/"` names the finding of its kind; one that names a
+bucket, the finding about that bucket. A finding keeps the name its program knows it by while it is there (`t00/`,
+its sibling gone since).
+
+**Credit** (D-566). Each request gone is credited to one finding: a fixed one first, then the one predicted to save
+most. A finding less is credited its share of the run's drop by the requests it removed.
+
+**The workload** (`workloadChanged`). The objects asked for (each key, each prefix listed), less those the earlier
+run's fixed findings did away with (small files written as fewer, small reads packed into a shard; not a finding still
+there, less). Each finding's count is weighed against the rest of each run less the requests the other findings no
+longer send.
+
+**Where a program's findings are kept**. In its runs folder's index; a run written with `-o` in the runs folder's, as
+`sonde runs` lists it, so its runs before are found the same way with `-o` or without. The runs beside it count too:
+a run written with `-o` under another data directory finds the one before in its folder.
+
+**The app's settings edit** (*Change FILE:LINE…*). Offered when a finding's `where` is a line of a settings file
+(TOML, YAML, INI, properties, `.env`, SQL, a shell script) that sets the key to another plain value, and the only
+line of the folder's settings files that sets it. A line sets the key when the key is its first word (after
+`export `, `SET `, a YAML `- ` or `--`). Never: a key set in two sections or two files; in a string, a comment, a
+list or an expression; in an example's copy (`example`, `sample`, `template`, `.dist`, `.bak` in its name); in code;
+in the folder of a run recorded elsewhere. It writes that line alone, as shown, on confirm, with Undo while the line
+stands (the app keeps the line before and after, nothing of the file).
+
 ## The app
 
 - **UI layer** (`app/src/ui/`): the styled layer over `nsh/base` — theme tokens (`app/theme.json`, read by the

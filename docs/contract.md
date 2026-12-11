@@ -10,11 +10,14 @@ The contract starts at 19.0 (D-138). A break comes only in a major, in the major
 | | What | Documented in | Tested by |
 |---|---|---|---|
 | Run files | The `.sonde` format: header, records, log lines, versioning | [run-format.md](dev/run-format.md) | `the_format_as_its_spec_says` (`crates/analysis/src/run.rs`) |
-| JSON outputs | Every `-f json` output: required fields, types, meanings | [schemas/](schemas/), one JSON Schema (draft 2020-12) each | `crates/sonde-cli/tests/schemas.rs` (real outputs against the schemas, read strictly both ways: every field an output holds is in its schema, every property a schema names is in an output or listed there with why) |
+| JSON outputs | Every `-f json` output: required fields, types, meanings | [schemas/](schemas/), one JSON Schema (draft 2020-12) each | `crates/sonde-cli/tests/schemas.rs` |
 | `sonde.toml` | `[check]` (`max-requests`, `max-waiting`, `max-errors`, `max-transfer`, `expect`, `findings`, `tolerance`, `baseline`), `[program]` (`name`, `runs`, `runs-per-month`), `[record]` (`policy`, `name-callers`, `tls`), `[[scenario]]` (`name`, `fault`, `on`, `prefix`, `times`), and each value's meaning | [configuration.md](configuration.md#sondetoml), [cli.md](cli.md) (`check`), [trials.md](trials.md#a-projects-own-scenarios), [recording.md](recording.md#what-a-recorded-program-may-do) | `crates/analysis/src/project.rs` (one reader for CLI and app) |
 | `config.toml` | Its place, `[settings]` (`theme`, `language`, `prices`), `[[endpoint]]` (`id`, `name`, `url`, `region`, `vendor`, `path-style`, `ca-file`, `buckets`, `sign-payload`, `credentials`, `egress`), and each value's meaning | [configuration.md](configuration.md#configtoml), [credentials.md](credentials.md) | `crates/sonde-core/src/config.rs` |
 | Exit codes | Each code's meaning | [cli.md](cli.md#exit-codes) | `crates/sonde-cli/tests/cli.rs` |
 | Commands and flags | Subcommands, flags, arguments, `-f` formats, the environment a recorded program gets | [cli.md](cli.md), [recording.md](recording.md) | `crates/sonde-cli/tests/cli.rs` |
+
+`schemas.rs` reads real outputs against the schemas strictly, both ways: every field an output holds is in its
+schema, and every property a schema names is in an output or listed there with why.
 
 | Command | Schema |
 |---|---|
@@ -59,20 +62,38 @@ Within a major:
   name.
 - `sonde.toml` may gain keys. An older sonde refuses an unknown key (exit 64) rather than half-reading the file.
 - An exit code keeps its meaning across commands: 1 is worse than asked (`check` past its budget, `run --verdict`
-  worse, `replay` on a store the program won't run on: a check the store does not make is a caveat, not that), 2 is
-  only different ([cli.md](cli.md#exit-codes)). (35.0: `replay` exited 2 for a program that would not run. 35.0.1: a
-  flag's value sonde cannot take is 64, not 70; an endpoint not saved is 70, not 1 and 64.
-36.0: `run --verdict` exits 6 when the program failed, not its own status, which collided with 1, 3 and 5; the
-calibration's `verdict` is never `unknown` (the second run is judged against `check`'s room, `provisional`); identity
-rules 7: `obs.serial` is one finding a loop, `obs.serial|<shape of key>|<read, write>`. `show -f json` is what an
-agent acts on: `operationsTotal`, `waiting`, `cost`, `month`, `time`, `tail`, `headroom`, `ledger`, `whatIf`, `signals`,
-a diagnosis's `text`, `also`, `savingText`, `basis`, `simulated` and `atOnce`, and the run header's `format`, `version`,
-`sonde`, `url`, `region`, `pathStyle`, `caFile`, `tls`, `policy` and `programStart` only with `--all`; a diagnosis's own
-`at` and `fix` are gone (its members' say each), a caller's `place` too when it has `file` and `line`; one line when
-stdout is not a terminal. `verify` has `--verdict` and a data or config directory that is not the platform's. A failed
-command with `-f json` writes [error](schemas/error.schema.json) on stdout, not text on stderr. `run` with no store
-named nor configured, from a script, is refused (64), not sent where an AWS SDK would go. A run's `command` is kept
-with its secrets hidden, as `share` hid them. `layout` and its schema are gone (D-579). `check -f json` compares as `show` does (D-581): `since` is `show`'s comparison object (`verdict` better, same, worse or unclear; `change`; `findings`), what `since` was is `pastSince`, `check.verdicts` is `check.rows`; the top-level `verdict` sentence, `change` and `check.newWarnings` are gone. The budget is `sonde.toml`'s `[check]` only: `check --max-requests`, `--max-waiting`, `--max-errors`, `--max-transfer` and `--tolerance` are gone (D-582), as are `show --app` (D-583) and `run --same-place`: a trial whose runs share a place runs, warned, not refused (77) (D-580). A finding's `kind` gains `obs.checksum` (D-584).)
+  worse, `replay` on a store the program won't run on), 2 is only different ([cli.md](cli.md#exit-codes)). A check
+  the store does not make is a caveat, not a 1.
+
+### Breaks
+
+- **35.0**: `replay` exited 2 for a program that would not run; now 1.
+- **35.0.1**: a flag's value sonde cannot take is 64, not 70; an endpoint not saved is 70, not 1 and 64.
+- **36.0**:
+  - `run --verdict` exits 6 when the program failed, not the program's own status, which collided with 1, 3 and 5.
+  - The calibration's `verdict` is never `unknown`: the second run is judged against `check`'s room
+    (`provisional`).
+  - Identity rules 7: `obs.serial` is one finding a loop, `obs.serial|<shape of key>|<read, write>`.
+  - `show -f json` is what an agent acts on. Only with `--all`: `operationsTotal`, `waiting`, `cost`, `month`,
+    `time`, `tail`, `headroom`, `ledger`, `whatIf`, `signals`; a diagnosis's `text`, `also`, `savingText`, `basis`,
+    `simulated` and `atOnce`; the run header's `format`, `version`, `sonde`, `url`, `region`, `pathStyle`, `caFile`,
+    `tls`, `policy` and `programStart`.
+  - A diagnosis's own `at` and `fix` are gone (its members' say each), and a caller's `place` when it has `file` and
+    `line`.
+  - JSON is one line when stdout is not a terminal.
+  - `verify` has `--verdict`, and a data or config directory that is not the platform's.
+  - A failed command with `-f json` writes [error](schemas/error.schema.json) on stdout, not text on stderr.
+  - `run` with no store named or configured, from a script, is refused (64), not sent where an AWS SDK would go.
+  - A run's `command` is kept with its secrets hidden, as `share` hid them.
+  - `sonde layout` and `layout.schema.json` are gone (D-579).
+  - `check -f json` compares as `show` does (D-581): `since` is `show`'s comparison object (`verdict` better, same,
+    worse or unclear; `change`; `findings`); what `since` was is `pastSince`; `check.verdicts` is `check.rows`. The
+    top-level `verdict` sentence, `change` and `check.newWarnings` are gone.
+  - The budget is `sonde.toml`'s `[check]` only: `check --max-requests`, `--max-waiting`, `--max-errors`,
+    `--max-transfer` and `--tolerance` are gone (D-582).
+  - `show --app` is gone (D-583).
+  - `run --same-place` is gone: a trial whose runs share a place runs, warned, not refused (77) (D-580).
+  - A finding's `kind` gains `obs.checksum` (D-584).
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

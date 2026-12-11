@@ -18,7 +18,7 @@ use super::record::*;
 #[derive(Args)]
 pub struct ShowArgs {
     /// A run's file or name (default: the newest run of this folder's
-    /// program, or recorded in this folder, else the newest of any).
+    /// program, else the newest recorded in this folder).
     pub(super) file: Option<PathBuf>,
     /// Only the operations that failed (with --requests, the requests).
     #[arg(long)]
@@ -35,7 +35,7 @@ pub struct ShowArgs {
     pub(super) all: bool,
     /// What changed since another run (a file or a name), in place of the
     /// program's run before: the figures, each kind of request that moved,
-    /// and each finding fixed, less, more, back or new.
+    /// and each finding fixed, less, more or new.
     #[arg(long, value_name = "RUN")]
     pub(super) since: Option<PathBuf>,
     /// The requests split by kind, prefix, size, caller or key, and where
