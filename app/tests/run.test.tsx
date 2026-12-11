@@ -306,7 +306,7 @@ test("a setting's fix made in the program's own file: the line shown, written on
   await importRun(app, "duckdb-job.sonde", runText(1, job, "2026-03-01T10:00:00Z").replace('"cwd":"/home/me/job"', `"cwd":${JSON.stringify(dir)}`));
   const imported = api.runs.list().find((r) => r.command === job)!.path;
   // (a run recorded here keeps its command with its secrets hidden, as typed only beside the runs)
-  const ofJob = (r: { command?: string | null; path: string }) => r.path !== imported && (r.command ?? "").startsWith("mkdir -p duckdb-job");
+  const ofJob = (r: { command?: string | null; path: string }) => r.path !== imported && (r.command ?? "").includes("demo/duckdb-job/a.parquet");
   await app.waitFor("id:run-again", { timeout: 10000 });
   await app.press("id:run-again");
   await app.waitFor("id:external-run", { timeout: 5000 });
