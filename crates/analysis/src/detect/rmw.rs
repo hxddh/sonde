@@ -31,33 +31,43 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     // a key read and then written back with no condition (If-Match): a write
     // by another between the read and this one is lost
     // (one of these for each key written back, a lake's every file: kept
-    // small, who read and wrote it as places in `who`)
-    #[derive(Default)]
+    // small, who read and wrote it as places in `who`, the cycles found in
+    // `found` by the key's place in `keys`)
+    const NONE: u64 = u64::MAX;
+    const NOBODY: u32 = u32::MAX;
+    const READERS: u8 = 1;
+    const WRITERS: u8 = 2;
+    const INTERLEAVED: u8 = 4;
+    #[derive(Clone, Copy)]
     struct Key {
-        /// The read of it since its last write, and when it ended.
-        read: Option<(u64, i64)>,
+        /// The read of it since its last write (`NONE`), and when it ended.
+        read: u64,
+        read_end: i64,
         /// A read before that one no write has written back yet: two
         /// cycles of it overlap (threads of one process, one user agent).
-        earlier: Option<u64>,
-        /// Who read it since its last write, and from where in the code
-        /// (`who`'s); `readers`: more than one did.
-        reader: Option<u32>,
-        readers: bool,
-        /// The cycles found, the records taken as they were sent.
-        ids: Vec<u64>,
-        /// Who wrote it (`who`'s); `writers`: more than one did.
-        writer: Option<u32>,
-        writers: bool,
-        /// A cycle of it overlapped another, or a read came between another
+        earlier: u64,
+        /// Who last read it since its last write, and who wrote it (`who`'s,
+        /// `NOBODY`); `READERS`, `WRITERS`: more than one did. `INTERLEAVED`:
+        /// a cycle of it overlapped another, or a read came between another
         /// read and its write.
-        interleaved: bool,
+        reader: u32,
+        writer: u32,
+        flags: u8,
     }
+    const FRESH: Key = Key {
+        read: NONE,
+        read_end: 0,
+        earlier: NONE,
+        reader: NOBODY,
+        writer: NOBODY,
+        flags: 0,
+    };
     /// A second one seen is "more than one".
-    fn saw(one: &mut Option<u32>, many: &mut bool, who: u32) {
-        match one {
-            Some(w) if *w != who => *many = true,
-            Some(_) => {}
-            None => *one = Some(who),
+    fn saw(one: &mut u32, flags: &mut u8, many: u8, who: u32) {
+        if *one == NOBODY {
+            *one = who;
+        } else if *one != who {
+            *flags |= many;
         }
     }
     fn at(r: &Record) -> Option<(&str, &str)> {
@@ -65,53 +75,58 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     }
     let mut readers: HashMap<((Option<&str>, Option<&str>), Option<String>), u32> = HashMap::new();
     let mut writers: HashMap<(Option<&str>, Option<&str>), u32> = HashMap::new();
-    let mut of_key: HashMap<(&str, &str), Key> = records
-        .iter()
-        .filter(|r| writes_back(r) && !r.is_error())
-        .filter_map(|r| Some(((r.bucket.as_deref()?, r.key.as_deref()?), Key::default())))
-        .collect();
-    if !of_key.is_empty() {
-        let mut sent: Vec<&Record> = records
+    let mut slot: HashMap<(&str, &str), u32> = HashMap::new();
+    for r in records.iter().filter(|r| writes_back(r) && !r.is_error()) {
+        if let Some(k) = at(r) {
+            let n = slot.len() as u32;
+            slot.entry(k).or_insert(n);
+        }
+    }
+    let mut keys: Vec<Key> = vec![FRESH; slot.len()];
+    // (a cycle: the key's place, the read it writes back and the write)
+    let mut found: Vec<(u32, u64, u64)> = Vec::new();
+    if !slot.is_empty() {
+        let mut sent: Vec<(&Record, u32)> = records
             .iter()
-            .filter(|r| {
-                !r.is_error()
-                    && (r.kind == "GetObject" || writes_back(r))
-                    && at(r).is_some_and(|k| of_key.contains_key(&k))
-            })
+            .filter(|r| !r.is_error() && (r.kind == "GetObject" || writes_back(r)))
+            .filter_map(|r| Some((r, *slot.get(&at(r)?)?)))
             .collect();
-        sent.sort_by_key(|r| (crate::profile::start_us(r), r.id));
-        for r in sent {
-            let get = r.kind == "GetObject";
-            let Some(key) = at(r).and_then(|k| of_key.get_mut(&k)) else {
-                continue;
-            };
-            if get {
+        sent.sort_by_key(|(r, _)| (crate::profile::start_us(r), r.id));
+        for (r, i) in sent {
+            let key = &mut keys[i as usize];
+            if r.kind == "GetObject" {
                 if header(r, "range").is_none() {
                     let n = readers.len() as u32;
                     let who = *readers
                         .entry((writer(r), sonde_proxy::callers::caller(r)))
                         .or_insert(n);
-                    saw(&mut key.reader, &mut key.readers, who);
+                    saw(&mut key.reader, &mut key.flags, READERS, who);
                     // a read while another waits for its write: whoever
                     // sent them, two cycles of the key overlap
-                    if let Some((before, _)) = key.read {
-                        key.interleaved = true;
-                        key.earlier.get_or_insert(before);
+                    if key.read != NONE {
+                        key.flags |= INTERLEAVED;
+                        if key.earlier == NONE {
+                            key.earlier = key.read;
+                        }
                     }
-                    key.read = Some((r.id, crate::profile::end_us(r)));
+                    key.read = r.id;
+                    key.read_end = crate::profile::end_us(r);
                 }
                 continue;
             }
             let n = writers.len() as u32;
             let who = *writers.entry(writer(r)).or_insert(n);
-            saw(&mut key.writer, &mut key.writers, who);
+            saw(&mut key.writer, &mut key.flags, WRITERS, who);
             // (a copy's conditions on its source, `x-amz-copy-source-if-*`,
             // are not on what it writes over)
             // (the earliest read waiting is the one it writes back, as far as
             // the run tells; the later stays for the next write)
-            let read = match key.earlier.take() {
-                Some(got) => Some((got, i64::MIN)),
-                None => key.read.take(),
+            let read = if key.earlier != NONE {
+                Some((std::mem::replace(&mut key.earlier, NONE), i64::MIN))
+            } else if key.read != NONE {
+                Some((std::mem::replace(&mut key.read, NONE), key.read_end))
+            } else {
+                None
             };
             if let Some((got, ended)) = read
                 && header(r, "if-match").is_none()
@@ -119,25 +134,34 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             {
                 // reads of it from two places since its last write, or the
                 // write sent before the read it writes back ended
-                if key.readers || crate::profile::start_us(r) < ended {
-                    key.interleaved = true;
+                if key.flags & READERS != 0 || crate::profile::start_us(r) < ended {
+                    key.flags |= INTERLEAVED;
                 }
-                key.ids.extend([got, r.id]);
+                found.push((i, got, r.id));
             }
-            if key.read.is_none() {
-                key.reader = None;
-                key.readers = false;
+            if key.read == NONE {
+                key.reader = NOBODY;
+                key.flags &= !READERS;
             }
         }
     }
-    let mut cycles: Vec<(String, Vec<u64>, bool)> = of_key
-        .into_iter()
-        .filter(|(_, key)| !key.ids.is_empty())
-        .map(|((b, k), key)| {
-            let several = key.interleaved || key.writers;
-            (format!("{b}/{k}"), key.ids, several)
-        })
-        .collect();
+    // each key's cycles, together
+    found.sort_unstable_by_key(|c| c.0);
+    let mut names: Vec<Option<(&str, &str)>> = vec![None; keys.len()];
+    if !found.is_empty() {
+        for (k, i) in &slot {
+            names[*i as usize] = Some(*k);
+        }
+    }
+    drop(slot);
+    let mut cycles: Vec<(String, Vec<u64>, bool)> = Vec::new();
+    for group in found.chunk_by(|a, b| a.0 == b.0) {
+        let i = group[0].0 as usize;
+        let Some((b, k)) = names[i] else { continue };
+        let several = keys[i].flags & (INTERLEAVED | WRITERS) != 0;
+        let ids = group.iter().flat_map(|c| [c.1, c.2]).collect();
+        cycles.push((format!("{b}/{k}"), ids, several));
+    }
     let n: usize = cycles.iter().map(|c| c.1.len() / 2).sum();
     if n >= ctx.at(3, 1) {
         // the key with more than one writer first, then the most written back
