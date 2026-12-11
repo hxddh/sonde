@@ -3,7 +3,9 @@
 # machine's desktop target (GTK on Linux, under a virtual display when there
 # is none; AppKit on macOS; Win32 on Windows). Fresh config and data; PNGs in
 # app/shots (or $SONDE_SHOTS). SHOTS_FILTER="shots wide" or "part 1": those
-# variants only (CI runs them side by side).
+# variants only (CI's macOS and Windows tours run their halves side by side;
+# Linux's runs the four variants one after another, on one build). The walk
+# is tests/tour.ts's, which tests/layout.test.tsx walks too.
 set -eu
 cd "$(dirname "$0")/../app"
 tmp="$(mktemp -d)"

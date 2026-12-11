@@ -87,9 +87,9 @@ Every size, count and duration in text comes from `sonde-fmt`, tested with the a
 `scrubCommand` (`command.ts`), both tested against `tests/scrub-corpus.json`, and each against the other's outputs
 there: a value one hides the other must not show.
 
-What holds a release is CI's decisive jobs, not the whole run: `ci.yml`'s `decisive` job ends once they all have, and
-the release takes the run then, the macOS and Windows tours and UI tests and the timed jobs (nightly and by hand only)
-informing (`scripts/release-wait.sh`, [CONTRIBUTING](../../CONTRIBUTING.md#releasing)).
+What holds a release is CI's decisive jobs, not the whole run: the `needs` of `ci.yml`'s `decisive` job, said there
+alone (`scripts/decisive-jobs.py` reads them). The release takes main's run of its commit once that job is green, and
+every other job informs (`scripts/release-wait.sh`, [CONTRIBUTING](../../CONTRIBUTING.md#releasing)).
 
 ## The app
 

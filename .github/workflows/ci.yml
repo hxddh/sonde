@@ -1,14 +1,17 @@
 name: CI
 
-# One run per change: a pull request's, then main's once merged. Main's
-# run, the nightly (the schedule) and one by hand build everything a
-# release ships (release.yml publishes main's). A pull request's builds
-# Linux x86_64. Linux's UI tests and tour run on every change and hold a
-# release; macOS's and Windows' run on the nightly and by hand only (on any
-# branch: Actions › CI › Run workflow), as do what is too slow for every
-# change (timed, ui-perf): they inform. The `decisive` job ends once every
-# job that holds a release has (scripts/release-wait.sh). A Dependabot
-# update's run is a pull request's like any other.
+# One run per change: a pull request's, then main's once merged. What holds a
+# release is said once: the `needs` of the `decisive` job at the end (a
+# release takes main's run of its commit once that job is green:
+# scripts/release-wait.sh). A pull request runs that same set, so main is
+# green by construction, but for the macOS and Windows unit tests (main's
+# pushes, the nightly and by hand) and builds Linux x86_64 alone; main's run,
+# the nightly and one by hand build everything a release ships. What reaches
+# a service that may not answer (the advisory database, Maven Central, MinIO
+# built from its source) and what is too slow for every change (timed,
+# ui-perf, the macOS and Windows UI tests) run on the nightly and by hand, and
+# inform; so does the tour (its pictures are a record, not a gate), on main's
+# pushes too. A Dependabot update's run is a pull request's like any other.
 on:
   pull_request:
   push:
@@ -54,11 +57,8 @@ jobs:
       - run: cd app && nsh check
       - name: Tables fit where they are shown; every word in every language
         run: python3 scripts/lint-layout.py && python3 scripts/lint-kit.py && python3 scripts/check-locales.py && python3 scripts/lint-charts.py
-      - name: The README's pictures are the tour's approved ones; the action named at this major
-        run: |
-          python3 -m venv "$RUNNER_TEMP/img"
-          "$RUNNER_TEMP/img/bin/python" -m pip install -q pillow
-          "$RUNNER_TEMP/img/bin/python" scripts/check-readme-images.py
+      - name: The README's pictures are there; the action named at this major
+        run: python3 scripts/check-readme-images.py
       - name: nsh build reports no warnings
         run: |
           set -o pipefail
@@ -81,16 +81,17 @@ jobs:
           cargo check --workspace --all-targets --locked
 
   unit:
+    # Linux's, on every change
     strategy:
-      fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26, windows-latest]
+        os: [ubuntu-24.04]
+    name: unit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # a test that hangs fails the job, not the hours after it
     timeout-minutes: 60
     defaults:
       run: { shell: bash }
-    steps:
+    steps: &unit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       # the debug build of the workspace: saved here, read by action and record
@@ -103,11 +104,28 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 scripts/gen-probe-docs.py --check
 
+  unit-desktops:
+    # macOS's and Windows': main's pushes, the nightly and by hand, not a pull request's (their runners are the ones
+    # that queue). They hold a release as Linux's do; on a pull request the `decisive` job takes them as skipped.
+    if: ${{ github.event_name != 'pull_request' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-latest]
+    name: unit (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run: { shell: bash }
+    steps: *unit
+
   fixes:
     # the fix code sonde prints, held to compile: every snippet of every
     # language against its SDK at the versions tools/fix-check pins, and the
     # ones whose meaning matters run (crates/analysis/tests/fix_code.rs). The
-    # unit job parses them wherever it runs; here nothing may be passed over.
+    # unit job parses them wherever it runs; here nothing may be passed over,
+    # but Java's compile against its SDK, which needs Maven Central (the
+    # `java` job's, nightly): Java's fixes are still parsed here, by javac.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -121,35 +139,64 @@ jobs:
         with: { node-version: "24", cache: npm, cache-dependency-path: tools/fix-check/node/package-lock.json }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: tools/fix-check/go/go.mod, cache-dependency-path: tools/fix-check/go/go.sum }
+      # (a JDK for javac's parse of the Java fixes: the runner's own, no download)
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: "17" }
-      # Maven's repository, and the one before when a pom changed: a new SDK
-      # is fetched alone, not every plugin again from a Central that answers
-      # a burst with 429 (D-395)
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2/repository
-          key: maven-fixes-${{ hashFiles('tools/fix-check/java/pom.xml') }}
-          restore-keys: maven-fixes-
       - name: The SDKs the fixes are compiled against (the test itself reaches no network)
-        # a registry that stalls is given up on and asked again, and says why:
-        # Maven waited 5½ minutes on Central and printed only its last error
+        # a registry that stalls is given up on and asked again, and says why
         timeout-minutes: 20
-        # (a plugin named by its coordinates, not its prefix, and no prefix
-        # files: neither asks Central for metadata, the requests it answered
-        # with 429 when its cache was gone)
-        env:
-          MAVEN_ARGS: -B -ntp -Daether.connector.connectTimeout=20000 -Daether.connector.requestTimeout=60000 -Daether.remoteRepositoryFilter.prefixes=false
         run: |
           retry() { for n in 1 2 3; do "$@" && return; echo "::warning::$* failed (try $n of 3)"; sleep $((n * 20)); done; return 1; }
           retry pip install "$(grep '^boto3==' .github/requirements.txt)"
           (cd tools/fix-check/go && retry go mod download)
-          (cd tools/fix-check/java && retry mvn org.apache.maven.plugins:maven-dependency-plugin:go-offline org.apache.maven.plugins:maven-dependency-plugin:build-classpath)
           (cd tools/fix-check/node && retry npm ci)
           (cd tools/fix-check/rust && retry cargo fetch --locked)
-      - name: Every fix compiles against its SDK, and does what it says
+      - name: Every fix compiles against its SDK, and does what it says (Java's against its SDK nightly)
         env: { SONDE_FIXES_STRICT: "1" }
-        run: cargo test --locked -p sonde-analysis --test fix_code -- --nocapture
+        run: cargo test --locked -p sonde-analysis --test fix_code -- --nocapture --skip every_java_fix_compiles_against_the_sdk
+
+  java:
+    # what needs Maven Central, off the decisive path (it answered bursts with 429, D-395): the Java fixes compiled
+    # against their SDK (as `fixes` holds the other languages'), and the Java smoke program run through sonde (as
+    # `record` runs the others). The nightly and by hand; a failure is the nightly's red, and holds no release.
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    name: java (nightly)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      AWS_ACCESS_KEY_ID: rustfsadmin
+      AWS_SECRET_ACCESS_KEY: rustfsadmin
+      # (a plugin named by its coordinates, not its prefix, and no prefix files: neither asks Central for metadata)
+      MAVEN_ARGS: -B -ntp -Daether.connector.connectTimeout=20000 -Daether.connector.requestTimeout=60000 -Daether.remoteRepositoryFilter.prefixes=false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { shared-key: debug, save-if: false }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "17" }
+      # Maven's repository, and the one before when a pom changed: a new SDK is fetched alone
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-java-${{ hashFiles('tools/fix-check/java/pom.xml', 'tools/sdk-smoke/java/pom.xml') }}
+          restore-keys: maven-java-
+      - name: The Java SDK's jars
+        timeout-minutes: 20
+        run: |
+          retry() { for n in 1 2 3; do "$@" && return; echo "::warning::$* failed (try $n of 3)"; sleep $((n * 20)); done; return 1; }
+          (cd tools/fix-check/java && retry mvn org.apache.maven.plugins:maven-dependency-plugin:go-offline org.apache.maven.plugins:maven-dependency-plugin:build-classpath)
+          (cd tools/sdk-smoke/java && retry mvn compile)
+      - name: Every Java fix compiles against its SDK
+        env: { SONDE_FIXES_STRICT: "1" }
+        run: cargo test --locked -p sonde-analysis --test fix_code -- --nocapture every_java_fix_compiles_against_the_sdk
+      - name: Start RustFS
+        run: |
+          docker compose -f tests/integration/docker-compose.yml --profile rustfs up -d rustfs
+          until curl -s -o /dev/null -m 2 http://127.0.0.1:9100; do sleep 2; done
+      - run: cargo build -p sonde-cli
+      - name: The Java smoke program through sonde run
+        run: scripts/sdk-smoke.sh --url http://127.0.0.1:9100 -- java
 
   budgets:
     # runs of any size, held (optimised, as released): each test's
@@ -221,15 +268,17 @@ jobs:
           grep -h "PERF " perf.log | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY" || true
 
   supply:
-    # what sonde is built from: the licences, advisories and sources of its
-    # crates, and the Java hook it injects, rebuilt from source byte for byte
+    # what sonde is built from: the licences, sources and bans of its crates
+    # (what the commit decides; the advisories, which a database decides any
+    # day, are the `advisories` job's), and the Java hook it injects, rebuilt
+    # from source byte for byte
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with: { tool: cargo-deny@0.22.1 }
-      - name: Licences, advisories, sources and bans (deny.toml)
-        run: cargo deny --locked check
+      - name: Licences, sources and bans (deny.toml)
+        run: cargo deny --locked check licenses bans sources
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: "21" }
       - name: The committed callers hook is what hooks/java builds
@@ -239,6 +288,18 @@ jobs:
             echo "::error title=Callers hook::crates/proxy/src/hooks/*.jar differ from what hooks/java/build.sh makes of hooks/java/src: run it and commit the jars"
             exit 1
           }
+
+  advisories:
+    # RUSTSEC's advisories against Cargo.lock: the nightly and by hand. A new advisory is news about a crate, not
+    # about a change: it turns the nightly red (seen the next morning) and holds no release or pull request.
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with: { tool: cargo-deny@0.22.1 }
+      - name: Advisories (deny.toml)
+        run: cargo deny --locked check advisories
 
   action:
     # the GitHub Action (action.yml): its scripts linted and run against
@@ -253,7 +314,7 @@ jobs:
         run: |
           pip install -r .github/requirements.txt
           python3 -c "import yaml; a = yaml.safe_load(open('action.yml')); assert a['runs']['using'] == 'composite'"
-          shellcheck action/*.sh install.sh scripts/release-wait*.sh scripts/changelog-section*.sh scripts/check-stripped*.sh
+          shellcheck action/*.sh install.sh scripts/release-wait*.sh scripts/changelog-section*.sh scripts/check-stripped*.sh scripts/check.sh
           actionlint
       - run: bash action/test.sh
       - run: bash scripts/release-wait.test.sh
@@ -281,29 +342,37 @@ jobs:
         run: test "$PASSED" = true && test -f "$RUN" && test -n "$REPORT"
 
   integration:
-    # Ceph RGW and RustFS together; MinIO beside them (built from its source)
-    strategy:
-      fail-fast: false
-      matrix:
-        stores: ["ceph rustfs", "minio"]
-    name: integration (${{ matrix.stores }})
+    # Ceph RGW and RustFS together, every change (their images are pulled, not built)
+    name: integration (ceph rustfs)
     runs-on: ubuntu-24.04
-    steps:
+    env: { STORES: "ceph rustfs" }
+    steps: &integration
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { shared-key: integration, save-if: "${{ github.ref == 'refs/heads/main' && matrix.stores == 'ceph rustfs' }}", workspaces: ". -> target\ntools/gen-slatedb -> target" }
+        with: { shared-key: integration, save-if: "${{ github.ref == 'refs/heads/main' && env.STORES == 'ceph rustfs' }}", workspaces: ". -> target\ntools/gen-slatedb -> target" }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.14", cache: pip, cache-dependency-path: .github/requirements.txt }
       - run: pip install -r .github/requirements.txt
-      - run: scripts/integration.sh ${{ matrix.stores }}
+      # (each store its own word)
+      - run: read -ra stores <<<"$STORES" && scripts/integration.sh "${stores[@]}"
       - if: failure()
         run: docker compose -f tests/integration/docker-compose.yml logs --tail 200
 
+  minio:
+    # MinIO, built from its source (a download and a build that are the network's, not the change's): the nightly
+    # and by hand; it informs
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    name: minio (nightly)
+    runs-on: ubuntu-24.04
+    env: { STORES: minio }
+    steps: *integration
+
   record:
-    # sonde run with four AWS SDKs, the AWS CLI (the runner's v2, and its
-    # image through `run -- docker run`), polars, DuckDB and one --tls pass against
-    # RustFS, the proxy's overhead, and the boto3 fixes sonde prints run under it
+    # sonde run with three AWS SDKs (Java's, which needs Maven Central, is the
+    # `java` job's), the AWS CLI (the runner's v2, and its image through
+    # `run -- docker run`), polars, DuckDB and one --tls pass against RustFS,
+    # the proxy's overhead, and the boto3 fixes sonde prints run under it
     runs-on: ubuntu-24.04
     env:
       AWS_ACCESS_KEY_ID: rustfsadmin
@@ -319,13 +388,6 @@ jobs:
         with: { node-version: "24" }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: tools/sdk-smoke/go/go.mod, cache-dependency-path: tools/sdk-smoke/go/go.sum }
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with: { distribution: temurin, java-version: "17" }
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2/repository
-          key: maven-smoke-${{ hashFiles('tools/sdk-smoke/java/pom.xml') }}
-          restore-keys: maven-smoke-
       - run: pip install -r .github/requirements.txt
       - name: Start RustFS
         run: |
@@ -336,8 +398,8 @@ jobs:
         env: { SONDE_BOTO3: "1" }
         run: cargo test -p sonde-cli --test boto3_fixes
       - name: The smoke programs through sonde run
-        env: { SMOKE_RUNS: runs, MAVEN_ARGS: -Daether.remoteRepositoryFilter.prefixes=false }
-        run: scripts/sdk-smoke.sh --url http://127.0.0.1:9100
+        env: { SMOKE_RUNS: runs }
+        run: scripts/sdk-smoke.sh --url http://127.0.0.1:9100 -- python node go aws polars duckdb tls docker
       - name: Proxy overhead
         env: { OVERHEAD_URL: "http://127.0.0.1:9100", OVERHEAD_BUCKET: sonde-smoke }
         run: cargo run --release -p sonde-proxy --example overhead
@@ -346,11 +408,14 @@ jobs:
         with: { name: sdk-runs, path: "runs/*.sonde", if-no-files-found: ignore }
 
   ui:
-    # the app's tests, headless (scripts/ui-tests.sh), on Linux: every change, and a release is held by them
+    # the app's tests, headless (scripts/ui-tests.sh), on Linux: every change, and a release is held by them. Among
+    # them the layout tests (tests/layout.test.tsx): the tour's every stop, wide and least, English and Chinese, held
+    # to fit (in the window, no text cut that is not marked to be, no buttons over each other, charts with room)
     name: ui (linux)
     runs-on: ubuntu-24.04
-    # (a test that hangs fails the job, not the hours after it: the app's build and its tests take about 15 minutes)
-    timeout-minutes: 45
+    # (a test that hangs fails the job, not the hours after it: the app's build and its tests took about 15 minutes
+    # before the layout tests' four tours)
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -391,21 +456,16 @@ jobs:
       - run: scripts/ui-tests.sh
 
   shots:
-    # the app on a real window, GTK under Xvfb: every place, wide and at the least size, light and dark, English and
-    # Chinese, kept as an artifact, the visual record of each build. Every change; a release is held by it and by its
-    # pictures (shots-check). Its variants run side by side, a job each.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { part: wide, filter: shots wide }
-          - { part: min, filter: shots min }
-          - { part: dark, filter: shots dark }
-          - { part: zh, filter: shots zh }
-    name: shots (linux, ${{ matrix.part }})
+    # the tour (scripts/shots.sh): the app on a real window, GTK under Xvfb, every place, wide and at the least size,
+    # light and dark, English and Chinese, kept as the sonde-shots-linux artifact: the visual record of each build,
+    # with a report of what changed since main's run before (shots-report). Main's pushes, the nightly and by hand
+    # (on any branch: Actions › CI › Run workflow), never a pull request's; it holds nothing (what a screen must hold
+    # is tests/layout.test.tsx's, in ui). Its four variants one after another, on one build.
+    if: ${{ github.event_name != 'pull_request' }}
+    name: shots (linux)
     runs-on: ubuntu-24.04
-    # (a variant takes about 10 minutes, its build included; one hung for six hours once)
-    timeout-minutes: 30
+    # (the build, then four variants of about five minutes each; one hung for six hours once)
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -435,21 +495,20 @@ jobs:
       - uses: ./.github/actions/nsh
       - name: Screenshots
         env:
-          SHOTS_FILTER: ${{ matrix.filter }}
           # software GL on AMD EPYC runners drew the Capacity screen blank at 256-bit vectors (Intel runners never)
           LP_NATIVE_VECTOR_WIDTH: "128"
         run: scripts/shots.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: sonde-shots-linux-part-${{ matrix.part }}
+          name: sonde-shots-linux-part-all
           path: app/shots/*.png
           if-no-files-found: warn
 
   shots-desktops:
     # the tour on AppKit and Win32, in two halves each: the nightly and by hand (on any branch: Actions › CI › Run
     # workflow, the way to see a pull request's pictures there before it merges), never a pull request's or a push's
-    # (the tours were half of CI's minutes). They inform and do not hold a release (scripts/release-wait.sh).
+    # (the tours were half of CI's minutes). A record; they hold nothing.
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
@@ -488,21 +547,18 @@ jobs:
           path: app/shots/*.png
           if-no-files-found: warn
 
-  shots-check:
-    # the tour gates a merge: Linux's pictures, its variants' together (the sonde-shots-linux artifact), against the
-    # last green run of this workflow on the default branch, in the job summary with before | after | difference
-    # images; a screen that changed (past 0.5% of its pixels, font smoothing aside) or is new must match the picture
-    # approved for it in app/shots.approved.json, or the job fails. Approving is committing that file
-    # (scripts/shots-diff.py approve, on this run's sonde-shots-<platform> artifact). An approved screen the tour did
-    # not take fails it too: a variant that failed or was cancelled is no pass here. It needs Linux's tour alone: it
-    # never waits for another platform's.
+  shots-report:
+    # what the tour's pictures changed, against main's run before that kept this platform's (before | after |
+    # difference images in the summary and the sonde-shots-diff-<platform> artifact), and whether the README's
+    # pictures are still this tour's (scripts/check-readme-images.py --against). Said, never failed: a screen is
+    # held by the layout tests, not by its pixels. The pictures of a platform's parts together: sonde-shots-<platform>.
     needs: shots
     if: ${{ !cancelled() && needs.shots.result != 'skipped' }}
-    name: shots-check (linux)
+    name: shots-report (linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     env: { PLATFORM: linux }
-    steps: &shots-check
+    steps: &shots-report
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -514,31 +570,29 @@ jobs:
           name: sonde-shots-${{ env.PLATFORM }}
           path: app/shots/*.png
           if-no-files-found: warn
-      - name: Screens against the last green run, held to the approved ones
+      - name: Screens against main's run before; the README's pictures
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.repository.default_branch }}
+          RUN: ${{ github.run_id }}
         run: |
           mkdir -p shots-before app/shots
-          # the newest green run on the default branch that kept this platform's pictures (macOS's and Windows' are
-          # the nightly's, or a run by hand): a push's, the nightly's or one by hand, of this repository, never a
-          # pull request's (a fork's branch may be called main too; as scripts/release-wait.sh takes a run)
+          # the newest run before this one on the default branch that kept this platform's pictures, green or not
+          # (they are a record): a push's, the nightly's or one by hand, of this repository, never a pull request's
           found=
-          for prev in $(gh api "repos/$REPO/actions/workflows/ci.yml/runs?status=success&branch=$BRANCH&per_page=30" --jq \
-            '.workflow_runs[] | select((.event == "push" or .event == "schedule" or .event == "workflow_dispatch") and .head_repository.full_name == env.REPO) | .id' || true); do
+          for prev in $(gh api "repos/$REPO/actions/workflows/ci.yml/runs?status=completed&branch=$BRANCH&per_page=30" --jq \
+            '.workflow_runs[] | select((.event == "push" or .event == "schedule" or .event == "workflow_dispatch") and .head_repository.full_name == env.REPO and (.id | tostring) != env.RUN) | .id' || true); do
             if gh run download "$prev" -R "$REPO" -n "sonde-shots-$PLATFORM" -D shots-before 2>/dev/null; then found=$prev; break; fi
           done
-          [ -n "$found" ] && echo "against run $found" || echo "no green run with $PLATFORM's screenshots to compare with: every screen is held to the approved ones"
+          [ -n "$found" ] && echo "against run $found" || echo "no run before with $PLATFORM's pictures: every screen is new"
           python3 -m venv "$RUNNER_TEMP/diff"
           "$RUNNER_TEMP/diff/bin/python" -m pip install -q pillow
-          status=0
-          "$RUNNER_TEMP/diff/bin/python" scripts/shots-diff.py shots-before app/shots shots-diff --approved app/shots.approved.json --platform "$PLATFORM" > shots-report.md || status=$?
-          cat shots-report.md >> "$GITHUB_STEP_SUMMARY"
-          if [ "$status" != 0 ]; then
-            echo "::error title=Screenshots::a screen changed and is not approved, or an approved one was not taken: see the job summary and the sonde-shots-diff-$PLATFORM artifact; approve with scripts/shots-diff.py approve"
+          "$RUNNER_TEMP/diff/bin/python" scripts/shots-diff.py shots-before app/shots shots-diff > shots-report.md || true
+          if [ "$PLATFORM" = linux ]; then
+            { echo; echo '### The README'"'"'s pictures'; echo; echo '```'; "$RUNNER_TEMP/diff/bin/python" scripts/check-readme-images.py --against app/shots || true; echo '```'; } >> shots-report.md
           fi
-          exit "$status"
+          cat shots-report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -546,27 +600,26 @@ jobs:
           path: shots-diff/*.png
           if-no-files-found: ignore
 
-  shots-check-desktops:
-    # macOS's and Windows' pictures, as shots-check holds Linux's: each platform once its own tour has ended. A
-    # platform with no approved pictures is reported, not held; they inform and do not hold a release.
+  shots-report-desktops:
+    # macOS's and Windows' pictures, as shots-report says Linux's: each platform once its own tour has ended
     needs: shots-desktops
     if: ${{ !cancelled() && needs.shots-desktops.result != 'skipped' }}
     strategy:
       fail-fast: false
       matrix:
         name: [macos, windows]
-    name: shots-check (${{ matrix.name }})
+    name: shots-report (${{ matrix.name }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     env: { PLATFORM: "${{ matrix.name }}" }
-    steps: *shots-check
+    steps: *shots-report
 
   decisive:
-    # what holds a release, in one job: it ends once every job it needs has, and is green only when each is.
-    # scripts/release-wait.sh takes a run still going (its informational jobs at work) once this is green, and
-    # scripts/release-wait.test.sh holds its needs to every job release-wait.sh does not call informational: a new
-    # job is added here.
-    needs: [lint, msrv, unit, fixes, budgets, supply, action, integration, record, ui, shots, shots-check, build]
+    # What holds a release, said here and nowhere else: the jobs it needs (scripts/decisive-jobs.py reads them for
+    # scripts/release-wait.sh, which takes main's run of a commit once this job is green, its other jobs at work or
+    # not). It ends once every job it needs has, and is green only when each is green, or skipped on a pull request
+    # by design (unit-desktops runs on main's pushes, the nightly and by hand). A job not named here informs.
+    needs: [lint, msrv, unit, unit-desktops, fixes, budgets, supply, action, integration, record, ui, build]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -574,8 +627,10 @@ jobs:
       - name: Every decisive job green
         env:
           NEEDS: ${{ toJSON(needs) }}
+          # (a pull request skips what runs on main alone; anywhere else a decisive job skipped is a run cut short)
+          SKIP_OK: ${{ github.event_name == 'pull_request' }}
         run: |
-          red=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<<"$NEEDS")
+          red=$(jq -r --argjson skip "$SKIP_OK" 'to_entries[] | select(.value.result != "success" and ($skip and .value.result == "skipped" | not)) | "\(.key): \(.value.result)"' <<<"$NEEDS")
           if [ -n "$red" ]; then
             echo "::error title=Decisive jobs::not green: $(paste -sd, - <<<"$red")"
             exit 1
