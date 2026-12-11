@@ -28,48 +28,72 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let total = ctx.total;
     // a key read and then written back with no condition (If-Match): a write
     // by another between the read and this one is lost
+    // (one of these for each key written back, a lake's every file: kept
+    // small, who read and wrote it as places in `who`)
     #[derive(Default)]
-    struct Key<'r> {
+    struct Key {
         /// The read of it since its last write, and when it ended.
         read: Option<(u64, i64)>,
-        /// Who read it since its last write, and from where in the code.
-        readers: HashSet<((Option<&'r str>, Option<&'r str>), Option<String>)>,
+        /// Who read it since its last write, and from where in the code
+        /// (`who`'s); `readers`: more than one did.
+        reader: Option<u32>,
+        readers: bool,
         /// The cycles found, the records taken as they were sent.
         ids: Vec<u64>,
-        /// Its writes' writers.
-        writers: HashSet<(Option<&'r str>, Option<&'r str>)>,
+        /// Who wrote it (`who`'s); `writers`: more than one did.
+        writer: Option<u32>,
+        writers: bool,
         /// A cycle of it overlapped another, or a read came between another
         /// read and its write.
         interleaved: bool,
     }
+    /// A second one seen is "more than one".
+    fn saw(one: &mut Option<u32>, many: &mut bool, who: u32) {
+        match one {
+            Some(w) if *w != who => *many = true,
+            Some(_) => {}
+            None => *one = Some(who),
+        }
+    }
+    fn at(r: &Record) -> Option<(&str, &str)> {
+        Some((r.bucket.as_deref()?, r.key.as_deref()?))
+    }
+    let mut readers: HashMap<((Option<&str>, Option<&str>), Option<String>), u32> = HashMap::new();
+    let mut writers: HashMap<(Option<&str>, Option<&str>), u32> = HashMap::new();
     let mut of_key: HashMap<(&str, &str), Key> = records
         .iter()
         .filter(|r| writes_back(r) && !r.is_error())
         .filter_map(|r| Some(((r.bucket.as_deref()?, r.key.as_deref()?), Key::default())))
         .collect();
     if !of_key.is_empty() {
-        let mut sent: Vec<&Record> = records.iter().filter(|r| !r.is_error()).collect();
+        let mut sent: Vec<&Record> = records
+            .iter()
+            .filter(|r| {
+                !r.is_error()
+                    && (r.kind == "GetObject" || writes_back(r))
+                    && at(r).is_some_and(|k| of_key.contains_key(&k))
+            })
+            .collect();
         sent.sort_by_key(|r| (crate::profile::start_us(r), r.id));
         for r in sent {
             let get = r.kind == "GetObject";
-            if !get && !writes_back(r) {
-                continue;
-            }
-            let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
-                continue;
-            };
-            let Some(key) = of_key.get_mut(&(b, k)) else {
+            let Some(key) = at(r).and_then(|k| of_key.get_mut(&k)) else {
                 continue;
             };
             if get {
                 if header(r, "range").is_none() {
-                    key.readers
-                        .insert((writer(r), sonde_proxy::callers::caller(r)));
+                    let n = readers.len() as u32;
+                    let who = *readers
+                        .entry((writer(r), sonde_proxy::callers::caller(r)))
+                        .or_insert(n);
+                    saw(&mut key.reader, &mut key.readers, who);
                     key.read = Some((r.id, crate::profile::end_us(r)));
                 }
                 continue;
             }
-            key.writers.insert(writer(r));
+            let n = writers.len() as u32;
+            let who = *writers.entry(writer(r)).or_insert(n);
+            saw(&mut key.writer, &mut key.writers, who);
             // (a copy's conditions on its source, `x-amz-copy-source-if-*`,
             // are not on what it writes over)
             if let Some((got, ended)) = key.read.take()
@@ -78,19 +102,20 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             {
                 // reads of it from two places since its last write, or the
                 // write sent before the read it writes back ended
-                if key.readers.len() > 1 || crate::profile::start_us(r) < ended {
+                if key.readers || crate::profile::start_us(r) < ended {
                     key.interleaved = true;
                 }
                 key.ids.extend([got, r.id]);
             }
-            key.readers.clear();
+            key.reader = None;
+            key.readers = false;
         }
     }
     let mut cycles: Vec<(String, Vec<u64>, bool)> = of_key
         .into_iter()
         .filter(|(_, key)| !key.ids.is_empty())
         .map(|((b, k), key)| {
-            let several = key.interleaved || key.writers.len() > 1;
+            let several = key.interleaved || key.writers;
             (format!("{b}/{k}"), key.ids, several)
         })
         .collect();
