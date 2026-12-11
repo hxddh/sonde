@@ -414,6 +414,18 @@ pub(crate) fn observations_at(
     finish(&ctx, out)
 }
 
+/// The kinds of finding about requests made again and again: each names
+/// first the caller of the program's own wrapper of the SDK's call, when
+/// the wrapper is in another file (`job.py:4 load_conf`, not
+/// `lib/store.py:4 get`), then the wrapper ([`sonde_proxy::callers::of_at`]).
+pub(crate) const REPEATED: &[&str] = &[
+    "obs.hot",
+    "obs.serial",
+    "obs.small",
+    "obs.deletes",
+    "obs.headget",
+];
+
 /// The findings of all detectors in order, the most telling first, each
 /// with its fixes, callers and engine.
 fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
@@ -446,7 +458,7 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
             // what is read again and written by the program itself after
             // its first read: its copy is kept until the write, not for
             // the run (a copy kept past it answers what the write replaced)
-            let rewritten = matches!(first.key, "obs.hot" | "obs.rangeagain")
+            let rewritten = matches!(first.key, "obs.hot" | "obs.hot.mixed" | "obs.rangeagain")
                 && written_after_first_read(
                     o.kept_ids
                         .iter()
@@ -456,7 +468,13 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
                 );
             o.fixes = crate::fixes::for_finding(first.key, of, rewritten);
         }
-        (o.callers, o.sdk) = sonde_proxy::callers::of(&rs);
+        // of requests made again and again, where to change it first: the
+        // caller of a wrapper in another file ([`REPEATED`]), then the wrapper
+        let repeated = o
+            .phrases
+            .first()
+            .is_some_and(|p| REPEATED.contains(&crate::profile::kind_of_phrase(p.key)));
+        (o.callers, o.sdk) = sonde_proxy::callers::of_at(&rs, repeated);
         // the engine's own setting, where its requests are an engine's
         let formats: Vec<(Option<Format>, usize)> = o
             .episodes
@@ -466,7 +484,17 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
             .collect();
         let engine = crate::engines::engine_of(&rs, &formats);
         crate::engines::apply(o, engine, &rs, records);
+        // requests one after another are a warning only with the change that
+        // sends them at once, in the language that sent them
+        if o.level == "warn"
+            && o.phrases.first().is_some_and(|p| p.key == "obs.serial")
+            && crate::fixes::for_sdk(&o.fixes, o.sdk.as_deref()).is_none()
+        {
+            o.level = "info";
+        }
     }
+    // (a warning made no warning goes after those still one)
+    out.sort_by_key(|o| o.level != "warn");
     out
 }
 

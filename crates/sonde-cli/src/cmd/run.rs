@@ -367,6 +367,8 @@ struct Ran {
     signal: Option<i32>,
     /// Against the program's run before (a run of its own, not a trial's).
     verdict: Option<sonde_analysis::fixloop::Verdict>,
+    /// Why the verdict is unclear, when its findings and its time disagree.
+    unclear: Option<String>,
 }
 
 pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> {
@@ -457,11 +459,25 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     let clean = run_once(s, a, None, &ctx).await?;
     let (file, code) = (clean.file.clone(), clean.code);
     if !trying {
-        // the program's own failure first: no verdict is read of it
+        // the program's own failure first: no verdict is read of it, and
+        // `--verdict` says so with a code of its own (36.0: the program's
+        // own 1 read as "worse"); its code is `show -f json`'s `run.exitCode`
         return Ok(match (clean.signal, clean.verdict) {
             (Some(15), _) => 143,
-            (None, Some(v)) if a.verdict && code == 0 => {
+            _ if a.verdict && code != 0 => {
+                eprintln!(
+                    "verdict: none, the program failed (exit {code}); sonde exits {}",
+                    sonde_analysis::fixloop::PROGRAM_FAILED
+                );
+                sonde_analysis::fixloop::PROGRAM_FAILED
+            }
+            (None, v) if a.verdict => {
+                // (no run of a program's own to compare: not told)
+                let v = v.unwrap_or(sonde_analysis::fixloop::Verdict::Unclear);
                 eprintln!("verdict: {} (exit {})", v.label(), v.exit_code());
+                if let Some(why) = &clean.unclear {
+                    eprintln!("  {why}");
+                }
                 v.exit_code()
             }
             _ => code,
@@ -979,6 +995,7 @@ async fn run_once(
         eprintln!("sonde: {lost}");
     }
     let mut verdict = None;
+    let mut unclear = None;
     if under.is_none() {
         // read before it is put in its place: this run's, whatever another does
         let mut run = RunFile::open_lean(&started.path).map_err(|e| anyhow::anyhow!(e))?;
@@ -1015,6 +1032,9 @@ async fn run_once(
             })
             .flatten();
         verdict = Some(sonde_analysis::fixloop::verdict(since.as_ref()));
+        unclear = since
+            .as_ref()
+            .and_then(sonde_analysis::fixloop::unclear_why);
         // a trial's clean run: its head line, then the verdicts (its plan
         // is `show`'s); a run again: what changed
         print_summary_of(
@@ -1092,6 +1112,7 @@ async fn run_once(
         wall_ms,
         signal,
         verdict,
+        unclear,
     })
 }
 

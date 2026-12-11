@@ -247,6 +247,14 @@
         "programMs": {
           "type": "number",
           "description": "The program's time from its start to its exit, in ms. Absent as programStart is."
+        },
+        "exitCode": {
+          "type": "integer",
+          "description": "The program's exit code, when sonde ran it and saw it end (`sonde run`, the app); 128 + signal for one ended by a signal. Absent for an import, a replay, `--listen`, a run whose end was not seen (36.0)."
+        },
+        "empty": {
+          "type": "boolean",
+          "description": "Nothing reached sonde: the run recorded no request. Absent otherwise (36.0)."
         }
       },
       "required": [

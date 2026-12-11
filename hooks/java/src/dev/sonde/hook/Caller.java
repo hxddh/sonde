@@ -1,7 +1,8 @@
 // sonde: the AWS SDK for Java 2 interceptor (a global one, from
 // software/amazon/awssdk/global/handlers/execution.interceptors) that adds
 // x-sonde-caller: <file>:<line> <method> to each request to sonde, before it
-// is signed: the first frame of the program's own code. sonde reads it and
+// is signed: the first frame of the program's own code, then " < " and the own
+// frame that called it when that one is in another file. sonde reads it and
 // never forwards it to the store.
 package dev.sonde.hook;
 
@@ -79,23 +80,42 @@ public final class Caller implements ExecutionInterceptor {
         return true;
     }
 
-    // the first frame of the program's own code, as its source file under its package
+    // the first frame of the program's own code, as its source file under its
+    // package; then " < " and the own frame that called it when that one is in
+    // another file (a wrapper's caller)
     static String place() {
+        StackTraceElement first = null;
         for (StackTraceElement f : new Throwable().getStackTrace()) {
-            String cls = f.getClassName();
-            if (!ours(cls) || f.getLineNumber() < 0) {
+            if (!ours(f.getClassName()) || f.getLineNumber() < 0) {
                 continue;
             }
-            int dot = cls.lastIndexOf('.');
-            String dir = dot < 0 ? "" : cls.substring(0, dot).replace('.', '/') + "/";
-            String file = f.getFileName() != null ? f.getFileName() : cls.substring(dot + 1) + ".java";
-            String s = dir + file + ":" + f.getLineNumber() + " " + f.getMethodName();
-            StringBuilder b = new StringBuilder();
-            for (char c : s.toCharArray()) {
-                b.append(c >= 0x20 && c < 0x7f ? c : '?');
+            if (first == null) {
+                first = f;
+                continue;
             }
-            return b.length() > 200 ? b.substring(0, 200) : b.toString();
+            return fileOf(f).equals(fileOf(first)) ? shown(first) : shown(first) + " < " + shown(f);
         }
-        return null;
+        return first == null ? null : shown(first);
+    }
+
+    private static String fileOf(StackTraceElement f) {
+        String cls = f.getClassName();
+        int dot = cls.lastIndexOf('.');
+        String dir = dot < 0 ? "" : cls.substring(0, dot).replace('.', '/') + "/";
+        String name = cls.substring(dot + 1);
+        int inner = name.indexOf('$');
+        if (inner >= 0) {
+            name = name.substring(0, inner);
+        }
+        return dir + (f.getFileName() != null ? f.getFileName() : name + ".java");
+    }
+
+    private static String shown(StackTraceElement f) {
+        String s = fileOf(f) + ":" + f.getLineNumber() + " " + f.getMethodName();
+        StringBuilder b = new StringBuilder();
+        for (char c : s.toCharArray()) {
+            b.append(c >= 0x20 && c < 0x7f ? c : '?');
+        }
+        return b.length() > 200 ? b.substring(0, 200) : b.toString();
     }
 }

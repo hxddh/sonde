@@ -464,6 +464,9 @@ pub(super) fn time_moved(c: &RunChange) -> String {
         if c.within_noise {
             t.push_str(": within noise");
         }
+    } else if c.within_noise {
+        // one run before: the room `check` allows a timing
+        t.push_str(" · within 10% and 50 ms of one run: not told from noise");
     }
     t
 }

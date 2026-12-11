@@ -10,7 +10,8 @@ sonde run -o before.sonde -- python3 etl.py      # record (add --demo for the bu
 sonde show before.sonde -f json                  # read: diagnoses[0] is the change to make
 # apply each diagnoses[0].members[].fix (its setting, or its code) at its at[].file:line
 sonde run --verdict -o before-2.sonde -- python3 etl.py   # recorded again (`verify`, which writes beside it):
-                                                        # exit 0 better, 1 worse, 3 the same, 5 not told
+                                                        # exit 0 better, 1 worse, 3 the same, 5 not told,
+                                                        # 6 the program failed (show: run.exitCode)
 sonde show before-2.sonde -f json               # since.findings[].state: what moved
 ```
 
@@ -55,7 +56,7 @@ and every operation; it is large on a large run.
 | Code | |
 |---|---|
 | `run` | the program's own exit code; 64 a usage error; 70 when the command cannot start |
-| `run --verdict` | against the program's run before: 0 better, 1 worse, 3 the same, 5 not told; the program's own code when it failed |
+| `run --verdict` | against the program's run before: 0 better, 1 worse, 3 the same, 5 not told (a finding fixed and the run slower past its noise: run it again), 6 the program failed (its own code: `show -f json`'s `run.exitCode`) |
 | `show` | 0; 64 no such run; 65 not a run |
 | `check` | 0 within budget; 1 over budget or baseline, a new warning, a trial broke, or the program failed |
 | `run --trial` | 1 when a trial broke |

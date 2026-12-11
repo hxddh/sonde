@@ -2,6 +2,67 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [36.0.0] - unreleased
+
+Truth: what sonde says of a run, and what it exits with, is what the run shows. A major: `run --verdict` exits 6 when
+the program failed, the calibration is never `unknown`, and `obs.serial` is one finding a loop (identity rules 7);
+[contract](docs/contract.md#versions).
+
+### Changed
+
+- **`run --verdict`**: a finding fixed while the run got slower past what one run before can tell from noise is
+  `unclear` (5), said why, no longer `better` (0); slower with nothing fixed is `worse`. On a program's second run,
+  with no noise band yet, the time is judged against the room `check` allows one run (10% and 50 ms), and the
+  calibration says so (`provisional`, never `unknown`).
+- **`run --verdict`** exits 6 when the program failed (`verdict: none, the program failed (exit N)`), not the
+  program's own status, which read as a verdict (1 worse, 3 the same, 5 not told). `show -f json` gains
+  `run.exitCode` and `run.empty`.
+- **Requests one after another** (`obs.serial`) are one finding a loop: a line of code and a shape of key
+  (`obs.serial|b/in/{n}.json|read`). Requests of other lines in the same chain (a manifest, a pointer followed, a read
+  written back) are no longer said to go at once with them, and fixing one loop reads fixed. A HEAD paired with its
+  GET goes with HEAD before GET. Loops that each save under 100 ms but together save it are each said.
+- **A read written back** (`obs.rmw`) by one writer one at a time is a note, said as safe while nothing else writes
+  it; two writers, or reads and writes of it interleaved, a warning as before. `CompleteMultipartUpload` and
+  `CopyObject` count as write-backs.
+- **Where to edit**: the caller hooks (Python, Node.js, Java) add the caller of a wrapper in another file
+  (`lib/store.py:4 get < job.py:4 load_conf`); findings of requests made again and again name that line first, the
+  wrapper after. A Java frame's file is found under the build's sources (`src/main/java`, …). Node.js frames of an
+  `async` module body (`at async file:///…`) read as the file and line.
+
+### Fixed
+
+- **Each request gone is credited once**: a key read again and HEAD before GET no longer both claim its HEADs
+  (98 + 50 for 99 gone); a finding less is credited its share of the run's time, not the whole drop.
+- **A saving is within its replayed range** (`savesMs` within `simulated`), of a finding and of a diagnosis.
+- **Wording**: HEAD before GET of one object says the object; a key read and checked with HEAD says each
+  (`read 8 times and checked with HEAD 4 times`). A diagnosis groups findings only when they share a line of code
+  where the lines are known.
+- **Fix snippets compile**: JavaScript fixes carry their imports and no `p-limit`; `obs.connections` has fixes for
+  Java, Go, JavaScript and Rust.
+
+### 中文
+
+- 变更（`run --verdict`）：修复了某项发现、但运行变慢且超出上一次运行所能区分的噪声时，判定为 `unclear`（5）并说明原因，不再是
+  `better`（0）；没有修复任何发现却变慢则为 `worse`。程序的第二次运行尚无噪声带时，以 `check` 对单次运行的余量（10% 加 50 ms）
+  判断耗时，校准结果标明这一点（`provisional`，不再出现 `unknown`）。
+- 变更（`run --verdict`）：程序失败时退出码为 6（`verdict: none, the program failed (exit N)`），不再沿用程序自己的退出码（它会被读成
+  判定：1 更差、3 相同、5 无法判断）。`show -f json` 新增 `run.exitCode` 与 `run.empty`。
+- 变更：逐个发出的请求（`obs.serial`）按循环各成一项发现：同一行代码、同一种键形（`obs.serial|b/in/{n}.json|read`）。同一串请求中其他
+  代码行的请求（清单、逐个跟随的指针、读后写回）不再被说成可以与之同时发出；修好一个循环即显示为已修复。与 GET 配对的 HEAD 归入
+  “先 HEAD 后 GET”。每个循环节省不足 100 ms、但合起来达到的，各自列出。
+- 变更：单一写入者逐次读后写回（`obs.rmw`）改为提示，说明在没有其他写入者时是安全的；两个写入者或读写交错时仍为警告。
+  `CompleteMultipartUpload` 与 `CopyObject` 也算写回。
+- 变更（要改的位置）：调用位置钩子（Python、Node.js、Java）在包装函数位于另一文件时，同时记下其调用者
+  （`lib/store.py:4 get < job.py:4 load_conf`）；反复发出请求的发现先列这一行，再列包装函数。Java 栈帧的文件会在构建的源码目录
+  （`src/main/java` 等）中查找。Node.js 中 `async` 模块主体的栈帧（`at async file:///…`）读作文件与行号。
+- 修复：每个省去的请求只记给一项发现：反复读取的键与先 HEAD 后 GET 不再同时认领其 HEAD（省去 99 个却记为 98 + 50）；减少的发现
+  只记其应得的一份运行时间，而非全部降幅。
+- 修复：节省（`savesMs`）不超出其回放范围（`simulated`），发现与诊断皆然。
+- 修复（措辞）：同一对象的先 HEAD 后 GET 直接说出该对象；既被读取又被 HEAD 检查的键分别说明次数。诊断只在已知代码行且发现共享
+  某一行时才合并。
+- 修复：修复代码片段可以编译：JavaScript 片段带上所需的 import，不再使用 `p-limit`；`obs.connections` 新增 Java、Go、JavaScript 与
+  Rust 的修复。
+
 ## [35.1.0] - 2026-12-09
 
 Fixes from the review of 35.0.1, every dependency at its newest (Native Shell 0.9.0; TLS by aws-lc-rs, post-quantum

@@ -298,7 +298,11 @@ fn the_demo_records_a_run_that_every_command_reads() {
         block.contains("requests 9 (no change) · waiting"),
         "{block}"
     );
-    assert!(!block.contains("0%"), "{block}");
+    // (no "0%" change said; "within 10% and 50 ms" is the room, said once)
+    assert!(
+        !block.contains(" 0%") && !block.contains("(0%") && !block.contains("-0%"),
+        "{block}"
+    );
 }
 
 #[test]
@@ -2508,16 +2512,18 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
         // what limits it, first
         "\n  limited by round trips one after another: 65% of the run's time in 91 requests, about one at a time (median 3.3 ms)\n  first request to last 739 ms",
         "  first request to last 739 ms: your program's own 250 ms (34%) · waiting on the store 489 ms (91 requests, median 3.3 ms)",
-        // sent at once saves more than dropping the HEADs: its own change, first
-        "! 85 requests ran one after another for 587 ms",
-        "    saving: ≈273 ms of 739 ms attributed (37%)",
-        "    replayed without them: the run in 466 ms–590 ms, not 739 ms (modelled)",
-        "    at etl.py:14 <module> (20 requests)",
+        // dropping the HEADs first, the GETs left sent at once with it (36.0:
+        // one chain of every line's requests, "85 requests … 8 at once")
+        "· 20 objects under etl-bucket/run/in/ were checked with HEAD and then read with GET: the GET alone answers both\n    saving: ≈116 ms of 739 ms attributed (16%)",
+        "    also: and send the other 20 requests 8 at once",
+        "    at etl.py:19 <module> (20 requests)",
         "    fix for boto3:",
-        "      with ThreadPoolExecutor(8) as pool:",
-        // each of the others what it adds after those above it (35.0: alone, 65 ms and 50 ms)
-        "the GET alone answers both · ≈20 ms of 739 ms attributed (3%) after the changes above (at etl.py:19 <module>)",
-        " · ≈16 ms of 739 ms attributed (2%) after the changes above (at etl.py:33 <module>)",
+        "      obj = s3.get_object(Bucket=b, Key=k)",
+        // each loop of its own line and shape of key, a finding of its own
+        "· 18 requests like etl-bucket/run/out/small-0.bin ran one after another for 137 ms",
+        "· 11 requests like etl-bucket/run/in/part-009.json ran one after another for 55 ms",
+        // what it adds after those above it (35.0: alone, 50 ms)
+        " · ≈9.7 ms of 739 ms attributed (1%) after the changes above (at etl.py:33 <module>)",
     ] {
         assert!(first.contains(said), "no {said:?} in:\n{first}");
     }
@@ -2671,7 +2677,7 @@ fn an_expected_finding_says_why_in_every_output() {
     std::fs::write(
         t.path().join("sonde.toml"),
         format!(
-            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\nexpect = {{ \"obs.serial\" = {why:?} }}\n"
+            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\nexpect = {{ \"obs.serial|etl-bucket/run/out/small-{{n}}.bin|write\" = {why:?} }}\n"
         ),
     )
     .unwrap();
@@ -2705,12 +2711,13 @@ fn an_expected_finding_says_why_in_every_output() {
     assert!(diagnoses.len() > 1, "{}", shown["diagnoses"]);
     assert!(diagnoses[0].get("expected").is_none(), "{}", diagnoses[0]);
     assert!(diagnoses.last().unwrap().get("expected").is_some());
-    assert_eq!(expected[0]["obs.serial|"], why);
+    let id = "obs.serial|etl-bucket/run/out/small-{n}.bin|write";
+    assert_eq!(expected[0][id], why);
     assert!(here(&["show", file]).contains(&format!("expected: {why}")));
     let checked: serde_json::Value =
         serde_json::from_str(&here(&["check", file, "-f", "json"])).unwrap();
     assert_eq!(checked["check"]["expected"][0]["expected"], why);
-    assert_eq!(checked["check"]["expected"][0]["identity"], "obs.serial|");
+    assert_eq!(checked["check"]["expected"][0]["identity"], id);
     assert!(here(&["check", file]).contains(&format!("(expected: {why})")));
     let md = here(&["check", file, "-f", "markdown"]);
     assert!(md.contains("**Expected** (sonde.toml)"), "{md}");
@@ -5041,7 +5048,9 @@ fn check_init_holds_its_own_program_and_a_failed_run_tightens_nothing() {
 /// `run --verdict` exits with the run against the program's run before:
 /// 5 a first run (nothing to tell), 3 the same, 0 better (its finding
 /// fixed), 1 worse (back again); `show -f json` says it in `since.verdict`.
-/// The program's own failure is its own status.
+/// The program's own failure is 6, never its own status (36.0: a program's
+/// exit 1 or 3 read as a verdict of worse or the same); `show -f json` keeps
+/// the program's own in `run.exitCode`.
 #[test]
 fn run_verdict_exits_with_the_change_since_the_run_before() {
     let t = tempfile::tempdir().unwrap();
@@ -5076,13 +5085,39 @@ fn run_verdict_exits_with_the_change_since_the_run_before() {
     assert_eq!(verdict("c.sonde"), "better");
     assert_eq!(record("export.py", "d.sonde").0, Some(1));
     assert_eq!(verdict("d.sonde"), "worse");
-    // the program's failure is its own exit, no verdict read of it
-    let o = sonde_in(
-        t.path(),
-        t.path(),
-        &["run", "--demo", "--verdict", "--", "sh", "-c", "exit 7"],
-    );
-    assert_eq!(o.status.code(), Some(7));
+    // the program's failure: no verdict read of it, an exit of its own
+    for code in ["1", "3", "7"] {
+        let o = sonde_in(
+            t.path(),
+            t.path(),
+            &[
+                "run",
+                "--demo",
+                "--verdict",
+                "-o",
+                &format!("failed-{code}.sonde"),
+                "--",
+                "sh",
+                "-c",
+                &format!("exit {code}"),
+            ],
+        );
+        assert_eq!(o.status.code(), Some(6), "{}", stderr(&o));
+        assert!(
+            stderr(&o).contains(&format!(
+                "verdict: none, the program failed (exit {code}); sonde exits 6"
+            )),
+            "{}",
+            stderr(&o)
+        );
+        let o = sonde_in(
+            t.path(),
+            t.path(),
+            &["show", &format!("failed-{code}.sonde"), "-f", "json"],
+        );
+        let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+        assert_eq!(j["run"]["exitCode"], code.parse::<i64>().unwrap());
+    }
     // said of a program's run: not of the tour, nor of a trial
     let o = sonde_in(t.path(), t.path(), &["run", "--demo", "--verdict"]);
     assert_eq!(o.status.code(), Some(64));

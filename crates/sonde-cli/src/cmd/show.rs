@@ -272,7 +272,7 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             Format::Json => {
                 // rounded as every other `show -f json` (docs/agents.md)
                 let mut doc = serde_json::json!({
-                    "run": run.header,
+                    "run": run_json(&run.header, &file, analysis.summary.requests == 0),
                     "split": split,
                 });
                 output::rounded(&mut doc["split"], "split");
@@ -369,7 +369,10 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 w.field(key, &v)
             };
             w.begin_object()?;
-            w.field("run", &run.header)?;
+            w.field(
+                "run",
+                &run_json(&run.header, &file, analysis.summary.requests == 0),
+            )?;
             field(&mut w, "summary", json!(analysis.summary))?;
             w.field("operationsTotal", &eps.len())?;
             field(
@@ -696,6 +699,27 @@ fn signals_json(s: &sonde_analysis::signals::Signals) -> serde_json::Value {
     }
     if let Some(m) = s.in_flight.mean {
         v["inFlight"]["mean"] = m.into();
+    }
+    v
+}
+
+/// The run's header as `show -f json` writes it (`run`), with what the
+/// folder's index knows of it: the program's exit code (`exitCode`, when
+/// sonde ran it and saw it end), and `empty` when nothing reached sonde
+/// (the run recorded no request). 36.0.
+fn run_json(
+    header: &sonde_analysis::run::RunHeader,
+    file: &Path,
+    empty: bool,
+) -> serde_json::Value {
+    let mut v = serde_json::to_value(header).unwrap_or_default();
+    if let Some(m) = v.as_object_mut() {
+        if let Some(code) = sonde_analysis::index::get(file).exit {
+            m.insert("exitCode".into(), code.into());
+        }
+        if empty {
+            m.insert("empty".into(), true.into());
+        }
     }
     v
 }

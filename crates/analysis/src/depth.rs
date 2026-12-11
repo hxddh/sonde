@@ -42,6 +42,19 @@ impl Range {
             basis: MODELLED,
         }
     }
+
+    /// An attributed time saved (`ms`) held within this modelled range: the
+    /// run's chains timed again say how much the time can move, and a
+    /// saving said beside its range is never outside it (36.0: 78.3 ms beside
+    /// 61.8–68.3 ms).
+    pub fn bound(&self, ms: f64) -> f64 {
+        ms.clamp(self.low, self.high.max(self.low))
+    }
+}
+
+/// [`Range::bound`] of a saving and its range, when it has one.
+pub fn bounded(ms: f64, range: Option<Range>) -> f64 {
+    range.map_or(ms, |r| r.bound(ms))
 }
 
 // --- the replay ---
@@ -1001,10 +1014,14 @@ pub struct Calibration {
     pub measured_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub noise_ms: Option<f64>,
+    /// Judged against the room of one run before, the program's noise not
+    /// known yet (its second run): an answer to read again on the next run.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub provisional: bool,
     /// `within` the range (and its noise), `under` it (saved less than
     /// predicted), `over` it, `noise` (the change is within the runs'
-    /// noise: not told apart), or `unknown` (no noise band is known: it
-    /// cannot be told, and nothing is said).
+    /// noise: not told apart). 36.0: never `unknown`; with no noise band
+    /// known it is judged against the room of one run before, `provisional`.
     pub verdict: &'static str,
     pub phrases: Vec<Phrase>,
     pub text: String,
@@ -1060,20 +1077,11 @@ pub fn calibrate(
         .sum();
     let predicted = Range::ms(low, high);
     let measured = c.wall_ms.0 - c.wall_ms.1;
-    // no band known (a program's second run): one run's time against
-    // another's says nothing of the prediction, and nothing is said
-    let Some(noise) = c.noise_ms else {
-        return Some(Calibration {
-            findings: fixed.len(),
-            predicted_ms: (ms * 10.0).round() / 10.0,
-            predicted,
-            measured_ms: (measured * 10.0).round() / 10.0,
-            noise_ms: None,
-            verdict: "unknown",
-            phrases: Vec::new(),
-            text: String::new(),
-        });
-    };
+    // no band known (a program's second run): judged against the room
+    // `check` allows one run's timing ([`crate::fixloop::band_ms`]), and
+    // said to be provisional
+    let provisional = c.noise_ms.is_none();
+    let noise = crate::fixloop::band_ms(c);
     let verdict = if c.within_noise {
         "noise"
     } else if measured < predicted.low - noise {
@@ -1109,12 +1117,16 @@ pub fn calibrate(
         },
         &[],
     ));
+    if provisional {
+        phrases.push(p("calib.provisional", &[]));
+    }
     Some(Calibration {
         findings: n,
         predicted_ms: (ms * 10.0).round() / 10.0,
         predicted,
         measured_ms: (measured * 10.0).round() / 10.0,
         noise_ms: c.noise_ms,
+        provisional,
         verdict,
         text: crate::phrase::en(&phrases),
         phrases,

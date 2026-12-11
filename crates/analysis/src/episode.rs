@@ -2073,7 +2073,7 @@ fn of_header(header: &crate::run::RunHeader, mut out: Vec<Observation>) -> Vec<O
         }
         // a log says no request's headers: whether a write was conditional
         // is not known
-        if key(o) == "obs.rmw" {
+        if crate::profile::kind_of_phrase(key(o)) == "obs.rmw" {
             let said = &o.phrases[0];
             let arg = |n: &str| said.args.get(n).map(|v| v.to_string()).unwrap_or_default();
             let mut phrase = p(

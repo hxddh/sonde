@@ -8,6 +8,8 @@ pub(crate) struct HeadGet {
     pub checked: usize,
     pub under: Option<String>,
     pub paired: HashSet<u64>,
+    /// The one object checked, when all of them are of one.
+    pub object: Option<String>,
 }
 
 /// HEAD, then GET of the same object, found once ([`Ctx::headget`]): before
@@ -23,6 +25,7 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
         let mut pairs: Vec<u64> = Vec::new();
         let mut checked = 0usize;
         let mut under: Option<String> = None;
+        let mut objects: HashSet<(&str, &str)> = HashSet::new();
         for r in records {
             let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
                 continue;
@@ -42,6 +45,7 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
                     {
                         pairs.extend([head, r.id]);
                         checked += 1;
+                        objects.insert((b, k));
                         // the folder all of them are in: what the finding is about
                         under = Some(common_folder(under, &format!("{b}/{k}")));
                     }
@@ -49,19 +53,23 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
                 _ => {}
             }
         }
-        (pairs, checked, under)
+        let object = (objects.len() == 1)
+            .then(|| objects.iter().next().map(|(b, k)| format!("{b}/{k}")))
+            .flatten();
+        (pairs, checked, under, object)
     };
     // the HEAD of each pair, when they are a finding
     let paired: std::collections::HashSet<u64> = match headget.1 >= ctx.at(3, 1) {
         true => headget.0.iter().step_by(2).copied().collect(),
         false => Default::default(),
     };
-    let (pairs, checked, under) = headget;
+    let (pairs, checked, under, object) = headget;
     HeadGet {
         pairs,
         checked,
         under,
         paired,
+        object,
     }
 }
 
@@ -73,30 +81,35 @@ pub(super) fn headget(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         pairs,
         checked,
         under,
+        object,
         ..
     } = ctx.headget();
     let checked = *checked;
     if checked >= ctx.at(3, 1) {
+        let prefix = under
+            .clone()
+            .filter(|u| !u.is_empty())
+            .unwrap_or("/".into());
+        // one object checked again and again is said as one, not as many
+        let said = match object {
+            Some(one) => p(
+                "obs.headget.one",
+                &[
+                    ("n", checked.to_string()),
+                    ("prefix", prefix),
+                    ("object", one.clone()),
+                ],
+            ),
+            None => p(
+                "obs.headget",
+                &[("n", checked.to_string()), ("prefix", prefix)],
+            ),
+        };
         out.push(
-            info(
-                p(
-                    "obs.headget",
-                    &[
-                        ("n", checked.to_string()),
-                        (
-                            "prefix",
-                            under
-                                .clone()
-                                .filter(|u| !u.is_empty())
-                                .unwrap_or("/".into()),
-                        ),
-                    ],
-                ),
-                ctx.of_records(&mut pairs.iter().copied()),
-            )
-            .weigh(pairs.len(), checked, total)
-            // the HEAD of each pair
-            .saving_of(pairs.iter().step_by(2).copied().collect()),
+            info(said, ctx.of_records(&mut pairs.iter().copied()))
+                .weigh(pairs.len(), checked, total)
+                // the HEAD of each pair
+                .saving_of(pairs.iter().step_by(2).copied().collect()),
         );
     }
 }

@@ -59,7 +59,9 @@ fn a_findings_identity_is_the_same_in_two_runs_of_the_same_program() {
         [
             "obs.headget|etl-bucket/run/in/",
             "obs.listed|etl-bucket/run/in/",
-            "obs.serial|",
+            "obs.serial|etl-bucket/run/in/part-{n}.json|read",
+            "obs.serial|etl-bucket/run/in/part-{n}.json|write",
+            "obs.serial|etl-bucket/run/out/small-{n}.bin|write",
             "obs.small|"
         ]
     );
@@ -143,11 +145,19 @@ fn a_programs_findings_are_kept_open_fixed_and_new_again_over_its_runs() {
     // told apart, the time moved is weighed against the range
     let mut c = third.change.clone().unwrap();
     c.within_noise = false;
-    // no band known: it cannot be told, and nothing is said
+    // no band known: judged against what one run can tell (10% and 50 ms),
+    // and said to be provisional; never "unknown" (36.0)
     c.noise_ms = None;
-    let unknown = sonde_analysis::depth::calibrate(&c, &c.findings).unwrap();
-    assert_eq!((unknown.verdict, unknown.text.as_str()), ("unknown", ""));
-    assert!(unknown.phrases.is_empty());
+    let provisional = sonde_analysis::depth::calibrate(&c, &c.findings).unwrap();
+    assert_eq!(provisional.verdict, "within");
+    assert!(provisional.provisional);
+    assert!(
+        provisional
+            .text
+            .ends_with("(one run before: judged against 10% and 50 ms, provisional)"),
+        "{}",
+        provisional.text
+    );
     c.noise_ms = Some(1.0);
     let verdict = |c: &sonde_analysis::profile::RunChange| {
         sonde_analysis::depth::calibrate(c, &c.findings)
@@ -636,12 +646,16 @@ fn chain(n: u64, ms: i64) -> Vec<Record> {
 fn a_finding_of_time_is_judged_by_its_requests_not_its_timing() {
     let serial = |c: &[fixloop::FindingChange]| {
         c.iter()
-            .find(|f| f.identity == "obs.serial|")
+            .find(|f| f.identity.starts_with("obs.serial|"))
             .cloned()
             .unwrap_or_else(|| panic!("obs.serial in {c:#?}"))
     };
     let a = run_of(&chain(20, 10));
-    assert!(a.observations.iter().any(|o| o.identity == "obs.serial|"));
+    assert!(
+        a.observations
+            .iter()
+            .any(|o| o.identity.starts_with("obs.serial|"))
+    );
     // the same 20 requests, faster: under its threshold, still there
     let quick = chain(20, 5);
     let mut b = run_of(&quick);
@@ -1220,10 +1234,11 @@ fn a_time_that_drifts_run_after_run_is_not_a_quiet_program() {
 fn two_or_three_runs_alike_are_not_a_band_of_nothing() {
     let dir = tempfile::tempdir().unwrap();
     ran(dir.path(), 1, &hot_every(12, 30), Some(0));
-    // one run before: no band
+    // one run before: no band, judged against what `check` allows one run
+    // over another (10% and 50 ms): the same time is within it (36.0)
     let second = ran(dir.path(), 2, &hot_every(12, 30), Some(0));
     assert_eq!(second.change.as_ref().unwrap().noise_ms, None);
-    assert!(!second.change.as_ref().unwrap().within_noise);
+    assert!(second.change.as_ref().unwrap().within_noise);
     // two before, 335 ms each: a tenth of it and 50 ms
     let third = ran(dir.path(), 3, &hot_every(12, 31), Some(0));
     let c = third.change.as_ref().unwrap();
@@ -1464,7 +1479,11 @@ fn the_same_objects_in_fewer_requests_is_no_smaller_workload() {
 #[test]
 fn runs_alike_but_for_their_timing_have_a_noise_band() {
     let (a, b) = (run_of(&chain(20, 10)), run_of(&chain(17, 10)));
-    assert!(a.observations.iter().any(|o| o.identity == "obs.serial|"));
+    assert!(
+        a.observations
+            .iter()
+            .any(|o| o.identity.starts_with("obs.serial|"))
+    );
     assert_eq!(
         fixloop::findings_of(Some("x"), &a.observations),
         fixloop::findings_of(Some("x"), &b.observations)
@@ -1947,7 +1966,7 @@ fn names_given_a_finding_about_several_buckets_by_older_rules_still_name_it() {
     }))
     .unwrap();
     assert_eq!(kept.rekey(), 1);
-    assert_eq!(kept.rules, 6);
+    assert_eq!(kept.rules, 7);
     let ids: Vec<&String> = kept.findings.keys().collect();
     assert_eq!(ids, ["obs.rmw|a", "obs.small|data"]);
 }
@@ -2022,7 +2041,8 @@ fn a_run_that_leaves_other_objects_than_the_run_before_says_so() {
 
 /// 34.9.0: on a program's second run no noise band is known (one run
 /// before), and the calibration still judged the time moved as if exact
-/// ("more than predicted"). With no band it cannot be told: nothing said.
+/// ("more than predicted"). 36.0: it is judged against what one run can
+/// tell (10% and 50 ms, as `check` allows) and said to be provisional.
 #[test]
 fn calibration_on_a_second_run_has_no_noise() {
     let dir = tempfile::tempdir().unwrap();
@@ -2041,12 +2061,15 @@ fn calibration_on_a_second_run_has_no_noise() {
     let c = last.unwrap().change.unwrap();
     assert_eq!((c.noise_ms, c.within_noise), (None, false));
     let cal = c.calibration.expect("a fix predicted to save time");
-    assert_eq!(cal.verdict, "unknown");
+    assert_eq!(cal.verdict, "within");
+    assert!(cal.provisional);
     assert!(
-        cal.text.is_empty() && cal.phrases.is_empty(),
+        cal.text
+            .ends_with("(one run before: judged against 10% and 50 ms, provisional)"),
         "{}",
         cal.text
     );
+    assert!(cal.phrases.iter().any(|p| p.key == "calib.provisional"));
 }
 
 /// 34.9.0: two runs alike but for one 500 InternalError the SDK retried
@@ -2223,4 +2246,154 @@ fn requests_a_fix_did_away_with_are_no_smaller_workload_and_less_work_is() {
     let fewer = ran(dir.path(), 2, &job(20), Some(0));
     let c = fewer.change.as_ref().unwrap();
     assert!(c.workload_changed.is_some(), "{c:#?}");
+}
+
+/// 35.1's eval: a finding fixed and the run ten times slower read "better"
+/// (exit 0) on a program's second run: with one run before no band was known,
+/// so the time was never weighed. It is weighed against what one run can tell
+/// (10% and 50 ms, as `check` allows): a fix and a run slower past that is not
+/// told (unclear, said why), and slower with nothing fixed is worse.
+#[test]
+fn a_fix_and_a_run_slower_past_one_run_s_room_is_not_better() {
+    let spaced = |keys: &[&str], gap: i64| -> Vec<Record> {
+        keys.iter()
+            .enumerate()
+            .map(|(i, k)| Record {
+                time: DateTime::from_timestamp_millis(1_700_000_000_000 + i as i64 * gap).unwrap(),
+                ..get(i as u64 + 1, k)
+            })
+            .collect()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    ran(dir.path(), 1, &hot_every(12, 30), Some(0));
+    // the hot key read once (fixed), the run 3 s, not 335 ms
+    let slower = ran(dir.path(), 2, &spaced(&["hot", "a", "b"], 1_500), Some(0));
+    assert_eq!(state_of(&slower.findings, "obs.hot"), State::Fixed);
+    let c = slower.change.as_ref().unwrap();
+    assert_eq!(c.noise_ms, None);
+    assert!(!c.within_noise, "{c:#?}");
+    assert_eq!(fixloop::verdict(Some(&slower)), fixloop::Verdict::Unclear);
+    let why = fixloop::unclear_why(&slower).expect("said why");
+    assert!(
+        why.contains("a finding fixed, but the run took 3.00 s, not 335 ms"),
+        "{why}"
+    );
+    // the same faster: better
+    let dir = tempfile::tempdir().unwrap();
+    ran(dir.path(), 1, &hot_every(12, 30), Some(0));
+    let faster = ran(dir.path(), 2, &spaced(&["hot", "a", "b"], 10), Some(0));
+    assert_eq!(fixloop::verdict(Some(&faster)), fixloop::Verdict::Better);
+    // slower and nothing fixed: worse; within the room: the same
+    let dir = tempfile::tempdir().unwrap();
+    ran(dir.path(), 1, &hot_every(12, 30), Some(0));
+    let worse = ran(dir.path(), 2, &hot_every(12, 300), Some(0));
+    assert_eq!(fixloop::verdict(Some(&worse)), fixloop::Verdict::Worse);
+    let same = ran(dir.path(), 3, &hot_every(12, 300), Some(0));
+    assert_eq!(fixloop::verdict(Some(&same)), fixloop::Verdict::Same);
+}
+
+/// 35.1's eval: a chain of requests one after another from three lines (a
+/// download, a read and write back, a pointer followed from object to object)
+/// was one finding, "35 requests … 8 at once", at the first line. Requests of
+/// one line and one shape of key are a loop, a finding of its own; another
+/// line's in the same chain are never sent at once with them. Sending one
+/// loop at once reads it fixed, not the chain's one finding less.
+#[test]
+fn each_loop_of_a_chain_is_a_finding_of_its_own_and_fixed_alone() {
+    let step = |rs: &mut Vec<Record>, key: String, place: &str, at: i64| {
+        let mut r = Record {
+            time: DateTime::from_timestamp_millis(1_700_000_000_000 + at).unwrap(),
+            latency_ms: 30.0,
+            ..get(rs.len() as u64 + 1, &key)
+        };
+        r.lists_mut().request_headers = vec![reqlog::Header::new("x-sonde-caller", place)];
+        rs.push(r);
+    };
+    let mut before = Vec::new();
+    for i in 0..20 {
+        step(
+            &mut before,
+            format!("in/{i}.json"),
+            "job.py:10 load",
+            i * 62,
+        );
+        step(
+            &mut before,
+            format!("ptr/{i}"),
+            "job.py:21 follow",
+            i * 62 + 31,
+        );
+    }
+    let a = run_of(&before);
+    let mut loops: Vec<(&str, usize)> = a
+        .observations
+        .iter()
+        .filter(|o| o.kind == "obs.serial")
+        .map(|o| (o.identity.as_str(), o.impact))
+        .collect();
+    loops.sort();
+    assert_eq!(
+        loops,
+        [
+            ("obs.serial|b/in/{n}.json|read", 20),
+            ("obs.serial|b/ptr/{n}|read", 20)
+        ]
+    );
+    // the reads of in/ sent eight at once; the pointers still one by one
+    let mut after = Vec::new();
+    for i in 0..20 {
+        step(
+            &mut after,
+            format!("in/{i}.json"),
+            "job.py:10 load",
+            (i / 8) * 31,
+        );
+    }
+    for i in 0..20 {
+        step(
+            &mut after,
+            format!("ptr/{i}"),
+            "job.py:21 follow",
+            100 + i * 31,
+        );
+    }
+    let mut b = run_of(&after);
+    b.measure(&after, &a);
+    let c = compare_runs(&a, &b);
+    assert_eq!(
+        state_of(&c.findings, "obs.serial|b/in/"),
+        State::Fixed,
+        "{c:#?}"
+    );
+    assert_eq!(state_of(&c.findings, "obs.serial|b/ptr/"), State::Open);
+}
+
+/// 35.1's eval: a key checked with HEAD and read with GET 50 times, then read
+/// once: the key read again (98 requests) and HEAD before GET (50) both
+/// counted the HEADs, 148 requests saved of 99 gone. Each request gone is
+/// credited once, whichever finding names it.
+#[test]
+fn a_request_gone_is_credited_to_one_finding() {
+    let pair = |n: u64| -> Vec<Record> {
+        (0..n)
+            .flat_map(|i| {
+                let mut h = get(2 * i + 1, "conf");
+                h.method = "HEAD".into();
+                h.kind = "HeadObject".into();
+                [h, get(2 * i + 2, "conf")]
+            })
+            .collect()
+    };
+    let before = pair(50);
+    let a = run_of(&before);
+    let kinds: Vec<&str> = a.observations.iter().map(|o| o.phrases[0].key).collect();
+    assert!(kinds.contains(&"obs.headget.one"), "{kinds:?}");
+    // (the HEADs paired with a GET are that finding's, not the key read again's)
+    assert!(kinds.contains(&"obs.hot"), "{kinds:?}");
+    let after = vec![get(1, "conf")];
+    let mut b = run_of(&after);
+    b.measure(&after, &a);
+    let c = compare_runs(&a, &b);
+    let credited: usize = c.findings.iter().filter_map(|f| f.saved_requests).sum();
+    assert_eq!(credited, 99, "{c:#?}");
 }

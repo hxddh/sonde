@@ -2198,7 +2198,9 @@ fn identity_as(o: &Observation, literal: bool) -> String {
     {
         return format!("{key}|{}", several(buckets, literal));
     }
-    let about: Vec<String> = ["key", "prefix", "format"]
+    // (`ops`: what a loop of requests one after another asks, `obs.serial`'s
+    // alone; two loops over one shape of key, a write's and a read's, are two)
+    let about: Vec<String> = ["key", "prefix", "format", "ops"]
         .iter()
         .filter_map(|k| {
             p.args.get(k).map(|v| {
@@ -2641,8 +2643,10 @@ pub const FINDING_KINDS: &[&str] = &[
 /// their bucket ([`OF_BUCKET`]); 6 names each bucket of one about several
 /// (`obs.small|a,b`, where 5 said `/`, or the bucket of the key a read
 /// written back named), the same finding as one of its kind with a bucket
-/// in common ([`same_finding`]).
-pub const IDENTITY_RULES: u32 = 6;
+/// in common ([`same_finding`]); 7 makes requests one after another one
+/// finding a loop, by the shape of what it asks (`obs.serial|b/in/{n}.json`,
+/// where 6 said `obs.serial|` of all of them).
+pub const IDENTITY_RULES: u32 = 7;
 
 /// A key or prefix with what changes from one run of a program to the next
 /// taken out: the value of a `name=value` folder `name={v}`, a UUID
@@ -3698,6 +3702,7 @@ mod tests {
             "obs.deletes",
             "obs.rmw",
             "obs.rmw.log",
+            "obs.rmw.one",
             "obs.polled",
             "obs.orphans",
             "obs.throttled.rate",
@@ -4516,10 +4521,7 @@ mod injected {
         // and so no finding: none of them could go at once
         let eps = crate::episode::episodes(&pages);
         let found = crate::episode::observations(&pages, &eps);
-        assert!(
-            found.iter().all(|o| o.identity != "obs.serial|"),
-            "{found:?}"
-        );
+        assert!(found.iter().all(|o| o.kind != "obs.serial"), "{found:?}");
         // ListObjects' marker, and V2's start-after, alike
         for page in ["marker", "start-after"] {
             let rs: Vec<Record> = (1..=12u64)
@@ -4587,10 +4589,7 @@ mod injected {
         assert_eq!(c[0].levels, [vec![0], vec![1; 20], vec![2]].concat());
         let eps = crate::episode::episodes(&parts);
         let found = crate::episode::observations(&parts, &eps);
-        assert!(
-            found.iter().any(|o| o.identity == "obs.serial|"),
-            "{found:?}"
-        );
+        assert!(found.iter().any(|o| o.kind == "obs.serial"), "{found:?}");
         // moves: each a copy, then the delete of its source
         let mut moves = Vec::new();
         for i in 0..6u64 {

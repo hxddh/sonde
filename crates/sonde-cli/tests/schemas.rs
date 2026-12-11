@@ -725,9 +725,12 @@ async fn every_json_output_is_as_its_schema_says() {
             }
         }
         let cal = &fixed["since"]["change"]["calibration"];
-        assert_eq!(
-            (cal["verdict"].as_str(), cal["text"].as_str()),
-            (Some("unknown"), Some("")),
+        // one run before: judged against what one run can tell, provisional
+        assert_eq!(cal["provisional"], true, "{}", fixed["since"]);
+        assert!(
+            cal["text"].as_str().is_some_and(
+                |t| t.ends_with("(one run before: judged against 10% and 50 ms, provisional)")
+            ),
             "{}",
             fixed["since"]
         );
@@ -838,7 +841,14 @@ async fn every_json_output_is_as_its_schema_says() {
             "{}",
             shown["since"]
         );
+        // (36.0: said of the run itself, whatever its program)
+        assert_eq!(shown["run"]["empty"], Value::Bool(true), "{}", shown["run"]);
+        assert_eq!(shown["run"]["exitCode"], 0, "{}", shown["run"]);
         holds("show", &shown);
+        holds(
+            "show-by",
+            &b.json(&["show", e, "--by", "kind", "-f", "json"], 0).await,
+        );
     }
     // a run that says how it was recorded: a store given by its URL, path-style, a CA, TLS, a policy
     {
@@ -1344,11 +1354,9 @@ async fn every_json_output_is_as_its_schema_says() {
         let k = kept.to_str().unwrap();
         let shown = b.json(&["show", k, "-f", "json"], 0).await;
         assert!(
-            shown["diagnoses"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|d| d["expected"]["obs.serial|"] == "kept"),
+            shown["diagnoses"].as_array().unwrap().iter().any(
+                |d| d["expected"]["obs.serial|etl-bucket/run/out/small-{n}.bin|write"] == "kept"
+            ),
             "{}",
             shown["diagnoses"]
         );
@@ -1362,7 +1370,7 @@ async fn every_json_output_is_as_its_schema_says() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|i| i == "obs.serial|")
+                    .any(|i| i == "obs.serial|etl-bucket/run/out/small-{n}.bin|write")
             })
             .map(|d| d["atOnce"].clone())
             .unwrap();
@@ -1678,6 +1686,7 @@ async fn every_json_output_is_as_its_schema_says() {
         assert_eq!(o.status.code(), Some(3));
         let shown = b.json(&["show", f, "-f", "json"], 0).await;
         assert_eq!(shown["since"]["failed"], 3, "{}", shown["since"]);
+        assert_eq!(shown["run"]["exitCode"], 3, "{}", shown["run"]);
         holds("show", &shown);
         let since = b.json(&["show", f, "--since", s, "-f", "json"], 0).await;
         assert_eq!(since["since"]["change"]["failed"], 3, "{}", since["since"]);
@@ -1726,7 +1735,10 @@ async fn every_json_output_is_as_its_schema_says() {
         })
         .collect();
         let mut was = false;
-        for pair in etl.windows(2) {
+        // (and the last against the first, back: its loops' counts moved,
+        // each said as it read before)
+        let back = [etl[4].clone(), etl[0].clone()];
+        for pair in etl.windows(2).chain(std::iter::once(&back[..])) {
             let since = b
                 .json(&["show", &pair[1], "--since", &pair[0], "-f", "json"], 0)
                 .await;
@@ -1886,6 +1898,12 @@ async fn every_json_output_is_as_its_schema_says() {
                 let mut r = if i % 2 == 0 { get.clone() } else { put.clone() };
                 r.id = i + 1;
                 r.time = f.header.created + chrono::Duration::milliseconds(i as i64 * 50);
+                // a second writer of it (another SDK): a lost update, not a note
+                if i == 5 {
+                    let hs = &mut r.lists_mut().request_headers;
+                    hs.retain(|h| !h.name.eq_ignore_ascii_case("user-agent"));
+                    hs.push(reqlog::Header::new("user-agent", "aws-sdk-java/2.21"));
+                }
                 r
             })
             .collect();

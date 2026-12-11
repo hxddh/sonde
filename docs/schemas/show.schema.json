@@ -683,6 +683,14 @@
         "programMs": {
           "type": "number",
           "description": "The program's time from its start to its exit, in ms. Absent as programStart is."
+        },
+        "exitCode": {
+          "type": "integer",
+          "description": "The program's exit code, when sonde ran it and saw it end (`sonde run`, the app); 128 + signal for one ended by a signal. Absent for an import, a replay, `--listen`, a run whose end was not seen (36.0)."
+        },
+        "empty": {
+          "type": "boolean",
+          "description": "Nothing reached sonde: the run recorded no request. Absent otherwise (36.0)."
         }
       },
       "required": [
@@ -2746,20 +2754,23 @@
           "type": "number",
           "description": "How much the program's runs vary, when known."
         },
+        "provisional": {
+          "type": "boolean",
+          "description": "Judged against the room of one run before, the program's noise not known yet: read it again on the next run. Absent otherwise (36.0)."
+        },
         "verdict": {
           "type": "string",
           "enum": [
             "within",
             "under",
             "over",
-            "noise",
-            "unknown"
+            "noise"
           ],
-          "description": "`within` the range (give or take the noise), `under` it (saved less than predicted), `over` it, `noise`: the change is within the runs' noise, or `unknown` (35.0): no noise band is known (fewer than two runs alike before), so it cannot be told, and `text` is empty."
+          "description": "`within` the range (give or take the noise), `under` it (saved less than predicted), `over` it, `noise`: the change is within the runs' noise. 36.0: never `unknown`; with no noise band known (the program's second run) it is judged against the room `check` allows one run's timing (a tenth and 50 ms), `provisional`."
         },
         "text": {
           "type": "string",
-          "description": "Display text, not stable; empty when the verdict is `unknown`."
+          "description": "Display text, not stable."
         }
       },
       "required": [

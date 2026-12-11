@@ -357,7 +357,7 @@ fn requests_one_after_another_are_a_chain_that_requests_at_once_would_shorten() 
         .expect("a chain");
     assert_eq!(
         f.text,
-        "40 requests ran one after another for 839 ms, each waiting for the one before: 8 at once would take about 100 ms"
+        "40 requests like b/k0 ran one after another for 839 ms, each after the one before: if each key is known before the one before it is answered, 8 at once would take about 100 ms"
     );
     // 800 ms waited, 100 ms at once (said as time of the run once ranked)
     assert!((f.saves_ms - 700.0).abs() < 1e-6, "{}", f.saves_ms);
@@ -448,9 +448,12 @@ fn requests_one_after_another_are_all_those_that_could_go_at_once() {
         .iter()
         .find(|o| key(o) == "obs.serial")
         .expect("a chain");
-    // the 40 HEADs and the 40 GETs: dropping the HEADs is another change
+    // the 40 GETs: the HEADs each paired with its GET go with dropping them,
+    // another change (36.0: the 40 HEADs too, counted by both)
     assert!(
-        serial.text.starts_with("80 requests ran one after another"),
+        serial
+            .text
+            .starts_with("40 requests like b/in/0.csv ran one after another"),
         "{}",
         serial.text
     );
@@ -757,7 +760,9 @@ fn requests_that_need_one_before_them_go_at_once_after_it() {
     // 100 × 50 ms waited, 2 × 7 waves at once
     assert_eq!(serial_ms(&back), Some(5000.0 - 700.0));
     // a manifest read and written back each time round a loop holds back
-    // its own requests, one after another, not the loop's other reads
+    // its own requests, one after another, not the loop's other reads: those
+    // (another shape of key) are a loop of their own, the manifest's never
+    // at once (36.0)
     let mut kv = Vec::new();
     for i in 0..20u64 {
         for (op, k) in [
@@ -769,9 +774,8 @@ fn requests_that_need_one_before_them_go_at_once_after_it() {
             kv.push(rec(id, id as i64 * 51, op, Some(&k), 200, lat));
         }
     }
-    // 60 waited; the 20 reads and the first manifest read in 3 waves, the
-    // 39 manifest requests after it one after another
-    assert_eq!(serial_ms(&kv), Some(3000.0 - 150.0 - 39.0 * 50.0));
+    // the 20 reads waited 1 s, in 3 waves at once
+    assert_eq!(serial_ms(&kv), Some(1000.0 - 150.0));
 }
 
 /// 35.0's audit: 80 records of 8 B written one PUT each, an object a
@@ -840,18 +844,24 @@ fn each_diagnosis_saves_what_it_adds_after_those_above_it() {
     assert_eq!(a.diagnoses.len(), 2, "{:#?}", a.diagnoses);
     let (first, second) = (&a.diagnoses[0], &a.diagnoses[1]);
     let alone = |d: &sonde_analysis::fixes::Diagnosis| a.observations[d.findings[0]].saves_ms;
-    // the second adds less than it saves alone, and says so
-    assert!(second.saves_ms < alone(second) - 1.0, "{second:#?}");
+    // the small files and their PUTs sent at once (one loop, 36.0) are one
+    // diagnosis, saving less than the two alone added up: they count the
+    // same requests
+    let sum: f64 = first
+        .findings
+        .iter()
+        .map(|&i| a.observations[i].saves_ms)
+        .sum();
+    assert_eq!(first.findings.len(), 2, "{first:#?}");
+    assert!(first.saves_ms < sum - 1.0, "{first:#?}");
     assert!(first.saves_ms >= second.saves_ms, "{:#?}", a.diagnoses);
+    // the reads, another loop, touch none of its requests: they add what
+    // they save alone, not said to be after the changes above
+    assert!((second.saves_ms - alone(second)).abs() < 1.0, "{second:#?}");
     assert!(
-        second.saving_text.ends_with("after the changes above"),
+        !second.saving_text.contains("after"),
         "{}",
         second.saving_text
-    );
-    assert!(
-        !first.saving_text.contains("after"),
-        "{}",
-        first.saving_text
     );
     // their savings add up to all of them at once
     let w = a.what_if.as_ref().unwrap();
@@ -862,4 +872,106 @@ fn each_diagnosis_saves_what_it_adds_after_those_above_it() {
         first.saves_ms,
         second.saves_ms
     );
+}
+
+/// 35.1's eval: HEAD then GET of one object again and again was said as
+/// "6 objects under b/ were checked": one object, said as the object, and
+/// the key read again says its HEADs apart from its reads.
+#[test]
+fn one_object_checked_again_and_again_is_said_as_that_object() {
+    let mut recs = Vec::new();
+    for i in 0..6u64 {
+        recs.push(rec(
+            i * 2 + 1,
+            i as i64 * 100,
+            "HeadObject",
+            Some("conf.json"),
+            200,
+            5.0,
+        ));
+        recs.push(rec(
+            i * 2 + 2,
+            i as i64 * 100 + 10,
+            "GetObject",
+            Some("conf.json"),
+            200,
+            5.0,
+        ));
+    }
+    let obs = findings(&recs);
+    let f = obs
+        .iter()
+        .find(|o| key(o) == "obs.headget.one")
+        .unwrap_or_else(|| panic!("{obs:#?}"));
+    assert_eq!(
+        f.text,
+        "b/conf.json was checked with HEAD and then read with GET 6 times: the GET alone answers both"
+    );
+    assert_eq!(f.kind, "obs.headget");
+    // checked with HEAD alone (no GET after): those are the key's own
+    let mut recs = Vec::new();
+    for i in 0..12u64 {
+        let op = if i >= 8 { "HeadObject" } else { "GetObject" };
+        recs.push(rec(i + 1, i as i64 * 100, op, Some("conf.json"), 200, 5.0));
+    }
+    let obs = findings(&recs);
+    let hot = obs
+        .iter()
+        .find(|o| o.kind == "obs.hot")
+        .unwrap_or_else(|| panic!("{obs:#?}"));
+    assert_eq!(key(hot), "obs.hot.mixed", "{}", hot.text);
+    assert!(hot.text.contains("checked with HEAD"), "{}", hot.text);
+}
+
+/// 35.1's eval: two findings of the same objects made by different lines
+/// (small writes in one file, their reads back in another) were one
+/// diagnosis, "one root cause". Findings are one diagnosis only where they
+/// share a line of the program, when the lines are known.
+#[test]
+fn findings_of_the_same_objects_from_other_lines_are_two_diagnoses() {
+    use sonde_analysis::run::RunHeader;
+    use sonde_analysis::view::Analysis;
+    let at = |mut r: Record, place: &str| {
+        r.lists_mut().request_headers = vec![reqlog::Header::new("x-sonde-caller", place)];
+        r
+    };
+    let mut recs = Vec::new();
+    let (mut id, mut t) = (0u64, 0i64);
+    for i in 0..600 {
+        id += 1;
+        recs.push(at(
+            put(id, t, &format!("tiny/{i:04}.json")),
+            "write.py:5 save",
+        ));
+        t += 21;
+    }
+    for i in 0..600 {
+        let k = format!("tiny/{i:04}.json");
+        id += 1;
+        recs.push(at(
+            rec(id, t, "HeadObject", Some(&k), 200, 20.0),
+            "read.py:9 load",
+        ));
+        t += 21;
+        id += 1;
+        recs.push(at(
+            rec(id, t, "GetObject", Some(&k), 200, 20.0),
+            "read.py:9 load",
+        ));
+        t += 21;
+    }
+    let header = RunHeader::new(
+        "aws",
+        "https://s3",
+        "us-east-1",
+        Some("python3 job.py".into()),
+    );
+    let a = Analysis::of_records(&header, &recs, &Default::default());
+    let of = |kind: &str| {
+        a.diagnoses
+            .iter()
+            .position(|d| d.findings.iter().any(|&i| a.observations[i].kind == kind))
+            .unwrap_or_else(|| panic!("{kind} in {:#?}", a.diagnoses))
+    };
+    assert_ne!(of("obs.small"), of("obs.headget"), "{:#?}", a.diagnoses);
 }

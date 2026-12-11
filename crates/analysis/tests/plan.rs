@@ -80,10 +80,16 @@ fn a_change_on_a_run_of_requests_at_once_saves_their_part_of_its_waiting() {
         .find(|o| o.kind == "obs.hot")
         .unwrap_or_else(|| panic!("{:#?}", a.observations));
     assert_eq!(hot.saves_requests, 90);
-    // each read is an eighth of its 10 ms of the waiting: 90 of them, 112.5 ms
+    // each read is an eighth of its 10 ms of the waiting: 90 of them, 112.5
+    // ms, held to what the run replayed without them takes (36.0: a saving
+    // past its own replay's range was said)
+    let r = hot.simulated.as_ref().unwrap();
     assert!(
-        (hot.saves_ms - 112.5).abs() < 1.0,
-        "{} of {}",
+        hot.saves_ms <= 112.5
+            && r.low <= hot.saves_ms
+            && hot.saves_ms <= r.high
+            && hot.saves_ms > 100.0,
+        "{} of {} in {r:?}",
         hot.saves_ms,
         a.profile.waiting_ms
     );
@@ -101,32 +107,44 @@ fn requests_sent_at_once_are_weighed_on_their_own_and_first_when_they_save_most(
         job.add("PutObject", &format!("out/sums/dt=1/{i:03}.json.sum"));
     }
     let a = analysed(&job.0);
+    // 36.0: the reads and the writes are two loops (two lines, two shapes of
+    // key), each a finding of its own; writing fewer objects goes with the
+    // writes' loop, the reads at once are the other
     assert_eq!(
         heads(&a)[..2],
-        ["obs.serial", "obs.small"],
+        ["obs.small", "obs.serial"],
         "{:#?}",
         a.diagnoses
     );
     let (first, second) = (&a.diagnoses[0], &a.diagnoses[1]);
-    // 240 requests of 30 ms, eight at once: 7.2 s → 30 waves, 0.9 s
-    let at_once = first
-        .at_once
-        .as_ref()
-        .expect("its requests at once, counted");
-    assert_eq!((at_once.requests, at_once.concurrency), (240, 8));
-    assert!((at_once.saves_ms - 6300.0).abs() < 1.0, "{at_once:?}");
-    assert_eq!(first.saves_ms, at_once.saves_ms);
-    assert!(second.saves_ms < first.saves_ms, "{:#?}", a.diagnoses);
-    // the second says what it adds after the first (35.0: what it saved
-    // alone): both at once, the writes gone and the reads at once, save
-    // their sum
+    assert_eq!(
+        first.identities,
+        [
+            "obs.small|lake",
+            "obs.serial|lake/out/sums/dt={v}/{n}.json.sum|write"
+        ]
+    );
+    assert_eq!(
+        second.identities,
+        ["obs.serial|lake/events/dt={v}/{n}.json|read"]
+    );
+    // 120 reads of 30 ms, eight at once: 3.6 s → 15 waves, 0.45 s
+    let reads = &a.observations[second.findings[0]];
+    assert!((reads.saves_ms - 3150.0).abs() < 1.0, "{}", reads.saves_ms);
+    assert_eq!(second.saves_ms, reads.saves_ms);
+    // each within the range its replay gives
+    for d in [first, second] {
+        let r = d.simulated.as_ref().unwrap();
+        assert!(r.low <= d.saves_ms && d.saves_ms <= r.high, "{d:?}");
+    }
+    // the second says what it adds after the first: both at once, the writes
+    // gone and the reads at once, save their sum
     let w = a.what_if.as_ref().unwrap();
     let (before, after) = w.waiting_ms.unwrap();
     assert!(
         (before - after - (first.saves_ms + second.saves_ms)).abs() < 1.0,
         "{w:?}"
     );
-    assert!(before - after > first.saves_ms, "{w:?}");
 }
 
 #[test]
@@ -148,18 +166,36 @@ fn a_key_each_time_round_a_loop_holds_back_its_own_requests_not_the_loop_s() {
         .iter()
         .find(|o| o.kind == "obs.serial")
         .unwrap_or_else(|| panic!("{:#?}", a.observations));
-    // the 30 item reads and the manifest's first read go at once
-    assert_eq!(serial.impact, 31, "{}", serial.text);
+    // the 30 item reads go at once; the manifest's reads, of another key,
+    // are not part of the loop (36.0: the manifest's first read was)
+    assert_eq!(serial.impact, 30, "{}", serial.text);
+    assert!(
+        serial
+            .text
+            .starts_with("30 requests like lake/kv/item-0 ran one after another"),
+        "{}",
+        serial.text
+    );
 }
 
 #[test]
 fn what_is_wrong_comes_before_what_is_slow() {
     // a lost update (a read written back with no condition) and a key read
     // again and again: the lost update is the next step, though it saves no time
+    // (two writers of it: one alone is a note, 36.0)
     let mut job = Serial(Vec::new(), 0);
-    for _ in 0..5 {
+    for i in 0..5 {
         job.add("GetObject", "job/config.json");
-        job.add("PutObject", "job/config.json");
+        job.add("PutObject", "job/config.json")
+            .lists_mut()
+            .request_headers = vec![Header::new(
+            "user-agent",
+            if i % 2 == 0 {
+                "Boto3/1.34"
+            } else {
+                "aws-sdk-java/2.21"
+            },
+        )];
     }
     for i in 0..60 {
         job.add("GetObject", "conf/settings.json");
@@ -331,9 +367,10 @@ fn sending_the_requests_a_change_leaves_at_once_saves_their_part_alone() {
     let serial = &a.observations[d.serial.expect("its requests one after another")];
     let at_once = d.at_once.as_ref().expect("the rest at once");
     assert_eq!(at_once.requests, 40);
-    // the 40 GETs left wait 200 ms in all: 200 of the 4,200 ms the finding's
-    // 80 requests wait, and that part of what it saves
-    let part = serial.saves_ms * 200.0 / 4200.0;
+    // the 40 GETs left wait 200 ms in all, and the finding is of them alone
+    // (36.0: the HEADs paired with them are dropping them's, not sent at once)
+    assert_eq!(serial.impact, 40);
+    let part = serial.saves_ms;
     assert!(
         (at_once.saves_ms - part).abs() < 0.1,
         "{at_once:?} of {}",
