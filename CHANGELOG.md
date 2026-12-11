@@ -54,6 +54,11 @@ the program failed, the calibration is never `unknown`, `obs.serial` is one find
   worse or unclear; `change`; `findings`), what `since` was (past the baseline since which run) is `pastSince`, and
   `check.verdicts` is `check.rows`. Its `verdict` sentence, top-level `change` and `check.newWarnings` are gone.
 - **A trial whose runs would write to one place runs, warned**, not refused (77).
+- **A checksum a store refuses** (`obs.checksum`, a warning): uploads a store that is not AWS refused (400 about the
+  checksum, or 501) for the checksum a 2025-on AWS SDK adds unasked, with the fix for each SDK (`when_required`, or
+  `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`). The fix loop's `sdkChanged` said it only against a run before.
+- **S3's read rate per prefix is 11,000 a second** (was 5,500), as S3 raised it in November 2026: the busy-prefix
+  finding, the headroom, the `s3-limits` scenario and the app's prefix chart are held to it.
 
 ### Removed
 
@@ -122,6 +127,8 @@ the program failed, the calibration is never `unknown`, `obs.serial` is one find
 - 变更：新增智能体技能文件 `.agents/skills/sonde/SKILL.md`，一页说明修复循环。
 - 变更：`check -f json` 与 `show` 用同一种比较：`since` 即 `show` 的比较对象（`verdict`：better、same、worse 或 unclear；`change`；`findings`），原来的 `since`（自哪次运行起超出基线）改名 `pastSince`，`check.verdicts` 改名 `check.rows`；去掉 `verdict` 句子、顶层的 `change` 和 `check.newWarnings`。
 - 变更：试验的各次运行会写到同一处时照常运行并给出警告，不再拒绝（77）。
+- 变更：新增发现“存储拒绝校验和”（`obs.checksum`，警告）：不是 AWS 的存储拒绝了 2025 年起的 AWS SDK 自动附加校验和的上传（与校验和有关的 400，或 501），并给出各 SDK 的修复（`when_required`，或 `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`）。此前只有修复循环的 `sdkChanged` 在与上一次运行比较时提到。
+- 变更：S3 每个前缀的读取速率改为每秒 11,000 次（原为 5,500），与 S3 在 2026 年 11 月的提升一致：繁忙前缀的发现、余量、`s3-limits` 场景和应用的前缀图都按此计算。
 - 移除：`sonde layout` 与存储桶的“布局”一节（`nav.layouts`、`layouts.*` 等），连同 SlateDB、Iceberg、lakeFS、Woodpecker 布局的解码器、前缀的写入节奏、演示存储的 `demo-layouts` 存储桶和 `layout.schema.json`。运行仍能认出 Iceberg、Delta、SlateDB、Lance 等表格式的提交。sonde 关注程序对存储做了什么；表里有什么是表自己的工具的事。
 - 移除：`check --max-requests`、`--max-waiting`、`--max-errors`、`--max-transfer` 和 `--tolerance`：预算只写在 `sonde.toml` 的 `[check]` 中（`check --init` 会写出）。Action 的 `check-args` 只接受其余标志。
 - 移除：`show --app`：应用从运行列表、拖放、系统的“打开”和 `sonde://` 链接打开运行。

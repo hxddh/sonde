@@ -217,10 +217,10 @@ export function Heat(props: { profile: Profile; range?: [number, number] | null 
 }
 
 /** S3's documented rates per prefix: reads and writes a second. */
-const READS_PER_S = 5500;
+const READS_PER_S = 11000;
 const WRITES_PER_S = 3500;
 
-/** Where a run's requests went by prefix, and how near each came to S3's per-prefix limit (5,500 reads,
+/** Where a run's requests went by prefix, and how near each came to S3's per-prefix limit (11,000 reads,
  * 3,500 writes a second): a bar each, most requests first, its length the requests, and beside it the busiest
  * second and its share of the limit; a prefix past half its limit in the warning tone. (What they cost is "What
  * did the requests cost?".) */

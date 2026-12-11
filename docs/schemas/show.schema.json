@@ -431,6 +431,7 @@
             "obs.throttled",
             "obs.serial",
             "obs.connections",
+            "obs.checksum",
             "trial"
           ],
           "description": "What kind of finding it is, as `identity` begins (docs/cli.md#findings)."
@@ -2270,7 +2271,7 @@
         },
         "prefixes": {
           "type": "array",
-          "description": "Each prefix's busiest second against what S3 serves a prefix (5,500 reads and 3,500 writes a second).",
+          "description": "Each prefix's busiest second against what S3 serves a prefix (11,000 reads and 3,500 writes a second).",
           "items": {
             "type": "object",
             "properties": {
@@ -2538,7 +2539,7 @@
         },
         "reference": {
           "type": "number",
-          "description": "The rate it is held to: S3's documented one for a prefix (5,500 reads, 3,500 writes a second), or, throttled 3 times or more, the median over its throttles of the requests of the throttled one's kind started in the second up to it."
+          "description": "The rate it is held to: S3's documented one for a prefix (11,000 reads, 3,500 writes a second), or, throttled 3 times or more, the median over its throttles of the requests of the throttled one's kind started in the second up to it."
         },
         "throttled": {
           "type": "integer",

@@ -238,6 +238,28 @@ let parts: Vec<Bytes> = ranges.iter().map(|&(a, z)| span.slice((a - start) as us
                 "// one client for the whole program, made once and passed around (it is cheap to clone): each new client opens connections of its own\nlet shared = Client::new(&aws_config::load_defaults(BehaviorVersion::latest()).await);\nlet body = shared.get_object().bucket(b).key(k).send().await?.body.collect().await?.into_bytes();",
             ),
         ],
+        "obs.checksum" => vec![
+            f(
+                "python",
+                "# send a checksum only where the operation needs one: the store is not AWS and refuses the one newer SDKs add unasked\n# (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in the environment)\nfrom botocore.config import Config\ns3 = boto3.client(\"s3\", config=Config(request_checksum_calculation=\"when_required\", response_checksum_validation=\"when_required\"))",
+            ),
+            f(
+                "java",
+                "// send a checksum only where the operation needs one: the store is not AWS and refuses the one newer SDKs add unasked\n// (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in the environment)\nS3Client s3 = S3Client.builder()\n    .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)\n    .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)\n    .build();",
+            ),
+            f(
+                "go",
+                "// send a checksum only where the operation needs one: the store is not AWS and refuses the one newer SDKs add unasked\n// (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in the environment)\ncfg, err := config.LoadDefaultConfig(ctx,\n    config.WithRequestChecksumCalculation(aws.RequestChecksumCalculationWhenRequired),\n    config.WithResponseChecksumValidation(aws.ResponseChecksumValidationWhenRequired),\n)\nif err != nil {\n    return err\n}\ns3c = s3.NewFromConfig(cfg)",
+            ),
+            f(
+                "js",
+                "// send a checksum only where the operation needs one: the store is not AWS and refuses the one newer SDKs add unasked\n// (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in the environment)\nconst s3 = new S3Client({ requestChecksumCalculation: \"WHEN_REQUIRED\", responseChecksumValidation: \"WHEN_REQUIRED\" });",
+            ),
+            f(
+                RUST_AWS,
+                "// send a checksum only where the operation needs one: the store is not AWS and refuses the one newer SDKs add unasked\n// (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in the environment)\nlet conf = aws_sdk_s3::config::Builder::from(&aws_config::load_defaults(BehaviorVersion::latest()).await)\n    .request_checksum_calculation(aws_sdk_s3::config::RequestChecksumCalculation::WhenRequired)\n    .response_checksum_validation(aws_sdk_s3::config::ResponseChecksumValidation::WhenRequired)\n    .build();\nlet s3 = Client::from_conf(conf);",
+            ),
+        ],
         "obs.rename" => vec![f(
             "config",
             "# Spark: the S3A magic committer (Hadoop 3.3+), no rename\nspark.hadoop.fs.s3a.committer.name=magic\nspark.sql.sources.commitProtocolClass=org.apache.spark.internal.io.cloud.PathOutputCommitProtocol\nspark.sql.parquet.output.committer.class=org.apache.spark.internal.io.cloud.BindingParquetOutputCommitter",

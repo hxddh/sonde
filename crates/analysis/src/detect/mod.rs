@@ -27,6 +27,7 @@ use crate::phrase::{Phrase, p, plural};
 use crate::summary::is_miss;
 use sonde_proxy::part::{Format, part_of};
 
+mod checksum;
 mod connections;
 mod deletes;
 mod headget;
@@ -73,6 +74,7 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("rmw", rmw::rmw),
     ("polled", polled::polled),
     ("connections", connections::connections),
+    ("checksum", checksum::checksum),
     ("throttled", throttled::throttled),
     ("prefixrate", throttled::prefixrate),
     ("serial", serial::serial),

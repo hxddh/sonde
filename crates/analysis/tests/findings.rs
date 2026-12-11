@@ -224,7 +224,7 @@ fn concurrent_uploads_to_one_key_each_get_their_own_create() {
 
 #[test]
 fn a_prefix_near_s3s_rate_per_prefix_is_named() {
-    // 3,000 reads of one folder in a second: 54% of 5,500, no finding of its
+    // 6,000 reads of one folder in a second: 55% of 11,000, no finding of its
     // rate (of so many small objects read one GET each, `obs.smallreads` alone)
     let reads = |n: u64| -> Vec<Record> {
         (0..n)
@@ -240,11 +240,11 @@ fn a_prefix_near_s3s_rate_per_prefix_is_named() {
             })
             .collect()
     };
-    let quiet = findings(&reads(3000));
+    let quiet = findings(&reads(6000));
     let kinds: Vec<&str> = quiet.iter().map(key).collect();
     assert_eq!(kinds, ["obs.smallreads"]);
-    // 4,500: 81%, a warning
-    let obs = findings(&reads(4500));
+    // 9,000: 81%, a warning
+    let obs = findings(&reads(9000));
     let f = obs
         .iter()
         .find(|o| key(o) == "obs.prefixrate.reads")
@@ -252,7 +252,7 @@ fn a_prefix_near_s3s_rate_per_prefix_is_named() {
     assert_eq!(f.level, "warn");
     assert!(
         f.text
-            .starts_with("b/logs/2026/ took up to 4,500 reads a second, 81% of the 5500"),
+            .starts_with("b/logs/2026/ took up to 9,000 reads a second, 81% of the 11,000"),
         "{}",
         f.text
     );
@@ -286,7 +286,7 @@ fn a_prefix_near_s3s_rate_per_prefix_is_named() {
 
 #[test]
 fn the_prefix_nearest_its_limit_is_named_first() {
-    // three read prefixes at 54% of 5,500, one write prefix at 97% of 3,500
+    // three read prefixes at 27% of 11,000, one write prefix at 97% of 3,500
     let mut recs = Vec::new();
     let mut id = 0;
     for p in ["a", "b", "c"] {
@@ -974,4 +974,118 @@ fn findings_of_the_same_objects_from_other_lines_are_two_diagnoses() {
             .unwrap_or_else(|| panic!("{kind} in {:#?}", a.diagnoses))
     };
     assert_ne!(of("obs.small"), of("obs.headget"), "{:#?}", a.diagnoses);
+}
+
+/// An upload a store that is not AWS refused for the checksum a newer SDK
+/// adds unasked (`obs.checksum`), read back from a run's file as `show`
+/// reads it: one warning with the fix for the SDK; none for AWS, for a
+/// refusal about something else, or for an SDK that sent no checksum.
+#[test]
+fn a_checksum_a_store_refuses_is_a_warning_with_the_sdks_setting() {
+    let ua = |features: &str| {
+        reqlog::Lists {
+            request_headers: vec![reqlog::Header {
+                name: "User-Agent".into(),
+                value: format!(
+                    "Boto3/1.36.2 md/Botocore#1.36.2 ua/2.1 os/linux lang/python#3.12 m/{features}"
+                )
+                .into(),
+            }],
+            ..Default::default()
+        }
+        .into()
+    };
+    let refused = |id: u64, url: &str, code: &str, features: &str| {
+        Record {
+        lists: ua(features),
+        rare: reqlog::Rare {
+            url: url.into(),
+            error_body: Some(format!(
+                "<Error><Code>{code}</Code><Message>x-amz-checksum-crc32 is not supported</Message></Error>"
+            )),
+            ..Default::default()
+        }
+        .into(),
+        ..rec(id, id as i64 * 10, "PutObject", Some(&format!("out/{id}.json")), 400, 5.0)
+    }
+    };
+    let store = "http://minio.local:9000/b/out/x.json";
+    let dir = tempfile::tempdir().unwrap();
+    let read_back_from = |url: &str, records: &[Record]| -> Vec<Observation> {
+        use reqlog::Sink;
+        let path = dir.path().join("checksum.sonde");
+        let header = sonde_analysis::run::RunHeader::new("e", url, "r", None);
+        let w = sonde_analysis::run::RunWriter::create(&path, &header).unwrap();
+        for r in records {
+            w.write(r);
+        }
+        w.flush().unwrap();
+        let run = sonde_analysis::run::RunFile::open_lean(&path).unwrap();
+        let eps = episodes(&run.records);
+        sonde_analysis::episode::observations_of(&run.header, &run.records, &eps)
+    };
+    let read_back = |records: &[Record]| read_back_from("http://minio.local:9000", records);
+    let recs: Vec<Record> = (1..=3)
+        .map(|i| refused(i, store, "InvalidArgument", "E,U,Z"))
+        .collect();
+    let obs = read_back(&recs);
+    let f = obs
+        .iter()
+        .find(|o| key(o) == "obs.checksum")
+        .expect("a checksum refused");
+    assert_eq!(f.level, "warn");
+    assert!(
+        f.text.starts_with(
+            "3 uploads refused by the store (InvalidArgument) for the CRC32 checksum the SDK adds unasked"
+        ),
+        "{}",
+        f.text
+    );
+    assert_eq!(f.identity, "obs.checksum|");
+    let fixes = sonde_analysis::fixes::for_key("obs.checksum");
+    let fix = sonde_analysis::fixes::for_sdk(&fixes, Some("boto3 1.36.2")).unwrap();
+    assert!(
+        fix.code
+            .contains("request_checksum_calculation=\"when_required\""),
+        "{}",
+        fix.code
+    );
+    assert_eq!(
+        ["python", "java", "go", "js", "rust-aws"],
+        *fixes.iter().map(|f| f.sdk).collect::<Vec<_>>()
+    );
+    // AWS, a refusal about something else, no checksum sent: no finding
+    let aws = "https://b.s3.us-east-1.amazonaws.com/out/1.json";
+    let to_aws = [refused(1, aws, "InvalidArgument", "E,U")];
+    assert!(
+        !read_back_from("https://s3.us-east-1.amazonaws.com", &to_aws)
+            .iter()
+            .any(|o| key(o) == "obs.checksum")
+    );
+    // (read whole, a record says its own URL)
+    assert!(!findings(&to_aws).iter().any(|o| key(o) == "obs.checksum"));
+    for recs in [
+        vec![Record {
+            rare: reqlog::Rare {
+                url: store.into(),
+                error_body: Some("<Error><Code>EntityTooSmall</Code></Error>".into()),
+                ..Default::default()
+            }
+            .into(),
+            ..refused(1, store, "", "E,U")
+        }],
+        vec![refused(1, store, "InvalidArgument", "E,Z")],
+    ] {
+        assert!(
+            !read_back(&recs).iter().any(|o| key(o) == "obs.checksum"),
+            "{:?}",
+            recs[0].rare
+        );
+    }
+    // a 501 is the store's own word that it does not take it
+    let mut r = refused(1, store, "NotImplemented", "E,W");
+    r.status = Some(501);
+    let obs = read_back(&[r]);
+    let f = obs.iter().find(|o| key(o) == "obs.checksum").unwrap();
+    assert!(f.text.contains("CRC64NVME"), "{}", f.text);
 }

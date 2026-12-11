@@ -77,7 +77,7 @@ repeatable; duplicates run once.
 | `lost-race` | a log's first conditional write (`If-None-Match: *`, `If-Match`) answered 412, never sent to the store | it commits on a condition (a create in a table's log, or `If-Match`), not a create of its own key (`_SUCCESS`, a lock) |
 | `stale-list` | `ListObjects`/`ListObjectsV2` leave out keys this run wrote, each key once | it listed a folder after writing in it, on a store that is not AWS (AWS S3 lists every finished write): on AWS only `--fault stale-list` |
 | `slow` | every request 300 ms slower | only `--fault slow` |
-| `s3-limits` | 503 SlowDown past 5,500 reads or 3,500 writes a second per prefix | only `--fault s3-limits` |
+| `s3-limits` | 503 SlowDown past 11,000 reads or 3,500 writes a second per prefix | only `--fault s3-limits` |
 
 - **`slowdown:N` / `error:N`** (1–5): fail each request's first N attempts. The verdict row reads `slowdown:3`; the
   run is `<run>.slowdown-3x.sonde` and `{trial}` keeps `slowdown`; two strengths are two runs. No other built-in takes a number (project scenarios set `times`); the app offers the

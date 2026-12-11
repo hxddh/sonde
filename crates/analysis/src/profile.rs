@@ -786,7 +786,7 @@ pub struct Flow {
 
 /// S3's request rate per prefix and second: reads (GET, HEAD) and writes
 /// (PUT, COPY, POST, DELETE).
-pub const READS_PER_PREFIX: usize = 5_500;
+pub const READS_PER_PREFIX: usize = 11_000;
 pub const WRITES_PER_PREFIX: usize = 3_500;
 
 fn is_zero(n: &usize) -> bool {
@@ -2629,6 +2629,7 @@ pub const FINDING_KINDS: &[&str] = &[
     "obs.throttled",
     "obs.serial",
     "obs.connections",
+    "obs.checksum",
     // a fault scenario the program did not survive ([`crate::trial::findings`])
     "trial",
 ];
@@ -3138,6 +3139,22 @@ impl Run {
 /// header itself is not kept by a lean reading, its user agent is: so a
 /// run read either way says the same.
 pub fn checksums_sent(records: &[Record]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut seen: std::collections::HashSet<*const reqlog::Lists> = Default::default();
+    for r in records {
+        // (records holding one list of headers are looked at once)
+        let Some(l) = &r.lists else { continue };
+        if !seen.insert(std::sync::Arc::as_ptr(l)) {
+            continue;
+        }
+        out.extend(checksums_of(r).map(|alg| format!("x-amz-checksum-{alg}")));
+    }
+    out
+}
+
+/// The checksums request `r` carries, as its SDK names them among the
+/// features in its user agent (`m/U,Z,b`: U, CRC32): `crc32`.
+pub fn checksums_of(r: &Record) -> impl Iterator<Item = &'static str> + '_ {
     // the AWS SDKs' feature ids of a request's checksum, by its algorithm
     const FEATURES: &[(&str, &str)] = &[
         ("U", "crc32"),
@@ -3150,33 +3167,13 @@ pub fn checksums_sent(records: &[Record]) -> BTreeSet<String> {
         ("AH", "xxhash64"),
         ("AI", "xxhash128"),
     ];
-    let mut out = BTreeSet::new();
-    let mut seen: std::collections::HashSet<*const reqlog::Lists> = Default::default();
-    for r in records {
-        // (records holding one list of headers are looked at once)
-        let Some(l) = &r.lists else { continue };
-        if !seen.insert(std::sync::Arc::as_ptr(l)) {
-            continue;
-        }
-        let Some(ua) = l
-            .request_headers
-            .iter()
-            .find(|h| h.name.eq_ignore_ascii_case("user-agent"))
-        else {
-            continue;
-        };
-        for product in ua.value.split_whitespace() {
-            let Some(ids) = product.strip_prefix("m/") else {
-                continue;
-            };
-            for id in ids.split(',') {
-                if let Some((_, alg)) = FEATURES.iter().find(|(f, _)| *f == id) {
-                    out.insert(format!("x-amz-checksum-{alg}"));
-                }
-            }
-        }
-    }
-    out
+    r.request_headers()
+        .iter()
+        .filter(|h| h.name.eq_ignore_ascii_case("user-agent"))
+        .flat_map(|ua| ua.value.split_whitespace())
+        .filter_map(|product| product.strip_prefix("m/"))
+        .flat_map(|ids| ids.split(','))
+        .filter_map(|id| FEATURES.iter().find(|(f, _)| *f == id).map(|(_, alg)| *alg))
 }
 
 /// Whether a store's URL is AWS's (`*.amazonaws.com`, in China

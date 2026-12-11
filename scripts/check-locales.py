@@ -64,7 +64,7 @@ FAMILIES = {
     "split.by.": "kind prefix size caller key",
     "trial.": "survived degraded broke untested refused",
     "verdict.": "pass fail differs unsupported error skipped requests waiting cost transfer errors warnings p95",
-    "why.": "obs.unfinished obs.orphans obs.small obs.small.parts obs.hot obs.hot.head obs.hot.mixed obs.rangeagain obs.nearranges obs.wholeread obs.smallreads obs.listed obs.crawl obs.headget obs.headget.one obs.deletes obs.rmw obs.rmw.log obs.rmw.one obs.polled obs.throttled obs.throttled.rate obs.serial obs.prefixrate obs.connections obs.connections.cli",
+    "why.": "obs.unfinished obs.orphans obs.small obs.small.parts obs.hot obs.hot.head obs.hot.mixed obs.rangeagain obs.nearranges obs.wholeread obs.smallreads obs.listed obs.crawl obs.headget obs.headget.one obs.deletes obs.rmw obs.rmw.log obs.rmw.one obs.polled obs.throttled obs.throttled.rate obs.serial obs.prefixrate obs.connections obs.connections.cli obs.checksum",
 }
 
 # used: the key's own text in the source, or a member of a listed family

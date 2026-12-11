@@ -609,6 +609,8 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
 import software.amazon.awssdk.core.*;
 import software.amazon.awssdk.core.async.*;
+import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
+import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.retry.RetryMode;
 import software.amazon.awssdk.core.sync.*;
 import software.amazon.awssdk.http.apache5.Apache5HttpClient;

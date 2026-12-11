@@ -32,10 +32,10 @@ fn one_throttle_in_a_quiet_second_says_no_rate() {
     let h = sonde_analysis::depth::headroom(&rs, true);
     let h = &h[0];
     assert_eq!((h.of, h.throttled, h.peak_per_second), ("reads", 1, 2000));
-    // the documented rate stands: 5,500 over 2,000
-    assert_eq!(h.reference, 5500.0);
-    assert_eq!(h.scale.low, 2.8);
-    assert!(h.text.contains("×2.8"), "{}", h.text);
+    // the documented rate stands: 11,000 over 2,000
+    assert_eq!(h.reference, 11000.0);
+    assert_eq!(h.scale.low, 5.5);
+    assert!(h.text.contains("×5.5"), "{}", h.text);
     assert!(
         h.text.contains("throttled 1× already, too few times"),
         "{}",
@@ -112,7 +112,7 @@ fn the_throttled_finding_says_a_rate_with_backoff() {
 }
 
 /// A steady load: its busiest second is its steady rate, so the headroom is
-/// one figure, not "×2.8 to ×2.8".
+/// one figure, not "×5.5 to ×5.5".
 #[test]
 fn a_steady_load_says_one_figure() {
     let rs: Vec<Record> = (0..20_000i64)
@@ -121,5 +121,5 @@ fn a_steady_load_says_one_figure() {
     let h = sonde_analysis::depth::headroom(&rs, true);
     let h = &h[0];
     assert_eq!(h.text.matches('×').count(), 1, "{}", h.text);
-    assert!(h.text.contains("×2.8 of its load"), "{}", h.text);
+    assert!(h.text.contains("×5.5 of its load"), "{}", h.text);
 }

@@ -298,7 +298,7 @@ pub struct PrefixRate {
     pub requests: usize,
     pub peak_reads: usize,
     pub peak_writes: usize,
-    /// Of 5,500 reads and of 3,500 writes a second (1 is the limit).
+    /// Of 11,000 reads and of 3,500 writes a second (1 is the limit).
     pub read_share: f64,
     pub write_share: f64,
 }

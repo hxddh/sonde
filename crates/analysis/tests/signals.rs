@@ -253,7 +253,7 @@ fn the_signals_of_every_recording_add_up_to_its_profile_and_summary() {
                 ),
                 "{name}"
             );
-            assert!(near(a.read_share * 5500.0, b.peak_reads as f64), "{name}");
+            assert!(near(a.read_share * 11000.0, b.peak_reads as f64), "{name}");
             assert!(near(a.write_share * 3500.0, b.peak_writes as f64), "{name}");
         }
 
@@ -615,27 +615,27 @@ fn cost_by_operation_is_the_profiles_cost_and_a_refused_request_costs_nothing() 
 
 #[test]
 fn a_prefix_past_half_of_s3s_limit_is_said_in_the_terminal() {
-    // 3,000 reads of one prefix within a second, and a quiet prefix
-    let mut recs: Vec<Record> = (0..3000u64)
+    // 6,000 reads of one prefix within a second, and a quiet prefix
+    let mut recs: Vec<Record> = (0..6000u64)
         .map(|i| Record {
             key: Some("hot/part.parquet".into()),
-            ..rec(i + 1, (i / 4) as i64, "GetObject", 200, 1.0)
+            ..rec(i + 1, (i / 8) as i64, "GetObject", 200, 1.0)
         })
         .collect();
     recs.push(Record {
         key: Some("cold/x".into()),
-        ..rec(3001, 5000, "PutObject", 200, 1.0)
+        ..rec(6001, 5000, "PutObject", 200, 1.0)
     });
     let s = signals(&recs, &RequestPrices::default());
     let hot = s.prefixes.iter().find(|p| p.prefix == "b/hot/").unwrap();
-    assert_eq!((hot.peak_reads, hot.peak_writes), (3000, 0));
-    assert!(near(hot.read_share, 3000.0 / 5500.0));
+    assert_eq!((hot.peak_reads, hot.peak_writes), (6000, 0));
+    assert!(near(hot.read_share, 6000.0 / 11000.0));
     let cold = s.prefixes.iter().find(|p| p.prefix == "b/cold/").unwrap();
     assert!(near(cold.write_share, 1.0 / 3500.0));
     let t = text(&s, false);
     assert!(t.contains("prefixes past half of S3's limit"), "{t}");
     assert!(t.contains("b/hot/") && !t.contains("b/cold/"), "{t}");
-    assert!(t.contains("3,000 reads/s   55%"), "{t}");
+    assert!(t.contains("6,000 reads/s   55%"), "{t}");
 }
 
 #[test]

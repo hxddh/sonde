@@ -206,6 +206,7 @@ each checked as code against its SDK, [tools/fix-check](../tools/fix-check/READM
 | `obs.throttled` | requests throttled (503, 429), with the rate per second their prefix was refused at (the median over them, from 3; a warning when one gave up after its retries or a tenth were throttled); or a prefix near S3's rate for reads or writes | adaptive retries, backoff with jitter; keys spread over prefixes |
 | `obs.serial` | requests one after another of one line of code and one shape of key (a loop: each a finding of its own, `obs.serial\|b/in/{n}.json\|read`; another line's or shape's in the same chain are never sent at once with them) that 8 at once would finish 100 ms sooner, or that save a tenth of 100 ms or more that loops save together; not a HEAD `obs.headget` pairs with its GET, a key asked again while not there, a conditional write, nor one alone after what it needs (one reading, writing or listing what one before it wrote waits for that one only: those that need it go at once after it, the others around them; a listing's next page waits for the page before, an upload's parts for its start and its end for them, a copy's source is read) | at once, as the operation they are (listings, an upload's parts) |
 | `obs.connections` | 20 requests or more, four in five of them each the first a new connection to sonde carried (not after 30 s with none in flight: an idle connection may have been closed); not said of a run recorded before 34.6.0, nor of an imported log (one finding of the run) | one client, made once |
+| `obs.checksum` | uploads a store that is not AWS refused (400 with a code or message about the checksum, or 501) whose SDK added a checksum unasked, as its user agent says (boto3 1.36, Java 2.30, Go v2 and JS v3 of 2025 on); a warning | `when_required` in the SDK, or `AWS_REQUEST_CHECKSUM_CALCULATION=when_required` |
 | `obs.unfinished` | multipart uploads never completed or aborted | a lifecycle rule |
 | `obs.orphans` | a table's files written with no commit after them | the table's cleanup |
 | `obs.rename`, `obs.markers` | Hadoop s3a: commits by rename, directory markers deleted | the magic committer; keep markers |
@@ -275,7 +276,7 @@ time split as measured: up to the first byte (the connection, TLS and the store'
 failed attempts, and how many opened a new connection.
 
 **A busy prefix** (`headroom` in JSON): of a prefix with 20 requests or more, the multiple of its load at which it
-would reach S3's documented rate per prefix (5,500 reads, 3,500 writes a second): as its busiest second (`low`) to its
+would reach S3's documented rate per prefix (11,000 reads, 3,500 writes a second): as its busiest second (`low`) to its
 steady rate (`high`); throttled 3 times or more, the rate it was throttled at: the median, over its throttles, of
 the requests of the throttled one's kind started in the second up to it. Modelled: S3 partitions keys as it sees fit and
 does not say how, so a busy prefix hints at a hot partition, it does not prove one. Said when it is throttled or would

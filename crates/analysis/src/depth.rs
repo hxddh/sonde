@@ -1351,15 +1351,15 @@ mod tests {
         assert_eq!(h.len(), 1);
         assert_eq!((h[0].prefix.as_str(), h[0].of), ("b/in/", "reads"));
         assert_eq!(h[0].peak_per_second, 25);
-        assert_eq!(h[0].scale.low, 220.0);
+        assert_eq!(h[0].scale.low, 440.0);
         assert!(h[0].scale.high > h[0].scale.low);
         assert_eq!(h[0].scale.basis, MODELLED);
         assert!(!near(&h[0]));
         // throttled once: too few to say a rate, the documented one stands
         records[19].status = Some(503);
         let h = headroom(&records, true);
-        assert_eq!((h[0].throttled, h[0].reference), (1, 5500.0));
-        assert_eq!(h[0].scale.low, 220.0);
+        assert_eq!((h[0].throttled, h[0].reference), (1, 11000.0));
+        assert_eq!(h[0].scale.low, 440.0);
         assert!(near(&h[0]));
         assert!(h[0].text.contains("too few times"), "{}", h[0].text);
         // three times in its busiest second, at 20, 23 and 25 a second: the median

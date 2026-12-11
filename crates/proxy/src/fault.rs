@@ -336,11 +336,11 @@ pub fn scenarios() -> Vec<Scenario> {
         ),
         s(
             "s3-limits",
-            "S3's rate for one prefix: 5,500 reads and 3,500 writes a second",
+            "S3's rate for one prefix: 11,000 reads and 3,500 writes a second",
             vec![rule(
                 &[],
                 Effect::Rate {
-                    reads: 5500,
+                    reads: 11000,
                     writes: 3500,
                 },
                 0,
