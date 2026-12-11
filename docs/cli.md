@@ -74,9 +74,12 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 - Exit: the command's status (128 + signal; 143 when sonde gets SIGTERM, said). An unknown option before `--`, or no
   endpoint and no AWS credentials: 64. A command that cannot start: 70, no run.
 - **No endpoint** configured or given: at a terminal it goes where an AWS SDK would (the default credential chain;
-  `AWS_REGION`, else the profile's, else us-east-1; `AWS_ENDPOINT_URL` if set), said on stderr. From a script or an
-  agent (stdin and stdout not a terminal) it is refused (64), naming `--demo`, `-e NAME` and `--url URL`.
-- The command is kept with its secrets replaced, as `share` does (`--password=…`).
+  `AWS_REGION`, else the profile's, else us-east-1; `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` if set), said on
+  stderr. From a script or an agent (stdin and stdout not a terminal) it is refused (64), naming `--demo`, `-e NAME`
+  and `--url URL`, unless `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` names the store.
+- The command is kept with its secrets replaced, as `share` does (`--password=…`); as typed only on this machine,
+  beside the runs, to run it again (`verify`, Run again, a trial). A run from elsewhere that hides a value is not run
+  again ([D-586](dev/decisions.md)).
 - `-o FILE` is written beside its target and put in place at the end; a second run given the same file gets a fresh
   name.
 - `spark-submit` and `flink run` get s3a's endpoint on their command line
@@ -222,7 +225,8 @@ concentrate: `80% of the slow requests (over 120 ms) are under b/wal/, over 8 Mi
 
 What an agent acts on, not growing with the run ([the fields](agents.md#the-fields),
 [schema](schemas/show.schema.json)): `run`, `summary`, `limit`, `diagnoses`, `since` (null on a first run, with
-`sinceMissing`), `verify` (`-o` under the next name), `trials`. No display phrases; times to 0.1 ms, other figures to
+`sinceMissing`), `verify` (`-o` under the next name; null with `verifyMissing` for a run from elsewhere whose command
+hides a value), `trials`. No display phrases; times to 0.1 ms, other figures to
 6 significant digits. A trial's run says first that its faults were sonde's.
 
 `--all` adds `operationsTotal`, `waiting`, `cost`, `month`, `time`, `tail`, `headroom`, `ledger`, `whatIf`,
@@ -450,12 +454,12 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
   (`out/part-{n}/rec.json`).
   Identity `obs.small|<bucket>`; the one-part uploads, `obs.small|`.
 - `obs.rmw`: writes back by `PutObject`, `CompleteMultipartUpload` or `CopyObject`. A warning for two writers (user
-  agents, requesters) or interleaved reads and writes; one writer at a time, a note (safe while alone). An import's:
-  not known which.
+  agents, requesters) or interleaved reads and writes (a read while another waits for its write, as threads do); one
+  writer one at a time, a note (safe while alone). An import's: not known which.
 - `obs.polled`: none when its waits already grow (1.4× each, or half a minute).
 - `obs.throttled` says the rate its prefix was refused at (the median, from 3); a warning when a request gave up after
   its retries or a tenth were throttled.
-- `obs.serial`: one a loop (`obs.serial|b/in/{n}.json|read`); loops under 100 ms count when together they save it,
+- `obs.serial`: one a loop (`obs.serial|b/in/{n}.json|read|job.py load`); loops under 100 ms count when together they save it,
   each a tenth. Not: a HEAD paired with its GET, a missing key asked again, a conditional write, a request that must
   wait ([what waits](dev/architecture.md#how-the-figures-are-reckoned)).
 - `obs.connections`: not after 30 s idle (it may have closed); not of a run recorded before 34.6.0, nor an import.
@@ -536,7 +540,9 @@ between runs. In a key, a `name=value` folder's value is `{v}`, a UUID `{uuid}`,
   range read again and whole reads are about their bucket (`obs.rmw|data`). That is one a run, whatever key its text names.
 - Several buckets: each, sorted (`obs.small|data,logs`), the same finding as one of its kind sharing a bucket (with
   `data` cleaned up, it is less, not fixed beside a new `obs.small|logs`).
-- Requests one after another: one a loop, `obs.serial|<key shape>|<read or write>`.
+- Requests one after another: one a loop, `obs.serial|<key shape>|<read or write>|<file function>` where the code is
+  known (`job.py load` of `job.py:10 load`): a line moved by an edit above it is the same loop, and loops of one
+  function asking the same of one key shape are one.
 - The rules have a version (7), kept with the findings; older findings are remade by these when read
   ([versions](dev/architecture.md#how-the-figures-are-reckoned)). `[check] expect` and `[check.findings]` are read
   by today's rules (`"obs.small|/"` names the finding of its kind).

@@ -9,6 +9,16 @@ use clap::ValueEnum;
 /// written, and the command runs on to its own exit code.
 static CLOSED: AtomicBool = AtomicBool::new(false);
 
+/// Something was written on standard output: an error after it (a stream
+/// cut short, `show -f json --requests`) is said on stderr and by the exit
+/// code, never as a JSON error after half a document ([`wrote_any`]).
+static WROTE: AtomicBool = AtomicBool::new(false);
+
+/// Whether anything was written on standard output yet.
+pub fn wrote_any() -> bool {
+    WROTE.load(Ordering::Relaxed)
+}
+
 /// Standard output, where a closed pipe is no error: what is written after
 /// it is dropped ([`CLOSED`]). `println!` and `print!` write through it.
 pub struct Stdout;
@@ -27,6 +37,9 @@ impl Stdout {
 
 impl Write for Stdout {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if !buf.is_empty() {
+            WROTE.store(true, Ordering::Relaxed);
+        }
         if CLOSED.load(Ordering::Relaxed) {
             return Ok(buf.len());
         }

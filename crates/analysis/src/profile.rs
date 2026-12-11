@@ -2198,14 +2198,20 @@ fn identity_as(o: &Observation, literal: bool) -> String {
     {
         return format!("{key}|{}", several(buckets, literal));
     }
-    // (`ops`: what a loop of requests one after another asks, `obs.serial`'s
-    // alone; two loops over one shape of key, a write's and a read's, are two)
-    let about: Vec<String> = ["key", "prefix", "format", "ops"]
+    // (`ops`: what a loop of requests one after another asks, and `place`
+    // the line of code that sends it, `obs.serial`'s alone; two loops over
+    // one shape of key, a write's and a read's, or two lines', are two)
+    // (a place is said by its maker as an identity says it: as it is)
+    let about: Vec<String> = ["key", "prefix", "format", "ops", "place"]
         .iter()
         .filter_map(|k| {
             p.args.get(k).map(|v| {
                 let v = about_of(key, v.as_ref());
-                if literal { v.to_string() } else { stable(v) }
+                if literal || *k == "place" {
+                    v.to_string()
+                } else {
+                    stable(v)
+                }
             })
         })
         .collect();
@@ -2290,13 +2296,21 @@ pub fn by_rules(id: &str) -> String {
     let mut parts = id.split('|');
     let kind = kind_of_phrase(parts.next().unwrap_or(""));
     let about: Vec<String> = parts
-        .map(|v| match OF_BUCKET.contains(&kind) {
+        .enumerate()
+        .map(|(i, v)| match OF_BUCKET.contains(&kind) {
             true => several(about_of(kind, v), false),
+            // a loop's line of code, as its maker says it ([`PLACED`])
+            false if PLACED.contains(&(kind, i)) => v.to_string(),
             false => stable(about_of(kind, v)),
         })
         .collect();
     format!("{kind}|{}", about.join("|"))
 }
+
+/// The kinds whose identity names a place in the program's code, and
+/// where among what it is about: said as its maker says it, not made
+/// [`stable`] (`obs.serial|b/in/{n}.json|read|job.py load`).
+const PLACED: &[(&str, usize)] = &[("obs.serial", 2)];
 
 /// Whether what a finding is about holds what changes between runs
 /// ([`stable`] changes it): then another of the run's could read the same.
@@ -2645,8 +2659,10 @@ pub const FINDING_KINDS: &[&str] = &[
 /// (`obs.small|a,b`, where 5 said `/`, or the bucket of the key a read
 /// written back named), the same finding as one of its kind with a bucket
 /// in common ([`same_finding`]); 7 makes requests one after another one
-/// finding a loop, by the shape of what it asks (`obs.serial|b/in/{n}.json`,
-/// where 6 said `obs.serial|` of all of them).
+/// finding a loop, by the shape of what it asks, what it asks and the
+/// place in the code that sends it, its file and function
+/// (`obs.serial|b/in/{n}.json|read|job.py load`, where 6 said
+/// `obs.serial|` of all of them).
 pub const IDENTITY_RULES: u32 = 7;
 
 /// A key or prefix with what changes from one run of a program to the next

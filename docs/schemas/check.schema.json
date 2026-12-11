@@ -153,7 +153,11 @@
     },
     "verify": {
       "type": "string",
-      "description": "The command that records the program again, as `show -f json`'s `verify` (34.7.0): run it after a change, then `sonde check`. Absent for a run no command can record again (an import, a replay)."
+      "description": "The command that records the program again, as `show -f json`'s `verify` (34.7.0): run it after a change, then `sonde check`. Absent for a run no command can record again (an import, a replay), and for one from elsewhere whose command hides a value (`verifyMissing`)."
+    },
+    "verifyMissing": {
+      "type": "string",
+      "description": "Why `verify` is absent for a program's run (36.0), as `show -f json`'s `verifyMissing`: its command was recorded on another machine with a value hidden. Display text, not stable."
     },
     "noBaseline": {
       "type": "string",

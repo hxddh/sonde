@@ -275,6 +275,26 @@ fn a_read_and_write_back_with_no_condition_is_found_and_fixed_by_if_match() {
         )];
     }
     assert_eq!(found(&both.0, "obs.rmw")[0].level, "warn");
+    // threads of one process (one user agent, one line): two reads of it
+    // before either is written back, two cycles overlapping, a warning
+    let mut threads = Job::new();
+    threads.other(20);
+    for _ in 0..3 {
+        threads.add("GetObject", "job/config.json", 200);
+        threads.add("GetObject", "job/config.json", 200);
+        threads.add("PutObject", "job/config.json", 200);
+        threads.add("PutObject", "job/config.json", 200);
+    }
+    let warned = found(&threads.0, "obs.rmw");
+    assert_eq!(warned[0].level, "warn", "{}", warned[0].text);
+    assert_eq!(warned[0].phrases[0].key, "obs.rmw");
+    assert!(warned[0].text.contains("6 times"), "{}", warned[0].text);
+    // and as known by `check --init`: a fault, never a count to keep
+    let (known, wrong) = sonde_analysis::program::known_of(&warned);
+    assert!(known.is_empty() && wrong.len() == 1, "{known:?} {wrong:?}");
+    // read, write, read, write, one at a time: one writer, still a note
+    assert_eq!(rmw[0].level, "info");
+    assert_eq!(rmw[0].phrases[0].key, "obs.rmw.one");
     // a CopyObject onto it writes it back too
     let mut copied = Job::new();
     copied.other(20);

@@ -160,8 +160,35 @@ pub fn find(dir: &Path, file: &str) -> Result<Found, Refused> {
 /// folder one down: Maven's and Gradle's multi-module builds). A frame's
 /// file (`com/acme/Etl.java`) is the package path under one of them; the
 /// first that has it. None for a file of no package, or of another language.
-fn under_sources(root: &Path, file: &Path) -> Option<std::path::PathBuf> {
+fn under_sources(root: &Path, file: &Path) -> Option<PathBuf> {
     const JVM: &[&str] = &["java", "kt", "scala", "groovy"];
+    let jvm = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| JVM.contains(&e));
+    if file.is_absolute() || !jvm || file.components().count() < 2 {
+        return None;
+    }
+    source_dirs(root)
+        .iter()
+        .map(|d| d.join(file))
+        .find(|p| p.is_file())
+}
+
+/// The folders of sources a build keeps under `root` ([`under_sources`]),
+/// the folder's own first, then each module's by name: walked once a
+/// process while `root` is as it was (its modified time: a module added is
+/// seen), not once a frame (a thousand modules were eight thousand looks
+/// for each file of a stack not there). The walks kept are bounded.
+fn source_dirs(root: &Path) -> std::sync::Arc<Vec<PathBuf>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    type Walked = HashMap<PathBuf, (Option<std::time::SystemTime>, Arc<Vec<PathBuf>>)>;
+    static WALKED: Mutex<Option<Walked>> = Mutex::new(None);
+    /// The most roots kept: a process reads the runs of a few folders.
+    const ROOTS: usize = 64;
+    /// The most modules looked into.
+    const MODULES: usize = 1000;
     const SOURCES: &[&str] = &[
         "src/main/java",
         "src/test/java",
@@ -172,33 +199,51 @@ fn under_sources(root: &Path, file: &Path) -> Option<std::path::PathBuf> {
         "src/main/groovy",
         "src",
     ];
-    let jvm = file
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| JVM.contains(&e));
-    if file.is_absolute() || !jvm || file.components().count() < 2 {
-        return None;
+    let stamp = std::fs::metadata(root).and_then(|m| m.modified()).ok();
+    {
+        let walked = WALKED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, dirs)) = walked.as_ref().and_then(|w| w.get(root))
+            && *at == stamp
+        {
+            return dirs.clone();
+        }
     }
-    let found = |base: &Path| {
+    #[cfg(test)]
+    WALKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let of = |base: &Path| -> Vec<PathBuf> {
         SOURCES
             .iter()
-            .map(|s| base.join(s).join(file))
-            .find(|p| p.is_file())
+            .map(|s| base.join(s))
+            .filter(|d| d.is_dir())
+            .collect()
     };
-    found(root).or_else(|| {
-        // each module, by name, so the same file is found each time
-        let mut modules: Vec<std::path::PathBuf> = std::fs::read_dir(root)
-            .ok()?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-            .map(|e| e.path())
-            .take(1000)
-            .collect();
-        modules.sort();
-        modules.iter().find_map(|m| found(m))
-    })
+    let mut modules: Vec<PathBuf> = std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .map(|e| e.path())
+        .take(MODULES)
+        .collect();
+    modules.sort();
+    let dirs: Vec<PathBuf> = of(root)
+        .into_iter()
+        .chain(modules.iter().flat_map(|m| of(m)))
+        .collect();
+    let dirs = Arc::new(dirs);
+    let mut walked = WALKED.lock().unwrap_or_else(|e| e.into_inner());
+    let w = walked.get_or_insert_with(HashMap::new);
+    if w.len() >= ROOTS && !w.contains_key(root) {
+        w.clear();
+    }
+    w.insert(root.to_path_buf(), (stamp, dirs.clone()));
+    dirs
 }
+
+/// How many times [`source_dirs`] walked a folder (tests).
+#[cfg(test)]
+static WALKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The most of a file [`line`] reads to reach its line: source is small,
 /// and a file of one endless line is not read whole.
@@ -312,6 +357,16 @@ mod tests {
         assert_eq!(line(Some(&root), "acme/Etl.py", 1), None);
         assert_eq!(line(Some(&root), "Etl.java", 1), None);
         assert_eq!(line(Some(&root), "com/acme/Gone.java", 1), None);
+        // a stack of frames not there: the folder walked once, not once a frame
+        let walks = || WALKS.load(std::sync::atomic::Ordering::Relaxed);
+        let before = walks();
+        for i in 0..50 {
+            assert_eq!(
+                line(Some(&root), &format!("com/acme/Gone{i}.java"), 1),
+                None
+            );
+        }
+        assert!(walks() - before <= 1, "{} walks", walks() - before);
     }
 
     #[test]

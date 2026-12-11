@@ -938,6 +938,8 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         }
         if let Some(v) = &verify {
             doc["verify"] = serde_json::json!(v);
+        } else if let Some(why) = super::show::verify_missing(s, &header) {
+            doc["verifyMissing"] = serde_json::json!(why);
         }
         output::rounded(&mut doc, "");
         output::print_json(&doc);

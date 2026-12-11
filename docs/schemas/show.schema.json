@@ -99,7 +99,7 @@
         "string",
         "null"
       ],
-      "description": "The command that records the program again, in the folder it ran in (`run.cwd`), as it was recorded (its store, policy and TLS), with `--fault S` for each scenario of its last trial it did not survive, to see a fix work: then `since.findings[].state` says fixed, less, more, new or open. Null for a run that is no program's (an import, a replay)."
+      "description": "The command that records the program again, in the folder it ran in (`run.cwd`), as it was recorded (its store, policy and TLS) and as it was typed (a run's file hides its secrets; the command as typed is kept only on the machine that recorded it), with `--fault S` for each scenario of its last trial it did not survive, to see a fix work: then `since.findings[].state` says fixed, less, more, new or open. Null for a run that is no program's (an import, a replay), and for one from elsewhere whose command hides a value (`verifyMissing`)."
     },
     "trials": {
       "type": "array",
@@ -118,6 +118,10 @@
         }
       ],
       "description": "The run against its program's run before it, or against the run `--since` names, as `show` says it under \"since …\": `program`, `previous`, `change` (the figures), `findings` (each with its `state`: fixed, less, more, new, open; a trial's finding against the program's trial before: fixed, new, open); or `failed` (the exit code of a run that failed: not compared), or `empty` (true: the run recorded no request, nothing reached sonde; not compared). Null when nothing was compared (a program's first run: its findings, all new, are the plan), and for a run that is no run of a program with no `--since`."
+    },
+    "verifyMissing": {
+      "type": "string",
+      "description": "Why `verify` is null for a program's run, when it is (36.0): its command was recorded on another machine with a value hidden (`…`), and is not known here as typed, so no command runs it with `…` in its place. Display text, not stable; absent when `verify` is not null."
     },
     "sinceMissing": {
       "type": "string",

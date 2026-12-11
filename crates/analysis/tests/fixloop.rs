@@ -59,9 +59,9 @@ fn a_findings_identity_is_the_same_in_two_runs_of_the_same_program() {
         [
             "obs.headget|etl-bucket/run/in/",
             "obs.listed|etl-bucket/run/in/",
-            "obs.serial|etl-bucket/run/in/part-{n}.json|read",
-            "obs.serial|etl-bucket/run/in/part-{n}.json|write",
-            "obs.serial|etl-bucket/run/out/small-{n}.bin|write",
+            "obs.serial|etl-bucket/run/in/part-{n}.json|read|etl.py <module>",
+            "obs.serial|etl-bucket/run/in/part-{n}.json|write|etl.py <module>",
+            "obs.serial|etl-bucket/run/out/small-{n}.bin|write|etl.py <module>",
             "obs.small|"
         ]
     );
@@ -2335,8 +2335,8 @@ fn each_loop_of_a_chain_is_a_finding_of_its_own_and_fixed_alone() {
     assert_eq!(
         loops,
         [
-            ("obs.serial|b/in/{n}.json|read", 20),
-            ("obs.serial|b/ptr/{n}|read", 20)
+            ("obs.serial|b/in/{n}.json|read|job.py load", 20),
+            ("obs.serial|b/ptr/{n}|read|job.py follow", 20)
         ]
     );
     // the reads of in/ sent eight at once; the pointers still one by one
@@ -2366,6 +2366,91 @@ fn each_loop_of_a_chain_is_a_finding_of_its_own_and_fixed_alone() {
         "{c:#?}"
     );
     assert_eq!(state_of(&c.findings, "obs.serial|b/ptr/"), State::Open);
+}
+
+/// Two loops of one shape of key that ask the same, from two places in the
+/// code, are two findings (identity rules 7: by file and function): neither
+/// is dropped where findings are kept by identity, and sending one at once
+/// reads it fixed and the other open. A line moved by an edit above it is
+/// the same loop; two lines of one function, one loop.
+#[test]
+fn two_loops_of_one_shape_in_two_places_are_two_findings() {
+    let step = |rs: &mut Vec<Record>, key: String, place: &str, at: i64| {
+        let mut r = Record {
+            time: DateTime::from_timestamp_millis(1_700_000_000_000 + at).unwrap(),
+            latency_ms: 30.0,
+            ..get(rs.len() as u64 + 1, &key)
+        };
+        r.lists_mut().request_headers = vec![reqlog::Header::new("x-sonde-caller", place)];
+        rs.push(r);
+    };
+    let two = |first_at_once: bool, second: &str| {
+        let mut rs = Vec::new();
+        for i in 0..20 {
+            let at = if first_at_once { (i / 8) * 31 } else { i * 31 };
+            step(&mut rs, format!("in/{i}.json"), "job.py:10 load", at);
+        }
+        for i in 0..20 {
+            step(
+                &mut rs,
+                format!("in/{}.json", 100 + i),
+                second,
+                1_000 + i * 31,
+            );
+        }
+        rs
+    };
+    let before = two(false, "job.py:30 reload");
+    let a = run_of(&before);
+    let mut loops: Vec<&str> = a
+        .observations
+        .iter()
+        .filter(|o| o.kind == "obs.serial")
+        .map(|o| o.identity.as_str())
+        .collect();
+    loops.sort();
+    assert_eq!(loops.len(), 2, "{loops:?}");
+    assert_ne!(loops[0], loops[1]);
+    assert_eq!(
+        loops,
+        [
+            "obs.serial|b/in/{n}.json|read|job.py load",
+            "obs.serial|b/in/{n}.json|read|job.py reload"
+        ]
+    );
+    // each kept, by its identity, where the fix loop reads it
+    assert_eq!(
+        a.traces
+            .keys()
+            .filter(|k| k.starts_with("obs.serial"))
+            .count(),
+        2,
+        "{:?}",
+        a.traces.keys().collect::<Vec<_>>()
+    );
+    // the first sent at once, the second moved down by an edit above it
+    let after = two(true, "job.py:34 reload");
+    let mut b = run_of(&after);
+    b.measure(&after, &a);
+    let c = compare_runs(&a, &b);
+    let states: Vec<(String, State)> = c
+        .findings
+        .iter()
+        .filter(|f| f.identity.starts_with("obs.serial"))
+        .map(|f| (f.identity.clone(), f.state))
+        .collect();
+    assert!(states.iter().any(|(_, s)| *s == State::Fixed), "{states:?}");
+    assert!(states.iter().any(|(_, s)| *s == State::Open), "{states:?}");
+    assert!(!states.iter().any(|(_, s)| *s == State::New), "{states:?}");
+    // two lines of one function: one loop, both lines' requests
+    let one = run_of(&two(false, "job.py:30 load"));
+    let loops: Vec<(&str, usize)> = one
+        .observations
+        .iter()
+        .filter(|o| o.kind == "obs.serial")
+        .map(|o| (o.identity.as_str(), o.impact))
+        .collect();
+    assert_eq!(loops, [("obs.serial|b/in/{n}.json|read|job.py load", 40)]);
 }
 
 /// 35.1's eval: a key checked with HEAD and read with GET 50 times, then read

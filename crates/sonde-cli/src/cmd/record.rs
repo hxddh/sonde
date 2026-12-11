@@ -133,7 +133,9 @@ pub(super) async fn start_under(
     };
     // a secret given as an argument (`--token …`, `PASSWORD=… cmd` under a
     // shell) never reaches the file, which CI keeps and uploads: the command
-    // is kept as `share` scrubs it (D-410), by the whole argument (36.0)
+    // is kept as `share` scrubs it (D-410), by the whole argument (36.0); as
+    // typed only here, beside the runs, to run it again (D-586)
+    let typed = command.clone();
     let command = command.map(|c| sonde_analysis::program::scrub_command(&c));
     let mut header = RunHeader::new(&ep, cfg.endpoint.as_str(), &cfg.region, command);
     // the folder it was recorded in, a proxy left listening's too: `check`
@@ -169,6 +171,9 @@ pub(super) async fn start_under(
     // under no-delete a program may remove what it made (a trial's runs
     // share its clean run's)
     let made = of.made.clone().unwrap_or_default();
+    if let Some(t) = &typed {
+        sonde_analysis::typed::keep(&s.paths().runs(), &header, t)?;
+    }
     let writer = Arc::new(RunWriter::create(&path, &header)?);
     // a run written elsewhere is listed with the data directory's (`run`'s
     // recording under a name of its own is, once it is put in its place)

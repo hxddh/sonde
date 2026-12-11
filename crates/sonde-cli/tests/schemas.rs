@@ -1203,6 +1203,40 @@ async fn every_json_output_is_as_its_schema_says() {
             .await,
         );
     }
+    // a run recorded elsewhere, its command's secret hidden: no `verify`
+    // with `…` in its place, and why (`verifyMissing`)
+    {
+        let mut theirs = sonde_analysis::run::RunFile::open(&run).unwrap();
+        theirs.header.command = Some("python etl.py --token …".into());
+        let file = b.path("theirs.sonde");
+        sonde_analysis::import::save(&theirs, &file).unwrap();
+        let t = file.to_str().unwrap();
+        let shown = b.json(&["show", t, "-f", "json"], 0).await;
+        assert!(shown["verify"].is_null(), "{}", shown["verify"]);
+        assert!(
+            shown["verifyMissing"]
+                .as_str()
+                .is_some_and(|w| w.contains("values hidden")),
+            "{shown}"
+        );
+        holds("show", &shown);
+        let checked = b
+            .json(
+                &[
+                    "check",
+                    t,
+                    "--config",
+                    &budget("max-requests = 100000"),
+                    "-f",
+                    "json",
+                ],
+                0,
+            )
+            .await;
+        assert!(checked.get("verify").is_none(), "{checked}");
+        assert!(checked["verifyMissing"].is_string(), "{checked}");
+        holds("check", &checked);
+    }
     holds(
         "show",
         &b.json(&["show", s, "--errors", "-f", "json"], 0).await,
@@ -1445,7 +1479,7 @@ async fn every_json_output_is_as_its_schema_says() {
         let shown = b.json(&["show", k, "--all", "-f", "json"], 0).await;
         assert!(
             shown["diagnoses"].as_array().unwrap().iter().any(
-                |d| d["expected"]["obs.serial|etl-bucket/run/out/small-{n}.bin|write"] == "kept"
+                |d| d["expected"]["obs.serial|etl-bucket/run/out/small-{n}.bin|write|etl.py <module>"] == "kept"
             ),
             "{}",
             shown["diagnoses"]
@@ -1456,11 +1490,9 @@ async fn every_json_output_is_as_its_schema_says() {
             .unwrap()
             .iter()
             .find(|d| {
-                d["identities"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|i| i == "obs.serial|etl-bucket/run/out/small-{n}.bin|write")
+                d["identities"].as_array().unwrap().iter().any(|i| {
+                    i == "obs.serial|etl-bucket/run/out/small-{n}.bin|write|etl.py <module>"
+                })
             })
             .map(|d| d["atOnce"].clone())
             .unwrap();

@@ -1075,6 +1075,19 @@ fn a_checksum_a_store_refuses_is_a_warning_with_the_sdks_setting() {
             ..refused(1, store, "", "E,U")
         }],
         vec![refused(1, store, "InvalidArgument", "E,Z")],
+        // an InvalidArgument of a checksummed upload about something else
+        vec![Record {
+            rare: reqlog::Rare {
+                url: store.into(),
+                error_body: Some(
+                    "<Error><Code>InvalidArgument</Code><Message>Invalid storage class.</Message></Error>"
+                        .into(),
+                ),
+                ..Default::default()
+            }
+            .into(),
+            ..refused(1, store, "", "E,U")
+        }],
     ] {
         assert!(
             !read_back(&recs).iter().any(|o| key(o) == "obs.checksum"),

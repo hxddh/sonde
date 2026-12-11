@@ -20,7 +20,8 @@ What breaks, and why this is a major:
   with no noise band yet, the time is judged against the room `check` allows one run (10% and 50 ms), and the
   calibration says so (`provisional`, never `unknown`).
 - **Requests one after another** (`obs.serial`) are one finding a loop (identity rules 7): a line of code and a shape
-  of key (`obs.serial|b/in/{n}.json|read`). Requests of other lines in the same chain (a manifest, a pointer
+  of key, known by the shape, what it asks and the file and function, not the line an edit above moves
+  (`obs.serial|b/in/{n}.json|read|job.py load`). Requests of other lines in the same chain (a manifest, a pointer
   followed, a read written back) are no longer said to go at once with them, and fixing one loop reads fixed. A HEAD
   paired with its GET goes with HEAD before GET. Loops that each save under 100 ms but together save it are each
   said.
@@ -29,9 +30,11 @@ What breaks, and why this is a major:
   with `--all`. A diagnosis no longer repeats its first member's `at` and `fix`. One line when stdout is not a
   terminal. One rule, said in the help, `llms.txt` and `docs/agents.md`: make every member's fix of `diagnoses[0]`.
 - **Errors as JSON**: with `-f json`, a failed command writes `{"error": {"code", "message", "hint"}}` on stdout with
-  its exit code ([error](docs/schemas/error.schema.json)).
+  its exit code ([error](docs/schemas/error.schema.json)); one cut short mid-document (`show --requests`) says it on
+  stderr and by its exit code alone.
 - **`run` from a script names its store**: with no endpoint configured or given and no terminal, it is refused (64),
-  naming `--demo`, `-e NAME` and `--url URL`; at a terminal it still goes where an AWS SDK would.
+  naming `--demo`, `-e NAME` and `--url URL`, unless `AWS_ENDPOINT_URL` or `AWS_ENDPOINT_URL_S3` names it; at a
+  terminal it still goes where an AWS SDK would.
 - **`check -f json` compares as `show` does**: `since` is `show`'s comparison object (`verdict`: better, same, worse
   or unclear; `change`; `findings`), what `since` was (past the baseline since which run) is `pastSince`, and
   `check.verdicts` is `check.rows`. Its `verdict` sentence, top-level `change` and `check.newWarnings` are gone.
@@ -41,13 +44,15 @@ And:
 - **`verify` is complete**: it has `--verdict`, and `--data-dir`/`--config-dir` when not the platform's. When there
   is no run before, `sinceMissing` (and `run`'s text) says why: `no run before of this program in <runs folder>`.
 - **The run before is found beside a run written with `-o`**, when the data directory has none.
-- **A run's command is kept with its secrets hidden**, as `share` hides them.
+- **A run's command is kept with its secrets hidden**, as `share` hides them. `verify`, the app's Run again and a
+  trial run it as typed, which only the machine that recorded it keeps; a run from elsewhere whose command hides a
+  value is not run again (`verifyMissing` says why).
 - **A read written back** (`obs.rmw`) by one writer one at a time is a note, said as safe while nothing else writes
-  it; two writers, or reads and writes of it interleaved, a warning as before. `CompleteMultipartUpload` and
-  `CopyObject` count as write-backs.
+  it; two writers, or reads and writes of it interleaved (a read while another waits for its write, as threads of
+  one program do), a warning as before. `CompleteMultipartUpload` and `CopyObject` count as write-backs.
 - **Where to edit**: the caller hooks (Python, Node.js, Java) add the caller of a wrapper in another file
   (`lib/store.py:4 get < job.py:4 load_conf`); findings of requests made again and again name that line first, the
-  wrapper after. A Java frame's file is found under the build's sources (`src/main/java`, …). Node.js frames of an
+  wrapper after. A Java frame's file is found under the build's sources (`src/main/java`, …), the folders walked once. Node.js frames of an
   `async` module body (`at async file:///…`) read as the file and line.
 - **S3's read rate per prefix is 11,000 a second** (was 5,500), as S3 raised it in November 2026: the busy-prefix
   finding, the headroom, the `s3-limits` scenario and the app's prefix chart are held to it.
@@ -65,7 +70,7 @@ And:
 ### Added
 
 - **A checksum a store refuses** (`obs.checksum`, a warning): uploads a store that is not AWS refused (400 about the
-  checksum, or 501) for the checksum a 2025-on AWS SDK adds unasked, with the fix for each SDK (`when_required`, or
+  checksum by its code or message, or 501) for the checksum a 2025-on AWS SDK adds unasked, with the fix for each SDK (`when_required`, or
   `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`). The fix loop's `sdkChanged` said it only against a run before.
 - **An agent skill**: `.agents/skills/sonde/SKILL.md`, the loop in one page.
 
@@ -111,28 +116,30 @@ And:
 - 变更（不兼容，`run --verdict`）：修复了某项发现、但运行变慢且超出上一次运行所能区分的噪声时，判定为 `unclear`（5）并说明原因，
   不再是 `better`（0）；没有修复任何发现却变慢则为 `worse`。程序的第二次运行尚无噪声带时，以 `check` 对单次运行的余量（10% 加
   50 ms）判断耗时，校准结果标明这一点（`provisional`，不再出现 `unknown`）。
-- 变更（不兼容）：逐个发出的请求（`obs.serial`）按循环各成一项发现（标识规则 7）：同一行代码、同一种键形
-  （`obs.serial|b/in/{n}.json|read`）。同一串请求中其他代码行的请求（清单、逐个跟随的指针、读后写回）不再被说成可以与之同时发出；
+- 变更（不兼容）：逐个发出的请求（`obs.serial`）按循环各成一项发现（标识规则 7）：同一行代码、同一种键形；标识由键形、
+  读或写以及所在文件与函数组成，不含行号（上方的修改会移动行号）（`obs.serial|b/in/{n}.json|read|job.py load`）。同一串请求中其他代码行的请求（清单、逐个跟随的指针、读后写回）不再被说成可以与之同时发出；
   修好一个循环即显示为已修复。与 GET 配对的 HEAD 归入“先 HEAD 后 GET”。每个循环节省不足 100 ms、但合起来达到的，各自列出。
 - 变更（不兼容，面向智能体）：`show -f json` 缩小到原来的四分之一：只含智能体要据以行动的内容（`run`、`summary`、`limit`、带每个
   成员 `at` 与 `fix` 的 `diagnoses`、`since`、`verify`、`trials`）；耗时、费用、信号等其余内容需加 `--all`。诊断不再重复其首个
   成员的 `at` 与 `fix`。标准输出不是终端时输出为一行。帮助、`llms.txt` 与 `docs/agents.md` 只说一条规则：完成 `diagnoses[0]`
   每个成员的修复。
-- 变更（不兼容）：带 `-f json` 的命令失败时，在标准输出写出 `{"error": {"code", "message", "hint"}}`，退出码不变。
-- 变更（不兼容）：从脚本运行 `run`（没有终端）且未配置或指定端点时拒绝执行（64），并列出 `--demo`、`-e NAME` 与 `--url URL`；
-  在终端中仍按 AWS SDK 的默认方式连接。
+- 变更（不兼容）：带 `-f json` 的命令失败时，在标准输出写出 `{"error": {"code", "message", "hint"}}`，退出码不变；
+  文档已写出一部分时中断（`show --requests`），只在标准错误和退出码中说明。
+- 变更（不兼容）：从脚本运行 `run`（没有终端）且未配置或指定端点时拒绝执行（64），并列出 `--demo`、`-e NAME` 与 `--url URL`，
+  除非 `AWS_ENDPOINT_URL` 或 `AWS_ENDPOINT_URL_S3` 指明了存储；在终端中仍按 AWS SDK 的默认方式连接。
 - 变更（不兼容）：`check -f json` 与 `show` 用同一种比较：`since` 即 `show` 的比较对象（`verdict`：better、same、worse 或
   unclear；`change`；`findings`），原来的 `since`（自哪次运行起超出基线）改名 `pastSince`，`check.verdicts` 改名 `check.rows`；
   去掉 `verdict` 句子、顶层的 `change` 和 `check.newWarnings`。
 - 变更：`verify` 完整可用：带 `--verdict`，数据目录或配置目录不是平台默认时带上 `--data-dir`/`--config-dir`。没有上一次运行时，
   `sinceMissing`（以及 `run` 的文本）说明原因：`no run before of this program in <runs folder>`。
 - 变更：数据目录中没有上一次运行时，到 `-o` 写出的运行旁边查找。
-- 变更：运行中保存的命令隐去其中的密钥，与 `share` 相同。
-- 变更：单一写入者逐次读后写回（`obs.rmw`）改为提示，说明在没有其他写入者时是安全的；两个写入者或读写交错时仍为警告。
+- 变更：运行中保存的命令隐去其中的密钥，与 `share` 相同。`verify`、应用的“再次运行”和试验按原样输入的命令运行，它只保存在录制
+  该运行的机器上；来自别处且命令中有隐去值的运行不会再次运行（`verifyMissing` 说明原因）。
+- 变更：单一写入者逐次读后写回（`obs.rmw`）改为提示，说明在没有其他写入者时是安全的；两个写入者或读写交错（一次读取时另一次读取仍在等待写回，如同一程序的多个线程）时仍为警告。
   `CompleteMultipartUpload` 与 `CopyObject` 也算写回。
 - 变更（要改的位置）：调用位置钩子（Python、Node.js、Java）在包装函数位于另一文件时，同时记下其调用者
   （`lib/store.py:4 get < job.py:4 load_conf`）；反复发出请求的发现先列这一行，再列包装函数。Java 栈帧的文件会在构建的源码目录
-  （`src/main/java` 等）中查找。Node.js 中 `async` 模块主体的栈帧（`at async file:///…`）读作文件与行号。
+  （`src/main/java` 等）中查找，目录只遍历一次。Node.js 中 `async` 模块主体的栈帧（`at async file:///…`）读作文件与行号。
 - 变更：S3 每个前缀的读取速率改为每秒 11,000 次（原为 5,500），与 S3 在 2026 年 11 月的提升一致：繁忙前缀的发现、余量、
   `s3-limits` 场景和应用的前缀图都按此计算。
 - 变更（文档）：`docs/agents.md` 是入口（修复循环、字段、退出码），`docs/cli.md` 是参考，句子简短；数字如何计算写在
@@ -143,7 +150,7 @@ And:
   中英文下检查巡览的每一站：不超出窗口、文字不被截断、按钮不重叠、图表有绘制空间。
 - 变更（CI）：漏洞公告库、Maven Central 和 MinIO 的检查改为夜间运行；macOS 和 Windows 单元测试在 main 推送和夜间运行。
   `scripts/check.sh quick|app|full` 一条命令完成检查。
-- 新增：发现“存储拒绝校验和”（`obs.checksum`，警告）：不是 AWS 的存储拒绝了 2025 年起的 AWS SDK 自动附加校验和的上传（与校验和
+- 新增：发现“存储拒绝校验和”（`obs.checksum`，警告）：不是 AWS 的存储拒绝了 2025 年起的 AWS SDK 自动附加校验和的上传（其代码或消息与校验和
   有关的 400，或 501），并给出各 SDK 的修复（`when_required`，或 `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`）。此前只有修复
   循环的 `sdkChanged` 在与上一次运行比较时提到。
 - 新增：智能体技能文件 `.agents/skills/sonde/SKILL.md`，一页说明修复循环。

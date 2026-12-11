@@ -13,7 +13,8 @@ use sonde_proxy::fault::Scenario;
 /// A trial of a run, planned.
 #[derive(Debug)]
 pub struct Plan {
-    /// The run's command, as written.
+    /// The run's command, as typed: what each run of the trial runs
+    /// ([`crate::typed`]: its file may hide values in it).
     pub command: String,
     /// The folder it ran in.
     pub cwd: Option<String>,
@@ -92,17 +93,21 @@ pub fn project_scenarios(dir: &Path) -> Result<Vec<Scenario>, String> {
         .unwrap_or_default())
 }
 
-/// The plan of a trial of the run `s`; refused for a trial itself, a run of
-/// no command, and a run that sent no requests.
-pub fn of(s: &RunFile) -> Result<Plan, String> {
+/// The plan of a trial of the run `s`, its command as typed when it was
+/// recorded into the runs folder `runs` here ([`crate::typed::to_run`]);
+/// refused for a trial itself, a run of no command, one from elsewhere whose
+/// command hides a value, and a run that sent no requests.
+pub fn of(s: &RunFile, runs: &Path) -> Result<Plan, String> {
     if s.header.scenario.is_some() {
         return Err("this run is a trial itself: try the run it is a trial of".into());
     }
-    let command = s
-        .header
+    s.header
         .command
-        .clone()
+        .as_deref()
         .filter(|c| crate::program::program_key(Some(c)).is_some())
+        .ok_or("only a run of a command can be tried under faults")?;
+    let command = crate::typed::to_run(runs, &s.header)
+        .map_err(|why| format!("no trial: {why}"))?
         .ok_or("only a run of a command can be tried under faults")?;
     if s.records.is_empty() {
         return Err("no trial: the run sent no requests to fail".into());
@@ -166,6 +171,9 @@ mod tests {
     use super::*;
     use crate::run::RunHeader;
 
+    /// A runs folder that keeps no command as typed.
+    const NO_RUNS: &str = "/nonexistent/sonde/runs";
+
     fn run(command: &str, cwd: Option<&Path>) -> RunFile {
         let rec = |id: u64, method: &str, op: &str| reqlog::Record {
             id,
@@ -192,7 +200,7 @@ mod tests {
     #[test]
     fn a_plan_is_the_scenarios_chosen_from_what_the_run_did() {
         let s = run("python job.py --out s3://b/x", None);
-        let plan = of(&s).unwrap();
+        let plan = of(&s, Path::new(NO_RUNS)).unwrap();
         let chosen: Vec<String> = crate::trial::choose(&s.records, &s.header.url)
             .into_iter()
             .map(|x| x.name)
@@ -247,10 +255,10 @@ mod tests {
             plan.scenarios.iter().map(|x| x.name.clone()).collect()
         };
         s.header.url = "http://127.0.0.1:9000".into();
-        assert!(names(&of(&s).unwrap()).contains(&"stale-list".into()));
+        assert!(names(&of(&s, Path::new(NO_RUNS)).unwrap()).contains(&"stale-list".into()));
         // AWS S3 lists every write that finished: never by default there
         s.header.url = "https://s3.us-east-1.amazonaws.com".into();
-        let plan = of(&s).unwrap();
+        let plan = of(&s, Path::new(NO_RUNS)).unwrap();
         assert!(
             !names(&plan).contains(&"stale-list".into()),
             "{:?}",
@@ -265,13 +273,25 @@ mod tests {
     fn a_trial_a_run_of_no_command_and_a_run_of_no_requests_are_not_tried() {
         let mut t = run("python job.py", None);
         t.header.scenario = Some("slowdown".into());
-        assert!(of(&t).unwrap_err().contains("a trial itself"));
+        assert!(
+            of(&t, Path::new(NO_RUNS))
+                .unwrap_err()
+                .contains("a trial itself")
+        );
         let mut none = run("python job.py", None);
         none.header.command = None;
-        assert!(of(&none).unwrap_err().contains("only a run of a command"));
+        assert!(
+            of(&none, Path::new(NO_RUNS))
+                .unwrap_err()
+                .contains("only a run of a command")
+        );
         let mut quiet = run("python job.py", None);
         quiet.records.clear();
-        assert!(of(&quiet).unwrap_err().contains("no requests to fail"));
+        assert!(
+            of(&quiet, Path::new(NO_RUNS))
+                .unwrap_err()
+                .contains("no requests to fail")
+        );
     }
 
     #[test]
@@ -280,12 +300,33 @@ mod tests {
             "python job.py --out s3://b/{trial}/",
             "sh -c 'python job.py --out s3://b/$SONDE_TRIAL/'",
         ] {
-            let plan = of(&run(command, None)).unwrap();
+            let plan = of(&run(command, None), Path::new(NO_RUNS)).unwrap();
             assert!(!plan.shares_place, "{command}");
             assert_eq!(plan.place, Place::Named);
             // kept as written, to run it again
             assert_eq!(plan.command, command);
         }
+    }
+
+    /// A command whose file hides `{trial}` in a value is tried as typed
+    /// when recorded here (its place its own), and not at all from elsewhere.
+    #[test]
+    fn a_trial_runs_the_command_as_typed_never_one_with_a_hidden_value() {
+        let typed = "OUT=s3://b/{trial}/ python job.py --api-key k1";
+        let dir = tempfile::tempdir().unwrap();
+        let s = run(&crate::program::scrub_command(typed), None);
+        let kept = s.header.command.clone().unwrap();
+        assert!(!names_its_place(&kept), "{kept}");
+        let e = of(&s, dir.path()).unwrap_err();
+        assert!(e.contains("values hidden"), "{e}");
+        crate::typed::keep(dir.path(), &s.header, typed).unwrap();
+        let plan = of(&s, dir.path()).unwrap();
+        assert_eq!(plan.command, typed);
+        assert_eq!(
+            plan.place,
+            Place::Named,
+            "{{trial}} read where it was typed"
+        );
     }
 
     #[test]
@@ -355,7 +396,7 @@ mod tests {
         assert_eq!(found[0].about, "503 SlowDown on PutObject under out/");
         assert_eq!(found[0].rules[0].times, 2);
         assert_eq!(found[1].rules[0].times, 0, "a delay meets every attempt");
-        let plan = of(&run("python job.py", Some(&sub))).unwrap();
+        let plan = of(&run("python job.py", Some(&sub)), Path::new(NO_RUNS)).unwrap();
         assert!(plan.project);
         let names: Vec<_> = plan.scenarios.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["flaky-puts", "lag"]);

@@ -14,8 +14,8 @@ use super::*;
 /// the next taken out as in an identity) are the loop; requests of another
 /// line or shape in the same chain are
 /// taken as each needing the one before, and never sent at once. Each loop
-/// is a finding of its own (`obs.serial|b/in/{n}.json`), so fixing one reads
-/// fixed, not less.
+/// is a finding of its own (`obs.serial|b/in/{n}.json|read|job.py load`, by
+/// its file and function: D-587), so fixing one reads fixed, not less.
 pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let any = ctx.any;
@@ -115,27 +115,50 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let busy = crate::profile::waiting_ms(records).max(1e-9);
     // each loop with the waiting it took and what it takes at once: each
     // level after the one it needs, in waves of the longest ones
-    let weighed: Vec<(Loop, f64, f64)> = loops
-        .into_values()
-        .map(|mut l| {
-            let fast: f64 = l
-                .levels
-                .values_mut()
-                .map(|ms| {
-                    ms.sort_unstable_by(|a, b| b.total_cmp(a));
-                    ms.iter().step_by(CHAIN_CONCURRENCY).sum::<f64>()
-                })
-                .sum();
-            l.levels = HashMap::new();
-            let waiting = l.waiting;
-            (l, waiting, fast)
-        })
+    // a loop is known by its file and function, not its line (an edit above
+    // it moves it): loops of one function that ask the same of one shape of
+    // key are one finding, each line's levels weighed on their own
+    type Known = (Option<String>, String, [bool; 3]);
+    let mut merged: HashMap<Known, (Loop, f64, f64)> = HashMap::new();
+    for ((place, shape), mut l) in loops {
+        let fast: f64 = l
+            .levels
+            .values_mut()
+            .map(|ms| {
+                ms.sort_unstable_by(|a, b| b.total_cmp(a));
+                ms.iter().step_by(CHAIN_CONCURRENCY).sum::<f64>()
+            })
+            .sum();
+        l.levels = HashMap::new();
+        let waiting = l.waiting;
+        let known = (place.as_deref().map(unlined), shape, l.ops);
+        match merged.get_mut(&known) {
+            None => {
+                merged.insert(known, (l, waiting, fast));
+            }
+            Some((m, w, f)) => {
+                *w += waiting;
+                *f += fast;
+                m.waiting += l.waiting;
+                m.wall += l.wall;
+                m.ids.append(&mut l.ids);
+                if let Some((at, r)) = l.first
+                    && m.first.is_none_or(|(f, _)| at < f)
+                {
+                    m.first = Some((at, r));
+                }
+            }
+        }
+    }
+    let weighed: Vec<(Option<String>, Loop, f64, f64)> = merged
+        .into_iter()
+        .map(|((place, _, _), (l, w, f))| (place, l, w, f))
         .collect();
     // a loop worth its own change saves 100 ms; loops that each save less
     // and together save that are each worth one, the least of them aside
-    let all: f64 = weighed.iter().map(|(_, w, f)| (w - f).max(0.0)).sum();
+    let all: f64 = weighed.iter().map(|(_, _, w, f)| (w - f).max(0.0)).sum();
     let mut found: Vec<(f64, Observation)> = Vec::new();
-    for (mut l, waiting, fast) in weighed {
+    for (place, mut l, waiting, fast) in weighed {
         let saved = (waiting - fast).max(0.0);
         let together = all >= 100.0 && saved * 10.0 >= all;
         if !(saved >= 100.0 || together || (any && saved > 0.0)) {
@@ -153,18 +176,21 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             .zip(l.ops)
             .filter_map(|(name, asked)| asked.then_some(name))
             .collect();
+        let mut args = vec![
+            ("n", n.to_string()),
+            ("key", literal(first)),
+            ("time", time(l.wall)),
+            ("k", CHAIN_CONCURRENCY.to_string()),
+            ("fast", time(fast)),
+            ("ops", ops.join("+")),
+        ];
+        // (not said either: the file and function tell two loops of one
+        // shape and what they ask apart: identity rules 7)
+        if let Some(place) = place {
+            args.push(("place", place));
+        }
         let mut o = warn(
-            p(
-                "obs.serial",
-                &[
-                    ("n", n.to_string()),
-                    ("key", literal(first)),
-                    ("time", time(l.wall)),
-                    ("k", CHAIN_CONCURRENCY.to_string()),
-                    ("fast", time(fast)),
-                    ("ops", ops.join("+")),
-                ],
-            ),
+            p("obs.serial", &args),
             ctx.of_records(&mut ids.iter().copied()),
         );
         if saved * 4.0 < busy {
@@ -208,4 +234,41 @@ fn literal(r: &Record) -> String {
 /// to the next taken out (`b/in/{n}.json`), as an identity takes it out.
 fn shape(r: &Record) -> String {
     crate::profile::stable(&literal(r))
+}
+
+/// A place in the code as a loop's identity names it: its file and
+/// function, its line taken out (`job.py:10 load` is `job.py load`); a
+/// place that is no `file:line` (an imported log's requester) as it is.
+fn unlined(place: &str) -> String {
+    let (head, function) = match place.split_once(' ') {
+        Some((h, f)) => (h, Some(f)),
+        None => (place, None),
+    };
+    match head.rsplit_once(':') {
+        Some((file, line))
+            if !file.is_empty() && !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            match function {
+                Some(f) => format!("{file} {f}"),
+                None => file.to_string(),
+            }
+        }
+        _ => place.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_place_is_its_file_and_function() {
+        assert_eq!(super::unlined("job.py:10 load"), "job.py load");
+        assert_eq!(super::unlined("lib/a b.py:7 f"), "lib/a b.py:7 f");
+        assert_eq!(super::unlined("job.py:10"), "job.py");
+        assert_eq!(
+            super::unlined("Job.java:12 com.x.Job.run"),
+            "Job.java com.x.Job.run"
+        );
+        let arn = "arn:aws:iam::123456789012:user/etl";
+        assert_eq!(super::unlined(arn), arn);
+    }
 }

@@ -398,12 +398,18 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     }
     // no store named and none configured, from a script or an agent (no
     // terminal either side): refused, never the real AWS account its
-    // default chain finds (36.0). On a terminal it goes there, said.
+    // default chain finds (36.0). On a terminal it goes there, said. A store
+    // the environment names as an AWS SDK reads it (`AWS_ENDPOINT_URL`,
+    // `AWS_ENDPOINT_URL_S3`) is named.
     let tour = a.demo && a.command.is_empty();
+    let env_names_one = ["AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"]
+        .iter()
+        .any(|k| std::env::var(k).is_ok_and(|v| !v.trim().is_empty()));
     if !demo
         && !tour
         && rec.endpoint.is_none()
         && cli.url.is_none()
+        && !env_names_one
         && s.endpoints().is_empty()
         && !std::io::stdin().is_terminal()
         && !std::io::stdout().is_terminal()

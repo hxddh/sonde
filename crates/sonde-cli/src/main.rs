@@ -10,6 +10,7 @@
 //! | 3 | `run --verdict`: the same as the program's run before (0 better, 1 worse) |
 //! | 4 | findings worth attention (stale uploads, a missing lifecycle rule) |
 //! | 5 | `run --verdict`: not told against the program's run before |
+//! | 6 | `run --verdict`: no verdict, the program failed (its status is `run.exitCode`) |
 //! | 64 | usage error |
 //! | 65 | a run (or another file given to read) is not what it should be |
 //! | 70 | the operation failed (connection, credentials, permissions) |
@@ -323,12 +324,14 @@ fn main() -> ExitCode {
             Ok(c) => return c,
             Err(e) => e,
         };
-        // the same, as JSON on stdout, when JSON was asked for
+        // the same, as JSON on stdout, when JSON was asked for and nothing
+        // was written there yet (a document cut short is not followed by
+        // another: stderr and the exit code say it)
         let refused = e
             .downcast_ref::<s3raw::S3Error>()
             .is_some_and(|s3| s3.kind == s3raw::ErrorKind::Refused);
         let (coded, exit) = cmd::Coded::of(&e, refused);
-        if json {
+        if json && !output::wrote_any() {
             output::print_json(&coded.json());
         }
         match e {

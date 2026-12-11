@@ -2779,7 +2779,7 @@ fn an_expected_finding_says_why_in_every_output() {
     std::fs::write(
         t.path().join("sonde.toml"),
         format!(
-            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\nexpect = {{ \"obs.serial|etl-bucket/run/out/small-{{n}}.bin|write\" = {why:?} }}\n"
+            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\nexpect = {{ \"obs.serial|etl-bucket/run/out/small-{{n}}.bin|write|etl.py <module>\" = {why:?} }}\n"
         ),
     )
     .unwrap();
@@ -2813,7 +2813,7 @@ fn an_expected_finding_says_why_in_every_output() {
     assert!(diagnoses.len() > 1, "{}", shown["diagnoses"]);
     assert!(diagnoses[0].get("expected").is_none(), "{}", diagnoses[0]);
     assert!(diagnoses.last().unwrap().get("expected").is_some());
-    let id = "obs.serial|etl-bucket/run/out/small-{n}.bin|write";
+    let id = "obs.serial|etl-bucket/run/out/small-{n}.bin|write|etl.py <module>";
     assert_eq!(expected[0][id], why);
     assert!(here(&["show", file]).contains(&format!("expected: {why}")));
     let checked: serde_json::Value =
@@ -3699,6 +3699,25 @@ fn run_refuses_a_mistyped_flag_and_no_endpoint_and_records_nothing_it_did_not_ru
     // a program's own flags after its name are its own
     let o = sonde(t.path(), &["run", "--demo", "--", "sh", "-c", "exit 0"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    // a store the environment names, as an AWS SDK reads it: named
+    for var in ["AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3"] {
+        let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+            .args(["run", "--", "true"])
+            .env("SONDE_CONFIG_DIR", t.path().join("config"))
+            .env("SONDE_DATA_DIR", t.path().join("data"))
+            .no_aws(t.path())
+            .env(var, "http://127.0.0.1:9")
+            .env("AWS_ACCESS_KEY_ID", "k")
+            .env("AWS_SECRET_ACCESS_KEY", "s")
+            .output()
+            .unwrap();
+        assert!(
+            !stderr(&o).contains("no endpoint configured and none given"),
+            "{var}: {}",
+            stderr(&o)
+        );
+        assert_eq!(o.status.code(), Some(0), "{var}: {}", stderr(&o));
+    }
 }
 
 /// `-o FILE` refuses a file that is there unless `--force`, and two runs
@@ -5748,4 +5767,81 @@ fn every_command_that_takes_an_endpoint_reaches_the_demo_store() {
     assert_eq!(test.status.code(), Some(0), "{}", stderr(&test));
     let ran = sonde(t.path(), &["run", "-e", "demo", "--", "true"]);
     assert_eq!(ran.status.code(), Some(0), "{}", stderr(&ran));
+}
+
+/// `show -f json --requests` streams its document: an error once some of it
+/// is written (here, stdout that cannot take it) is said on stderr and by
+/// the exit code, never as a JSON error after half a document.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_error_mid_stream_is_no_second_json_document() {
+    let t = tempfile::tempdir().unwrap();
+    assert_eq!(sonde(t.path(), &["run", "--demo"]).status.code(), Some(0));
+    let run = tour_runs(t.path()).remove(0);
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_sonde"))
+        .args(["show", &run, "--requests", "-f", "json"])
+        .env("SONDE_CONFIG_DIR", t.path().join("config"))
+        .env("SONDE_DATA_DIR", t.path().join("data"))
+        .no_aws(t.path())
+        .stdout(full)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(70), "{}", stderr(&o));
+    assert!(stderr(&o).starts_with("sonde: "), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("failed printing"), "{}", stderr(&o));
+}
+
+/// A run's file keeps its command with the secret hidden; `verify` here runs
+/// it as typed, never with `…` for an argument; the same file read on
+/// another machine has no `verify`, and says why (D-586).
+#[test]
+fn verify_runs_the_command_as_typed_here_and_none_with_a_hidden_value_elsewhere() {
+    let t = tempfile::tempdir().unwrap();
+    let out = t.path().join("r.sonde");
+    let o = sonde(
+        t.path(),
+        &[
+            "run",
+            "--demo",
+            "-o",
+            out.to_str().unwrap(),
+            "--",
+            "true",
+            "--password=hunter2",
+            "--partition-key",
+            "dt",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let kept = sonde_analysis::run::RunFile::open_lean(&out)
+        .unwrap()
+        .header
+        .command
+        .unwrap();
+    assert!(!kept.contains("hunter2"), "{kept}");
+    assert!(kept.contains("--password=…"), "{kept}");
+    let shown = |dirs: &Path| -> serde_json::Value {
+        let o = sonde(dirs, &["show", out.to_str().unwrap(), "-f", "json"]);
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    let here = shown(t.path());
+    let verify = here["verify"].as_str().unwrap();
+    assert!(
+        verify.ends_with("-- true --password=hunter2 --partition-key dt"),
+        "{verify}"
+    );
+    assert!(here.get("verifyMissing").is_none(), "{here}");
+    let other = tempfile::tempdir().unwrap();
+    let there = shown(other.path());
+    assert!(there["verify"].is_null(), "{there}");
+    assert!(
+        there["verifyMissing"]
+            .as_str()
+            .is_some_and(|w| w.contains("values hidden")),
+        "{there}"
+    );
 }

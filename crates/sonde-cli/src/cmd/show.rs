@@ -320,11 +320,18 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
     }
     // what records it again, in every format: with what its trial did not
     // survive; a trial's own run, its clean run's command under its fault
-    let verify = match trial_source(&file, &run.header) {
-        Some((clean, fault)) => super::runs::open_lean(s, &clean)
-            .ok()
-            .and_then(|(clean, c)| verify_command(s, &clean, &c.header, &[fault], true)),
-        None => verify_of(s, &file, &run.header, &trials, true),
+    let (verify, verify_why) = match trial_source(&file, &run.header) {
+        Some((clean, fault)) => match super::runs::open_lean(s, &clean) {
+            Ok((clean, c)) => (
+                verify_command(s, &clean, &c.header, &[fault], true),
+                verify_missing(s, &c.header),
+            ),
+            Err(_) => (None, None),
+        },
+        None => (
+            verify_of(s, &file, &run.header, &trials, true),
+            verify_missing(s, &run.header),
+        ),
     };
     let trials: Vec<_> = trials.iter().map(|t| t.verdict()).collect();
     let missing = since_missing(s, &file, &run.header, since.as_ref());
@@ -441,6 +448,9 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 leveled(&mut w, "findings", findings)?;
             }
             w.field("verify", &verify)?;
+            if let Some(why) = verify_why.filter(|_| verify.is_none()) {
+                w.field("verifyMissing", &why)?;
+            }
             let moved = a.all || a.since.is_some();
             field(&mut w, "since", since_json(since.as_ref(), moved))?;
             if let Some(why) = &missing {
@@ -575,6 +585,14 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                         "2",
                         color
                     )
+                );
+            } else if diagnosed
+                && verify.is_none()
+                && let Some(why) = verify_why
+            {
+                println!(
+                    "{}",
+                    paint(&format!("no command to record it again: {why}"), "2", color)
                 );
             }
         }
@@ -1026,6 +1044,22 @@ pub(super) fn verify_of(
     verify_command(s, file, header, &faults_to_retry(trials), dirs)
 }
 
+/// Whether a run's command is a program's (not an import's or a replay's).
+fn of_a_program(command: &str) -> bool {
+    sonde_analysis::program::program_key(Some(command)).is_some()
+        && !command.starts_with(sonde_analysis::program::LOGS_OF)
+}
+
+/// Why a program's run has no `verify` (`verifyMissing`): its command came
+/// from elsewhere with a value hidden, and is not known here as typed.
+pub(super) fn verify_missing(
+    s: &Sonde,
+    header: &sonde_analysis::run::RunHeader,
+) -> Option<&'static str> {
+    header.command.as_deref().filter(|c| of_a_program(c))?;
+    sonde_analysis::typed::to_run(&s.paths().runs(), header).err()
+}
+
 pub(super) fn verify_command(
     s: &Sonde,
     path: &Path,
@@ -1033,16 +1067,20 @@ pub(super) fn verify_command(
     faults: &[String],
     dirs: bool,
 ) -> Option<String> {
-    let command = header.command.as_deref()?;
+    let kept = header.command.as_deref()?;
     // the tour's runs: the tour again
-    if command.starts_with("sonde run") {
-        return Some(command.to_string());
+    if kept.starts_with("sonde run") {
+        return Some(kept.to_string());
     }
-    if sonde_analysis::program::program_key(Some(command)).is_none()
-        || command.starts_with(sonde_analysis::program::LOGS_OF)
-    {
+    if !of_a_program(kept) {
         return None;
     }
+    // as typed, when recorded here: the file hides its secrets, and a
+    // command from elsewhere that hides one is not said with `…` in its
+    // place ([`verify_missing`])
+    let command = sonde_analysis::typed::to_run(&s.paths().runs(), header)
+        .ok()
+        .flatten()?;
     let mut args = vec!["sonde run".to_string()];
     args.extend(super::record::store_args(header));
     let project = folder_project(header);

@@ -73,7 +73,7 @@ Within a major:
   - `run --verdict` exits 6 when the program failed, not the program's own status, which collided with 1, 3 and 5.
   - The calibration's `verdict` is never `unknown`: the second run is judged against `check`'s room
     (`provisional`).
-  - Identity rules 7: `obs.serial` is one finding a loop, `obs.serial|<shape of key>|<read, write>`.
+  - Identity rules 7: `obs.serial` is one finding a loop, `obs.serial|<shape of key>|<read, write>|<file function>`.
   - `show -f json` is what an agent acts on. Only with `--all`: `operationsTotal`, `waiting`, `cost`, `month`,
     `time`, `tail`, `headroom`, `ledger`, `whatIf`, `signals`; a diagnosis's `text`, `also`, `savingText`, `basis`,
     `simulated` and `atOnce`; the run header's `format`, `version`, `sonde`, `url`, `region`, `pathStyle`, `caFile`,
@@ -84,7 +84,9 @@ Within a major:
   - `verify` has `--verdict`, and a data or config directory that is not the platform's.
   - A failed command with `-f json` writes [error](schemas/error.schema.json) on stdout, not text on stderr.
   - `run` with no store named or configured, from a script, is refused (64), not sent where an AWS SDK would go.
-  - A run's `command` is kept with its secrets hidden, as `share` hid them.
+  - A run's `command` is kept with its secrets hidden, as `share` hid them; `verify` runs it as typed, which only the
+    machine that recorded it keeps, and is null for a run from elsewhere whose command hides a value, said in
+    `verifyMissing` (D-586).
   - `sonde layout` and `layout.schema.json` are gone (D-579).
   - `check -f json` compares as `show` does (D-581): `since` is `show`'s comparison object (`verdict` better, same,
     worse or unclear; `change`; `findings`); what `since` was is `pastSince`; `check.verdicts` is `check.rows`. The

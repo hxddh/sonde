@@ -135,7 +135,7 @@ says. `latest` is refused at a branch or a commit.
 Three commands, in any CI:
 
 ```sh
-sonde run --url "$S3_URL" -o run.sonde -- python etl.py   # name the store: from a script, none is refused (64)
+sonde run --url "$S3_URL" -o run.sonde -- python etl.py   # name the store: none is 64 from a script, unless AWS_ENDPOINT_URL names it
 SONDE_REPORT_URL="$URL" sonde check run.sonde --baseline main.sonde -f markdown > comment.md
 sonde share run.sonde --baseline main.sonde -o report.html
 ```

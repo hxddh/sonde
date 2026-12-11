@@ -42,13 +42,14 @@ pub(super) fn checksum(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     );
 }
 
-/// Whether a 400's answer is about what carries a checksum: its code, or
-/// its message naming the checksum, the trailer or the chunked body.
+/// Whether a 400's answer is about what carries a checksum: a code that
+/// only a checksum or the body's digest earns, or one any bad request may
+/// earn (`InvalidArgument`, `InvalidRequest`) with its message naming the
+/// checksum, the trailer, the chunked body, the CRC or the content's
+/// SHA-256; any other answer whose message names them.
 fn about_checksums(r: &Record) -> bool {
     const CODES: &[&str] = &[
         "NotImplemented",
-        "InvalidArgument",
-        "InvalidRequest",
         "BadDigest",
         "InvalidDigest",
         "XAmzContentSHA256Mismatch",
@@ -58,8 +59,15 @@ fn about_checksums(r: &Record) -> bool {
     }
     r.rare().error_body.as_deref().is_some_and(|b| {
         let b = b.to_ascii_lowercase();
-        ["checksum", "trailer", "aws-chunked"]
-            .iter()
-            .any(|w| b.contains(w))
+        [
+            "checksum",
+            "trailer",
+            "chunked",
+            "crc",
+            "content-sha256",
+            "contentsha256",
+        ]
+        .iter()
+        .any(|w| b.contains(w))
     })
 }

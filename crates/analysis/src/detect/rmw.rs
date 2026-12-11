@@ -17,8 +17,10 @@ fn writer(r: &Record) -> (Option<&str>, Option<&str>) {
 
 /// A key read and written back with no condition (`obs.rmw`): a warning
 /// when the run shows more than one writer of a key so (a write-back sent
-/// before the read it writes back was answered, reads of it from two
-/// places in the code or two processes before one writes it back, or
+/// before the read it writes back was answered, a read of it while another
+/// waits for its write (two cycles overlapping, as threads of one process
+/// do), reads of it from two places in the code or two processes before one
+/// writes it back, or
 /// writers of it of two processes, as their user agents or a log's
 /// requesters say); with one writer it is safe, and said as such
 /// (`obs.rmw.one`, info). A PUT, an upload completed onto it and a copy
@@ -34,6 +36,9 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     struct Key {
         /// The read of it since its last write, and when it ended.
         read: Option<(u64, i64)>,
+        /// A read before that one no write has written back yet: two
+        /// cycles of it overlap (threads of one process, one user agent).
+        earlier: Option<u64>,
         /// Who read it since its last write, and from where in the code
         /// (`who`'s); `readers`: more than one did.
         reader: Option<u32>,
@@ -87,6 +92,12 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
                         .entry((writer(r), sonde_proxy::callers::caller(r)))
                         .or_insert(n);
                     saw(&mut key.reader, &mut key.readers, who);
+                    // a read while another waits for its write: whoever
+                    // sent them, two cycles of the key overlap
+                    if let Some((before, _)) = key.read {
+                        key.interleaved = true;
+                        key.earlier.get_or_insert(before);
+                    }
                     key.read = Some((r.id, crate::profile::end_us(r)));
                 }
                 continue;
@@ -96,7 +107,13 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             saw(&mut key.writer, &mut key.writers, who);
             // (a copy's conditions on its source, `x-amz-copy-source-if-*`,
             // are not on what it writes over)
-            if let Some((got, ended)) = key.read.take()
+            // (the earliest read waiting is the one it writes back, as far as
+            // the run tells; the later stays for the next write)
+            let read = match key.earlier.take() {
+                Some(got) => Some((got, i64::MIN)),
+                None => key.read.take(),
+            };
+            if let Some((got, ended)) = read
                 && header(r, "if-match").is_none()
                 && header(r, "if-none-match").is_none()
             {
@@ -107,8 +124,10 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
                 }
                 key.ids.extend([got, r.id]);
             }
-            key.reader = None;
-            key.readers = false;
+            if key.read.is_none() {
+                key.reader = None;
+                key.readers = false;
+            }
         }
     }
     let mut cycles: Vec<(String, Vec<u64>, bool)> = of_key

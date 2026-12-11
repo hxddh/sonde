@@ -126,8 +126,8 @@ has: their range × 1.19 for five runs, 1.35 for four, 1.64 for three, 2.46 for 
 over five runs has a band of 48 ms, not 10. With two runs it is never under what `check` allows a waiting over its
 baseline by default (a tenth of their time and 50 ms); with three, never under half of that.
 
-**Identity rules** (`IDENTITY_RULES`, 7). 7 makes requests one after another one finding a loop (6 said
-`obs.serial|` of all of them). 6 names each bucket of a finding about several (5 said `obs.small|/`, and named a read
+**Identity rules** (`IDENTITY_RULES`, 7). 7 makes requests one after another one finding a loop, by its key's shape,
+what it asks and the file and function that send it (not the line, which an edit above moves) (6 said `obs.serial|` of all of them). 6 names each bucket of a finding about several (5 said `obs.small|/`, and named a read
 written back by the bucket of the key written back the most). Findings kept under older rules are made again by these
 when read; two that become one, and a `…|/` that names no bucket, are let go (kept again with the next run). An
 `[check] expect` or `[check.findings]` entry written `"obs.small|/"` names the finding of its kind; one that names a
