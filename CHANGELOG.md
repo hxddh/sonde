@@ -28,6 +28,14 @@ the program failed, the calibration is never `unknown`, and `obs.serial` is one 
   (`lib/store.py:4 get < job.py:4 load_conf`); findings of requests made again and again name that line first, the
   wrapper after. A Java frame's file is found under the build's sources (`src/main/java`, …). Node.js frames of an
   `async` module body (`at async file:///…`) read as the file and line.
+- **CI**: Releasing is a promotion: a release takes CI's run of its commit once its decisive jobs are green, is refused
+  at once naming a red one, and waits at most an hour, never for informational jobs. The decisive set is defined once,
+  in `decisive.needs` in `ci.yml`.
+- **CI**: Screenshots no longer gate a merge: the tour is a record (Linux on main, every platform nightly) with a change
+  report. New layout tests hold every tour stop, wide and narrow, in English and Chinese: nothing past the window, no
+  cut text, no overlapping buttons, charts with room.
+- **CI**: The advisory database, Maven Central and MinIO checks run nightly; macOS and Windows unit tests run on main
+  and nightly. `scripts/check.sh quick|app|full` runs the checks in one command.
 
 ### Fixed
 
@@ -62,6 +70,9 @@ the program failed, the calibration is never `unknown`, and `obs.serial` is one 
   某一行时才合并。
 - 修复：修复代码片段可以编译：JavaScript 片段带上所需的 import，不再使用 `p-limit`；`obs.connections` 新增 Java、Go、JavaScript 与
   Rust 的修复。
+- 变更（CI）：发布即晋升：CI 对该提交的运行中决定性任务全部通过即可发布，有失败则立即拒绝并列出任务名，最多等待一小时，从不等待信息性任务。决定性任务只在 `ci.yml` 的 `decisive.needs` 中定义。
+- 变更（CI）：截图不再阻止合并：巡览只作记录（main 上跑 Linux，夜间跑全部平台），附变化报告。新增布局测试，在宽窗口和最小窗口、中英文下检查巡览的每一站：不超出窗口、文字不被截断、按钮不重叠、图表有绘制空间。
+- 变更（CI）：漏洞公告库、Maven Central 和 MinIO 的检查改为夜间运行；macOS 和 Windows 单元测试在 main 推送和夜间运行。`scripts/check.sh quick|app|full` 一条命令完成检查。
 
 ## [35.1.0] - 2026-12-09
 
