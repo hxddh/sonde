@@ -908,7 +908,8 @@ fn multipart<'a>(
             | "UploadPartCopy"
             | "CompleteMultipartUpload"
             | "AbortMultipartUpload"
-            | "ListParts" => {
+            | "ListParts"
+            | "GetPart" => {
                 let Some(id) = query(r, "uploadId") else {
                     continue;
                 };
