@@ -395,7 +395,7 @@ test("runs are looked after: renamed, found, deleted, dropped on the window", as
   expect(app.shows("id:run-0 >> text:/^\\d[\\d,]* requests? · (.* · )?demo$/")).toBe(true);
   // a title of the user's, from the row's context menu
   await app.rightClick("id:run-0");
-  expect(app.menu()!.map((m) => m.label)).toEqual(["Open in a window", "Share as a web page", "Copy file path", "Rename…", "Delete…"]);
+  expect(app.menu()!.map((m) => m.label)).toEqual(["Open in a window", "Share as a web page", "Show in Finder", "Copy file path", "Rename…", "Delete…"]);
   await app.chooseMenuItem("Rename…");
   await app.waitFor("id:rename-dialog");
   await app.clear("id:rename-input");

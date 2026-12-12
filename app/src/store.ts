@@ -10,7 +10,7 @@ import { language, t } from "./i18n";
 import { bytes } from "./format";
 import { core, endpointName } from "./phrases";
 import { toast, type ToastKind } from "./ui/toast";
-import type { EndpointView, Settings, SondeError } from "./types";
+import type { EndpointView, RunInfo, Settings, SondeError } from "./types";
 
 /** The app's places: Runs and Buckets ("store"); Activity and Settings,
  * which the window shows over its place (a sheet, a window of their own). */
@@ -58,11 +58,11 @@ export const shownRun = signal<string | null>(null);
 /** A command of what is on screen (a run's Try under faults…, a Buckets section's Scan again): its place shows
  * it (a button, or behind ⋯), the palette lists it while it is shown, and its shortcut runs it. `run` is given
  * the button a menu would open under, where there is one. */
-export type PlaceCommand = { id: string; label: string; icon: import("./ui/lucide").IconName; shortcut?: string; disabled?: boolean; run: (anchor?: ViewRef) => void };
+export type PlaceCommand = { id: string; label: string; icon: import("./ui/lucide").IconName; shortcut?: string; disabled?: boolean; /** a menu draws a separator before it */ separated?: boolean; run: (anchor?: ViewRef) => void };
 /** The commands on screen, by the group the palette lists them under. */
 export const shownCommands = signal<{ group: () => string; list: () => PlaceCommand[] }[]>([]);
-/** Offers `list` while the component that calls it is on screen: in the palette under `group`, and each by its
- * shortcut (bound for the commands the list holds as it is first read; one disabled does nothing). */
+/** Offers `list` while the component that calls it is on screen: in the palette under `group`, in the menu bar's
+ * place menu (shell.tsx's `placeMenu`), and each by its shortcut (bound for the commands the list holds as it is first read; one disabled does nothing). */
 export function offerCommands(group: () => string, list: () => PlaceCommand[]) {
   const entry = { group, list };
   shownCommands.set([...untracked(shownCommands), entry]);
@@ -105,6 +105,18 @@ export const away = () => lifecycle() === "background";
 
 export const runsTick = signal(0);
 export const runsChanged = () => runsTick.set(runsTick() + 1);
+/** The runs, newest first: read once per change of the list (`runsTick`) and shared by every reader — the Runs place,
+ * each run window, File › Open Recent, the palette — not read again by each (a folder's scan and a sidecar per run). The
+ * first read is the one Rust read while the app's script was evaluated (`Runs::list`). */
+export const runList = computed<RunInfo[]>(() => {
+  runsTick();
+  try {
+    return api.runs.list();
+  } catch {
+    // no runs directory yet
+    return [];
+  }
+});
 /** Settings › Endpoints opens on its form when set (the welcome's "Add an endpoint"). */
 export const endpointsMode = signal<"list" | "add" | "import">("list");
 /** The main window's width, as its shell measures it (windowSize() is the app's first window's, wherever it is

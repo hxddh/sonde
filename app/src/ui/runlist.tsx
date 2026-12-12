@@ -242,7 +242,7 @@ export function RunList(props: {
       stickyHeaderIndices={headers()}
       estimatedItemSize={46}
       keyExtractor={(r) => ("day" in r ? `day:${r.day}` : r.s.path)}
-      scrollbar={false}
+      // (the platform's scroll indicator, over the rows as the mouse moves: a drag target on Windows and Linux)
       viewabilityConfig={{ itemVisibleThreshold: 1 }}
       onViewableItemsChange={({ viewableItems }) => (whole = new Set(viewableItems.map((v) => v.index)))}
     >

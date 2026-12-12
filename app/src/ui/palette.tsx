@@ -9,7 +9,7 @@ import { areaLabel, sectionLabel } from "../labels";
 import { api } from "../native";
 import { running, stop, stoppable } from "../run";
 import { checkRequested } from "./updates";
-import { shownCommands, ACTIVITY_TABS, chooseBucket, endpoint, endpoints, go, newRun, openExample, openRun, openRunFile, refreshSettings, SETTINGS_TABS, runsTick, settings, settingsTab, shellHeight, startDemo, STORE_TABS, useEndpoint } from "../store";
+import { shownCommands, ACTIVITY_TABS, chooseBucket, endpoint, endpoints, go, newRun, openExample, openRun, openRunFile, refreshSettings, SETTINGS_TABS, runList, settings, settingsTab, shellHeight, startDemo, STORE_TABS, useEndpoint } from "../store";
 import type { BucketEntry, RunInfo } from "../types";
 import { Icon, type IconName } from "./icon";
 import { BREAK, CONTROL, EMPHASIS, Empty, glass, HIGHLIGHT, Kbd, keyLabel, POPUP, PALETTE_SCRIM, ROWS, SURFACE, Row, TEXT } from "./kit";
@@ -39,7 +39,7 @@ const typed = signal("");
 /** Whether a word is typed: the list is rebuilt when that changes, not at every key. */
 const searching = computed(() => typed().trim() !== "");
 
-function actions(buckets: BucketEntry[]): Action[] {
+export function actions(buckets: BucketEntry[]): Action[] {
   const list: Action[] = [];
   // the places: Runs; Buckets', Settings' and Activity's by their tabs, below (a row of a place alone would repeat one)
   list.push({ id: "area:runs", label: areaLabel("runs"), group: t("palette.go"), icon: "list-clock", shortcut: "mod+1", run: () => go("runs") });
@@ -52,13 +52,7 @@ function actions(buckets: BucketEntry[]): Action[] {
     }),
   );
   // the newest runs; every one once a word is typed (by its command, title or endpoint)
-  runsTick();
-  let runs: RunInfo[] = [];
-  try {
-    runs = api.runs.list().slice(0, searching() ? 1000 : 6);
-  } catch {
-    // none yet
-  }
+  const runs: RunInfo[] = runList().slice(0, searching() ? 1000 : 6);
   // each told from the others of its program as the sidebar tells it: the argument that differs, and its time to the
   // second where the same command started twice in one minute
   const told = runsTold(runs);
@@ -229,7 +223,9 @@ export function Palette() {
                 return (
                   <View class={`${CONTROL.field} flex-row items-center gap-2`}>
                     <Icon name={a?.icon ?? "chevron-right"} tint={a?.checked ? "primary" : "muted-foreground"} />
-                    <Text class={`min-w-0 shrink line-clamp-1 ${a?.command ? "font-mono text-small" : "text-body"} ${a?.checked ? "text-primary" : "text-popover-foreground"}`}>
+                    {/* with a hint (a run's when, where and how many), the two share the row: a long label is cut at
+                        its half, and the hint that tells two runs of one program apart stays in sight */}
+                    <Text class={`min-w-0 ${a?.hint ? "flex-1" : "shrink"} line-clamp-1 ${a?.command ? "font-mono text-small" : "text-body"} ${a?.checked ? "text-primary" : "text-popover-foreground"}`}>
                       <Marked text={a?.command ? `$ ${entry.label}` : entry.label} />
                     </Text>
                     <If when={a?.hint}>

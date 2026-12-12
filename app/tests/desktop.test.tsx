@@ -145,6 +145,64 @@ test("a column the window had no room for comes back at the width it was dragged
   expect(wide()).toBe(dragged);
 });
 
+test("the menus are the command surface: every shortcut the palette shows is a menu item with that shortcut, the place's commands in its menu", async () => {
+  const { appMenus, CLOSE, FIND, placeMenu } = await import("../src/ui/shell");
+  const { actions } = await import("../src/ui/palette");
+  const { shownCommands } = await import("../src/store");
+  type Item = { label?: string; shortcut?: string; disabled?: boolean; submenu?: Item[]; type?: string; role?: string };
+  const flat = (items: Item[]): Item[] => items.flatMap((i) => [i, ...(i.submenu ? flat(i.submenu) : [])]);
+  // what a place offers on screen (a run's commands, Browse's ⌘F filter), as offerCommands puts it in the palette
+  let ran = "";
+  shownCommands.set([
+    {
+      group: () => "This run",
+      list: () => [
+        { id: "a", label: "Try under faults…", icon: "flask-conical", shortcut: "mod+shift+t", run: () => (ran = "a") },
+        { id: "b", label: "Share as a web page", icon: "share-2", separated: true, run: () => (ran = "b") },
+        { id: "c", label: "Filter", icon: "search", shortcut: "mod+f", run: () => (ran = "c") },
+      ],
+    },
+  ]);
+  const items = flat(appMenus(() => {}) as Item[]);
+  const keyed = actions([]).filter((a) => a.shortcut);
+  expect(keyed.length).toBeGreaterThan(4);
+  for (const a of keyed) expect({ shortcut: a.shortcut, inMenu: items.some((i) => i.shortcut === a.shortcut) }).toEqual({ shortcut: a.shortcut, inMenu: true });
+  // the place's commands, in its menu by their words (a separator before the one that asks for it); its ⌘F is Find's
+  const place = placeMenu().submenu as Item[];
+  expect(place.map((i) => i.label ?? i.type)).toEqual(["Try under faults…", "separator", "Share as a web page"]);
+  const find = items.find((i) => i.shortcut === FIND)!;
+  expect(find.label).toBe("Find…");
+  (find as unknown as { onSelect: () => void }).onSelect();
+  expect(ran).toBe("c");
+  // Close Window (⌘W / Ctrl+W) and Help (the documentation, an issue) on every platform
+  expect(items.find((i) => i.shortcut === CLOSE)?.label).toBe("Close Window");
+  expect(items.some((i) => i.label === "Help" && i.submenu?.some((x) => x.label === "sonde Documentation"))).toBe(true);
+  shownCommands.set([]);
+  // nothing on screen: the place's menu stays, its one item saying why it is empty
+  expect((placeMenu().submenu as Item[]).map((i) => i.disabled)).toEqual([true]);
+});
+
+test("⌘W closes the window with the keyboard (Settings), and a run's commands are the palette's", async () => {
+  const app = await open("../App.tsx", desktop);
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:screen-settings-area");
+  await app.keyboard.press("mod+w");
+  await app.waitFor("id:screen-settings-area", { state: "gone" });
+  // a run's commands, besides its ⋯: in the palette under the run (and so in its menu), Show in Finder among them
+  await openExample(app);
+  await app.waitFor("id:run-pane", { timeout: 10000 });
+  await app.keyboard.press("mod+k");
+  await app.type("id:palette-command", "finder");
+  await app.waitFor("id:palette-dialog >> text:Show in Finder");
+  await app.keyboard.press("escape");
+  // a column of figures ends its title where its figures end: no room kept after it for the sort mark
+  for (const key of ["duration"]) {
+    const cell = app.layout(`id:operations >> id:title-${key}`)!;
+    const title = app.layout(`id:operations >> id:title-text-${key}`)!;
+    expect(Math.abs(cell.x + cell.width - (title.x + title.width))).toBeLessThanOrEqual(1);
+  }
+});
+
 test("a new run is found three ways: ⌘N, File › New run, and the sidebar's Runs pressed in Runs; it says Runs once", async () => {
   const { appMenus } = await import("../src/ui/shell");
   const file = appMenus(() => {})[0].submenu;

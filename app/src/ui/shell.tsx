@@ -2,19 +2,19 @@
 // sidebar with the places and the current place's list, and the
 // application's menus.
 
-import { computed, ErrorBoundary, type JSX, platform, signal, Storage, Text, View, type ViewRef } from "nsh";
+import { appInfo, computed, ErrorBoundary, type JSX, openUrl, platform, signal, Storage, Text, View, type ViewRef } from "nsh";
 import { Button as BaseButton, Select, Toolbar as ToolbarGroup } from "nsh/base";
-import type { MenuItem } from "nsh/desktop";
+import { focusedWindow, type MenuItem, type WindowRef } from "nsh/desktop";
 import { date } from "../format";
 import { t } from "../i18n";
-import { areaLabel, vendorName } from "../labels";
+import { areaLabel, sectionLabel, vendorName } from "../labels";
 import { api } from "../native";
 import { running, workName } from "../run";
-import { type Area, area, shellWidth, endpoint, endpoints, go, newRun, openRun, openRunFile, settings, runsTick, sideList, useEndpoint } from "../store";
+import { type Area, area, shellWidth, endpoint, endpoints, go, newRun, openRun, openRunFile, settings, runList, shownCommands, sideList, STORE_TABS, useEndpoint } from "../store";
 import type { RunInfo } from "../types";
 import { Icon, type IconName } from "./icon";
 import { scrubCommand } from "./runview";
-import { BREAK, Button, CONTROL, DOT, FOCUS, glass, ICON, IconButton, Kbd, material, Notice, POPUP, POPUP_MOTION, popupMenu, PRESS, ROWS, Tip, TitleRow, TONE, WIDTH, SURFACE, TEXT } from "./kit";
+import { BREAK, Button, CONTROL, infoAlert, DOT, FOCUS, glass, ICON, IconButton, Kbd, material, Notice, POPUP, POPUP_MOTION, popupMenu, PRESS, ROWS, Tip, TitleRow, TONE, WIDTH, SURFACE, TEXT } from "./kit";
 import { ActivityButton, activityOpen, runningJobs } from "./activity";
 import { runName } from "./manage";
 import { paletteOpen } from "./palette";
@@ -25,9 +25,17 @@ const mac = platform.os === "macos";
  * runs across the window over both. */
 export const tallSidebar = mac || platform.os === "linux";
 
-const wanted = signal(true);
 const SIDEBAR_KEY = "sidebar.open";
-void Storage.getItem(SIDEBAR_KEY).then((v) => v === "false" && wanted.set(false)).catch(() => {});
+const wanted = signal(true);
+/** Reads whether the user hid the sidebar: the app mounts once it is in, so a hidden sidebar never shows for a moment
+ * in the first frame (Native Shell's storage answers at once, but after the frame a plain read would make). */
+export async function restoreSidebar() {
+  try {
+    if ((await Storage.getItem(SIDEBAR_KEY)) === "false") wanted.set(false);
+  } catch {
+    // none kept: shown
+  }
+}
 /** Whether the sidebar shows: the user's choice (⌘B), and only theirs. It holds
  * the places and the current place's list, so it never folds away by itself;
  * a pane with nothing to show without the list (a run or a bucket to choose)
@@ -52,15 +60,10 @@ export const AREA_ICON: Record<Area, IconName> = { runs: "list-clock", store: "d
 export const AREA_KEY: Record<Area, string> = { runs: "mod+1", store: "mod+2", activity: "mod+shift+a", settings: "mod+," };
 
 /** The newest runs, read again only as the list changes: a menu rebuilt for a place's check mark reads none. */
-const recentRuns = computed<RunInfo[]>(() => {
-  runsTick();
-  try {
-    return api.runs.list().slice(0, 10);
-  } catch {
-    // no runs directory yet
-    return [];
-  }
-});
+const recentRuns = computed<RunInfo[]>(() => runList().slice(0, 10));
+
+/** The recent runs' files: what File › Open Recent's items open, which their labels alone do not say. */
+export const recentPaths = () => recentRuns().map((r) => r.path).join("\n");
 
 /** File › Open Recent: the newest runs, by the name the list gives them. */
 function recentMenu(): MenuItem[] {
@@ -75,9 +78,89 @@ function recentMenu(): MenuItem[] {
   }));
 }
 
-/** The application's menus: macOS's menu bar; the toolbar's menu button elsewhere. */
-export function appMenus(open: (a: Area) => void): { label: string; submenu: MenuItem[] }[] {
+/** Edit › Find's key: a place's own find (Buckets' filter) where it offers one, else the palette. */
+export const FIND = "mod+f";
+/** File › Close Window's key. */
+export const CLOSE = "mod+w";
+
+/** What closing the main window does: the app sets it (closing it quits, asked first with something at work). */
+let closeMain: () => void = () => {};
+export function onCloseMain(f: () => void) {
+  closeMain = f;
+}
+/** File › Close Window (⌘W, Ctrl+W): the window with the keyboard (Settings, a run's own); the main window's close is
+ * the app's, as its close button's is. */
+export function closeFocused() {
+  let w: WindowRef | null = null;
+  try {
+    w = focusedWindow();
+  } catch {
+    // no windows here
+  }
+  if (!w || w.main) return closeMain();
+  w.close();
+}
+
+/** Edit › Find: what the place finds with (a field it offers by ⌘F), else the palette, which finds every run. */
+export function find() {
+  const own = shownCommands()
+    .flatMap((g) => g.list())
+    .find((c) => c.shortcut === FIND && !c.disabled);
+  if (own) own.run();
+  else paletteOpen.set(true);
+}
+
+/** A command on screen by its id, as it is now: a menu item runs the newest of it, not the one it was built with. */
+const shownCommand = (id: string) =>
+  shownCommands()
+    .flatMap((g) => g.list())
+    .find((c) => c.id === id);
+
+/** The place's menu (Run in Runs, Buckets in Buckets): the commands what is on screen offers (`offerCommands`), the
+ * same list the palette shows and their keys run, each with its key; a group a separator from the next. Its Find
+ * is Edit's. */
+export function placeMenu(): { label: string; submenu: MenuItem[] } {
+  const groups = shownCommands()
+    .map((g) => g.list().filter((c) => c.shortcut !== FIND))
+    .filter((l) => l.length > 0);
+  const items: MenuItem[] = groups.flatMap((l, i) => [
+    ...(i > 0 ? [{ type: "separator" } as const] : []),
+    ...l.flatMap((c, j): MenuItem[] => [
+      ...(c.separated && j > 0 ? [{ type: "separator" } as const] : []),
+      { label: c.label, shortcut: c.shortcut, disabled: c.disabled, onSelect: () => shownCommand(c.id)?.run() },
+    ]),
+  ]);
+  return { label: area() === "store" ? areaLabel("store") : t("menu.run"), submenu: items.length ? items : [{ label: area() === "store" ? t("menu.noBucket") : t("menu.noRun"), disabled: true }] };
+}
+
+/** Help: the documentation and where to say what went wrong; elsewhere than macOS (whose app menu has it) About. */
+export function helpMenu(): { label: string; submenu: MenuItem[] } {
+  return {
+    label: t("menu.help"),
+    submenu: [
+      { label: t("menu.docs"), onSelect: () => void openUrl(DOCS_URL) },
+      { label: t("menu.report"), onSelect: () => void openUrl(ISSUES_URL) },
+      ...(mac ? [] : [{ type: "separator" } as const, { label: t("menu.about", { app: appInfo().name ?? "sonde" }), onSelect: () => void about() }]),
+    ],
+  };
+}
+/** Where sonde's documentation is, and where an issue is reported. */
+export const DOCS_URL = "https://github.com/hxddh/sonde#readme";
+export const ISSUES_URL = "https://github.com/hxddh/sonde/issues/new";
+
+/** About, where the system has no About of its own (Windows, Linux): the app's name and version in the system's alert. */
+function about() {
+  const app = appInfo();
+  return infoAlert({ title: app.name ?? "sonde", text: t("menu.version", { version: app.version ?? "" }) });
+}
+
+/** The application's menus: macOS's menu bar; the toolbar's menu button elsewhere. The place's own (`placeMenu`) and
+ * Help are `withPlace`'s: their keys are the place's own (bound by `offerCommands`), never bound again. */
+export function appMenus(open: (a: Area) => void, withPlace = true): { label: string; submenu: MenuItem[] }[] {
   const places: MenuItem[] = (["runs", "store"] as Area[]).map((a) => ({ label: areaLabel(a), shortcut: AREA_KEY[a], checked: area() === a, onSelect: () => open(a) }));
+  // Buckets' sections, by the keys the palette gives them
+  const sections: MenuItem[] = STORE_TABS.map((s, i) => ({ label: `${areaLabel("store")} › ${s === "browse" ? t("nav.objects") : sectionLabel(s)}`, shortcut: `mod+alt+${i + 1}`, when: "notEditing", onSelect: () => go(s) }));
+  const findItem: MenuItem = { label: t("menu.find"), shortcut: FIND, onSelect: find };
   return [
     {
       label: t("menu.file"),
@@ -86,14 +169,18 @@ export function appMenus(open: (a: Area) => void): { label: string; submenu: Men
         { label: t("runs.openFile"), shortcut: "mod+o", onSelect: () => void openRunFile() },
         { label: t("runs.openRecent"), submenu: recentMenu() },
         { label: t("palette.open"), shortcut: "mod+k", onSelect: () => paletteOpen.set(!paletteOpen()) },
+        { type: "separator" },
+        { label: t("menu.close"), shortcut: CLOSE, onSelect: closeFocused },
         ...(mac ? [] : [{ type: "separator" } as const, { label: t("nav.settings"), shortcut: "mod+,", onSelect: () => open("settings") }, { type: "separator" } as const, { role: "quit", label: platform.os === "windows" ? t("menu.exit") : t("menu.quit") } as const]),
       ],
     },
-    // (Edit, full screen and the Window menu: macOS's menu bar; elsewhere a field's own menu edits, and the window's
-    // title bar has the rest)
-    ...(mac ? [{ label: t("menu.edit"), submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] as MenuItem[] }] : []),
-    { label: t("menu.view"), submenu: [...places, { type: "separator" }, { label: t("nav.activity"), shortcut: "mod+shift+a", onSelect: () => open("activity") }, { label: t("menu.sidebar"), shortcut: "mod+b", checked: sidebarOpen(), onSelect: toggleSidebar }, ...(mac ? [{ role: "toggleFullScreen" } as const] : [])] },
+    // (Edit, full screen and the Window menu: macOS's menu bar; elsewhere a field's own menu edits, Find is the place's
+    // menu's first item, and the window's title bar has the rest)
+    ...(mac ? [{ label: t("menu.edit"), submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }, { type: "separator" }, findItem] as MenuItem[] }] : []),
+    { label: t("menu.view"), submenu: [...places, { type: "separator" }, ...sections, { type: "separator" }, { label: t("nav.activity"), shortcut: "mod+shift+a", onSelect: () => open("activity") }, { label: t("menu.sidebar"), shortcut: "mod+b", checked: sidebarOpen(), onSelect: toggleSidebar }, ...(mac ? [{ role: "toggleFullScreen" } as const] : [])] },
+    ...(withPlace ? [mac ? placeMenu() : { ...placeMenu(), submenu: [findItem, { type: "separator" } as const, ...placeMenu().submenu] }] : []),
     ...(mac ? [{ label: t("menu.window"), submenu: [{ role: "minimize" }, { role: "zoom" }] as MenuItem[] }] : []),
+    ...(withPlace ? [helpMenu()] : []),
   ];
 }
 
@@ -246,7 +333,7 @@ function Place(props: { area: Area; open: (a: Area) => void }) {
       selected={on()}
       onPress={() => (anew() ? newRun() : props.open(props.area))}
       tooltip={<Tip text={anew() ? t("run.new") : areaLabel(props.area)} shortcut={anew() ? "mod+n" : AREA_KEY[props.area]} />}
-      class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-sidebar-accent/50 selected:bg-sidebar-accent ${PRESS.surface} ${FOCUS}`}
+      class={`h-8 flex-row items-center gap-2 rounded-(--radius) px-2 ${mac ? "" : "hover:bg-sidebar-accent/50"} selected:bg-sidebar-accent ${PRESS.surface} ${FOCUS}`}
     >
       <Icon name={AREA_ICON[props.area]} tint={on() ? "sidebar-accent-foreground" : "muted-foreground"} />
       <Text class={on() ? "flex-1 text-body text-sidebar-accent-foreground" : "flex-1 text-body text-sidebar-foreground"}>{areaLabel(props.area)}</Text>

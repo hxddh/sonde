@@ -67,6 +67,8 @@ function Jobs() {
   const clockTick = setInterval(() => tick.set(now()), 30000);
   cleanup(() => clearInterval(clockTick));
   const age = (started: string) => (tick(), duration(since(started), "age"));
+  // how long a job took, as a person says it: under a second is no figure of milliseconds (its stamps are whole ones)
+  const took = (ms: number) => (ms < 1000 ? t("time.underSecond") : duration(ms));
   return (
     <If when={jobs().length > 0} else={<Empty icon="timer" text={t("jobs.none")} />}>
       <Scroll class="flex-1" contentClass="pb-4">
@@ -84,7 +86,7 @@ function Jobs() {
                     <Badge tone={JOB_TONE[j().state] ?? "quiet"} label={t(`jobs.state.${j().state}` as never)} />
                   </If>
                   {/* at work: for how long so far; ended: how long it took */}
-                  <Text class={`shrink-0 tabular-nums ${TEXT.meta}`}>{j().ended ? duration(Math.max(0, Date.parse(j().ended!) - Date.parse(j().started))) : age(j().started)}</Text>
+                  <Text class={`shrink-0 tabular-nums ${TEXT.meta}`}>{j().ended ? took(Math.max(0, Date.parse(j().ended!) - Date.parse(j().started))) : age(j().started)}</Text>
                   <If when={j().state === "running"}>
                     <Button small variant="outline" label={t("jobs.cancel")} onPress={() => api.cancelJob(j().id)} />
                   </If>

@@ -295,7 +295,8 @@ export function Endpoints() {
     <Page testID="screen-endpoints">
       <View class={`${FORM} gap-6`}>
         <ConfigNotice />
-        <PageHeader title={t("endpoints.title")}>
+        {/* what an endpoint is, in a line under the title: a page of one or two cards says what it is for */}
+        <PageHeader title={t("endpoints.title")} subtitle={t("endpoints.about")}>
           {/* one primary at a time: while a form is open its Save is the one, and these wait for it */}
           <Button variant="outline" label={t("endpoints.import")} onPress={() => mode.set("import")} disabled={mode() !== "list"} tip={mode() !== "list" ? t("endpoints.formOpen") : undefined} testID="import-endpoints" />
           <Button variant={mode() === "list" ? "primary" : "outline"} icon="plus" label={t("endpoints.add")} onPress={() => mode.set("add")} disabled={mode() !== "list"} tip={mode() !== "list" ? t("endpoints.formOpen") : undefined} testID="add-endpoint" />
