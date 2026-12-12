@@ -2234,6 +2234,97 @@ fn opened_in_place(dir: &Path, from: &Path) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
+/// The first list of runs, read on a thread of its own as the module
+/// loads ([`prefetch`]): the folder's scan and its sidecars are read while
+/// the app's script is evaluated, not on the engine thread before its
+/// first frame.
+/// (Taken only while fresh: a list read longer ago than [`FIRST_FRESH`] is
+/// read again.)
+static FIRST_LIST: Mutex<Option<(std::time::Instant, std::thread::JoinHandle<JsonValue>)>> =
+    Mutex::new(None);
+const FIRST_FRESH: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Starts reading the runs (and opening the configuration, which that
+/// reads) on a thread of its own; [`Runs::list`]'s next call takes it.
+pub fn prefetch() {
+    if let Ok(h) = std::thread::Builder::new()
+        .name("sonde-runs".into())
+        .spawn(list_now)
+    {
+        *FIRST_LIST.lock() = Some((std::time::Instant::now(), h));
+    }
+}
+
+/// The runs, read now ([`Runs::list`]).
+fn list_now() -> JsonValue {
+    let dir = sonde().paths().runs();
+    let live = RECORDING.lock().as_ref().map(|r| r.path.clone());
+    let mut out: Vec<(String, JsonValue)> = Vec::new();
+    let titles = titles();
+    // its own runs, and those written elsewhere with `-o` (an agent's)
+    {
+        for (p, elsewhere) in sonde_analysis::index::runs(&dir) {
+            if p.extension().and_then(|x| x.to_str()) != Some("sonde") {
+                continue;
+            }
+            // a finished run is listed from the counts kept beside
+            // it: never read whole to be listed
+            let counted = sonde_analysis::run::is_compressed(&p)
+                .then(|| sonde_analysis::summary::counted(&p))
+                .flatten();
+            let mut row = match counted {
+                Some(c) => json!({
+                    "created": c.created.to_rfc3339(),
+                    "endpoint": c.endpoint,
+                    "command": c.command,
+                    "requests": c.requests,
+                    "shape": c.shape,
+                    "seconds": c.seconds,
+                    "errors": c.errors,
+                    "program": c.name.or(c.program),
+                    "clients": c.clients,
+                    // how many findings it had, once it has been read:
+                    // the sidebar says what the next run fixed
+                    "findings": c.figures.map(|f| f.point.findings),
+                }),
+                None => {
+                    let Some(h) = header_of(&p) else { continue };
+                    json!({
+                        "created": h.created.to_rfc3339(),
+                        "endpoint": h.endpoint,
+                        "command": h.command,
+                        "requests": count_records(&p),
+                        "shape": shape_of(&p),
+                        "program": h.name.clone().or_else(|| sonde_analysis::program::key_of(&h)),
+                    })
+                }
+            };
+            let created = row["created"].as_str().unwrap_or_default().to_string();
+            row["path"] = json!(p.to_string_lossy());
+            row["name"] = json!(p.file_name().map(|n| n.to_string_lossy().into_owned()));
+            // (titles are given to the folder's own runs, by file name)
+            row["title"] = json!(
+                p.file_name()
+                    .filter(|_| !elsewhere)
+                    .and_then(|n| titles.get(&*n.to_string_lossy()))
+            );
+            row["live"] = json!(live.as_deref() == Some(p.as_path()));
+            if elsewhere {
+                row["elsewhere"] = json!(true);
+            }
+            // a run that was tried says how it stood (the small
+            // verdicts file, not the trials' runs)
+            let marks = trial_marks(&p);
+            if !marks.is_empty() {
+                row["trials"] = JsonValue::Array(marks);
+            }
+            out.push((created, row));
+        }
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    JsonValue::Array(out.into_iter().map(|(_, v)| v).collect())
+}
+
 /// Recorded runs and the live recording, as TSX calls them.
 #[module]
 pub struct Runs;
@@ -2241,74 +2332,17 @@ pub struct Runs;
 #[module]
 impl Runs {
     /// The runs in the data directory and those written elsewhere with
-    /// `-o` (`elsewhere`), newest first.
+    /// `-o` (`elsewhere`), newest first. The app's first list is the one
+    /// [`prefetch`] read while its script was being evaluated.
     pub fn list() -> JsonValue {
-        let dir = sonde().paths().runs();
-        let live = RECORDING.lock().as_ref().map(|r| r.path.clone());
-        let mut out: Vec<(String, JsonValue)> = Vec::new();
-        let titles = titles();
-        // its own runs, and those written elsewhere with `-o` (an agent's)
-        {
-            for (p, elsewhere) in sonde_analysis::index::runs(&dir) {
-                if p.extension().and_then(|x| x.to_str()) != Some("sonde") {
-                    continue;
-                }
-                // a finished run is listed from the counts kept beside
-                // it: never read whole to be listed
-                let counted = sonde_analysis::run::is_compressed(&p)
-                    .then(|| sonde_analysis::summary::counted(&p))
-                    .flatten();
-                let mut row = match counted {
-                    Some(c) => json!({
-                        "created": c.created.to_rfc3339(),
-                        "endpoint": c.endpoint,
-                        "command": c.command,
-                        "requests": c.requests,
-                        "shape": c.shape,
-                        "seconds": c.seconds,
-                        "errors": c.errors,
-                        "program": c.name.or(c.program),
-                        "clients": c.clients,
-                        // how many findings it had, once it has been read:
-                        // the sidebar says what the next run fixed
-                        "findings": c.figures.map(|f| f.point.findings),
-                    }),
-                    None => {
-                        let Some(h) = header_of(&p) else { continue };
-                        json!({
-                            "created": h.created.to_rfc3339(),
-                            "endpoint": h.endpoint,
-                            "command": h.command,
-                            "requests": count_records(&p),
-                            "shape": shape_of(&p),
-                            "program": h.name.clone().or_else(|| sonde_analysis::program::key_of(&h)),
-                        })
-                    }
-                };
-                let created = row["created"].as_str().unwrap_or_default().to_string();
-                row["path"] = json!(p.to_string_lossy());
-                row["name"] = json!(p.file_name().map(|n| n.to_string_lossy().into_owned()));
-                // (titles are given to the folder's own runs, by file name)
-                row["title"] = json!(
-                    p.file_name()
-                        .filter(|_| !elsewhere)
-                        .and_then(|n| titles.get(&*n.to_string_lossy()))
-                );
-                row["live"] = json!(live.as_deref() == Some(p.as_path()));
-                if elsewhere {
-                    row["elsewhere"] = json!(true);
-                }
-                // a run that was tried says how it stood (the small
-                // verdicts file, not the trials' runs)
-                let marks = trial_marks(&p);
-                if !marks.is_empty() {
-                    row["trials"] = JsonValue::Array(marks);
-                }
-                out.push((created, row));
+        let first = FIRST_LIST.lock().take();
+        if let Some((at, h)) = first {
+            // (joined either way: a stale one's thread is not left behind)
+            if let (Ok(list), true) = (h.join(), at.elapsed() < FIRST_FRESH) {
+                return list;
             }
         }
-        out.sort_by(|a, b| b.0.cmp(&a.0));
-        JsonValue::Array(out.into_iter().map(|(_, v)| v).collect())
+        list_now()
     }
 
     /// A run as a window opens it: its header, summary, signals,
