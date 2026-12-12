@@ -25,7 +25,7 @@
         },
         "wallMs": {
           "type": "number",
-          "description": "The run's length."
+          "description": "The requests' span, first to last: not the program's time, which is `depth.wallMs` and `since.change.wallMs` (where sonde ran it)."
         },
         "peakInFlight": {
           "type": "integer"
@@ -1369,6 +1369,7 @@
         },
         "wallMs": {
           "type": "array",
+          "description": "The two runs' times as they are compared: each program's from its first request to its exit, where sonde ran it, else its requests' span (37.0: from the program's start, so a first run's cold start read as a run slower than the next).",
           "prefixItems": [
             {
               "type": "number"
@@ -1854,11 +1855,14 @@
                 "description": "Display text, not stable: what it is and what to change."
               },
               "at": {
-                "type": "array",
+                "type": [
+                  "array",
+                  "null"
+                ],
                 "items": {
                   "$ref": "#/$defs/caller"
                 },
-                "description": "Where its own requests were sent from, most first: `file` and `line` (relative to `run.cwd`), `function`, `code` (the line itself). Of requests made again and again, the caller of a wrapper in another file first, then the wrapper."
+                "description": "Where its own requests were sent from, most first: `file` and `line` (relative to `run.cwd`), `function`, `code` (the line itself). Of requests made again and again, the caller of a wrapper in another file first, then the wrapper. Null when the run names no place (`--no-callers`, an imported log; 37.0: absent then)."
               },
               "fix": {
                 "$ref": "#/$defs/fix",
@@ -1868,7 +1872,8 @@
             "required": [
               "identity",
               "kind",
-              "text"
+              "text",
+              "at"
             ]
           }
         }
@@ -1878,6 +1883,9 @@
         "identities",
         "level",
         "kind",
+        "savesMs",
+        "savesCost",
+        "savesRequests",
         "members"
       ]
     },
@@ -2709,7 +2717,7 @@
         },
         "previous": {
           "type": "string",
-          "description": "The earlier run compared, by path: the program's run before, the run `--since` names, or `check`'s baseline (a URL as given, its signature left out)."
+          "description": "The earlier run compared, by absolute path (as `run --since` takes it): the program's run before in the same folder, the run `--since` names, or `check`'s baseline (a URL as given, its signature left out)."
         },
         "change": {
           "$ref": "#/$defs/change"

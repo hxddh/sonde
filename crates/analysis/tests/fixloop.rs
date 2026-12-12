@@ -122,7 +122,7 @@ fn a_programs_findings_are_kept_open_fixed_and_new_again_over_its_runs() {
         let path = dir.path().join(name);
         let s = RunFile::open_lean(&path).unwrap();
         let r = Run::analysed(&s.header, &s.records, &RequestPrices::default());
-        fixloop::since_last(dir.path(), &path, &s.header, &s.records, r, &prices)
+        fixloop::since_last(dir.path(), &path, &s.header, &s.records, r, &prices, None)
             .expect("a run of a program")
     };
     let first = since(RUNS[0]);
@@ -388,9 +388,15 @@ fn job(dir: &Path, minute: i64) -> (PathBuf, sonde_analysis::run::RunHeader) {
 /// What `sonde show` says of a run of `job` kept already.
 fn shown(dir: &Path, minute: i64, records: &[Record]) -> fixloop::SinceLast {
     let (path, header) = job(dir, minute);
-    fixloop::since_last(dir, &path, &header, records, run_of(records), &|_: &str| {
-        RequestPrices::default()
-    })
+    fixloop::since_last(
+        dir,
+        &path,
+        &header,
+        records,
+        run_of(records),
+        &|_: &str| RequestPrices::default(),
+        None,
+    )
     .expect("a run of a program")
 }
 
@@ -482,6 +488,7 @@ fn a_changed_command_is_said_and_saves_nothing() {
             records,
             run_of(records),
             &|_: &str| RequestPrices::default(),
+            None,
         )
         .unwrap()
     };
@@ -1086,16 +1093,10 @@ fn a_run_nothing_reached_fixes_nothing_and_is_never_the_run_before() {
     );
     let (path, header) = job(dir.path(), 3);
     assert_eq!(
-        fixloop::previous_run(
-            dir.path(),
-            "job",
-            header.created,
-            &path,
-            header.command.as_deref()
-        )
-        .unwrap()
-        .file_name()
-        .unwrap(),
+        fixloop::previous_run(dir.path(), "job", &header, &path)
+            .unwrap()
+            .file_name()
+            .unwrap(),
         "run-01.sonde"
     );
     let next = ran(dir.path(), 3, &hot(30), Some(0));
@@ -1190,6 +1191,7 @@ fn runs_of_one_name_written_elsewhere_have_a_noise_band() {
             &records,
             run_of(&records),
             &|_: &str| RequestPrices::default(),
+            None,
         );
     }
     let c = last.unwrap().change.unwrap();
@@ -1373,6 +1375,7 @@ fn a_trials_clean_run_of_another_command_is_not_the_programs_newest() {
         &records,
         run_of(&records),
         &|_: &str| RequestPrices::default(),
+        None,
     );
     assert!(since.is_none(), "{since:#?}");
     assert_eq!(
@@ -2056,7 +2059,7 @@ fn calibration_on_a_second_run_has_no_noise() {
         let path = dir.path().join(n);
         let s = RunFile::open_lean(&path).unwrap();
         let r = Run::analysed(&s.header, &s.records, &RequestPrices::default());
-        last = fixloop::since_last(dir.path(), &path, &s.header, &s.records, r, &prices);
+        last = fixloop::since_last(dir.path(), &path, &s.header, &s.records, r, &prices, None);
     }
     let c = last.unwrap().change.unwrap();
     assert_eq!((c.noise_ms, c.within_noise), (None, false));
@@ -2481,4 +2484,96 @@ fn a_request_gone_is_credited_to_one_finding() {
     let c = compare_runs(&a, &b);
     let credited: usize = c.findings.iter().filter_map(|f| f.saved_requests).sum();
     assert_eq!(credited, 99, "{c:#?}");
+}
+
+/// 37.0: a finding there before and after, more of it or less, flipped the
+/// verdict between runs of the same code (requests one after another, as a
+/// pool's threads fell): its count says worse or better only when the run's
+/// requests moved the same way. The time is weighed with the project's
+/// tolerance, and two programs' runs are not judged.
+#[test]
+fn a_findings_count_alone_moves_no_verdict() {
+    let h = sonde_analysis::run::RunHeader::new("e", "http://e", "", Some("python etl.py".into()));
+    let rs: Vec<Record> = (0..50u64).map(|i| get(i + 1, &format!("d/{i}"))).collect();
+    let a = Run::analysed(&h, &rs, &RequestPrices::default());
+    let since = |state: State, requests: (usize, usize)| {
+        let mut c = compare_runs(&a, &a);
+        c.requests = requests;
+        let f = fixloop::FindingChange {
+            identity: "obs.serial|b/d/{n}|read|etl.py load".into(),
+            state,
+            level: "warn",
+            text: String::new(),
+            phrases: Vec::new(),
+            was: None,
+            counts: None,
+            predicted: Default::default(),
+            saved_requests: None,
+            saved: None,
+            saved_text: None,
+        };
+        fixloop::SinceLast {
+            program: "etl".into(),
+            failed: None,
+            empty: false,
+            previous: Some("a".into()),
+            findings: vec![f],
+            change: Some(c),
+            unsaved: None,
+        }
+    };
+    let v = |s: &fixloop::SinceLast| fixloop::verdict(Some(s));
+    assert_eq!(v(&since(State::More, (50, 50))), fixloop::Verdict::Same);
+    assert_eq!(v(&since(State::Less, (50, 50))), fixloop::Verdict::Same);
+    assert_eq!(v(&since(State::More, (50, 60))), fixloop::Verdict::Worse);
+    assert_eq!(v(&since(State::Less, (50, 40))), fixloop::Verdict::Better);
+    // new and fixed say it whatever the requests
+    assert_eq!(v(&since(State::New, (50, 50))), fixloop::Verdict::Worse);
+    assert_eq!(v(&since(State::Fixed, (50, 50))), fixloop::Verdict::Better);
+    // 18% slower: past 10% and 50 ms; within a project's 25%
+    let mut slower = since(State::Open, (50, 50));
+    slower.change.as_mut().unwrap().wall_ms = (1000.0, 1180.0);
+    assert_eq!(v(&slower), fixloop::Verdict::Worse);
+    slower.change.as_mut().unwrap().tolerance = Some(0.25);
+    assert_eq!(v(&slower), fixloop::Verdict::Same);
+    // another program's run: not judged
+    let mut other = since(State::Open, (50, 50));
+    other.change.as_mut().unwrap().same_program = false;
+    other.change.as_mut().unwrap().wall_ms = (1000.0, 100.0);
+    assert_eq!(v(&other), fixloop::Verdict::Unclear);
+}
+
+/// 37.0: "the run before" was the newest run of the program's name in any
+/// folder (an agent's `etl.py` compared with another session's): it is the
+/// newest run in the same folder, or the one named (`run --since`).
+#[test]
+fn the_run_before_is_of_the_same_folder_or_the_one_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |minute: i64, cwd: &str| {
+        let (path, mut header) = job(dir.path(), minute);
+        header.cwd = Some(cwd.into());
+        write_run(&path, &header, &[get(1, "a")]);
+        (path, header)
+    };
+    let (here1, _) = at(1, "/work/a");
+    let (_there, _) = at(2, "/work/b");
+    let (here3, h3) = at(3, "/work/a");
+    let before = fixloop::previous_run(dir.path(), "job", &h3, &here3).unwrap();
+    assert_eq!(before.file_name(), here1.file_name());
+    // named: that one, whatever the folder
+    let named = dir.path().join("run-02.sonde");
+    let s = fixloop::since_last(
+        dir.path(),
+        &here3,
+        &h3,
+        &[get(1, "a")],
+        run_of(&[get(1, "a")]),
+        &|_: &str| RequestPrices::default(),
+        Some(&named),
+    )
+    .unwrap();
+    assert_eq!(
+        s.previous.as_deref(),
+        Some(std::path::absolute(&named).unwrap().to_str().unwrap())
+    );
 }

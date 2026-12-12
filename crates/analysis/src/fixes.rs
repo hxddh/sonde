@@ -1464,12 +1464,11 @@ pub struct Diagnosis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub serial: Option<usize>,
     /// What acting on it saves, all its findings at once ([`what_if`] of
-    /// them together, never their sum): time waited, money, requests.
-    #[serde(skip_serializing_if = "is_zero_f")]
+    /// them together, never their sum): time waited, money, requests. Each
+    /// said, 0 too (37.0: left out at 0, and an agent's `d["savesCost"]`
+    /// failed).
     pub saves_ms: f64,
-    #[serde(skip_serializing_if = "is_zero_f")]
     pub saves_cost: f64,
-    #[serde(skip_serializing_if = "is_zero_n")]
     pub saves_requests: usize,
     /// What they rest on: the run's requests counted, its waiting
     /// attributed ([`crate::depth::DERIVED`]); none when it saves nothing.
@@ -1504,14 +1503,6 @@ pub struct AtOnce {
     pub requests: usize,
     pub concurrency: usize,
     pub saves_ms: f64,
-}
-
-fn is_zero_f(v: &f64) -> bool {
-    *v == 0.0
-}
-
-fn is_zero_n(v: &usize) -> bool {
-    *v == 0
 }
 
 /// A diagnosis's level, by its findings (places in `all`): `warn` when one
@@ -1737,13 +1728,15 @@ pub fn diagnose(
                 saving: Vec::new(),
                 saving_text: String::new(),
                 rest: None,
-                at_once: chained.map(|_| AtOnce {
+                // (none left once the others' fix is made: nothing to say
+                // of sending them at once, never "the other 0")
+                at_once: chained.filter(|_| left > 0).map(|_| AtOnce {
                     requests: left,
                     concurrency: crate::profile::CHAIN_CONCURRENCY,
                     saves_ms: left_ms,
                 }),
             };
-            d.rest = serial.map(|_| {
+            d.rest = serial.filter(|_| left > 0).map(|_| {
                 crate::phrase::p(
                     "obs.serial.rest",
                     &[

@@ -225,7 +225,7 @@ fn held_by(
 /// and the command that writes a `sonde.toml` from the run. `{ step, init,
 /// hidden }` (`hidden`: a secret is left `…` in the step, to replace);
 /// null for a run of no program of its own (an import, a replay).
-fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
+fn ci_of(runs: &Path, h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
     // a program's run only: an import's loop is the next import, a
     // replay's is the run it replays
     let program = sonde_analysis::program::program_key(h.command.as_deref());
@@ -240,7 +240,6 @@ fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
         .split('.')
         .next()
         .unwrap_or_default();
-    let command = h.command.clone().unwrap_or_else(|| "<your command>".into());
     let store = match h.endpoint.as_str() {
         "" => None,
         // a store given by its URL: the runner's own, from the repository's
@@ -261,8 +260,9 @@ fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
             sonde_analysis::program::shell_join(&[e.into()])
         )),
     };
-    // (as `check --init` writes it: no secret, one line whatever it holds)
-    let ci = sonde_analysis::program::ci_command(&command);
+    // (as `check --init` writes it: no secret, one line whatever it holds;
+    // as typed, when recorded here)
+    let ci = sonde_analysis::program::ci_command_of(runs, h);
     let step =
         sonde_analysis::program::ci_step(&format!("hxddh/sonde@v{major}"), &ci, store.as_deref());
     json!({
@@ -426,8 +426,12 @@ async fn begin(
         .as_ref()
         .map(|u| Arc::new(sonde_proxy::fault::Faults::new(&u.scenario)));
     let made = under.as_ref().map(|u| u.made.clone()).unwrap_or_default();
-    if let Some(t) = &typed {
-        sonde_analysis::typed::keep(&dir, &header, t).map_err(err_msg)?;
+    // (a convenience: a runs folder that cannot be written to keeps the
+    // recording going)
+    if let Some(t) = &typed
+        && let Err(e) = sonde_analysis::typed::keep(&dir, &header, t)
+    {
+        eprintln!("sonde: the command as typed is not kept: {e}");
     }
     let writer = Arc::new(RunWriter::create(&path, &header).map_err(err_msg)?);
     let log = RequestLog::new(4096);
@@ -3185,7 +3189,7 @@ impl Runs {
             // the CI loop: the sonde.toml that holds the program, what it
             // holds it to, and the GitHub Action's step that runs it
             let held = found.as_ref().map(|p| held_by(p, &project));
-            let ci = header.as_ref().map(|h| ci_of(h, &path));
+            let ci = header.as_ref().map(|h| ci_of(&dir, h, &path));
             Ok(json!({
                 "program": key,
                 "project": held,
@@ -3523,6 +3527,8 @@ impl Runs {
         sonde_analysis::trial::remove(&p);
         forget(&p);
         sonde_analysis::index::set(&p, sonde_analysis::index::Change::Gone);
+        // and the command it was typed as, a secret perhaps
+        let _ = sonde_analysis::typed::compact(&sonde().paths().runs());
         Ok(true)
     }
 
@@ -3647,7 +3653,7 @@ mod tests {
         let mut h = RunHeader::new("adhoc", "http://s3", "", Some("python etl.py".into()));
         h.path_style = true;
         h.ca_file = Some("certs/ca.pem".into());
-        let ci = ci_of(&h, "r.sonde");
+        let ci = ci_of(Path::new("/nonexistent"), &h, "r.sonde");
         assert!(
             ci["step"].as_str().unwrap().ends_with(
                 "run-args: \"--url ${{ vars.S3_URL }} --path-style --ca-file certs/ca.pem\""
@@ -3657,7 +3663,7 @@ mod tests {
         assert_eq!(ci["hidden"], false, "{ci}");
         // a secret is the repository's, or hidden to be replaced: never written
         h.command = Some("AWS_SECRET_ACCESS_KEY=abc python etl.py --password=x".into());
-        let ci = ci_of(&h, "r.sonde");
+        let ci = ci_of(Path::new("/nonexistent"), &h, "r.sonde");
         let step = ci["step"].as_str().unwrap();
         assert!(
             step.contains("    run: \"python etl.py --password=…\"\n")
@@ -3674,7 +3680,10 @@ mod tests {
             "replay of r.sonde",
         ] {
             h.command = Some(import.into());
-            assert!(ci_of(&h, "r.sonde").is_null(), "{import}");
+            assert!(
+                ci_of(Path::new("/nonexistent"), &h, "r.sonde").is_null(),
+                "{import}"
+            );
         }
     }
 

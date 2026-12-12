@@ -849,6 +849,22 @@ pub fn program_ms(ms: f64) -> f64 {
     (ms * 10.0).round() / 10.0
 }
 
+/// The time a run is compared by (`since.change.wallMs`, a program's noise,
+/// `run --verdict`, `check`'s `run.wallMs`): the program's from its first
+/// request to its exit, where sonde ran it (37.0: from its start, so the
+/// first run's interpreter starting cold, a hook compiled for the first
+/// time, read 1.4 s slower than the next whatever the change). The time
+/// before the first request is the program's own and is in
+/// [`RunHeader::program_ms`] still; none for a run sonde did not run.
+pub fn compared_ms(header: &RunHeader, records: &[reqlog::Record]) -> Option<f64> {
+    let ms = header.program_ms?;
+    let before = header.program_start.and_then(|start| {
+        let first = records.iter().map(|r| r.time).min()?;
+        Some(((first - start).num_microseconds()? as f64 / 1000.0).max(0.0))
+    });
+    Some(program_ms((ms - before.unwrap_or(0.0)).max(0.0)))
+}
+
 /// [`compress`], its header given the program's time (`run`'s, at its
 /// exit: [`RunHeader::program_ms`]).
 pub fn finish(path: &Path, program: Option<(DateTime<Utc>, f64)>) -> std::io::Result<()> {

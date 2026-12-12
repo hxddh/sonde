@@ -804,10 +804,13 @@ fn diagnosis_json(
                 "kind": o.kind,
                 "text": o.text,
             });
+            // (null when the run names no place: --no-callers, a log)
             let at = callers_json(o, cwd);
-            if !at.is_empty() {
-                x["at"] = at.into();
-            }
+            x["at"] = if at.is_empty() {
+                serde_json::Value::Null
+            } else {
+                at.into()
+            };
             if let Some(fix) = fix_of(o, a) {
                 x["fix"] = serde_json::json!(fix);
             }
@@ -1060,6 +1063,21 @@ pub(super) fn verify_missing(
     sonde_analysis::typed::to_run(&s.paths().runs(), header).err()
 }
 
+/// How a command sonde prints runs sonde: `sonde` when a `sonde` is on
+/// PATH, else this binary by its path (37.0: `sonde` whatever, and a binary
+/// run by its path printed a `verify` that failed with 127).
+pub(super) fn sonde_word() -> String {
+    let exe = if cfg!(windows) { "sonde.exe" } else { "sonde" };
+    let on_path = std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()));
+    match std::env::current_exe() {
+        Ok(me) if !on_path => {
+            sonde_analysis::program::shell_join(&[me.to_string_lossy().into_owned()])
+        }
+        _ => "sonde".into(),
+    }
+}
+
 pub(super) fn verify_command(
     s: &Sonde,
     path: &Path,
@@ -1069,8 +1087,8 @@ pub(super) fn verify_command(
 ) -> Option<String> {
     let kept = header.command.as_deref()?;
     // the tour's runs: the tour again
-    if kept.starts_with("sonde run") {
-        return Some(kept.to_string());
+    if let Some(rest) = kept.strip_prefix("sonde run") {
+        return Some(format!("{} run{rest}", sonde_word()));
     }
     if !of_a_program(kept) {
         return None;
@@ -1081,7 +1099,7 @@ pub(super) fn verify_command(
     let command = sonde_analysis::typed::to_run(&s.paths().runs(), header)
         .ok()
         .flatten()?;
-    let mut args = vec!["sonde run".to_string()];
+    let mut args = vec![format!("{} run", sonde_word())];
     args.extend(super::record::store_args(header));
     let project = folder_project(header);
     // (a name sonde.toml's [program] gives it already is not said again)
@@ -1114,9 +1132,18 @@ pub(super) fn verify_command(
         ));
     }
     // the verdict against this run, its exit code the answer (36.0); a
-    // trial's runs say theirs as verdicts of their own
+    // trial's runs say theirs as verdicts of their own. Against this run by
+    // name (37.0: the program's newest run anywhere, another folder's too);
+    // not in a pull request's comment, whose runner's file is no reader's
     if faults.is_empty() {
         args.push("--verdict".into());
+    }
+    if faults.is_empty() && dirs {
+        let this = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        args.push(format!(
+            "--since {}",
+            sonde_analysis::program::shell_join(&[this.to_string_lossy().into_owned()])
+        ));
     }
     // where this run's history is, and its endpoint, when not where sonde
     // looks by itself: run elsewhere, the run before is found (36.0)

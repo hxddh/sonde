@@ -260,6 +260,9 @@ pub fn open_lean(
 
 pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
     let format = a.list.format;
+    // the commands kept as typed of runs no longer there go (a secret is
+    // not kept past its run: deleted here, by the app or by hand)
+    let _ = sonde_analysis::typed::compact(&s.paths().runs());
     let all = rows(s);
     match &a.action {
         None => {
@@ -269,7 +272,7 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
             }
             if all.is_empty() {
                 eprintln!(
-                    "no runs yet: `sonde run --demo` for a tour, `sonde run -- <command>` for your program"
+                    "no runs yet: `sonde run --demo` for a tour, `sonde run --demo -- <command>` for your program (`-e NAME` or `--url URL` on your store)"
                 );
                 return Ok(0);
             }

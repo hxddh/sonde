@@ -2016,6 +2016,12 @@ pub struct RunChange {
     /// not told from noise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub within_noise: bool,
+    /// The room over the run before's time a run is allowed with no noise
+    /// known, a fraction: the project's `[check] tolerance` (none: 10%,
+    /// [`crate::program::DEFAULT_TOLERANCE`]). 37.0: always 10%, so `check`
+    /// could pass a run its own `since.verdict` called worse.
+    #[serde(skip)]
+    pub tolerance: Option<f64>,
     /// Whether both runs' waiting is known: not when either's times are to
     /// the second (an imported log's), and then `waiting_ms` says nothing.
     pub waiting_known: bool,
@@ -2940,7 +2946,7 @@ impl Run {
     ) -> Run {
         let traces = crate::episode::traces_of(header, records, episodes);
         let mut run = Run::with(records, profile, observations, traces);
-        run.of_header(header);
+        run.of_header(header, records);
         run
     }
 
@@ -3063,9 +3069,11 @@ impl Run {
     }
 
     /// Takes from its header what a run's records do not say: its
-    /// program's time and whether its store is AWS.
-    pub fn of_header(&mut self, header: &crate::run::RunHeader) {
-        self.program_ms = header.program_ms;
+    /// program's time, as runs are compared by it
+    /// ([`crate::run::compared_ms`]: from its first request), and whether its
+    /// store is AWS.
+    pub fn of_header(&mut self, header: &crate::run::RunHeader, records: &[Record]) {
+        self.program_ms = crate::run::compared_ms(header, records);
         self.aws = Some(is_aws(&header.url));
     }
 
@@ -3143,7 +3151,7 @@ impl Run {
         let traces = crate::episode::traces_of(header, records, &episodes);
         drop(episodes);
         let mut run = Run::with(records, profile, observations, traces);
-        run.of_header(header);
+        run.of_header(header, records);
         run
     }
 }
@@ -3414,6 +3422,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         endpoints: None,
         noise_ms: None,
         within_noise: false,
+        tolerance: None,
         waiting_known: true,
         left: b.left.against(&a.left).map(|d| LeftChange {
             fewer: d.missing,

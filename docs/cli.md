@@ -51,7 +51,7 @@ another's says so and leaves its `[check]` out; one given with `--config` applie
 
 ### sonde run
 
-`sonde run [-e E | --demo] [--policy P] [--tls] [--no-callers] [--name N] [--verdict] [-o FILE [--force]] -- CMD…`
+`sonde run [-e E | --demo] [--policy P] [--tls] [--no-callers] [--name N] [--verdict] [--since RUN] [-o FILE [--force]] -- CMD…`
 runs `CMD` against a local endpoint that re-signs and records its S3 requests ([recording](recording.md)).
 
 | Option | |
@@ -60,6 +60,7 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 | `--demo` | `-e demo`: no account, no secrets (a first run, a CI check of requests and findings). No command: [the tour](#the-tour). |
 | `-o FILE` | The run's file (default `runs/<time>-<name>.sonde`). A file there is refused (64) unless `--force`. |
 | `--verdict` | Exit with the [verdict](#the-verdict), not the command's status. |
+| `--since RUN` | The run this one is compared with (a run's file, or a name in the runs folder): default the program's newest run before it in the same folder ([counts](#the-fix-loop)). `show`'s `verify` names it. Not with `--trial`, `--fault` or `--listen` (64). |
 | `--policy allow\|no-delete\|read-only` | What the program may do ([which applies](recording.md#what-a-recorded-program-may-do)). |
 | `--tls` | Also serve TLS, with a certificate the program is told to trust (`[record] tls`). |
 | `--no-callers` | Do not name the [code line](recording.md#which-code-sent-a-request) that sent each request. |
@@ -93,14 +94,15 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 
 | Exit | `since.verdict` | When |
 |---|---|---|
-| 0 | `better` | a finding fixed or less, or the time down past the noise; nothing worse |
-| 1 | `worse` | a finding (or kind of failure) new or more, or the time up past the noise |
+| 0 | `better` | a finding fixed, or less with fewer requests, or the time down past the noise; nothing worse |
+| 1 | `worse` | a finding (or kind of failure) new, or more with more requests, or the time up past the noise |
 | 3 | `same` | neither |
-| 5 | `unclear` | a first run; the command or workload changed; nothing recorded; a finding fixed but the time up past the noise. The next line says why. |
+| 5 | `unclear` | a first run; another program's run named; the command or workload changed; nothing recorded; a finding fixed but the time up past the noise. The next line says why. |
 | 6 | | the command failed: `verdict: none, the program failed (exit N); sonde exits 6`; its status is `run.exitCode` |
 
-The noise is the program's [band](#time-and-noise); on its second run, the room `check` allows one run (a tenth of
-its time and 50 ms).
+A finding's count moving while the run's requests do not (more polls in as many requests) moves no verdict. The noise
+is the program's [band](#time-and-noise); on its second run, the room `check` allows one run (`sonde.toml`'s
+`tolerance` of its time, else a tenth, and 50 ms).
 
 #### The tour
 
@@ -262,7 +264,7 @@ budget or baseline, or a trial broke.
 | `[check.findings]` | Findings the project knows, each with its count. |
 
 `[check.findings]` (`"obs.hot|data/conf.json" = 12`; `check --init` writes it) is a budget of counts, held as
-written. A finding of another identity fails the `findings` row. So does a count up by one under 100, or by a
+written; the table there but empty knows none (any finding fails). A finding of another identity fails the `findings` row. So does a count up by one under 100, or by a
 hundredth from 100. Requests one after another and throttling fail past a fifth more (their counts move with
 timing). The
 baseline's new warnings share the row (JSON keeps both: `check.findings`, each `identity`, `count`, `known` when it
@@ -278,7 +280,8 @@ finding (`expected` in JSON).
 The run is held to the baseline's requests, waiting, cost and errors, with `tolerance` of room, and to no warning
 the baseline did not have.
 
-- `auto`: the one set for the run's program (in the index; the app's too). None, and no budget: exit 0.
+- `auto`: the one set for the run's program (in the index; the app's too). None, and no limit in `sonde.toml`:
+  nothing checked, 64 (as `none` with no limit), naming `--set-baseline` and `check --init`.
 - A URL is fetched (a CI artifact, presigned). `http://`, or a missing file: 64. `none`: no baseline at all.
 - `--set-baseline` sets this run (`baseline for NAME: FILE`) and checks nothing. A run that failed: 64.
 - No baseline yet: the budget alone decides, said in every format (`no baseline yet` on stderr and in the verdict,
@@ -288,7 +291,8 @@ the baseline did not have.
 #### Writing sonde.toml
 
 `check --init` writes a `sonde.toml` (or `--config`'s) this run passes: `[program]`; the waiting, commented out;
-`baseline = "auto"` (this run, when the program has none, so no budget repeats it); `[check.findings]`
+`baseline = "auto"` (this run, when the program has none); `max-requests` and `max-errors` (the run's, or its
+baseline's, plus `tolerance`), so a CI without the baseline still holds a limit; `[check.findings]`
 (`obs.connections` counted 1). A read written back (`obs.rmw`) is never known: it fails until fixed (`notKnown`). No
 trials.
 
@@ -300,7 +304,7 @@ trials.
 - A run over its program's baseline: written, and said to fail (`over its baseline (requests, …)`, `overBaseline`).
 - Refused (64): the file is there; the run failed or sent nothing; `--baseline` or `--set-baseline` given.
 
-It prints the workflow step with the run's command and store (`run-args: -e NAME`, `--url URL`) and `uses:
+It prints the workflow step with the run's command as typed (no value made a secret that was not one) and store (`run-args: -e NAME`, `--url URL`) and `uses:
 hxddh/sonde@vN` at this major. JSON: [check-init](schemas/check-init.schema.json).
 
 #### What check says
@@ -319,7 +323,7 @@ hxddh/sonde@vN` at this major. JSON: [check-init](schemas/check-init.schema.json
   `reason`, `programExit`, `noBaseline`, `verify` when they apply.
 - `-f markdown`: a pull-request comment ([what it says](ci.md#the-comment)), ending with `SONDE_REPORT_URL`'s link.
   `-f github`: annotations, findings on the line that sent them.
-- 64: nothing to check (no budget, baseline or trials); a `sonde.toml` that does not parse or has an unknown key.
+- 64: nothing to check (no budget, baseline or trials; also `auto` with none set); a `sonde.toml` that does not parse or has an unknown key.
 
 ### sonde share
 
@@ -453,17 +457,19 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 - `obs.small`: of a kind is ten or more in one folder, or one key shape (as in an identity) across folders
   (`out/part-{n}/rec.json`).
   Identity `obs.small|<bucket>`; the one-part uploads, `obs.small|`.
-- `obs.rmw`: writes back by `PutObject`, `CompleteMultipartUpload` or `CopyObject`. A warning for two writers (user
-  agents, requesters) or interleaved reads and writes (a read while another waits for its write, as threads do); one
-  writer one at a time, a note (safe while alone). An import's: not known which.
+- `obs.rmw`: writes back by `PutObject`, `CompleteMultipartUpload` or `CopyObject`. A warning for two writers (requesters,
+  or SDKs by product and version, not their `m/` features) or interleaved reads and writes (reads overlapping in time,
+  a read written back twice, a write before its read ended, as threads do); one writer one at a time (GET, GET, PUT
+  included), a note (safe while alone). An import's: not known which.
 - `obs.polled`: none when its waits already grow (1.4× each, or half a minute).
 - `obs.throttled` says the rate its prefix was refused at (the median, from 3); a warning when a request gave up after
   its retries or a tenth were throttled.
 - `obs.serial`: one a loop (`obs.serial|b/in/{n}.json|read|job.py load`); loops under 100 ms count when together they save it,
-  each a tenth. Not: a HEAD paired with its GET, a missing key asked again, a conditional write, a request that must
+  each a tenth. Each chain's saving is its own. A loop whose requests are already 8 or more at once somewhere in the
+  run is none. Not: a HEAD paired with its GET, a missing key asked again, a conditional write, a request that must
   wait ([what waits](dev/architecture.md#how-the-figures-are-reckoned)).
 - `obs.connections`: not after 30 s idle (it may have closed); not of a run recorded before 34.6.0, nor an import.
-- `obs.checksum`: refused is a 501, or a 400 about the checksum; the SDK adds one unasked from boto3 1.36, Java 2.30,
+- `obs.checksum`: uploads only (`PutObject`, `UploadPart`, `CompleteMultipartUpload`, a POST); refused is a 501, or a 400 about the checksum; the SDK adds one unasked from boto3 1.36, Java 2.30,
   Go v2 and JS v3 of 2025 (by its user agent).
 
 ### Engine settings
@@ -547,7 +553,8 @@ between runs. In a key, a `name=value` folder's value is `{v}`, a UUID `{uuid}`,
   ([versions](dev/architecture.md#how-the-figures-are-reckoned)). `[check] expect` and `[check.findings]` are read
   by today's rules (`"obs.small|/"` names the finding of its kind).
 
-**Counts**: a run is compared with the program's last run that did not fail. It goes by counts (times listed, read,
+**Counts**: a run is compared with the run named by `run --since`, else the program's last run that did not fail,
+recorded in the same folder (another checkout's runs of `etl.py` are not this one's). It goes by counts (times listed, read,
 throttled), not thresholds: 6 polls, under the threshold in one run and over it in the other, are `6 → 6`, open. A
 count (a finding's, a failure's, `run --verdict`'s) moves only past chance, alone and against the run's other
 requests ([the test](dev/architecture.md#how-the-figures-are-reckoned)). So 3 → 4 and 0 → 1 are chance; 0 → 5,
@@ -589,13 +596,15 @@ one that only reads differently should leave the same.
 
 ### Time and noise
 
-The wall time is said once, on the `since` line (`time 4.51 s → 3.64 s (-19%)`), never as a finding's saving. The
-program's noise comes from its earlier runs alike in command and findings (up to 5, no fix between; counts of 100+
+The wall time is said once, on the `since` line (`time 4.51 s → 3.64 s (-19%)`), never as a finding's saving. It is
+from the first request to the program's end (`wallMs` in `show`, `check` and `since`), so a hook's or an
+interpreter's start does not count. The
+program's noise comes from its earlier runs in the same folder alike in command and findings (up to 5, no fix between; counts of 100+
 alike to two digits): `its runs vary by 120 ms` (`noiseMs`). It is the band two runs differ within 19 times in 20
 ([how](dev/architecture.md#how-the-figures-are-reckoned)). A change within it is `within noise` (`withinNoise`): no
 time saved or lost.
 
-- One such run: `check`'s room for one run stands in (a tenth and 50 ms: `within 10% and 50 ms of one run: not told
+- One such run: `check`'s room for one run stands in (`tolerance`, else a tenth, and 50 ms: `within 10% and 50 ms of one run: not told
   from noise`). Two: the band is never under that room; three, never under half of it.
 - A trial's clean run of another command than the program's runs (`etl.py 40` of a program run as `etl.py`) is
   compared with none, and none with it.

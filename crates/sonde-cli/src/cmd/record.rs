@@ -171,8 +171,14 @@ pub(super) async fn start_under(
     // under no-delete a program may remove what it made (a trial's runs
     // share its clean run's)
     let made = of.made.clone().unwrap_or_default();
-    if let Some(t) = &typed {
-        sonde_analysis::typed::keep(&s.paths().runs(), &header, t)?;
+    // (a convenience: a runs folder that cannot be written to keeps the
+    // recording going, said; 37.0: the run failed before it began)
+    if let Some(t) = &typed
+        && let Err(e) = sonde_analysis::typed::keep(&s.paths().runs(), &header, t)
+    {
+        eprintln!(
+            "sonde: the command as typed is not kept ({e}): a run again from this run's file is refused, its command hides a value"
+        );
     }
     let writer = Arc::new(RunWriter::create(&path, &header)?);
     // a run written elsewhere is listed with the data directory's (`run`'s
@@ -1115,11 +1121,11 @@ pub fn which_run_of(
         (Some(n), None, ..) => Err(super::usage_as(
             "no-run",
             format!(
-                "no run of program `{n}` ([program] name in sonde.toml) in {}: record one with `sonde run -- <command>`, or name the run",
+                "no run of program `{n}` ([program] name in sonde.toml) in {}: record one with `sonde run -e NAME -- <command>` (`--demo` for the built-in store), or name the run",
                 dir.display()
             ),
             Some(
-                "record one with `sonde run -o r.sonde -- <command>`, or name a run (`sonde runs` lists them)",
+                "record one with `sonde run --demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours), or name a run (`sonde runs` lists them)",
             ),
         )),
         (None, _, Some((_, p, key)), _) => Ok((
@@ -1130,20 +1136,20 @@ pub fn which_run_of(
         (None, _, None, Some((_, _, key))) => Err(super::usage_as(
             "no-run",
             format!(
-                "no run recorded in this folder (the newest, of program `{key}`, was recorded in another): name the run (`sonde runs` lists them), or record one here with `sonde run -- <command>`"
+                "no run recorded in this folder (the newest, of program `{key}`, was recorded in another): name the run (`sonde runs` lists them), or record one here with `sonde run -e NAME -- <command>` (`--demo` for the built-in store)"
             ),
             Some(
-                "record one with `sonde run -o r.sonde -- <command>`, or name a run (`sonde runs` lists them)",
+                "record one with `sonde run --demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours), or name a run (`sonde runs` lists them)",
             ),
         )),
         (None, _, None, None) => Err(super::usage_as(
             "no-run",
             format!(
-                "no recorded runs in {} yet: record one with `sonde run -- <command>`",
+                "no recorded runs in {} yet: record one with `sonde run -e NAME -- <command>` (`--demo` for the built-in store)",
                 dir.display()
             ),
             Some(
-                "record one with `sonde run -o r.sonde -- <command>`, or name a run (`sonde runs` lists them)",
+                "record one with `sonde run --demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours), or name a run (`sonde runs` lists them)",
             ),
         )),
     }

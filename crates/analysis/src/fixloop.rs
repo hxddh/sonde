@@ -982,6 +982,10 @@ pub struct Recent {
     /// Its command and its findings with their counts, hashed: runs alike
     /// in these differ in time by noise alone.
     pub findings: String,
+    /// The folder it ran in (37.0): another folder's runs are no noise of
+    /// this one's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 /// What a run's [`Recent::findings`] are: its command and each finding's
@@ -1323,25 +1327,26 @@ pub fn tried_apart(path: &Path, header: &RunHeader) -> bool {
         return false;
     };
     let command = header.command.as_deref();
-    previous_run(&folder_of(path), &key, header.created, path, command)
+    previous_run(&folder_of(path), &key, header, path)
         .and_then(|p| crate::run::read_header(&p))
         .is_some_and(|h| tried_otherwise(path, true, command, h.command.as_deref()))
 }
 
-/// The runs of program `key` recorded before `created`, in `dir` or
-/// written elsewhere and listed with it (`-o`: [`crate::index::elsewhere`])
-/// or beside the run (`not`'s folder),
+/// The runs of program `key` recorded before the run of `header`, in the
+/// folder it ran in (37.0: in any, so an agent's `etl.py` was compared with
+/// another session's), in `dir` or written elsewhere and listed with it
+/// (`-o`: [`crate::index::elsewhere`]) or beside the run (`not`'s folder),
 /// not `not` (the run itself), the newest first, that did not fail, recorded
-/// requests ([`empty`]) and are no trial of another command than `command`
-/// ([`tried_otherwise`]): what a run is compared with, and what its noise
-/// is read from.
+/// requests ([`empty`]) and are no trial of another command than its own
+/// ([`tried_otherwise`]): what a run is compared with.
 fn earlier_runs<'a>(
     dir: &Path,
     key: &'a str,
-    created: chrono::DateTime<chrono::Utc>,
+    header: &'a RunHeader,
     not: &Path,
-    command: Option<&'a str>,
 ) -> impl Iterator<Item = (PathBuf, RunHeader)> + 'a {
+    let (created, command) = (header.created, header.command.as_deref());
+    let cwd = header.cwd.as_deref();
     // and those beside the run itself (`-o`), whatever data directory
     // recorded them: an agent's sandbox with a HOME of its own finds the run
     // before where it wrote it (36.0)
@@ -1363,6 +1368,7 @@ fn earlier_runs<'a>(
             let h = crate::run::read_header(&p)?;
             (h.is_recording()
                 && h.created < created
+                && same_folder(cwd, h.cwd.as_deref())
                 && crate::program::key_of(&h).as_deref() == Some(key))
             .then_some((p, h))
         })
@@ -1377,19 +1383,20 @@ fn earlier_runs<'a>(
     })
 }
 
-/// The run of program `key` recorded last before `created`, in `dir`, of
-/// those [`earlier_runs`] gives (`command`: the run's own): what a run is
-/// compared with.
-pub fn previous_run(
-    dir: &Path,
-    key: &str,
-    created: chrono::DateTime<chrono::Utc>,
-    not: &Path,
-    command: Option<&str>,
-) -> Option<PathBuf> {
-    earlier_runs(dir, key, created, not, command)
-        .next()
-        .map(|(p, _)| p)
+/// The run of program `key` recorded last before the run of `header`
+/// (`not`), in `dir`, of those [`earlier_runs`] gives: what a run is
+/// compared with when none is named (`run --since`).
+pub fn previous_run(dir: &Path, key: &str, header: &RunHeader, not: &Path) -> Option<PathBuf> {
+    earlier_runs(dir, key, header, not).next().map(|(p, _)| p)
+}
+
+/// Whether two runs ran in one folder, as far as both say it (a run of
+/// before 9.0 says none).
+pub fn same_folder(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    }
 }
 
 /// How many earlier runs a program's noise is read from, at most.
@@ -1401,12 +1408,15 @@ pub const NOISE_RUNS: usize = 5;
 /// with its count: no fix between them), [`NOISE_RUNS`] at most, the band
 /// two of them differ within ([`spread_ms`]). A fix between two runs is not
 /// noise. None with fewer than two such runs: no band is known.
-pub fn noise_ms(program: &Program, created: &str, not: &str) -> Option<f64> {
+pub fn noise_ms(program: &Program, created: &str, not: &str, cwd: Option<&str>) -> Option<f64> {
     let mut earlier = program
         .recent
         .iter()
         .rev()
-        .filter(|r| r.created.as_str() < created && r.run != not);
+        .filter(|r| r.created.as_str() < created && r.run != not)
+        // (another folder's runs of a program of the same name are
+        // another program's noise)
+        .filter(|r| same_folder(cwd, r.cwd.as_deref()));
     let first = earlier.next()?;
     let walls: Vec<f64> = std::iter::once(first)
         .chain(earlier.take_while(|r| r.findings == first.findings))
@@ -1507,7 +1517,10 @@ impl Verdict {
 /// band or none.
 pub fn band_ms(c: &RunChange) -> f64 {
     c.noise_ms.unwrap_or_else(|| {
-        crate::program::timing_room(c.wall_ms.0, crate::program::DEFAULT_TOLERANCE)
+        crate::program::timing_room(
+            c.wall_ms.0,
+            c.tolerance.unwrap_or(crate::program::DEFAULT_TOLERANCE),
+        )
     })
 }
 
@@ -1525,6 +1538,12 @@ pub fn time_moved(c: &RunChange) -> Option<std::cmp::Ordering> {
 /// past its band is never better: worse when its findings say nothing
 /// else, or past the program's own noise; unclear when its findings say
 /// fixed or less and only the room of one run before says it is slower.
+///
+/// A finding there before and after, more or less of it, says worse or
+/// better only when the run's requests moved the same way: a count that
+/// moved with the timing alone (requests one after another, as a pool's
+/// threads fell) is no fix and no regression (37.0: the verdict flipped
+/// between two runs of the same code). Two programs' runs are not judged.
 pub fn verdict(s: Option<&SinceLast>) -> Verdict {
     let Some(s) = s else {
         return Verdict::Unclear;
@@ -1532,13 +1551,18 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
     let Some(c) = s.change.as_ref().filter(|_| s.failed.is_none() && !s.empty) else {
         return Verdict::Unclear;
     };
-    if s.previous.is_none() || c.command_changed.is_some() || c.workload_changed.is_some() {
+    if s.previous.is_none()
+        || !c.same_program
+        || c.command_changed.is_some()
+        || c.workload_changed.is_some()
+    {
         return Verdict::Unclear;
     }
     let any = |states: &[State]| s.findings.iter().any(|f| states.contains(&f.state));
     let moved = time_moved(c);
-    let fixed = any(&[State::Fixed, State::Less]);
-    if any(&[State::New, State::More]) {
+    let (before, after) = c.requests;
+    let fixed = any(&[State::Fixed]) || (any(&[State::Less]) && after < before);
+    if any(&[State::New]) || (any(&[State::More]) && after > before) {
         Verdict::Worse
     } else if moved == Some(std::cmp::Ordering::Greater) {
         // (one run before: the room says slower, the findings say fixed)
@@ -1613,7 +1637,8 @@ pub struct SinceLast {
 /// and the program's kept findings brought up to it when it is its newest
 /// run. A run that failed, or recorded no request, is not compared. None for a run that is no
 /// run of a program (a replay, an import, a trial, a trial's clean run of
-/// another command: [`tried_otherwise`]).
+/// another command: [`tried_otherwise`]). `named`: the run before it as
+/// asked for (`sonde run --since`, which `verify` carries), not looked for.
 pub fn since_last(
     dir: &Path,
     path: &Path,
@@ -1621,6 +1646,7 @@ pub fn since_last(
     records: &[Record],
     mut run: Run,
     prices: &dyn Fn(&str) -> RequestPrices,
+    named: Option<&Path>,
 ) -> Option<SinceLast> {
     let key = crate::program::key_of(header)?;
     if !header.is_recording() {
@@ -1651,8 +1677,12 @@ pub fn since_last(
         });
     }
     let command = header.command.as_deref();
-    let previous = previous_run(dir, &key, header.created, path, command);
+    let previous = match named {
+        Some(p) => Some(p.to_path_buf()),
+        None => previous_run(dir, &key, header, path),
+    };
     if let Some(p) = &previous
+        && named.is_none()
         && tried_otherwise(
             path,
             false,
@@ -1674,16 +1704,21 @@ pub fn since_last(
         let s = crate::run::RunFile::open_lean(p).ok()?;
         let mut run = Run::analysed(&s.header, &s.records, &prices(&s.header.endpoint));
         run.take_kept_names(&kept);
-        Some(((s.header.command.clone(), s.header.whole_seconds), run))
+        let other = crate::program::key_of(&s.header);
+        Some((
+            (s.header.command.clone(), s.header.whole_seconds, other),
+            run,
+        ))
     });
     if let Some((_, a)) = &before {
         run.take_names_after(a);
     }
     run.take_kept_names(&kept);
     let (change, mut findings) = match &before {
-        Some(((command, whole_seconds), a)) => {
+        Some(((command, whole_seconds, other), a)) => {
             run.measure(records, a);
             let mut c = crate::profile::compare_runs(a, &run)
+                .of_programs(other.as_deref(), Some(&key))
                 .of_commands(command.as_deref(), header.command.as_deref());
             c.waiting_known = !whole_seconds && !header.whole_seconds;
             let f = c.findings.clone();
@@ -1730,6 +1765,7 @@ pub fn since_last(
         created: created.clone(),
         wall_ms: run.program_ms.unwrap_or(run.profile.wall_ms),
         findings: findings_of(command, &run.observations),
+        cwd: header.cwd.clone(),
     };
     let (unsaved, noise) = if dir.is_dir() {
         match crate::index::update(dir, |ix| {
@@ -1743,7 +1779,10 @@ pub fn since_last(
                     p
                 })
                 .unwrap_or_default();
-            if let Some((_, a)) = &before {
+            if let Some((_, a)) = before
+                .as_ref()
+                .filter(|(w, _)| w.2.as_deref() == Some(key.as_str()))
+            {
                 kept.mark_gone(&mut findings, a, &run);
             }
             // each fixed with the time its plan said it saves
@@ -1751,7 +1790,7 @@ pub fn since_last(
             let changed = kept.take(&name, &created, &run.observations, &findings, Some(recent));
             // what the run's wall time moved by is said against the
             // program's own noise, read from its runs before this one
-            let noise = noise_ms(&kept, &created, &name);
+            let noise = noise_ms(&kept, &created, &name, header.cwd.as_deref());
             let changes = match serde_json::to_value(&kept) {
                 Ok(v) if changed => vec![(key.clone(), crate::index::Change::Findings(Some(v)))],
                 _ => Vec::new(),
@@ -1765,19 +1804,29 @@ pub fn since_last(
         (None, None)
     };
     let change = change.map(|mut c| {
+        c.tolerance = crate::project::tolerance_of(header);
         within_noise(&mut c, noise);
-        c.findings = findings.clone();
-        c.calibration = crate::depth::calibrate(&c, &findings);
-        c.appeared = said(&findings, &[State::New]);
-        c.resolved = said(&findings, &[State::Fixed]);
-        c.same_program = true;
+        if c.same_program {
+            c.findings = findings.clone();
+            c.calibration = crate::depth::calibrate(&c, &findings);
+            c.appeared = said(&findings, &[State::New]);
+            c.resolved = said(&findings, &[State::Fixed]);
+        } else {
+            findings.clear();
+        }
         c
     });
     Some(SinceLast {
         program: key,
         failed: None,
         empty: false,
-        previous: previous.map(|p| p.to_string_lossy().into_owned()),
+        // (always whole: `./r-2.sonde` read from another folder is another run)
+        previous: previous.map(|p| {
+            std::path::absolute(&p)
+                .unwrap_or(p)
+                .to_string_lossy()
+                .into_owned()
+        }),
         change,
         findings,
         unsaved,

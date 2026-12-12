@@ -103,7 +103,7 @@ impl Coded {
         let hint = hint.unwrap_or_else(|| {
             match code {
                 "bad-flag" | "usage" => "`sonde help <command>` lists its flags",
-                "no-such-run" | "no-run" => "`sonde runs` lists the runs; record one with `sonde run -o r.sonde -- <command>`",
+                "no-such-run" | "no-run" => "`sonde runs` lists the runs; record one with `sonde run --demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours)",
                 "not-a-run" | "bad-data" => "give a file `sonde run` or `sonde import` wrote",
                 "refused" => "sonde refused before anything was changed: read the message",
                 _ => "read the message: the operation failed (connection, credentials, permissions)",

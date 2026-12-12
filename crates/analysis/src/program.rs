@@ -766,6 +766,12 @@ pub struct CiCommand {
 /// URL's password or signature. Any other secret is hidden as
 /// [`scrub_command`] hides it.
 pub fn ci_command(command: &str) -> CiCommand {
+    ci_words(command, true)
+}
+
+/// [`ci_command`]; `scrubbed`: a `…` in it is a value hidden (a run's file
+/// since 36.0), not the command's own.
+fn ci_words(command: &str, hidden_marks: bool) -> CiCommand {
     let command = command.trim();
     let words = shell_words(command);
     let leading = words.iter().take_while(|w| is_assignment(w)).count();
@@ -783,10 +789,13 @@ pub fn ci_command(command: &str) -> CiCommand {
             // a value made by a command is not one; one known to be plain
             // stays; any other may be (`DB_PASS`, a webhook's URL, a
             // connection string): read from the repository's secrets
-            let secret = !runs_code(value)
-                && (names_secret(&format!("-{name}"))
-                    || scrub_presigned(&scrub_userinfo(&plain)) != plain
-                    || !(plain_setting(name) || plain_value(&plain)));
+            // (a value hidden already, `…`, of a command from elsewhere: the
+            // repository's secret, whatever its name; never written as `…`)
+            let secret = (hidden_marks && plain.contains('…'))
+                || (!runs_code(value)
+                    && (names_secret(&format!("-{name}"))
+                        || scrub_presigned(&scrub_userinfo(&plain)) != plain
+                        || !(plain_setting(name) || plain_value(&plain))));
             if !secret {
                 kept.push(w.clone());
             } else if !secrets.iter().any(|s| s == name) {
@@ -799,7 +808,7 @@ pub fn ci_command(command: &str) -> CiCommand {
     // (a run recorded since 36.0 keeps its command scrubbed: what it hid
     // is `…` already)
     let hidden = scrubbed != shell_words(rest).join(" ")
-        || shell_words(rest).iter().any(|w| w.contains('…'));
+        || (hidden_marks && shell_words(rest).iter().any(|w| w.contains('…')));
     let mut run = kept.join(" ");
     if !run.is_empty() && !rest.is_empty() {
         run.push(' ');
@@ -809,6 +818,19 @@ pub fn ci_command(command: &str) -> CiCommand {
         run,
         secrets,
         hidden,
+    }
+}
+
+/// The CI step's command of the run of `header` ([`ci_command`]): as it was
+/// typed, when this machine recorded it into `runs` ([`crate::typed`]: a
+/// setting such as `ROWS=1000` stays as it is); else its file's, hidden in
+/// part (from elsewhere: each variable hidden, `…`, is read from the
+/// repository's secrets). 37.0: always the file's, so `ROWS=1000` was made a
+/// secret, and `AWS_PROFILE=…` was written as such.
+pub fn ci_command_of(runs: &std::path::Path, header: &crate::run::RunHeader) -> CiCommand {
+    match crate::typed::typed(runs, header) {
+        Some(typed) => ci_words(&typed, false),
+        None => ci_command(header.command.as_deref().unwrap_or("<your command>")),
     }
 }
 
@@ -1576,23 +1598,24 @@ pub fn init_file(
         ]);
     }
     // a program's runs are held to its baseline (requests, cost and
-    // errors, with the tolerance of room): a budget of the same figures
-    // would say each twice. A run of no program has no baseline: a budget
-    let budget = held_to == Held::Budget;
+    // errors, with the tolerance of room) and to these limits of the same
+    // figures: a baseline is this machine's (`auto`), and CI's data folder
+    // is new each time, with none (37.0: no limit was written, and a
+    // regression in CI passed with "nothing checked")
+    let errors = match held_to {
+        Held::Baseline => base.unwrap_or(run).errors,
+        _ => run.errors,
+    };
     text.push("[check]".into());
-    if budget {
-        text.push(format!("max-requests = {max_requests}"));
-    }
+    text.push(format!("max-requests = {max_requests}"));
     // time moves from one identical run to the next: a limit made from
     // one run fails the next one in two. Left for a person to set
     text.push(format!(
         "# max-waiting = \"{waiting}ms\"   # measured {}: time varies run to run, set it with room",
         ms_text(run.waiting_ms)
     ));
-    if budget {
-        // failures after retries are no finding: held to the run's own
-        text.push(format!("max-errors = {}", run.errors));
-    }
+    // failures after retries are no finding: held to the run's own
+    text.push(format!("max-errors = {errors}"));
     if tolerance != 10.0 {
         text.push(format!("tolerance = {tolerance}"));
     }
@@ -1605,7 +1628,7 @@ pub fn init_file(
         },
         "# baseline = \"https://…/main.sonde\"   # or the main branch's run, kept by CI".into(),
         String::new(),
-        "# The run's findings, each with its count: a run with another, or more of one, fails.".into(),
+        "# The run's findings, each with its count: a run with another, or more of one, fails (none listed: any fails).".into(),
         "[check.findings]".into(),
     ]);
     // (an identity is written as a TOML string: JSON's escapes are TOML's)
@@ -4153,6 +4176,47 @@ mod command_tests {
         assert_eq!(step[3], "    run-args: \"--url ${{ vars.S3_URL }}\"");
         // what YAML does not print is escaped
         assert_eq!(yaml_quoted("a\u{7f}\u{85}b"), "\"a\\u007f\u{85}b\"");
+    }
+
+    /// 37.0: `check --init` and the app's step were made of the run file's
+    /// command, its settings hidden: `ROWS=1000` became a secret and
+    /// `AWS_PROFILE=…` was written as such. As typed, when recorded here;
+    /// from elsewhere, each hidden variable is the repository's secret.
+    #[test]
+    fn a_ci_step_is_made_of_the_command_as_typed() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        for (typed, run) in [
+            ("ROWS=1000 python etl.py", "ROWS=1000 python etl.py"),
+            (
+                "AWS_PROFILE=dev python etl.py",
+                "AWS_PROFILE=dev python etl.py",
+            ),
+        ] {
+            let h = crate::run::RunHeader::new("e", "http://s3", "", Some(scrub_command(typed)));
+            crate::typed::keep(&runs, &h, typed).unwrap();
+            let ci = ci_command_of(&runs, &h);
+            assert_eq!(
+                ci,
+                CiCommand {
+                    run: run.into(),
+                    secrets: Vec::new(),
+                    hidden: false
+                },
+                "{typed}"
+            );
+            // from elsewhere: no `…` written, the variable a secret
+            let elsewhere = ci_command_of(&dir.path().join("other"), &h);
+            assert!(!elsewhere.run.contains('…'), "{elsewhere:?}");
+            assert_eq!(elsewhere.secrets.len(), 1, "{elsewhere:?}");
+            assert!(!elsewhere.hidden, "{elsewhere:?}");
+        }
+        // a `…` of the command's own is no secret hidden
+        let literal = "python etl.py --label batch…1";
+        let h = crate::run::RunHeader::new("e", "http://s3", "", Some(literal.into()));
+        crate::typed::keep(&runs, &h, literal).unwrap();
+        let ci = ci_command_of(&runs, &h);
+        assert_eq!((ci.run.as_str(), ci.hidden), (literal, false));
     }
 
     /// What names a program, and what is said about one beside its hidden
