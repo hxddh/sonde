@@ -16,7 +16,9 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: cargo
-    directories: ["/", "/tools/fix-check/rust", "/fuzz", "/tools/gen-slatedb"]
+    # (not fuzz/: a workspace of its own with no lock committed, which cargo-fuzz resolves afresh each week; its
+    # updates came as pull requests whose every Rust job failed on the root's lock, `--locked`)
+    directories: ["/", "/tools/fix-check/rust", "/tools/gen-slatedb"]
     schedule: { interval: monthly }
     open-pull-requests-limit: 20
     ignore:
