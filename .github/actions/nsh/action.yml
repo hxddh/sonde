@@ -1,5 +1,5 @@
 name: Native Shell CLI
-description: Installs the nsh CLI at the commit Cargo.toml pins (cached), and says that commit.
+description: Installs the nsh CLI at the commit Cargo.toml pins (cached, and kept as main's artifact), and says that commit.
 outputs:
   rev:
     description: The longbridge/nsh commit, as Cargo.toml's nsh-core pins it
@@ -23,7 +23,31 @@ runs:
       with:
         path: ~/.cargo/bin/${{ runner.os == 'Windows' && 'nsh.exe' || 'nsh' }}
         key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ steps.rev.outputs.rev }}
-    - if: steps.cache.outputs.cache-hit != 'true'
+    # Not in the cache (evicted: the repository's cache holds 10 GB, the least recently used going first, and macOS's
+    # and Windows' nsh is read by the nightly alone; 36.0.0's nightlies built it for 32 minutes and timed out): the
+    # one main's runs kept as an artifact, which no cache eviction reaches (90 days). Only ever main's own, of this
+    # repository, never a pull request's: nsh runs in the jobs that sign.
+    - id: kept
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        NAME: nsh-${{ runner.os }}-${{ runner.arch }}-${{ steps.rev.outputs.rev }}
+        EXE: ${{ runner.os == 'Windows' && 'nsh.exe' || 'nsh' }}
+      run: |
+        id=$(gh api "repos/$REPO/actions/artifacts?name=$NAME&per_page=30" --jq \
+          '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].id // empty' 2>/dev/null) || id=
+        if [ -z "$id" ]; then echo "no artifact $NAME of main's: built"; exit 0; fi
+        dir="$RUNNER_TEMP/nsh-kept"
+        rm -rf "$dir" && mkdir -p "$dir"
+        if ! gh api "repos/$REPO/actions/artifacts/$id/zip" >"$dir.zip"; then echo "::warning::artifact $id of $NAME did not download: built"; exit 0; fi
+        py=$(command -v python || command -v python3)
+        # (python: on every runner, where unzip is not; Windows' is `python`)
+        "$py" -m zipfile -e "$dir.zip" "$dir"
+        mkdir -p ~/.cargo/bin && cp "$dir/$EXE" ~/.cargo/bin/"$EXE" && chmod +x ~/.cargo/bin/"$EXE"
+        if ~/.cargo/bin/"$EXE" --version; then echo "found=true" >>"$GITHUB_OUTPUT"; else echo "::warning::artifact $id of $NAME does not run: built"; fi
+    - if: steps.cache.outputs.cache-hit != 'true' && steps.kept.outputs.found != 'true'
       shell: bash
       run: |
         # (a fetch that drops is asked again)
@@ -40,5 +64,21 @@ runs:
       with:
         path: ~/.cargo/bin/${{ runner.os == 'Windows' && 'nsh.exe' || 'nsh' }}
         key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ steps.rev.outputs.rev }}
+    # built on main: kept as the artifact above (a folder of its own, its path the runner's; another job of the run
+    # may have kept it first, and an artifact's name is once a run)
+    - if: steps.cache.outputs.cache-hit != 'true' && steps.kept.outputs.found != 'true' && github.ref == 'refs/heads/main'
+      id: stage
+      shell: bash
+      env:
+        EXE: ${{ runner.os == 'Windows' && 'nsh.exe' || 'nsh' }}
+      run: mkdir -p "$RUNNER_TEMP/nsh-keep" && cp ~/.cargo/bin/"$EXE" "$RUNNER_TEMP/nsh-keep/"
+    - if: steps.stage.outcome == 'success'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      continue-on-error: true
+      with:
+        name: nsh-${{ runner.os }}-${{ runner.arch }}-${{ steps.rev.outputs.rev }}
+        path: ${{ runner.temp }}/nsh-keep
+        retention-days: 90
+        if-no-files-found: error
     - shell: bash
       run: nsh --version

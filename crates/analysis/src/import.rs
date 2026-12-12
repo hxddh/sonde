@@ -95,6 +95,20 @@ pub struct Imported {
     pub other_services: usize,
 }
 
+/// Why an import of `source` holds no request: a trace's spans all left out
+/// are said, with what makes a span an S3 call, so a trace of another
+/// instrumentation's words reads as that, not as no traffic.
+pub(crate) fn nothing_in(source: Source, other: usize) -> String {
+    let said = format!("{EMPTY}: no S3 requests in this {}", source.name());
+    match source {
+        Source::Otlp if other > 0 => format!(
+            "{said}: {other} span{} left out, none an AWS SDK's call to S3 (rpc.system.name or rpc.system `aws-api`, and S3 in rpc.service, rpc.method, the span's name or aws.s3.bucket)",
+            if other == 1 { "" } else { "s" }
+        ),
+        _ => said,
+    }
+}
+
 /// A file's text: gunzipped when it is gzip (as S3 delivers CloudTrail).
 pub fn text_of(bytes: &[u8]) -> Result<String, String> {
     if !bytes.starts_with(&[0x1f, 0x8b]) {
@@ -217,7 +231,7 @@ impl Parts {
             }
         }
         if records.is_empty() {
-            return Err(format!("{EMPTY}: no S3 requests in this {}", source.name()));
+            return Err(nothing_in(source, self.other_services));
         }
         // (stable: requests of one moment stay in the log's order)
         records.sort_by_key(|r| r.time);

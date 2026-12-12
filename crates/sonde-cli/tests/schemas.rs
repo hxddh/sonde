@@ -1288,6 +1288,17 @@ async fn every_json_output_is_as_its_schema_says() {
         assert_eq!(members, identities, "{d}");
         // the headline's lines and fix are its first member's, said once (36.0)
         assert!(d.get("fix").is_none() && d.get("at").is_none(), "{d}");
+        // 37.0: each member's `at` is there (null when not known), and what
+        // a diagnosis saves is there when it is 0
+        for m in d["members"].as_array().unwrap() {
+            assert!(
+                m.get("at").is_some_and(|a| a.is_array() || a.is_null()),
+                "{m}"
+            );
+        }
+        for k in ["savesMs", "savesCost", "savesRequests"] {
+            assert!(d[k].is_number(), "{k}: {d}");
+        }
     }
     assert!(whole["time"]["wallMs"].is_number(), "{}", whole["time"]);
     // a verdict is its table's row: why, where and what to change are a
@@ -1716,6 +1727,13 @@ async fn every_json_output_is_as_its_schema_says() {
         let change = &since["since"]["change"];
         assert_eq!(change["endpoints"][1], "elsewhere", "{change}");
         holds("show", &since);
+        // the run before is named by its absolute path, as `run --since` takes it (37.0)
+        let previous = shown["since"]["previous"].as_str().unwrap_or_default();
+        assert!(
+            std::path::Path::new(previous).is_absolute(),
+            "{}",
+            shown["since"]
+        );
         // a newer SDK that sends a checksum unasked, to a store not AWS's:
         // said, with the setting that sends one only where it is needed
         let newer = job(7, 30, 0, "job --limit 20", "elsewhere");
@@ -1790,9 +1808,10 @@ async fn every_json_output_is_as_its_schema_says() {
             past["pastSince"]
         );
         // its baseline compared as `show` compares two runs: one verdict
-        // (its time did not move and no finding came: the budget fails it,
-        // not the comparison)
-        assert_eq!(past["since"]["verdict"], "same", "{}", past["since"]);
+        // (the budget fails it, not the comparison; 37.0: its command
+        // changed, `--limit 20`, so unclear, as `run --verdict` says it)
+        assert_eq!(past["since"]["verdict"], "unclear", "{}", past["since"]);
+        assert!(past["since"]["change"]["commandChanged"].is_string());
         assert_eq!(past["passed"], false);
         holds("check", &past);
     }

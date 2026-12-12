@@ -79,7 +79,7 @@ pub async fn tour(s: &Arc<Sonde>, out: Option<PathBuf>, force: bool) -> anyhow::
         }
     }
     println!(
-        "next: `sonde run -- <command>` records your own program the same way (with no endpoint configured, through the AWS default credentials; `sonde run --demo -- <command>` on this store)"
+        "next: `sonde run --demo -- <command>` records your own program the same way, on this store; on yours, `sonde run -e NAME -- <command>` (`sonde endpoints` lists them) or `--url URL`"
     );
     Ok(0)
 }

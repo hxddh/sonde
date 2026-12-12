@@ -1,0 +1,69 @@
+{
+  "probe": "sse-c",
+  "vendor": "aws-blocked",
+  "expect": "skipped",
+  "note": "written from S3's 2026 default for new general purpose buckets: SSE-C writes refused 403 AccessDenied, the bucket's encryption setting blocking SSE-C",
+  "steps": [
+    {
+      "label": "https",
+      "status": null,
+      "code": null,
+      "headers": [],
+      "body": "true",
+      "recordId": null
+    },
+    {
+      "label": "put",
+      "status": 403,
+      "code": "AccessDenied",
+      "headers": [],
+      "body": "<Error><Code>AccessDenied</Code></Error>",
+      "recordId": null
+    },
+    {
+      "label": "plain-put",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"p\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "encryption",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "<ServerSideEncryptionConfiguration><Rule><ApplyServerSideEncryptionByDefault><SSEAlgorithm>AES256</SSEAlgorithm></ApplyServerSideEncryptionByDefault><BucketKeyEnabled>false</BucketKeyEnabled><BlockedEncryptionTypes><EncryptionType>SSE-C</EncryptionType></BlockedEncryptionTypes></Rule></ServerSideEncryptionConfiguration>",
+      "recordId": null
+    },
+    {
+      "label": "no-key",
+      "status": 404,
+      "code": "NoSuchKey",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "wrong-key",
+      "status": 404,
+      "code": "NoSuchKey",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "right-key",
+      "status": 404,
+      "code": "NoSuchKey",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

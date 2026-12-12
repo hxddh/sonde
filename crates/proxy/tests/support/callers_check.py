@@ -65,12 +65,19 @@ def put():
     s3.put_object(Bucket="b", Key="k", Body=b"x")
 
 
+def wrapped():
+    import callers_lib
+
+    callers_lib.put_json(s3, "w")
+
+
 def upload():
     cfg = TransferConfig(multipart_threshold=5 * 1024 * 1024, multipart_chunksize=5 * 1024 * 1024)
     s3.upload_fileobj(io.BytesIO(b"y" * (11 * 1024 * 1024)), "b", "k", Config=cfg)
 
 
 put()
+wrapped()
 upload()
 server.shutdown()
 for m, q, c in seen:

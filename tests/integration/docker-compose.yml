@@ -11,10 +11,13 @@ services:
     ports: ["9000:9000"]
     profiles: ["minio", "all"]
   ceph:
-    # pinned, not latest-squid (which floats): the probes' verdicts on it are held (crates/probes/tests/live-verdicts.json).
-    # To move it, take the tag and digest of the new image, then rewrite the verdicts (SONDE_IT_VERDICTS=update)
-    image: quay.io/ceph/demo:main-30dc8b9a-squid-centos-stream9-x86_64@sha256:522483cf07cfce6386b8e18a3edfa88a1b32c688dee231d0a6962b1513557723
-    command: demo
+    # Ceph's own image at Tentacle (20.2; Squid's support ended 2026-12), pinned by digest, not a floating tag: the
+    # probes' verdicts on it are held (crates/probes/tests/live-verdicts.json). Its demo images ended with Squid, so
+    # ceph/demo.sh makes the same one-node cluster (a monitor, an OSD in memory, the gateway, the user below). To move
+    # it, take the tag and digest of the new image, then rewrite the verdicts (SONDE_IT_VERDICTS=update)
+    image: quay.io/ceph/ceph:v20.2.5@sha256:4337ac8ac81d40df136e5eac92ca53bb52360a5e039f3d1f7935e729eb5ef42c
+    entrypoint: ["/demo.sh"]
+    volumes: ["./ceph/demo.sh:/demo.sh:ro"]
     environment:
       MON_IP: 172.31.0.10
       CEPH_PUBLIC_NETWORK: 172.31.0.0/24
@@ -22,9 +25,6 @@ services:
       CEPH_DEMO_ACCESS_KEY: sondeaccess
       CEPH_DEMO_SECRET_KEY: sondesecret
       RGW_FRONTEND_PORT: "7480"
-      DEMO_DAEMONS: mon,mgr,osd,rgw
-      # the monitor refuses to start under 5% free disk; a test cluster needs little
-      CEPH_ARGS: "--mon_data_avail_crit=1"
     networks:
       s3:
         ipv4_address: 172.31.0.10

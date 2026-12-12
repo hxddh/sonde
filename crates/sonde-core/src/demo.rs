@@ -894,6 +894,13 @@ fn handle(state: &Mutex<State>, line: &str, headers: &[(String, String)], body: 
     match method {
         "GET" if q.contains_key("retention") => retention(b, &key, q.get("versionId")),
         "GET" | "HEAD" => read(b, &key, &q, headers),
+        // a rename is S3 Express One Zone's, not a general bucket's: refused,
+        // never the empty PutObject it would otherwise be
+        "PUT" if q.contains_key("renameObject") => err(
+            501,
+            "NotImplemented",
+            "A header you provided implies functionality that is not implemented",
+        ),
         "PUT" => {
             if header("x-amz-write-offset-bytes").is_some() {
                 // appends are S3 Express One Zone's, not a general bucket's
@@ -1142,6 +1149,83 @@ fn upload_checksum(
 /// The smallest a part may be, but the last: 5 MiB.
 const MIN_PART: usize = 5 * 1024 * 1024;
 
+/// A range's answer (`r` without its `bytes=`) of `data`: 206 with its
+/// bytes and `Content-Range`, or 416.
+fn ranged(r: &str, mut h: Vec<(String, String)>, data: &[u8]) -> Resp {
+    let len = data.len() as u64;
+    let (s, e) = match r.split_once('-') {
+        Some(("", n)) => (
+            len.saturating_sub(n.parse().unwrap_or(0)),
+            len.saturating_sub(1),
+        ),
+        Some((a, "")) => (a.parse().unwrap_or(0), len.saturating_sub(1)),
+        Some((a, z)) => (
+            a.parse().unwrap_or(0),
+            z.parse::<u64>().unwrap_or(0).min(len.saturating_sub(1)),
+        ),
+        None => (0, len.saturating_sub(1)),
+    };
+    // a reversed range (`bytes=7-3`) is not satisfiable either
+    if s >= len || e < s {
+        return err(
+            416,
+            "InvalidRange",
+            "The requested range is not satisfiable",
+        );
+    }
+    h.push(("content-range".into(), format!("bytes {s}-{e}/{len}")));
+    (206, h, data[s as usize..=e as usize].to_vec())
+}
+
+/// GetPart: a part of an upload in progress, whole or a range of it. (S3
+/// also answers a completed upload's parts; the demo keeps none once an
+/// upload completes.)
+fn get_part(
+    b: &Bucket,
+    up: &str,
+    q: &BTreeMap<String, String>,
+    headers: &[(String, String)],
+) -> Resp {
+    let Some(n) = q
+        .get("partNumber")
+        .and_then(|n| n.parse::<u32>().ok())
+        .filter(|n| (1..=10_000).contains(n))
+    else {
+        return err(
+            400,
+            "InvalidArgument",
+            "Part number must be an integer between 1 and 10000, inclusive",
+        );
+    };
+    let Some(part) = b.staged.get(&(up.to_string(), n)) else {
+        return err(404, "NoSuchPart", "The specified part does not exist.");
+    };
+    let mut h = vec![
+        ("etag".to_string(), part.etag.clone()),
+        ("x-amz-multipart-upload-status".into(), "IN_PROGRESS".into()),
+        ("x-amz-storage-class".into(), "STANDARD".into()),
+        ("accept-ranges".into(), "bytes".into()),
+    ];
+    let range = headers
+        .iter()
+        .find(|(k, _)| k == "range")
+        .and_then(|(_, r)| r.strip_prefix("bytes="))
+        .filter(|r| !r.contains(','));
+    if let Some(r) = range {
+        return ranged(r, h, &part.data);
+    }
+    if let Some(c) = &part.checksum
+        && headers
+            .iter()
+            .any(|(k, v)| k == "x-amz-checksum-mode" && v == "ENABLED")
+        && let Some(u) = b.uploads.iter().find(|u| u.id == up)
+        && let Some((a, _)) = u.checksum
+    {
+        h.push((a.header(), c.clone()));
+    }
+    (200, h, part.data.clone())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn upload_op(
     bucket: &str,
@@ -1170,6 +1254,7 @@ fn upload_op(
         );
     };
     match method {
+        "GET" if q.contains_key("part") => get_part(b, up, q, headers),
         "GET" => {
             let u = &b.uploads[pos];
             let mut out = format!(
@@ -1589,29 +1674,7 @@ fn read(b: &Bucket, key: &str, q: &BTreeMap<String, String>, headers: &[(String,
         .and_then(|r| r.strip_prefix("bytes=").map(String::from))
         .filter(|r| !r.contains(','));
     if let Some(r) = range {
-        let len = data.len() as u64;
-        let (s, e) = match r.split_once('-') {
-            Some(("", n)) => (
-                len.saturating_sub(n.parse().unwrap_or(0)),
-                len.saturating_sub(1),
-            ),
-            Some((a, "")) => (a.parse().unwrap_or(0), len.saturating_sub(1)),
-            Some((a, z)) => (
-                a.parse().unwrap_or(0),
-                z.parse::<u64>().unwrap_or(0).min(len.saturating_sub(1)),
-            ),
-            None => (0, len.saturating_sub(1)),
-        };
-        // a reversed range (`bytes=7-3`) is not satisfiable either
-        if s >= len || e < s {
-            return err(
-                416,
-                "InvalidRange",
-                "The requested range is not satisfiable",
-            );
-        }
-        h.push(("content-range".into(), format!("bytes {s}-{e}/{len}")));
-        return (206, h, data[s as usize..=e as usize].to_vec());
+        return ranged(&r, h, &data);
     }
     if header("x-amz-checksum-mode").is_some_and(|m| m == "ENABLED")
         && let Some((a, c, kind)) = &v.meta.checksum

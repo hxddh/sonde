@@ -1,0 +1,89 @@
+{
+  "probe": "express.rename",
+  "vendor": "broken",
+  "expect": "fail",
+  "note": "written, not recorded: a store that copies and keeps the source",
+  "steps": [
+    {
+      "label": "create",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"a\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "create-taken",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"b\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "rename",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "source",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "8"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "renamed",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "8"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "rename-taken",
+      "status": 412,
+      "code": "PreconditionFailed",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "taken",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "3"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

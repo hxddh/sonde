@@ -1,6 +1,6 @@
 name: Sign for Windows
 description: >-
-  Signs Windows executables with Azure Trusted Signing (Authenticode, timestamped). Without the
+  Signs Windows executables with Azure Artifact Signing, once Trusted Signing (Authenticode, timestamped). Without the
   signing secrets it signs nothing and says so: a notice, or in a release a warning.
 inputs:
   files:
@@ -34,13 +34,14 @@ runs:
         for v in TENANT CLIENT SECRET ENDPOINT ACCOUNT PROFILE; do [ -n "${!v}" ] || missing+=("$v"); done
         if [ ${#missing[@]} -gt 0 ]; then
           level=notice; [ "$RELEASE" = true ] && level=warning
-          echo "::$level title=Not signed::no Azure Trusted Signing secrets (AZURE_*): $(echo "$FILES" | xargs -n1 basename | paste -sd, -) not signed"
+          echo "::$level title=Not signed::no Azure Artifact Signing secrets (AZURE_*): $(echo "$FILES" | xargs -n1 basename | paste -sd, -) not signed"
           echo "ok=false" >> "$GITHUB_OUTPUT"
         else
           echo "ok=true" >> "$GITHUB_OUTPUT"
         fi
     - if: steps.have.outputs.ok == 'true'
-      uses: azure/trusted-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+      # (Trusted Signing is Artifact Signing now: the action's repository renamed with it, at the same commit)
+      uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
       with:
         azure-tenant-id: ${{ inputs.tenant-id }}
         azure-client-id: ${{ inputs.client-id }}

@@ -1,0 +1,84 @@
+{
+  "probe": "express.rename",
+  "vendor": "other",
+  "expect": "unsupported",
+  "note": "written, not recorded: a general purpose bucket, or a store with no rename",
+  "steps": [
+    {
+      "label": "create",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"a\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "create-taken",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"b\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "rename",
+      "status": 501,
+      "code": "NotImplemented",
+      "headers": [],
+      "body": "<Error><Code>NotImplemented</Code></Error>",
+      "recordId": null
+    },
+    {
+      "label": "source",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "8"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "renamed",
+      "status": 404,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "rename-taken",
+      "status": 501,
+      "code": "NotImplemented",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "taken",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "3"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

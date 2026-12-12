@@ -57,9 +57,11 @@ fn key(h: &RunHeader) -> String {
 }
 
 /// Keeps `typed`, the command the run of `header` was recorded with, in the
-/// runs folder `runs`, when its file keeps it otherwise (a value hidden).
+/// runs folder `runs`, when its file keeps it otherwise (a value hidden), or
+/// it has a `…` of its own (`--label "batch…1"`: nothing hidden, but its file
+/// reads as if something were; 37.0: such a run could never run again).
 pub fn keep(runs: &Path, header: &RunHeader, typed: &str) -> std::io::Result<()> {
-    if header.command.as_deref() == Some(typed) {
+    if header.command.as_deref() == Some(typed) && !hides(typed) {
         return Ok(());
     }
     std::fs::create_dir_all(runs)?;
@@ -88,6 +90,52 @@ pub fn typed(runs: &Path, header: &RunHeader) -> Option<String> {
         .filter_map(|l| serde_json::from_slice::<Line>(l).ok())
         .find(|l| l.run == key)
         .map(|l| l.command)
+}
+
+/// Lets go of the commands kept of runs that are no longer there: each line
+/// whose run is not one of the folder's (or of those written elsewhere and
+/// listed with it). A secret typed in a command is not kept past its run.
+pub fn compact(runs: &Path) -> std::io::Result<()> {
+    let file = runs.join(FILE);
+    let Ok(bytes) = std::fs::read(&file) else {
+        return Ok(());
+    };
+    let live: std::collections::HashSet<String> = std::fs::read_dir(runs)?
+        .flatten()
+        .map(|e| e.path())
+        .chain(crate::index::elsewhere(runs))
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("sonde"))
+        .filter_map(|p| crate::run::read_header(&p))
+        .map(|h| key(&h))
+        .collect();
+    let lines: Vec<&[u8]> = bytes
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .collect();
+    let kept: Vec<&[u8]> = lines
+        .iter()
+        .copied()
+        .filter(|l| serde_json::from_slice::<Line>(l).is_ok_and(|l| live.contains(&l.run)))
+        .collect();
+    if kept.len() == lines.len() {
+        return Ok(());
+    }
+    // written whole beside it, then put in its place: a reader never sees
+    // half of it (a line appended meanwhile is lost: its run is new, and
+    // its file keeps the command hidden; a run again from it is refused)
+    let mut out = Vec::new();
+    for l in kept {
+        out.extend_from_slice(l);
+        out.push(b'\n');
+    }
+    let tmp = runs.join(format!("{FILE}.{}", std::process::id()));
+    reqlog::private::options()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&tmp)?
+        .write_all(&out)?;
+    std::fs::rename(&tmp, &file)
 }
 
 /// Whether a run's command has a value hidden in it.
@@ -160,5 +208,31 @@ mod tests {
         assert_eq!(to_run(&runs, &plain), Ok(Some("python etl.py".into())));
         let none = RunHeader::new("ep", "http://s3", "", None);
         assert_eq!(to_run(&runs, &none), Ok(None));
+    }
+
+    /// 37.0: a command with a `…` of its own (nothing hidden) could never
+    /// run again; and a deleted run's typed command, a secret perhaps, was
+    /// kept for good.
+    #[test]
+    fn a_literal_ellipsis_runs_again_and_a_deleted_runs_command_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        let typed_as = "python etl.py --label batch…1";
+        let h = RunHeader::new("ep", "http://s3", "", Some(typed_as.into()));
+        assert_eq!(crate::program::scrub_command(typed_as), typed_as);
+        keep(&runs, &h, typed_as).unwrap();
+        assert_eq!(to_run(&runs, &h), Ok(Some(typed_as.to_string())));
+        // two runs, one of them deleted: its line goes, the other's stays
+        let mut gone = RunHeader::new("ep", "http://s3", "", Some("A=… python x.py".into()));
+        gone.created += chrono::Duration::seconds(1);
+        keep(&runs, &gone, "A=secret python x.py").unwrap();
+        let w = crate::run::RunWriter::create(&runs.join("r.sonde"), &h).unwrap();
+        w.flush().unwrap();
+        drop(w);
+        compact(&runs).unwrap();
+        assert_eq!(to_run(&runs, &h), Ok(Some(typed_as.to_string())));
+        assert_eq!(typed(&runs, &gone), None);
+        let text = std::fs::read_to_string(runs.join(FILE)).unwrap();
+        assert!(!text.contains("secret"), "{text}");
     }
 }

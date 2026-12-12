@@ -34,7 +34,10 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     // chain of it ran, first request to last
     #[derive(Default)]
     struct Loop<'r> {
-        levels: HashMap<u32, Vec<f64>>,
+        /// What its chains take at once, each chain's levels on their own
+        /// (37.0: level 1 of every chain was one set of waves, as if
+        /// separate calls of a function could share them).
+        fast: f64,
         ids: Vec<u64>,
         waiting: f64,
         wall: f64,
@@ -92,9 +95,21 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
                 .unwrap_or(start);
             let l = loops.entry(key).or_default();
             l.wall += (end - start).max(0) as f64 / 1000.0;
-            for (lv, r) in kept {
+            // this chain at once: each level after the one it needs, in
+            // waves of the longest ones
+            let mut levels: HashMap<u32, Vec<f64>> = HashMap::new();
+            for &(lv, r) in &kept {
+                levels.entry(lv).or_default().push(lat(r));
+            }
+            l.fast += levels
+                .values_mut()
+                .map(|ms| {
+                    ms.sort_unstable_by(|a, b| b.total_cmp(a));
+                    ms.iter().step_by(CHAIN_CONCURRENCY).sum::<f64>()
+                })
+                .sum::<f64>();
+            for (_, r) in kept {
                 let ms = lat(r);
-                l.levels.entry(lv).or_default().push(ms);
                 // only the waiting goes: the program's own work between
                 // requests stays
                 l.waiting += ms;
@@ -120,16 +135,16 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     // key are one finding, each line's levels weighed on their own
     type Known = (Option<String>, String, [bool; 3]);
     let mut merged: HashMap<Known, (Loop, f64, f64)> = HashMap::new();
+    // a loop whose requests went at once elsewhere in the run, as many as
+    // it would be sent with (a pool of eight whose requests at times fall
+    // one after another): sent at once already, no finding (36.0 found
+    // one, its count the timing's: the verdict flipped run to run)
+    let at_once = already_at_once(records, loops.keys());
     for ((place, shape), mut l) in loops {
-        let fast: f64 = l
-            .levels
-            .values_mut()
-            .map(|ms| {
-                ms.sort_unstable_by(|a, b| b.total_cmp(a));
-                ms.iter().step_by(CHAIN_CONCURRENCY).sum::<f64>()
-            })
-            .sum();
-        l.levels = HashMap::new();
+        if at_once.contains(&(place.as_deref().map(unlined), shape.clone())) {
+            continue;
+        }
+        let fast = l.fast;
         let waiting = l.waiting;
         let known = (place.as_deref().map(unlined), shape, l.ops);
         match merged.get_mut(&known) {
@@ -216,6 +231,61 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     out.extend(found.into_iter().take(ctx.most()).map(|(_, o)| o));
 }
 
+/// The loops (by their file and function, and shape of key) whose requests
+/// the run sent [`CHAIN_CONCURRENCY`] or more at once at some point: a
+/// pool's own, whatever chains its requests fell into.
+fn already_at_once<'a>(
+    records: &[Record],
+    loops: impl Iterator<Item = &'a (Option<String>, String)>,
+) -> HashSet<(Option<String>, String)> {
+    use crate::profile::CHAIN_CONCURRENCY;
+    let wanted: HashSet<(Option<String>, String)> = loops
+        .map(|(place, shape)| (place.as_deref().map(unlined), shape.clone()))
+        .collect();
+    let buckets: HashSet<&str> = wanted
+        .iter()
+        .filter_map(|(_, shape)| shape.split('/').next())
+        .collect();
+    let mut spans: HashMap<(Option<String>, String), Vec<(i64, i64)>> = HashMap::new();
+    for r in records {
+        // (the shape of a key is worked out only in a loop's bucket)
+        if !buckets.contains(r.bucket.as_deref().unwrap_or("")) {
+            continue;
+        }
+        let k = (
+            sonde_proxy::callers::edit_place(r).as_deref().map(unlined),
+            shape(r),
+        );
+        if wanted.contains(&k) {
+            spans
+                .entry(k)
+                .or_default()
+                .push((crate::profile::start_us(r), crate::profile::end_us(r)));
+        }
+    }
+    spans
+        .into_iter()
+        .filter(|(_, s)| peak(s) >= CHAIN_CONCURRENCY)
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// The most of `spans` (start, end) in flight at once.
+fn peak(spans: &[(i64, i64)]) -> usize {
+    let mut edges: Vec<(i64, i32)> = spans
+        .iter()
+        .flat_map(|&(a, b)| [(a, 1), (b.max(a), -1)])
+        .collect();
+    // (one ending as another starts is not at once with it)
+    edges.sort_unstable();
+    let (mut now, mut most) = (0i32, 0i32);
+    for (_, d) in edges {
+        now += d;
+        most = most.max(now);
+    }
+    most.max(0) as usize
+}
+
 /// What a request asks, as it asked it: its bucket and key, or a
 /// listing's prefix. A loop is said by its first (the identity takes out
 /// what changes from one to the next).
@@ -240,21 +310,17 @@ fn shape(r: &Record) -> String {
 /// function, its line taken out (`job.py:10 load` is `job.py load`); a
 /// place that is no `file:line` (an imported log's requester) as it is.
 fn unlined(place: &str) -> String {
-    let (head, function) = match place.split_once(' ') {
-        Some((h, f)) => (h, Some(f)),
-        None => (place, None),
-    };
-    match head.rsplit_once(':') {
-        Some((file, line))
-            if !file.is_empty() && !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            match function {
-                Some(f) => format!("{file} {f}"),
-                None => file.to_string(),
-            }
+    // the line: the first `:` and digits followed by a space or the end
+    // (a file's path may have a space in it: `lib/a b.py:7 f`)
+    let b = place.as_bytes();
+    for (i, _) in place.match_indices(':') {
+        let digits = b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let end = i + 1 + digits;
+        if i > 0 && digits > 0 && (end == b.len() || b[end] == b' ') {
+            return format!("{}{}", &place[..i], &place[end..]);
         }
-        _ => place.to_string(),
     }
+    place.to_string()
 }
 
 #[cfg(test)]
@@ -262,7 +328,7 @@ mod tests {
     #[test]
     fn a_place_is_its_file_and_function() {
         assert_eq!(super::unlined("job.py:10 load"), "job.py load");
-        assert_eq!(super::unlined("lib/a b.py:7 f"), "lib/a b.py:7 f");
+        assert_eq!(super::unlined("lib/a b.py:7 f"), "lib/a b.py f");
         assert_eq!(super::unlined("job.py:10"), "job.py");
         assert_eq!(
             super::unlined("Job.java:12 com.x.Job.run"),

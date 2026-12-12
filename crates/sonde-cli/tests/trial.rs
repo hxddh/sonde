@@ -1594,10 +1594,11 @@ async fn a_trial_that_would_write_where_the_clean_run_wrote_is_warned_of() {
 }
 
 /// A program whose every key named its clean run (`clean`, by chance or by
-/// SONDE_TRIAL) is held, under a fault, to the keys that name that run: a
-/// write elsewhere is refused, and reaches no store.
+/// SONDE_TRIAL) is said to, and never held to it: a run under a fault
+/// writes where it writes (36.0 refused every write of such a run, so a
+/// program writing under `clean/` broke under every fault, sonde's doing).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_run_under_a_fault_is_held_to_the_keys_that_name_it() {
+async fn a_run_under_a_fault_is_never_held_to_the_keys_that_name_it() {
     let b = Bench::new().await;
     // the key it is given is `etl-clean` in every run: the clean run's
     // name by chance, not the run's own
@@ -1616,14 +1617,17 @@ async fn a_run_under_a_fault_is_held_to_the_keys_that_name_it() {
     .arg("E2E_KEY=etl-clean");
     let before = b.store.sent("PUT").len();
     let o = out(c.output().await.unwrap());
-    assert_eq!(
-        b.store.sent("PUT").len(),
-        before + 2,
-        "the clean run's only"
+    assert!(
+        b.store.sent("PUT").len() > before + 2,
+        "the run under a fault's writes reach the store too\n{}",
+        o.stderr
     );
     let t = trial(&trials(&b.path("held.sonde")), "slowdown").clone();
-    assert_eq!(t["standing"], "refused", "{t:#}\n{}", o.stderr);
-    assert_eq!(o.code, Some(0), "{}", o.stderr);
+    assert_ne!(t["standing"], "refused", "{t:#}\n{}", o.stderr);
+    // (it does not retry: a write the fault failed is its own doing, said
+    // as such, not a write sonde refused)
+    assert!(!o.stderr.contains("refused"), "{}", o.stderr);
+    assert!(o.stderr.contains("taken as SONDE_TRIAL's"), "{}", o.stderr);
 }
 
 #[tokio::test(flavor = "multi_thread")]

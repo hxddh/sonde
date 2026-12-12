@@ -96,6 +96,16 @@ Within a major:
   - `show --app` is gone (D-583).
   - `run --same-place` is gone: a trial whose runs share a place runs, warned, not refused (77) (D-580).
   - A finding's `kind` gains `obs.checksum` (D-584).
+- **37.0**:
+  - `check` with nothing to check (`baseline = "auto"` with none set, and no limit) is 64, not a pass; `check --init`
+    writes `max-requests` and `max-errors`. An empty `[check.findings]` knows no finding: any fails.
+  - `run --verdict` and `since.verdict`: a finding's count more or less moves it only when the run's requests moved the
+    same way; a run of another program is `unclear`. The run before is the one `run --since` names, else the program's
+    in the same folder.
+  - `wallMs` (`time`, `since.change`, `check`'s `run`) is from the first request to the program's end.
+  - `since.previous` is an absolute path; `verify` names the run with `--since` (not in `check -f markdown`).
+  - A diagnosis's `savesMs`, `savesCost` and `savesRequests`, and each member's `at` (null when not known), are always
+    there.
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

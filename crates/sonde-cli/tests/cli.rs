@@ -50,9 +50,17 @@ impl NoAws for Command {
         ] {
             self.env_remove(k);
         }
+        // and sonde on PATH, as installed: a command sonde prints runs
+        // `sonde` (not on PATH, it names this binary by its path)
+        let bin = Path::new(env!("CARGO_BIN_EXE_sonde")).parent().unwrap();
+        let path = std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ))
+        .unwrap();
         self.env("AWS_CONFIG_FILE", dirs.join("aws-config"))
             .env("AWS_SHARED_CREDENTIALS_FILE", dirs.join("aws-credentials"))
             .env("AWS_EC2_METADATA_DISABLED", "true")
+            .env("PATH", path)
     }
 }
 
@@ -209,7 +217,7 @@ fn the_demo_records_a_run_that_every_command_reads() {
         out.lines()
             .last()
             .unwrap()
-            .starts_with("next: `sonde run -- <command>`"),
+            .starts_with("next: `sonde run --demo -- <command>`"),
         "{out}"
     );
     let last = out.lines().rev().nth(1).unwrap();
@@ -406,16 +414,23 @@ fn a_probe_run_named_on_the_command_line_is_not_held_to_read_only_mode() {
 fn check_holds_a_run_to_its_programs_baseline() {
     let t = tempfile::tempdir().unwrap();
     assert_eq!(sonde(t.path(), &["run", "--demo"]).status.code(), Some(0));
-    // no baseline yet is no mistake (a first run in CI has none): it is
-    // said, with the program it is of, and the run is not failed for it
+    // no baseline yet, and nothing else to hold the run to: nothing is
+    // checked, a mistake as with `--baseline none`, said with the program
+    // it is of (37.0: it passed, and a regression in CI's new data folder
+    // with it)
     let first = sonde(t.path(), &["check", "--baseline", "auto"]);
     let err = String::from_utf8_lossy(&first.stderr).into_owned();
-    assert_eq!(first.status.code(), Some(0), "{err}");
+    assert_eq!(first.status.code(), Some(64), "{err}");
     assert!(err.contains("no baseline yet for program `"), "{err}");
-    assert!(
-        stdout(&first).contains("nothing checked"),
-        "{}",
-        stdout(&first)
+    assert!(err.contains("nothing checked"), "{err}");
+    assert_eq!(
+        sonde(
+            t.path(),
+            &["check", "--baseline", "none", "--config", &budget("")]
+        )
+        .status
+        .code(),
+        Some(64)
     );
     // with a budget, the budget is what decides
     let over = sonde(
@@ -435,21 +450,55 @@ fn check_holds_a_run_to_its_programs_baseline() {
         stdout(&over)
     );
     // said in every format: a comment, an annotation, a field
-    let md = sonde(t.path(), &["check", "--baseline", "auto", "-f", "markdown"]);
+    let within = budget("max-requests = 100000");
+    let md = sonde(
+        t.path(),
+        &[
+            "check",
+            "--baseline",
+            "auto",
+            "-f",
+            "markdown",
+            "--config",
+            &within,
+        ],
+    );
     assert_eq!(md.status.code(), Some(0));
     assert!(
         stdout(&md).contains("> ⚠️ no baseline yet for program"),
         "{}",
         stdout(&md)
     );
-    let gh = sonde(t.path(), &["check", "--baseline", "auto", "-f", "github"]);
+    let gh = sonde(
+        t.path(),
+        &[
+            "check",
+            "--baseline",
+            "auto",
+            "-f",
+            "github",
+            "--config",
+            &within,
+        ],
+    );
     assert_eq!(gh.status.code(), Some(0));
     assert!(
         stdout(&gh).starts_with("::warning title=sonde check::no baseline yet"),
         "{}",
         stdout(&gh)
     );
-    let json = sonde(t.path(), &["check", "--baseline", "auto", "-f", "json"]);
+    let json = sonde(
+        t.path(),
+        &[
+            "check",
+            "--baseline",
+            "auto",
+            "-f",
+            "json",
+            "--config",
+            &within,
+        ],
+    );
     let v: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert!(v["noBaseline"].is_string(), "{v}");
     assert!(v["since"].is_null() && v["reason"].is_null(), "{v}");
@@ -1225,6 +1274,22 @@ fn show_json_is_lean_and_each_diagnosis_names_what_to_change_and_where() {
     let j: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert!(j.get("operations").is_none(), "only with --all");
     assert_eq!(j["verify"], "sonde run --demo");
+    // with no sonde on PATH, this binary by its path (37.0: `sonde`, which
+    // then failed with 127)
+    let bare = Command::new(env!("CARGO_BIN_EXE_sonde"))
+        .args(["show", &name, "-f", "json"])
+        .env("SONDE_CONFIG_DIR", t.path().join("config"))
+        .env("SONDE_DATA_DIR", t.path().join("data"))
+        .env("PATH", t.path().join("nothing-here"))
+        .output()
+        .unwrap();
+    let b: serde_json::Value = serde_json::from_slice(&bare.stdout).unwrap();
+    assert_eq!(
+        b["verify"],
+        format!("{} run --demo", env!("CARGO_BIN_EXE_sonde")),
+        "{}",
+        stderr(&bare)
+    );
     let d = &j["diagnoses"][0];
     assert_eq!(d["kind"], "obs.headget", "{d}");
     // each member says what, where and its fix; the headline's not twice
@@ -1600,6 +1665,59 @@ fn an_imported_trace_is_its_s3_calls_where_the_program_made_them() {
     assert!(shown.contains("etl.py:19"), "{shown}");
 }
 
+/// A trace by the stable RPC conventions (`OTEL_SEMCONV_STABILITY_OPT_IN=rpc`:
+/// `rpc.system.name`, a qualified `rpc.method`, no `rpc.service`) is its S3
+/// calls as the old conventions' was; one of no S3 call says why it is empty.
+#[test]
+fn a_trace_by_the_stable_rpc_conventions_is_its_s3_calls() {
+    let t = tempfile::tempdir().unwrap();
+    let span = |name: &str, method: &str, system: &str| {
+        format!(
+            r#"{{"name":"{name}","startTimeUnixNano":"1767225600000000000","endTimeUnixNano":"1767225600002000000","attributes":[{{"key":"rpc.system.name","value":{{"stringValue":"{system}"}}}},{{"key":"rpc.method","value":{{"stringValue":"{method}"}}}},{{"key":"aws.s3.bucket","value":{{"stringValue":"lake"}}}},{{"key":"aws.extended_request_id","value":{{"stringValue":"id2"}}}}]}}"#
+        )
+    };
+    let doc = |spans: &[String]| {
+        format!(
+            r#"{{"resourceSpans":[{{"resource":{{"attributes":[]}},"scopeSpans":[{{"spans":[{}]}}]}}]}}"#,
+            spans.join(",")
+        )
+    };
+    let stable = t.path().join("stable.json");
+    std::fs::write(
+        &stable,
+        doc(&[
+            span("S3/GetObject", "S3/GetObject", "aws-api"),
+            span("S3/GetPart", "com.amazonaws.s3.GetPart", "aws-api"),
+            span("DynamoDB/GetItem", "DynamoDB/GetItem", "aws-api"),
+        ]),
+    )
+    .unwrap();
+    let out = t.path().join("stable.sonde");
+    let o = sonde(
+        t.path(),
+        &[
+            "import",
+            stable.to_str().unwrap(),
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let err = stderr(&o);
+    assert!(err.contains("2 requests"), "{err}");
+    assert!(err.contains("1 span left out"), "{err}");
+    // none of S3's: said, with what sonde reads as one
+    let none = t.path().join("none.json");
+    std::fs::write(&none, doc(&[span("x", "S3/GetObject", "grpc")])).unwrap();
+    let o = sonde(t.path(), &["import", none.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(65), "{}", stderr(&o));
+    let err = stderr(&o);
+    assert!(
+        err.contains("1 span left out, none an AWS SDK's call to S3"),
+        "{err}"
+    );
+}
+
 /// 20.0 compared two imports of one log as "two different programs" and
 /// then "the same … findings", with a waiting `show` says is not known.
 #[test]
@@ -1832,10 +1950,11 @@ fn check_init_leaves_the_limits_of_time_for_a_person_to_set() {
         !text.contains("max-p95") && !text.contains("max-cost"),
         "{text}"
     );
-    // the requests and errors are held by the program's baseline (this
-    // run, set by --init): no budget says them again (34.9 wrote both)
+    // the requests and errors are limits of their own besides the
+    // program's baseline (37.0: a CI without the baseline holds them; 36.0
+    // wrote neither, and its first CI run passed whatever it did)
     assert!(
-        !text.contains("max-requests") && !text.contains("max-errors"),
+        text.contains("\nmax-requests = 13\n") && text.contains("\nmax-errors = 0\n"),
         "{text}"
     );
     assert!(text.contains("baseline = \"auto\""), "{text}");
@@ -3352,7 +3471,7 @@ fn check_init_says_the_baseline_s_limit() {
     // the first run: the program's baseline, set by --init
     let (first, toml) = init(t.path());
     assert!(
-        toml.contains("set by --init") && !toml.contains("max-requests ="),
+        toml.contains("set by --init") && toml.contains("max-requests = 1\n"),
         "{toml}"
     );
     // a later run of the same program, sending twelve times as many
@@ -3363,6 +3482,8 @@ fn check_init_says_the_baseline_s_limit() {
     let (later, toml) = init(t.path());
     assert_eq!(later, first, "held to the baseline's figures");
     assert!(toml.contains("the baseline set for the program"), "{toml}");
+    // (37.0: its limit the baseline's too)
+    assert!(toml.contains("\nmax-requests = 1\n"), "{toml}");
     // 35.0.1 said the later run, over that baseline, passed the file it
     // wrote; `check` then failed it. Said over, in text and JSON
     let c = sonde_in(t.path(), t.path(), &["check", "--init", "-f", "json"]);
@@ -4340,8 +4461,19 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
             .unwrap();
         let line = String::from_utf8_lossy(&text.stdout).into_owned();
         let mut h: serde_json::Value = serde_json::from_str(&line).unwrap();
-        h["verify"] =
-            serde_json::from_str::<serde_json::Value>(&stdout(&o)).unwrap()["verify"].clone();
+        let verify = serde_json::from_str::<serde_json::Value>(&stdout(&o)).unwrap()["verify"]
+            .as_str()
+            .map(str::to_string);
+        // (37.0: against this run by name, the verdict's run before; said
+        // here once, then left out of what each case compares)
+        h["verify"] = match verify {
+            Some(v) if v.contains(" --verdict ") => {
+                let since = format!(" --since {}", run.display());
+                assert!(v.contains(&since), "{v}");
+                v.replacen(&since, "", 1).into()
+            }
+            v => v.into(),
+        };
         h
     };
     // (the program sends nothing: the endpoint is never called)
@@ -4474,7 +4606,14 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
         let beside = dir.join("old-2.sonde");
         assert_eq!(
             j["verify"].as_str().unwrap(),
-            v(verify).replace(" --verdict", &format!(" -o {} --verdict", beside.display()))
+            v(verify).replace(
+                " --verdict",
+                &format!(
+                    " -o {} --verdict --since {}",
+                    beside.display(),
+                    file.display()
+                )
+            )
         );
     }
 
@@ -5266,6 +5405,8 @@ fn the_comment_folds_the_fix_and_its_verdict_and_tightens_a_budget_bettered() {
     assert!(fold.contains("```python\n"), "{fold}");
     assert!(fold.contains("s3.get_object("), "{fold}");
     assert!(fold.contains("sonde run -e demo --verdict -- "), "{fold}");
+    // (no `--since`: the runner's file is no reader's)
+    assert!(!fold.contains("--since"), "{fold}");
     assert!(!fold.contains(" -o "), "{fold}");
     assert!(!worse.contains("Tighten the budget"), "{worse}");
     let better = md(&["check", "fixed.sonde", "--baseline", "unfixed.sonde"]);

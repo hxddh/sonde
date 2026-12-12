@@ -71,13 +71,13 @@ def _sonde_hook():
         while f is not None:
             if own(f):
                 at = shown_of(f)
-                # and the own frame that called it, when that is in another
-                # file (a wrapper's caller): where a request made again is
-                # made again
+                # and the first own frame further out in another file (a
+                # wrapper's caller, past the wrapper's own helpers): where a
+                # request made again is made again
                 g = f.f_back
-                while g is not None and not own(g):
+                while g is not None and (not own(g) or g.f_code.co_filename == f.f_code.co_filename):
                     g = g.f_back
-                if g is not None and g.f_code.co_filename != f.f_code.co_filename:
+                if g is not None:
                     return at + " < " + shown_of(g)
                 return at
             f = f.f_back

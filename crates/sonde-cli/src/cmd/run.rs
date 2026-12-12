@@ -72,10 +72,17 @@ pub struct RunArgs {
     force: bool,
     /// Exit with the verdict against the program's run before, not the
     /// command's status: 0 better, 1 worse, 3 the same, 5 not told (a first
-    /// run, a command or workload that changed, nothing recorded), 6 the
+    /// run; the command or workload changed; nothing recorded; a finding
+    /// fixed but the time up past the noise: the next line says why), 6 the
     /// command failed.
     #[arg(long, conflicts_with_all = ["trial", "faults", "listen"])]
     verdict: bool,
+    /// The run this one is compared with (its verdict, `since`): a run's
+    /// file, or a name in the runs folder. Default: the program's newest run
+    /// before it, recorded in the same folder. `show`'s `verify` names the
+    /// run it is of.
+    #[arg(long, value_name = "RUN", conflicts_with_all = ["trial", "faults", "listen"])]
+    since: Option<PathBuf>,
     /// The command, after `--` (none with --demo: the tour; none with --listen).
     #[arg(
         required_unless_present_any = ["demo", "listen"],
@@ -257,9 +264,6 @@ struct RunCtx {
     /// What the runs made: a trial's runs may remove what the clean run
     /// made, under no-delete as under allow.
     made: Arc<sonde_proxy::Made>,
-    /// Each run under a fault is held to the places with its own name:
-    /// the program reads SONDE_TRIAL ([`Place::Seen`]).
-    held: std::sync::atomic::AtomicBool,
 }
 
 /// The most of a clean run's input kept in memory for the runs after it:
@@ -426,10 +430,16 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     if let Some(addr) = a.listen {
         return listen(s, &rec, addr, a.allow_remote).await;
     }
-    if a.verdict && a.command.is_empty() {
+    if (a.verdict || a.since.is_some()) && a.command.is_empty() {
         return Err(super::usage(
-            "--verdict is said of a run of your program against its run before: give the command after --",
+            "--verdict and --since are said of a run of your program against its run before: give the command after --",
         ));
+    }
+    // the run named to compare with is there before the program runs
+    if let Some(f) = &a.since
+        && !super::runs::resolve(s, f).is_file()
+    {
+        return Err(super::runs::no_such_run(s, f));
     }
     // `--demo` alone: the tour
     if a.demo && a.command.is_empty() {
@@ -475,7 +485,6 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         },
         callers: !a.no_callers && project.file.record.name_callers != Some(false),
         made: Arc::default(),
-        held: false.into(),
     };
     let clean = run_once(s, a, None, &ctx).await?;
     let (file, code) = (clean.file.clone(), clean.code);
@@ -529,9 +538,14 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         Place::Shared => eprintln!(
             "\nwarning: the program writes, and nothing gives each run a place of its own (no {{trial}} in the command, and the keys it wrote do not all name SONDE_TRIAL): every run of the trial writes to the same place.\n  Put {{trial}} in the command (-- python etl.py s3://scratch/etl-{{trial}}/), or SONDE_TRIAL in every key the program writes."
         ),
-        // the program reads SONDE_TRIAL, as far as one run shows: each run
-        // under a fault is held to the keys that name it
-        Place::Seen => ctx.held.store(true, std::sync::atomic::Ordering::Relaxed),
+        // the program reads SONDE_TRIAL, as far as one run shows: said, and
+        // never held to it (36.0 refused each write of a run under a fault
+        // that did not name it, so a program writing under `clean/` by
+        // chance broke under every fault, sonde's doing)
+        Place::Seen if !demo => eprintln!(
+            "\nnote: every key the program wrote has its run's name (clean) in it: taken as SONDE_TRIAL's. If that is chance, every run of the trial writes where the clean run wrote; {{trial}} in the command gives each run a place of its own."
+        ),
+        Place::Seen => {}
         Place::Named | Place::Reads => {}
     }
     let scenarios = if !asked.is_empty() {
@@ -793,11 +807,6 @@ async fn run_once(
     // in the command (and SONDE_TRIAL) is "clean", then the scenario's name.
     // A run that no trial follows is left as it was written.
     let trial = under.map_or("clean", |u| u.scenario.name.as_str());
-    ctx.made.keep_to(
-        under
-            .filter(|_| ctx.held.load(std::sync::atomic::Ordering::Relaxed))
-            .map(|u| u.scenario.name.as_str()),
-    );
     // keys under the run's own place are its own to remove
     if ctx.trying {
         for place in sonde_analysis::trial::places(&a.command, trial) {
@@ -1044,7 +1053,17 @@ async fn run_once(
         let apart = ctx.trying && sonde_analysis::fixloop::tried_apart(&started.path, &run.header);
         let since = (!apart)
             .then(|| {
-                super::fixloop::since_last(s, &started.path, &run.header, &run.records, &analysis)
+                super::fixloop::since_named(
+                    s,
+                    &started.path,
+                    &run.header,
+                    &run.records,
+                    &analysis,
+                    a.since
+                        .as_ref()
+                        .map(|f| super::runs::resolve(s, f))
+                        .as_deref(),
+                )
             })
             .flatten();
         verdict = Some(sonde_analysis::fixloop::verdict(since.as_ref()));

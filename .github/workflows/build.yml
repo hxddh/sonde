@@ -46,21 +46,25 @@ jobs:
         run: |
           import json, os
           level = {"pr": 0, "all": 1}[os.environ["SET"]]
+          # the glibc builds in Ubuntu 22.04's container, on 24.04's runners: glibc 2.35 is what they link against
+          # (D-020), and the ubuntu-22.04 runners end in April 2027
+          jammy = "ubuntu:22.04"
           cli = [
-              (0, "ubuntu-22.04", "x86_64-unknown-linux-gnu", "linux-x86_64"),
+              (0, "ubuntu-24.04", "x86_64-unknown-linux-gnu", "linux-x86_64", jammy),
               # static: runs on any Linux, Alpine and distroless included
-              (0, "ubuntu-22.04", "x86_64-unknown-linux-musl", "linux-x86_64-musl"),
-              (1, "ubuntu-22.04-arm", "aarch64-unknown-linux-gnu", "linux-aarch64"),
-              (1, "macos-26", "aarch64-apple-darwin", "macos-aarch64"),
-              (1, "macos-26-intel", "x86_64-apple-darwin", "macos-x86_64"),
+              (0, "ubuntu-24.04", "x86_64-unknown-linux-musl", "linux-x86_64-musl", ""),
+              (1, "ubuntu-24.04-arm", "aarch64-unknown-linux-gnu", "linux-aarch64", jammy),
+              (1, "macos-26", "aarch64-apple-darwin", "macos-aarch64", ""),
+              (1, "macos-26-intel", "x86_64-apple-darwin", "macos-x86_64", ""),
               # sonde.exe in a .zip: CI on Windows
-              (1, "windows-latest", "x86_64-pc-windows-msvc", "windows-x86_64"),
+              # (Windows pinned, not -latest: a label that moves to a new image moves the build with it unannounced)
+              (1, "windows-2025", "x86_64-pc-windows-msvc", "windows-x86_64", ""),
           ]
           desktop = [
               (0, "ubuntu-24.04", "linux", "linux-x86_64"),
-              (1, "windows-latest", "windows", "windows-x86_64"),
+              (1, "windows-2025", "windows", "windows-x86_64"),
           ]
-          t = [{"os": o, "target": g, "name": n} for l, o, g, n in cli if l <= level]
+          t = [{"os": o, "target": g, "name": n, "container": c} for l, o, g, n, c in cli if l <= level]
           d = [{"os": o, "target": g, "name": n} for l, o, g, n in desktop if l <= level]
           m = level >= 1
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
@@ -127,14 +131,29 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.cli) }}
     runs-on: ${{ matrix.os }}
+    # (none where it is empty: the musl, macOS and Windows builds run on the runner itself)
+    container: ${{ matrix.container }}
     defaults:
       run: { shell: bash }
     steps:
+      # what the runner has and the bare image lacks: a C compiler (aws-lc), curl for rustup, git for the checkout
+      - name: The container's tools
+        if: matrix.container != ''
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          for try in 1 2 3; do
+            apt-get -q -o Acquire::Retries=3 update && apt-get -q install -y --no-install-recommends build-essential cmake curl ca-certificates git && exit 0
+            echo "::warning title=apt-get::try $try failed; asking again"
+            sleep 15
+          done
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with: { targets: "${{ matrix.target }}" }
+      # saved for the Linux x86_64 builds alone, the ones a pull request makes: the others are built on main's runs
+      # only, where a cold build costs minutes, and their caches would push out what pull requests read (ci.yml)
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { save-if: "${{ github.ref == 'refs/heads/main' }}", key: "${{ matrix.target }}" }
+        with: { save-if: "${{ github.ref == 'refs/heads/main' && startsWith(matrix.target, 'x86_64-unknown-linux') }}", key: "${{ matrix.target }}" }
       - name: musl toolchain
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
@@ -142,14 +161,23 @@ jobs:
         with: { name: sonde-viewer, path: viewer/.nsh/out/sonde-viewer }
       - name: Build sonde
         run: cargo build --release --locked -p sonde-cli --target ${{ matrix.target }}
-      - name: Check the binary needs no GUI libraries
+      - name: Check the binary needs no GUI libraries, and no glibc past 2.35
         if: runner.os == 'Linux'
+        env: { BIN: "target/${{ matrix.target }}/release/sonde", CONTAINER: "${{ matrix.container }}" }
         run: |
           # a static binary has no dynamic libraries to list
-          (ldd target/${{ matrix.target }}/release/sonde || true) | tee ldd.txt
+          (ldd "$BIN" || true) | tee ldd.txt
           if grep -Ei "gtk|gdk|glib|cairo|pango|webkit|x11|wayland" ldd.txt; then echo "::error::the CLI binary links GUI libraries"; exit 1; fi
-          image=${{ contains(matrix.target, 'musl') && 'alpine:3.24' || 'debian:bookworm-slim' }}
-          docker run --rm -v "$PWD/target/${{ matrix.target }}/release/sonde:/sonde:ro" $image /sonde --version
+          if [ -n "$CONTAINER" ]; then
+            # it runs where it was built (Ubuntu 22.04: glibc 2.35, the oldest sonde supports, D-020), and asks for no
+            # symbol of a newer glibc
+            "$BIN" --version
+            newest=$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)
+            echo "newest glibc symbol: $newest"
+            [ "$(printf '%s\n' "$newest" 2.35 | sort -V | tail -n 1)" = 2.35 ] || { echo "::error::the CLI binary needs glibc $newest, past D-020's 2.35"; exit 1; }
+          else
+            docker run --rm -v "$PWD/$BIN:/sonde:ro" alpine:3.24 /sonde --version
+          fi
       - name: Check the binary on macOS
         if: runner.os == 'macOS'
         run: otool -L target/${{ matrix.target }}/release/sonde

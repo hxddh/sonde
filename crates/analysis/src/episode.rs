@@ -70,8 +70,11 @@ fn log_root<'a>(path: &'a str, format: Format, part: Option<&Part>) -> Option<&'
     match (format, part) {
         // any depth under .hoodie/: the timeline, markers, the metadata table
         (Format::Hudi, _) => root_before(path, ".hoodie"),
-        // an index's files are a folder deeper
+        // an index's files are a folder deeper, as a Delta log's own folders are
         (_, Some(Part::LanceIndex)) => root_before(path, "_indices"),
+        (_, Some(Part::DeltaSidecar | Part::DeltaStagedCommit(_))) => {
+            root_before(path, "_delta_log")
+        }
         // a file in its log's folder
         (_, Some(_)) => Some(above(above(path).trim_end_matches('/'))),
         // the log's folder itself, listed
@@ -908,7 +911,8 @@ fn multipart<'a>(
             | "UploadPartCopy"
             | "CompleteMultipartUpload"
             | "AbortMultipartUpload"
-            | "ListParts" => {
+            | "ListParts"
+            | "GetPart" => {
                 let Some(id) = query(r, "uploadId") else {
                     continue;
                 };
@@ -1248,6 +1252,7 @@ fn commit_step(f: Format, mut rs: Vec<&Record>) -> Episode {
         (Part::DeltaCommit(n), _) => p("delta.commit", &[("n", n.to_string())]),
         (Part::DeltaCheckpoint, _) => p("delta.checkpoint", &[]),
         (Part::DeltaLastCheckpoint, _) => p("delta.last", &[]),
+        (Part::DeltaStagedCommit(n), _) => p("delta.staged", &[("n", n.to_string())]),
         (Part::LanceManifest(v), _) => p("lance.commit", &[("v", v.to_string())]),
         (
             Part::HudiInstant {
@@ -2524,6 +2529,35 @@ mod tests {
     /// Two tables of one format written at once, their requests
     /// interleaved: each table's commit is its own operation, with its own
     /// files, whichever commits first.
+    #[test]
+    fn a_catalog_managed_delta_commit_ends_at_its_staged_commit() {
+        let put = |id, ms, key: &str| rec(id, ms, "PUT", "PutObject", Some(key), 200);
+        let rs = [
+            put(1, 0, "lake/t/part-00000-a.snappy.parquet"),
+            put(
+                2,
+                5,
+                "lake/t/deletion_vector_6c5e0a1b-1f2e-4d3c-8b7a-0123456789ab.bin",
+            ),
+            put(
+                3,
+                10,
+                "lake/t/_delta_log/_staged_commits/00000000000000000005.6c5e0a1b-1f2e-4d3c-8b7a-0123456789ab.json",
+            ),
+        ];
+        let eps = episodes(&rs);
+        assert_eq!(eps.len(), 1, "{eps:#?}");
+        assert_eq!(eps[0].format, Some(Format::Delta));
+        assert_eq!(eps[0].records, vec![1, 2, 3], "{eps:#?}");
+        assert!(
+            eps[0]
+                .title()
+                .starts_with("commit 5 staged for the catalog"),
+            "{}",
+            eps[0].title()
+        );
+    }
+
     #[test]
     fn two_tables_of_a_format_written_at_once_are_each_their_own_commits() {
         let put = |id, ms, key: &str| rec(id, ms, "PUT", "PutObject", Some(key), 200);

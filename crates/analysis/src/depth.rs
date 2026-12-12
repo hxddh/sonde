@@ -522,6 +522,7 @@ pub(crate) fn limit(
         };
         phrases.push(p(key, &[("pct", pct(next_ms))]));
     }
+    phrases.extend(all_failed(records, header));
     // (the demo store's times are said indicative once, on the time line)
     let round = |v: f64| (v * 10.0).round() / 10.0;
     Some(Limit {
@@ -542,6 +543,40 @@ pub(crate) fn limit(
         text: crate::phrase::en(&phrases),
         phrases,
     })
+}
+
+/// Every request of the run failed: what for, as the store said it (37.0:
+/// nothing said, a program that only met NoSuchBucket had no finding and
+/// no word of why). A bucket not there is named, and on the demo store the
+/// buckets it has.
+fn all_failed(records: &[Record], header: &crate::run::RunHeader) -> Vec<Phrase> {
+    if records.is_empty() || !records.iter().all(|r| r.is_error()) {
+        return Vec::new();
+    }
+    let code = |r: &Record| crate::episode::code_of(r).map(str::to_string);
+    let missing: std::collections::BTreeSet<&str> = records
+        .iter()
+        .filter(|r| code(r).as_deref() == Some("NoSuchBucket"))
+        .filter_map(|r| r.bucket.as_deref())
+        .collect();
+    let mut out = Vec::new();
+    if !missing.is_empty() {
+        let names: Vec<&str> = missing.into_iter().collect();
+        out.push(p("limit.noBucket", &[("bucket", names.join(", "))]));
+        if header.endpoint == "demo" {
+            out.push(p("limit.demoBuckets", &[]));
+        }
+    } else {
+        let mut codes: Vec<String> = records
+            .iter()
+            .map(|r| code(r).unwrap_or_else(|| r.status.unwrap_or_default().to_string()))
+            .collect();
+        codes.sort();
+        codes.dedup();
+        codes.truncate(3);
+        out.push(p("limit.allFailed", &[("code", codes.join(", "))]));
+    }
+    out
 }
 
 // --- the slowest requests ---

@@ -10,21 +10,39 @@ fn writes_back(r: &Record) -> bool {
 }
 
 /// Who wrote a request, as far as a run tells writers apart: its process's
-/// SDK and version (its user agent) and, from an imported log, who sent it.
-fn writer(r: &Record) -> (Option<&str>, Option<&str>) {
-    (header(r, "user-agent"), r.rare().requester.as_deref())
+/// SDK and version (its user agent without what changes from one request
+/// to the next: the features it used, `m/U,Z,b`, and its settings,
+/// `cfg/…`) and, from an imported log, who sent it. 37.0: the whole user
+/// agent, so one process's PutObject (with a checksum, `m/U,Z,b`) and
+/// CopyObject (`m/Z,b`) read as two writers.
+fn writer(r: &Record) -> (Option<String>, Option<&str>) {
+    (
+        header(r, "user-agent").map(sdk_of),
+        r.rare().requester.as_deref(),
+    )
+}
+
+/// A user agent's SDK and version: its words but those a request adds of
+/// its own (`m/…` the features it used, `cfg/…`, `ft/…`).
+fn sdk_of(agent: &str) -> String {
+    agent
+        .split_whitespace()
+        .filter(|w| !["m/", "cfg/", "ft/"].iter().any(|p| w.starts_with(p)))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A key read and written back with no condition (`obs.rmw`): a warning
 /// when the run shows more than one writer of a key so (a write-back sent
-/// before the read it writes back was answered, a read of it while another
-/// waits for its write (two cycles overlapping, as threads of one process
-/// do), reads of it from two places in the code or two processes before one
-/// writes it back, or
-/// writers of it of two processes, as their user agents or a log's
-/// requesters say); with one writer it is safe, and said as such
-/// (`obs.rmw.one`, info). A PUT, an upload completed onto it and a copy
-/// onto it each write it back.
+/// before the read it writes back was answered; a read of it at once with
+/// another of it, or two reads of it each written back (two cycles
+/// overlapping, as threads of one process do); writers of it of two
+/// processes, as their user agents or a log's requesters say); with one
+/// writer it is safe, and said as such (`obs.rmw.one`, info). A read, then
+/// another, then one write, one after another, is one cycle: the first read
+/// a look (is it there, which version), not a cycle of its own (37.0: a
+/// warning). A PUT, an upload completed onto it and a copy onto it each
+/// write it back.
 pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let total = ctx.total;
@@ -35,7 +53,6 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     // `found` by the key's place in `keys`)
     const NONE: u64 = u64::MAX;
     const NOBODY: u32 = u32::MAX;
-    const READERS: u8 = 1;
     const WRITERS: u8 = 2;
     const INTERLEAVED: u8 = 4;
     #[derive(Clone, Copy)]
@@ -43,14 +60,13 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         /// The read of it since its last write (`NONE`), and when it ended.
         read: u64,
         read_end: i64,
-        /// A read before that one no write has written back yet: two
-        /// cycles of it overlap (threads of one process, one user agent).
+        /// A read before that one, not written back: a look (is it there,
+        /// which version) when one write follows them; two cycles of it
+        /// (threads of one process, one user agent) when a second write
+        /// writes it back. A read after a write lets it go.
         earlier: u64,
-        /// Who last read it since its last write, and who wrote it (`who`'s,
-        /// `NOBODY`); `READERS`, `WRITERS`: more than one did. `INTERLEAVED`:
-        /// a cycle of it overlapped another, or a read came between another
-        /// read and its write.
-        reader: u32,
+        /// Who wrote it (`writers`'s, `NOBODY`); `WRITERS`: more than one
+        /// did. `INTERLEAVED`: a cycle of it overlapped another.
         writer: u32,
         flags: u8,
     }
@@ -58,23 +74,13 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         read: NONE,
         read_end: 0,
         earlier: NONE,
-        reader: NOBODY,
         writer: NOBODY,
         flags: 0,
     };
-    /// A second one seen is "more than one".
-    fn saw(one: &mut u32, flags: &mut u8, many: u8, who: u32) {
-        if *one == NOBODY {
-            *one = who;
-        } else if *one != who {
-            *flags |= many;
-        }
-    }
     fn at(r: &Record) -> Option<(&str, &str)> {
         Some((r.bucket.as_deref()?, r.key.as_deref()?))
     }
-    let mut readers: HashMap<((Option<&str>, Option<&str>), Option<String>), u32> = HashMap::new();
-    let mut writers: HashMap<(Option<&str>, Option<&str>), u32> = HashMap::new();
+    let mut writers: HashMap<(Option<String>, Option<&str>), u32> = HashMap::new();
     let mut slot: HashMap<(&str, &str), u32> = HashMap::new();
     for r in records.iter().filter(|r| writes_back(r) && !r.is_error()) {
         if let Some(k) = at(r) {
@@ -96,18 +102,16 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             let key = &mut keys[i as usize];
             if r.kind == "GetObject" {
                 if header(r, "range").is_none() {
-                    let n = readers.len() as u32;
-                    let who = *readers
-                        .entry((writer(r), sonde_proxy::callers::caller(r)))
-                        .or_insert(n);
-                    saw(&mut key.reader, &mut key.flags, READERS, who);
-                    // a read while another waits for its write: whoever
-                    // sent them, two cycles of the key overlap
                     if key.read != NONE {
-                        key.flags |= INTERLEAVED;
-                        if key.earlier == NONE {
-                            key.earlier = key.read;
+                        // a read at once with another of it: two cycles
+                        // overlap, whoever sent them
+                        if crate::profile::start_us(r) < key.read_end {
+                            key.flags |= INTERLEAVED;
                         }
+                        key.earlier = key.read;
+                    } else {
+                        // (a look before the last write: done with)
+                        key.earlier = NONE;
                     }
                     key.read = r.id;
                     key.read_end = crate::profile::end_us(r);
@@ -116,15 +120,20 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             }
             let n = writers.len() as u32;
             let who = *writers.entry(writer(r)).or_insert(n);
-            saw(&mut key.writer, &mut key.flags, WRITERS, who);
+            if key.writer == NOBODY {
+                key.writer = who;
+            } else if key.writer != who {
+                key.flags |= WRITERS;
+            }
             // (a copy's conditions on its source, `x-amz-copy-source-if-*`,
             // are not on what it writes over)
-            // (the earliest read waiting is the one it writes back, as far as
-            // the run tells; the later stays for the next write)
-            let read = if key.earlier != NONE {
-                Some((std::mem::replace(&mut key.earlier, NONE), i64::MIN))
-            } else if key.read != NONE {
+            // (the latest read is the one it writes back; an earlier one
+            // written back by a second write is a second cycle at once)
+            let read = if key.read != NONE {
                 Some((std::mem::replace(&mut key.read, NONE), key.read_end))
+            } else if key.earlier != NONE {
+                key.flags |= INTERLEAVED;
+                Some((std::mem::replace(&mut key.earlier, NONE), i64::MIN))
             } else {
                 None
             };
@@ -132,16 +141,11 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
                 && header(r, "if-match").is_none()
                 && header(r, "if-none-match").is_none()
             {
-                // reads of it from two places since its last write, or the
-                // write sent before the read it writes back ended
-                if key.flags & READERS != 0 || crate::profile::start_us(r) < ended {
+                // the write sent before the read it writes back ended
+                if crate::profile::start_us(r) < ended {
                     key.flags |= INTERLEAVED;
                 }
                 found.push((i, got, r.id));
-            }
-            if key.read == NONE {
-                key.reader = NOBODY;
-                key.flags &= !READERS;
             }
         }
     }

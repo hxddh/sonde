@@ -255,26 +255,53 @@ fn a_read_and_write_back_with_no_condition_is_found_and_fixed_by_if_match() {
     );
     assert_eq!(warned[0].level, "warn");
     assert_eq!(warned[0].identity, rmw[0].identity);
-    // reads of it from two places in the code before one writes it back:
-    // two cycles interleaved
-    let mut both = Job::new();
-    both.other(20);
-    for i in 0..5 {
-        for place in ["a.py:3 load", "b.py:9 load"] {
-            let read = both.add("GetObject", "job/config.json", 200);
+    // a look, then a load, then one write, one after another, from two
+    // places in the code (is it there, then read it): one cycle each time,
+    // one writer, a note (36.0: a warning, and every later cycle with it)
+    let mut looked = Job::new();
+    looked.other(20);
+    for _ in 0..5 {
+        for place in ["a.py:3 exists", "b.py:9 load"] {
+            let read = looked.add("GetObject", "job/config.json", 200);
             read.lists_mut().request_headers = vec![Header::new("x-sonde-caller", place)];
         }
-        let put = both.add("PutObject", "job/config.json", 200);
-        put.lists_mut().request_headers = vec![Header::new(
-            "x-sonde-caller",
-            if i % 2 == 0 {
-                "a.py:5 save"
-            } else {
-                "b.py:11 save"
-            },
-        )];
+        let put = looked.add("PutObject", "job/config.json", 200);
+        put.lists_mut().request_headers = vec![Header::new("x-sonde-caller", "b.py:11 save")];
+    }
+    let noted = found(&looked.0, "obs.rmw");
+    assert_eq!(noted[0].level, "info", "{}", noted[0].text);
+    assert!(noted[0].text.contains("5 times"), "{}", noted[0].text);
+    // two reads of it at once (threads), each before one write: a warning
+    let mut both = Job::new();
+    both.other(20);
+    for _ in 0..5 {
+        let first = both.add("GetObject", "job/config.json", 200);
+        first.latency_ms = 20.0;
+        both.add("GetObject", "job/config.json", 200);
+        both.add("PutObject", "job/config.json", 200);
     }
     assert_eq!(found(&both.0, "obs.rmw")[0].level, "warn");
+    // one process's writes, one with a checksum and one without (the
+    // features a request used in its user agent, `m/…`): one writer, a note
+    let mut one_sdk = Job::new();
+    one_sdk.other(20);
+    for i in 0..5 {
+        let agent = |m: &str| {
+            format!(
+                "Boto3/1.36.0 md/Botocore#1.36.0 ua/2.0 os/linux cfg/retry-mode#legacy Botocore/1.36.0 m/{m}"
+            )
+        };
+        let read = one_sdk.add("GetObject", "job/config.json", 200);
+        read.lists_mut().request_headers = vec![Header::new("user-agent", agent("b"))];
+        let (op, m) = if i % 2 == 0 {
+            ("PutObject", "U,Z,b")
+        } else {
+            ("CopyObject", "Z,b")
+        };
+        let put = one_sdk.add(op, "job/config.json", 200);
+        put.lists_mut().request_headers = vec![Header::new("user-agent", agent(m))];
+    }
+    assert_eq!(found(&one_sdk.0, "obs.rmw")[0].level, "info");
     // threads of one process (one user agent, one line): two reads of it
     // before either is written back, two cycles overlapping, a warning
     let mut threads = Job::new();

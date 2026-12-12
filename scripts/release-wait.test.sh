@@ -13,7 +13,7 @@ mkdir -p "$t/bin"
 # not) as "conclusion name" ("in_progress name", "queued name" for one not
 # ended), ";" between jobs; "-" none; "!" the API failing; "{...}" the API's
 # JSON, through the script's own filter. The decisive jobs are ci.yml's own
-# (scripts/decisive-jobs.py): lint, unit (…), build / …, ui (linux), decisive…
+# (scripts/decisive-jobs.py): lint, unit (…), build / …, ui (linux, …), decisive…
 cat >"$t/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 n=$(cat "$FAKE/n" 2>/dev/null || echo 0)
@@ -59,7 +59,7 @@ is "a green run among failed ones is taken" "$(waits "5 completed failure;4 comp
 is "a running one is waited for, through an API that fails once" \
   "$(waits "5 queued null" - "5 in_progress null" "in_progress lint" "!" "5 completed success")" "0 6 5"
 # red only where jobs inform: taken, and what they said is said
-told="success lint;success ui (linux);failure shots (linux);failure shots (macos, 1);cancelled shots (windows, 2)"
+told="success lint;success ui (linux, desktop);failure shots (linux);failure shots (macos, 1);cancelled shots (windows, 2)"
 told+=";failure advisories;failure ui (windows);failure timed;skipped ui-perf;success build / macos-aarch64;success decisive"
 is "a run red only in informational jobs is taken" "$(waits "5 completed failure" "$told")" "0 2 5"
 is "it says each, as not holding it" "$(grep -c 'title=Informational job::.*: \(failure\|cancelled\) (it does not hold a release)' "$t/said")" 6
@@ -84,10 +84,10 @@ is "a decisive job red while the run still goes: refused at once" \
   "$(WAIT=60 waits "5 in_progress null" "failure unit (windows-latest);in_progress ui (macos);in_progress integration (ceph rustfs)")" "1 2 "
 is "it names it" "$(grep -c 'run 5: unit (windows-latest): failure' "$t/said")" 1
 is "a decisive job skipped (a run cancelled before it began) is red" \
-  "$(waits "5 completed cancelled" "success lint;skipped ui (linux);skipped minio (nightly)")" "1 2 "
-is "it names the decisive one only" "$(grep -c -e 'run 5: ui (linux): skipped' -e 'minio' "$t/said")" 1
+  "$(waits "5 completed cancelled" "success lint;skipped ui (linux, layout viewer);skipped minio (nightly)")" "1 2 "
+is "it names the decisive one only" "$(grep -c -e 'run 5: ui (linux, layout viewer): skipped' -e 'minio' "$t/said")" 1
 is "a cancelled build is red" "$(waits "5 in_progress null" "cancelled build / macos-aarch64")" "1 2 "
-is "a finished run whose gate did not end green is red" "$(waits "5 completed failure" "success lint;success ui (linux)")" "1 2 "
+is "a finished run whose gate did not end green is red" "$(waits "5 completed failure" "success lint;success ui (linux, desktop)")" "1 2 "
 is "it says so" "$(grep -c 'run 5: decisive: did not end green' "$t/said")" 1
 is "every run red: refused, each named" "$(waits "5 completed failure;4 completed cancelled" "failure lint" "cancelled unit (macos-26)")" "1 3 "
 is "both" "$(grep -c -e 'run 5: lint: failure' -e 'run 4: unit (macos-26): cancelled' "$t/said")" 2
@@ -137,7 +137,7 @@ for key, job in jobs.items():
         if key not in pats and hit:
             bad.append(f"{key} informs, and its run {n!r} reads as decisive {hit} (give it another name)")
 want = {"lint": "lint", "unit (ubuntu-24.04)": "unit", "unit (macos-26)": "unit-desktops", "build / linux-x86_64": "build",
-        "ui (linux)": "ui", "integration (ceph rustfs)": "integration", "decisive": "decisive"}
+        "ui (linux, desktop)": "ui", "ui (linux, screens run)": "ui", "ui (linux, layout viewer)": "ui", "integration (ceph rustfs)": "integration", "decisive": "decisive"}
 for n, k in want.items():
     if k not in match(n):
         bad.append(f"{n!r} does not read as decisive {k}")

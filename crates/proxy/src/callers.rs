@@ -657,11 +657,19 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 6, "{text}");
+        assert_eq!(lines.len(), 7, "{text}");
         assert!(lines[0].starts_with("PUT - callers_check.py:"), "{text}");
         assert!(lines[0].ends_with(" put"), "{text}");
+        // a wrapper's helper, then the first frame in another file: its
+        // caller (37.0: the wrapper alone, its next frame in its own file)
+        assert!(
+            lines[1].starts_with("PUT - callers_lib.py:")
+                && lines[1].contains(" _put < callers_check.py:"),
+            "{text}"
+        );
+        assert!(lines[1].ends_with(" wrapped"), "{text}");
         // the upload's parts, sent from the pool's threads, name upload()
-        for l in &lines[1..] {
+        for l in &lines[2..] {
             assert!(l.ends_with(" upload"), "{text}");
         }
         // without the hook nothing is named, and nothing else changes
@@ -671,7 +679,7 @@ mod tests {
             .output()
             .unwrap();
         let plain = String::from_utf8_lossy(&plain.stdout);
-        assert_eq!(plain.lines().count(), 6);
+        assert_eq!(plain.lines().count(), 7);
         assert!(plain.lines().all(|l| l.ends_with(" -")), "{plain}");
     }
 
@@ -713,11 +721,19 @@ mod tests {
         };
         let text = run(Some(options));
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 2, "{text}");
+        assert_eq!(lines.len(), 3, "{text}");
         assert!(lines[0].starts_with("import callers_check.mjs:"), "{text}");
         assert!(lines[1].starts_with("require callers_check.mjs:"), "{text}");
+        // a wrapper's helper, then the first frame in another file (37.0:
+        // the wrapper alone)
+        assert!(
+            lines[2].starts_with("wrapped callers_lib.mjs:")
+                && lines[2].contains(" helper < callers_check.mjs:")
+                && lines[2].ends_with(" wrapped"),
+            "{text}"
+        );
         // without the hook nothing is named
-        assert_eq!(run(None), "import -\nrequire -\n");
+        assert_eq!(run(None), "import -\nrequire -\nwrapped -\n");
     }
 
     #[test]

@@ -2,8 +2,8 @@
 
 | Artifact | Built by | How |
 |---|---|---|
-| `sonde-linux-x86_64.tar.gz`, `sonde-linux-aarch64.tar.gz` | `build.yml` on Ubuntu 22.04 (x86_64 and arm64 runners) | `cargo build --release -p sonde-cli`: the CLI, the web viewer `sonde share` writes embedded. Dynamically linked: needs glibc 2.35 or newer. There is no static aarch64 build: `install.sh` refuses aarch64 on musl or an older glibc, saying so. |
-| `sonde-linux-x86_64-musl.tar.gz` | `build.yml` on Ubuntu 22.04, `--target x86_64-unknown-linux-musl` (musl-tools) | The same, statically linked: runs on Alpine, distroless, old distributions (checked in `alpine`). `install.sh` takes it on musl systems, with `SONDE_STATIC=1`, or when the glibc build cannot start (glibc older than 2.35). |
+| `sonde-linux-x86_64.tar.gz`, `sonde-linux-aarch64.tar.gz` | `build.yml` in an Ubuntu 22.04 container on Ubuntu 24.04 (x86_64 and arm64 runners), checked to need no glibc newer than 2.35 | `cargo build --release -p sonde-cli`: the CLI, the web viewer `sonde share` writes embedded. Dynamically linked: needs glibc 2.35 or newer. There is no static aarch64 build: `install.sh` refuses aarch64 on musl or an older glibc, saying so. |
+| `sonde-linux-x86_64-musl.tar.gz` | `build.yml` on Ubuntu 24.04, `--target x86_64-unknown-linux-musl` (musl-tools) | The same, statically linked: runs on Alpine, distroless, old distributions (checked in `alpine`). `install.sh` takes it on musl systems, with `SONDE_STATIC=1`, or when the glibc build cannot start (glibc older than 2.35). |
 | `sonde-macos-aarch64.tar.gz`, `sonde-macos-x86_64.tar.gz` | `build.yml` on macOS 26 (arm64) and macOS 26 Intel | The same. |
 | `sonde-windows-x86_64.zip` | `build.yml` on Windows (`x86_64-pc-windows-msvc`) | The same, `sonde.exe` (signed) in a `.zip`. |
 | `sonde-macos.dmg` | `build.yml` on macOS 26 | `nsh package app/App.tsx --target macos` (`sonde.app`, AppKit runner with sonde's crate), then signed and notarized (below), and `scripts/macos-dmg.sh`. |
@@ -39,7 +39,7 @@ Ready for when the keys exist. `ci.yml` passes `build.yml` these repository secr
 | Platform | Secrets | Steps |
 |---|---|---|
 | macOS | `MACOS_CERTIFICATE_P12` (base64 Developer ID Application `.p12`), `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`; `APPLE_API_KEY` (an App Store Connect API key's `.p8`, as text or base64), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | `scripts/macos-sign.sh` signs the `.app` inside out (nested code first, hardened runtime, timestamp); `scripts/macos-notarize.sh` notarizes it (notarytool) and staples it; the updater's archive and the `.dmg` are made from the stapled app; the `.dmg` is signed, notarized and stapled. |
-| Windows | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE` | Azure Trusted Signing (`.github/actions/sign-windows`) signs `sonde.exe` and the app's `sonde.exe` before they are zipped, and checks each signature. |
+| Windows | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE` | Azure Artifact Signing (`.github/actions/sign-windows`, `azure/artifact-signing-action`) signs `sonde.exe` and the app's `sonde.exe` before they are zipped, and checks each signature. |
 
 A step whose secrets are absent is skipped and says so: a notice, or a warning on `main`, whose build a release
 publishes. Each release's notes say what it skipped.

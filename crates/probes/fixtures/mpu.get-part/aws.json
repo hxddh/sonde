@@ -1,0 +1,75 @@
+{
+  "probe": "mpu.get-part",
+  "vendor": "aws",
+  "expect": "pass",
+  "note": "written from the GetPart API reference (uploads started since 2026-11-29)",
+  "steps": [
+    {
+      "label": "create",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "<InitiateMultipartUploadResult><Bucket>b</Bucket><Key>p/getpart</Key><UploadId>u1</UploadId></InitiateMultipartUploadResult>",
+      "recordId": null
+    },
+    {
+      "label": "part",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"e1\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "get-part",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"e1\""
+        ],
+        [
+          "x-amz-multipart-upload-status",
+          "IN_PROGRESS"
+        ],
+        [
+          "content-length",
+          "1024"
+        ]
+      ],
+      "body": "part-0000000000\npart-0000000001\npart-0000000002\npart-0000000003\npart-0000000004\npart-0000000005\npart-0000000006\npart-0000000007\npart-0000000008\npart-0000000009\npart-0000000010\npart-0000000011\npart-0000000012\npart-0000000013\npart-0000000014\npart-0000000015\npart-0000000016\npart-0000000017\npart-0000000018\npart-0000000019\npart-0000000020\npart-0000000021\npart-0000000022\npart-0000000023\npart-0000000024\npart-0000000025\npart-0000000026\npart-0000000027\npart-0000000028\npart-0000000029\npart-0000000030\npart-0000000031\npart-0000000032\npart-0000000033\npart-0000000034\npart-0000000035\npart-0000000036\npart-0000000037\npart-0000000038\npart-0000000039\npart-0000000040\npart-0000000041\npart-0000000042\npart-0000000043\npart-0000000044\npart-0000000045\npart-0000000046\npart-0000000047\npart-0000000048\npart-0000000049\npart-0000000050\npart-0000000051\npart-0000000052\npart-0000000053\npart-0000000054\npart-0000000055\npart-0000000056\npart-0000000057\npart-0000000058\npart-0000000059\npart-0000000060\npart-0000000061\npart-0000000062\npart-0000000063\n",
+      "recordId": null
+    },
+    {
+      "label": "get-range",
+      "status": 206,
+      "code": null,
+      "headers": [
+        [
+          "content-range",
+          "bytes 5-14/1024"
+        ],
+        [
+          "x-amz-multipart-upload-status",
+          "IN_PROGRESS"
+        ]
+      ],
+      "body": "0000000000",
+      "recordId": null
+    },
+    {
+      "label": "missing-part",
+      "status": 404,
+      "code": "NoSuchPart",
+      "headers": [],
+      "body": "<Error><Code>NoSuchPart</Code></Error>",
+      "recordId": null
+    }
+  ]
+}
