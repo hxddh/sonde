@@ -19,6 +19,7 @@ pub fn probes() -> Vec<Box<dyn Probe>> {
         Box::new(ObjectLock),
         Box::new(SseC),
         Box::new(ExpressAppend),
+        Box::new(ExpressRename),
     ]
 }
 
@@ -517,7 +518,22 @@ impl Probe for SseC {
             .map(|(a, b)| (a.as_str(), b.as_str()))
             .collect();
         cx.note("https", cx.https.to_string());
-        cx.put("put", &k, "secret", &right_ref).await;
+        let put = cx.put("put", &k, "secret", &right_ref).await;
+        // refused as no access: a bucket that blocks SSE-C (S3's default for
+        // new buckets since April 2026) answers so, as one that may not be
+        // written at all does. A plain write and the bucket's encryption
+        // setting (`BlockedEncryptionTypes`) tell them apart
+        if put.as_ref().is_some_and(|r| r.status == 403) {
+            cx.put("plain-put", &cx.key("ssec-plain"), "plain", &[])
+                .await;
+            cx.send(
+                "encryption",
+                s3raw::S3Request::new("GetBucketEncryption", http::Method::GET)
+                    .bucket(&cx.bucket)
+                    .query("encryption", ""),
+            )
+            .await;
+        }
         cx.get("no-key", &k, &[]).await;
         let w = hs(&w64, &wmd5);
         let w_ref: Vec<(&str, &str)> = w.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
@@ -532,6 +548,9 @@ impl Probe for SseC {
             s.at("wrong-key"),
             s.at("right-key"),
         );
+        if let Some(j) = sse_c_blocked(s) {
+            return j;
+        }
         if let Some(j) = super::write_refused(s, &["put"]) {
             return j;
         }
@@ -570,6 +589,35 @@ impl Probe for SseC {
         }
         j
     }
+}
+
+/// `Skipped` when the SSE-C write was refused 403 AccessDenied and a plain
+/// write was not: the bucket blocks SSE-C (`BlockedEncryptionTypes`, S3's
+/// default for new general purpose buckets since April 2026), a setting
+/// and not a store without SSE-C. Said as confirmed when the bucket's
+/// encryption setting names SSE-C blocked.
+fn sse_c_blocked(s: &Steps) -> Option<Judgement> {
+    let (put, plain) = (s.at("put"), s.get("plain-put")?);
+    if !(put.is(403) && put.code.as_deref() == Some("AccessDenied") && plain.ok()) {
+        return None;
+    }
+    let setting = s.at("encryption");
+    let blocked = setting.ok()
+        && setting
+            .body
+            .split("<BlockedEncryptionTypes>")
+            .nth(1)
+            .and_then(|b| b.split("</BlockedEncryptionTypes>").next())
+            .is_some_and(|b| b.contains("<EncryptionType>SSE-C</EncryptionType>"));
+    Some(Judgement::say(
+        Verdict::Skipped,
+        if blocked {
+            ph!("judge.sse-c.blocked")
+        } else {
+            ph!("judge.sse-c.blocked.2", p1 = put.describe())
+        },
+        s,
+    ))
 }
 
 pub struct ExpressAppend;
@@ -626,6 +674,85 @@ impl Probe for ExpressAppend {
                 ph!("judge.express.append.differs", other = other),
                 s,
             ),
+        }
+    }
+}
+
+/// RenameObject (S3 Express One Zone directory buckets, 2025-06):
+/// `PUT /new?renameObject` with `x-amz-rename-source`, the source gone and
+/// the object at its new key in one step; `If-None-Match: *` refuses a new
+/// key that is taken (412). General purpose buckets do not have it.
+pub struct ExpressRename;
+
+#[async_trait]
+impl Probe for ExpressRename {
+    fn meta(&self) -> ProbeMeta {
+        meta("express.rename", Category::Express, &[])
+    }
+    async fn run(&self, cx: &ProbeCx) {
+        let (src, dst, taken) = (cx.key("rn-src"), cx.key("rn-dst"), cx.key("rn-taken"));
+        let rename = |label: &'static str, from: String, to: String, if_none: bool| {
+            let mut req = s3raw::S3Request::new("RenameObject", http::Method::PUT)
+                .bucket(&cx.bucket)
+                .key(&to)
+                .query("renameObject", "")
+                .header(
+                    "x-amz-rename-source",
+                    format!("/{}/{}", cx.bucket, s3raw::client::encode_key(&from)),
+                );
+            if if_none {
+                req = req.header("if-none-match", "*");
+            }
+            cx.send(label, req)
+        };
+        cx.put("create", &src, data(8, 1), &[]).await;
+        cx.put("create-taken", &taken, data(3, 2), &[]).await;
+        rename("rename", src.clone(), dst.clone(), false).await;
+        cx.head("source", &src, &[]).await;
+        cx.head("renamed", &dst, &[]).await;
+        // onto a key that is taken, with If-None-Match: *
+        rename("rename-taken", dst.clone(), taken.clone(), true).await;
+        cx.head("taken", &taken, &[]).await;
+        for k in [&src, &dst, &taken] {
+            let _ = cx.client.delete_object(&cx.bucket, k, None).await;
+        }
+    }
+    fn judge(&self, s: &Steps) -> Judgement {
+        if let Some(j) = super::setup_failed(s, &["create", "create-taken"]) {
+            return j;
+        }
+        let (rename, source, renamed) = (s.at("rename"), s.at("source"), s.at("renamed"));
+        let (onto, taken) = (s.at("rename-taken"), s.at("taken"));
+        if !rename.ok() {
+            // nothing moved: the store has no rename (a general purpose bucket)
+            return if source.ok() && renamed.is(404) {
+                Judgement::say(
+                    Verdict::Unsupported,
+                    ph!("judge.express.rename.unsupported", p1 = rename.describe()),
+                    s,
+                )
+            } else {
+                Judgement::say(Verdict::Fail, ph!("judge.express.rename.fail"), s)
+            };
+        }
+        // said renamed: the source gone, the object at its new key
+        if !source.is(404) || renamed.header("content-length") != Some("8") {
+            return Judgement::say(Verdict::Fail, ph!("judge.express.rename.fail"), s);
+        }
+        if onto.ok() || taken.header("content-length") != Some("3") {
+            return Judgement::say(Verdict::Fail, ph!("judge.express.rename.fail.2"), s);
+        }
+        if onto.is(412) {
+            Judgement::say(Verdict::Pass, ph!("judge.express.rename.pass"), s)
+        } else {
+            Judgement::say(
+                Verdict::Differs,
+                ph!(
+                    "judge.express.rename.differs",
+                    p1 = crate::model::status_text(onto.status)
+                ),
+                s,
+            )
         }
     }
 }

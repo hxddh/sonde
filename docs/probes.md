@@ -43,6 +43,7 @@ catalog by `scripts/gen-probe-docs.py`.
 | `mpu.duplicate-complete` | multipart | Complete twice | The retry answers 200 with the same ETag (S3 treats a repeated Complete of a just-completed upload as success); afterwards the upload id is gone (NoSuchUpload). |  |
 | `mpu.concurrent-same-key` | multipart | Concurrent uploads of one key | Two distinct upload ids; both complete; the last Complete wins (the key holds B's body). |  |
 | `mpu.upload-part-copy` | multipart | UploadPartCopy | 200 with <CopyPartResult>; the completed object holds the copied range followed by the uploaded part. |  |
+| `mpu.get-part` | multipart | GetPart (a part of an upload in progress) | Uploads started since 29 Nov 2026, general purpose buckets: 200 with the part's bytes and x-amz-multipart-upload-status IN_PROGRESS; a range 206; a missing part 404 NoSuchPart. |  |
 | `range.bounds` | range | Range boundaries | 206 Partial Content for each, with Content-Range bytes a-b/10; a range past the end is cut to the object (bytes 5-9/10). |  |
 | `range.multi` | range | Multiple ranges | S3 does not serve multiple ranges: it ignores such a header and answers 200 with the whole object. |  |
 | `range.unsatisfiable` | range | Range past the end | 416 InvalidRange with Content-Range: bytes */10; on an empty object 416 as well. |  |
@@ -55,14 +56,16 @@ catalog by `scripts/gen-probe-docs.py`.
 | `meta.size-limit` | metadata | User metadata size limit | Up to 2 KiB of user metadata: 200, returned verbatim by HEAD. Over 2 KiB: 400 MetadataTooLarge. |  |
 | `version.id-format` | versioning | Version ID format | Opaque, unique, URL-ready ids of at most 1,024 bytes (today 32 characters of letters, digits, `.`, `_` and `-`); a store's own shape (a UUID, a number) is as good. `null` only for writes made while versioning was off or suspended. | a bucket of its own (skipped) |
 | `lock.retention` | objectLock | Object Lock retention | Deleting a locked version: 403 AccessDenied; GetObjectRetention returns the mode and date; a plain DELETE adds a delete marker. | a bucket of its own (skipped) |
-| `sse-c` | encryption | SSE-C | PUT with the key: 200. GET without it: 400 InvalidRequest; with a wrong key: 403 AccessDenied; with the right key: 200. Over plain HTTP S3 refuses SSE-C altogether (400). | HTTPS |
+| `sse-c` | encryption | SSE-C | PUT with the key: 200. GET without it: 400 InvalidRequest; with a wrong key: 403 AccessDenied; with the right key: 200. Over plain HTTP S3 refuses SSE-C altogether (400). New general purpose buckets block SSE-C writes since April 2026 (403 AccessDenied) until PutBucketEncryption allows them. | HTTPS |
 | `express.append` | express | S3 Express append (x-amz-write-offset-bytes) | Directory buckets (S3 Express One Zone): the append succeeds and a wrong offset gives 400 InvalidWriteOffset. General purpose buckets: 501 NotImplemented. |  |
+| `express.rename` | express | S3 Express rename (RenameObject) | Directory buckets (S3 Express One Zone): 200, the source gone and the object at its new key; onto a taken key with If-None-Match: * 412. General purpose buckets: refused, nothing moved. |  |
 
 ## The demo store
 
 The built-in store (`-e demo`, [cli.md](cli.md#common)) answers every probe as S3 does, so a fix or a trial
 checked on it holds on S3; `crates/probes/tests/demo-verdicts.txt` keeps it so. Its one difference: `sse-c` differs,
 as it is plain HTTP and takes SSE-C there (S3 refuses SSE-C over HTTP), so that a program using it can run on it; the
-key is required and checked as on S3. `checksum.crc64nvme.mpu-composite` and `express.append` are unsupported, as on
-an S3 general purpose bucket. Beyond the probes it checks no signature (only its time), and stores no checksum for
-an upload sent without one (S3 adds a CRC64NVME).
+key is required and checked as on S3. `checksum.crc64nvme.mpu-composite`, `express.append` and `express.rename` are
+unsupported, as on an S3 general purpose bucket; `mpu.get-part` reads parts of uploads in progress only. Beyond
+the probes it checks no signature (only its time), and stores no checksum for an upload sent without one (S3 adds
+a CRC64NVME).

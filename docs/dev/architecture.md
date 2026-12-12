@@ -15,7 +15,7 @@ crates/analysis           runs (the file, its index and counts), operations,  �
 crates/sonde-core         config, vendors, credentials, jobs, guard + audit,  │ no UI framework
                           services: browse, mpu, versions, du, exec;          │ (about three
                           demo S3 server                                      │ fifths of the
-crates/probes             52 probes, runner, matrix, reports │ code, the app's
+crates/probes             54 probes, runner, matrix, reports │ code, the app's
 crates/s3raw              SigV4, addressing, retries, throttle, XML, ops      │ TSX counted)
 crates/reqlog             records, redaction, ring buffer, HAR                │
 crates/fmt (sonde-fmt)    a size, a count, a length of time; its English words ─┘

@@ -36,6 +36,7 @@ mpu.out-of-order                   pass
 mpu.duplicate-complete             pass
 mpu.concurrent-same-key            pass
 mpu.upload-part-copy               pass
+mpu.get-part                       pass
 range.bounds                       pass
 range.multi                        pass
 range.unsatisfiable                pass
@@ -50,3 +51,4 @@ version.id-format                  pass
 lock.retention                     pass
 sse-c                              differs
 express.append                     unsupported
+express.rename                     unsupported
