@@ -459,6 +459,9 @@ test("a run's time: where it went, and two runs before and after", async () => {
   // the board in its groups, each chart in the one frame
   expect(app.shows("id:board-traffic")).toBe(true);
   expect(app.shows("id:time-shape")).toBe(true);
+  // where the time went, first: the run's own bar and its slowest requests', each split into its parts
+  await reach(app, "id:spent-chart");
+  expect(app.shows("id:time-split")).toBe(true);
   // a signal pressed brings its chart into view (the board builds a chart as it comes into view)
   await app.press("id:signal-latency");
   await app.waitFor("id:latency-over-time");

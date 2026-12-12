@@ -623,7 +623,8 @@ newest run. `run`, `show` (`since`) and `check -f markdown` say findings the sam
 
 A run's cost is its requests and bytes out at the vendor's list prices (AWS, GCS, OSS, R2, B2, Wasabi, Tigris; one's
 own store is free), unless `[settings.prices]` says others ([configuration](configuration.md#configtoml)). JSON:
-`cost` (`requests`, `transfer`, `storage`), drawn over time in the Time pane.
+`cost` (`requests`, `transfer`, `storage`). The Time pane stacks what was spent over time (requests and bytes out,
+the bytes as egress only where that is known); storage is a month's price, said, not stacked.
 
 - A request answered 5xx is not billed, nor its bytes (a 503 retried into a 200 is one request).
 - Bytes out are egress only when read from outside the region, which sonde cannot see: unless the endpoint says

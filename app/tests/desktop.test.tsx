@@ -1187,3 +1187,96 @@ test("34.8: a 2xx with S3's <Error> is a failure, not an OK", async () => {
   // fewer than three parts stored: none said
   expect(stragglersOf([part(1, 5, 1, 503), part(2, 5, 1, 503), part(3, 400, 1), part(4, 100, 2)]).size).toBe(0);
 });
+
+test("a line is drawn only along slices with a value: a gap breaks it, and a slice alone is a dot of its own", async () => {
+  const { runsOf, inRun } = await import("../src/ui/plots");
+  const rows = [1, 2, 0, 0, 5, 0, 7, 8, 9].map((v) => ({ v }));
+  const runs = runsOf(rows, (r) => r.v > 0);
+  expect(runs).toEqual([
+    { from: 0, to: 1 },
+    { from: 4, to: 4 },
+    { from: 6, to: 8 },
+  ]);
+  // a run's mark reads its own rows alone
+  expect(inRun(runs[1], 4, 5)).toBe(5);
+  expect(inRun(runs[1], 6, 7)).toBe(undefined);
+  // neighbours with a value but too far apart in time are two runs
+  const timed = [0, 10, 20, 50, 60].map((tMs) => ({ tMs }));
+  expect(runsOf(timed, () => true, (a, b) => b.tMs - a.tMs < 15)).toEqual([
+    { from: 0, to: 2 },
+    { from: 3, to: 4 },
+  ]);
+});
+
+test("where the time went: the run's parts add up to its time, and its slowest requests' unsplit time is counted once", async () => {
+  const { splitRows, changeSplitRows, splitSaid } = await import("../src/ui/plots");
+  const limit = { kind: "firstByte", wallMs: 1000, parts: { programMs: 100, firstByteMs: 600, transferMs: 200, throttledMs: 50, failedMs: 50 } };
+  const tail = { requests: 10, thresholdMs: 80, ms: 1200, firstByteMs: 900, transferMs: 200, failedMs: 0, unsplitMs: 100 };
+  const rows = splitRows(limit as never, tail as never);
+  expect(rows.length).toBe(2);
+  expect(rows[0].total).toBe(1000);
+  expect(rows[0].parts.firstByte).toBe(600);
+  // the tail's first bytes hold its unsplit requests whole: taken out once, its bar sums to its time
+  expect(rows[1].parts.firstByte).toBe(800);
+  expect(rows[1].parts.unsplit).toBe(100);
+  expect(rows[1].total).toBe(1100 + 0);
+  expect(splitSaid(rows)).toContain("60");
+  // a limit that says why it has no parts draws no run bar
+  expect(splitRows({ ...limit, why: "untimed" } as never, null).length).toBe(0);
+  // two runs compared: one scale of ms, before then after
+  const c = changeSplitRows([limit.parts, { ...limit.parts, firstByteMs: 100 }]);
+  expect(c.map((r) => r.total)).toEqual([1000, 500]);
+});
+
+test("a fix's saving of time stays within its modelled range, and all of them come last", async () => {
+  const { savingRows, savingSaid } = await import("../src/ui/plots");
+  const ds = [
+    { name: "1. serial", savesMs: 900, simulated: { low: 300, high: 600 } },
+    { name: "2. small", savesMs: 100 },
+    { name: "3. none", savesMs: 0, savesCost: 0.5 },
+  ];
+  const s = savingRows(ds, 2000, true, "USD", { ms: 800, simulated: { low: 700, high: 900 } });
+  expect(s.measure).toBe("ms");
+  // the one that saves nothing in time has no bar; the bar is held to its whisker's top
+  expect(s.rows.map((r) => r.name)).toEqual(["1. serial", "2. small", "All of them"]);
+  expect(s.rows[0].value).toBe(600);
+  expect(s.rows[0].share).toBe(0.3);
+  expect(s.rows[2].all).toBe(true);
+  expect(savingSaid(s, "USD")).toContain("1. serial");
+  // an untimed run's savings are money; one bar alone has no "all"
+  const money = savingRows([{ name: "1", savesCost: 2 }], 0, false, "USD", { cost: 2 });
+  expect(money.measure).toBe("cost");
+  expect(money.rows.length).toBe(1);
+});
+
+test("more at once: throughput that levels off is flat from its knee, one that keeps up rises, one width alone is narrow", async () => {
+  const { saturationOf, saturationSaid } = await import("../src/ui/plots");
+  const of = (pts: [number, number][]) => ({
+    binMs: 1000,
+    startMs: 0,
+    wallMs: pts.length * 1000,
+    rate: pts.map(([x, n], i) => ({ tMs: i * 1000, ok: n, miss: 0, client: 0, server: 0, meanInFlight: x })),
+  });
+  const xs = Array.from({ length: 16 }, (_, i) => i + 1);
+  const flat = saturationOf(of(xs.map((x) => [x, 100 * Math.min(x, 8)])) as never, false);
+  expect(flat.verdict).toBe("flat");
+  expect(flat.knee).toBe(8);
+  expect(flat.level).toBe(800);
+  expect(saturationSaid(flat)).toContain("8");
+  expect(saturationOf(of(xs.map((x) => [x, 100 * x])) as never, false).verdict).toBe("rises");
+  expect(saturationOf(of(xs.map((x) => [4 + (x % 2) * 0.5, 100])) as never, false).verdict).toBe("narrow");
+  // too few slices: no verdict; a run without in flight: no points
+  expect(saturationOf(of([[1, 1], [2, 2]]) as never, false).verdict).toBe(null);
+  expect(saturationOf(of(xs.map(() => [0, 5])) as never, false).points.length).toBe(0);
+});
+
+test("a sampled scatter rings its slowest; a scatter of every request rings none", async () => {
+  const { slowestOf, SLOWEST } = await import("../src/ui/plots");
+  const samples = Array.from({ length: 1000 }, (_, i) => ({ id: i, ms: i }));
+  const rate = [{ ok: 5000, miss: 0, client: 0, server: 0 }];
+  const ringed = slowestOf({ samples, rate } as never)!;
+  expect(ringed.size).toBe(SLOWEST);
+  expect(ringed.has(999)).toBe(true);
+  expect(ringed.has(0)).toBe(false);
+  expect(slowestOf({ samples, rate: [{ ok: 1000, miss: 0, client: 0, server: 0 }] } as never)).toBe(null);
+});

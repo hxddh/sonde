@@ -320,7 +320,8 @@ export function costTimeSaid(p: Profile, range?: [number, number] | null): strin
   const rows = costTimeRows(p);
   const [a, b] = within(rows.length, range);
   let [req, xfer, store, peak] = [0, 0, 0, a];
-  const of = (i: number) => (rows[i] ? rows[i].requests + rows[i].transfer + rows[i].storage : 0);
+  // the slice that spent the most: its requests and egress (what it left stored is a month's, not spent)
+  const of = (i: number) => (rows[i] ? rows[i].requests + rows[i].transfer : 0);
   for (let i = a; i <= b; i++) {
     req += rows[i]?.requests ?? 0;
     xfer += rows[i]?.transfer ?? 0;
@@ -478,8 +479,8 @@ export function kindRates(p: Profile, domainMs?: [number, number] | null, max = 
 }
 
 /** Which kind got slow, and when: the slowest p95 of a busy kind, and its moment. */
-export function kindsSaid(p: Profile, domainMs?: [number, number] | null): string {
+export function kindsSaid(p: Profile, domainMs?: [number, number] | null, /** the kinds' rates, reckoned once already */ kinds?: KindRate[]): string {
   let best: { name: string; p95: number; tMs: number } | null = null;
-  for (const k of kindRates(p, domainMs)) for (const r of k.rows) if (!best || r.p95 > best.p95) best = { name: k.name, p95: r.p95, tMs: r.tMs };
+  for (const k of kinds ?? kindRates(p, domainMs)) for (const r of k.rows) if (!best || r.p95 > best.p95) best = { name: k.name, p95: r.p95, tMs: r.tMs };
   return best ? t("kinds.text", { kind: best.name, p95: duration(best.p95), at: duration(best.tMs) }) : "";
 }

@@ -7,7 +7,7 @@ import { Area, Dot, Grid, Line, Plot, PlotAxis, PlotLabel, Rule, Treemap } from 
 import { change, clock, count, day, duration, factor, hm, percent } from "../../format";
 import { t } from "../../i18n";
 import type { LatencyChange, ProgramHistory, RunChange, Profile } from "../../types";
-import { areasWithRoom, AXIS_LABEL, CROSS_BAND, CROSS_LINE, Chart, ChartTip, DASH, GUTTER, GUTTER_SCALE, HEADROOM, HOVER, INACTIVE, LABEL, Legend, type LegendItem, MOTION, PLOT, TICK_ROOM, TREEMAP, axisName, decades, groupName, log10, rowsHeight, tipValue, BARS, GRID, STRIP, STROKE, TIP, TimeAxis, ValueAxis, runSpan, sinceTick, ROW_FIGURE, Budget, budgetTop } from "./system";
+import { areasWithRoom, AXIS_LABEL, CROSS_BAND, CROSS_LINE, Chart, ChartTip, DASH, GUTTER, GUTTER_SCALE, HEADROOM, HOVER, INACTIVE, LABEL, Legend, type LegendItem, MOTION, PLOT, TICK_ROOM, TREEMAP, axisName, decades, groupName, log10, rowsHeight, tipValue, BARS, GRID, STRIP, STROKE, TIP, TimeAxis, ValueAxis, runSpan, sinceTick, ROW_FIGURE, Budget, budgetTop, runsOf, inRun } from "./system";
 import { prefixNames } from "./where";
 import { Figure, textual, SimpleTable, SURFACE, TONE } from "../kit";
 
@@ -74,9 +74,9 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
     return f ? { title: sinceTick(f.tMs), lines: [t("trialOver.fault")] } : null;
   };
   const label = () => props.label ?? t("trialOver.took", { trial: duration(props.trial.wallMs), clean: duration(props.clean.wallMs) });
-  // the count steps up at each slice's end; the median is of the slices that sent a request, joined across the rest
-  // the median of a slice that sent nothing is no median: the line breaks there, never joined across it
-  const y = (key: "sent" | "p50") => (key === "sent" ? "sent" : (r: ReturnType<typeof lineOf>[number]) => (r.has ? log10(r.p50) : (undefined as unknown as number)));
+  // the count steps up at each slice's end; the median of a slice that sent nothing is no median: the line breaks
+  // there, never joined across it
+  type Row = ReturnType<typeof lineOf>[number];
   const domainOf = (key: "sent" | "p50"): [number, number] => (key === "sent" ? [0, sentTop() * HEADROOM.strip] : p50Scale());
   const topOf = (key: "sent" | "p50") => domainOf(key)[1];
   const plot = (key: "sent" | "p50", axis: boolean, testID: string) => (
@@ -101,8 +101,19 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
         <Area data={band()!} x="tMs" y1={() => topOf(key)} y0={domainOf(key)[0]} curve="linear" class="fill-status-injected/15" hoverDotClass="hidden" />
       </If>
       {/* the clean run under, dashed and quiet; the trial over it */}
-      <Line data={clean()} x="tMs" y={y(key)} curve={key === "sent" ? "stepAfter" : "linear"} class={`stroke-muted-foreground ${STROKE.line}`} style={{ strokeDasharray: DASH.reference }} hoverDotClass="hidden" />
-      <Line data={trial()} x="tMs" y={y(key)} curve={key === "sent" ? "stepAfter" : "linear"} class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="hidden" />
+      {/* (the median: a run of slices that sent requests each its own line, a slice alone its dot; D-622) */}
+      <If
+        when={key === "p50"}
+        else={
+          <>
+            <Line data={clean()} x="tMs" y="sent" curve="stepAfter" class={`stroke-muted-foreground ${STROKE.line}`} style={{ strokeDasharray: DASH.reference }} hoverDotClass="hidden" />
+            <Line data={trial()} x="tMs" y="sent" curve="stepAfter" class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="hidden" />
+          </>
+        }
+      >
+        <Each of={runsOf(clean(), (r) => r.has)}>{(run) => <Line data={clean()} x="tMs" y={(r: Row, i: number) => inRun(run(), i, log10(r.p50))} curve="linear" dot={run().from === run().to} dotClass="size-1.5 rounded-full bg-muted-foreground" class={`stroke-muted-foreground ${STROKE.line}`} style={{ strokeDasharray: DASH.reference }} hoverDotClass="hidden" />}</Each>
+        <Each of={runsOf(trial(), (r) => r.has)}>{(run) => <Line data={trial()} x="tMs" y={(r: Row, i: number) => inRun(run(), i, log10(r.p50))} curve="linear" dot={run().from === run().to} dotClass="size-1.5 rounded-full bg-chart-1" class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="hidden" />}</Each>
+      </If>
       {/* the count from zero to its peak; the median's decades, each a hairline with its words at the plot's edge */}
       <If when={key === "sent"} else={<><Grid y={p50Ticks()} class={GRID} /><PlotAxis placement="left" labelPlacement="inside" tickValues={p50Ticks()} format={(v) => t("trialOver.median", { t: duration(10 ** v) })} labelClass={LABEL.peak} /></>}>
         <ValueAxis peak={sentTop()} say={(v) => t("shape.peak", { n: count(Math.round(v)) })} />

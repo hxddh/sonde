@@ -12,8 +12,8 @@ import { errorRateSaid, failuresSaid } from "./answers";
 /** The classes a failure is of, in the order they stack: the store's own first (a throttle, the store asking the
  * program to slow down, in the warn tone, apart from its other 5xx), a scenario's last. */
 const FAILURES = ["throttled", "server", "client", "transport", "injected"] as const;
-export const FAILURE_FILL: Record<(typeof FAILURES)[number], string> = { throttled: "fill-warn/55", server: "fill-status-server", client: "fill-status-client", transport: "fill-status-refused", injected: "fill-status-injected" };
-const FAILURE_SWATCH: Record<(typeof FAILURES)[number], string> = { throttled: "bg-warn/55", server: "bg-status-server", client: "bg-status-client", transport: "bg-status-refused", injected: "bg-status-injected" };
+export const FAILURE_FILL: Record<(typeof FAILURES)[number], string> = { throttled: "fill-status-throttled", server: "fill-status-server", client: "fill-status-client", transport: "fill-status-refused", injected: "fill-status-injected" };
+const FAILURE_SWATCH: Record<(typeof FAILURES)[number], string> = { throttled: "bg-status-throttled", server: "bg-status-server", client: "bg-status-client", transport: "bg-status-refused", injected: "bg-status-injected" };
 
 
 /** What the failures chart's colors stand for: the classes the run had, each with its count, and its retries. */

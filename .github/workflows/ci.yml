@@ -70,7 +70,7 @@ jobs:
         run: python3 scripts/fixtures.py --check
       - run: cd app && nsh check
       - name: Tables fit where they are shown; every word in every language
-        run: python3 scripts/lint-layout.py && python3 scripts/lint-kit.py && python3 scripts/check-locales.py && python3 scripts/lint-charts.py
+        run: python3 scripts/lint-layout.py && python3 scripts/lint-kit.py && python3 scripts/check-locales.py && python3 scripts/lint-charts.py && python3 scripts/lint-palette.py
       - name: The README's pictures are there; the action named at this major
         run: python3 scripts/check-readme-images.py
       - name: nsh build reports no warnings

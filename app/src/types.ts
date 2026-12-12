@@ -702,13 +702,35 @@ export interface Limit {
   wallMs: number;
   second?: string;
   why?: "untimed" | "nothing";
+  /** The run's time by what it went to, in ms: they add up to `wallMs`. */
+  parts?: Parts;
   phrases: Phrase[];
   text: string;
 }
 
-/** Where the slowest requests' time went. */
+/** Where a run's time went, in ms (crates/analysis/src/depth.rs's `Parts`): the program's own (none in flight),
+ * waiting for first bytes, moving bodies, throttled, failed. */
+export interface Parts {
+  programMs: number;
+  firstByteMs: number;
+  transferMs: number;
+  throttledMs: number;
+  failedMs: number;
+}
+
+/** Where the slowest requests' time went: the slowest hundredth (5 at least), each one's own time split. */
 export interface Tail {
   requests: number;
+  /** The fastest of them, and the run's median beside them. */
+  thresholdMs?: number;
+  medianMs?: number;
+  /** Their time added up, and its parts (`unsplitMs`: of requests that went well whose first byte is not recorded). */
+  ms?: number;
+  firstByteMs?: number;
+  transferMs?: number;
+  failedMs?: number;
+  unsplitMs?: number;
+  newConnections?: number;
   phrases: Phrase[];
   text: string;
 }
@@ -777,7 +799,7 @@ export interface Profile {
   binMs: number;
   /** Each slice's requests by outcome, and its money: what its requests cost, its bytes out as egress (none when
    * free; when not known, what it would be) and what it wrote and the run left stored, a month (absent in older runs). */
-  rate: { tMs: number; ok: number; miss: number; client: number; server: number; p50Ms: number; p95Ms: number; p99Ms: number; throttled: number; bytesUp?: number; bytesDown?: number; requestsCost?: number; transferCost?: number; storageCost?: number }[];
+  rate: { tMs: number; ok: number; miss: number; client: number; server: number; p50Ms: number; p95Ms: number; p99Ms: number; throttled: number; bytesUp?: number; bytesDown?: number; requestsCost?: number; transferCost?: number; storageCost?: number; /** how many were in flight on average over the slice (37.0) */ meanInFlight?: number }[];
   inFlight: { tMs: number; n: number }[];
   samples: { id: number; group: number; ms: number; tMs: number; status?: number | null; bytes?: number }[];
   /** The latencies over time, every request counted: a slice, a bucket on a log scale (three a decade: bucket `b`
@@ -1001,6 +1023,8 @@ export interface RunChange {
   latency?: [{ leMs: number | null; n: number }[], { leMs: number | null; n: number }[]];
   /** The busiest prefixes of either run, each run's requests to them. */
   prefixes?: { prefix: string; requests: [number, number] }[];
+  /** Where each run's time went, the earlier's first (37.0); absent when either's times are not known. */
+  limit?: [Parts, Parts];
 }
 
 /** Requests not sent and time not waited. */

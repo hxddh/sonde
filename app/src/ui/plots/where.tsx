@@ -352,13 +352,14 @@ export function CostBy(props: { signals: Signals; max?: number }) {
 
 // --- what the run cost, over time ------------------------------------------------------
 
-/** What the run cost over time, slice by slice: its requests, its bytes out as egress (what they would be, when
- * where they were read from is not known) and what it wrote and left stored, a month — stacked in that order. */
+/** What the run cost over time, slice by slice: what it spent, its requests and its bytes out as egress, stacked —
+ * egress drawn quiet where it is what it would be (where they were read from is not known). What it wrote and left
+ * stored is money a month, not money spent: said in the sentence and the tooltip, never stacked on the rest (D-623). */
 export function CostOverTime(props: { profile: Profile; range?: [number, number] | null; focus?: Focus }) {
   const p = () => props.profile;
   const currency = () => p().cost.currency;
   const rows = () => stretch(costTimeRows(p()), props.range);
-  const total = (r: { requests: number; transfer: number; storage: number }) => r.requests + r.transfer + r.storage;
+  const total = (r: { requests: number; transfer: number }) => r.requests + r.transfer;
   const top = () => Math.max(1e-9, ...rows().map(total)) * HEADROOM.plot;
   const hovered = signal<number | null>(null);
   const label = () => costTimeSaid(p(), props.range);
@@ -369,6 +370,7 @@ export function CostOverTime(props: { profile: Profile; range?: [number, number]
   };
   const focused = () => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null);
   return (
+    // (a stretch that only left bytes stored spent nothing in it: said so in the chart's room)
     <If when={rows().some((r) => total(r) > 0)} else={<NoneInStretch />}>
       <Plot
         testID="cost-over-time"
@@ -390,10 +392,9 @@ export function CostOverTime(props: { profile: Profile; range?: [number, number]
         class={`${TICK_ROOM} ${PLOT} w-full`}
       >
         <Grid y={[0]} class={GRID} />
-        {/* one stem per slice: its requests, then its bytes out, then what it left stored */}
+        {/* one stem per slice: its requests, then its bytes out (quiet where it is what egress would be) */}
         <Bar value="requests" stack="cost" class="fill-chart-1" inactiveOpacity={INACTIVE} />
-        <Bar value="transfer" stack="cost" class="fill-chart-4" inactiveOpacity={INACTIVE} />
-        <Bar value="storage" stack="cost" class="fill-chart-2" cornerRadii={TIP.up} inactiveOpacity={INACTIVE} />
+        <Bar value="transfer" stack="cost" class={egressIf(p()) ? "fill-chart-4/40" : "fill-chart-4"} cornerRadii={TIP.up} inactiveOpacity={INACTIVE} />
         <Rule value={(_, i) => (i === focused() ? top() : (undefined as unknown as number))} base={0} class={FOCUS_RULE} />
         <TimeAxis domain={[rows()[0]?.tMs ?? 0, (rows()[rows().length - 1]?.tMs ?? 0) + p().binMs]} slices={rows().length} />
         <ValueAxis peak={top() / HEADROOM.plot} say={money} />
@@ -402,8 +403,10 @@ export function CostOverTime(props: { profile: Profile; range?: [number, number]
   );
 }
 
+/** Whether the run's egress is what it would be: where its bytes were read from is not known. */
+const egressIf = (p: Profile) => p.cost.transfer?.egress === "unknown";
 /** What the run's bytes out are named: egress when charged, egress if read from outside the region when not known. */
-const transferKey = (p: Profile) => (p.cost.transfer?.egress === "unknown" ? "costTime.transferIf" : "costTime.transfer");
+const transferKey = (p: Profile) => (egressIf(p) ? "costTime.transferIf" : "costTime.transfer");
 
 /** What the cost chart draws: each part there is. */
 export function costTimeLegend(p: Profile): LegendItem[] {
@@ -411,7 +414,6 @@ export function costTimeLegend(p: Profile): LegendItem[] {
   const any = (k: "requests" | "transfer" | "storage") => rows.some((r) => r[k] > 0);
   return [
     ...(any("requests") ? [{ label: t("costTime.requests"), swatch: "bg-chart-1" }] : []),
-    ...(any("transfer") ? [{ label: t(transferKey(p)), swatch: "bg-chart-4" }] : []),
-    ...(any("storage") ? [{ label: t("costTime.storage"), swatch: "bg-chart-2" }] : []),
+    ...(any("transfer") ? [{ label: t(transferKey(p)), swatch: egressIf(p) ? "bg-chart-4/40" : "bg-chart-4" }] : []),
   ];
 }
