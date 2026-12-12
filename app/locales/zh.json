@@ -1139,6 +1139,7 @@
  "phrase.paimon.hint": "更新提示文件 %{file}",
  "phrase.delta.checkpoint": "写入 checkpoint",
  "phrase.delta.last": "更新 _last_checkpoint",
+ "phrase.delta.staged": "提交 %{n} 已暂存，等待目录接受",
  "phrase.step.other": "%{op} %{key}",
  "phrase.step.files": " · %{n} 个文件 (%{size})",
  "phrase.after.listing": "先列出了 %{dir}/",

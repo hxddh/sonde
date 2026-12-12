@@ -1139,6 +1139,7 @@
  "phrase.paimon.hint": "%{file} hint updated",
  "phrase.delta.checkpoint": "checkpoint written",
  "phrase.delta.last": "_last_checkpoint updated",
+ "phrase.delta.staged": "commit %{n} staged for the catalog",
  "phrase.step.other": "%{op} %{key}",
  "phrase.step.files": " · %{n} file%{s} (%{size})",
  "phrase.after.listing": "after listing %{dir}/",
