@@ -81,8 +81,8 @@ public final class Caller implements ExecutionInterceptor {
     }
 
     // the first frame of the program's own code, as its source file under its
-    // package; then " < " and the own frame that called it when that one is in
-    // another file (a wrapper's caller)
+    // package; then " < " and the first own frame further out in another file
+    // (a wrapper's caller, past the wrapper's own helpers)
     static String place() {
         StackTraceElement first = null;
         for (StackTraceElement f : new Throwable().getStackTrace()) {
@@ -93,7 +93,9 @@ public final class Caller implements ExecutionInterceptor {
                 first = f;
                 continue;
             }
-            return fileOf(f).equals(fileOf(first)) ? shown(first) : shown(first) + " < " + shown(f);
+            if (!fileOf(f).equals(fileOf(first))) {
+                return shown(first) + " < " + shown(f);
+            }
         }
         return first == null ? null : shown(first);
     }

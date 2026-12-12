@@ -4,8 +4,8 @@
 // the app's "Name the code", only then. For the AWS SDK for JavaScript v3 it adds one
 // header to each request to sonde, before it is signed: x-sonde-caller:
 // <file>:<line> <function>, the first frame of the program's own code (not
-// Node's, not an installed package's), then ` < ` and the own frame that
-// called it when that one is in another file. sonde reads it and never forwards it
+// Node's, not an installed package's), then ` < ` and the first own frame
+// further out in another file. sonde reads it and never forwards it
 // to the store. A program in CommonJS (require) or in ES modules (import) is
 // named; nothing else changes, and nothing here may stop the program.
 "use strict";
@@ -54,8 +54,9 @@
     return `${shown}:${f.line} ${fn}`.replace(/[^\x20-\x7e]/g, "?").slice(0, 200);
   }
 
-  // the first frame of the program's own code, then ` < ` and the own frame
-  // that called it when that one is in another file (a wrapper's caller)
+  // the first frame of the program's own code, then ` < ` and the first own
+  // frame further out in another file (a wrapper's caller, past the
+  // wrapper's own helpers)
   function place() {
     const lines = String(new Error().stack || "").split("\n").slice(1);
     let first = null;
@@ -66,7 +67,7 @@
         first = f;
         continue;
       }
-      return f.file !== first.file ? `${shownOf(first)} < ${shownOf(f)}` : shownOf(first);
+      if (f.file !== first.file) return `${shownOf(first)} < ${shownOf(f)}`;
     }
     return first ? shownOf(first) : null;
   }
