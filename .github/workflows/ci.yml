@@ -12,10 +12,24 @@ name: CI
 # ui-perf, the macOS and Windows UI tests) run on the nightly and by hand, and
 # inform; so does the tour (its pictures are a record, not a gate), on main's
 # pushes too. A Dependabot update's run is a pull request's like any other.
+#
+# The Actions cache (10 GB for the repository, the least recently used evicted past it) is kept for what pull
+# requests read, which only main's runs save: Linux's app (~1.2 GB), debug (~0.5), lint (~0.4), release (~0.35),
+# msrv, integration, the Linux CLI and app builds (build.yml), nsh, and the SDKs' pip, npm, Go and Maven caches:
+# about 5 GB. What only main's pushes build and a release waits for (the macOS and Windows unit tests, the macOS
+# and Windows app packages) keeps its own, about 3 GB more; the CLI's other four targets build cold. Nothing the
+# nightly alone runs saves one: the macOS and Windows app caches (2 to 3 GB each) it saved pushed Linux's out within
+# a day, and every pull request built cold (36.0.0: ui (linux) 33-41 min, against 19 warm). The weekly fuzz keeps
+# one for its ten targets (fuzz.yml). Each key is saved by one job; a key already there is not saved again. That
+# leaves room for one generation more while Cargo.lock or Rust moves (the old keys, no longer read, go first).
+# (Sizes as 36.0.0's logs said them; Settings › Actions › Caches has them now.)
 on:
   pull_request:
   push:
     branches: [main]
+  # (GitHub starts scheduled runs late when it is loaded: 9 to 16 hours, in December 2026, for every scheduled
+  # workflow of this repository, action-live's and fuzz's too. Not the cron's doing, nor a queue of ours: each run
+  # is created that late, and the nightly's concurrency group is its own run's.)
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -48,7 +62,7 @@ jobs:
       - uses: ./.github/actions/nsh
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with: { tool: cargo-shear@1.14.1 }
       - name: No unused dependencies
         run: cargo shear
@@ -111,7 +125,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, windows-latest]
+        # (Windows pinned, not -latest: a label that moves to a new image moves Native Shell's build with it unannounced)
+        os: [macos-26, windows-2025]
     name: unit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -275,8 +290,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
-        with: { tool: cargo-deny@0.22.1 }
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with: { tool: cargo-deny@0.22.3 }
       - name: Licences, sources and bans (deny.toml)
         run: cargo deny --locked check licenses bans sources
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -296,8 +311,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
-        with: { tool: cargo-deny@0.22.1 }
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with: { tool: cargo-deny@0.22.3 }
       - name: Advisories (deny.toml)
         run: cargo deny --locked check advisories
 
@@ -410,11 +425,16 @@ jobs:
   ui:
     # the app's tests, headless (scripts/ui-tests.sh), on Linux: every change, and a release is held by them. Among
     # them the layout tests (tests/layout.test.tsx): the tour's every stop, wide and least, English and Chinese, held
-    # to fit (in the window, no text cut that is not marked to be, no buttons over each other, charts with room)
-    name: ui (linux)
+    # to fit (in the window, no text cut that is not marked to be, no buttons over each other, charts with room).
+    # On three runners side by side, each a part of scripts/ui-tests.sh on the same warm cache: the pull request's
+    # longest path (33-41 minutes in one job in 36.0.0) is its longest part. Each part is decisive.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [desktop, screens run, layout viewer]
+    name: ui (linux, ${{ matrix.part }})
     runs-on: ubuntu-24.04
-    # (a test that hangs fails the job, not the hours after it: the app's build and its tests took about 15 minutes
-    # before the layout tests' four tours)
+    # (a test that hangs fails the job, not the hours after it)
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -422,10 +442,12 @@ jobs:
       # the app's crate (app/.nsh/rust) is written by nsh as it builds: made
       # first, so that the key is the same at every restore
       - run: mkdir -p app/.nsh/rust
+      # (one part saves it, on main: each builds the same runner; three saves of one key would race)
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { shared-key: app, save-if: "${{ github.ref == 'refs/heads/main' }}", workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
+        with: { shared-key: app, save-if: "${{ github.ref == 'refs/heads/main' && matrix.part == 'desktop' }}", workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
       - uses: ./.github/actions/nsh
-      - run: scripts/ui-tests.sh
+      - env: { PART: "${{ matrix.part }}" }
+        run: read -ra parts <<<"$PART" && scripts/ui-tests.sh "${parts[@]}"
 
   ui-desktops:
     # the app's tests on macOS and Windows: the nightly and by hand (on any branch: Actions › CI › Run workflow),
@@ -437,21 +459,19 @@ jobs:
       matrix:
         include:
           - { os: macos-26, name: macos }
-          - { os: windows-latest, name: windows }
+          - { os: windows-2025, name: windows }
     name: ui (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # (their app is built cold each night, its cache not kept: above)
+    timeout-minutes: 90
     # (Git's bash on Windows, as the tour's job)
     defaults:
       run: { shell: bash }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      - run: mkdir -p app/.nsh/rust
-      # as ui keeps it on Linux, and saves it for the tours, its build done whatever its tests say (the tours' first
-      # part saved it once, and never did on Windows, cut off by its timeout each night: every tour built cold)
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { shared-key: app, save-if: "${{ github.ref == 'refs/heads/main' }}", cache-on-failure: true, workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
+      # (no Rust cache: the app is built cold. Its macOS and Windows caches, 2 to 3 GB each and read by the nightly
+      # alone, evicted the Linux ones pull requests read: the top of this file. nsh is kept: .github/actions/nsh)
       - uses: ./.github/actions/nsh
       - run: scripts/ui-tests.sh
 
@@ -516,22 +536,19 @@ jobs:
         include:
           - { os: macos-26, name: macos, part: "1", filter: part 1 }
           - { os: macos-26, name: macos, part: "2", filter: part 2 }
-          - { os: windows-latest, name: windows, part: "1", filter: part 1 }
-          - { os: windows-latest, name: windows, part: "2", filter: part 2 }
+          - { os: windows-2025, name: windows, part: "1", filter: part 1 }
+          - { os: windows-2025, name: windows, part: "2", filter: part 2 }
     name: shots (${{ matrix.name }}, ${{ matrix.part }})
     runs-on: ${{ matrix.os }}
-    # (a half takes nearly five minutes on macOS, its build aside; Windows' cold build alone took 22)
-    timeout-minutes: 60
+    # (a half takes nearly five minutes on macOS, its build aside; Windows' cold build alone took 22, and it is
+    # built cold each night: its cache is not kept)
+    timeout-minutes: 90
     defaults:
       run: { shell: bash }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      # as ui keeps it: read (ui-desktops saves it), and saved here only when there was none to read, by the
-      # first part, whatever its tour says
-      - run: mkdir -p app/.nsh/rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { shared-key: app, save-if: "${{ github.ref == 'refs/heads/main' && matrix.part == '1' }}", cache-on-failure: true, workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
+      # (no Rust cache, as ui-desktops)
       - uses: ./.github/actions/nsh
       - name: Screenshots
         # the macOS runner's screen is 1024×768 (a menu bar above): a larger
@@ -618,7 +635,8 @@ jobs:
     # What holds a release, said here and nowhere else: the jobs it needs (scripts/decisive-jobs.py reads them for
     # scripts/release-wait.sh, which takes main's run of a commit once this job is green, its other jobs at work or
     # not). It ends once every job it needs has, and is green only when each is green, or skipped on a pull request
-    # by design (unit-desktops runs on main's pushes, the nightly and by hand). A job not named here informs.
+    # by design (unit-desktops runs on main's pushes, the nightly and by hand). A job not named here informs. A
+    # matrix's every row is needed: `ui` is its three parts.
     needs: [lint, msrv, unit, unit-desktops, fixes, budgets, supply, action, integration, record, ui, build]
     if: ${{ always() }}
     runs-on: ubuntu-24.04

@@ -7,7 +7,7 @@
 // of tests/fixtures/runs, which the scripts put in its data folder.
 
 import type { App } from "nsh/test";
-import { reach } from "./helpers";
+import { reach, slow } from "./helpers";
 
 /** The tour's program in the shell Run starts it in: sh, or cmd.exe on
  * Windows. The recording endpoint is in AWS_ENDPOINT_URL either way. */
@@ -206,6 +206,9 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     await stops.hold();
     await go("runs");
     if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
+    // (the list has rows before it is scrolled: one still being read is "0 of 0" to scroll, and the walk down it would
+    // end at once with no row found; 36.0.0's layout wide-en failed so)
+    await app.waitFor("id:run-0", { timeout: slow(15000) });
     const label = `text:${name}`;
     for (let n = 0; n < 30 && !app.shows(`id:run-list >> ${label}`); n++) await scroll(app, "id:run-list", 800);
     await scroll(app, "id:run-list", 800);
@@ -319,7 +322,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     throw new Error("the tour's program reached no store in either shell's form: the run has no requests to show");
   });
   // the run's own view, ended with a finding: on its operations, as Stop opens one (its output a tab away)
-  await app.waitFor("id:observations", { timeout: 10000 });
+  await app.waitFor("id:observations", { timeout: slow(10000) });
   await stops.at("02b-ran", { charts: true });
   // run again from the command bar, the program fixed meanwhile (its config not read again):
   // what changed since the run before, the finding fixed with what it saved
@@ -537,7 +540,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await fixture();
   if (app.shows("id:since-run")) await app.press("id:since-run");
   else await app.press("id:run-pane-mode-runs");
-  await app.waitFor("id:history-pane", { timeout: 10000 });
+  await app.waitFor("id:history-pane", { timeout: slow(10000) });
   await app.waitFor("id:run-change", { timeout: 10000 });
   // (the two runs' profiles arrive after the change: a picture taken at once showed the charts empty)
   await app.waitFor("id:compare-by-kind", { timeout: 10000 });
