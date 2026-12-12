@@ -735,6 +735,12 @@ impl Probe for ExpressRename {
                 Judgement::say(Verdict::Fail, ph!("judge.express.rename.fail"), s)
             };
         }
+        // said done, but the source is still there and the new key empty: the
+        // store took it as a plain write and ignored the rename (a general
+        // purpose bucket that does not know `renameObject`)
+        if source.ok() && renamed.header("content-length") == Some("0") {
+            return Judgement::say(Verdict::Unsupported, ph!("judge.express.rename.ignored"), s);
+        }
         // said renamed: the source gone, the object at its new key
         if !source.is(404) || renamed.header("content-length") != Some("8") {
             return Judgement::say(Verdict::Fail, ph!("judge.express.rename.fail"), s);

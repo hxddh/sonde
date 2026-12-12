@@ -1418,6 +1418,7 @@
  "core.judge.express.append.fail.2": "the header was ignored: the append replaced the object",
  "core.judge.express.append.differs": "object length %{other} after the appends",
  "core.judge.express.rename.unsupported": "no rename: %{p1}",
+ "core.judge.express.rename.ignored": "the store ignored the rename: it answered as a plain write and left an empty object at the new key",
  "core.judge.express.rename.pass": "renamed in one step; a taken key refused with If-None-Match",
  "core.judge.express.rename.fail": "said renamed, but the source is still there or the new key does not hold it",
  "core.judge.express.rename.fail.2": "If-None-Match: * did not stop a rename onto a taken key",

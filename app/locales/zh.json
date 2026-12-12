@@ -1418,6 +1418,7 @@
  "core.judge.express.append.fail.2": "请求头被忽略：追加替换了整个对象",
  "core.judge.express.append.differs": "追加之后对象长度为 %{other}",
  "core.judge.express.rename.unsupported": "不支持重命名：%{p1}",
+ "core.judge.express.rename.ignored": "存储忽略了重命名：按普通写入应答，在新键上留下了一个空对象",
  "core.judge.express.rename.pass": "一步完成重命名；带 If-None-Match 时已被占用的键被拒绝",
  "core.judge.express.rename.fail": "回答已重命名，但源对象仍在，或新键上没有它",
  "core.judge.express.rename.fail.2": "If-None-Match: * 没能阻止重命名到已被占用的键",
