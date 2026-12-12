@@ -2,6 +2,222 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [37.0.0] - 2026-12-13
+
+Verdicts and findings that hold still: timing, another checkout's run or a cold start no longer moves a verdict, and
+`check` gates CI out of the box. S3's GetPart, OpenTelemetry's stable RPC conventions and Delta 4's and Iceberg v3's
+files are read, and the probes run on Ceph Tentacle. Charts say where a run's time went and what each fix saves, and
+draw only what was measured. The app is native, quiet and fast: menus made of its commands, nothing moving at
+launch, a run of 100,000 operations scrolled with less work. CI keeps its cache for pull requests and splits the
+app's Linux tests in three; glibc releases build in a container. A major: [contract](docs/contract.md#breaks).
+
+### Changed
+
+What breaks, and why this is a major:
+
+- **`check` gates CI out of the box.** `check --init` writes `max-requests` and `max-errors` (the run's, or its
+  baseline's) beside `baseline = "auto"`, so a CI job, whose new data folder has no baseline, is still held to a
+  limit. With nothing to check (`auto` with no baseline set, and no limit) `check` exits 64, naming `check --init` and
+  `--baseline`, as `--baseline none` did; it, and the Action, no longer pass in silence. An empty `[check.findings]`
+  knows no finding: any fails.
+- **Verdicts that hold still**: a finding's count alone (more polls in as many requests) moves no verdict; `more` is
+  worse and `less` better only when the run's requests moved the same way. A run of another program, or of a changed
+  command (in `check` too), is `unclear`. The noise band and one run's room use `sonde.toml`'s `tolerance` wherever a
+  verdict is made (`run`, `show`, `check`).
+- **The run before** is the one `run --since RUN` names, else the program's newest run recorded in the same folder
+  (another checkout's runs of `etl.py` are not this one's), and the noise band is that folder's. `since.previous` is
+  an absolute path; `verify` names the run with `--since`.
+- **Compared time** (`since.change.wallMs`, `check`'s `run.wallMs`) is from the first request to the program's end:
+  an interpreter's or a hook's cold start no longer reads as the program getting slower or faster.
+- **`show -f json`**: a diagnosis always has `savesMs`, `savesCost` and `savesRequests` (0 too), and each member
+  `at` (null when not known).
+- **S3 GetPart** (`GET /key?part&partNumber=N&uploadId=X`, November 2026) is `GetPart`, not `ListParts`: a read whose
+  bytes count as a GET's (transfer rate, price class, an upload's requests). A scenario's `on` and an SDK's
+  `x-id=GetPart` name it; a HEAD is no longer paired with a GET across it (`obs.headget`).
+- **`sse-c` probe**: a bucket that blocks SSE-C writes (403 while a plain write goes through; S3's default for new
+  general purpose buckets since April 2026) is `skipped`, said as the bucket's setting (`BlockedEncryptionTypes` when
+  readable), not an error.
+
+And:
+
+- **`obs.checksum`** is about uploads only (`PutObject`, `UploadPart`, `CompleteMultipartUpload`, a POST): a
+  `DeleteObjects` or a bucket's configuration a store refused is not the SDK's checksum.
+- **OpenTelemetry import by the stable RPC conventions** (semconv 1.39+, `OTEL_SEMCONV_STABILITY_OPT_IN=rpc`), where
+  such a trace imported nothing: a span is an S3 call with `rpc.system.name` (or `rpc.system`) `aws-api` and S3 named
+  by `rpc.service`, a qualified `rpc.method`, the span's name or `aws.s3.bucket`; `aws.extended_request_id` is the
+  request's `x-amz-id-2`. A trace of no S3 call says how many spans it left out, and why.
+- **s3a directory markers**: the finding and its fix say `fs.s3a.directory.marker.retention=keep` is the
+  default from Hadoop 3.4.0.
+- **`check --init` and the app's CI step** give the command as typed (`ROWS=1000` is no secret); `verify` names
+  sonde by its path when `sonde` is not on `PATH`.
+- **The app's menus are its commands**: a run's commands are one list for its `⋯`, the palette's "This run" and a
+  new **Run** menu (Buckets' in a **Buckets** menu; behind ☰/`⋯` on Windows and Linux); every shortcut the palette
+  shows is a menu item.
+- **The app, native and quiet**: controls no longer shrink when pressed on the desktops, and on macOS rows do not
+  light up under the pointer; the window's title is the run or bucket it shows; no menu-bar item on macOS while at
+  work (the Dock shows it). Activity says "under 1 s", not "3.0 ms".
+- **The app, faster**: the first runs list is read on a thread of its own while the app's script is evaluated, then
+  read once per change for every view; an operation's row is formatted once, when first shown.
+- **Charts**: a palette told apart under every colour blindness in light and dark (`chart-2`, `chart-3`, the outcome
+  colours; throttled its own `status-throttled`; Capacity's categories four colours, not five). Cost over time stacks
+  requests and bytes out only (storage, a price a month, is said). The kinds over time and the scatter share the
+  pane's moment; lanes and the scatter say when they are a sample.
+- **CI**: the app's Linux tests in three decisive parts side by side (`scripts/ui-tests.sh` takes the parts); the
+  10 GB cache kept for what pull requests read (no nightly macOS and Windows app caches, one fuzz cache); nsh, when
+  evicted, from main's artifact of the same commit; `windows-2025`; Dependabot no longer updates `fuzz/`.
+- **Release builds**: the glibc CLI builds run in an Ubuntu 22.04 container on 24.04 runners (glibc 2.35 still the
+  floor, checked on the binary), as ubuntu-22.04 runners end in April 2027. A failed provenance attestation is retried
+  once before anything is published. Windows signing uses `azure/artifact-signing-action`.
+- **Integration tests on Ceph Tentacle (20.2.5)**, from Ceph's own image (Squid is past its end of life). It passes
+  conditional PUTs, completes and deletes, duplicate completes, full-object CRCs, SHA-1 and SHA-256 composites and
+  presign expiry.
+- **Dependencies**: rustls 0.23.49 (post-quantum key shares by default), tokio 1.54.2, aws-lc-rs 1.20.0, chrono
+  0.4.46; cargo-deny 0.22.3.
+
+### Added
+
+- **`run --since RUN`**: the run this one is compared with (a run's file, or a name in the runs folder); not with
+  `--trial`, `--fault` or `--listen` (64).
+- **A run whose every request failed says why** in its limit: no such bucket (`NoSuchBucket`; on the demo store, its
+  buckets named), or each request's status and code.
+- **Where did the time go**, first on the Time pane: the run's time and its slowest requests', each a bar split into
+  its parts (the program's own, first bytes, transfer, throttled, failed). **Compare** draws both runs' parts on one
+  scale; `since.change.limit` holds them in `show -f json` and `check -f json`, when both runs' times are known.
+- **What each fix saves**: a bar per diagnosis and one for all, in one measure (time, else money, else requests), a
+  time held within its modelled range (a whisker).
+- **More at once, more done?** A dot a slice, mean in flight against what the slice got done a second, said as rising
+  or flat from about N at once. A sampled scatter rings its 400 slowest requests.
+- **Probes** (54, 52 run): `mpu.get-part` (a part of an upload in progress, whole, a range, a missing part) and
+  `express.rename` (RenameObject on S3 Express One Zone, and `If-None-Match: *` onto a taken key; a store that
+  answers it as a plain write is unsupported). The demo store reads parts of uploads in progress and refuses a rename
+  (501) where it wrote an empty object.
+- **Delta and Iceberg files**: Delta's version checksums, log compaction, V2 checkpoint sidecars, catalog-managed
+  tables' staged commits ("commit N staged for the catalog") and deletion vectors; Iceberg's Puffin statistics and v3
+  deletion vectors. They count toward their table's format.
+- **The app**: File › Close Window (⌘W, Ctrl+W); Edit › Find (⌘F: the place's filter, else the palette); a Help menu
+  (the documentation, Report an Issue…; About sonde on Windows and Linux); Show in Finder / Explorer / Files for a run.
+- **Tests**: a performance test of a run of 100,000 operations (`scripts/ui-tests.sh perf`);
+  `scripts/lint-palette.py` (in `check.sh quick` and CI) holds every set of colours drawn together apart.
+
+### Fixed
+
+- **`obs.rmw`**: one writer reading twice then writing (GET, GET, PUT, one after another) is a note, not a warning for
+  interleaved reads; interleaved is reads overlapping in time, a read written back twice, or a write sent before its
+  read ended. A writer is its SDK by product and version, without its `m/` feature tokens; reads from two lines of
+  code are not two writers.
+- **`obs.serial`**: a loop already sending 8 or more at once somewhere in the run is no finding; each chain's saving
+  is its own (the slowest no longer sets the others'); a place with a space in its path is one place.
+- **A trial** of a program whose every key named its clean run (`clean`, by chance) refused each write under the
+  fault, so a normal program broke under every scenario, sonde's doing. Its writes go through, and a note says so.
+- **Typed commands**: one with a literal `…` of its own runs again; a failed write of `.commands.jsonl` warns and keeps
+  the run; a deleted run's typed command is removed.
+- **Which code sent a request**: Python's, Node's and Java's hooks walk to the program's first frame in another file
+  than the client's wrapper, so a helper module (`storage.py` around boto3) names its caller's line.
+- **Wording**: "other 0 requests" is no longer said in a plan; hints never say a bare `sonde run -- cmd` (`--demo` or
+  `-e NAME`); exit 5 is said one way in `--help` and the docs; the store picker no longer mentions layouts.
+- **Charts**: a line over time breaks at slices with no requests (latency, the kinds over time, a trial against its
+  clean run), a slice alone a dot; latency's sentence for screen readers says the stretch shown.
+- **The app**: ⌘W did nothing; a hidden sidebar flashed at launch and a dragged split came back at its default width
+  for a frame; a column of figures ended its title short of its figures; a run's figures line stood 4 pt to the right;
+  an error toast woke the app 20 times a second until closed.
+- **Flaky app tests**: the `-o follow` tests no longer wait on a background writer (one Linux UI run in five failed);
+  lists are scrolled once their first row is there; waits that failed on slow macOS and Windows runners scale with
+  the machine.
+
+### 中文
+
+不再摇摆的判定与发现：计时波动、另一个检出目录的运行或冷启动都不再改变判定，`check` 开箱即可把关 CI。sonde 能读懂 S3 的
+GetPart、OpenTelemetry 的稳定 RPC 约定以及 Delta 4 与 Iceberg v3 的文件，探测在 Ceph Tentacle 上运行。图表说明运行的时间花在
+哪里、每项修复能省多少，并且只画测得的内容。应用更原生、更安静、更快：菜单由命令构成，启动时界面不跳动，100,000 个操作的运行
+滚动时工作更少。CI 的缓存留给拉取请求，应用的 Linux 测试拆成三部分；glibc 版本在容器中构建。这是一个大版本：
+[契约](docs/contract.md#breaks)。
+
+- 变更（不兼容）：`check` 开箱即可把关 CI。`check --init` 在 `baseline = "auto"` 旁写入 `max-requests` 和 `max-errors`（本次
+  运行的，或其基线的），数据文件夹每次都是新的、没有基线的 CI 任务也受限制约束。无可检查之物（`auto` 但未设基线，且无限制）
+  时 `check` 以 64 退出，并提示 `check --init` 和 `--baseline`，与 `--baseline none` 一致；它和 Action 都不再静默通过。空的
+  `[check.findings]` 表示已知的发现为零：任何发现都失败。
+- 变更（不兼容）：稳定的判定。只有发现的计数增减（同样多的请求里多了几次轮询）不再改变判定；只有当运行的请求同向变化时，
+  `more` 才算变差、`less` 才算变好。与另一个程序的运行、或命令已改变的运行比较为 `unclear`（`check` 也是如此）。噪声带和
+  单次运行的余量在所有判定处（`run`、`show`、`check`）都使用 `sonde.toml` 的 `tolerance`。
+- 变更（不兼容）：“上一次运行”是 `run --since RUN` 指定的运行，否则是同一文件夹中记录的该程序最新一次运行（另一个检出目录中
+  `etl.py` 的运行不算），噪声带也只取该文件夹的运行。`since.previous` 是绝对路径；`verify` 用 `--since` 指明所比较的运行。
+- 变更（不兼容）：比较的时间（`since.change.wallMs`、`check` 的 `run.wallMs`）从第一个请求算到程序结束：解释器或钩子的冷启动
+  不再被读成程序变慢或变快。
+- 变更（不兼容）：`show -f json` 中诊断总是带有 `savesMs`、`savesCost` 和 `savesRequests`（为 0 也给出），每个成员总是带有
+  `at`（未知时为 null）。
+- 变更（不兼容）：S3 GetPart（`GET /key?part&partNumber=N&uploadId=X`，2026 年 11 月）命名为 `GetPart`，不再是 `ListParts`：
+  一次读取，其字节与 GET 一样计入（传输速率、价格类别、上传的请求）。故障场景的 `on` 和 SDK 的 `x-id=GetPart` 可以指定它；
+  HEAD 不再跨过它与 GET 配对（`obs.headget`）。
+- 变更（不兼容）：`sse-c` 探测：阻止 SSE-C 写入的桶（普通写入成功而 SSE-C 写入返回 403；自 2026 年 4 月起是 S3 新通用桶的默认
+  设置）判为 `skipped`，说明是桶的设置（可读取时由 `BlockedEncryptionTypes` 确认），而不是错误。
+- 变更：`obs.checksum` 只针对上传（`PutObject`、`UploadPart`、`CompleteMultipartUpload`、POST）：存储拒绝的 `DeleteObjects` 或
+  存储桶配置不是 SDK 的校验和。
+- 变更：按稳定 RPC 约定导入 OpenTelemetry（semconv 1.39+，`OTEL_SEMCONV_STABILITY_OPT_IN=rpc`），以前这样的 trace 什么也导入
+  不了：`rpc.system.name`（或 `rpc.system`）为 `aws-api`，并由 `rpc.service`、限定的 `rpc.method`、span 名称或 `aws.s3.bucket`
+  指明 S3 的 span 是一次 S3 调用；`aws.extended_request_id` 即请求的 `x-amz-id-2`。没有任何 S3 调用的 trace 会说明略过了多少个
+  span 及原因。
+- 变更：s3a 目录标记的发现及其修复说明 `fs.s3a.directory.marker.retention=keep` 是 Hadoop 3.4.0 起
+  的默认值。
+- 变更：`check --init` 和应用的 CI 步骤按输入的原样给出命令（`ROWS=1000` 不是机密）；`sonde` 不在 `PATH` 上时，`verify` 以其路径
+  指明 sonde。
+- 变更（应用）：菜单即命令：运行的命令是同一份列表，用于其 `⋯`、命令面板的“此运行”和新增的**运行**菜单（桶的命令在**桶**菜单中；
+  在 Windows 和 Linux 上在 ☰/`⋯` 之后）；命令面板显示的每个快捷键都是菜单项。
+- 变更（应用）：更原生、更安静：桌面上的控件按下时不再缩小，在 macOS 上行不再随指针悬停而高亮；窗口标题是所显示的运行或桶；
+  在 macOS 上工作时不再在菜单栏显示图标（程序坞已显示）。“活动”中显示“不到 1 秒”，而不是“3.0 ms”。
+- 变更（应用）：更快：首次的运行列表在应用脚本求值的同时于单独的线程中读取，之后每次变化只读一次、所有视图共用；操作的行在首次
+  显示时只格式化一次。
+- 变更（图表）：调色板在浅色与深色下对各类色盲都可区分（`chart-2`、`chart-3`、结果颜色；被限流有自己的 `status-throttled`；
+  容量的类别用四种颜色而非五种）。费用随时间只堆叠请求与流出字节（存储是每月价格，另行说明）。按类型随时间图与散点图共享面板的
+  同一时刻；泳道图与散点图在抽样时会说明。
+- 变更（CI）：应用的 Linux 测试拆成三个并行的决定性部分（`scripts/ui-tests.sh` 可指定部分）；10 GB 缓存留给拉取请求要读取的内容
+  （夜间不再保存 macOS 和 Windows 应用缓存，模糊测试只用一个缓存）；nsh 缓存被清出时取 main 对同一提交保留的制品；
+  `windows-2025`；Dependabot 不再更新 `fuzz/`。
+- 变更（发布构建）：glibc 版 CLI 在 Ubuntu 24.04 运行器上的 Ubuntu 22.04 容器内构建（glibc 2.35 仍是下限，按二进制检查），因为
+  ubuntu-22.04 运行器于 2027 年 4 月停用。来源证明失败时在发布任何文件之前重试一次。Windows 签名改用
+  `azure/artifact-signing-action`。
+- 变更（集成测试）：Ceph 改用 Tentacle（20.2.5），取自 Ceph 官方镜像（Squid 已过支持期限）。它通过条件 PUT、完成与删除、重复
+  完成、整对象 CRC、SHA-1 与 SHA-256 组合校验和以及预签名过期。
+- 变更（依赖）：rustls 0.23.49（默认发送后量子密钥份额）、tokio 1.54.2、aws-lc-rs 1.20.0、chrono 0.4.46；cargo-deny 0.22.3。
+- 新增：`run --since RUN`：本次运行与之比较的运行（运行文件，或运行文件夹中的名称）；不能与 `--trial`、`--fault` 或 `--listen`
+  同用（64）。
+- 新增：所有请求都失败的运行会在其限制中说明原因：存储桶不存在（`NoSuchBucket`；在演示存储上列出其存储桶），或各请求的状态和
+  代码。
+- 新增（图表）：**时间花在哪里**，位于「时间」面板之首：运行的时间和最慢请求的时间各为一条横条，分为各部分（程序自身、首字节、
+  传输、被限流、失败）。**对比**在同一刻度上画出两次运行的各部分；`show -f json` 与 `check -f json` 的 `since.change.limit`
+  在两次运行时间均已知时给出它们。
+- 新增（图表）：**每项修复能省多少**：每个诊断一条，另加「全部」一条，用同一种度量（时间，否则金额，再否则请求数），时间不超出其
+  模拟范围（须线）。
+- 新增（图表）：**同时更多，做得更多吗？** 每个时间片一个点：平均在途请求数对应每秒完成量，说明随并发上升，或从约 N 个同时起
+  持平。抽样的散点图圈出最慢的 400 个请求。
+- 新增：探测（共 54 个，运行 52 个）：`mpu.get-part`（进行中上传的一个分片：整个、一段范围、不存在的分片）和 `express.rename`
+  （S3 Express One Zone 上的 RenameObject，以及带 `If-None-Match: *` 重命名到已被占用的键；把它当作普通写入的存储判为不支持）。
+  演示存储可读取进行中上传的分片，并拒绝重命名（501），而不是像以前那样写出空对象。
+- 新增：Delta 和 Iceberg 文件：Delta 的版本校验文件、日志压缩、V2 checkpoint 的 sidecar、由目录管理的表暂存的提交（“提交 N 已
+  暂存，等待目录接受”）和删除向量；Iceberg 的 Puffin 统计文件和 v3 删除向量。它们计入所属表的格式。
+- 新增（应用）：文件 › 关闭窗口（⌘W、Ctrl+W）；编辑 › 查找（⌘F：所在位置的筛选，否则命令面板）；帮助菜单（文档、报告问题…；
+  Windows 和 Linux 上的关于 sonde）；运行的“在访达/资源管理器/文件管理器中显示”。
+- 新增（测试）：100,000 个操作的运行的性能测试（`scripts/ui-tests.sh perf`）；`scripts/lint-palette.py`（纳入 `check.sh quick`
+  与 CI）检查每组同时绘制的颜色可区分。
+- 修复：`obs.rmw`：同一写入方先读两次再写（GET、GET、PUT，依次进行）是提示，不再是交错读取的警告；交错指时间上重叠的读取、同一次
+  读取被写回两次，或在读取结束前发出的写入。写入方按 SDK 的产品和版本识别，不含其 `m/` 特性标记；来自两行代码的读取不算两个
+  写入方。
+- 修复：`obs.serial`：运行中某处已同时发出 8 个或更多请求的循环不再是发现；每条链的节省单独计算（最慢的链不再决定其他链的）；
+  路径中带空格的位置是同一个位置。
+- 修复：试验：程序写入的每个键都带有其干净运行的名称（碰巧为 `clean`）时，故障下的每次写入都被拒绝，正常程序在每个场景下都会
+  出错，这是 sonde 造成的。现在其写入照常进行，并给出提示。
+- 修复：输入的命令：本身带有 `…` 字面量的命令可以再次运行；写入 `.commands.jsonl` 失败时给出警告并保留运行；已删除运行的输入
+  命令会被移除。
+- 修复：哪段代码发出了请求：Python、Node 和 Java 的钩子走到客户端封装所在文件之外的第一帧程序代码，因此辅助模块（封装 boto3 的
+  `storage.py`）指明的是调用者的行。
+- 修复（措辞）：计划中不再出现“其他 0 个请求”；提示不再给出裸的 `sonde run -- cmd`（而是 `--demo` 或 `-e NAME`）；退出码 5 在
+  `--help` 和文档中说法一致；存储选择器不再提及布局。
+- 修复（图表）：随时间的折线在没有请求的时间片处断开（延迟、按类型随时间、试验对比干净运行），单独的时间片画成一个点；延迟图给
+  屏幕阅读器的句子说明所显示的区间。
+- 修复（应用）：⌘W 没有作用；启动时隐藏的侧栏会短暂出现，拖动过的分栏会以默认宽度显示一帧；数字列的标题比数字的末端短；运行的
+  数字行向右偏了 4 pt；错误提示会让应用每秒唤醒 20 次，直到关闭它。
+- 修复：不稳定的应用测试：`-o follow` 测试不再等待后台写入进程（此前每五次 Linux UI 运行就有一次失败）；列表出现第一行后才滚动；
+  在较慢的 macOS 和 Windows 运行器上失败过的等待随机器放宽。
+
 ## [36.0.0] - 2026-12-11
 
 Answers that cannot mislead: what sonde says of a run, and exits with, is what the run shows. A lean agent contract
