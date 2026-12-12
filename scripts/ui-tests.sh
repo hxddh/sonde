@@ -8,8 +8,8 @@
 #   run       tests/run.test.tsx
 #   layout    tests/layout.test.tsx: the tour's every stop held to fit
 #   viewer    the web viewer's (viewer/tests/viewer.test.tsx)
-# `ui-tests.sh perf` runs the performance test alone (100,000 rows loaded and
-# scrolled; CI's nightly run).
+# `ui-tests.sh perf` runs the performance tests alone (100,000 rows loaded and
+# scrolled; a run of 100,000 operations opened and scrolled; CI's nightly run).
 set -eu
 cd "$(dirname "$0")/../app"
 tmp="$(mktemp -d)"
@@ -34,6 +34,8 @@ export AWS_ACCESS_KEY_ID=AKIDSONDEUITEST AWS_SECRET_ACCESS_KEY=sonde-ui-test-sec
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 if [ "${1:-}" = perf ]; then
+  # a run of 100 000 operations in its runs folder (the second test's)
+  python3 tests/fixtures/big.py "$SONDE_DATA_DIR/runs"
   nsh test tests/perf.test.tsx --trace
   exit
 fi
