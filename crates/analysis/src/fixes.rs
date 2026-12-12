@@ -266,7 +266,7 @@ let parts: Vec<Bytes> = ranges.iter().map(|&(a, z)| span.slice((a - start) as us
         )],
         "obs.markers" => vec![f(
             "config",
-            "# keep markers: no delete after each file written beneath one\n# (every client of the bucket marker-aware: Hadoop 3.2.2+ or 3.3.1+)\nspark.hadoop.fs.s3a.directory.marker.retention=keep",
+            "# keep markers: no delete after each file written beneath one (the default from Hadoop 3.4.0;\n# every client of the bucket marker-aware: Hadoop 3.2.2+ or 3.3.1+)\nspark.hadoop.fs.s3a.directory.marker.retention=keep",
         )],
         "obs.listed" => vec![
             f(

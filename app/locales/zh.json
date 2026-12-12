@@ -1163,7 +1163,7 @@
  "phrase.obs.small": "%{n} 个小于 64 KiB 的对象写入 %{prefix}，各用一个 PUT（共 %{size}）：把它们合并成更少、更大的对象",
  "phrase.obs.small.parts": "%{n} 个小于 5 MiB 的文件用分片上传：每个 3 个请求，一个 PUT 就够",
  "phrase.obs.rename": "%{n} 个对象从 _temporary/ 复制出来再删除：靠重命名提交（Hadoop 的 FileOutputCommitter）在 S3 上把每个输出文件又写了一遍；S3A committer 只写一遍",
- "phrase.obs.markers": "写入了 %{n} 个目录标记（名为 …/ 的空对象），删除标记的请求 %{m} 个：s3a 设置 fs.s3a.directory.marker.retention=keep 就会保留它们",
+ "phrase.obs.markers": "写入了 %{n} 个目录标记（名为 …/ 的空对象），删除标记的请求 %{m} 个：s3a 设置 fs.s3a.directory.marker.retention=keep 就会保留它们（Hadoop 3.4.0 起的默认值：删除标记说明 Hadoop 较旧，或设置了 delete）",
  "phrase.obs.hot": "%{key} 被读取了 %{n} 次（占全部请求的 %{pct}%）",
  "phrase.obs.hot.mixed": "%{key} 被读取了 %{reads} 次，并用 HEAD 查看了 %{heads} 次（占全部请求的 %{pct}%）",
  "phrase.obs.hot.head": "%{key} 被 HEAD 询问了 %{n} 次（占全部请求的 %{pct}%），并按范围读取，每次都是同一个对象：保留 HEAD 的回答",

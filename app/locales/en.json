@@ -1163,7 +1163,7 @@
  "phrase.obs.small": "%{n} objects of less than 64 KiB were written to %{prefix}, one PUT each (%{size} in all): write them as fewer, larger objects",
  "phrase.obs.small.parts": "%{n} files under 5 MiB were uploaded as multipart uploads: 3 requests each where one PUT would do",
  "phrase.obs.rename": "%{n} object%{s} copied out of _temporary/ and deleted: a commit by rename (Hadoop's FileOutputCommitter) writes each output file again on S3; an S3A committer writes it once",
- "phrase.obs.markers": "%{n} directory marker%{s} written (empty objects named …/), %{m} delete requests of markers: s3a keeps them with fs.s3a.directory.marker.retention=keep",
+ "phrase.obs.markers": "%{n} directory marker%{s} written (empty objects named …/), %{m} delete requests of markers: s3a keeps them with fs.s3a.directory.marker.retention=keep (the default from Hadoop 3.4.0: deletes of markers say an older Hadoop, or delete set)",
  "phrase.obs.hot": "%{key} was read %{n} times (%{pct}% of all requests)",
  "phrase.obs.hot.mixed": "%{key} was read %{reads} times and checked with HEAD %{heads} times (%{pct}% of all requests)",
  "phrase.obs.hot.head": "%{key} was asked with HEAD %{n} times (%{pct}% of all requests) and read by range, the same object each time: keep what HEAD said",
