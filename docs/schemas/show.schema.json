@@ -1618,6 +1618,19 @@
         },
         "calibration": {
           "$ref": "#/$defs/calibration"
+        },
+        "limit": {
+          "type": "array",
+          "description": "Where each run's time went (37.0), the earlier's first: the program's own, waiting for first bytes, moving bodies, throttled, failed. Absent when either run's times are not known.",
+          "prefixItems": [
+            {
+              "$ref": "#/$defs/parts"
+            },
+            {
+              "$ref": "#/$defs/parts"
+            }
+          ],
+          "items": false
         }
       },
       "required": [
@@ -2404,37 +2417,8 @@
           "description": "With `--all` (36.0: in every output). With `unknown`: the run's times are to the second (an imported log's), or none of its time is accounted for."
         },
         "parts": {
-          "type": "object",
-          "description": "With `--all` (36.0: in every output). The run's time by what it went to, each request's part of the waiting split by what it did.",
-          "properties": {
-            "programMs": {
-              "type": "number",
-              "description": "No request in flight."
-            },
-            "firstByteMs": {
-              "type": "number",
-              "description": "Requests that went well, up to their first byte (all of their time where the run does not say when it came)."
-            },
-            "transferMs": {
-              "type": "number",
-              "description": "Requests that went well, after their first byte."
-            },
-            "throttledMs": {
-              "type": "number",
-              "description": "Requests throttled."
-            },
-            "failedMs": {
-              "type": "number",
-              "description": "Other failed attempts."
-            }
-          },
-          "required": [
-            "programMs",
-            "firstByteMs",
-            "transferMs",
-            "throttledMs",
-            "failedMs"
-          ]
+          "$ref": "#/$defs/parts",
+          "description": "With `--all` (36.0: in every output). The run's time by what it went to, each request's part of the waiting split by what it did."
         },
         "basis": {
           "type": "string",
@@ -2453,6 +2437,39 @@
       "required": [
         "kind",
         "share"
+      ]
+    },
+    "parts": {
+      "type": "object",
+      "description": "Where a run's time went, in ms: each request's part of the waiting split by what it did, and the time with none in flight the program's own. They add up to the run's time.",
+      "properties": {
+        "programMs": {
+          "type": "number",
+          "description": "No request in flight."
+        },
+        "firstByteMs": {
+          "type": "number",
+          "description": "Requests that went well, up to their first byte (all of their time where the run does not say when it came)."
+        },
+        "transferMs": {
+          "type": "number",
+          "description": "Requests that went well, after their first byte."
+        },
+        "throttledMs": {
+          "type": "number",
+          "description": "Requests throttled."
+        },
+        "failedMs": {
+          "type": "number",
+          "description": "Other failed attempts."
+        }
+      },
+      "required": [
+        "programMs",
+        "firstByteMs",
+        "transferMs",
+        "throttledMs",
+        "failedMs"
       ]
     },
     "tail": {

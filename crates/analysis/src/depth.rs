@@ -545,6 +545,26 @@ pub(crate) fn limit(
     })
 }
 
+/// Where a run's time went ([`Limit::parts`]), as [`limit`] reads it from
+/// its records and header: none for a run that sent nothing, or whose
+/// times are not known (an imported log's, to the second). What two runs
+/// compared are split by ([`crate::profile::RunChange::limit`]).
+pub fn parts(
+    records: &[Record],
+    profile: &Profile,
+    header: &crate::run::RunHeader,
+) -> Option<Parts> {
+    if records.is_empty() || header.whole_seconds || !profile.timed {
+        return None;
+    }
+    let summary = crate::summary::summarize_run(records, header);
+    let waits = crate::profile::waits_ms(records);
+    let orders = Orders::of(records);
+    limit(records, &waits, Some(&orders), profile, &summary, header)
+        .filter(|l| l.why.is_none())
+        .map(|l| l.parts)
+}
+
 /// Every request of the run failed: what for, as the store said it (37.0:
 /// nothing said, a program that only met NoSuchBucket had no finding and
 /// no word of why). A bucket not there is named, and on the demo store the

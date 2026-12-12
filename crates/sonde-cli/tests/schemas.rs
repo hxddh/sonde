@@ -788,6 +788,13 @@ async fn every_json_output_is_as_its_schema_says() {
             "{}",
             fixed["since"]
         );
+        // where each run's time went, the earlier's first (37.0): both timed
+        let parts = &fixed["since"]["change"]["limit"];
+        assert!(
+            parts[0]["programMs"].is_number() && parts[1]["firstByteMs"].is_number(),
+            "{}",
+            fixed["since"]
+        );
         holds("show", &fixed);
     }
     // the run tried under a fault, and its program tried before: a verdict
