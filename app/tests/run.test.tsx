@@ -3,9 +3,9 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open } from "./helpers";
+import { elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow } from "./helpers";
 
-// tests whose programs are POSIX shell's own (gzip, flock, nohup; a command shown and scrubbed as sh reads it): skipped,
+// tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
 const posix = sh.cmd ? test.skip : test;
 
@@ -504,7 +504,7 @@ test("a program over its runs: history, a baseline, and the flows of its request
     await runView(app);
   }
   await app.press("id:run-pane-mode-runs");
-  await app.waitFor("id:history-pane", { timeout: 10000 });
+  await app.waitFor("id:history-pane", { timeout: slow(10000) });
   // did it work: against the run before, its charts inline (the same requests: said once, nothing drawn twice)
   expect(app.shows("text:Did it work?")).toBe(true);
   await app.waitFor("id:history-compare", { timeout: 10000 });
@@ -525,7 +525,7 @@ test("a program over its runs: history, a baseline, and the flows of its request
   await app.press("id:run-again");
   await app.waitUntil(() => !app.shows("id:run-0 >> label:Live") && app.shows("id:run-again") && app.enabled("id:run-pane-mode-runs"), { timeout: 30000 });
   await app.press("id:run-pane-mode-runs");
-  await app.waitFor("id:trend-requests", { timeout: 10000 });
+  await app.waitFor("id:trend-requests", { timeout: slow(10000) });
   expect(app.shows("text:/^This command over [3-9] runs$/")).toBe(true);
   expect(app.shows("id:history-range")).toBe(true);
   expect(app.shows("id:history-against")).toBe(true);
@@ -745,7 +745,7 @@ test("the fix loop: a finding fixed by the next run is said fixed, with what it 
   expect(app.shows("label:/^Since the run before: fixed: demo\\/README\\.md was read 10 times.* — [^·]*(attributed|within noise)\\)? · Requests\\s10\\s→\\s1/")).toBe(true);
   // pressed: the run's History, where the two are compared: the finding fixed with its measured saving
   await app.press("id:since-run");
-  await app.waitFor("id:history-pane", { timeout: 10000 });
+  await app.waitFor("id:history-pane", { timeout: slow(10000) });
   await app.waitFor("id:run-change", { timeout: 10000 });
   await app.waitFor("id:compare-finding-0");
   expect(app.shows("id:compare-saved-0")).toBe(true);
@@ -841,7 +841,7 @@ test("the least window keeps what a run is: its command, its headline and its fi
   for (const id of ["rate", "errors", "latency", "bytes", "inFlight"]) expect(app.shows(`id:signal-${id}`)).toBe(true);
   // History too
   await app.press("id:run-pane-mode-runs");
-  await app.waitUntil(() => app.shows("id:history-pane") || app.shows("text:/^One run so far/"), { timeout: 10000 });
+  await app.waitUntil(() => app.shows("id:history-pane") || app.shows("text:/^One run so far/"), { timeout: slow(10000) });
   expect(app.shows("id:run-headline")).toBe(true);
 });
 
@@ -854,7 +854,7 @@ test("a program's newest run past its baseline says so in the sidebar", async ()
   await runCommand(app);
   await runView(app);
   await app.press("id:run-pane-mode-runs");
-  await app.waitFor("id:history-pane", { timeout: 10000 });
+  await app.waitFor("id:history-pane", { timeout: slow(10000) });
   await app.press("id:history-baseline");
   await app.waitFor("label:Clear baseline");
   await place(app, "run");
@@ -1282,11 +1282,11 @@ test("a caller narrows the operations through the one chip: Group by's row, a re
   expect(app.shows("id:record-caller")).toBe(false);
 });
 
-/** A command for the command bar that does what an agent's `sonde run -o` does twice: writes a run outside the runs
- * folder (listed there, `elsewhere`), sends the demo one request so its own run ends and is kept, and `after` seconds
- * later — from a process of its own, the program long ended — writes the file again with the next run, whole (written
- * beside it at once, then moved over it). (A test cannot write files itself.) */
-function followCommand(name: string, first: string, then: string, program: string): string {
+/** A command for the command bar that does the first half of what an agent's `sonde run -o` does twice: writes a run
+ * outside the runs folder (listed there, `elsewhere`), and the next run whole beside it (`.next`), then sends the demo
+ * one request so its own run ends and is kept. The second half, the file written again, is `writeAgain`'s, which the
+ * test calls once the first version is shown. (A test cannot write files itself.) */
+function followCommand(name: string, first: string, then: string): string {
   const lines = (text: string) => text.trimEnd().split("\n").map((l) => `'${l}'`).join(" ");
   const get = "curl -s --aws-sigv4 aws:amz:us-east-1:s3 -u $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY -o /dev/null $AWS_ENDPOINT_URL/demo/README.md";
   return [
@@ -1298,35 +1298,42 @@ function followCommand(name: string, first: string, then: string, program: strin
     // without it can be lost to the app compacting the index meanwhile)
     `l='{"name":"'"$f"'","set":"elsewhere","value":true}' && i="$SONDE_DATA_DIR/runs/.index.jsonl"`,
     `if command -v flock >/dev/null; then flock "$SONDE_DATA_DIR/runs/.index.lock" sh -c 'printf "%s\\n" "$0" >> "$1"' "$l" "$i"; else printf '%s\\n' "$l" >> "$i"; fi`,
-    // written again once the app has read it (the fix loop notes its program's findings as its view is made), not
-    // after a fixed time: a slow machine opens the view later than a fast one (34.8.0: CI's run never saw it moved)
-    // (it leaves a marker of how its wait ended, beside the file, for a test that failed to say: `.read`, the app read
-    // it; `.late`, it never said so and the file was written again at the end of the wait)
-    `(nohup sh -c 'n=0; until grep -q "\\"name\\":\\"$1\\",\\"set\\":\\"findings\\"" "$2" 2>/dev/null || [ $n -ge 240 ]; do sleep 0.5; n=$((n+1)); done; if [ $n -ge 240 ]; then : > "$0.late"; else : > "$0.read"; fi; sleep 3; mv "$0.next" "$0"' "$f" ${program} "$i" </dev/null >/dev/null 2>&1 &)`,
     get,
   ].join(" && ");
 }
 
+/** The agent's second run: the file written again, whole (the next run moved over it, as `sonde run -o` replaces a
+ * file), by a program the app's bridge runs and the test awaits, not the command bar's (which would open its own run
+ * in the pane). Called once the first version is shown, so the order is the test's, not a race: until 36.0.0 a writer
+ * in the background waited for the app to note the run's findings in the index, a side effect it did not always have
+ * in time, and one ui (linux) run in five failed there. */
+async function writeAgain(name: string) {
+  const { api } = await import("../src/native");
+  const at = api.runs.list().find((r) => r.path.endsWith(name))?.path;
+  if (!at) throw new Error(`${name}: not listed`);
+  await api.runs.run(`mv '${at}.next' '${at}'`, null, "demo", "allow", 100, 30, () => {});
+  const left = api.runs.stamp(`${at}.next`);
+  if (left) throw new Error(`${name}: written again, and its next version is still beside it (${left.stamp})`);
+}
+
 /** What a followed run's file stands at, for a test that failed waiting for it to be read again: its version now, the
- * one written beside it (none once it was moved over it), and how the writer's wait ended. */
+ * one written beside it (none once it was moved over it), and what a view reads now. */
 async function followState(name: string): Promise<string> {
   const { api } = await import("../src/native");
   const at = api.runs.list().find((r) => r.path.endsWith(name))?.path;
   if (!at) return `${name}: not listed`;
   const stamp = (p: string) => api.runs.stamp(p)?.stamp ?? "none";
-  const wait = api.runs.stamp(`${at}.read`) ? "read" : api.runs.stamp(`${at}.late`) ? "late" : "waiting";
   let view = "?";
   try {
     view = (await api.runs.view(at)).stamp ?? "none";
   } catch (e) {
     view = `failed: ${e}`;
   }
-  return `file ${stamp(at)} (complete: ${api.runs.stamp(at)?.complete}), next ${stamp(`${at}.next`)}, writer ${wait}, a view read now ${view}`;
+  return `file ${stamp(at)} (complete: ${api.runs.stamp(at)?.complete}), next ${stamp(`${at}.next`)}, a view read now ${view}`;
 }
 
-/** How long a run written again is waited for: what followCommand's writer waits for the app (up to two minutes,
- * 240 looks half a second apart) is most of it on a loaded machine; a run read again in place ends the wait at once. */
-const followed = 150000;
+/** How long a run written again is waited for to be read again: the app's own look at the file, which is seconds. */
+const followed = 30000;
 
 /** Runs `command` from the command bar on the demo, then opens the run it wrote elsewhere, by its program's name. */
 async function openWritten(app: Awaited<ReturnType<typeof demo>>, command: string, program: string) {
@@ -1335,9 +1342,13 @@ async function openWritten(app: Awaited<ReturnType<typeof demo>>, command: strin
   await runView(app);
   await place(app, "runs");
   // (dated months ago, below the day's runs: the tests share one data folder, so the list may need scrolling to it)
+  // (its rows read first: a list still being read has nothing to scroll, "0 of 0")
+  await app.waitFor("id:run-0", { timeout: slow(15000) });
   const row = `id:run-list >> text:${program}`;
   for (let n = 0; n < 30 && !app.shows(row); n++) {
-    await app.scroll("id:run-list", 800);
+    await app.scroll("id:run-list", 800).catch((e: unknown) => {
+      if (!/cannot scroll/.test(String(e))) throw e;
+    });
     // (the rows it brought drawn)
     await app.waitFor(row, { timeout: 100 }).catch(() => {});
   }
@@ -1347,11 +1358,13 @@ async function openWritten(app: Awaited<ReturnType<typeof demo>>, command: strin
 
 posix("a run another program writes with -o is followed: written again, the run shown is read again in place", async () => {
   const app = await demo();
-  await openWritten(app, followCommand("follow-agent.sonde", runText(20, "python follow_agent.py", "2026-05-01T09:00:00Z"), runText(45, "python follow_agent.py", "2026-05-01T09:05:00Z"), "follow_agent"), "follow_agent.py");
+  await openWritten(app, followCommand("follow-agent.sonde", runText(20, "python follow_agent.py", "2026-05-01T09:00:00Z"), runText(45, "python follow_agent.py", "2026-05-01T09:05:00Z")), "follow_agent.py");
   await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
+  // (the first version's view made, its operations shown, before the file is written again)
+  await app.waitFor("id:operations", { timeout: 10000 });
   // the agent runs its program again, writing the same file: the run shown follows it, nothing pressed (read again in
   // place, not a notice: were one said, what kept the pane from rest is named)
-  // (as long as the writer may wait for the app to have read the file, and more: 41 seconds on a loaded runner)
+  await writeAgain("follow-agent.sonde");
   const followedAgain = await app.waitUntil(() => app.shows("label:/^Requests: 45(,|$)/") || app.shows("id:run-changed"), { timeout: followed }).then(
     () => true,
     () => false,
@@ -1362,17 +1375,19 @@ posix("a run another program writes with -o is followed: written again, the run 
   // its operations are the new file's, a page and an operation alike
   await app.press("id:operations >> text:/data\\/part-0003/ >> nth=0");
   await app.waitFor("id:operation-detail");
-}, 240000);
+}, 120000);
 
 posix("a run written again while the reader has it narrowed says so, with its Reload, and is not moved under them", async () => {
   const app = await demo();
-  await openWritten(app, followCommand("follow-narrowed.sonde", runText(20, "python narrowed.py", "2026-05-02T09:00:00Z"), runText(30, "python narrowed.py", "2026-05-02T09:05:00Z"), "narrowed"), "narrowed.py");
+  await openWritten(app, followCommand("follow-narrowed.sonde", runText(20, "python narrowed.py", "2026-05-02T09:00:00Z"), runText(30, "python narrowed.py", "2026-05-02T09:05:00Z")), "narrowed.py");
   await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
   // a kind of request chosen (the table by kind's row): the operations narrowed, said on the chip
   await app.press("id:run-pane-mode-time");
   await reach(app, "id:by-operation");
   await app.press("id:by-operation >> text:GetObject");
   await app.waitFor("id:clear-filter", { timeout: 5000 });
+  // the agent's next run written over the file meanwhile
+  await writeAgain("follow-narrowed.sonde");
   await app.waitFor("id:run-changed", { timeout: followed }).catch(async (e) => {
     throw new Error(`${e}; ${await followState("follow-narrowed.sonde")}`);
   });
@@ -1382,4 +1397,4 @@ posix("a run written again while the reader has it narrowed says so, with its Re
   await app.press("id:run-reload");
   await app.waitFor("label:/^Requests: 30(,|$)/", { timeout: 10000 });
   await app.waitFor("id:run-changed", { state: "gone", timeout: 5000 });
-}, 240000);
+}, 120000);

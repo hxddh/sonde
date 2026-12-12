@@ -1,7 +1,7 @@
 // The desktop form, headless (`platform: "macos"`, a window-sized viewport).
 
 import { expect, test } from "nsh/test";
-import { openDemo, openExample, desktop, place, open } from "./helpers";
+import { openDemo, openExample, desktop, place, open, slow } from "./helpers";
 import type { Signals } from "../src/types";
 // the commands the app's scrubCommand and program.rs's scrub_command are both held to
 import scrubCorpus from "../../tests/scrub-corpus.json";
@@ -22,8 +22,9 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   }
   // its run opens as it starts, at work as any program is (no empty command bar while it plays)
   // (the job, under a second on a fast machine, may have ended before its pill is looked for: its run open is the same)
-  await app.waitUntil(() => app.shows("id:running-pill") || app.shows("id:run-pane"), { timeout: 10000 });
-  await app.waitFor("id:run-pane", { timeout: 10000 });
+  // (a first launch on a cold macOS or Windows runner starts the demo's store and its job slower: slow())
+  await app.waitUntil(() => app.shows("id:running-pill") || app.shows("id:run-pane"), { timeout: slow(10000) });
+  await app.waitFor("id:run-pane", { timeout: slow(10000) });
   expect(app.shows("id:run-command")).toBe(false);
   // one press: the job ran, and its run is open on its first diagnosis — in the inspector, the line that sent it and
   // the fix for the program's own SDK alone (no SDK to choose: one fix shown), Apply the screen's one primary
