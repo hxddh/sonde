@@ -560,7 +560,16 @@ pub async fn import(s: &Arc<Sonde>, a: &ImportArgs) -> anyhow::Result<i32> {
         }
     }
     let lines = |n: usize| format!("{n} line{}", if n == 1 { "" } else { "s" });
-    if imported.malformed > 0 {
+    if imported.malformed > 0 && source == sonde_analysis::import::Source::Otlp {
+        // a trace's: a line that is no JSON, or a span of S3's with no start
+        eprintln!(
+            "  {} could not be read and left out (a line that is no JSON, an S3 span with no start time)",
+            match imported.malformed {
+                1 => "1 line or span".to_string(),
+                n => format!("{} lines or spans", output::grouped(n as u64)),
+            }
+        );
+    } else if imported.malformed > 0 {
         eprintln!(
             "  {} could not be read and left out",
             lines(imported.malformed)

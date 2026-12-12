@@ -1117,7 +1117,7 @@ impl Spool {
     pub fn seal(self, name: &str) -> Result<Sealed, String> {
         let source = self.source.ok_or(super::NOT_A_SOURCE)?;
         if self.index.is_empty() {
-            return Err(format!("{EMPTY}: no S3 requests in this {}", source.name()));
+            return Err(super::nothing_in(source, self.other_services));
         }
         Ok(Sealed {
             spool: self,

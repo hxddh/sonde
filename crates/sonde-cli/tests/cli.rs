@@ -1600,6 +1600,59 @@ fn an_imported_trace_is_its_s3_calls_where_the_program_made_them() {
     assert!(shown.contains("etl.py:19"), "{shown}");
 }
 
+/// A trace by the stable RPC conventions (`OTEL_SEMCONV_STABILITY_OPT_IN=rpc`:
+/// `rpc.system.name`, a qualified `rpc.method`, no `rpc.service`) is its S3
+/// calls as the old conventions' was; one of no S3 call says why it is empty.
+#[test]
+fn a_trace_by_the_stable_rpc_conventions_is_its_s3_calls() {
+    let t = tempfile::tempdir().unwrap();
+    let span = |name: &str, method: &str, system: &str| {
+        format!(
+            r#"{{"name":"{name}","startTimeUnixNano":"1767225600000000000","endTimeUnixNano":"1767225600002000000","attributes":[{{"key":"rpc.system.name","value":{{"stringValue":"{system}"}}}},{{"key":"rpc.method","value":{{"stringValue":"{method}"}}}},{{"key":"aws.s3.bucket","value":{{"stringValue":"lake"}}}},{{"key":"aws.extended_request_id","value":{{"stringValue":"id2"}}}}]}}"#
+        )
+    };
+    let doc = |spans: &[String]| {
+        format!(
+            r#"{{"resourceSpans":[{{"resource":{{"attributes":[]}},"scopeSpans":[{{"spans":[{}]}}]}}]}}"#,
+            spans.join(",")
+        )
+    };
+    let stable = t.path().join("stable.json");
+    std::fs::write(
+        &stable,
+        doc(&[
+            span("S3/GetObject", "S3/GetObject", "aws-api"),
+            span("S3/GetPart", "com.amazonaws.s3.GetPart", "aws-api"),
+            span("DynamoDB/GetItem", "DynamoDB/GetItem", "aws-api"),
+        ]),
+    )
+    .unwrap();
+    let out = t.path().join("stable.sonde");
+    let o = sonde(
+        t.path(),
+        &[
+            "import",
+            stable.to_str().unwrap(),
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let err = stderr(&o);
+    assert!(err.contains("2 requests"), "{err}");
+    assert!(err.contains("1 span left out"), "{err}");
+    // none of S3's: said, with what sonde reads as one
+    let none = t.path().join("none.json");
+    std::fs::write(&none, doc(&[span("x", "S3/GetObject", "grpc")])).unwrap();
+    let o = sonde(t.path(), &["import", none.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(65), "{}", stderr(&o));
+    let err = stderr(&o);
+    assert!(
+        err.contains("1 span left out, none an AWS SDK's call to S3"),
+        "{err}"
+    );
+}
+
 /// 20.0 compared two imports of one log as "two different programs" and
 /// then "the same … findings", with a waiting `show` says is not known.
 #[test]
