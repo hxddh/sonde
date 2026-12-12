@@ -382,6 +382,65 @@ fn requests_one_after_another_are_a_chain_that_requests_at_once_would_shorten() 
     );
 }
 
+/// 37.0: a loop whose requests a pool already sends eight at once is no
+/// loop to send at once, whatever chains its requests fall into now and
+/// then (36.0 found one, its count the timing's, and the verdict flipped);
+/// and what separate chains of one loop take at once is each chain's own.
+#[test]
+fn a_loop_already_sent_at_once_is_none_and_each_chain_is_weighed_alone() {
+    // 40 reads one after another, then 40 more of the same loop 8 at a time
+    let mut recs: Vec<Record> = (0..40u64)
+        .map(|i| {
+            rec(
+                i + 1,
+                i as i64 * 21,
+                "GetObject",
+                Some(&format!("k{i}")),
+                200,
+                20.0,
+            )
+        })
+        .collect();
+    recs.extend((40..80u64).map(|i| {
+        rec(
+            i + 1,
+            2000 + (i / 8) as i64 * 21,
+            "GetObject",
+            Some(&format!("k{i}")),
+            200,
+            20.0,
+        )
+    }));
+    assert!(
+        !findings(&recs).iter().any(|o| key(o) == "obs.serial"),
+        "{:?}",
+        findings(&recs).iter().map(|o| &o.text).collect::<Vec<_>>()
+    );
+    // a function called 5 times, each time 10 reads one after another
+    // (100 ms each), its calls 50 ms apart: each call 2 waves at once,
+    // 1 s in all; not 50 reads in 7 waves of the five calls together
+    let mut calls = Vec::new();
+    for c in 0..5u64 {
+        for i in 0..10u64 {
+            let id = c * 10 + i + 1;
+            let at = c as i64 * 1100 + i as i64 * 101;
+            calls.push(rec(
+                id,
+                at,
+                "GetObject",
+                Some(&format!("k{id}")),
+                200,
+                100.0,
+            ));
+        }
+    }
+    let p = sonde_analysis::profile::profile(&calls, &Default::default());
+    assert_eq!(p.chains.len(), 5);
+    let obs = findings(&calls);
+    let f = obs.iter().find(|o| key(o) == "obs.serial").expect("a loop");
+    assert!((f.saves_ms - 4000.0).abs() < 1e-6, "{}", f.saves_ms);
+}
+
 #[test]
 fn the_pages_of_one_listing_are_not_the_prefix_listed_again() {
     // ListObjects (v1) pages with a marker, as ListObjectsV2's with a token
@@ -1101,4 +1160,68 @@ fn a_checksum_a_store_refuses_is_a_warning_with_the_sdks_setting() {
     let obs = read_back(&[r]);
     let f = obs.iter().find(|o| key(o) == "obs.checksum").unwrap();
     assert!(f.text.contains("CRC64NVME"), "{}", f.text);
+    // a 501 of an operation that requires its checksum (DeleteObjects, a
+    // bucket's lifecycle): the store has no such operation, and no setting
+    // of the SDK's changes that (36.0: a warning)
+    for op in ["DeleteObjects", "PutBucketLifecycleConfiguration"] {
+        let mut r = refused(1, store, "NotImplemented", "E,U");
+        r.status = Some(501);
+        r.kind = op.into();
+        r.method = if op == "DeleteObjects" { "POST" } else { "PUT" }.into();
+        assert!(
+            !read_back(&[r]).iter().any(|o| key(o) == "obs.checksum"),
+            "{op}"
+        );
+    }
+}
+
+/// 37.0: a program whose every request met NoSuchBucket had no finding
+/// and no word of why; what limits it says the bucket is not there, and on
+/// the demo store which buckets are.
+#[test]
+fn a_run_whose_every_request_failed_says_why() {
+    use sonde_analysis::run::RunHeader;
+    use sonde_analysis::view::Analysis;
+    let recs: Vec<Record> = (1..=3u64)
+        .map(|i| {
+            let mut r = rec(i, i as i64 * 10, "GetObject", Some("k"), 404, 5.0);
+            r.bucket = Some("nosuchbucket".into());
+            r.rare_mut().error_body =
+                Some("<Error><Code>NoSuchBucket</Code><Message>x</Message></Error>".into());
+            r
+        })
+        .collect();
+    let mut h = RunHeader::new(
+        "demo",
+        "http://127.0.0.1:1",
+        "r",
+        Some("python etl.py".into()),
+    );
+    let a = Analysis::of_records(&h, &recs, &Default::default());
+    let text = &a.limit.as_ref().expect("a limit").text;
+    assert!(
+        text.contains("every request failed: no bucket nosuchbucket on the store (NoSuchBucket): the demo store has the buckets demo and demo-large"),
+        "{text}"
+    );
+    // elsewhere, the bucket alone; another failure, its code
+    h.endpoint = "minio".into();
+    let a = Analysis::of_records(&h, &recs, &Default::default());
+    assert!(!a.limit.as_ref().unwrap().text.contains("demo-large"));
+    let denied: Vec<Record> = (1..=3u64)
+        .map(|i| {
+            let mut r = rec(i, i as i64 * 10, "GetObject", Some("k"), 403, 5.0);
+            r.rare_mut().error_body = Some("<Error><Code>AccessDenied</Code></Error>".into());
+            r
+        })
+        .collect();
+    let a = Analysis::of_records(&h, &denied, &Default::default());
+    assert!(
+        a.limit
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("every request failed (AccessDenied)"),
+        "{}",
+        a.limit.as_ref().unwrap().text
+    );
 }

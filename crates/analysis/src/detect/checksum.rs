@@ -3,13 +3,18 @@ use super::*;
 /// Checksums a store that is not AWS refused (`obs.checksum`): the AWS
 /// SDKs of 2025 on (boto3 1.36, Java 2.30, Go v2, JS v3) add a CRC to every
 /// upload unasked, which a store that does not know the header, or the
-/// trailer it is sent in, answers 400 or 501. Not a request sonde answered
-/// in the store's place, nor one to AWS.
+/// trailer it is sent in, answers 400 or 501. Only an upload's
+/// ([`upload`]): an operation that requires a checksum (DeleteObjects, a
+/// bucket's lifecycle) sends one whatever the setting, and a 501 of one is
+/// the store not having the operation (37.0: a warning whose fix changed
+/// nothing). Not a request sonde answered in the store's place, nor one to
+/// AWS.
 pub(super) fn checksum(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let refused: Vec<&Record> = ctx
         .records
         .iter()
         .filter(|r| matches!(r.status, Some(400) | Some(501)) && !sondes_fault(r))
+        .filter(|r| upload(r))
         .filter(|r| !crate::profile::is_aws(&r.rare().url))
         .filter(|r| crate::profile::checksums_of(r).next().is_some())
         .filter(|r| r.status == Some(501) || about_checksums(r))
@@ -40,6 +45,16 @@ pub(super) fn checksum(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         )
         .weigh(n, 0, ctx.total),
     );
+}
+
+/// Whether a request uploads a body the SDK checksums unasked (its
+/// `when_supported` setting): a PUT of an object or of a part, an upload's
+/// completion, a browser form's POST.
+fn upload(r: &Record) -> bool {
+    matches!(
+        r.kind.as_str(),
+        "PutObject" | "UploadPart" | "CompleteMultipartUpload" | "PostObject"
+    )
 }
 
 /// Whether a 400's answer is about what carries a checksum: a code that
