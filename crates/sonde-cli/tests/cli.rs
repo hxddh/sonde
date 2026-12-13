@@ -1284,10 +1284,13 @@ fn show_json_is_lean_and_each_diagnosis_names_what_to_change_and_where() {
         .output()
         .unwrap();
     let b: serde_json::Value = serde_json::from_slice(&bare.stdout).unwrap();
-    assert_eq!(
-        b["verify"],
-        format!("{} run --demo", env!("CARGO_BIN_EXE_sonde")),
-        "{}",
+    // quoted where the path needs it (Windows' `D:\a\…`)
+    let v = b["verify"].as_str().unwrap_or_default();
+    assert!(
+        v.trim_start_matches('"')
+            .starts_with(env!("CARGO_BIN_EXE_sonde"))
+            && v.ends_with(" run --demo"),
+        "{v} {}",
         stderr(&bare)
     );
     let d = &j["diagnoses"][0];
