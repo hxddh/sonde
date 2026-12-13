@@ -490,8 +490,8 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     await scroll(app, "id:time-pane", 60);
     await stops.at("03ka-cost", { charts: true });
   }
-  // to the board's end: where requests went
-  for (let i = 0; i < 20 && !app.shows("id:flows-chart"); i++) {
+  // to the board's end: where requests went (37.0: the board is longer, where the time went and what fixes save)
+  for (let i = 0; i < 60 && !app.shows("id:flows-chart"); i++) {
     await paneBy(400);
     await app.waitUntil(() => app.shows("id:flows-chart"), { timeout: 100 }).catch(() => {});
   }
