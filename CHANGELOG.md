@@ -28,7 +28,8 @@ What breaks, and why this is a major:
   (another checkout's runs of `etl.py` are not this one's), and the noise band is that folder's. `since.previous` is
   an absolute path; `verify` names the run with `--since`.
 - **Compared time** (`since.change.wallMs`, `check`'s `run.wallMs`) is from the first request to the program's end:
-  an interpreter's or a hook's cold start no longer reads as the program getting slower or faster.
+  an interpreter's or a hook's cold start no longer reads as the program getting slower or faster. The parts compared
+  (`since.change.limit`) add up to it, and the noise band leaves out runs kept before 37.0.
 - **`show -f json`**: a diagnosis always has `savesMs`, `savesCost` and `savesRequests` (0 too), and each member
   `at` (null when not known).
 - **S3 GetPart** (`GET /key?part&partNumber=N&uploadId=X`, November 2026) is `GetPart`, not `ListParts`: a read whose
@@ -109,10 +110,12 @@ And:
   is its own (the slowest no longer sets the others'); a place with a space in its path is one place.
 - **A trial** of a program whose every key named its clean run (`clean`, by chance) refused each write under the
   fault, so a normal program broke under every scenario, sonde's doing. Its writes go through, and a note says so.
+- **A read written back** (`obs.rmw`): a write with If-Match after two reads of the key no longer makes it a warning.
 - **Typed commands**: one with a literal `…` of its own runs again; a failed write of `.commands.jsonl` warns and keeps
   the run; a deleted run's typed command is removed.
 - **Which code sent a request**: Python's, Node's and Java's hooks walk to the program's first frame in another file
-  than the client's wrapper, so a helper module (`storage.py` around boto3) names its caller's line.
+  than the client's wrapper and add it after the place (`lib/store.py:4 get < job.py:4 load_conf`); a loop within one
+  file (`etl.py`'s `load()` calling `fetch()`) is still known and edited at `etl.py fetch`.
 - **Wording**: "other 0 requests" is no longer said in a plan; hints never say a bare `sonde run -- cmd` (`--demo` or
   `-e NAME`); exit 5 is said one way in `--help` and the docs; the store picker no longer mentions layouts.
 - **Charts**: a line over time breaks at slices with no requests (latency, the kinds over time, a trial against its
@@ -142,7 +145,7 @@ GetPart、OpenTelemetry 的稳定 RPC 约定以及 Delta 4 与 Iceberg v3 的文
 - 变更（不兼容）：“上一次运行”是 `run --since RUN` 指定的运行，否则是同一文件夹中记录的该程序最新一次运行（另一个检出目录中
   `etl.py` 的运行不算），噪声带也只取该文件夹的运行。`since.previous` 是绝对路径；`verify` 用 `--since` 指明所比较的运行。
 - 变更（不兼容）：比较的时间（`since.change.wallMs`、`check` 的 `run.wallMs`）从第一个请求算到程序结束：解释器或钩子的冷启动
-  不再被读成程序变慢或变快。
+  不再被读成程序变慢或变快。比较的各部分（`since.change.limit`）与之相加一致，噪声区间不计 37.0 之前保存的运行。
 - 变更（不兼容）：`show -f json` 中诊断总是带有 `savesMs`、`savesCost` 和 `savesRequests`（为 0 也给出），每个成员总是带有
   `at`（未知时为 null）。
 - 变更（不兼容）：S3 GetPart（`GET /key?part&partNumber=N&uploadId=X`，2026 年 11 月）命名为 `GetPart`，不再是 `ListParts`：
@@ -207,8 +210,9 @@ GetPart、OpenTelemetry 的稳定 RPC 约定以及 Delta 4 与 Iceberg v3 的文
   出错，这是 sonde 造成的。现在其写入照常进行，并给出提示。
 - 修复：输入的命令：本身带有 `…` 字面量的命令可以再次运行；写入 `.commands.jsonl` 失败时给出警告并保留运行；已删除运行的输入
   命令会被移除。
+- 修复：读后写回（`obs.rmw`）：对同一键两次读取后带 If-Match 的写入，不再使其成为警告。
 - 修复：哪段代码发出了请求：Python、Node 和 Java 的钩子走到客户端封装所在文件之外的第一帧程序代码，因此辅助模块（封装 boto3 的
-  `storage.py`）指明的是调用者的行。
+  `storage.py`）在位置之后附上调用者的行；同一文件内的循环（`etl.py` 中 `load()` 调用 `fetch()`）仍以 `etl.py fetch` 识别和修改。
 - 修复（措辞）：计划中不再出现“其他 0 个请求”；提示不再给出裸的 `sonde run -- cmd`（而是 `--demo` 或 `-e NAME`）；退出码 5 在
   `--help` 和文档中说法一致；存储选择器不再提及布局。
 - 修复（图表）：随时间的折线在没有请求的时间片处断开（延迟、按类型随时间、试验对比干净运行），单独的时间片画成一个点；延迟图给
