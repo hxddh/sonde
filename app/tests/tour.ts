@@ -106,8 +106,11 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     const before = probe();
     await scroll(app, "id:time-pane", by);
     if (probe() !== before) return;
-    // (a tall table can fill the middle of a short window: shorter again, until the middle is off it)
+    // (a tall table can fill the middle of a short window: shorter again, until the middle is off it; never so short
+    // the pane goes, which a step then cannot find. The least window is as short as it gets: there it moves nothing)
+    const room = app.layout("id:time-pane")?.height ?? 0;
     for (const less of [160, 320, 480]) {
+      if (room - less < 120) break;
       await app.setViewport(width, height - less).catch(() => {});
       await scroll(app, "id:time-pane", by);
       await app.setViewport(width, height).catch(() => {});
@@ -494,12 +497,19 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     await scroll(app, "id:time-pane", 60);
     await stops.at("03ka-cost", { charts: true });
   }
-  // to the board's end: where requests went (37.0: the board is longer, where the time went and what fixes save)
-  for (let i = 0; i < 60 && !app.shows("id:flows-chart"); i++) {
-    await paneBy(400);
-    await app.waitUntil(() => app.shows("id:flows-chart"), { timeout: 100 }).catch(() => {});
+  // to the board's end: where requests went (37.0: the board is longer, where the time went and what fixes save).
+  // Not by steps: in the least window the kinds' table fills the pane's middle once it is reached, and there a wheel
+  // moves nothing, the window no shorter. From the board's top (the pane opened again), long scrolls: a wheel's
+  // gesture is the view's it began over, and the board's top is charts, not a table
+  await app.press("id:run-pane-mode-operations");
+  await app.waitFor("id:operations");
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  await stops.settle();
+  for (let i = 0; i < 20 && !app.shows("id:flows-chart"); i++) {
+    await scroll(app, "id:time-pane", 20000);
+    await app.waitUntil(() => app.shows("id:flows-chart"), { timeout: 500 }).catch(() => {});
   }
-  await paneBy(4000);
   // (what the pane showed instead, for a tour that did not find it)
   await app.waitFor("id:flows-chart").catch(async (e) => {
     await stops.at("03l-flows-missing");
