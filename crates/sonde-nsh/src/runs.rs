@@ -429,7 +429,7 @@ async fn begin(
     // (a convenience: a runs folder that cannot be written to keeps the
     // recording going)
     if let Some(t) = &typed
-        && let Err(e) = sonde_analysis::typed::keep(&dir, &header, t)
+        && let Err(e) = sonde_analysis::typed::keep(&dir, &header, t, &path)
     {
         eprintln!("sonde: the command as typed is not kept: {e}");
     }
@@ -5132,7 +5132,7 @@ mod tests {
         assert!(sonde_analysis::typed::hides(&kept), "{kept}");
         let (recorded, _, _) = run_and_trial(&dir, &kept, None);
         let h = header_of(Path::new(&recorded)).unwrap();
-        sonde_analysis::typed::keep(&dir, &h, typed).unwrap();
+        sonde_analysis::typed::keep(&dir, &h, typed, Path::new(&recorded)).unwrap();
         let (command, _, _) = again_in(&dir, &recorded, &JsonValue::Null).unwrap();
         assert_eq!(command, typed);
         // the same file on another machine: nothing to run, said why

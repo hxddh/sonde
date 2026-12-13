@@ -174,7 +174,7 @@ pub(super) async fn start_under(
     // (a convenience: a runs folder that cannot be written to keeps the
     // recording going, said; 37.0: the run failed before it began)
     if let Some(t) = &typed
-        && let Err(e) = sonde_analysis::typed::keep(&s.paths().runs(), &header, t)
+        && let Err(e) = sonde_analysis::typed::keep(&s.paths().runs(), &header, t, &path)
     {
         eprintln!(
             "sonde: the command as typed is not kept ({e}): a run again from this run's file is refused, its command hides a value"

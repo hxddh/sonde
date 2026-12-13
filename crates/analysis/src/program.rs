@@ -4194,7 +4194,7 @@ mod command_tests {
             ),
         ] {
             let h = crate::run::RunHeader::new("e", "http://s3", "", Some(scrub_command(typed)));
-            crate::typed::keep(&runs, &h, typed).unwrap();
+            crate::typed::keep(&runs, &h, typed, &runs.join("r.sonde")).unwrap();
             let ci = ci_command_of(&runs, &h);
             assert_eq!(
                 ci,
@@ -4214,7 +4214,7 @@ mod command_tests {
         // a `…` of the command's own is no secret hidden
         let literal = "python etl.py --label batch…1";
         let h = crate::run::RunHeader::new("e", "http://s3", "", Some(literal.into()));
-        crate::typed::keep(&runs, &h, literal).unwrap();
+        crate::typed::keep(&runs, &h, literal, &runs.join("r.sonde")).unwrap();
         let ci = ci_command_of(&runs, &h);
         assert_eq!((ci.run.as_str(), ci.hidden), (literal, false));
     }

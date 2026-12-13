@@ -321,7 +321,7 @@ mod tests {
         assert!(!names_its_place(&kept), "{kept}");
         let e = of(&s, dir.path()).unwrap_err();
         assert!(e.contains("values hidden"), "{e}");
-        crate::typed::keep(dir.path(), &s.header, typed).unwrap();
+        crate::typed::keep(dir.path(), &s.header, typed, &dir.path().join("r.sonde")).unwrap();
         let plan = of(&s, dir.path()).unwrap();
         assert_eq!(plan.command, typed);
         assert_eq!(

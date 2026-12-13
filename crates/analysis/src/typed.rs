@@ -33,6 +33,13 @@ pub const HIDDEN_WHY: &str = "its command was recorded on another machine with v
 struct Line {
     run: String,
     command: String,
+    /// Where the run's file was written as it was recorded (37.0.1): a
+    /// recording still going (`-o`'s `.out.sonde.<pid>.<ns>.recording`,
+    /// listed only once it ends) or a trial's run in its run's `trials/`
+    /// folder is no run of the folder's, and is still there. None in a
+    /// line written before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
 }
 
 /// What a run is known by here: its header's start, command, folder and
@@ -60,7 +67,8 @@ fn key(h: &RunHeader) -> String {
 /// runs folder `runs`, when its file keeps it otherwise (a value hidden), or
 /// it has a `…` of its own (`--label "batch…1"`: nothing hidden, but its file
 /// reads as if something were; 37.0: such a run could never run again).
-pub fn keep(runs: &Path, header: &RunHeader, typed: &str) -> std::io::Result<()> {
+/// `file` is where the run is being written, wherever that is.
+pub fn keep(runs: &Path, header: &RunHeader, typed: &str, file: &Path) -> std::io::Result<()> {
     if header.command.as_deref() == Some(typed) && !hides(typed) {
         return Ok(());
     }
@@ -68,6 +76,12 @@ pub fn keep(runs: &Path, header: &RunHeader, typed: &str) -> std::io::Result<()>
     let mut line = serde_json::to_vec(&Line {
         run: key(header),
         command: typed.to_string(),
+        file: Some(
+            std::path::absolute(file)
+                .unwrap_or_else(|_| file.to_path_buf())
+                .to_string_lossy()
+                .into_owned(),
+        ),
     })?;
     line.push(b'\n');
     // one write of a whole line, appended: two writers never interleave one
@@ -94,7 +108,9 @@ pub fn typed(runs: &Path, header: &RunHeader) -> Option<String> {
 
 /// Lets go of the commands kept of runs that are no longer there: each line
 /// whose run is not one of the folder's (or of those written elsewhere and
-/// listed with it). A secret typed in a command is not kept past its run.
+/// listed with it), and whose file is not where it was written either. A
+/// secret typed in a command is not kept past its run; 37.0 let go of one
+/// still being recorded with `-o`, and of a trial's run (neither is listed).
 pub fn compact(runs: &Path) -> std::io::Result<()> {
     let file = runs.join(FILE);
     let Ok(bytes) = std::fs::read(&file) else {
@@ -115,7 +131,10 @@ pub fn compact(runs: &Path) -> std::io::Result<()> {
     let kept: Vec<&[u8]> = lines
         .iter()
         .copied()
-        .filter(|l| serde_json::from_slice::<Line>(l).is_ok_and(|l| live.contains(&l.run)))
+        .filter(|l| {
+            serde_json::from_slice::<Line>(l)
+                .is_ok_and(|l| live.contains(&l.run) || l.file.as_deref().is_some_and(still_there))
+        })
         .collect();
     if kept.len() == lines.len() {
         return Ok(());
@@ -136,6 +155,27 @@ pub fn compact(runs: &Path) -> std::io::Result<()> {
         .open(&tmp)?
         .write_all(&out)?;
     std::fs::rename(&tmp, &file)
+}
+
+/// Whether a run written to `file` may still be there: the file is, or, a
+/// recording under a name of its own (`.out.sonde.<pid>.<ns>.recording`),
+/// the file it is put at once it ends is (between the two, it is listed
+/// with the folder's runs a moment later).
+fn still_there(file: &str) -> bool {
+    let file = Path::new(file);
+    if file.exists() {
+        return true;
+    }
+    file.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix('.')?.strip_suffix(".recording"))
+        .and_then(|n| {
+            // (the name, then the recording's pid and start)
+            let mut parts = n.rsplitn(3, '.');
+            let (_, _, name) = (parts.next()?, parts.next()?, parts.next()?);
+            Some(file.with_file_name(name))
+        })
+        .is_some_and(|target| target.exists())
 }
 
 /// Whether a run's command has a value hidden in it.
@@ -181,7 +221,7 @@ mod tests {
         // recorded elsewhere: not run at all, said why
         assert_eq!(to_run(&runs, &h), Err(HIDDEN_WHY));
         // recorded here: as typed
-        keep(&runs, &h, typed_as).unwrap();
+        keep(&runs, &h, typed_as, &runs.join("r.sonde")).unwrap();
         assert_eq!(to_run(&runs, &h), Ok(Some(typed_as.to_string())));
         // the file of the run read back is the same run
         let back: RunHeader = serde_json::from_str(&serde_json::to_string(&h).unwrap()).unwrap();
@@ -203,7 +243,7 @@ mod tests {
         // a command with nothing hidden runs as its file keeps it, and
         // nothing is kept of it
         let plain = RunHeader::new("ep", "http://s3", "", Some("python etl.py".into()));
-        keep(&runs, &plain, "python etl.py").unwrap();
+        keep(&runs, &plain, "python etl.py", &runs.join("p.sonde")).unwrap();
         assert_eq!(typed(&runs, &plain), None);
         assert_eq!(to_run(&runs, &plain), Ok(Some("python etl.py".into())));
         let none = RunHeader::new("ep", "http://s3", "", None);
@@ -220,12 +260,18 @@ mod tests {
         let typed_as = "python etl.py --label batch…1";
         let h = RunHeader::new("ep", "http://s3", "", Some(typed_as.into()));
         assert_eq!(crate::program::scrub_command(typed_as), typed_as);
-        keep(&runs, &h, typed_as).unwrap();
+        keep(&runs, &h, typed_as, &runs.join("r.sonde")).unwrap();
         assert_eq!(to_run(&runs, &h), Ok(Some(typed_as.to_string())));
         // two runs, one of them deleted: its line goes, the other's stays
         let mut gone = RunHeader::new("ep", "http://s3", "", Some("A=… python x.py".into()));
         gone.created += chrono::Duration::seconds(1);
-        keep(&runs, &gone, "A=secret python x.py").unwrap();
+        keep(
+            &runs,
+            &gone,
+            "A=secret python x.py",
+            &runs.join("gone.sonde"),
+        )
+        .unwrap();
         let w = crate::run::RunWriter::create(&runs.join("r.sonde"), &h).unwrap();
         w.flush().unwrap();
         drop(w);
@@ -234,5 +280,55 @@ mod tests {
         assert_eq!(typed(&runs, &gone), None);
         let text = std::fs::read_to_string(runs.join(FILE)).unwrap();
         assert!(!text.contains("secret"), "{text}");
+    }
+
+    /// 37.0.1: `sonde runs` (or a run deleted in the app) let go of the
+    /// command of a run still being recorded with `-o` (listed only once it
+    /// ends) and of a trial's run (in its run's `trials/` folder): run
+    /// again, either ran `…`. Only a run whose file is gone lets go of it.
+    #[test]
+    fn a_recording_still_going_and_a_trials_run_keep_their_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        std::fs::create_dir_all(&runs).unwrap();
+        let out = dir.path().join("out");
+        let trials = dir.path().join("elsewhere/trials");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::create_dir_all(&trials).unwrap();
+        let header = |n: i64, typed: &str| {
+            let mut h = RunHeader::new(
+                "ep",
+                "http://s3",
+                "",
+                Some(crate::program::scrub_command(typed)),
+            );
+            h.created += chrono::Duration::seconds(n);
+            h
+        };
+        let write = |path: &Path, h: &RunHeader| {
+            let w = crate::run::RunWriter::create(path, h).unwrap();
+            w.flush().unwrap();
+        };
+        let (rec_typed, trial_typed) = ("A=s1 python r.py", "A=s2 python t.py");
+        let (rec, trial) = (header(1, rec_typed), header(2, trial_typed));
+        let recording = out.join(".r.sonde.4242.17.recording");
+        let trial_file = trials.join("t.sonde");
+        write(&recording, &rec);
+        write(&trial_file, &trial);
+        keep(&runs, &rec, rec_typed, &recording).unwrap();
+        keep(&runs, &trial, trial_typed, &trial_file).unwrap();
+        compact(&runs).unwrap();
+        assert_eq!(typed(&runs, &rec).as_deref(), Some(rec_typed));
+        assert_eq!(typed(&runs, &trial).as_deref(), Some(trial_typed));
+        // put in its place as it ends, a moment before it is listed
+        std::fs::rename(&recording, out.join("r.sonde")).unwrap();
+        compact(&runs).unwrap();
+        assert_eq!(typed(&runs, &rec).as_deref(), Some(rec_typed));
+        // deleted: each goes
+        std::fs::remove_file(out.join("r.sonde")).unwrap();
+        std::fs::remove_file(&trial_file).unwrap();
+        compact(&runs).unwrap();
+        assert_eq!(typed(&runs, &rec), None);
+        assert_eq!(typed(&runs, &trial), None);
     }
 }
