@@ -106,9 +106,13 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     const before = probe();
     await scroll(app, "id:time-pane", by);
     if (probe() !== before) return;
-    await app.setViewport(width, height - 160).catch(() => {});
-    await scroll(app, "id:time-pane", by);
-    await app.setViewport(width, height).catch(() => {});
+    // (a tall table can fill the middle of a short window: shorter again, until the middle is off it)
+    for (const less of [160, 320, 480]) {
+      await app.setViewport(width, height - less).catch(() => {});
+      await scroll(app, "id:time-pane", by);
+      await app.setViewport(width, height).catch(() => {});
+      if (probe() !== before) return;
+    }
   };
   // what `query` names put `from` points below the pane's top, whatever the scroll that reached it moved (a wheel
   // is smoothed into steps that end where they end): the same picture each run
@@ -479,7 +483,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // scrolled to it first)
   // (34.7: a run that cost under a cent has no such chart; the flows come after it)
   for (let i = 0; i < 40 && !app.shows("id:cost-time-chart") && !app.shows("id:flows-chart"); i++) {
-    await scroll(app, "id:time-pane", 300);
+    await paneBy(300);
     // (the chart it brought built)
     await app.waitUntil(() => app.shows("id:cost-time-chart") || app.shows("id:flows-chart"), { timeout: 50 }).catch(() => {});
   }
