@@ -1621,7 +1621,7 @@
         },
         "limit": {
           "type": "array",
-          "description": "Where each run's time went (37.0), the earlier's first: the program's own, waiting for first bytes, moving bodies, throttled, failed. Absent when either run's times are not known.",
+          "description": "Where each run's time went (37.0), the earlier's first: the program's own, waiting for first bytes, moving bodies, throttled, failed. Of the time the runs are compared by, so each run's add up to its `wallMs` here: the program's own time before its first request is in neither (37.0.0: it was in the program's part). Absent when either run's times are not known.",
           "prefixItems": [
             {
               "$ref": "#/$defs/parts"

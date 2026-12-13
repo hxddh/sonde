@@ -2978,7 +2978,8 @@ pub struct Run {
     pub measured: bool,
     /// What it leaves in the store ([`crate::left`]).
     pub left: crate::left::Left,
-    /// Its program's time, start to exit ([`crate::run::RunHeader::program_ms`]).
+    /// Its program's time as runs are compared by it: from its first
+    /// request to its exit ([`crate::run::compared_ms`]).
     pub program_ms: Option<f64>,
     /// The SDK that sent most of its requests (`boto3 1.36`).
     pub sdk: Option<String>,
@@ -2986,8 +2987,9 @@ pub struct Run {
     pub checksums: BTreeSet<String>,
     /// Whether its store is AWS ([`is_aws`]): none when not known.
     pub aws: Option<bool>,
-    /// Where its time went ([`crate::depth::parts`]), read with its header:
-    /// none without one, or when its times are not known.
+    /// Where its time went ([`crate::depth::compared_parts`]), read with its
+    /// header: of [`Run::program_ms`], none without one, or when its times
+    /// are not known.
     pub parts: Option<crate::depth::Parts>,
 }
 
@@ -3140,7 +3142,7 @@ impl Run {
     pub fn of_header(&mut self, header: &crate::run::RunHeader, records: &[Record]) {
         self.program_ms = crate::run::compared_ms(header, records);
         self.aws = Some(is_aws(&header.url));
-        self.parts = crate::depth::parts(records, &self.profile, header);
+        self.parts = crate::depth::compared_parts(records, &self.profile, header);
     }
 
     /// Gives each of its findings the name the run before (`before`) gave
@@ -4084,6 +4086,39 @@ mod tests {
         assert!(b.first_byte_ms < a.first_byte_ms / 5.0, "{a:?} {b:?}");
         let json = serde_json::to_value(&c).unwrap();
         assert!(json["limit"][1]["firstByteMs"].is_number(), "{json}");
+    }
+
+    /// 37.0.1: two runs are compared by their time from the first request
+    /// ([`crate::run::compared_ms`]), and 37.0 split each one's time from its
+    /// start: a cold start of 1.5 s was in `since.change.limit`'s program
+    /// part and not in `since.change.wallMs`, so the parts did not add up.
+    /// A run's own time and its limit stay from its start.
+    #[test]
+    fn the_parts_of_runs_compared_add_up_to_the_time_they_are_compared_by() {
+        let serial: Vec<Record> = (0..30)
+            .map(|i| rec(i + 1, i as i64 * 20, "GetObject", 200, 20.0))
+            .collect();
+        let first = serial[0].time;
+        let mut h = crate::run::RunHeader::new("e", "https://e", "r", None);
+        // started 1.5 s before its first request, ended 100 ms after its last
+        h.program_start = Some(first - chrono::Duration::milliseconds(1500));
+        h.program_ms = Some(1500.0 + 600.0 + 100.0);
+        let mut r = Run::of(
+            &serial,
+            profile(&serial, &RequestPrices::default()),
+            Vec::new(),
+        );
+        r.of_header(&h, &serial);
+        let c = compare_runs(&r, &r);
+        let (a, _) = c.limit.expect("timed");
+        let sum = a.program_ms + a.first_byte_ms + a.transfer_ms + a.throttled_ms + a.failed_ms;
+        assert!((c.wall_ms.0 - 700.0).abs() < 1.0, "{:?}", c.wall_ms);
+        assert!((sum - c.wall_ms.0).abs() < 1.0, "{a:?} {:?}", c.wall_ms);
+        // the run on its own: its time, and its limit, from its start
+        let summary = crate::summary::summarize_run(&serial, &h);
+        assert_eq!(summary.wall_ms(), 2200.0);
+        let own = crate::depth::parts(&serial, &r.profile, &h).unwrap();
+        assert!((own.program_ms - 1600.0).abs() < 1.0, "{own:?}");
     }
 
     #[test]

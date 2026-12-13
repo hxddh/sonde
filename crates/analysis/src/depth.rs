@@ -565,6 +565,25 @@ pub fn parts(
         .map(|l| l.parts)
 }
 
+/// [`parts`] of a run as it is compared with another
+/// ([`crate::profile::RunChange::limit`]): of the time it is compared by,
+/// from its first request ([`crate::run::compared_ms`]), so that they add
+/// up to `since.change.wallMs`. The program's own time before its first
+/// request (an interpreter starting cold) is in neither (37.0: it was in
+/// the parts, not in the time).
+pub fn compared_parts(
+    records: &[Record],
+    profile: &Profile,
+    header: &crate::run::RunHeader,
+) -> Option<Parts> {
+    if header.program_ms.is_none() || header.program_start.is_none() {
+        return parts(records, profile, header);
+    }
+    let mut compared = header.clone();
+    compared.program_ms = crate::run::compared_ms(header, records);
+    parts(records, profile, &compared)
+}
+
 /// Every request of the run failed: what for, as the store said it (37.0:
 /// nothing said, a program that only met NoSuchBucket had no finding and
 /// no word of why). A bucket not there is named, and on the demo store the
