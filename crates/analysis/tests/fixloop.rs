@@ -1166,6 +1166,36 @@ fn a_runs_time_is_judged_against_the_noise_of_runs_with_no_fix_between() {
     assert!(c.within_noise, "{c:#?}");
 }
 
+/// 37.0.1: a program's runs kept by 36.x had their time from the program's
+/// start; 37.0 keeps it from the first request. The band of a run of a
+/// known folder is read only of runs kept with theirs (37.0 on): the older
+/// ones, a cold start apart, made it as wide as that.
+#[test]
+fn the_noise_band_is_not_read_across_times_kept_otherwise() {
+    use sonde_analysis::fixloop::{Program, Recent, noise_ms};
+    let at = |n: u32, wall_ms: f64, cwd: Option<&str>| Recent {
+        run: format!("r{n}.sonde"),
+        created: format!("2026-12-0{n}T00:00:00+00:00"),
+        wall_ms,
+        findings: "same".into(),
+        cwd: cwd.map(str::to_string),
+    };
+    let p = Program {
+        recent: vec![
+            at(1, 2400.0, None),
+            at(2, 2410.0, None),
+            at(3, 1000.0, Some("/w")),
+            at(4, 1010.0, Some("/w")),
+        ],
+        ..Program::default()
+    };
+    let band = noise_ms(&p, "2026-12-09T00:00:00+00:00", "r9.sonde", Some("/w")).unwrap();
+    // two runs alike: the check's room of their 1005 ms (a tenth), not 1.4 s
+    assert!(band < 200.0, "{band}");
+    // a run of no known folder reads them all, as before
+    assert!(noise_ms(&p, "2026-12-09T00:00:00+00:00", "r9.sonde", None).unwrap() > 1000.0);
+}
+
 /// Runs written with `-o` under one name in folders of their own
 /// (`out/1/r.sonde`, `out/2/r.sonde`) are each one of the program's runs:
 /// 34.5.1 kept them by file name, each the last one's, and no band was

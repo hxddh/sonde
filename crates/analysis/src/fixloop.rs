@@ -978,6 +978,9 @@ pub struct Recent {
     /// when it was recorded (RFC 3339).
     pub run: String,
     pub created: String,
+    /// Its time as runs are compared by it ([`crate::profile::Run::program_ms`]:
+    /// from its first request; before 37.0, kept with no `cwd`, from its
+    /// program's start).
     pub wall_ms: f64,
     /// Its command and its findings with their counts, hashed: runs alike
     /// in these differ in time by noise alone.
@@ -1416,7 +1419,11 @@ pub fn noise_ms(program: &Program, created: &str, not: &str, cwd: Option<&str>) 
         .filter(|r| r.created.as_str() < created && r.run != not)
         // (another folder's runs of a program of the same name are
         // another program's noise)
-        .filter(|r| same_folder(cwd, r.cwd.as_deref()));
+        .filter(|r| same_folder(cwd, r.cwd.as_deref()))
+        // (a run of a known folder kept with none was kept before 37.0,
+        // its time from its program's start: not the time it is compared
+        // by now, from its first request, and a cold start apart)
+        .filter(|r| cwd.is_none() || r.cwd.is_some());
     let first = earlier.next()?;
     let walls: Vec<f64> = std::iter::once(first)
         .chain(earlier.take_while(|r| r.findings == first.findings))
