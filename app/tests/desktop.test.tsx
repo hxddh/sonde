@@ -1,7 +1,7 @@
 // The desktop form, headless (`platform: "macos"`, a window-sized viewport).
 
 import { expect, test } from "nsh/test";
-import { openDemo, openExample, desktop, place, open } from "./helpers";
+import { openDemo, openExample, desktop, place, open, slow } from "./helpers";
 import type { Signals } from "../src/types";
 // the commands the app's scrubCommand and program.rs's scrub_command are both held to
 import scrubCorpus from "../../tests/scrub-corpus.json";
@@ -22,8 +22,9 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   }
   // its run opens as it starts, at work as any program is (no empty command bar while it plays)
   // (the job, under a second on a fast machine, may have ended before its pill is looked for: its run open is the same)
-  await app.waitUntil(() => app.shows("id:running-pill") || app.shows("id:run-pane"), { timeout: 10000 });
-  await app.waitFor("id:run-pane", { timeout: 10000 });
+  // (a first launch on a cold macOS or Windows runner starts the demo's store and its job slower: slow())
+  await app.waitUntil(() => app.shows("id:running-pill") || app.shows("id:run-pane"), { timeout: slow(10000) });
+  await app.waitFor("id:run-pane", { timeout: slow(10000) });
   expect(app.shows("id:run-command")).toBe(false);
   // one press: the job ran, and its run is open on its first diagnosis — in the inspector, the line that sent it and
   // the fix for the program's own SDK alone (no SDK to choose: one fix shown), Apply the screen's one primary
@@ -142,6 +143,64 @@ test("a column the window had no room for comes back at the width it was dragged
   await app.waitUntil(() => app.shows("id:resize:parts"));
   await app.wait(200);
   expect(wide()).toBe(dragged);
+});
+
+test("the menus are the command surface: every shortcut the palette shows is a menu item with that shortcut, the place's commands in its menu", async () => {
+  const { appMenus, CLOSE, FIND, placeMenu } = await import("../src/ui/shell");
+  const { actions } = await import("../src/ui/palette");
+  const { shownCommands } = await import("../src/store");
+  type Item = { label?: string; shortcut?: string; disabled?: boolean; submenu?: Item[]; type?: string; role?: string };
+  const flat = (items: Item[]): Item[] => items.flatMap((i) => [i, ...(i.submenu ? flat(i.submenu) : [])]);
+  // what a place offers on screen (a run's commands, Browse's ⌘F filter), as offerCommands puts it in the palette
+  let ran = "";
+  shownCommands.set([
+    {
+      group: () => "This run",
+      list: () => [
+        { id: "a", label: "Try under faults…", icon: "flask-conical", shortcut: "mod+shift+t", run: () => (ran = "a") },
+        { id: "b", label: "Share as a web page", icon: "share-2", separated: true, run: () => (ran = "b") },
+        { id: "c", label: "Filter", icon: "search", shortcut: "mod+f", run: () => (ran = "c") },
+      ],
+    },
+  ]);
+  const items = flat(appMenus(() => {}) as Item[]);
+  const keyed = actions([]).filter((a) => a.shortcut);
+  expect(keyed.length).toBeGreaterThan(4);
+  for (const a of keyed) expect({ shortcut: a.shortcut, inMenu: items.some((i) => i.shortcut === a.shortcut) }).toEqual({ shortcut: a.shortcut, inMenu: true });
+  // the place's commands, in its menu by their words (a separator before the one that asks for it); its ⌘F is Find's
+  const place = placeMenu().submenu as Item[];
+  expect(place.map((i) => i.label ?? i.type)).toEqual(["Try under faults…", "separator", "Share as a web page"]);
+  const find = items.find((i) => i.shortcut === FIND)!;
+  expect(find.label).toBe("Find…");
+  (find as unknown as { onSelect: () => void }).onSelect();
+  expect(ran).toBe("c");
+  // Close Window (⌘W / Ctrl+W) and Help (the documentation, an issue) on every platform
+  expect(items.find((i) => i.shortcut === CLOSE)?.label).toBe("Close Window");
+  expect(items.some((i) => i.label === "Help" && i.submenu?.some((x) => x.label === "sonde Documentation"))).toBe(true);
+  shownCommands.set([]);
+  // nothing on screen: the place's menu stays, its one item saying why it is empty
+  expect((placeMenu().submenu as Item[]).map((i) => i.disabled)).toEqual([true]);
+});
+
+test("⌘W closes the window with the keyboard (Settings), and a run's commands are the palette's", async () => {
+  const app = await open("../App.tsx", desktop);
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:screen-settings-area");
+  await app.keyboard.press("mod+w");
+  await app.waitFor("id:screen-settings-area", { state: "gone" });
+  // a run's commands, besides its ⋯: in the palette under the run (and so in its menu), Show in Finder among them
+  await openExample(app);
+  await app.waitFor("id:run-pane", { timeout: 10000 });
+  await app.keyboard.press("mod+k");
+  await app.type("id:palette-command", "finder");
+  await app.waitFor("id:palette-dialog >> text:Show in Finder");
+  await app.keyboard.press("escape");
+  // a column of figures ends its title where its figures end: no room kept after it for the sort mark
+  for (const key of ["duration"]) {
+    const cell = app.layout(`id:operations >> id:title-${key}`)!;
+    const title = app.layout(`id:operations >> id:title-text-${key}`)!;
+    expect(Math.abs(cell.x + cell.width - (title.x + title.width))).toBeLessThanOrEqual(1);
+  }
 });
 
 test("a new run is found three ways: ⌘N, File › New run, and the sidebar's Runs pressed in Runs; it says Runs once", async () => {
@@ -1185,4 +1244,97 @@ test("34.8: a 2xx with S3's <Error> is a failure, not an OK", async () => {
   expect([...late.keys()]).toEqual([7]);
   // fewer than three parts stored: none said
   expect(stragglersOf([part(1, 5, 1, 503), part(2, 5, 1, 503), part(3, 400, 1), part(4, 100, 2)]).size).toBe(0);
+});
+
+test("a line is drawn only along slices with a value: a gap breaks it, and a slice alone is a dot of its own", async () => {
+  const { runsOf, inRun } = await import("../src/ui/plots");
+  const rows = [1, 2, 0, 0, 5, 0, 7, 8, 9].map((v) => ({ v }));
+  const runs = runsOf(rows, (r) => r.v > 0);
+  expect(runs).toEqual([
+    { from: 0, to: 1 },
+    { from: 4, to: 4 },
+    { from: 6, to: 8 },
+  ]);
+  // a run's mark reads its own rows alone
+  expect(inRun(runs[1], 4, 5)).toBe(5);
+  expect(inRun(runs[1], 6, 7)).toBe(undefined);
+  // neighbours with a value but too far apart in time are two runs
+  const timed = [0, 10, 20, 50, 60].map((tMs) => ({ tMs }));
+  expect(runsOf(timed, () => true, (a, b) => b.tMs - a.tMs < 15)).toEqual([
+    { from: 0, to: 2 },
+    { from: 3, to: 4 },
+  ]);
+});
+
+test("where the time went: the run's parts add up to its time, and its slowest requests' unsplit time is counted once", async () => {
+  const { splitRows, changeSplitRows, splitSaid } = await import("../src/ui/plots");
+  const limit = { kind: "firstByte", wallMs: 1000, parts: { programMs: 100, firstByteMs: 600, transferMs: 200, throttledMs: 50, failedMs: 50 } };
+  const tail = { requests: 10, thresholdMs: 80, ms: 1200, firstByteMs: 900, transferMs: 200, failedMs: 0, unsplitMs: 100 };
+  const rows = splitRows(limit as never, tail as never);
+  expect(rows.length).toBe(2);
+  expect(rows[0].total).toBe(1000);
+  expect(rows[0].parts.firstByte).toBe(600);
+  // the tail's first bytes hold its unsplit requests whole: taken out once, its bar sums to its time
+  expect(rows[1].parts.firstByte).toBe(800);
+  expect(rows[1].parts.unsplit).toBe(100);
+  expect(rows[1].total).toBe(1100 + 0);
+  expect(splitSaid(rows)).toContain("60");
+  // a limit that says why it has no parts draws no run bar
+  expect(splitRows({ ...limit, why: "untimed" } as never, null).length).toBe(0);
+  // two runs compared: one scale of ms, before then after
+  const c = changeSplitRows([limit.parts, { ...limit.parts, firstByteMs: 100 }]);
+  expect(c.map((r) => r.total)).toEqual([1000, 500]);
+});
+
+test("a fix's saving of time stays within its modelled range, and all of them come last", async () => {
+  const { savingRows, savingSaid } = await import("../src/ui/plots");
+  const ds = [
+    { name: "1. serial", savesMs: 900, simulated: { low: 300, high: 600 } },
+    { name: "2. small", savesMs: 100 },
+    { name: "3. none", savesMs: 0, savesCost: 0.5 },
+  ];
+  const s = savingRows(ds, 2000, true, "USD", { ms: 800, simulated: { low: 700, high: 900 } });
+  expect(s.measure).toBe("ms");
+  // the one that saves nothing in time has no bar; the bar is held to its whisker's top
+  expect(s.rows.map((r) => r.name)).toEqual(["1. serial", "2. small", "All of them"]);
+  expect(s.rows[0].value).toBe(600);
+  expect(s.rows[0].share).toBe(0.3);
+  expect(s.rows[2].all).toBe(true);
+  expect(savingSaid(s, "USD")).toContain("1. serial");
+  // an untimed run's savings are money; one bar alone has no "all"
+  const money = savingRows([{ name: "1", savesCost: 2 }], 0, false, "USD", { cost: 2 });
+  expect(money.measure).toBe("cost");
+  expect(money.rows.length).toBe(1);
+});
+
+test("more at once: throughput that levels off is flat from its knee, one that keeps up rises, one width alone is narrow", async () => {
+  const { saturationOf, saturationSaid } = await import("../src/ui/plots");
+  const of = (pts: [number, number][]) => ({
+    binMs: 1000,
+    startMs: 0,
+    wallMs: pts.length * 1000,
+    rate: pts.map(([x, n], i) => ({ tMs: i * 1000, ok: n, miss: 0, client: 0, server: 0, meanInFlight: x })),
+  });
+  const xs = Array.from({ length: 16 }, (_, i) => i + 1);
+  const flat = saturationOf(of(xs.map((x) => [x, 100 * Math.min(x, 8)])) as never, false);
+  expect(flat.verdict).toBe("flat");
+  expect(flat.knee).toBe(8);
+  expect(flat.level).toBe(800);
+  expect(saturationSaid(flat)).toContain("8");
+  expect(saturationOf(of(xs.map((x) => [x, 100 * x])) as never, false).verdict).toBe("rises");
+  expect(saturationOf(of(xs.map((x) => [4 + (x % 2) * 0.5, 100])) as never, false).verdict).toBe("narrow");
+  // too few slices: no verdict; a run without in flight: no points
+  expect(saturationOf(of([[1, 1], [2, 2]]) as never, false).verdict).toBe(null);
+  expect(saturationOf(of(xs.map(() => [0, 5])) as never, false).points.length).toBe(0);
+});
+
+test("a sampled scatter rings its slowest; a scatter of every request rings none", async () => {
+  const { slowestOf, SLOWEST } = await import("../src/ui/plots");
+  const samples = Array.from({ length: 1000 }, (_, i) => ({ id: i, ms: i }));
+  const rate = [{ ok: 5000, miss: 0, client: 0, server: 0 }];
+  const ringed = slowestOf({ samples, rate } as never)!;
+  expect(ringed.size).toBe(SLOWEST);
+  expect(ringed.has(999)).toBe(true);
+  expect(ringed.has(0)).toBe(false);
+  expect(slowestOf({ samples, rate: [{ ok: 1000, miss: 0, client: 0, server: 0 }] } as never)).toBe(null);
 });

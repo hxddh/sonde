@@ -1,0 +1,99 @@
+{
+  "probe": "express.rename",
+  "vendor": "ignored",
+  "expect": "unsupported",
+  "note": "a general purpose bucket that took the rename as a plain write: 200, source still there, an empty object at the new key",
+  "steps": [
+    {
+      "label": "create",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"a\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "create-taken",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"b\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "rename",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"d41d8cd98f00b204e9800998ecf8427e\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "source",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "8"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "renamed",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "0"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "rename-taken",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"d41d8cd98f00b204e9800998ecf8427e\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "taken",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "3"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

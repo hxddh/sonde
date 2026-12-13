@@ -22,9 +22,13 @@ fn header<'a>(r: &'a Record, name: &str) -> Option<&'a str> {
 }
 
 /// Between the frames of one [`CALLER_HEADER`]: the innermost of the
-/// program's own first, then the first one further out in another file,
-/// its caller (`lib/store.py:4 get < job.py:4 load_conf`). 36.0's hooks
-/// send both; a header of one frame is that frame.
+/// program's own first, then its caller when that is in another file (a
+/// wrapper's: `lib/store.py:4 get < job.py:4 load_conf`). When its caller is
+/// in its own file, that one, then the first frame further out in another
+/// file, only said (`etl.py:12 fetch < etl.py:20 load < run.py:5 main`:
+/// the place is `etl.py:12 fetch`; 37.0.0 sent `etl.py:12 fetch < run.py:5
+/// main`, read as a wrapper's caller). 36.0's hooks send the first two; a
+/// header of one frame is that frame.
 pub const FRAMES: &str = " < ";
 
 /// The frames of `r`'s [`CALLER_HEADER`], innermost first ([`FRAMES`]),
@@ -44,7 +48,7 @@ fn frames(r: &Record) -> Vec<String> {
                 .to_string()
         })
         .filter(|f| !f.is_empty())
-        .take(2)
+        .take(3)
         .collect()
 }
 
@@ -63,7 +67,15 @@ pub fn caller(r: &Record) -> Option<String> {
 /// call, `lib/store.py:4 get`, called from `job.py:4 load_conf`): where a
 /// request made again and again is made again, and where to change it.
 pub fn outer(r: &Record) -> Option<String> {
-    frames(r).into_iter().nth(1)
+    let mut frames = frames(r).into_iter();
+    let inner = frames.next()?;
+    let next = frames.next()?;
+    // (its caller in its own file: no wrapper, the place is its own)
+    let file = |p: &str| code_place(p).map(|(f, _)| f);
+    match file(&inner) {
+        Some(f) if file(&next).as_ref() == Some(&f) => None,
+        _ => Some(next),
+    }
 }
 
 /// Where to change what sent `r` when what is wrong is that it was sent
@@ -511,6 +523,35 @@ mod tests {
         );
     }
 
+    /// 37.0.1: a function (`etl.py fetch`) that sends, called in a loop by
+    /// another of its own file (`etl.py load`), itself called from another
+    /// file (`run.py main`): 37.0's hooks sent `etl.py fetch < run.py main`,
+    /// read as a wrapper's caller, so the loop's place, and `obs.serial`'s
+    /// identity, became `run.py main`. The hooks now say the own frame that
+    /// called it too (in its file): the place stays the innermost, the frame
+    /// in another file is only appended. A wrapper called from another
+    /// file is as it was: its caller.
+    #[test]
+    fn a_frame_further_out_past_its_own_file_is_appended_not_the_place() {
+        let at = |v: &str| {
+            let mut r = reqlog::Record::default();
+            r.lists_mut().request_headers = vec![reqlog::Header::new(super::CALLER_HEADER, v)];
+            r
+        };
+        let looped = at("etl.py:12 fetch < etl.py:20 load < run.py:5 main");
+        assert_eq!(super::caller(&looped).as_deref(), Some("etl.py:12 fetch"));
+        assert_eq!(super::outer(&looped), None);
+        assert_eq!(
+            super::edit_place(&looped).as_deref(),
+            Some("etl.py:12 fetch")
+        );
+        let wrapper = at("lib/store.py:4 get < job.py:4 load_conf");
+        assert_eq!(
+            super::edit_place(&wrapper).as_deref(),
+            Some("job.py:4 load_conf")
+        );
+    }
+
     #[test]
     fn every_language_gets_its_hook_and_keeps_its_own_options() {
         let dir = tempfile::tempdir().unwrap();
@@ -657,11 +698,21 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 6, "{text}");
+        assert_eq!(lines.len(), 7, "{text}");
         assert!(lines[0].starts_with("PUT - callers_check.py:"), "{text}");
         assert!(lines[0].ends_with(" put"), "{text}");
+        // a function called by another of its file: it, that one, then the
+        // first frame in another file, only said (37.0.0: the helper and the
+        // frame in another file, taken for a wrapper's caller)
+        assert!(
+            lines[1].starts_with("PUT - callers_lib.py:")
+                && lines[1].contains(" _put < callers_lib.py:")
+                && lines[1].contains(" put_json < callers_check.py:"),
+            "{text}"
+        );
+        assert!(lines[1].ends_with(" wrapped"), "{text}");
         // the upload's parts, sent from the pool's threads, name upload()
-        for l in &lines[1..] {
+        for l in &lines[2..] {
             assert!(l.ends_with(" upload"), "{text}");
         }
         // without the hook nothing is named, and nothing else changes
@@ -671,7 +722,7 @@ mod tests {
             .output()
             .unwrap();
         let plain = String::from_utf8_lossy(&plain.stdout);
-        assert_eq!(plain.lines().count(), 6);
+        assert_eq!(plain.lines().count(), 7);
         assert!(plain.lines().all(|l| l.ends_with(" -")), "{plain}");
     }
 
@@ -713,11 +764,20 @@ mod tests {
         };
         let text = run(Some(options));
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 2, "{text}");
+        assert_eq!(lines.len(), 3, "{text}");
         assert!(lines[0].starts_with("import callers_check.mjs:"), "{text}");
         assert!(lines[1].starts_with("require callers_check.mjs:"), "{text}");
+        // a function called by another of its module: it, that one, then
+        // the first frame in another file, only said
+        assert!(
+            lines[2].starts_with("wrapped callers_lib.mjs:")
+                && lines[2].contains(" helper < callers_lib.mjs:")
+                && lines[2].contains(" sendVia < callers_check.mjs:")
+                && lines[2].ends_with(" wrapped"),
+            "{text}"
+        );
         // without the hook nothing is named
-        assert_eq!(run(None), "import -\nrequire -\n");
+        assert_eq!(run(None), "import -\nrequire -\nwrapped -\n");
     }
 
     #[test]

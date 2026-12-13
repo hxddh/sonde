@@ -1,6 +1,7 @@
 // Shared steps: go to a place, open the app on the demo endpoint.
 
 import { type App, open as openEntry } from "nsh/test";
+import host from "./host.env.json";
 
 export const desktop = { platform: "macos" as const, width: 1280, height: 860 };
 
@@ -13,6 +14,14 @@ export function open(entry: string, options: Parameters<typeof openEntry>[1] = d
 export function fileUrl(path: string): string {
   const p = path.replace(/\\/g, "/");
   return `file://${/^[A-Za-z]:/.test(p) ? "/" : ""}${encodeURI(p)}`;
+}
+
+/** A wait for what the app does as fast as its machine lets it (a view made, a pane read), stretched on the machines
+ * CI's runners are slowest on: macOS's and Windows' are shared and cold, and waits fixed at Linux's ten seconds failed
+ * there with the app at work (scripts/ui-tests.sh says which machine: host.env.json). A bound, never a pause: a view
+ * that comes at once ends the wait at once. */
+export function slow(ms: number): number {
+  return (host as { os?: string }).os === "macos" || (host as { os?: string }).os === "windows" ? ms * 3 : ms;
 }
 
 const STORE = ["browse", "capacity", "multipart"];

@@ -267,7 +267,7 @@ workflow_file() {
 # The run the latest earlier run of this workflow kept on the base
 # branch (a pull request's) or on this branch (a push); for a pull request
 # with none, its merge-base recorded here ([merge_base]); when there is
-# none, `auto` (no baseline yet: a first run passes), or nothing when
+# none, `auto` (no baseline yet: held to its budget, else 64), or nothing when
 # sonde.toml's `[check] baseline` applies. `none` (no baseline at all,
 # `check --baseline none`) and another input are passed on as they are.
 baseline() {
@@ -328,7 +328,7 @@ baseline() {
   none_found
 }
 
-# No baseline found: `auto` (no baseline yet, which a first run passes),
+# No baseline found: `auto` (no baseline yet: held to its budget, else 64),
 # unless sonde.toml names one, which then applies.
 none_found() {
   toml_names_baseline || out baseline auto

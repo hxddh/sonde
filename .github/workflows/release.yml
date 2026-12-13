@@ -137,15 +137,29 @@ jobs:
             -o ../dist
           cat ../dist/latest.json
       # who built each file, from which commit, by which workflow: install.sh
-      # checks it when gh is there (`gh attestation verify <file> -R hxddh/sonde`)
+      # checks it when gh is there (`gh attestation verify <file> -R hxddh/sonde`),
+      # against its entry in Sigstore's transparency log (never left out). Before
+      # the release is published, never after: a release with files unattested is
+      # not made. A log that fails once (an HTTP 500 of Rekor's) is asked again a
+      # minute later; failing twice fails the release, which is made again by hand.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
+        id: attest
+        continue-on-error: true
+        with: &attested
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
             dist/*.dmg
             dist/*.nshpkg
             dist/latest.json
+      - name: The attestation failed once; asking again
+        if: steps.attest.outcome == 'failure'
+        run: |
+          echo "::warning title=Attestation::the provenance attestation failed once (Sigstore's log, or GitHub's store); asking again in a minute"
+          sleep 60
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.attest.outcome == 'failure'
+        with: *attested
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: v${{ env.VERSION }}

@@ -183,6 +183,11 @@ pub struct Bin {
     pub requests_cost: f64,
     pub transfer_cost: f64,
     pub storage_cost: f64,
+    /// How many requests were in flight on average over the slice (each
+    /// request's time in it counted, whenever it started; over the part
+    /// of the last slice the run had): what more at once bought, against
+    /// the slice's requests and bytes (37.0).
+    pub mean_in_flight: f64,
 }
 
 /// How many requests took up to `le_ms` (and more than the bucket before):
@@ -1211,6 +1216,49 @@ impl Timeline {
     }
 }
 
+/// How many requests were in flight on average over each slice of `tl`
+/// (rounded to a hundredth): the time each spent in flight in a slice,
+/// added up, over the slice's length (the last slice's, as far as the run
+/// went). A request that took no time is never in flight.
+pub fn mean_in_flight(records: &[Record], tl: &Timeline) -> Vec<f64> {
+    let bins = tl.bins;
+    let bin_us = tl.bin_ms * 1000.0;
+    let mut held = vec![0f64; bins];
+    // the slices a request spans whole, as a difference: +1 where they begin, -1 after
+    let mut whole = vec![0i64; bins + 1];
+    for r in records {
+        let (s, e) = (start_us(r), end_us(r));
+        if e <= s {
+            continue;
+        }
+        let (a, b) = ((s - tl.t0_us) as f64, (e - tl.t0_us) as f64);
+        let (i, j) = (tl.bin_at(s), tl.bin_at(e));
+        if i == j {
+            held[i] += b - a;
+        } else {
+            held[i] += (i + 1) as f64 * bin_us - a;
+            held[j] += b - j as f64 * bin_us;
+            whole[i + 1] += 1;
+            whole[j] -= 1;
+        }
+    }
+    let wall = tl.wall_us as f64;
+    let mut through = 0i64;
+    (0..bins)
+        .map(|k| {
+            through += whole[k];
+            let from = k as f64 * bin_us;
+            let span = ((k + 1) as f64 * bin_us).min(wall) - from;
+            let sum = held[k] + through as f64 * bin_us;
+            if span > 0.0 {
+                (sum / span * 100.0).round() / 100.0
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
 /// The `q` quantile of sorted values by nearest rank (the smallest value
 /// with at least `q` of them at or under it; 0 without any). The one
 /// definition every figure uses: a run's, a kind's, a slice's.
@@ -1564,6 +1612,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             requests_cost: 0.0,
             transfer_cost: 0.0,
             storage_cost: 0.0,
+            mean_in_flight: 0.0,
         })
         .collect();
     // each slice's latencies side by side in one list, made at its size:
@@ -1611,6 +1660,13 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     let stored = crate::stored::stored(records);
     for (i, bytes) in &stored.left {
         rate[tl.bin_of(&records[*i])].storage_cost += prices.stored(*bytes);
+    }
+
+    // how many were in flight over each slice, on average: each request's
+    // time in the slices it spans (whole slices through a difference, so a
+    // long request costs two additions, not one a slice)
+    for (k, mean) in mean_in_flight(records, &tl).into_iter().enumerate() {
+        rate[k].mean_in_flight = mean;
     }
 
     // how long requests took, slice by slice: the band the live view draws
@@ -2016,6 +2072,12 @@ pub struct RunChange {
     /// not told from noise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub within_noise: bool,
+    /// The room over the run before's time a run is allowed with no noise
+    /// known, a fraction: the project's `[check] tolerance` (none: 10%,
+    /// [`crate::program::DEFAULT_TOLERANCE`]). 37.0: always 10%, so `check`
+    /// could pass a run its own `since.verdict` called worse.
+    #[serde(skip)]
+    pub tolerance: Option<f64>,
     /// Whether both runs' waiting is known: not when either's times are to
     /// the second (an imported log's), and then `waiting_ms` says nothing.
     pub waiting_known: bool,
@@ -2036,6 +2098,11 @@ pub struct RunChange {
     /// with what the run's time moved by ([`crate::depth::calibrate`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calibration: Option<crate::depth::Calibration>,
+    /// Where each run's time went ([`crate::depth::Parts`]: the program's
+    /// own, first bytes, bodies, throttled, failed), when both runs' times
+    /// are known (37.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<(crate::depth::Parts, crate::depth::Parts)>,
 }
 
 /// What a run leaves in the store that the run before did not, and the
@@ -2911,7 +2978,8 @@ pub struct Run {
     pub measured: bool,
     /// What it leaves in the store ([`crate::left`]).
     pub left: crate::left::Left,
-    /// Its program's time, start to exit ([`crate::run::RunHeader::program_ms`]).
+    /// Its program's time as runs are compared by it: from its first
+    /// request to its exit ([`crate::run::compared_ms`]).
     pub program_ms: Option<f64>,
     /// The SDK that sent most of its requests (`boto3 1.36`).
     pub sdk: Option<String>,
@@ -2919,6 +2987,10 @@ pub struct Run {
     pub checksums: BTreeSet<String>,
     /// Whether its store is AWS ([`is_aws`]): none when not known.
     pub aws: Option<bool>,
+    /// Where its time went ([`crate::depth::compared_parts`]), read with its
+    /// header: of [`Run::program_ms`], none without one, or when its times
+    /// are not known.
+    pub parts: Option<crate::depth::Parts>,
 }
 
 impl Run {
@@ -2940,7 +3012,7 @@ impl Run {
     ) -> Run {
         let traces = crate::episode::traces_of(header, records, episodes);
         let mut run = Run::with(records, profile, observations, traces);
-        run.of_header(header);
+        run.of_header(header, records);
         run
     }
 
@@ -3059,14 +3131,18 @@ impl Run {
             sdk: sonde_proxy::callers::sdk_of(records),
             checksums: checksums_sent(records),
             aws: None,
+            parts: None,
         }
     }
 
     /// Takes from its header what a run's records do not say: its
-    /// program's time and whether its store is AWS.
-    pub fn of_header(&mut self, header: &crate::run::RunHeader) {
-        self.program_ms = header.program_ms;
+    /// program's time, as runs are compared by it
+    /// ([`crate::run::compared_ms`]: from its first request), and whether its
+    /// store is AWS.
+    pub fn of_header(&mut self, header: &crate::run::RunHeader, records: &[Record]) {
+        self.program_ms = crate::run::compared_ms(header, records);
         self.aws = Some(is_aws(&header.url));
+        self.parts = crate::depth::compared_parts(records, &self.profile, header);
     }
 
     /// Gives each of its findings the name the run before (`before`) gave
@@ -3143,7 +3219,7 @@ impl Run {
         let traces = crate::episode::traces_of(header, records, &episodes);
         drop(episodes);
         let mut run = Run::with(records, profile, observations, traces);
-        run.of_header(header);
+        run.of_header(header, records);
         run
     }
 }
@@ -3414,6 +3490,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         endpoints: None,
         noise_ms: None,
         within_noise: false,
+        tolerance: None,
         waiting_known: true,
         left: b.left.against(&a.left).map(|d| LeftChange {
             fewer: d.missing,
@@ -3422,6 +3499,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
             key: d.an_absent.or(d.a_missing).or(d.an_extra),
         }),
         calibration: None,
+        limit: a.parts.zip(b.parts),
     }
 }
 
@@ -3978,6 +4056,69 @@ mod tests {
             "b/hot was read 12 times (100% of all requests)"
         );
         assert!(c.appeared.is_empty());
+        // read without their headers, no split of their time is said
+        assert_eq!(c.limit, None);
+    }
+
+    #[test]
+    fn two_runs_compared_carry_where_each_ones_time_went() {
+        // before: 30 requests one after another; after: the same 30, ten at once
+        let serial: Vec<Record> = (0..30)
+            .map(|i| rec(i + 1, i as i64 * 20, "GetObject", 200, 20.0))
+            .collect();
+        let parallel: Vec<Record> = (0..30)
+            .map(|i| rec(i + 1, (i / 10) as i64 * 20, "GetObject", 200, 20.0))
+            .collect();
+        let mut h = crate::run::RunHeader::new("e", "https://e", "r", None);
+        h.program_ms = None;
+        let run = |rs: &[Record]| {
+            let mut r = Run::of(rs, profile(rs, &RequestPrices::default()), Vec::new());
+            r.of_header(&h, rs);
+            r
+        };
+        let c = compare_runs(&run(&serial), &run(&parallel));
+        let (a, b) = c.limit.expect("both runs timed");
+        // each run's parts add up to its time, and waiting for answers is what shrank
+        for (x, wall) in [(a, c.wall_ms.0), (b, c.wall_ms.1)] {
+            let sum = x.program_ms + x.first_byte_ms + x.transfer_ms + x.throttled_ms + x.failed_ms;
+            assert!((sum - wall).abs() < 1.0, "{x:?} {wall}");
+        }
+        assert!(b.first_byte_ms < a.first_byte_ms / 5.0, "{a:?} {b:?}");
+        let json = serde_json::to_value(&c).unwrap();
+        assert!(json["limit"][1]["firstByteMs"].is_number(), "{json}");
+    }
+
+    /// 37.0.1: two runs are compared by their time from the first request
+    /// ([`crate::run::compared_ms`]), and 37.0 split each one's time from its
+    /// start: a cold start of 1.5 s was in `since.change.limit`'s program
+    /// part and not in `since.change.wallMs`, so the parts did not add up.
+    /// A run's own time and its limit stay from its start.
+    #[test]
+    fn the_parts_of_runs_compared_add_up_to_the_time_they_are_compared_by() {
+        let serial: Vec<Record> = (0..30)
+            .map(|i| rec(i + 1, i as i64 * 20, "GetObject", 200, 20.0))
+            .collect();
+        let first = serial[0].time;
+        let mut h = crate::run::RunHeader::new("e", "https://e", "r", None);
+        // started 1.5 s before its first request, ended 100 ms after its last
+        h.program_start = Some(first - chrono::Duration::milliseconds(1500));
+        h.program_ms = Some(1500.0 + 600.0 + 100.0);
+        let mut r = Run::of(
+            &serial,
+            profile(&serial, &RequestPrices::default()),
+            Vec::new(),
+        );
+        r.of_header(&h, &serial);
+        let c = compare_runs(&r, &r);
+        let (a, _) = c.limit.expect("timed");
+        let sum = a.program_ms + a.first_byte_ms + a.transfer_ms + a.throttled_ms + a.failed_ms;
+        assert!((c.wall_ms.0 - 700.0).abs() < 1.0, "{:?}", c.wall_ms);
+        assert!((sum - c.wall_ms.0).abs() < 1.0, "{a:?} {:?}", c.wall_ms);
+        // the run on its own: its time, and its limit, from its start
+        let summary = crate::summary::summarize_run(&serial, &h);
+        assert_eq!(summary.wall_ms(), 2200.0);
+        let own = crate::depth::parts(&serial, &r.profile, &h).unwrap();
+        assert!((own.program_ms - 1600.0).abs() < 1.0, "{own:?}");
     }
 
     #[test]
@@ -3991,6 +4132,44 @@ mod tests {
         let p = profile(&rs, &RequestPrices::default());
         assert_eq!(p.peak_in_flight, 1);
         assert_eq!(p.in_flight.last().map(|s| s.n), Some(0));
+    }
+
+    #[test]
+    fn a_slices_mean_in_flight_counts_every_request_time_in_it() {
+        // eight at once for the run's whole first half, then one at a time
+        let mut rs: Vec<Record> = (0..8)
+            .map(|i| rec(i + 1, 0, "GetObject", 200, 500.0))
+            .collect();
+        rs.extend((0..5).map(|i| rec(100 + i, 500 + 100 * i as i64, "GetObject", 200, 100.0)));
+        let p = profile(&rs, &RequestPrices::default());
+        let half = p.rate.len() / 2;
+        assert!(
+            p.rate[..half - 1].iter().all(|b| b.mean_in_flight == 8.0),
+            "{:?}",
+            p.rate.iter().map(|b| b.mean_in_flight).collect::<Vec<_>>()
+        );
+        assert!(p.rate[half + 1..].iter().all(|b| b.mean_in_flight == 1.0));
+        // every request's time is in some slice: the slices' means, over their lengths, add up to it
+        let tl = Timeline::of(&rs).unwrap();
+        let held: f64 = p
+            .rate
+            .iter()
+            .enumerate()
+            .map(|(k, b)| {
+                b.mean_in_flight
+                    * (((k + 1) as f64 * tl.bin_ms).min(p.wall_ms) - k as f64 * tl.bin_ms)
+            })
+            .sum();
+        assert!((held - (8.0 * 500.0 + 5.0 * 100.0)).abs() < 1.0, "{held}");
+        // a request that took no time is in no slice
+        assert!(
+            mean_in_flight(
+                &[rec(1, 0, "DeleteObject", 403, 0.0)],
+                &Timeline::of(&[rec(1, 0, "DeleteObject", 403, 0.0)]).unwrap()
+            )
+            .iter()
+            .all(|m| *m == 0.0)
+        );
     }
 
     #[test]

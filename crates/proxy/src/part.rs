@@ -41,10 +41,28 @@ pub enum Part {
     IcebergManifestList,
     IcebergManifest,
     IcebergData,
+    /// A snapshot's statistics: a Puffin file in `metadata/` (`*.puffin`,
+    /// `*.stats`).
+    IcebergPuffin,
+    /// A v3 table's deletion vectors: a Puffin file beside its data.
+    IcebergDeletes,
     DeltaCommit(u64),
     DeltaCheckpoint,
     DeltaLastCheckpoint,
     DeltaData,
+    /// A version's checksum: `_delta_log/<n>.crc`, read and written beside
+    /// each commit by Delta Kernel and delta-rs.
+    DeltaChecksum(u64),
+    /// Log compaction: `_delta_log/<x>.<y>.compacted.json`.
+    DeltaCompacted,
+    /// A V2 checkpoint's sidecar: `_delta_log/_sidecars/<uuid>.parquet`.
+    DeltaSidecar,
+    /// A catalog-managed table's commit, staged before the catalog takes
+    /// it: `_delta_log/_staged_commits/<n>.<uuid>.json`.
+    DeltaStagedCommit(u64),
+    /// Rows marked deleted: `deletion_vector_<uuid>.bin`, beside the data
+    /// (a data file: whose, its table's log says).
+    DeltaDeletionVector,
     /// A dataset's version: `_versions/<n>.manifest`, written if absent.
     LanceManifest(u64),
     /// What a commit did, written before its manifest: `_transactions/*.txn`.
@@ -99,8 +117,10 @@ impl Part {
                 Format::SlateDB
             }
             IcebergMetadata(_) | IcebergVersionHint | IcebergManifestList | IcebergManifest
-            | IcebergData => Format::Iceberg,
-            DeltaCommit(_) | DeltaCheckpoint | DeltaLastCheckpoint | DeltaData => Format::Delta,
+            | IcebergData | IcebergPuffin | IcebergDeletes => Format::Iceberg,
+            DeltaCommit(_) | DeltaCheckpoint | DeltaLastCheckpoint | DeltaData
+            | DeltaChecksum(_) | DeltaCompacted | DeltaSidecar | DeltaStagedCommit(_)
+            | DeltaDeletionVector => Format::Delta,
             LanceManifest(_) | LanceTransaction | LanceData | LanceIndex | LanceDeletion => {
                 Format::Lance
             }
@@ -115,7 +135,10 @@ impl Part {
     /// log ([`data_of`]).
     pub fn is_data(&self) -> bool {
         use Part::*;
-        matches!(self, IcebergData | DeltaData | HudiData | PaimonData)
+        matches!(
+            self,
+            IcebergData | IcebergDeletes | DeltaData | DeltaDeletionVector | HudiData | PaimonData
+        )
     }
 
     /// Whether a write of this part ends a step of the format.
@@ -132,6 +155,8 @@ impl Part {
                 | DeltaCommit(_)
                 | DeltaCheckpoint
                 | DeltaLastCheckpoint
+                // the last a catalog-managed table's writer puts in the store
+                | DeltaStagedCommit(_)
                 | LanceManifest(_)
                 | HudiInstant {
                     state: HudiState::Completed,
@@ -226,6 +251,25 @@ pub fn part_of(key: &str) -> Option<Part> {
     if above == Some("_indices") {
         return Some(Part::LanceIndex);
     }
+    // a Delta log's own folders
+    if above == Some("_delta_log") {
+        return match dir {
+            "_sidecars" if name.ends_with(".parquet") => Some(Part::DeltaSidecar),
+            "_staged_commits" => name
+                .strip_suffix(".json")
+                .and_then(|s| s.split_once('.'))
+                .and_then(|(n, _)| digits(n, 20))
+                .map(Part::DeltaStagedCommit),
+            _ => None,
+        };
+    }
+    // deletion vectors and Puffin files, beside a table's data at any depth
+    if name.starts_with("deletion_vector_") && name.ends_with(".bin") {
+        return Some(Part::DeltaDeletionVector);
+    }
+    if name.ends_with(".puffin") && dir != "metadata" {
+        return Some(Part::IcebergDeletes);
+    }
     // Hudi's markers and its auxiliary files, any depth under .hoodie/
     if [".hoodie/.temp/", ".hoodie/.aux/"]
         .iter()
@@ -290,6 +334,10 @@ pub fn part_of(key: &str) -> Option<Part> {
         "_delta_log" => {
             if let Some(n) = stem(".json").and_then(|s| digits(s, 20)) {
                 Some(Part::DeltaCommit(n))
+            } else if let Some(n) = stem(".crc").and_then(|s| digits(s, 20)) {
+                Some(Part::DeltaChecksum(n))
+            } else if name.ends_with(".compacted.json") {
+                Some(Part::DeltaCompacted)
             } else if name == "_last_checkpoint" {
                 Some(Part::DeltaLastCheckpoint)
             } else if name.contains(".checkpoint") {
@@ -312,6 +360,8 @@ pub fn part_of(key: &str) -> Option<Part> {
                 Some(Part::IcebergManifestList)
             } else if name.ends_with(".avro") {
                 Some(Part::IcebergManifest)
+            } else if name.ends_with(".puffin") || name.ends_with(".stats") {
+                Some(Part::IcebergPuffin)
             } else {
                 None
             }
@@ -388,6 +438,64 @@ fn is_hudi_file(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Delta 4's log files beside its commits, and Iceberg's Puffin files:
+    /// each counts toward its format, none is a commit to race for.
+    #[test]
+    fn deltas_and_icebergs_newer_files_are_their_formats() {
+        let d = "lake/t/_delta_log/";
+        for (key, want) in [
+            (
+                format!("{d}00000000000000000007.crc"),
+                Part::DeltaChecksum(7),
+            ),
+            (
+                format!("{d}00000000000000000004.00000000000000000006.compacted.json"),
+                Part::DeltaCompacted,
+            ),
+            (
+                format!("{d}_sidecars/016ae953-37a9-438e-8683-9a9a4a79a395.parquet"),
+                Part::DeltaSidecar,
+            ),
+            (
+                format!(
+                    "{d}_staged_commits/00000000000000000012.6c5e0a1b-1f2e-4d3c-8b7a-0123456789ab.json"
+                ),
+                Part::DeltaStagedCommit(12),
+            ),
+            (
+                "lake/t/day=1/deletion_vector_6c5e0a1b-1f2e-4d3c-8b7a-0123456789ab.bin".into(),
+                Part::DeltaDeletionVector,
+            ),
+            (
+                "wh/t/metadata/9b1f0c-stats.puffin".into(),
+                Part::IcebergPuffin,
+            ),
+            ("wh/t/metadata/snap-1.stats".into(), Part::IcebergPuffin),
+        ] {
+            let got = part_of(&key);
+            assert_eq!(got.as_ref(), Some(&want), "{key}");
+            assert_eq!(want.is_data(), want == Part::DeltaDeletionVector, "{key}");
+        }
+        // a v3 table's deletion vectors, beside its data
+        let dv = "wh/t/data/x=1/00000-0-6c5e0a1b-deletes.puffin";
+        assert_eq!(part_of(dv), Some(Part::IcebergDeletes));
+        assert!(may_be_data(dv) && Part::IcebergDeletes.format() == Format::Iceberg);
+        assert_eq!(Part::DeltaChecksum(1).format(), Format::Delta);
+        assert_eq!(Part::IcebergPuffin.format(), Format::Iceberg);
+        // the staged commit is the last a writer puts; the rest are not commits
+        assert!(Part::DeltaStagedCommit(1).commits());
+        assert!(!Part::DeltaChecksum(1).commits() && !Part::DeltaSidecar.commits());
+        // what is not theirs stays unknown
+        for key in [
+            "lake/t/_delta_log/_staged_commits/notes.json",
+            "lake/t/_delta_log/_sidecars/a.json",
+            "lake/t/_delta_log/7.crc",
+            "lake/t/deletion_vector.bin",
+        ] {
+            assert_eq!(part_of(key), None, "{key}");
+        }
+    }
 
     /// A `data/` folder in a path is no evidence of Iceberg: a Delta table
     /// under one keeps its files, and a file no format names is unknown.

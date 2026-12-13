@@ -1,6 +1,8 @@
 //! OpenTelemetry traces as requests: the spans an AWS SDK's instrumentation
-//! makes of its S3 calls (`rpc.system = aws-api`, `rpc.service = S3`), as
-//! OTLP JSON writes them (`{"resourceSpans": …}`: a file the Collector's
+//! makes of its S3 calls ([`is_s3`]: `rpc.system` or, by the stable RPC
+//! conventions, `rpc.system.name` = `aws-api`, and S3 named by
+//! `rpc.service`, a qualified `rpc.method`, the span's name or
+//! `aws.s3.bucket`), as OTLP JSON writes them (`{"resourceSpans": …}`: a file the Collector's
 //! file exporter writes a document a line, or one document). One call, one
 //! request: its operation (`rpc.method`), bucket and key (`aws.s3.bucket`,
 //! `aws.s3.key`), status (`http.response.status_code`), its time and
@@ -64,6 +66,50 @@ fn method_of(operation: &str) -> &'static str {
         | "RestoreObject"
         | "SelectObjectContent" => "POST",
         _ => "PUT",
+    }
+}
+
+/// The bare S3 operation of an `rpc.method` or a span's name, however it
+/// is qualified: `GetObject`, `S3/GetObject`, `S3.GetObject`,
+/// `com.amazonaws.s3.GetObject`, `com.amazonaws.s3.AmazonS3/GetObject`.
+fn bare(method: &str) -> &str {
+    method.rsplit(['.', '/', ' ']).next().unwrap_or(method)
+}
+
+/// What qualifies a method (`com.amazonaws.s3` of
+/// `com.amazonaws.s3.GetObject`), none when it is bare.
+fn qualifier(method: &str) -> Option<&str> {
+    method
+        .rfind(['.', '/', ' '])
+        .map(|i| &method[..i])
+        .filter(|q| !q.is_empty())
+}
+
+/// Whether a qualifier names S3: one of its parts is `S3` or `AmazonS3`
+/// (`com.amazonaws.s3control` is another service).
+fn names_s3(qualifier: &str) -> bool {
+    qualifier
+        .split(['.', '/', ' '])
+        .any(|p| p.eq_ignore_ascii_case("s3") || p.eq_ignore_ascii_case("amazons3"))
+}
+
+/// Whether a span is an AWS SDK's call to S3, by the attributes it has.
+/// The system: `rpc.system` (before semconv 1.39) or `rpc.system.name`
+/// (the stable RPC conventions), `aws-api`. The service: `rpc.service`
+/// when it is there (deprecated since 1.39); else the qualifier of a fully
+/// qualified `rpc.method` (`S3/GetObject`, `com.amazonaws.s3.GetObject`),
+/// else of the span's name (`S3.GetObject`), else `aws.s3.bucket`.
+fn is_s3<'v>(get: &dyn Fn(&[&str]) -> Option<&'v str>, span_name: &str) -> bool {
+    let system = get(&["rpc.system.name", "rpc.system"]);
+    if !system.is_some_and(|s| s.eq_ignore_ascii_case("aws-api")) {
+        return false;
+    }
+    if let Some(service) = get(&["rpc.service"]) {
+        return service.eq_ignore_ascii_case("s3") || service.eq_ignore_ascii_case("amazons3");
+    }
+    match get(&["rpc.method"]).and_then(qualifier) {
+        Some(q) => names_s3(q),
+        None => qualifier(span_name).is_some_and(names_s3) || get(&["aws.s3.bucket"]).is_some(),
     }
 }
 
@@ -151,9 +197,8 @@ pub(super) fn span_of(
                 .filter(|v| !v.is_empty())
         })
     };
-    let s3 = get(&["rpc.system"]) == Some("aws-api")
-        && get(&["rpc.service"]).is_some_and(|s| s.eq_ignore_ascii_case("s3"));
-    if !s3 {
+    let span_name = span["name"].as_str().unwrap_or("");
+    if !is_s3(&get, span_name) {
         *other += 1;
         return None;
     }
@@ -175,15 +220,14 @@ pub(super) fn span_of(
     let ms = end
         .filter(|e| *e >= start)
         .map_or(0.0, |e| (e - start) as f64 / 1e6);
-    // the operation: rpc.method, else the span's name (`S3.GetObject`)
-    let span_name = span["name"].as_str().unwrap_or("");
-    let operation = get(&["rpc.method"]).map(String::from).unwrap_or_else(|| {
-        span_name
-            .rsplit(['.', '/', ' '])
-            .next()
-            .unwrap_or(span_name)
-            .to_string()
-    });
+    // the operation: rpc.method (the stable conventions' `_OTHER` says
+    // the instrumentation did not know it: `rpc.method_original` does),
+    // else the span's name (`S3.GetObject`); bare, however qualified
+    let method = match get(&["rpc.method"]) {
+        Some("_OTHER") => get(&["rpc.method_original"]),
+        m => m,
+    };
+    let operation = bare(method.unwrap_or(span_name)).to_string();
     let url = get(&["url.full", "http.url"]).and_then(|u| reqwest::Url::parse(u).ok());
     let method = get(&["http.request.method", "http.method"])
         .map(str::to_ascii_uppercase)
@@ -232,6 +276,8 @@ pub(super) fn span_of(
         r.rare_mut().region = Some(region.as_str().into());
     }
     r.rare_mut().request_id = get(&["aws.request_id"]).map(String::from);
+    // `x-amz-id-2` (semconv 1.39's `aws.extended_request_id`)
+    r.rare_mut().host_id = get(&["aws.extended_request_id"]).map(String::from);
     if let Some(u) = &url {
         let mut shown = u.clone();
         shown.set_query(None);
@@ -325,4 +371,200 @@ pub(super) fn read(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A span named `name` with string attributes `attrs`, a millisecond long.
+    fn span(name: &str, attrs: &[(&str, &str)]) -> Value {
+        let attributes: Vec<Value> = attrs
+            .iter()
+            .map(|(k, v)| serde_json::json!({"key": k, "value": {"stringValue": v}}))
+            .collect();
+        serde_json::json!({
+            "name": name,
+            "startTimeUnixNano": "1767225600000000000",
+            "endTimeUnixNano": "1767225600001000000",
+            "attributes": attributes,
+        })
+    }
+
+    /// The span as a request, and how many spans were left out as other.
+    fn read(s: &Value) -> (Option<Record>, usize) {
+        let (mut malformed, mut other) = (0, 0);
+        let mut hosts = Default::default();
+        let r = span_of(
+            s,
+            &Resource::default(),
+            &mut malformed,
+            &mut other,
+            &mut hosts,
+        );
+        assert_eq!(malformed, 0);
+        (r, other)
+    }
+
+    #[test]
+    fn the_stable_rpc_conventions_name_s3_as_the_old_ones_did() {
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            // before semconv 1.39
+            (
+                "S3.GetObject",
+                &[
+                    ("rpc.system", "aws-api"),
+                    ("rpc.service", "S3"),
+                    ("rpc.method", "GetObject"),
+                ],
+            ),
+            // `OTEL_SEMCONV_STABILITY_OPT_IN=rpc`: no rpc.system, no rpc.service
+            (
+                "S3/GetObject",
+                &[
+                    ("rpc.system.name", "aws-api"),
+                    ("rpc.method", "S3/GetObject"),
+                ],
+            ),
+            (
+                "GetObject",
+                &[
+                    ("rpc.system.name", "aws-api"),
+                    ("rpc.method", "com.amazonaws.s3.GetObject"),
+                ],
+            ),
+            (
+                "x",
+                &[
+                    ("rpc.system.name", "aws-api"),
+                    ("rpc.method", "com.amazonaws.s3.AmazonS3/GetObject"),
+                ],
+            ),
+            // `rpc/dup`: both
+            (
+                "S3.GetObject",
+                &[
+                    ("rpc.system", "aws-api"),
+                    ("rpc.system.name", "aws-api"),
+                    ("rpc.service", "S3"),
+                    ("rpc.method", "S3.GetObject"),
+                ],
+            ),
+            // by the span's name, by the bucket
+            ("S3.GetObject", &[("rpc.system.name", "aws-api")]),
+            (
+                "S3/GetObject",
+                &[("rpc.system.name", "aws-api"), ("rpc.method", "GetObject")],
+            ),
+            (
+                "aws.call",
+                &[
+                    ("rpc.system.name", "aws-api"),
+                    ("rpc.method", "GetObject"),
+                    ("aws.s3.bucket", "lake"),
+                ],
+            ),
+            // an operation the instrumentation did not know
+            (
+                "S3/x",
+                &[
+                    ("rpc.system.name", "aws-api"),
+                    ("rpc.method", "_OTHER"),
+                    ("rpc.method_original", "S3/GetObject"),
+                    ("aws.s3.bucket", "lake"),
+                ],
+            ),
+        ];
+        for (name, attrs) in cases {
+            let (r, other) = read(&span(name, attrs));
+            let r = r.unwrap_or_else(|| panic!("{name} {attrs:?} left out"));
+            assert_eq!(
+                (r.kind.as_str(), r.method.as_str(), other),
+                ("GetObject", "GET", 0)
+            );
+        }
+    }
+
+    #[test]
+    fn another_services_span_is_still_left_out() {
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            (
+                "DynamoDB.GetItem",
+                &[("rpc.system", "aws-api"), ("rpc.service", "DynamoDB")],
+            ),
+            (
+                "x",
+                &[
+                    ("rpc.system.name", "aws-api"),
+                    ("rpc.method", "DynamoDB/GetItem"),
+                ],
+            ),
+            (
+                "x",
+                &[
+                    ("rpc.system.name", "aws-api"),
+                    ("rpc.method", "com.amazonaws.s3control.GetJob"),
+                ],
+            ),
+            // the service said is not S3, whatever the bucket
+            (
+                "S3.GetObject",
+                &[
+                    ("rpc.system", "aws-api"),
+                    ("rpc.service", "SQS"),
+                    ("aws.s3.bucket", "b"),
+                ],
+            ),
+            // no AWS SDK's call: an HTTP client's, a gRPC call's
+            (
+                "GET",
+                &[("http.request.method", "GET"), ("aws.s3.bucket", "b")],
+            ),
+            (
+                "S3/GetObject",
+                &[("rpc.system.name", "grpc"), ("rpc.method", "S3/GetObject")],
+            ),
+            // a bare method and nothing else to say S3
+            (
+                "GetItem",
+                &[("rpc.system.name", "aws-api"), ("rpc.method", "GetItem")],
+            ),
+        ];
+        for (name, attrs) in cases {
+            let (r, other) = read(&span(name, attrs));
+            assert!(r.is_none() && other == 1, "{name} {attrs:?} read as S3");
+        }
+    }
+
+    #[test]
+    fn the_extended_request_id_is_the_records_host_id() {
+        let (r, _) = read(&span(
+            "S3.PutObject",
+            &[
+                ("rpc.system.name", "aws-api"),
+                ("rpc.method", "S3/PutObject"),
+                ("aws.request_id", "R1"),
+                ("aws.extended_request_id", "H2"),
+            ],
+        ));
+        let r = r.unwrap();
+        assert_eq!((r.kind.as_str(), r.method.as_str()), ("PutObject", "PUT"));
+        assert_eq!(r.rare().request_id.as_deref(), Some("R1"));
+        assert_eq!(r.rare().host_id.as_deref(), Some("H2"));
+    }
+
+    #[test]
+    fn a_method_is_bare_however_it_is_qualified() {
+        for m in [
+            "GetPart",
+            "S3/GetPart",
+            "S3.GetPart",
+            "com.amazonaws.s3.GetPart",
+            "com.amazonaws.s3.AmazonS3/GetPart",
+        ] {
+            assert_eq!(bare(m), "GetPart");
+        }
+        assert_eq!(qualifier("GetPart"), None);
+        assert!(names_s3("com.amazonaws.s3") && names_s3("S3") && !names_s3("s3control"));
+    }
 }

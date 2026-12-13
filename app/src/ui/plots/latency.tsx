@@ -9,9 +9,9 @@ import { bytes, cost, count, duration, percent, transfer } from "../../format";
 import { t } from "../../i18n";
 import type { Profile, Signals } from "../../types";
 import { FEW } from "../../signals";
-import { pressedRow, ChartNote, AXIS_LABEL, CROSS_BAND, CROSS_LINE, ChartTip, type Focus, GUTTER, GUTTER_CHARS, GUTTER_SCALE, GUTTER_SCALE_END, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, PITCH, PLOT, ROW_FIGURE, ROW_FIGURE_BEFORE, ROW_LABEL, TICK_ROOM, axisName, decades, groupName, injectedLegend, log10, nearest, pct, rowsHeight, tipValue, toneOf, tones, tail, type LegendItem, OUTCOMES, TimeAxis, ValueAxis, runSpan, BARS, DASH, FOCUS_RULE, GRID, HEADROOM, STRIP, STROKE, TIP, CELLS, HOVER, sinceTick, slotMs, Budget, budgetTop, HEAT_RAMP, ZERO_SLIVER } from "./system";
+import { pressedRow, ChartNote, AXIS_LABEL, CROSS_BAND, CROSS_LINE, ChartTip, type Focus, GUTTER, GUTTER_CHARS, GUTTER_SCALE, GUTTER_SCALE_END, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, PITCH, PLOT, ROW_FIGURE, ROW_FIGURE_BEFORE, ROW_LABEL, TICK_ROOM, axisName, decades, groupName, injectedLegend, log10, nearest, pct, rowsHeight, tipValue, toneOf, tones, tail, type LegendItem, OUTCOMES, TimeAxis, ValueAxis, runSpan, BARS, DASH, FOCUS_RULE, GRID, HEADROOM, STRIP, STROKE, TIP, CELLS, HOVER, sinceTick, slotMs, sliceAt, Budget, budgetTop, HEAT_RAMP, ZERO_SLIVER, runsOf, inRun } from "./system";
 import { textual, SimpleTable, TEXT } from "../kit";
-import { fewMark, kindRates, requestsIn, scatterSaid } from "./answers";
+import { fewMark, kindRates, latencySaid, requestsIn, scatterSaid, type KindRate } from "./answers";
 
 /** The two tones of latency's bands: the body of the requests (median to
  * p95) and their tail (p95 to p99). */
@@ -40,7 +40,9 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
   const has = (b: Profile["rate"][number]) => inSlice(b) > 0;
   const answered = () => rows().filter(has);
   const lg = (ms: number) => log10(Math.max(ms, 0.01));
-  const gap = (ok: (b: Profile["rate"][number]) => boolean, f: (b: Profile["rate"][number]) => number) => (b: Profile["rate"][number]) => (ok(b) ? lg(f(b)) : (undefined as unknown as number));
+  // each run of slices with requests its own line, each of slices with a tail its own bands: never joined across a gap
+  const lines = () => runsOf(rows(), has);
+  const bands = () => runsOf(rows(), tells);
   // the scale of what is shown: the zoomed stretch's slices only
   const inView = () => {
     const d = props.domainMs;
@@ -61,9 +63,12 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
   };
   const hovered = signal<number | null>(null);
   const domain = (): [number, number] => props.domainMs ?? runSpan(props.profile, props.profile.rate.length);
+  // what a screen reader hears of it: the stretch shown, and its last slice
+  // the stretch shown, then its last slice with a tail ("now")
   const label = () => {
-    const last = answered()[answered().length - 1];
-    return last ? t("band.text", { p50: duration(last.p50Ms), p95: duration(last.p95Ms), p99: duration(last.p99Ms) }) : "";
+    const last = [...rows()].reverse().find(tells);
+    const now = last ? t("band.text", { p50: duration(last.p50Ms), p95: duration(last.p95Ms), p99: duration(last.p99Ms) }) : "";
+    return [latencySaid(props.profile, props.domainMs ? [sliceAt(props.profile, props.domainMs[0]), sliceAt(props.profile, props.domainMs[1] - 1e-9)] : null), now].filter(Boolean).join(" ");
   };
   const tip = () => {
     const b = hovered() === null ? null : rows()[hovered()!];
@@ -97,9 +102,16 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
         {/* straight between slices: a curve would show values no request had */}
         {/* two tones that tell apart from each other and from the card, in light and in dark
             (lint-charts checks their contrast): the body of the requests, and their tail */}
-        <Area y0={gap(tells, (b) => b.p95Ms)} y1={gap(tells, (b) => b.p99Ms)} curve="linear" class={LATENCY_FILL.tail} />
-        <Area y0={gap(tells, (b) => b.p50Ms)} y1={gap(tells, (b) => b.p95Ms)} curve="linear" class={LATENCY_FILL.body} />
-        <Line y={gap(has, (b) => b.p50Ms)} curve="linear" class={`stroke-foreground ${STROKE.line}`} hoverDotClass="size-1.5 rounded-full bg-foreground" />
+        <Each of={bands()}>
+          {(run) => (
+            <>
+              <Area y0={(b: Profile["rate"][number], i: number) => inRun(run(), i, lg(b.p95Ms))} y1={(b: Profile["rate"][number], i: number) => inRun(run(), i, lg(b.p99Ms))} curve="linear" class={LATENCY_FILL.tail} />
+              <Area y0={(b: Profile["rate"][number], i: number) => inRun(run(), i, lg(b.p50Ms))} y1={(b: Profile["rate"][number], i: number) => inRun(run(), i, lg(b.p95Ms))} curve="linear" class={LATENCY_FILL.body} />
+            </>
+          )}
+        </Each>
+        {/* a slice alone between gaps: its dot, as a line of one point draws nothing */}
+        <Each of={lines()}>{(run) => <Line y={(b: Profile["rate"][number], i: number) => inRun(run(), i, lg(b.p50Ms))} curve="linear" dot={run().from === run().to} dotClass="size-1.5 rounded-full bg-foreground" class={`stroke-foreground ${STROKE.line}`} hoverDotClass="size-1.5 rounded-full bg-foreground" />}</Each>
         <Rule value={(_, i) => (hovered() === null && i === nearest(rows(), props.focus?.() ?? null) ? yRange()[1] : (undefined as unknown as number))} class={FOCUS_RULE} />
         <PlotAxis placement="left" tickValues={ticks()} format={(v) => duration(10 ** v)} labelClass={LABEL.scale} />
         <If when={props.axis}>
@@ -379,13 +391,16 @@ export function Distribution(props: { profile: Profile; /** the bucket chosen (t
  * long it took up, on a log scale, in its outcome's color; the p95 dashed.
  * A press opens the request. The shape a summary hides: a slow tail, a
  * cluster of 404s, large objects that take long. */
-export function RequestScatter(props: { profile: Profile; by: "time" | "size"; domainMs?: [number, number] | null; onRequest?: (id: number) => void; /** the requests a fault scenario answered, by id */ injected?: number[] }) {
+export function RequestScatter(props: { profile: Profile; by: "time" | "size"; domainMs?: [number, number] | null; onRequest?: (id: number) => void; /** the requests a fault scenario answered, by id */ injected?: number[]; /** the moment the pointer rests on, shared by the pane's charts (by time) */ focus?: Focus }) {
   const marked = computed(() => new Set(props.injected ?? []));
+  // a sampled run's dots: its slowest 400 each themselves, ringed, and an even spread of the rest, each standing for
+  // many (drawn as they are, a tail would read some 25 times its share: D-625)
+  const slowest = computed(() => slowestOf(props.profile));
   const all = computed(() => {
     const d = props.domainMs;
     return props.profile.samples
       .filter((x) => !d || (x.tMs >= d[0] && x.tMs < d[1]))
-      .map((x) => ({ ...x, y: log10(Math.max(x.ms, 0.1)), x: props.by === "time" ? x.tMs : log10(Math.max(x.bytes ?? 0, 1)), tone: toneOf(x, marked()) }));
+      .map((x) => ({ ...x, y: log10(Math.max(x.ms, 0.1)), x: props.by === "time" ? x.tMs : log10(Math.max(x.bytes ?? 0, 1)), tone: toneOf(x, marked()), slow: slowest()?.has(x.id) ?? false }));
   });
   // the scale is the dots' own range (a decade at least, the dots in its middle), a little over it each way
   const range = computed(() => {
@@ -449,13 +464,24 @@ export function RequestScatter(props: { profile: Profile; by: "time" | "size"; d
           tooltipPlacement="pointer"
           tooltipOffset={10}
           tooltipContent={<ChartTip tip={tip()} />}
-          onHoverChange={({ index }) => hovered.set(index)}
+          onHoverChange={({ index }) => {
+            hovered.set(index);
+            if (props.by === "time") props.focus?.set(index === null ? null : rows()[index].tMs);
+          }}
           // its scale outside, in the room for one: a decade's words never on a dot
           class={`${TICK_ROOM} ${GUTTER_SCALE} ${PLOT}`}
         >
           <Grid y={ticks()} class={GRID} />
           <Grid y={[p95()]} class={`stroke-muted-foreground/60 ${STROKE.hair}`} style={{ strokeDasharray: DASH.reference }} />
           <Dot value="y" r={2.5} hitRadius={6} color="tone" inactiveOpacity={INACTIVE} hoverDotClass="size-2 rounded-full border border-card bg-foreground" />
+          {/* a sampled run's slowest, every one: ringed */}
+          <If when={slowest()}>
+            <Dot value={(r: { y: number; slow: boolean }) => (r.slow ? r.y : (undefined as unknown as number))} r={4} class={`fill-none stroke-foreground/70 ${STROKE.hair}`} inactiveOpacity={INACTIVE} hoverDotClass="hidden" />
+          </If>
+          {/* the moment another chart's pointer rests on */}
+          <If when={props.by === "time" && props.focus}>
+            <Rule value={(_, i) => (hovered() === null && i === nearest(rows(), props.focus?.() ?? null) ? yHi() : (undefined as unknown as number))} base={yLo()} class={FOCUS_RULE} />
+          </If>
           <PlotAxis placement="left" tickValues={ticks()} format={(v) => duration(10 ** v)} labelClass={LABEL.scale} />
           <If when={props.by === "time"} else={<PlotAxis tickValues={sizeTicks(xDomain())} format={(v) => bytes(Math.round(10 ** v))} labelClass={LABEL.bucket} />}>
             <TimeAxis domain={span()} />
@@ -463,10 +489,20 @@ export function RequestScatter(props: { profile: Profile; by: "time" | "size"; d
         </Plot>
         {/* every colour a dot may have, named: the outcomes this stretch holds, and a scenario's answers */}
         {/* (a p95 of a handful is one of them: marked, as every percentile of fewer than FEW) */}
-        <Legend items={[...OUTCOMES.filter((o) => rows().some((r) => r.tone === o.tone)).map((o) => ({ label: t(o.key), swatch: o.swatch })), ...injectedLegend(props.injected), { label: `${t("scatter.p95Line")} ${duration(props.profile.p95Ms ?? 0)}${fewMark(requestsIn(props.profile))}`, swatch: "border-muted-foreground", line: "dashed" }]} />
+        <Legend items={[...OUTCOMES.filter((o) => rows().some((r) => r.tone === o.tone)).map((o) => ({ label: t(o.key), swatch: o.swatch })), ...injectedLegend(props.injected), ...(slowest() && rows().some((r) => r.slow) ? [{ label: t("scatter.slowest", { n: count(SLOWEST) }), swatch: "border border-foreground/70 bg-card" }] : []), { label: `${t("scatter.p95Line")} ${duration(props.profile.p95Ms ?? 0)}${fewMark(requestsIn(props.profile))}`, swatch: "border-muted-foreground", line: "dashed" }]} />
       </BaseButton>
     </If>
   );
+}
+
+/** What a sampled run keeps of its slowest requests, each itself (profile.rs's `SLOWEST`). */
+export const SLOWEST = 400;
+/** A sampled run's slowest requests, by id: the `SLOWEST` slowest of its samples (the rest are an even spread, each
+ * standing for many). None where the samples are every request. */
+export function slowestOf(p: Pick<Profile, "samples" | "rate">): Set<number> | null {
+  const all = p.samples;
+  if (all.length <= SLOWEST || requestsIn(p as Profile) <= all.length) return null;
+  return new Set([...all].sort((a, b) => b.ms - a.ms).slice(0, SLOWEST).map((x) => x.id));
 }
 
 /** The ticks of a scale of sizes (as logs of bytes): at powers of 1024 (1 KiB, 1 MiB…), each a round figure in its
@@ -521,8 +557,10 @@ export function FirstByte(props: { signals: Signals; max?: number }) {
 
 /** The busiest kinds of request, each its own row on one time axis: its median to p95 as a band, slice by
  * slice. Which kind got slow, and when (v21's "by kind of request", a chart of its own since 24.0). */
-export function KindsOverTime(props: { profile: Profile; domainMs?: [number, number] | null }) {
-  const kinds = () => kindRates(props.profile, props.domainMs);
+export function KindsOverTime(props: { profile: Profile; domainMs?: [number, number] | null; /** the kinds' rates, reckoned once by the pane (`kindRates`) */ kinds?: KindRate[]; focus?: Focus }) {
+  const kinds = () => props.kinds ?? kindRates(props.profile, props.domainMs);
+  // a kind's rows are its slices with requests: a run of them each its own line, a slice without any a gap
+  const runs = (k: KindRate) => runsOf(k.rows, () => true, (a, b) => b.tMs - a.tMs < props.profile.binMs * 1.5);
   // one scale for every row, a log one as latency's others (a decade a step): rows compare by their height
   const lg = (ms: number) => log10(Math.max(ms, 0.01));
   const scale = (): [number, number] => kindsScale(kinds());
@@ -555,16 +593,27 @@ export function KindsOverTime(props: { profile: Profile; domainMs?: [number, num
                 tooltipPlacement="pointer"
                 tooltipOffset={10}
                 tooltipContent={<ChartTip tip={tipOf(k())} />}
-                onHoverChange={({ index }) => hovered.set(index === null ? null : { group: k().group, index })}
+                onHoverChange={({ index }) => {
+                  hovered.set(index === null ? null : { group: k().group, index });
+                  props.focus?.set(index === null ? null : k().rows[index].tMs + props.profile.binMs / 2);
+                }}
                 style={{ height: PITCH }}
                 // the scale's room at the far edge of every row (its top said on the first): rows stand level
                 class={`flex-1 ${GUTTER_SCALE_END} ${i() === kinds().length - 1 ? TICK_ROOM : ""}`}
               >
                 <Grid y={ticks()} class={GRID} />
                 {/* the body of the requests, median to p95, in latency's own tone (the bands'): seen on the card */}
-                <Area y0={(r: KindRow) => lg(r.p50)} y1={(r: KindRow) => lg(r.p95)} curve="linear" class={LATENCY_FILL.body} />
-                <Line y={(r: KindRow) => lg(r.p95)} curve="linear" class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="size-1.5 rounded-full bg-chart-1" />
-                <Line y={(r: KindRow) => lg(r.p50)} curve="linear" class={`stroke-foreground ${STROKE.hair}`} hoverDotClass="hidden" />
+                <Each of={runs(k())}>
+                  {(run) => (
+                    <>
+                      <Area y0={(r: KindRow, j: number) => inRun(run(), j, lg(r.p50))} y1={(r: KindRow, j: number) => inRun(run(), j, lg(r.p95))} curve="linear" class={LATENCY_FILL.body} />
+                      <Line y={(r: KindRow, j: number) => inRun(run(), j, lg(r.p95))} curve="linear" dot={run().from === run().to} dotClass="size-1.5 rounded-full bg-chart-1" class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="size-1.5 rounded-full bg-chart-1" />
+                      <Line y={(r: KindRow, j: number) => inRun(run(), j, lg(r.p50))} curve="linear" class={`stroke-foreground ${STROKE.hair}`} hoverDotClass="hidden" />
+                    </>
+                  )}
+                </Each>
+                {/* the moment another chart's pointer rests on */}
+                <Rule value={(_, j) => (hovered()?.group !== k().group && j === nearest(k().rows, props.focus?.() ?? null) ? scale()[1] : (undefined as unknown as number))} base={scale()[0]} class={FOCUS_RULE} />
                 {/* one scale for every row: its top said once, on the first */}
                 <If when={i() === 0}>
                   <PlotAxis placement="right" tickValues={[topTick()]} format={(v) => duration(10 ** v)} labelClass={LABEL.scaleEnd} />

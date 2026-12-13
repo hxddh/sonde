@@ -248,17 +248,28 @@ impl Analysis {
         records: &[reqlog::Record],
         prices: &dyn Fn(&str) -> RequestPrices,
     ) -> Option<crate::fixloop::SinceLast> {
+        self.since(dir, path, header, records, prices, None)
+    }
+
+    /// [`Analysis::since_last`] against `named` (`sonde run --since`) when
+    /// given, else the program's run before it.
+    pub fn since(
+        &self,
+        dir: &std::path::Path,
+        path: &std::path::Path,
+        header: &crate::run::RunHeader,
+        records: &[reqlog::Record],
+        prices: &dyn Fn(&str) -> RequestPrices,
+        named: Option<&std::path::Path>,
+    ) -> Option<crate::fixloop::SinceLast> {
         let key = crate::program::key_of(header)?;
         if !header.is_recording() {
             return None;
         }
-        let traces = match crate::fixloop::previous_run(
-            dir,
-            &key,
-            header.created,
-            path,
-            header.command.as_deref(),
-        ) {
+        let before = named
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| crate::fixloop::previous_run(dir, &key, header, path));
+        let traces = match before {
             Some(_) => crate::episode::traces_of(header, records, &self.episodes),
             None => Vec::new(),
         };
@@ -270,8 +281,8 @@ impl Analysis {
             traces,
         );
         // its time the program's, as the run before's and its head line's
-        run.of_header(header);
-        crate::fixloop::since_last(dir, path, header, records, run, prices)
+        run.of_header(header, records);
+        crate::fixloop::since_last(dir, path, header, records, run, prices, named)
     }
 
     pub fn of(s: &RunFile, prices: &RequestPrices) -> Analysis {

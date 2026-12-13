@@ -466,7 +466,13 @@ pub(super) fn time_moved(c: &RunChange) -> String {
         }
     } else if c.within_noise {
         // one run before: the room `check` allows a timing
-        t.push_str(" · within 10% and 50 ms of one run: not told from noise");
+        t.push_str(&format!(
+            " · within {}% and 50 ms of one run: not told from noise",
+            (c.tolerance
+                .unwrap_or(sonde_analysis::program::DEFAULT_TOLERANCE)
+                * 100.0)
+                .round()
+        ));
     }
     t
 }
@@ -722,9 +728,11 @@ pub(super) fn since_other(
     c.endpoints =
         (hb.endpoint != header.endpoint).then(|| (hb.endpoint.clone(), header.endpoint.clone()));
     c.same_program = ka.is_some() && ka == kb;
+    c.tolerance = sonde_analysis::project::tolerance_of(header);
     if c.same_program {
         c = c.of_commands(hb.command.as_deref(), header.command.as_deref());
         let kept = sonde_analysis::fixloop::read(&history_of(s, path));
+        let mut noise = None;
         if let Some(program) = ka.as_ref().and_then(|k| kept.get(k)) {
             program.mark_gone(&mut c.findings, &before, &after);
             program.predict(&mut c.findings);
@@ -736,10 +744,16 @@ pub(super) fn since_other(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let noise =
-                sonde_analysis::fixloop::noise_ms(program, &header.created.to_rfc3339(), &name);
-            sonde_analysis::fixloop::within_noise(&mut c, noise);
+            noise = sonde_analysis::fixloop::noise_ms(
+                program,
+                &header.created.to_rfc3339(),
+                &name,
+                header.cwd.as_deref(),
+            );
         }
+        // (with no history kept too: the calibration and the verdict read
+        // one band, 37.0)
+        sonde_analysis::fixloop::within_noise(&mut c, noise);
     } else {
         c = c.of_programs(None, None);
     }
@@ -758,7 +772,12 @@ pub(super) fn since_other(
         program: ka.unwrap_or_default(),
         failed: None,
         empty: false,
-        previous: Some(other.display().to_string()),
+        previous: Some(
+            std::path::absolute(&other)
+                .unwrap_or(other)
+                .display()
+                .to_string(),
+        ),
         findings: c.findings.clone(),
         change: Some(c),
         unsaved: None,
@@ -774,9 +793,26 @@ pub(super) fn since_last(
     records: &[Record],
     a: &Analysis,
 ) -> Option<SinceLast> {
-    a.since_last(&history_of(s, path), path, header, records, &|endpoint| {
-        request_prices_for(s, endpoint)
-    })
+    since_named(s, path, header, records, a, None)
+}
+
+/// [`since_last`] against `named` (`run --since`) when given.
+pub(super) fn since_named(
+    s: &Sonde,
+    path: &Path,
+    header: &RunHeader,
+    records: &[Record],
+    a: &Analysis,
+    named: Option<&Path>,
+) -> Option<SinceLast> {
+    a.since(
+        &history_of(s, path),
+        path,
+        header,
+        records,
+        &|endpoint| request_prices_for(s, endpoint),
+        named,
+    )
 }
 
 /// Where a run's program keeps its history: the runs folder, for a run in

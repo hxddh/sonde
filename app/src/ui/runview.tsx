@@ -7,7 +7,7 @@
 import { Clipboard, computed, effect, type JSX, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
 import { DataTable, type DataTableRef, type DataTableSort, TextView } from "nsh/base";
 import { change, clock, count, date, duration, factor, middle, percent, shortKeys, transfer } from "../format";
-import { t } from "../i18n";
+import { lang, t } from "../i18n";
 import { episodeNotes, episodeTitle, observationSaving, observationText, observationWhy, said as saidArg, say } from "../phrases";
 import { Chart, stragglersOf, timed, Waterfall } from "./plots";
 import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signals";
@@ -350,8 +350,9 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
         </View>
       </If>
       {props.children}
-      {/* its figures in one line, quiet words, each opening its chart; what is not said is in its tooltip */}
-      <View testID="run-summary" class="flex-row flex-wrap items-center" accessibilityLabel={line()}>
+      {/* its figures in one line, quiet words, each opening its chart; what is not said is in its tooltip (the line
+          stands out by its figures' own padding, so their words start where the command's and the headline's do) */}
+      <View testID="run-summary" class={`flex-row flex-wrap items-center ${tiles().length > 0 ? "-mx-1" : ""}`} accessibilityLabel={line()}>
         <If when={tiles().length > 0} else={<Text class={`tabular-nums ${TEXT.note}`}>{line()}</Text>}>
           <Each of={tiles()}>
             {(x, i) => (
@@ -863,6 +864,11 @@ export function operationColumns(width: number, wanted: { format: boolean; bar: 
   return { shown: ["status", "title", "duration", ...ranked], title: width > 0 ? Math.max(COLUMN.titleLeast, width - used - 2) : COLUMN.title, widths };
 }
 
+/** An operation as a row of the table: its words, made once (`OperationsTable`'s `data`). */
+type OpRow = { status: StatusTone; time: string; format: string; title: string; requests: string; duration: string; bar: string; notes: string };
+/** The most rows' words kept made: past it they are made again as they come (a long scroll through a large run). */
+const MADE_MOST = 20_000;
+
 export function OperationsTable(props: {
   view: RunView;
   /** The rows: a window over however many operations there are, sorted and narrowed where they are kept. */
@@ -949,18 +955,36 @@ export function OperationsTable(props: {
     // dragged to and its place while it is away
     return (["status", "title", "duration", ...OP_RANKED] as OpColumn[]).map((key) => ({ ...column(key), hidden: !l.shown.includes(key) }));
   };
-  const data = () =>
-    held().map((e) => ({
-      status: episodeTone(e, hurt()),
-      time: clock(e.start),
-      format: family(e).label,
-      // cut where it runs out of room (the cell's own middle ellipsis)
-      title: episodeTitle(e),
-      requests: count(e.requests),
-      duration: duration(episodeMs(e)),
-      bar: "",
-      notes: notes(e),
-    }));
+  // each operation's words, made once for the view it is of (a live run's view is read anew as it grows) and the
+  // language it is said in, not again for every page that holds it: a page arriving as the table scrolls makes only the
+  // rows new to it (a 1,500-row window moved by 500 formats 500, not 1,500)
+  const made = new Map<number, OpRow>();
+  let madeFor: { view: RunView; hurt: Set<number>; lang: string } | null = null;
+  const data = () => {
+    const now = { view: props.view, hurt: hurt(), lang: lang() };
+    if (!madeFor || madeFor.view !== now.view || madeFor.hurt !== now.hurt || madeFor.lang !== now.lang || made.size > MADE_MOST) {
+      made.clear();
+      madeFor = now;
+    }
+    return held().map((e) => {
+      let row = made.get(e.index);
+      if (!row) {
+        row = {
+          status: episodeTone(e, now.hurt),
+          time: clock(e.start),
+          format: family(e).label,
+          // cut where it runs out of room (the cell's own middle ellipsis)
+          title: episodeTitle(e),
+          requests: count(e.requests),
+          duration: duration(episodeMs(e)),
+          bar: "",
+          notes: notes(e),
+        };
+        made.set(e.index, row);
+      }
+      return row;
+    });
+  };
   const cell = (c: { row: number; key: string; text: string }) => {
     const e = ep(c.row);
     if (!e) return <Text class="text-body">{c.text}</Text>;

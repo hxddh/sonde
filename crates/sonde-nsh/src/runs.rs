@@ -225,7 +225,7 @@ fn held_by(
 /// and the command that writes a `sonde.toml` from the run. `{ step, init,
 /// hidden }` (`hidden`: a secret is left `…` in the step, to replace);
 /// null for a run of no program of its own (an import, a replay).
-fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
+fn ci_of(runs: &Path, h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
     // a program's run only: an import's loop is the next import, a
     // replay's is the run it replays
     let program = sonde_analysis::program::program_key(h.command.as_deref());
@@ -240,7 +240,6 @@ fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
         .split('.')
         .next()
         .unwrap_or_default();
-    let command = h.command.clone().unwrap_or_else(|| "<your command>".into());
     let store = match h.endpoint.as_str() {
         "" => None,
         // a store given by its URL: the runner's own, from the repository's
@@ -261,8 +260,9 @@ fn ci_of(h: &sonde_analysis::run::RunHeader, path: &str) -> JsonValue {
             sonde_analysis::program::shell_join(&[e.into()])
         )),
     };
-    // (as `check --init` writes it: no secret, one line whatever it holds)
-    let ci = sonde_analysis::program::ci_command(&command);
+    // (as `check --init` writes it: no secret, one line whatever it holds;
+    // as typed, when recorded here)
+    let ci = sonde_analysis::program::ci_command_of(runs, h);
     let step =
         sonde_analysis::program::ci_step(&format!("hxddh/sonde@v{major}"), &ci, store.as_deref());
     json!({
@@ -426,8 +426,12 @@ async fn begin(
         .as_ref()
         .map(|u| Arc::new(sonde_proxy::fault::Faults::new(&u.scenario)));
     let made = under.as_ref().map(|u| u.made.clone()).unwrap_or_default();
-    if let Some(t) = &typed {
-        sonde_analysis::typed::keep(&dir, &header, t).map_err(err_msg)?;
+    // (a convenience: a runs folder that cannot be written to keeps the
+    // recording going)
+    if let Some(t) = &typed
+        && let Err(e) = sonde_analysis::typed::keep(&dir, &header, t, &path)
+    {
+        eprintln!("sonde: the command as typed is not kept: {e}");
     }
     let writer = Arc::new(RunWriter::create(&path, &header).map_err(err_msg)?);
     let log = RequestLog::new(4096);
@@ -2230,6 +2234,97 @@ fn opened_in_place(dir: &Path, from: &Path) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
+/// The first list of runs, read on a thread of its own as the module
+/// loads ([`prefetch`]): the folder's scan and its sidecars are read while
+/// the app's script is evaluated, not on the engine thread before its
+/// first frame.
+/// (Taken only while fresh: a list read longer ago than [`FIRST_FRESH`] is
+/// read again.)
+static FIRST_LIST: Mutex<Option<(std::time::Instant, std::thread::JoinHandle<JsonValue>)>> =
+    Mutex::new(None);
+const FIRST_FRESH: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Starts reading the runs (and opening the configuration, which that
+/// reads) on a thread of its own; [`Runs::list`]'s next call takes it.
+pub fn prefetch() {
+    if let Ok(h) = std::thread::Builder::new()
+        .name("sonde-runs".into())
+        .spawn(list_now)
+    {
+        *FIRST_LIST.lock() = Some((std::time::Instant::now(), h));
+    }
+}
+
+/// The runs, read now ([`Runs::list`]).
+fn list_now() -> JsonValue {
+    let dir = sonde().paths().runs();
+    let live = RECORDING.lock().as_ref().map(|r| r.path.clone());
+    let mut out: Vec<(String, JsonValue)> = Vec::new();
+    let titles = titles();
+    // its own runs, and those written elsewhere with `-o` (an agent's)
+    {
+        for (p, elsewhere) in sonde_analysis::index::runs(&dir) {
+            if p.extension().and_then(|x| x.to_str()) != Some("sonde") {
+                continue;
+            }
+            // a finished run is listed from the counts kept beside
+            // it: never read whole to be listed
+            let counted = sonde_analysis::run::is_compressed(&p)
+                .then(|| sonde_analysis::summary::counted(&p))
+                .flatten();
+            let mut row = match counted {
+                Some(c) => json!({
+                    "created": c.created.to_rfc3339(),
+                    "endpoint": c.endpoint,
+                    "command": c.command,
+                    "requests": c.requests,
+                    "shape": c.shape,
+                    "seconds": c.seconds,
+                    "errors": c.errors,
+                    "program": c.name.or(c.program),
+                    "clients": c.clients,
+                    // how many findings it had, once it has been read:
+                    // the sidebar says what the next run fixed
+                    "findings": c.figures.map(|f| f.point.findings),
+                }),
+                None => {
+                    let Some(h) = header_of(&p) else { continue };
+                    json!({
+                        "created": h.created.to_rfc3339(),
+                        "endpoint": h.endpoint,
+                        "command": h.command,
+                        "requests": count_records(&p),
+                        "shape": shape_of(&p),
+                        "program": h.name.clone().or_else(|| sonde_analysis::program::key_of(&h)),
+                    })
+                }
+            };
+            let created = row["created"].as_str().unwrap_or_default().to_string();
+            row["path"] = json!(p.to_string_lossy());
+            row["name"] = json!(p.file_name().map(|n| n.to_string_lossy().into_owned()));
+            // (titles are given to the folder's own runs, by file name)
+            row["title"] = json!(
+                p.file_name()
+                    .filter(|_| !elsewhere)
+                    .and_then(|n| titles.get(&*n.to_string_lossy()))
+            );
+            row["live"] = json!(live.as_deref() == Some(p.as_path()));
+            if elsewhere {
+                row["elsewhere"] = json!(true);
+            }
+            // a run that was tried says how it stood (the small
+            // verdicts file, not the trials' runs)
+            let marks = trial_marks(&p);
+            if !marks.is_empty() {
+                row["trials"] = JsonValue::Array(marks);
+            }
+            out.push((created, row));
+        }
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    JsonValue::Array(out.into_iter().map(|(_, v)| v).collect())
+}
+
 /// Recorded runs and the live recording, as TSX calls them.
 #[module]
 pub struct Runs;
@@ -2237,74 +2332,17 @@ pub struct Runs;
 #[module]
 impl Runs {
     /// The runs in the data directory and those written elsewhere with
-    /// `-o` (`elsewhere`), newest first.
+    /// `-o` (`elsewhere`), newest first. The app's first list is the one
+    /// [`prefetch`] read while its script was being evaluated.
     pub fn list() -> JsonValue {
-        let dir = sonde().paths().runs();
-        let live = RECORDING.lock().as_ref().map(|r| r.path.clone());
-        let mut out: Vec<(String, JsonValue)> = Vec::new();
-        let titles = titles();
-        // its own runs, and those written elsewhere with `-o` (an agent's)
-        {
-            for (p, elsewhere) in sonde_analysis::index::runs(&dir) {
-                if p.extension().and_then(|x| x.to_str()) != Some("sonde") {
-                    continue;
-                }
-                // a finished run is listed from the counts kept beside
-                // it: never read whole to be listed
-                let counted = sonde_analysis::run::is_compressed(&p)
-                    .then(|| sonde_analysis::summary::counted(&p))
-                    .flatten();
-                let mut row = match counted {
-                    Some(c) => json!({
-                        "created": c.created.to_rfc3339(),
-                        "endpoint": c.endpoint,
-                        "command": c.command,
-                        "requests": c.requests,
-                        "shape": c.shape,
-                        "seconds": c.seconds,
-                        "errors": c.errors,
-                        "program": c.name.or(c.program),
-                        "clients": c.clients,
-                        // how many findings it had, once it has been read:
-                        // the sidebar says what the next run fixed
-                        "findings": c.figures.map(|f| f.point.findings),
-                    }),
-                    None => {
-                        let Some(h) = header_of(&p) else { continue };
-                        json!({
-                            "created": h.created.to_rfc3339(),
-                            "endpoint": h.endpoint,
-                            "command": h.command,
-                            "requests": count_records(&p),
-                            "shape": shape_of(&p),
-                            "program": h.name.clone().or_else(|| sonde_analysis::program::key_of(&h)),
-                        })
-                    }
-                };
-                let created = row["created"].as_str().unwrap_or_default().to_string();
-                row["path"] = json!(p.to_string_lossy());
-                row["name"] = json!(p.file_name().map(|n| n.to_string_lossy().into_owned()));
-                // (titles are given to the folder's own runs, by file name)
-                row["title"] = json!(
-                    p.file_name()
-                        .filter(|_| !elsewhere)
-                        .and_then(|n| titles.get(&*n.to_string_lossy()))
-                );
-                row["live"] = json!(live.as_deref() == Some(p.as_path()));
-                if elsewhere {
-                    row["elsewhere"] = json!(true);
-                }
-                // a run that was tried says how it stood (the small
-                // verdicts file, not the trials' runs)
-                let marks = trial_marks(&p);
-                if !marks.is_empty() {
-                    row["trials"] = JsonValue::Array(marks);
-                }
-                out.push((created, row));
+        let first = FIRST_LIST.lock().take();
+        if let Some((at, h)) = first {
+            // (joined either way: a stale one's thread is not left behind)
+            if let (Ok(list), true) = (h.join(), at.elapsed() < FIRST_FRESH) {
+                return list;
             }
         }
-        out.sort_by(|a, b| b.0.cmp(&a.0));
-        JsonValue::Array(out.into_iter().map(|(_, v)| v).collect())
+        list_now()
     }
 
     /// A run as a window opens it: its header, summary, signals,
@@ -3185,7 +3223,7 @@ impl Runs {
             // the CI loop: the sonde.toml that holds the program, what it
             // holds it to, and the GitHub Action's step that runs it
             let held = found.as_ref().map(|p| held_by(p, &project));
-            let ci = header.as_ref().map(|h| ci_of(h, &path));
+            let ci = header.as_ref().map(|h| ci_of(&dir, h, &path));
             Ok(json!({
                 "program": key,
                 "project": held,
@@ -3523,6 +3561,8 @@ impl Runs {
         sonde_analysis::trial::remove(&p);
         forget(&p);
         sonde_analysis::index::set(&p, sonde_analysis::index::Change::Gone);
+        // and the command it was typed as, a secret perhaps
+        let _ = sonde_analysis::typed::compact(&sonde().paths().runs());
         Ok(true)
     }
 
@@ -3647,7 +3687,7 @@ mod tests {
         let mut h = RunHeader::new("adhoc", "http://s3", "", Some("python etl.py".into()));
         h.path_style = true;
         h.ca_file = Some("certs/ca.pem".into());
-        let ci = ci_of(&h, "r.sonde");
+        let ci = ci_of(Path::new("/nonexistent"), &h, "r.sonde");
         assert!(
             ci["step"].as_str().unwrap().ends_with(
                 "run-args: \"--url ${{ vars.S3_URL }} --path-style --ca-file certs/ca.pem\""
@@ -3657,7 +3697,7 @@ mod tests {
         assert_eq!(ci["hidden"], false, "{ci}");
         // a secret is the repository's, or hidden to be replaced: never written
         h.command = Some("AWS_SECRET_ACCESS_KEY=abc python etl.py --password=x".into());
-        let ci = ci_of(&h, "r.sonde");
+        let ci = ci_of(Path::new("/nonexistent"), &h, "r.sonde");
         let step = ci["step"].as_str().unwrap();
         assert!(
             step.contains("    run: \"python etl.py --password=…\"\n")
@@ -3674,7 +3714,10 @@ mod tests {
             "replay of r.sonde",
         ] {
             h.command = Some(import.into());
-            assert!(ci_of(&h, "r.sonde").is_null(), "{import}");
+            assert!(
+                ci_of(Path::new("/nonexistent"), &h, "r.sonde").is_null(),
+                "{import}"
+            );
         }
     }
 
@@ -5089,7 +5132,7 @@ mod tests {
         assert!(sonde_analysis::typed::hides(&kept), "{kept}");
         let (recorded, _, _) = run_and_trial(&dir, &kept, None);
         let h = header_of(Path::new(&recorded)).unwrap();
-        sonde_analysis::typed::keep(&dir, &h, typed).unwrap();
+        sonde_analysis::typed::keep(&dir, &h, typed, Path::new(&recorded)).unwrap();
         let (command, _, _) = again_in(&dir, &recorded, &JsonValue::Null).unwrap();
         assert_eq!(command, typed);
         // the same file on another machine: nothing to run, said why

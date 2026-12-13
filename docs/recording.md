@@ -256,9 +256,11 @@ baseline across imports; a file is a run of its own.
 - A HAR's `timings.wait` is the first byte; its status 0 (aborted, blocked) is no answer, and not priced.
 - CloudTrail keeps upload id, part, listing page and version; HAR keeps headers (secrets masked).
 - A 404 `NoSuchBucket` is an error; a missing key is a lookup.
-- A trace's requests are an AWS SDK's S3 calls (`rpc.system` `aws-api`, `rpc.service` `S3`), as its OpenTelemetry
-  instrumentation names them; other spans (the program's own, the HTTP client's under a call, other services') are
-  counted and left out. Where its `code.*` attributes say, a call's place in the program is its caller, as a recording's.
+- A trace's requests are an AWS SDK's S3 calls, as its OpenTelemetry instrumentation names them: `rpc.system` or the
+  stable conventions' `rpc.system.name` `aws-api`, and S3 in `rpc.service`, a qualified `rpc.method` (`S3/GetObject`,
+  `com.amazonaws.s3.GetObject`), the span's name (`S3.GetObject`) or `aws.s3.bucket`. `aws.extended_request_id` is
+  the request's `x-amz-id-2`. Other spans (the program's own, the HTTP client's under a call, other services') are
+  counted and left out; a trace of none of S3's says so. Where its `code.*` attributes say, a call's place in the program is its caller, as a recording's.
   OTLP protobuf is not read: export JSON (the Collector's `file` exporter, or `otlphttp` with `encoding: json`).
 - A file or folder is read as a stream and written as it is read: a CloudTrail file, a HAR or a trace of several GiB
   takes some tens of MiB to import ([performance](dev/performance.md#import)), and disk beside the run for its

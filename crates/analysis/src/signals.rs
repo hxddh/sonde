@@ -931,7 +931,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
 
         // a transfer: the body the operation is about, when it arrived whole
         let body = match r.kind.as_str() {
-            "GetObject" => r.response_bytes,
+            "GetObject" | "GetPart" => r.response_bytes,
             "PutObject" | "UploadPart" => r.request_bytes,
             _ => None.into(),
         };

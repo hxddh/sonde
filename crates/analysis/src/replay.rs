@@ -151,6 +151,7 @@ fn found(r: &Record) -> bool {
         | "UploadPartCopy"
         | "AbortMultipartUpload"
         | "ListParts"
+        | "GetPart"
         | "DeleteObject" => false,
         _ => ok || matches!(status, 304 | 412 | 416),
     }

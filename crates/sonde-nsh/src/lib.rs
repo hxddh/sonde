@@ -27,6 +27,8 @@ use nsh_core::prelude::*;
 /// The UI set TSX imports as `sonde/native`.
 #[native_module("sonde/native")]
 fn native(registry: &mut Registry) {
+    // the runs the app lists first are read while its script is evaluated
+    runs::prefetch();
     registry
         .module::<Sonde>()
         .module::<Runs>()

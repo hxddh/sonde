@@ -12,7 +12,7 @@ import { Card, Empty, Heading, ICON, Notice, Row, WIDTH, TEXT } from "./kit";
 import { figuresSaid, type FindingState, savedText, StateBadge } from "./runview";
 
 export { figuresSaid, savedText };
-import { Chart, cost, DistributionCompare, PrefixChangeMap, RunBars, TrialOverClean, trialLegend, kindChangeSaid, prefixChangeSaid, latencyChangeSaid } from "./plots";
+import { Chart, cost, DistributionCompare, PrefixChangeMap, RunBars, TrialOverClean, trialLegend, kindChangeSaid, prefixChangeSaid, latencyChangeSaid, TimeSplit, changeSplitRows, splitLegend, splitSaid } from "./plots";
 
 
 /** The findings that tell what changed: fixed first, then less, new, more (open ones say nothing new). */
@@ -61,6 +61,14 @@ export function RunChangeView(props: { change: RunChange; inline?: boolean; /** 
           {(pr) => (
             <Chart testID="compare-over-time" title={t("compare.overTime")} text={`${figuresSaid(c())} · ${restSaid(c())}`} how={t("compare.overTimeHint")} legend={trialLegend(false, [t("profile.before"), t("profile.after")])}>
               <TrialOverClean trial={pr()[1]} clean={pr()[0]} faults={[]} label={figuresSaid(c())} />
+            </Chart>
+          )}
+        </If>
+        {/* where each run's time went, on one scale: what a fix moved (the first bytes a fix of round trips shrinks) */}
+        <If when={c().limit}>
+          {(l) => (
+            <Chart testID="compare-spent" title={t("compare.spent")} text={splitSaid(changeSplitRows(l()))} how={t("compare.spentHint")} legend={splitLegend(changeSplitRows(l()))}>
+              <TimeSplit rows={changeSplitRows(l())} />
             </Chart>
           )}
         </If>

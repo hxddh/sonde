@@ -39,6 +39,10 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
                 "GetObject" if header(r, "range").is_some() || query(r, "partNumber").is_some() => {
                     headed.remove(&(b, k));
                 }
+                // a part of an upload in progress (GetPart): not the object a HEAD sized
+                "GetPart" => {
+                    headed.remove(&(b, k));
+                }
                 "GetObject" => {
                     if let Some((head, at)) = headed.remove(&(b, k))
                         && (0..=2_000).contains(&(r.time - at).num_milliseconds())

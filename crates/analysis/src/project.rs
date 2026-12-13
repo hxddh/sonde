@@ -33,6 +33,11 @@ pub struct Check {
     /// finding of another identity, or more of one, fails.
     #[serde(default)]
     pub findings: std::collections::BTreeMap<String, usize>,
+    /// The file has a `[check.findings]` table, empty or not: an empty one
+    /// (what `check --init` writes of a run with no finding) knows none,
+    /// and any finding fails (37.0: it checked none).
+    #[serde(skip)]
+    pub findings_listed: bool,
     pub tolerance: Option<f64>,
     pub baseline: Option<String>,
 }
@@ -67,9 +72,9 @@ impl Check {
         })
     }
 
-    /// `[check.findings]`, when it names any.
+    /// `[check.findings]`, when the file has one (empty: no finding known).
     pub fn known(&self) -> Option<std::collections::BTreeMap<String, usize>> {
-        (!self.findings.is_empty()).then(|| self.findings.clone())
+        (self.findings_listed || !self.findings.is_empty()).then(|| self.findings.clone())
     }
 }
 
@@ -210,7 +215,7 @@ pub fn find(from: &Path) -> Option<PathBuf> {
 /// Durations are [`Check::budget`]'s to read: a run is not refused for its
 /// budget, only `check` is.
 pub fn parse(text: &str) -> Result<Project, String> {
-    let file: File = toml::from_str(text).map_err(|e| {
+    let mut file: File = toml::from_str(text).map_err(|e| {
         let hint = if text.contains("[[scenarios]]") {
             "\na scenario is a [[scenario]] table, one for each"
         } else if text.contains("expect = [") {
@@ -221,6 +226,11 @@ pub fn parse(text: &str) -> Result<Project, String> {
         format!("{}{hint}", e.to_string().trim_end())
     })?;
     file.program.check()?;
+    file.check.findings_listed = toml::from_str::<toml::Table>(text).is_ok_and(|t| {
+        t.get("check")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|c| c.contains_key("findings"))
+    });
     if let Some(t) = file.check.tolerance {
         tolerance(t).map_err(|e| format!("[check] {e}"))?;
     }
@@ -314,6 +324,13 @@ pub fn of_run(h: &crate::run::RunHeader, here: Option<PathBuf>) -> Option<Projec
         .as_deref()
         .filter(|n| !n.trim().is_empty());
     holds(h, p.path.as_deref()?, name).then_some(p)
+}
+
+/// The room a run of `h` is allowed over its run before's time with no
+/// noise known, a fraction: its project's `[check] tolerance` (none when it
+/// says none, or the run is no project's: 10%).
+pub fn tolerance_of(h: &crate::run::RunHeader) -> Option<f64> {
+    of_run(h, None)?.file.check.tolerance.map(|t| t / 100.0)
 }
 
 /// "250ms", "2s", "1.5 s", or ms as a number.
@@ -412,6 +429,17 @@ mod tests {
             (Some(true), false)
         );
         assert_eq!(p.scenarios.len(), 1);
+    }
+
+    /// 37.0: an empty `[check.findings]` (what `check --init` writes of a
+    /// run with none) knew nothing and checked nothing; it knows none.
+    #[test]
+    fn an_empty_findings_table_knows_no_finding() {
+        let empty = parse("[check]\nmax-requests = 10\n\n[check.findings]\n").unwrap();
+        assert_eq!(empty.file.check.known(), Some(Default::default()));
+        assert!(empty.file.check.budget().unwrap().known.is_some());
+        let none = parse("[check]\nmax-requests = 10\n").unwrap();
+        assert_eq!(none.file.check.known(), None);
     }
 
     #[test]

@@ -95,7 +95,7 @@ Headers sonde adds to a record are part of the format:
 | `x-sonde-not-deleted` | response | one of those keys, once per key, the first 100 |
 | `x-sonde-note` | request | what sonde did to it (`presigned URL, re-signed by sonde`) |
 | `x-sonde-body-sha256` | request | the hash of a control request's body as sent (the kept body is cut and redacted) |
-| `x-sonde-caller` | request | the place in the program's code that sent it (`file:line function`), from the program or sonde's hook |
+| `x-sonde-caller` | request | the place in the program's code that sent it (`file:line function`), from the program or sonde's hook; then ` < ` and its caller when in another file (a wrapper's), or its caller in its own file then ` < ` the first frame in another file, only said |
 
 ## A log line
 

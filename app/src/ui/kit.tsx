@@ -137,12 +137,17 @@ export function glideLayout() {
   const spring = { type: "spring", ...SPRING } as const;
   LayoutAnimation.configureNext({ duration: 300, create: { ...spring, property: "opacity" }, update: spring, delete: { ...spring, property: "opacity" } });
 }
-/** A press sinks a little, none under reduced motion: a button, an icon
- * button or a segment to 0.97; a row, a card or a place, wider, to 0.99. */
+/** A touch screen's press sinks a little, none under reduced motion: a button, an icon button or a segment to 0.97;
+ * a row, a card or a place, wider, to 0.99. A desktop's controls do not move when pressed (AppKit's, WinUI's, GTK's
+ * darken): there a press is its colour alone (`active:`), on the same spring. */
+const touch = platform.os === "ios" || platform.os === "android";
 export const PRESS = {
-  control: `${TRANSITION} motion-safe:active:scale-97`,
-  surface: `${TRANSITION} motion-safe:active:scale-99`,
+  control: touch ? `${TRANSITION} motion-safe:active:scale-97` : TRANSITION,
+  surface: touch ? `${TRANSITION} motion-safe:active:scale-99` : TRANSITION,
 } as const;
+/** A list's row under the pointer: lit on Windows and Linux (Fluent's, libadwaita's rows are); never on macOS, whose
+ * lists (Finder's, Mail's) show the pointer nothing until a press. */
+export const HOVER_ROW = platform.os === "macos" ? "" : "hover:bg-row-hover";
 /** The three shadows (nsh.json's `tailwind.shadow`), and no others; lint-kit
  * fails a `shadow-*` outside the kit. A control raised in its track (a
  * segment, a switch's thumb); a popup (menus, selects, popovers, tooltips,
@@ -282,7 +287,8 @@ export const TABLE = {
   sortDescending: "opacity-0",
   // (its text in the theme's own colour: a table that draws its cells itself was black on dark)
   cell: "px-2 text-foreground",
-  rowHover: "bg-row-hover",
+  // (a row under the pointer as a list's is: lit off macOS only)
+  rowHover: HOVER_ROW ? "bg-row-hover" : "",
   rowSelected: SELECTED,
   fixedEdge: "border-r border-border",
 } as const;
@@ -293,9 +299,12 @@ export const TABLE = {
  * their end. */
 export const titleCells = (columns: () => readonly { sortable?: boolean; align?: string; key?: string }[]) => (h: DataTableHeaderCell) => {
   const c = () => columns()[h.column];
+  // a column of figures ends its title where its figures end: its sort mark stands before the title, not after it
+  // (where it kept its room unseen, the title stopped short of the figures under it)
+  const end = () => c()?.align === "end";
   return (
-    <View class={`min-w-0 flex-1 flex-row items-center gap-1 ${c()?.align === "end" ? "justify-end" : ""}`}>
-      <Text class={`min-w-0 shrink ${TEXT.meta} line-clamp-1`}>{h.title}</Text>
+    <View testID={c()?.key ? `title-${c()!.key}` : undefined} class={`min-w-0 flex-1 items-center gap-1 ${end() ? "flex-row-reverse justify-start" : "flex-row"}`}>
+      <Text testID={c()?.key ? `title-text-${c()!.key}` : undefined} class={`min-w-0 shrink ${TEXT.meta} line-clamp-1`}>{h.title}</Text>
       <If when={c()?.sortable}>
         <View class={`shrink-0 ${h.sort ? "" : `opacity-0 group-hover:opacity-100 ${TRANSITION}`}`}>
           <Icon name={h.sort === "ascending" ? "chevron-up" : h.sort === "descending" ? "chevron-down" : "chevrons-up-down"} size={ICON.small} tint="muted-foreground" />
@@ -437,7 +446,7 @@ export const SURFACE = {
   trend: "min-w-[220px]",
 } as const;
 /** A row under the pointer, pressed, and chosen: one look in every list, tree and menu. */
-const ROW_STATE = `hover:bg-row-hover active:bg-muted selected:${SELECTED}`;
+const ROW_STATE = `${HOVER_ROW} active:bg-muted selected:${SELECTED}`;
 /** The row's look for the controls that take classes, not children: a tree's
  * items (the sidebar's buckets) and the palette's. Rows of a list are `ListRow`. */
 export const ROWS = {
@@ -1940,6 +1949,11 @@ export function oneAtATime<T>(ask: () => Promise<T>): () => Promise<T | null> {
       open = false;
     }
   };
+}
+
+/** Something to know, in the system's own alert, with its one OK (About, where the system has none of its own). */
+export async function infoAlert(say: { title: string; text: string }): Promise<void> {
+  await AlertDialog.show({ title: say.title, description: say.text, actions: [{ id: "ok", label: t("common.ok"), role: "cancel" }] });
 }
 
 export async function confirmAlert(ask: { title: string; text: string; commit: string }): Promise<boolean> {

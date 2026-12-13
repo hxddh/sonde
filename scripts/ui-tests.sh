@@ -1,9 +1,15 @@
 #!/usr/bin/env sh
 # UI tests, headless (nsh test). Each run uses fresh config and data
-# directories. `ui-tests.sh perf` runs the performance test
-# alone (100,000 rows loaded and scrolled; CI's nightly run);
-# `ui-tests.sh layout` the layout tests alone (the tour's every stop held to
-# fit: tests/layout.test.tsx).
+# directories. With no part named, every part, one after another; with parts
+# named, those alone, in that order (CI's ui (linux) runs them on three
+# runners side by side: `desktop`, `screens run`, `layout viewer`):
+#   desktop   tests/desktop.test.tsx
+#   screens   tests/screens.test.tsx
+#   run       tests/run.test.tsx
+#   layout    tests/layout.test.tsx: the tour's every stop held to fit
+#   viewer    the web viewer's (viewer/tests/viewer.test.tsx)
+# `ui-tests.sh perf` runs the performance tests alone (100,000 rows loaded and
+# scrolled; a run of 100,000 operations opened and scrolled; CI's nightly run).
 set -eu
 cd "$(dirname "$0")/../app"
 tmp="$(mktemp -d)"
@@ -28,6 +34,8 @@ export AWS_ACCESS_KEY_ID=AKIDSONDEUITEST AWS_SECRET_ACCESS_KEY=sonde-ui-test-sec
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 if [ "${1:-}" = perf ]; then
+  # a run of 100 000 operations in its runs folder (the second test's)
+  python3 tests/fixtures/big.py "$SONDE_DATA_DIR/runs"
   nsh test tests/perf.test.tsx --trace
   exit
 fi
@@ -43,12 +51,21 @@ layout() {
       nsh test tests/layout.test.tsx --filter "layout $v"
   done
 }
-if [ "${1:-}" = layout ]; then
-  layout
-  exit
-fi
-nsh test tests/desktop.test.tsx
-nsh test tests/screens.test.tsx
-nsh test tests/run.test.tsx
-layout
-(cd ../viewer && nsh test tests/viewer.test.tsx)
+[ $# -gt 0 ] || set -- desktop screens run layout viewer
+# (every part named is known before any runs: a misspelt one fails at once, not after the others' minutes)
+for p in "$@"; do
+  case "$p" in
+    desktop | screens | run | layout | viewer) ;;
+    *)
+      echo "ui-tests.sh: no part \"$p\" (desktop, screens, run, layout, viewer; or perf alone)" >&2
+      exit 64
+      ;;
+  esac
+done
+for p in "$@"; do
+  case "$p" in
+    layout) layout ;;
+    viewer) (cd ../viewer && nsh test tests/viewer.test.tsx) ;;
+    *) nsh test "tests/$p.test.tsx" ;;
+  esac
+done

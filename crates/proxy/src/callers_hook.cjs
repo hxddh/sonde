@@ -5,8 +5,9 @@
 // header to each request to sonde, before it is signed: x-sonde-caller:
 // <file>:<line> <function>, the first frame of the program's own code (not
 // Node's, not an installed package's), then ` < ` and the own frame that
-// called it when that one is in another file. sonde reads it and never forwards it
-// to the store. A program in CommonJS (require) or in ES modules (import) is
+// called it (a wrapper's caller when in another file; when in its own, then
+// ` < ` and the first own frame further out in another file). sonde reads it
+// and never forwards it to the store. A program in CommonJS (require) or in ES modules (import) is
 // named; nothing else changes, and nothing here may stop the program.
 "use strict";
 
@@ -55,10 +56,13 @@
   }
 
   // the first frame of the program's own code, then ` < ` and the own frame
-  // that called it when that one is in another file (a wrapper's caller)
+  // that called it: in another file, a wrapper's caller; in its own file,
+  // that one and then the first own frame further out in another file, only
+  // said (the place stays the first: a loop over it is in its file)
   function place() {
     const lines = String(new Error().stack || "").split("\n").slice(1);
     let first = null;
+    let next = null;
     for (const line of lines) {
       const f = frame(line);
       if (!f || !own(f.file)) continue;
@@ -66,7 +70,12 @@
         first = f;
         continue;
       }
-      return f.file !== first.file ? `${shownOf(first)} < ${shownOf(f)}` : shownOf(first);
+      if (!next) {
+        if (f.file !== first.file) return `${shownOf(first)} < ${shownOf(f)}`;
+        next = f;
+        continue;
+      }
+      if (f.file !== first.file) return `${shownOf(first)} < ${shownOf(next)} < ${shownOf(f)}`;
     }
     return first ? shownOf(first) : null;
   }

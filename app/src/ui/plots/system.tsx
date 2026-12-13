@@ -21,7 +21,7 @@ export const pct = percent;
 /** The chart components: each draws its `Plot`s as the body of a `Chart`
  * frame. lint-charts fails a `Plot` outside these, and one of these used
  * outside a frame. */
-export const CHARTS = ["Lanes", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime"] as const;
+export const CHARTS = ["Lanes", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation"] as const;
 /** The charts drawn over time: each has the one time axis (`TimeAxis`), so
  * they name the same moments at the same places. lint-charts fails one
  * without it, and a time axis made any other way. */
@@ -345,6 +345,28 @@ export const OUTCOME_TONES = ["ok", "miss", "client", "fail", "injected"] as con
 export type Outcome = (typeof OUTCOME_TONES)[number];
 /** Each outcome's colour token (its `TONE[t].fill` without the `bg-`): for a colour scale. */
 export const OUTCOME_TOKEN: Record<Outcome, string> = { ok: "bar", miss: "status-miss", client: "status-client", fail: "status-server", injected: "status-injected" };
+/** The colours charts set side by side (a stack's parts, a legend's swatches), as theme tokens (an alpha after a
+ * slash), each set one chart's: scripts/lint-palette.py holds every two of a set 10 apart for every eye, light and
+ * dark (D-624), with `OUTCOME_TOKEN`, `SPLIT_TONE` and the failures' stack. */
+export const SIDE_BY_SIDE = {
+  // sent and received, the first byte and the rest, fewer and more, a run's requests and its egress
+  pair: ["chart-1", "chart-4"],
+  // what a fix saves, and its modelled range
+  saves: ["chart-1", "muted-foreground/60"],
+  // a run's requests and its egress when it is not known whether that is charged (drawn quiet: what it would be)
+  costIf: ["chart-1", "chart-4/40"],
+} as const;
+/** Where a run's time went, each part's fill and its legend's swatch (lint-palette.py reads the fills): the
+ * program's own (none in flight), waiting for first bytes, moving bodies, throttled, failed, and a tail's time whose
+ * first byte the run does not say. */
+export const SPLIT_TONE = {
+  program: { fill: "fill-muted-foreground/30", swatch: "bg-muted-foreground/30" },
+  firstByte: { fill: "fill-chart-1", swatch: "bg-chart-1" },
+  transfer: { fill: "fill-latency-tail", swatch: "bg-latency-tail" },
+  throttled: { fill: "fill-status-throttled", swatch: "bg-status-throttled" },
+  failed: { fill: "fill-status-server", swatch: "bg-status-server" },
+  unsplit: { fill: "fill-muted-foreground", swatch: "bg-muted-foreground" },
+} as const;
 /** A request's outcome in a chart: its status's, or (a fault scenario answered it, not the store) the injected one. */
 export const toneOf = (x: { id?: number; status?: number | null; errorIn2xx?: boolean }, injected?: Set<number>): Outcome => (x.id !== undefined && injected?.has(x.id) ? "injected" : statusTone(x.status ?? null, x.errorIn2xx));
 /** The legend's entry for requests a scenario answered, when a run has any. */
@@ -610,6 +632,23 @@ export const HEAT_RAMP = (): [string, string] => [token("heat-low" as never) as 
  * requests a cell holds), so a tone reads as a number. */
 export const heatLegend = (cells: number[]): LegendItem[] =>
   cells.length ? [{ label: t("heat.fewest", { n: count(Math.min(...cells)) }), swatch: "bg-heat-low" }, { label: t("heat.most", { n: count(Math.max(...cells)) }), swatch: "bg-heat-high" }] : [];
+
+/** The runs of rows a line or a band is drawn through, as index ranges: each stretch of rows that `has` holds and
+ * that follow one another (`next`: the row after; by default every row is the next's). Native Shell's `Line` and
+ * `Area` skip a row without a value and join its neighbours, so a line drawn through every row says a slice without
+ * requests had a value: each run is drawn as its own mark, and a gap stays a gap (D-622). */
+export function runsOf<T>(rows: readonly T[], has: (r: T, i: number) => boolean, next?: (a: T, b: T) => boolean): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  rows.forEach((r, i) => {
+    if (!has(r, i)) return;
+    const last = out[out.length - 1];
+    if (last && last.to === i - 1 && (!next || next(rows[i - 1], r))) last.to = i;
+    else out.push({ from: i, to: i });
+  });
+  return out;
+}
+/** A value of a row inside a run (`runsOf`), and none outside it: what one run's mark reads. */
+export const inRun = (run: { from: number; to: number }, i: number, v: number): number => (i >= run.from && i <= run.to ? v : (undefined as unknown as number));
 
 /** A stretch of the run's slices (a zoom), or all of them. */
 export const stretch = <T,>(rows: T[], range?: [number, number] | null): T[] => (range ? rows.slice(range[0], range[1] + 1) : rows);

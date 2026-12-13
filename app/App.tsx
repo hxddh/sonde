@@ -10,14 +10,15 @@ import { t } from "./src/i18n";
 import { endForQuit, followNotifications, quitWords, running } from "./src/run";
 import { Runs } from "./src/screens/Runs";
 import { StoreArea } from "./src/screens/StoreArea";
-import { type Area, area, areaOf, endpoints, go, init, openDropped, openLaunch, openLink, openSystemFiles, wouldOpen, openRun, report, shellHeight, setOverlay, settings, shellWidth, STORE_TABS } from "./src/store";
+import { type Area, area, areaOf, bucket, endpoints, go, init, openDropped, openLaunch, openLink, openSystemFiles, wouldOpen, openRun, report, runList, shellHeight, shownRun, setOverlay, settings, shellWidth, STORE_TABS } from "./src/store";
 import { openSettingsWindow, SettingsBody } from "./src/screens/SettingsWindow";
 import { Activity, activityAnchor, activityOpen, atWork, runningJobs, watchJobs } from "./src/ui/activity";
 import { BREAK, confirmAlert, oneAtATime, PANE, Recoverable, SidePanel, SPLIT_HANDLE, TEXT, Title, windowFace } from "./src/ui/kit";
-import { rememberedSize } from "./src/ui/sizes";
+import { rememberedSize, restoreSizes } from "./src/ui/sizes";
 import { Palette } from "./src/ui/palette";
-import { appMenus, Sidebar, sidebarOpen, tallSidebar, Toolbar, windowMaterial } from "./src/ui/shell";
+import { appMenus, find, FIND, onCloseMain, recentPaths, restoreSidebar, Sidebar, sidebarOpen, tallSidebar, Toolbar, windowMaterial } from "./src/ui/shell";
 import { Toaster } from "./src/ui/toast";
+import { runName } from "./src/ui/manage";
 
 /** The app's name, as it was built (nsh.json's `name`). */
 const APP = appInfo().name ?? "";
@@ -46,6 +47,14 @@ function screen(a: Area, welcome: boolean) {
   }
 }
 
+/** The main window's title: the run on screen, or the bucket, then the app's name; the app's name alone otherwise. */
+function windowTitle(): string {
+  const run = area() === "runs" ? shownRun() : null;
+  const info = run ? runList().find((s) => s.path === run) : null;
+  const name = info ? runName(info) : area() === "store" ? bucket() : null;
+  return name ? t("app.windowTitle", { name, app: APP || "sonde" }) : APP || "sonde";
+}
+
 /** Goes to a place. */
 const open = (a: Area) => go(a);
 
@@ -57,6 +66,9 @@ function Shell() {
   if (platform.os === "windows") win.set({ backdrop: "none" });
   watchJobs();
   effect(() => win.set({ progress: atWork() ? { state: "indeterminate" } : null }));
+  // the window's title is what it shows (the run, the bucket), as the Window menu, the window switcher, the taskbar
+  // and a screen reader name it; the title bar itself is the app's, and shows none
+  effect(() => win.set({ title: windowTitle() }));
   // closing the window quits, on every platform (its Settings and run windows with it): with something at work, asked
   // first, as quitting is
   try {
@@ -136,26 +148,35 @@ function Shell() {
 // --- menus, shortcuts, window -------------------------------------------------
 
 function installMenus() {
+  // the menus are set again only when what they say changes (a run's figures growing each second change none)
+  let said = "";
   effect(() => {
-    Menu.setApplicationMenu([
+    const menus: (MenuItem | false)[] = [
       platform.os === "macos" && {
         label: APP,
         submenu: [{ role: "about" }, { type: "separator" }, { label: t("menu.settings"), shortcut: "mod+,", onSelect: () => open("settings") }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "showAll" }, { type: "separator" }, { role: "quit" }],
       },
       ...appMenus(open),
-    ]);
+    ];
+    const now = JSON.stringify(menus) + recentPaths();
+    if (now === said) return;
+    said = now;
+    Menu.setApplicationMenu(menus);
   });
-  // (the places, ⌘K, ⌘B, ⌘O, ⌘N are the menus' own shortcuts: bound there, once; on Windows and Linux the menu is the
-  // hidden app host's and its keys reach no window (Native Shell 0.7.0), so they are bound here, in every window)
-  if (platform.os !== "macos") keymap.bind(Object.fromEntries(menuKeys(appMenus(open))), { scope: "app" });
+  // closing the main window from the menu (⌘W) is closing it as its own button does
+  onCloseMain(() => void quitAsked().then((yes) => yes && quitNow()));
+  // (the places, ⌘K, ⌘B, ⌘O, ⌘N, ⌘W, ⌘F are the menus' own shortcuts: bound there, once; on Windows and Linux the
+  // menu is the hidden app host's and its keys reach no window (Native Shell 0.7.0), so they are bound here, in every
+  // window. The place menu's are its commands' own, bound by offerCommands as they show)
+  if (platform.os !== "macos") keymap.bind(Object.fromEntries([...menuKeys(appMenus(open, false)), [FIND, find] as [string, () => void]]), { scope: "app" });
   // Buckets' sections, in their row's order; not while typing, where Windows reports AltGr
   // (which types `²`, `{`, `~` on many layouts) as Ctrl+Alt
   keymap.bind(Object.fromEntries(STORE_TABS.map((s, i) => [`mod+alt+${i + 1}`, () => go(s)])), { when: "notEditing" });
 }
 
-/** The shortcuts of `menus`' items, each with what it does. */
+/** The shortcuts of `menus`' items, each with what it does (those bound with a `when` of their own left out). */
 function menuKeys(menus: { submenu: MenuItem[] }[]): [string, () => void][] {
-  return menus.flatMap((m) => m.submenu.flatMap((i) => ("shortcut" in i && i.shortcut && "onSelect" in i && i.onSelect ? [[i.shortcut, i.onSelect] as [string, () => void]] : [])));
+  return menus.flatMap((m) => m.submenu.flatMap((i) => ("shortcut" in i && i.shortcut && "onSelect" in i && i.onSelect && !("when" in i && i.when) ? [[i.shortcut, i.onSelect] as [string, () => void]] : [])));
 }
 
 /** Whether to quit: at once with nothing at work, else as the user answers (a program, a trial, a recording, sonde's
@@ -212,4 +233,6 @@ function App() {
   return <Shell />;
 }
 
-mount(App);
+// the layout the user left (the sidebar hidden or shown, the splits' widths) is read first: the first frame is drawn at
+// it, and nothing moves a moment after the window shows
+void Promise.all([restoreSidebar(), restoreSizes()]).finally(() => mount(App));

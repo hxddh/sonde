@@ -4,9 +4,11 @@
 # For boto3 / botocore it adds one header to each S3 request to sonde,
 # before it is signed: x-sonde-caller: <file>:<line> <function>, the first
 # frame of the program's own code (not the standard library's, not an
-# installed package's), then ` < ` and the own frame that called it when
-# that one is in another file (the caller of a wrapper). A request sent from a worker thread (boto3's
-# transfer manager) is named by the place that handed the work to the pool.
+# installed package's), then ` < ` and the own frame that called it (the
+# caller of a wrapper when in another file; when in its own, then ` < ` and
+# the first own frame further out in another file). A request sent from a
+# worker thread (boto3's transfer manager) is named by the place that
+# handed the work to the pool.
 # sonde reads the header and never forwards it to the store.
 #
 # Cheap: nothing is imported at start; the hook is installed when the
@@ -71,14 +73,23 @@ def _sonde_hook():
         while f is not None:
             if own(f):
                 at = shown_of(f)
-                # and the own frame that called it, when that is in another
-                # file (a wrapper's caller): where a request made again is
-                # made again
+                # and the own frame that called it: in another file, a
+                # wrapper's caller, where a request made again is made again;
+                # in its own file, that one and then the first own frame
+                # further out in another file, only said (the place stays
+                # this one: a loop over it is in its file)
                 g = f.f_back
                 while g is not None and not own(g):
                     g = g.f_back
-                if g is not None and g.f_code.co_filename != f.f_code.co_filename:
+                if g is None:
+                    return at
+                if g.f_code.co_filename != f.f_code.co_filename:
                     return at + " < " + shown_of(g)
+                h = g.f_back
+                while h is not None and (not own(h) or h.f_code.co_filename == f.f_code.co_filename):
+                    h = h.f_back
+                if h is not None:
+                    return at + " < " + shown_of(g) + " < " + shown_of(h)
                 return at
             f = f.f_back
         # a worker thread: the place that handed it the work
@@ -106,7 +117,7 @@ def _sonde_hook():
         try:
             at = place()
             if at:
-                request.headers["x-sonde-caller"] = at[:403]
+                request.headers["x-sonde-caller"] = at[:606]
         except Exception:
             return
 

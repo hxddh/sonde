@@ -522,6 +522,7 @@ pub(crate) fn limit(
         };
         phrases.push(p(key, &[("pct", pct(next_ms))]));
     }
+    phrases.extend(all_failed(records, header));
     // (the demo store's times are said indicative once, on the time line)
     let round = |v: f64| (v * 10.0).round() / 10.0;
     Some(Limit {
@@ -542,6 +543,79 @@ pub(crate) fn limit(
         text: crate::phrase::en(&phrases),
         phrases,
     })
+}
+
+/// Where a run's time went ([`Limit::parts`]), as [`limit`] reads it from
+/// its records and header: none for a run that sent nothing, or whose
+/// times are not known (an imported log's, to the second). What two runs
+/// compared are split by ([`crate::profile::RunChange::limit`]).
+pub fn parts(
+    records: &[Record],
+    profile: &Profile,
+    header: &crate::run::RunHeader,
+) -> Option<Parts> {
+    if records.is_empty() || header.whole_seconds || !profile.timed {
+        return None;
+    }
+    let summary = crate::summary::summarize_run(records, header);
+    let waits = crate::profile::waits_ms(records);
+    let orders = Orders::of(records);
+    limit(records, &waits, Some(&orders), profile, &summary, header)
+        .filter(|l| l.why.is_none())
+        .map(|l| l.parts)
+}
+
+/// [`parts`] of a run as it is compared with another
+/// ([`crate::profile::RunChange::limit`]): of the time it is compared by,
+/// from its first request ([`crate::run::compared_ms`]), so that they add
+/// up to `since.change.wallMs`. The program's own time before its first
+/// request (an interpreter starting cold) is in neither (37.0: it was in
+/// the parts, not in the time).
+pub fn compared_parts(
+    records: &[Record],
+    profile: &Profile,
+    header: &crate::run::RunHeader,
+) -> Option<Parts> {
+    if header.program_ms.is_none() || header.program_start.is_none() {
+        return parts(records, profile, header);
+    }
+    let mut compared = header.clone();
+    compared.program_ms = crate::run::compared_ms(header, records);
+    parts(records, profile, &compared)
+}
+
+/// Every request of the run failed: what for, as the store said it (37.0:
+/// nothing said, a program that only met NoSuchBucket had no finding and
+/// no word of why). A bucket not there is named, and on the demo store the
+/// buckets it has.
+fn all_failed(records: &[Record], header: &crate::run::RunHeader) -> Vec<Phrase> {
+    if records.is_empty() || !records.iter().all(|r| r.is_error()) {
+        return Vec::new();
+    }
+    let code = |r: &Record| crate::episode::code_of(r).map(str::to_string);
+    let missing: std::collections::BTreeSet<&str> = records
+        .iter()
+        .filter(|r| code(r).as_deref() == Some("NoSuchBucket"))
+        .filter_map(|r| r.bucket.as_deref())
+        .collect();
+    let mut out = Vec::new();
+    if !missing.is_empty() {
+        let names: Vec<&str> = missing.into_iter().collect();
+        out.push(p("limit.noBucket", &[("bucket", names.join(", "))]));
+        if header.endpoint == "demo" {
+            out.push(p("limit.demoBuckets", &[]));
+        }
+    } else {
+        let mut codes: Vec<String> = records
+            .iter()
+            .map(|r| code(r).unwrap_or_else(|| r.status.unwrap_or_default().to_string()))
+            .collect();
+        codes.sort();
+        codes.dedup();
+        codes.truncate(3);
+        out.push(p("limit.allFailed", &[("code", codes.join(", "))]));
+    }
+    out
 }
 
 // --- the slowest requests ---

@@ -9,7 +9,9 @@ import { t } from "../i18n";
 import { SimpleTable, textual, TEXT } from "./kit";
 import { areasWithRoom, AXIS_LABEL, axisName, ChartNote, ChartTip, CROSS_BAND, GUTTER, HOVER, INACTIVE, LABEL, Legend, MOTION, rowsHeight, TREEMAP, BARS, TIP, STACK } from "./plots";
 
-const PALETTE = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5"] as const;
+/** Capacity's categories in turn: no alarm hue among them (a fifth prefix in the failures' red read as a failure);
+ * scripts/lint-palette.py holds each two apart for every eye. */
+const PALETTE = ["chart-1", "chart-2", "chart-3", "chart-4"] as const;
 /** The band over a folder's areas, its name in it. */
 const GROUP_BAND = 18;
 

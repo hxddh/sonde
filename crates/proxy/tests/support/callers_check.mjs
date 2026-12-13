@@ -3,6 +3,7 @@
 // requires it, each sending a request to AWS_ENDPOINT_URL. Prints, for each,
 // the x-sonde-caller the request was given.
 import { createRequire } from "node:module";
+import { sendVia } from "./callers_lib.mjs";
 import { Client as Imported } from "./sdk/@smithy/core/dist-cjs/submodules/client/index.js";
 
 const { Client: Required } = createRequire(import.meta.url)("./sdk/@smithy/smithy-client/dist-cjs/index.js");
@@ -17,5 +18,9 @@ async function imported() {
 async function required() {
   return ask(new Required());
 }
+async function wrapped() {
+  return sendVia(new Imported(), request());
+}
 console.log("import", await imported());
 console.log("require", await required());
+console.log("wrapped", await wrapped());

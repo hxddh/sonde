@@ -32,7 +32,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo shear                              # no unused dependencies
 python3 scripts/fixtures.py --check      # run fixtures in the current format
 (cd app && nsh check)
-python3 scripts/lint-layout.py && python3 scripts/lint-kit.py && python3 scripts/check-locales.py && python3 scripts/lint-charts.py
+python3 scripts/lint-layout.py && python3 scripts/lint-kit.py && python3 scripts/check-locales.py && python3 scripts/lint-charts.py && python3 scripts/lint-palette.py
 python3 scripts/check-readme-images.py   # every README picture there; @vN is Cargo.toml's major
 (cd app && nsh build App.tsx 2>&1 | tee build.log; ! grep -E "^warn" build.log)   # no warnings
 # unit

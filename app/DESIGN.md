@@ -29,8 +29,12 @@ the next action; counts and chips support it, they do not replace it.
 - **Act**: what can be done with it stands at the end of its row or of the inspector — the primary, the rest
   behind `⋯` — and every act is also in the palette (⌘K), most on a shortcut: nothing only a
   pointer reaches. What is on screen offers its commands with `offerCommands` (store.ts): the palette lists them
-  under its name ("This run", "Objects", an object's name) with their shortcuts, and the shortcuts are bound while it
-  shows. A dialog is for a short decision only.
+  under its name ("This run", "Objects", an object's name) with their shortcuts, the menu bar's place menu (Run, or
+  Buckets; under ☰/`⋯` elsewhere) holds the same list, and the shortcuts are bound while it shows. A run's `⋯` is
+  that list too: one list, three surfaces. Every shortcut the palette shows is a menu item (a test holds it). The
+  standard menus are there on every platform: File › Close Window (⌘W, Ctrl+W: Settings, a run's window; the main
+  window's close is quitting, as its button's), Edit › Find (⌘F: the place's own filter, else the palette), Help
+  (the documentation, report an issue; About where the system has none). A dialog is for a short decision only.
 - **One door each.** A thing is reached one way per surface: recent runs from Runs' sidebar list and the palette's
   "Recent runs" (a run's row says what changed since its program's run before, "fixed 1 · −10 req", else its time;
   the palette's says when first); the demo from the welcome and the palette's endpoints, the example from the palette; a new run from ⌘N (File ›
@@ -47,9 +51,13 @@ the next action; counts and chips support it, they do not replace it.
 
 ## Platforms
 
+The main window's title is what it shows ("gen-slatedb — sonde", a bucket's name), for the Window menu, the window
+switcher, the taskbar and a screen reader; the layout the user left (the sidebar, the splits) is read before the first
+frame, and the runs once per change of the list, shared by every reader (`runList`).
+
 | Target | Form |
 |---|---|
-| macOS | Hidden title bar; the sidebar the window's height, its top strip holding the window's buttons and the sidebar's toggle (as Mail's), and the app's toolbar over the place only; the window's sidebar material behind the sidebar (`window.backdrop: "sidebar"`); glass on floating surfaces; Settings' tabs centred |
+| macOS | Hidden title bar; the sidebar the window's height, its top strip holding the window's buttons and the sidebar's toggle (as Mail's), and the app's toolbar over the place only; the window's sidebar material behind the sidebar (`window.backdrop: "sidebar"`); glass on floating surfaces; Settings' tabs centred, the Settings window named by its pane; no row lit under the pointer (`HOVER_ROW`), no tray item (the Dock says what is at work) |
 | Linux | macOS's shape (libadwaita's split view) with opaque fills: the sidebar the window's height, its toggle in its top strip, the toolbar over the place; the menus behind the toolbar's menu button (☰) |
 | Windows | The toolbar across the window, the sidebar's toggle at its start; opaque fills, and no system backdrop asked (Mica would never show through them); the menus behind the toolbar's `⋯` |
 | Web (`sonde share`) | The app's run page, read-only: its header, its tabs, the pane — the shape strip and the findings over the operations |
@@ -469,7 +477,7 @@ target by under half a percent). It times itself: there are no lengths and no ot
 | Change | Motion |
 |---|---|
 | Hover, a state's colour | `TRANSITION` |
-| Press (Button, IconButton, a segment; ListRow, Card, a place) | `PRESS`: sinks to 0.97 (0.99 for what is wide) |
+| Press (Button, IconButton, a segment; ListRow, Card, a place) | `PRESS`: its colour on the desktops (their controls do not move); on a touch screen it sinks to 0.97 (0.99 for what is wide) |
 | A popup opens (select, combobox, date picker, a figure's preview) | `POPUP_MOTION`: from just above, 0.97 and clear; leaves by fading |
 | A dialog opens | `Modal`: the palette's fade |
 | A selection moves (a segment, a switch) | `GLIDE` |

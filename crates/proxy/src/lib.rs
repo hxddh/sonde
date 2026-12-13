@@ -2119,13 +2119,13 @@ async fn handle(
         .filter(|(k, _)| !DROP_REQUEST.contains(&k.to_ascii_lowercase().as_str()))
         .cloned()
         .collect();
-    // an object's own bytes as the program asked them (a store may decode
+    // an object's (or a part's) own bytes as the program asked them (a store may decode
     // one stored gzipped when not asked for it): sonde reads no object's
     // body; any other answer plain
     let asked = app_headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(IDENTITY.0))
-        .filter(|_| record.kind == "GetObject");
+        .filter(|_| matches!(record.kind.as_str(), "GetObject" | "GetPart"));
     match asked {
         Some(h) => out.push(h.clone()),
         None => out.push((IDENTITY.0.into(), IDENTITY.1.into())),

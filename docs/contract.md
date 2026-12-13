@@ -96,6 +96,21 @@ Within a major:
   - `show --app` is gone (D-583).
   - `run --same-place` is gone: a trial whose runs share a place runs, warned, not refused (77) (D-580).
   - A finding's `kind` gains `obs.checksum` (D-584).
+- **37.0**:
+  - `check` with nothing to check (`baseline = "auto"` with none set, and no limit) is 64, not a pass; `check --init`
+    writes `max-requests` and `max-errors`. An empty `[check.findings]` knows no finding: any fails. The Action, with
+    no baseline found and no limit in `sonde.toml`, fails the job (64) where it passed (D-593).
+  - `run --verdict` and `since.verdict` (`show`, `check`): a finding's count more or less moves it only when the run's
+    requests moved the same way; a run of another program, or of a changed command, is `unclear`; the time is held to
+    `sonde.toml`'s `tolerance`. The run before is the one `run --since` names, else the program's in the same folder
+    (D-592, D-594).
+  - `since.change.wallMs` and `check`'s `run.wallMs` are from the first request to the program's end (D-595).
+  - `since.previous` is an absolute path; `verify` names the run with `--since` (not in `check -f markdown`).
+  - A diagnosis's `savesMs`, `savesCost` and `savesRequests`, and each member's `at` (null when not known), are always
+    there.
+  - A `GET ?part&partNumber=N&uploadId=X` is `GetPart` (an operation's `kind`, a scenario's `on`), not `ListParts`
+    (D-600).
+  - The `sse-c` probe on a bucket that blocks SSE-C writes is `skipped`, not an error or `unsupported` (D-607).
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

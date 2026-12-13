@@ -25,13 +25,15 @@ and, run again, says what the change did. JSON on stdout, no prompts.
 
    `diagnoses[0]` is the next change. Make **every** `diagnoses[0].members[].fix` (its `code` adapted to the
    program, or its `setting`) at that member's `at[].file:line` (`file` is relative to `run.cwd`). Leave a finding
-   its diagnosis's `expected` names: the project keeps it on purpose.
+   its diagnosis's `expected` names: the project keeps it on purpose. A fix out of your reach (the input's layout,
+   another team's service, the store's setting): leave it, say so in your report, and take the next diagnosis.
 
-3. Run the `verify` command `show` gave, as it is written (it carries the store, `--verdict`, `-o` beside the
-   run, and `--data-dir` when needed):
+3. Run the `verify` command `show` gave, as it is written (it carries sonde's path when `sonde` is not on PATH,
+   the store (`-e demo` is `--demo`), `--verdict`, `-o` beside the run, `--since` the run it is of, and
+   `--data-dir` when needed):
 
    ```sh
-   sonde run -e demo -o r-2.sonde --verdict -- python3 etl.py
+   sonde run -e demo -o r-2.sonde --verdict --since /work/r.sonde -- python3 etl.py
    ```
 
 4. Read the result: `sonde show r-2.sonde -f json`, then `since.verdict` (`better`, `same`, `worse`, `unclear`)
@@ -43,9 +45,9 @@ and, run again, says what the change did. JSON on stdout, no prompts.
 | Command | Codes |
 |---|---|
 | `run` | the program's own; 64 usage; 70 the command cannot start |
-| `run --verdict` | 0 better, 1 worse, 3 the same, 5 not told, 6 the program failed |
+| `run --verdict` | 0 better, 1 worse, 3 the same, 5 not told (the next line says why), 6 the program failed |
 | `show` | 0; 64 no such run; 65 not a run |
-| `check` | 0 within budget; 1 over budget or baseline |
+| `check` | 0 within budget; 1 over budget or baseline; 64 nothing to check |
 
 With `-f json`, a failed command writes `{"error": {"code", "message", "hint"}}` on stdout with the same code.
 
@@ -54,7 +56,8 @@ With `-f json`, a failed command writes `{"error": {"code", "message", "hint"}}`
 - From a script with no endpoint configured, `run` refuses (64) rather than use the AWS account its default chain
   finds: say `--demo`, `-e NAME` or `--url URL`.
 - `--demo` touches no account. A real store is written to as the program writes it.
-- `sonde check --init` writes a `sonde.toml` this run passes; `sonde check` then gates CI.
+- `sonde check --init` writes a `sonde.toml` this run passes, with its limits (`max-requests`, `max-errors`) and its
+  findings known: `sonde check` then gates CI, in a new data folder too.
 
 ## More
 

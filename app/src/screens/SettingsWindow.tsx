@@ -1,8 +1,8 @@
 // Settings, in a window of their own on the desktops (⌘, / Ctrl+,): how
 // sonde behaves and the endpoints it knows.
 
-import { platform, View } from "nsh";
-import { Window } from "nsh/desktop";
+import { effect, platform, View } from "nsh";
+import { currentWindow, Window } from "nsh/desktop";
 import { t } from "../i18n";
 import { laidOutAtOwnSize } from "../ui/windows";
 import { sectionLabel } from "../labels";
@@ -39,12 +39,19 @@ export function openSettingsWindow() {
     return;
   }
   const opened = Window.open(
-    () => (
-      <View class={`flex-1 ${windowFace()}`}>
-        <SettingsBody />
-        <Toaster />
-      </View>
-    ),
+    () => {
+      // a Mac's settings window is named by the pane it shows ("General", "Endpoints"), as its Window menu lists it
+      if (platform.os === "macos") {
+        const w = currentWindow();
+        effect(() => w.set({ title: sectionLabel(settingsTab()) }));
+      }
+      return (
+        <View class={`flex-1 ${windowFace()}`}>
+          <SettingsBody />
+          <Toaster />
+        </View>
+      );
+    },
     { id: "settings", title: t("nav.settings"), defaultSize: { width: 780, height: 680 }, minSize: { width: 620, height: 480 }, restoreBounds: true },
   );
   laidOutAtOwnSize(opened);

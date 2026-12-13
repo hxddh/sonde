@@ -234,7 +234,8 @@
           "type": "number"
         },
         "wallMs": {
-          "type": "number"
+          "type": "number",
+          "description": "The run's time as runs are compared by it, as `since.change.wallMs`: the program's from its first request to its exit, where sonde ran it, else its requests' span, first to last (37.0: the requests' span always)."
         },
         "p95Ms": {
           "type": "number"

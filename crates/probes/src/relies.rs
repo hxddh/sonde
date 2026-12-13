@@ -155,6 +155,7 @@ fn features(r: &Record) -> Vec<(String, Phrase)> {
     match kind {
         "CreateMultipartUpload" => add("mpu.min-part-size".into(), raw(kind)),
         "UploadPartCopy" => add("mpu.upload-part-copy".into(), raw(kind)),
+        "GetPart" => add("mpu.get-part".into(), raw(kind)),
         _ => {}
     }
     // a batch delete, by its size
@@ -168,6 +169,10 @@ fn features(r: &Record) -> Vec<(String, Phrase)> {
             "delete.batch-limit".into(),
             ph!("relies.batch", n = n, s = crate::phrase::plural(n)),
         );
+    }
+    // appends and renames: S3 Express One Zone's
+    if kind == "RenameObject" {
+        add("express.rename".into(), raw(kind));
     }
     // encryption with the client's own key
     if let Some(a) = header(r, "x-amz-server-side-encryption-customer-algorithm") {
@@ -569,6 +574,15 @@ mod tests {
         assert_eq!(r[0].requests, 2);
         assert_eq!(r[3].seen, "2 keys in one DeleteObjects at most");
         assert!(relied_on(&[rec("GetObject", &[])]).is_empty());
+    }
+
+    #[test]
+    fn a_part_read_and_a_rename_rely_on_their_probes() {
+        let ids: Vec<String> = relied_on(&[rec("GetPart", &[]), rec("RenameObject", &[])])
+            .into_iter()
+            .map(|x| x.probe)
+            .collect();
+        assert_eq!(ids, ["mpu.get-part", "express.rename"]);
     }
 
     #[test]

@@ -40,6 +40,8 @@ const OBJECT_SUBRESOURCES: &[&str] = &[
     "select",
     "renameObject",
     "encryption",
+    // GetPart (2026-11-29): `?part&partNumber=N&uploadId=X`
+    "part",
 ];
 
 /// Whether an object request's query holds only what an operation sonde
@@ -176,7 +178,12 @@ pub fn classify<K: AsRef<str>, V: AsRef<str>>(
             return marked.unwrap_or_else(|| "Unknown".to_string());
         }
         (Some(_), Some(_)) => match method {
+            // a part's bytes, of an upload in progress or completed: a read
+            "GET" if q("part") && q("uploadId") => "GetPart",
             "GET" if q("uploadId") => "ListParts",
+            // `?part` names a part of an upload: without one it is no read
+            // sonde knows
+            "GET" if q("part") => "Unknown",
             "GET" if q("acl") => "GetObjectAcl",
             "GET" if q("tagging") => "GetObjectTagging",
             "GET" if q("attributes") => "GetObjectAttributes",
@@ -220,6 +227,7 @@ const NAMED: &[&str] = &[
     "CreateBucket",
     "DeleteBucket",
     "DeleteObjects",
+    "GetPart",
     "ListParts",
     "GetObjectAcl",
     "GetObjectTagging",
@@ -298,6 +306,7 @@ mod tests {
             "versioning",
             "uploadId=u",
             "partNumber=1&uploadId=u",
+            "part&partNumber=1&uploadId=u",
             "acl",
             "tagging",
             "attributes",
@@ -372,6 +381,30 @@ mod tests {
             classify("POST", Some("b"), None, &q(&["delete"]), none),
             "DeleteObjects"
         );
+        // GetPart, not ListParts: the part's bytes (an SDK's marker too)
+        for query in [
+            &["part", "partNumber=1", "uploadId=u"][..],
+            &["part", "partNumber=1", "uploadId=u", "x-id=GetPart"],
+        ] {
+            assert_eq!(
+                classify("GET", Some("b"), Some("k"), &q(query), none),
+                "GetPart"
+            );
+        }
+        assert_eq!(
+            classify("GET", Some("b"), Some("k"), &q(&["uploadId=u"]), none),
+            "ListParts"
+        );
+        // a part of a completed object, by GetObject's own partNumber
+        assert_eq!(
+            classify("GET", Some("b"), Some("k"), &q(&["partNumber=2"]), none),
+            "GetObject"
+        );
+        assert_eq!(
+            classify("GET", Some("b"), Some("k"), &q(&["part"]), none),
+            "Unknown"
+        );
+        assert!(!is_destructive("GetPart"));
         assert!(is_destructive("DeleteObjects"));
         assert!(is_destructive("PutBucketLifecycleConfiguration"));
         assert!(!is_destructive("PutObject"));

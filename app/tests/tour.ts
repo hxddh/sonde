@@ -7,7 +7,7 @@
 // of tests/fixtures/runs, which the scripts put in its data folder.
 
 import type { App } from "nsh/test";
-import { reach } from "./helpers";
+import { reach, slow } from "./helpers";
 
 /** The tour's program in the shell Run starts it in: sh, or cmd.exe on
  * Windows. The recording endpoint is in AWS_ENDPOINT_URL either way. */
@@ -106,9 +106,16 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     const before = probe();
     await scroll(app, "id:time-pane", by);
     if (probe() !== before) return;
-    await app.setViewport(width, height - 160).catch(() => {});
-    await scroll(app, "id:time-pane", by);
-    await app.setViewport(width, height).catch(() => {});
+    // (a tall table can fill the middle of a short window: shorter again, until the middle is off it; never so short
+    // the pane goes, which a step then cannot find. The least window is as short as it gets: there it moves nothing)
+    const room = app.layout("id:time-pane")?.height ?? 0;
+    for (const less of [160, 320, 480]) {
+      if (room - less < 120) break;
+      await app.setViewport(width, height - less).catch(() => {});
+      await scroll(app, "id:time-pane", by);
+      await app.setViewport(width, height).catch(() => {});
+      if (probe() !== before) return;
+    }
   };
   // what `query` names put `from` points below the pane's top, whatever the scroll that reached it moved (a wheel
   // is smoothed into steps that end where they end): the same picture each run
@@ -206,6 +213,9 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     await stops.hold();
     await go("runs");
     if (!app.shows("id:run-list")) await app.keyboard.press("mod+b");
+    // (the list has rows before it is scrolled: one still being read is "0 of 0" to scroll, and the walk down it would
+    // end at once with no row found; 36.0.0's layout wide-en failed so)
+    await app.waitFor("id:run-0", { timeout: slow(15000) });
     const label = `text:${name}`;
     for (let n = 0; n < 30 && !app.shows(`id:run-list >> ${label}`); n++) await scroll(app, "id:run-list", 800);
     await scroll(app, "id:run-list", 800);
@@ -319,7 +329,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     throw new Error("the tour's program reached no store in either shell's form: the run has no requests to show");
   });
   // the run's own view, ended with a finding: on its operations, as Stop opens one (its output a tab away)
-  await app.waitFor("id:observations", { timeout: 10000 });
+  await app.waitFor("id:observations", { timeout: slow(10000) });
   await stops.at("02b-ran", { charts: true });
   // run again from the command bar, the program fixed meanwhile (its config not read again):
   // what changed since the run before, the finding fixed with what it saved
@@ -476,7 +486,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // scrolled to it first)
   // (34.7: a run that cost under a cent has no such chart; the flows come after it)
   for (let i = 0; i < 40 && !app.shows("id:cost-time-chart") && !app.shows("id:flows-chart"); i++) {
-    await scroll(app, "id:time-pane", 300);
+    await paneBy(300);
     // (the chart it brought built)
     await app.waitUntil(() => app.shows("id:cost-time-chart") || app.shows("id:flows-chart"), { timeout: 50 }).catch(() => {});
   }
@@ -487,12 +497,19 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     await scroll(app, "id:time-pane", 60);
     await stops.at("03ka-cost", { charts: true });
   }
-  // to the board's end: where requests went
+  // to the board's end: where requests went (37.0: the board is longer, where the time went and what fixes save).
+  // Not by steps: in the least window the kinds' table fills the pane's middle once it is reached, and there a wheel
+  // moves nothing, the window no shorter. From the board's top (the pane opened again), long scrolls: a wheel's
+  // gesture is the view's it began over, and the board's top is charts, not a table
+  await app.press("id:run-pane-mode-operations");
+  await app.waitFor("id:operations");
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  await stops.settle();
   for (let i = 0; i < 20 && !app.shows("id:flows-chart"); i++) {
-    await paneBy(400);
-    await app.waitUntil(() => app.shows("id:flows-chart"), { timeout: 100 }).catch(() => {});
+    await scroll(app, "id:time-pane", 20000);
+    await app.waitUntil(() => app.shows("id:flows-chart"), { timeout: 500 }).catch(() => {});
   }
-  await paneBy(4000);
   // (what the pane showed instead, for a tour that did not find it)
   await app.waitFor("id:flows-chart").catch(async (e) => {
     await stops.at("03l-flows-missing");
@@ -537,7 +554,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await fixture();
   if (app.shows("id:since-run")) await app.press("id:since-run");
   else await app.press("id:run-pane-mode-runs");
-  await app.waitFor("id:history-pane", { timeout: 10000 });
+  await app.waitFor("id:history-pane", { timeout: slow(10000) });
   await app.waitFor("id:run-change", { timeout: 10000 });
   // (the two runs' profiles arrive after the change: a picture taken at once showed the charts empty)
   await app.waitFor("id:compare-by-kind", { timeout: 10000 });

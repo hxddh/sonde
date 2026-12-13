@@ -135,8 +135,9 @@ Native Shell.
 - **Expected**: the wheel the table cannot use goes on to the scroll view around it (as a nested scroll view's does at
   its end), as in `v0.7.2`: `pan_by_wheel` says when it moved nothing, and the event goes on.
 - **sonde today**: the Time pane's tables (its answers, prefixes and kinds) stop a wheel over them; the pane scrolls
-  with the pointer beside them. The tour scrolls again with the window a little shorter when the pane did not move
-  (`app/tests/shots.test.tsx`).
+  with the pointer beside them. The tour scrolls again with the window a little shorter when the pane did not move;
+  in the least window, which is no shorter, it reaches the board's end by one long scroll from its top, a wheel being
+  the view's it began over (`app/tests/tour.ts`).
 
 ## `nsh test --jobs` does not help an app with Rust code
 

@@ -38,8 +38,10 @@ pub enum Place {
     Named,
     /// The command says none, and every write of the clean run was to a
     /// place with its run's name (`clean`) in it: the program reads
-    /// `SONDE_TRIAL`. A run under a fault is held to the places with its
-    /// own name ([`sonde_proxy::Made::keep_to`]), should that be chance.
+    /// `SONDE_TRIAL`, or the word is chance (a folder `clean/`): said, and a
+    /// run under a fault writes where it writes (37.0: held to the places
+    /// with its own name, each other write refused, so a program writing
+    /// under `clean/` broke under every fault).
     Seen,
     /// Neither: every run under a fault would write where the clean run
     /// wrote. Tried all the same, warned (D-580).
@@ -319,7 +321,7 @@ mod tests {
         assert!(!names_its_place(&kept), "{kept}");
         let e = of(&s, dir.path()).unwrap_err();
         assert!(e.contains("values hidden"), "{e}");
-        crate::typed::keep(dir.path(), &s.header, typed).unwrap();
+        crate::typed::keep(dir.path(), &s.header, typed, &dir.path().join("r.sonde")).unwrap();
         let plan = of(&s, dir.path()).unwrap();
         assert_eq!(plan.command, typed);
         assert_eq!(

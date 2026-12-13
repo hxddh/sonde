@@ -1,7 +1,7 @@
-// Performance: 100 000 rows in the object table, scrolled end to end.
-// Not part of the regular suites. From app/:
-//   nsh test tests/perf.test.tsx --trace
-// The numbers are recorded in docs/dev/performance.md; the work the scroll does is held to them.
+// Performance: 100 000 rows in the object table, scrolled end to end; a run of 100 000 operations, opened and scrolled.
+// Not part of the regular suites: `bash scripts/ui-tests.sh perf` (it writes the large run, tests/fixtures/big.py,
+// into the test's runs folder). The numbers are recorded in docs/dev/performance.md; the work each scroll does is
+// held to them.
 
 import { expect, test } from "nsh/test";
 import { openDemo, desktop, place, open } from "./helpers";
@@ -42,3 +42,41 @@ test("100 000 rows: load and scroll", async () => {
   expect(work.layouts).toBeLessThanOrEqual(14_080);
   expect(work.textMeasures).toBeLessThanOrEqual(1_120);
 }, 300_000);
+
+test("a run of 100 000 operations: its first rows, then scrolled through its pages", async () => {
+  const app = await open("../App.tsx", desktop);
+  // (a run is listed once there is an endpoint: before, the welcome)
+  await place(app, "endpoints");
+  await openDemo(app);
+  await app.waitFor("text:Demo (built-in)", { timeout: 10000 });
+  await place(app, "runs");
+  await app.waitFor("id:run-0", { timeout: 10000 });
+  const openStart = Date.now();
+  await app.press("id:run-0");
+  // its first rows: the view read (off the interface's thread) and its first page drawn
+  await app.waitFor("id:operations >> text:/f-000000\\.parquet/", { timeout: 240000 });
+  const openMs = Date.now() - openStart;
+  // a press on a row answers within a frame or two: the inspector shows the operation
+  const pressStart = Date.now();
+  await app.press("id:operations >> text:/f-000001\\.parquet/");
+  await app.waitFor("id:inspector", { timeout: 10000 });
+  const pressMs = Date.now() - pressStart;
+  await app.keyboard.press("escape");
+  const before = app.workCounts();
+  const scrollStart = Date.now();
+  // 1 500 frames of 10 points: 500 rows of 30, past the first page's margin, so pages arrive while it scrolls
+  await app.scroll("id:operations", 15000);
+  const scrollMs = Date.now() - scrollStart;
+  const back = Date.now();
+  await app.scroll("id:operations", -15000);
+  const backMs = Date.now() - back;
+  const after = app.workCounts();
+  const work = { commits: after.commits - before.commits, mountItems: after.mountItems - before.mountItems, layouts: after.layouts - before.layouts, textMeasures: after.textMeasures - before.textMeasures };
+  console.log(`PERF run100k_open_ms=${openMs} run100k_press_ms=${pressMs} run_scroll1500frames_ms=${scrollMs} run_frames_per_s=${(1500 / (scrollMs / 1000)).toFixed(1)} run_back1500frames_ms=${backMs} run_commits=${work.commits} run_mount_items=${work.mountItems} run_layouts=${work.layouts} run_text_measures=${work.textMeasures}`);
+  expect(app.shows("id:operations >> text:/f-000000\\.parquet/")).toBe(true);
+  // a quarter over what 37.0 measured (4,990 commits, 67,861 mount items, 40,880 layouts, 533 texts measured)
+  expect(work.commits).toBeLessThanOrEqual(6_240);
+  expect(work.mountItems).toBeLessThanOrEqual(84_830);
+  expect(work.layouts).toBeLessThanOrEqual(51_100);
+  expect(work.textMeasures).toBeLessThanOrEqual(670);
+}, 600_000);

@@ -9,7 +9,7 @@
 // other lights up. A run also shows as a timeline, replays on another endpoint, is held
 // against the run before on its History (did the change work?), and opens in a window of its own.
 
-import { batch, cleanup, computed, effect, type JSX, keymap, resource, Scroll, signal, untracked, View, type ViewRef } from "nsh";
+import { batch, cleanup, computed, effect, type JSX, keymap, platform, resource, Scroll, signal, untracked, View, type ViewRef } from "nsh";
 import { ResizablePanel, ResizablePanelGroup, type DataTableRef } from "nsh/base";
 import { isAvailable, type MenuItem, Window } from "nsh/desktop";
 import { count, duration } from "../format";
@@ -18,7 +18,7 @@ import { analysis } from "../analysis";
 import { pagedOperations } from "../paged";
 import { api, asError } from "../native";
 import { applyDemoFix, isDemoJob } from "../demo";
-import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
+import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runList, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
 import type { Diagnosis, FixEdit, LogLine, Observation, RunInfo, RunView, StatusPick } from "../types";
 import { FixEditDialog } from "../ui/fixedit";
 import { ReplayDialog } from "../ui/compare";
@@ -66,6 +66,9 @@ const budgetOf = (path: string) => {
 const inspectorWidth = rememberedSize("runs.inspector", PANE.inspector);
 
 /** One run: its figures, its operations (and output), the inspector, and what can be done with it. */
+
+/** Showing a file where the system's file manager has it, in its name: Finder, Explorer, the file manager. */
+export const revealLabel = () => (platform.os === "macos" ? t("runs.revealMac") : platform.os === "windows" ? t("runs.revealWindows") : t("runs.revealFiles"));
 
 export function RunPane(props: { path: string; others: () => RunInfo[]; tick: () => number; onOpen?: (p: string) => void; inWindow?: boolean; /** shown only because it is the newest, not because anyone opened it */ passing?: boolean }) {
   // read here, whatever way led here: an empty run is not tidied away under its reader.
@@ -420,46 +423,34 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   };
   let moreButton: ViewRef | undefined;
   const info = () => props.others().find((s) => s.path === props.path) ?? null;
-  // the run's commands besides its one primary: behind ⋯, and in the palette while it is shown
+  // the run's commands besides its one primary: behind ⋯, and in the menu bar's Run menu and the palette while it is
+  // shown (one list: what one offers, the others do)
   const runCommands = (): PlaceCommand[] => {
     if (!view()) return [];
     const tryable = ranCommand(view()?.header.command) && !view()?.trial;
+    const me = info();
     return [
       // the same command under faults is asked first what will run (a trial is no run of its own)
       ...(tryable ? [{ id: "run-try", label: t("trial.try"), icon: "flask-conical" as const, disabled: !!running(), run: () => batch(() => { trialOnly.set(undefined); tryingFaults.set(true); }) }] : []),
       // the same requests on another store: will it work there? (one level, in ⋯ and the palette)
       { id: "run-another", label: t("compare.another"), icon: "repeat-2" as const, disabled: !!running(), run: () => replaying.set(true) },
-    ];
-  };
-  // (a run's own window has no palette)
-  if (!props.inWindow) offerCommands(() => t("palette.run"), runCommands);
-  const moreMenu = () => {
-    if (!isAvailable) return;
-    const me = info();
-    // the run's other commands, by their words, first: then what copies or shares it
-    const extras: MenuItem[] = [
-      // where and when it ran, its commit and who sent its requests (the title's tooltip says it too)
-      ...(view() ? ([{ label: runMeta(view()!), disabled: true }, { type: "separator" }] as MenuItem[]) : []),
-      // (each run once this menu has closed: macOS shows no menu, Compare's, opened while one is closing)
-      ...runCommands().map((c) => ({ label: c.label, icon: iconSvg(c.icon), disabled: c.disabled, onSelect: () => setTimeout(() => c.run(moreButton), 0) })),
-      { type: "separator" },
-    ];
-    void popupMenu([
-      ...extras,
-      { label: t("runs.window"), icon: iconSvg("app-window"), onSelect: openWindow, disabled: props.inWindow },
-      { label: t("runs.share"), icon: iconSvg("share-2"), onSelect: () => void shareRun(props.path) },
-      { label: t("runs.copyPath"), icon: iconSvg("copy"), onSelect: () => copy(props.path) },
+      // then what opens, copies or shares it
+      { id: "run-window", label: t("runs.window"), icon: "app-window" as const, disabled: !!props.inWindow, separated: true, run: openWindow },
+      { id: "run-share", label: t("runs.share"), icon: "share-2" as const, run: () => void shareRun(props.path) },
+      // its file, where the system's file manager shows it (Finder, Explorer, Files)
+      { id: "run-reveal", label: revealLabel(), icon: "folder-open" as const, run: () => void api.runs.reveal(props.path).catch(report) },
+      { id: "run-copy-path", label: t("runs.copyPath"), icon: "copy" as const, run: () => copy(props.path) },
       // a link that opens it in sonde, over the stretch of time the Time pane shows
-      { label: pane() === "time" && shownRange()[props.path] ? t("runs.copyLinkRange") : t("runs.copyLink"), icon: iconSvg("link"), onSelect: () => copy(link()) },
-      // the operations as shown, for a ticket or a spreadsheet
+      { id: "run-copy-link", label: pane() === "time" && shownRange()[props.path] ? t("runs.copyLinkRange") : t("runs.copyLink"), icon: "link" as const, run: () => copy(link()) },
+      // the operations as shown, for a ticket or a spreadsheet: in the order shown; figures as numbers in one unit (not
+      // "840 ms" beside "2.35 s"); as many as a paste holds well (the rest are said to be left out). The table is there
+      // only on its own pane
       {
+        id: "run-copy-table",
         label: t("runs.copyTable"),
-        icon: iconSvg("copy"),
-        // the table is there only on its own pane
+        icon: "copy" as const,
         disabled: pane() !== "operations",
-        // in the order shown; figures as numbers in one unit (not "840 ms" beside "2.35 s")
-        // (as many as a paste holds well: the rest are said to be left out)
-        onSelect: () => {
+        run: () => {
           const v = view();
           if (v)
             void source
@@ -470,8 +461,27 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
         },
       },
       // a run written elsewhere (`-o`) is listed and opened here, never renamed or removed: its file is its writer's
-      ...(me && !me.elsewhere ? ([{ type: "separator" }, { label: t("runs.rename"), icon: iconSvg("pencil"), onSelect: () => rename(me, props.inWindow ? props.path : null) }, { label: t("runs.removeMenu"), icon: iconSvg("trash"), disabled: me.live, onSelect: () => void removeRun(me) }] as MenuItem[]) : []),
-    ], moreButton);
+      ...(me && !me.elsewhere
+        ? [
+            { id: "run-rename", label: t("runs.rename"), icon: "pencil" as const, separated: true, run: () => rename(me, props.inWindow ? props.path : null) },
+            { id: "run-delete", label: t("runs.removeMenu"), icon: "trash" as const, disabled: me.live, run: () => void removeRun(me) },
+          ]
+        : []),
+    ];
+  };
+  // (a run's own window has no palette)
+  if (!props.inWindow) offerCommands(() => t("palette.run"), runCommands);
+  const moreMenu = () => {
+    if (!isAvailable) return;
+    void popupMenu(
+      [
+        // where and when it ran, its commit and who sent its requests (the title's tooltip says it too)
+        ...(view() ? ([{ label: runMeta(view()!), disabled: true }, { type: "separator" }] as MenuItem[]) : []),
+        // (each run once this menu has closed: macOS shows no menu, Compare's, opened while one is closing)
+        ...runCommands().flatMap((c, i): MenuItem[] => [...(c.separated && i > 0 ? [{ type: "separator" } as const] : []), { label: c.label, icon: iconSvg(c.icon), disabled: c.disabled, onSelect: () => setTimeout(() => c.run(moreButton), 0) }]),
+      ],
+      moreButton,
+    );
   };
 
   const detail = (back: boolean) => (
@@ -1001,7 +1011,7 @@ function withLive(list: RunInfo[]): RunInfo[] {
  * is deleted. */
 function RunWindow(props: { path: string }) {
   const tick = signal(0);
-  const others = signal<RunInfo[]>(api.runs.list());
+  const others = signal<RunInfo[]>(untracked(runList));
   const timer = setInterval(() => {
     if (away() || !others().some((s) => s.path === props.path && s.live)) return;
     others.set(withLive(others()));
@@ -1009,8 +1019,8 @@ function RunWindow(props: { path: string }) {
   }, 1000);
   cleanup(() => clearInterval(timer));
   effect(() => {
-    runsTick();
-    untracked(() => others.set(api.runs.list()));
+    const list = runList();
+    untracked(() => others.set(list));
   });
   // it was there when the window opened: gone from the list, it was deleted
   let seen = false;
@@ -1050,7 +1060,7 @@ function RunWindow(props: { path: string }) {
 const selected = signal<string | null>(null);
 
 export function Runs() {
-  const runs = signal<RunInfo[]>(api.runs.list());
+  const runs = signal<RunInfo[]>(untracked(runList));
   // the newest run of each program past its baseline: marked on its row (what v21's program list said)
   const past = resource(
     () => [runsTick(), runs().length] as const,
@@ -1095,10 +1105,13 @@ export function Runs() {
       openRun.set(null);
     });
   });
-  // the list changed elsewhere
+  // the list changed elsewhere (as it first stands it is the one read above, or the newer one a run asked for read: not
+  // put back over that)
+  let first = true;
   effect(() => {
-    runsTick();
-    untracked(() => runs.set(api.runs.list()));
+    const list = runList();
+    if (first) return void (first = false);
+    untracked(() => runs.set(list));
   });
   // a live run grows: follow it
   const timer = setInterval(() => {
@@ -1125,6 +1138,7 @@ export function Runs() {
       [
         { label: t("runs.window"), icon: iconSvg("app-window"), onSelect: () => openInWindow(s.path) },
         { label: t("runs.share"), icon: iconSvg("share-2"), onSelect: () => void shareRun(s.path) },
+        { label: revealLabel(), icon: iconSvg("folder-open"), onSelect: () => void api.runs.reveal(s.path).catch(report) },
         { label: t("runs.copyPath"), icon: iconSvg("copy"), onSelect: () => copy(s.path) },
         // a run written elsewhere (`-o`) is listed and opened here, never renamed or removed: its file is its writer's
         ...(s.elsewhere

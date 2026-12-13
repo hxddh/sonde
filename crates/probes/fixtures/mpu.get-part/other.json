@@ -1,0 +1,53 @@
+{
+  "probe": "mpu.get-part",
+  "vendor": "other",
+  "expect": "unsupported",
+  "note": "written, not recorded: a store that does not know `part` and answers the upload id as ListParts",
+  "steps": [
+    {
+      "label": "create",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "<InitiateMultipartUploadResult><Bucket>b</Bucket><Key>p/getpart</Key><UploadId>u1</UploadId></InitiateMultipartUploadResult>",
+      "recordId": null
+    },
+    {
+      "label": "part",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"e1\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "get-part",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListPartsResult><Bucket>b</Bucket><Key>p/getpart</Key><UploadId>u1</UploadId><Part><PartNumber>1</PartNumber><ETag>\"e1\"</ETag><Size>1024</Size></Part></ListPartsResult>",
+      "recordId": null
+    },
+    {
+      "label": "get-range",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListPartsResult><Bucket>b</Bucket><Key>p/getpart</Key><UploadId>u1</UploadId><Part><PartNumber>1</PartNumber><ETag>\"e1\"</ETag><Size>1024</Size></Part></ListPartsResult>",
+      "recordId": null
+    },
+    {
+      "label": "missing-part",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListPartsResult><Bucket>b</Bucket><Key>p/getpart</Key><UploadId>u1</UploadId><Part><PartNumber>1</PartNumber><ETag>\"e1\"</ETag><Size>1024</Size></Part></ListPartsResult>",
+      "recordId": null
+    }
+  ]
+}

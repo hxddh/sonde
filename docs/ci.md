@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: hxddh/sonde@v36
+      - uses: hxddh/sonde@v37
         with:
           run: python etl.py --day 2
           run-args: --url ${{ vars.S3_URL }}
@@ -53,7 +53,7 @@ secret is written `…`, to replace (the app's Copy CI step alike).
 |---|---|
 | Install | The release binary of `version` (`install.sh`): SHA-256 checked; build provenance checked with `gh attestation verify` (the token signs gh in). `version: path` uses the `sonde` on `PATH`. |
 | Record | `sonde run -o FILE RUN-ARGS [--name NAME] -- RUN` in `working-directory`; RUN with shell syntax (`&&`, `|`, `>`, `cd x &&`, `$`) is `bash -c RUN`, all of it recorded; a plain RUN (`docker run …`, `spark-submit …`, a glob expanded) is run itself, so sonde sets it up. The program is named by what runs (`etl` of `python etl.py`). The program's exit status fails the job, after the steps below. |
-| Baseline | `auto`: the newest of the workflow's last 6 successful runs that kept the artifact `artifact` in a format this sonde reads (`gh run list`, `gh run download`). A failed run (program, check or build) is never a baseline. A pull request looks at push runs on its base branch; a push or a schedule at earlier runs of its own event and branch. None kept, on a pull request: its merge-base (above). None at all: a warning with why, and `--baseline auto` (a first run passes, held to its budget), unless sonde.toml's `[check]` names a baseline. |
+| Baseline | `auto`: the newest of the workflow's last 6 successful runs that kept the artifact `artifact` in a format this sonde reads (`gh run list`, `gh run download`). A failed run (program, check or build) is never a baseline. A pull request looks at push runs on its base branch; a push or a schedule at earlier runs of its own event and branch. None kept, on a pull request: its merge-base (above). None at all: a warning with why, and `--baseline auto` (a first run is held to its budget; with none, nothing checked: 64), unless sonde.toml's `[check]` names a baseline. |
 | Check | `sonde check -f github`: annotations on the run, findings on the code lines that sent them. |
 | Report | `sonde share RUN --baseline BASE` in `working-directory` (`--redact` with `redact: true`): one HTML file, the comparison first, then the run. Kept as the artifact `<artifact>-report`. |
 | Keep | The run, as the artifact `<artifact>`, when the program exited 0: the next runs' baseline (the repository's artifact retention, 90 days by default). |
@@ -73,7 +73,7 @@ secret is written `…`, to replace (the app's Copy CI step alike).
 | `comment` | `true` | Needs `pull-requests: write`. A fork's pull request has a read-only token: no comment (a warning), the summary still has it. |
 | `redact` | `false` | Bucket and key names in the report become tokens. |
 | `fail` | `true` | |
-| `version` | the action's tag; at a branch, its own major; at a commit, its own version | `36.0.0`, `36`, `36.0` (the newest 36.0.x), `latest`, `path` ([below](#versions)). |
+| `version` | the action's tag; at a branch, its own major; at a commit, its own version | `37.0.0`, `37`, `37.0` (the newest 37.0.x), `latest`, `path` ([below](#versions)). |
 | `working-directory` | `.` | |
 | `github-token` | `github.token` | Needs `actions: read` for the baseline. |
 
@@ -81,7 +81,7 @@ Outputs: `passed` (`true`/`false`), `file` (the run's), `report-url`, `comment-u
 
 ### Versions
 
-Tag `@v36` installs the newest 36.x; `@v36.0.0` that release. At a branch (`@main`): the newest release of the major
+Tag `@v37` installs the newest 37.x; `@v37.0.0` that release. At a branch (`@main`): the newest release of the major
 its `Cargo.toml` says (none released yet fails the step). At a commit (`@<40-hex sha>`): the release its `Cargo.toml`
 says. `latest` is refused at a branch or a commit.
 

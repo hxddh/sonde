@@ -72,8 +72,9 @@ export const command = signal("");
 /** When the running program started (ms since the epoch). */
 export const startedAt = signal<number | null>(null);
 
-// While something is at work, the tray says so: a press brings the window back.
-if (isAvailable) {
+// While something is at work, the tray says so: a press brings the window back. Not on macOS, whose Dock icon says it
+// already (its progress, its badge) and whose menu bar keeps an extra only where the user asked for one.
+if (isAvailable && platform.os !== "macos") {
   effect(() => {
     const r = running();
     try {

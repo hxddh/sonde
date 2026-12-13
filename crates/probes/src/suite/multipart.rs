@@ -14,6 +14,7 @@ pub fn probes() -> Vec<Box<dyn Probe>> {
         Box::new(DuplicateComplete),
         Box::new(ConcurrentUploads),
         Box::new(UploadPartCopy),
+        Box::new(GetPart),
     ]
 }
 
@@ -372,6 +373,85 @@ impl Probe for UploadPartCopy {
                     "judge.mpu.upload-part-copy.fail.2",
                     p1 = crate::model::or_none(head.header("content-length")),
                     want = want
+                ),
+                s,
+            )
+        }
+    }
+}
+
+/// GetPart (S3, 2026-11-29): `GET /key?part&partNumber=N&uploadId=X` reads
+/// one part of an upload still in progress (or completed), whole or a range
+/// of it. A store that does not know `part` answers ListParts' XML for the
+/// same upload id: the program reads a listing as its bytes.
+pub struct GetPart;
+
+/// The part the probe uploads: text, so its body reads back as it went.
+fn part_text() -> String {
+    (0..64).map(|i| format!("part-{i:010}\n")).collect()
+}
+
+#[async_trait]
+impl Probe for GetPart {
+    fn meta(&self) -> ProbeMeta {
+        meta("mpu.get-part", Category::Multipart, &[])
+    }
+    async fn run(&self, cx: &ProbeCx) {
+        let k = cx.key("getpart");
+        let Some(up) = cx.create_upload("create", &k, &[]).await else {
+            return;
+        };
+        cx.upload_part("part", &k, &up, 1, Bytes::from(part_text()), &[])
+            .await;
+        let get = |label: &'static str, n: u32, range: Option<&'static str>| {
+            let mut req = s3raw::S3Request::new("GetPart", http::Method::GET)
+                .bucket(&cx.bucket)
+                .key(&k)
+                .query("part", "")
+                .query("partNumber", n.to_string())
+                .query("uploadId", up.as_str());
+            if let Some(r) = range {
+                req = req.header("range", r);
+            }
+            cx.send(label, req)
+        };
+        get("get-part", 1, None).await;
+        get("get-range", 1, Some("bytes=5-14")).await;
+        get("missing-part", 2, None).await;
+        let _ = cx.client.abort_multipart_upload(&cx.bucket, &k, &up).await;
+    }
+    fn judge(&self, s: &Steps) -> Judgement {
+        if let Some(j) = super::setup_failed(s, &["create", "part"]) {
+            return j;
+        }
+        let (whole, range, missing) = (s.at("get-part"), s.at("get-range"), s.at("missing-part"));
+        let text = part_text();
+        // `part` not known: the upload's listing, or a refusal
+        if whole.body.contains("<ListPartsResult") {
+            return Judgement::say(Verdict::Unsupported, ph!("judge.mpu.get-part.listed"), s);
+        }
+        if !whole.ok() {
+            return Judgement::say(
+                Verdict::Unsupported,
+                ph!("judge.mpu.get-part.unsupported", p1 = whole.describe()),
+                s,
+            );
+        }
+        if whole.body != text || (range.ok() && range.body != text[5..15]) {
+            return Judgement::say(Verdict::Fail, ph!("judge.mpu.get-part.fail"), s);
+        }
+        let in_progress = whole.header("x-amz-multipart-upload-status") == Some("IN_PROGRESS");
+        if range.is(206) && missing.code.as_deref() == Some("NoSuchPart") && in_progress {
+            Judgement::say(Verdict::Pass, ph!("judge.mpu.get-part.pass"), s)
+        } else {
+            Judgement::say(
+                Verdict::Differs,
+                ph!(
+                    "judge.mpu.get-part.differs",
+                    p1 = crate::model::status_text(range.status),
+                    p2 = crate::model::status_text(missing.status),
+                    p3 = crate::model::or_none(missing.code.as_deref()),
+                    p4 = crate::model::or_none(whole.header("x-amz-multipart-upload-status"))
                 ),
                 s,
             )

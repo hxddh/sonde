@@ -337,6 +337,33 @@ fn every_judge_calls_a_bucket_it_could_not_write_an_error() {
             ]),
         ),
         (
+            "sse-c",
+            // no write at all, SSE-C's or not: not a bucket that blocks SSE-C
+            read_only_bucket(&[
+                ("put", 403),
+                ("plain-put", 403),
+                ("encryption", 403),
+                ("no-key", 404),
+                ("wrong-key", 404),
+                ("right-key", 404),
+            ]),
+        ),
+        (
+            "express.rename",
+            read_only_bucket(&[
+                ("create", 403),
+                ("create-taken", 403),
+                ("rename", 403),
+                ("source", 404),
+                ("renamed", 404),
+            ]),
+        ),
+        ("mpu.get-part", read_only_bucket(&[("create", 403)])),
+        (
+            "mpu.get-part",
+            read_only_bucket(&[("create", 200), ("part", 403), ("get-part", 404)]),
+        ),
+        (
             "cond.put-if-none-match",
             read_only_bucket(&[("first", 403), ("second", 403), ("read", 404)]),
         ),
@@ -656,4 +683,46 @@ fn a_version_id_is_judged_as_opaque_and_its_shape_only_said() {
     assert!(!probes::suite::misc::version_id_is_opaque(
         &"x".repeat(1025)
     ));
+}
+
+/// S3's default for new buckets since April 2026: SSE-C writes refused 403
+/// AccessDenied while a plain write goes through. Not a store without SSE-C,
+/// and not a bucket that may not be written: a setting, said as one.
+#[test]
+fn a_bucket_that_blocks_sse_c_is_said_as_its_setting() {
+    let steps = |encryption: Step| {
+        Steps(vec![
+            step("put", 403, ""),
+            step("plain-put", 200, ""),
+            encryption,
+            step("no-key", 404, ""),
+            step("wrong-key", 404, ""),
+            step("right-key", 404, ""),
+        ])
+    };
+    let sse_c = probes::probe("sse-c").unwrap();
+    // the setting read: said as confirmed
+    let blocked = steps(step(
+        "encryption",
+        200,
+        "<ServerSideEncryptionConfiguration><Rule><BlockedEncryptionTypes><EncryptionType>SSE-C</EncryptionType></BlockedEncryptionTypes></Rule></ServerSideEncryptionConfiguration>",
+    ));
+    let j = sse_c.judge(&blocked);
+    assert_eq!(j.verdict, Verdict::Skipped, "{}", j.summary);
+    assert!(j.summary.contains("blocks SSE-C writes"), "{}", j.summary);
+    // the setting not readable: said by the answers alone
+    let j = sse_c.judge(&steps(step("encryption", 403, "")));
+    assert_eq!(j.verdict, Verdict::Skipped, "{}", j.summary);
+    assert!(
+        j.summary.contains("put → 403 AccessDenied"),
+        "{}",
+        j.summary
+    );
+    // a store that refuses SSE-C otherwise (400, 501) is still without it
+    let mut refused = blocked.clone();
+    refused.0[0] = Step {
+        code: Some("NotImplemented".into()),
+        ..step("put", 501, "")
+    };
+    assert_eq!(sse_c.judge(&refused).verdict, Verdict::Unsupported);
 }

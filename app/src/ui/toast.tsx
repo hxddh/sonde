@@ -50,12 +50,17 @@ function target(): string {
 }
 
 const LIMIT = 3;
-const TICK = 50;
+/** How long a toast takes to come in and to go (the manager's: Sonner's 400 and 200 ms), and the step it is looked at
+ * again while it moves. */
+const MOVING = 50;
 const manager = new ToastManager();
 const shown = signal<ToastEntry[]>([]);
 const expanded = signal(false);
 const contents = signal<Record<string, ToastContent>>({});
-let ticking: ReturnType<typeof setInterval> | undefined;
+/** What is left of each shown toast's time (ms), kept here to know when to look again: the manager keeps its own. */
+const left = new Map<string, number>();
+let wake: ReturnType<typeof setTimeout> | undefined;
+let last = Date.now();
 let count = 0;
 
 function sync() {
@@ -63,28 +68,47 @@ function sync() {
 }
 
 function tick() {
-  const advanced = manager.advance(expanded());
+  wake = undefined;
+  const now = Date.now();
+  const paused = untracked(expanded);
+  for (const e of manager.entries()) if (e.status === "present" && !paused && left.has(e.id)) left.set(e.id, left.get(e.id)! - (now - last));
+  last = now;
+  const advanced = manager.advance(paused);
   // at once: a toast that is gone leaves the list with its window. One by one, a toast of
   // another window was the main window's for a moment (no window: the main one), and two
   // going together drew rows there that were never shown (Native Shell: "a kept row is gone")
   batch(() => {
     if (advanced.changed) sync();
     for (const gone of advanced.removed) {
+      left.delete(gone.id);
       const { [gone.id]: _, ...rest } = contents();
       contents.set(rest);
       const { [gone.id]: __, ...others } = windowOf();
       windowOf.set(others);
     }
   });
-  if (manager.isEmpty() && ticking !== undefined) {
-    clearInterval(ticking);
-    ticking = undefined;
+  schedule();
+}
+
+/** Looks again when something is due, and only then: while a toast comes in or goes, a step at a time; a toast at
+ * rest, when its time is up; an error (it stays until closed) or a stack held open, never. With nothing due the app
+ * wakes for no toast at all (it once looked every 50 ms while any was shown). */
+function schedule() {
+  if (wake !== undefined) clearTimeout(wake);
+  wake = undefined;
+  const paused = untracked(expanded);
+  let next = Infinity;
+  for (const e of manager.entries()) {
+    if (e.status !== "present") next = Math.min(next, MOVING);
+    else if (!paused && left.has(e.id)) next = Math.min(next, Math.max(MOVING, left.get(e.id)!));
   }
+  if (next !== Infinity) wake = setTimeout(tick, next);
 }
 
 function run() {
   sync();
-  ticking ??= setInterval(tick, TICK);
+  last = Date.now();
+  schedule();
 }
 
 /** Shows a toast; returns its id. */
@@ -93,13 +117,19 @@ export function toast(content: ToastContent): string {
   contents.set({ ...contents(), [id]: content });
   windowOf.set({ ...untracked(windowOf), [id]: target() });
   const timeout = content.duration ?? (content.kind !== "error" ? 4000 : undefined);
+  // (time already counted for the others first: theirs is not taken from the new one's start)
+  tick();
   manager.push(id, id, timeout === undefined ? {} : { timeout });
+  if (timeout === undefined) left.delete(id);
+  else left.set(id, timeout);
   run();
   return id;
 }
 
 export function dismissToast(id: string) {
+  tick();
   manager.dismiss(id);
+  left.delete(id);
   run();
 }
 
@@ -178,7 +208,12 @@ export function Toaster() {
   });
   const mine = () => shown().filter((e) => (windowOf()[e.id] ?? mainWindow) === own);
   const stack = (
-    <ToastStack closeOnEscape={false} placement={"bottomRight"} class={SURFACE.toast} onExpandedChange={(e) => expanded.set(e.expanded)}>
+    <ToastStack closeOnEscape={false} placement={"bottomRight"} class={SURFACE.toast} onExpandedChange={(e) => {
+        // (the time run so far counted as it was: held open, it stands still; let go, it runs again)
+        tick();
+        expanded.set(e.expanded);
+        schedule();
+      }}>
       <Each of={mine()} key={(e: ToastEntry) => e.id}>
         {(entry) => <Item entry={entry()} />}
       </Each>

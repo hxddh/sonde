@@ -168,6 +168,11 @@ down). The test fails past a quarter more of any (`tests/perf.test.tsx`), so a r
 times say nothing.
 The DataTable is virtual: JS holds one 400-row window, fetched from Rust's `Listing` by range.
 
+A run of 100 000 operations (`tests/fixtures/big.py`, written by `ui-tests.sh perf`), 37.0: its first rows 1.45 s
+after the press, a row's inspector 0.54 s, 1,500 scroll frames down and back 0.72 s / 1.01 s; 4,990 commits, 67,861
+mount items, 40,880 layouts and 533 texts measured, held to a quarter more. Its rows are formatted once each, as they
+are first shown, and kept until the view or the language changes.
+
 ## Opening the Time pane
 
 Headless `nsh test --trace`, the example run (172 requests), three runs each, Native Shell `v0.6.1`, from the press on
