@@ -130,19 +130,22 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             // (the latest read is the one it writes back; an earlier one
             // written back by a second write is a second cycle at once)
             let read = if key.read != NONE {
-                Some((std::mem::replace(&mut key.read, NONE), key.read_end))
+                Some((std::mem::replace(&mut key.read, NONE), key.read_end, false))
             } else if key.earlier != NONE {
-                key.flags |= INTERLEAVED;
-                Some((std::mem::replace(&mut key.earlier, NONE), i64::MIN))
+                Some((std::mem::replace(&mut key.earlier, NONE), i64::MIN, true))
             } else {
                 None
             };
-            if let Some((got, ended)) = read
+            // (a conditional write loses nothing, whatever cycle it ends: it
+            // makes no other of the key's overlap; 37.0: two reads then a
+            // write and an If-Match one read as threads, a warning)
+            if let Some((got, ended, second)) = read
                 && header(r, "if-match").is_none()
                 && header(r, "if-none-match").is_none()
             {
-                // the write sent before the read it writes back ended
-                if crate::profile::start_us(r) < ended {
+                // the write sent before the read it writes back ended, or
+                // a second write back of reads sent before either
+                if second || crate::profile::start_us(r) < ended {
                     key.flags |= INTERLEAVED;
                 }
                 found.push((i, got, r.id));

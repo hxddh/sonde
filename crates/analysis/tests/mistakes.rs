@@ -319,6 +319,20 @@ fn a_read_and_write_back_with_no_condition_is_found_and_fixed_by_if_match() {
     // and as known by `check --init`: a fault, never a count to keep
     let (known, wrong) = sonde_analysis::program::known_of(&warned);
     assert!(known.is_empty() && wrong.len() == 1, "{known:?} {wrong:?}");
+    // two reads, a write back, then one with If-Match: the second write
+    // loses nothing, so no cycles overlap (37.0.1; 37.0: a warning)
+    let mut checked = Job::new();
+    checked.other(20);
+    for _ in 0..3 {
+        checked.add("GetObject", "job/config.json", 200);
+        checked.add("GetObject", "job/config.json", 200);
+        checked.add("PutObject", "job/config.json", 200);
+        let put = checked.add("PutObject", "job/config.json", 200);
+        put.lists_mut().request_headers = vec![Header::new("If-Match", "\"e1\"")];
+    }
+    let noted = found(&checked.0, "obs.rmw");
+    assert_eq!(noted[0].level, "info", "{}", noted[0].text);
+    assert!(noted[0].text.contains("3 times"), "{}", noted[0].text);
     // read, write, read, write, one at a time: one writer, still a note
     assert_eq!(rmw[0].level, "info");
     assert_eq!(rmw[0].phrases[0].key, "obs.rmw.one");
