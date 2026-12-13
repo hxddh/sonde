@@ -1827,12 +1827,17 @@ pub fn since_last(
         program: key,
         failed: None,
         empty: false,
-        // (always whole: `./r-2.sonde` read from another folder is another run)
+        // (always whole: `./r-2.sonde` read from another folder is another
+        // run; one whole already as the runs list spells it, so the app
+        // finds it there: Windows' `absolute` turns `C:/data\runs` round)
         previous: previous.map(|p| {
-            std::path::absolute(&p)
-                .unwrap_or(p)
-                .to_string_lossy()
-                .into_owned()
+            if p.is_absolute() {
+                p
+            } else {
+                std::path::absolute(&p).unwrap_or(p)
+            }
+            .to_string_lossy()
+            .into_owned()
         }),
         change,
         findings,

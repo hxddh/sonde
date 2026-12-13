@@ -2607,3 +2607,34 @@ fn the_run_before_is_of_the_same_folder_or_the_one_named() {
         Some(std::path::absolute(&named).unwrap().to_str().unwrap())
     );
 }
+
+/// 37.0 on Windows: the run before was said by `std::path::absolute`, which
+/// there turns a data folder of `C:/…/data` (Git Bash's) into `C:\…\data`:
+/// no path the runs list has, so the app's History compared the two the
+/// wrong way round (the fixed finding new, with no saving). A whole path is
+/// said as the folder lists it (here a `.` that `absolute` would drop).
+#[test]
+fn the_run_before_is_said_as_its_folder_lists_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(".");
+    let (first, h1) = job(&dir, 1);
+    write_run(&first, &h1, &[get(1, "a")]);
+    let (path, header) = job(&dir, 2);
+    write_run(&path, &header, &[get(1, "a")]);
+    let s = fixloop::since_last(
+        &dir,
+        &path,
+        &header,
+        &[get(1, "a")],
+        run_of(&[get(1, "a")]),
+        &|_: &str| RequestPrices::default(),
+        None,
+    )
+    .unwrap();
+    let listed: Vec<String> = sonde_analysis::index::runs(&dir)
+        .into_iter()
+        .map(|(p, _)| p.to_string_lossy().into_owned())
+        .collect();
+    let previous = s.previous.expect("a run before");
+    assert!(listed.contains(&previous), "{previous} in {listed:?}");
+}
