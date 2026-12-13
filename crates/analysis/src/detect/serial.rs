@@ -247,9 +247,16 @@ fn already_at_once<'a>(
         .filter_map(|(_, shape)| shape.split('/').next())
         .collect();
     let mut spans: HashMap<(Option<String>, String), Vec<(i64, i64)>> = HashMap::new();
+    // a bucket as a shape names it (`data-2024` is `data-{n}`): whether it
+    // is a loop's, worked out once a bucket
+    let mut of_a_loop: HashMap<&str, bool> = HashMap::new();
     for r in records {
         // (the shape of a key is worked out only in a loop's bucket)
-        if !buckets.contains(r.bucket.as_deref().unwrap_or("")) {
+        let b = r.bucket.as_deref().unwrap_or("");
+        let wanted_here = *of_a_loop
+            .entry(b)
+            .or_insert_with(|| buckets.contains(crate::profile::stable(b).as_str()));
+        if !wanted_here {
             continue;
         }
         let k = (

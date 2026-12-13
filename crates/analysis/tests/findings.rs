@@ -441,6 +441,64 @@ fn a_loop_already_sent_at_once_is_none_and_each_chain_is_weighed_alone() {
     assert!((f.saves_ms - 4000.0).abs() < 1e-6, "{}", f.saves_ms);
 }
 
+/// 37.0.1: the pool is seen whatever the bucket's name: one with digits in
+/// it (`data-2024`) is in the shape as `data-{n}`, and was never matched to
+/// its requests' own bucket, so the loop a pool sends at once was a finding.
+#[test]
+fn a_loop_already_sent_at_once_is_none_in_a_bucket_with_digits() {
+    let mut recs: Vec<Record> = (0..80u64)
+        .map(|i| {
+            let at = if i < 40 {
+                i as i64 * 21
+            } else {
+                2000 + (i / 8) as i64 * 21
+            };
+            let mut r = rec(i + 1, at, "GetObject", Some(&format!("k{i}")), 200, 20.0);
+            r.bucket = Some("data-2024".into());
+            r
+        })
+        .collect();
+    assert!(
+        !findings(&recs).iter().any(|o| key(o) == "obs.serial"),
+        "{:?}",
+        findings(&recs).iter().map(|o| &o.text).collect::<Vec<_>>()
+    );
+    // (and the 40 one after another alone are a loop in it)
+    recs.truncate(40);
+    assert!(findings(&recs).iter().any(|o| key(o) == "obs.serial"));
+}
+
+/// 37.0.1: a loop in `etl.py load` over `etl.py fetch`, which sends, with
+/// `run.py main` calling `load`: the loop is known by the innermost frame
+/// of the program, its caller in another file only appended (37.0's hooks
+/// made it `run.py main`).
+#[test]
+fn a_loop_is_known_by_the_innermost_frame_not_one_further_out() {
+    let recs: Vec<Record> = (0..40u64)
+        .map(|i| {
+            let mut r = rec(
+                i + 1,
+                i as i64 * 21,
+                "GetObject",
+                Some(&format!("k{i}")),
+                200,
+                20.0,
+            );
+            r.lists_mut().request_headers = vec![reqlog::Header::new(
+                "x-sonde-caller",
+                "etl.py:12 fetch < etl.py:20 load < run.py:5 main",
+            )];
+            r
+        })
+        .collect();
+    let found = findings(&recs);
+    let f = found
+        .iter()
+        .find(|o| key(o) == "obs.serial")
+        .expect("a loop");
+    assert!(f.identity.ends_with("|etl.py fetch"), "{}", f.identity);
+}
+
 #[test]
 fn the_pages_of_one_listing_are_not_the_prefix_listed_again() {
     // ListObjects (v1) pages with a marker, as ListObjectsV2's with a token
