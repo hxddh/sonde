@@ -79,7 +79,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
         id: rust
         with: { targets: wasm32-unknown-unknown }
       - uses: ./.github/actions/nsh
@@ -148,7 +148,7 @@ jobs:
           done
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
         with: { targets: "${{ matrix.target }}" }
       # saved for the Linux x86_64 builds alone, the ones a pull request makes: the others are built on main's runs
       # only, where a cold build costs minutes, and their caches would push out what pull requests read (ci.yml)
@@ -245,7 +245,7 @@ jobs:
       run: { shell: bash }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { save-if: "${{ github.ref == 'refs/heads/main' }}", key: "desktop-${{ matrix.target }}" }
       - if: runner.os == 'Linux'
@@ -301,7 +301,7 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: macos-app, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: ./.github/actions/nsh

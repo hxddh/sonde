@@ -1,0 +1,42 @@
+name: Rust toolchain
+description: >-
+  dtolnay/rust-toolchain, asked again when it fails: rustup retries a download at once (RUSTUP_MAX_RETRIES), so a
+  runner whose network is down for a minute ("Network is unreachable", 2026-12-13) failed the job. Tried a second time
+  after 30 seconds and a third after 90.
+inputs:
+  toolchain:
+    description: The toolchain, as rustup names it (stable, 1.97, nightly)
+    default: stable
+  components:
+    description: Comma-separated components to add
+    default: ""
+  targets:
+    description: Comma-separated target triples to add
+    default: ""
+outputs:
+  cachekey:
+    description: A short hash of the rustc version (dtolnay/rust-toolchain's)
+    value: ${{ steps.first.outputs.cachekey || steps.second.outputs.cachekey || steps.third.outputs.cachekey }}
+runs:
+  using: composite
+  steps:
+    # (one pin, its `stable` branch's commit: the toolchain is the input, not the branch)
+    - id: first
+      continue-on-error: true
+      uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      with: { toolchain: "${{ inputs.toolchain }}", components: "${{ inputs.components }}", targets: "${{ inputs.targets }}" }
+    - if: steps.first.outcome == 'failure'
+      shell: bash
+      run: echo "::warning title=rustup::the toolchain did not install; asking again in 30 s" && sleep 30
+    - id: second
+      if: steps.first.outcome == 'failure'
+      continue-on-error: true
+      uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      with: { toolchain: "${{ inputs.toolchain }}", components: "${{ inputs.components }}", targets: "${{ inputs.targets }}" }
+    - if: steps.second.outcome == 'failure'
+      shell: bash
+      run: echo "::warning title=rustup::the toolchain did not install again; asking a last time in 90 s" && sleep 90
+    - id: third
+      if: steps.second.outcome == 'failure'
+      uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      with: { toolchain: "${{ inputs.toolchain }}", components: "${{ inputs.components }}", targets: "${{ inputs.targets }}" }
