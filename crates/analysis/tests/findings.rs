@@ -1331,7 +1331,7 @@ fn small_objects_in_intelligent_tiering_are_said_never_to_tier_down() {
     assert_eq!(note(&recs).as_deref(), Some("obs.small.tiering.default"));
     let small = findings(&recs)
         .into_iter()
-        .find(|o| key(&o) == "obs.small")
+        .find(|o| key(o) == "obs.small")
         .unwrap();
     assert!(
         small

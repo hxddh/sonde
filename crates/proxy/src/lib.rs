@@ -2084,7 +2084,7 @@ async fn handle(
                 record
                     .lists_mut()
                     .response_headers
-                    .push(Header::new("x-amz-retry-after", &ms.to_string()));
+                    .push(Header::new("x-amz-retry-after", ms.to_string()));
             }
             shared.log.push(record);
             return Ok(fault_error(status, &code, &msg, &name));
