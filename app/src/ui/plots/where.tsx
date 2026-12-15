@@ -230,16 +230,18 @@ export function PrefixLatency(props: { profile: Profile; range?: [number, number
   const from = () => props.range?.[0] ?? 0;
   const to = () => props.range?.[1] ?? p().rate.length - 1;
   const bins = () => p().rate.map((_, i) => `${i}`).slice(from(), to() + 1);
-  const named = () => prefixNames(p().prefixes, GUTTER_CHARS);
-  const names = () => p().prefixes.map((x) => (x.prefix === "other" ? t("flows.otherPrefixes") : named().name(x.prefix)));
+  // (once a change, not once a cell: the cells' value functions read them)
+  const named = computed(() => prefixNames(p().prefixes, GUTTER_CHARS));
+  const names = computed(() => p().prefixes.map((x) => (x.prefix === "other" ? t("flows.otherPrefixes") : named().name(x.prefix))));
   const whole = (i: number) => {
     const x = p().prefixes[i];
     return !x ? "" : x.prefix === "other" ? t("flows.otherPrefixes") : prefixTitle(x);
   };
-  const rows = () =>
+  const rows = computed(() =>
     p()
       .heat.filter((c) => c.p95Ms != null && c.bin >= from() && c.bin <= to())
-      .map((c) => ({ x: `${c.bin}`, y: names()[c.prefix] ?? "", n: c.n, p95: c.p95Ms!, failed: c.failed ?? 0, throttled: c.throttled ?? 0, bin: c.bin, prefix: c.prefix }));
+      .map((c) => ({ x: `${c.bin}`, y: names()[c.prefix] ?? "", n: c.n, p95: c.p95Ms!, failed: c.failed ?? 0, throttled: c.throttled ?? 0, bin: c.bin, prefix: c.prefix })),
+  );
   const hovered = signal<number | null>(null);
   // of the whole run, on a log scale: a tenfold slower cell is a step, not the whole ramp
   const scale = () => prefixLatencyScale(p());

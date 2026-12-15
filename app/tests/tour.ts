@@ -417,6 +417,19 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     throw new Error("the committed run has no output to line up beside its operations (tests/fixtures/runs)");
   });
   await stops.at("02k-output");
+  // In a short window the header folds to its command while the board is scrolled away from its top: its figures
+  // come back at the top, which the strip's first group reaches (its head at the top), else a long scroll up (a
+  // gesture begun over a table moves nothing: four tries)
+  const figures = async (id: string) => {
+    if (app.shows(`id:signal-${id}`)) return;
+    const first = GROUPS.find((g) => app.shows(`id:board-groups-${g}`));
+    if (first) {
+      await app.press(`id:board-groups-${first}`);
+      await stops.settle();
+    }
+    for (let n = 0; n < 4 && !app.shows(`id:signal-${id}`); n++) await scroll(app, "id:time-pane", -20000);
+    await stops.settle();
+  };
   // the run's own view (the committed run, its clean run): what failed over its time, and the first byte against
   // the rest
   await go("runs");
@@ -426,6 +439,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await align("id:chart-errors");
   await pin("id:chart-errors", 16);
   await stops.at("02c-errors", { charts: true });
+  await figures("latency");
   await app.press("id:signal-latency");
   // (the committed run has a large object: its first byte against the rest has a chart; the board builds it as it
   // comes into view)
@@ -518,23 +532,18 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     throw e;
   });
   await stops.at("03l-flows", { charts: true });
-  // a signal pressed in the header brings its chart into view: latency's bands, then bytes each way. (In a short
-  // window the header folds to its command while the board is scrolled away from its top: its figures are back at
-  // the top, which a long scroll from the board's end reaches, a gesture begun over the flows)
-  const figures = async (id: string) => {
-    if (!app.shows(`id:signal-${id}`)) {
-      for (let n = 0; n < 4 && !app.shows(`id:signal-${id}`); n++) await scroll(app, "id:time-pane", -20000);
-      await stops.settle();
-    }
-  };
+  // a signal pressed in the header brings its chart into view: latency's bands, then bytes each way (`figures`: the
+  // header's figures back, the board at its top)
   await figures("latency");
   await app.press("id:signal-latency");
   await stops.at("03m-latency", { charts: true });
   // bytes, from the header's line of figures, the board at its top (should a narrow pane's line have no room for it,
   // the sidebar is put away for it, and taken back after; putting it away moves the board, so it goes back to its top)
+  // (and the header's figures shown, should a table have kept the wheel: latency's is in every pane's line)
   const top = async () => {
     await scroll(app, "id:time-pane", -10000);
     await stops.settle();
+    await figures("latency");
   };
   await top();
   const narrow = !app.shows("id:signal-bytes");
