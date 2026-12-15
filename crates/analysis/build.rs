@@ -18,7 +18,17 @@ fn viewer() {
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../viewer/.nsh/out/sonde-viewer")
         });
-    println!("cargo:rerun-if-changed={}", dir.display());
+    // A path that is not there is always "changed" to Cargo: with no viewer built (CI's UI jobs, most checkouts) this
+    // crate and all that links it were rebuilt on every build, a minute per `nsh test` there. The nearest folder that
+    // is there is watched instead (Cargo scans it whole): the viewer, once made in it, is seen.
+    // (three up at most: `viewer/` itself for the default, never the repository with its `target`)
+    let watched = dir
+        .ancestors()
+        .take(4)
+        .find(|p| p.exists())
+        .unwrap_or(&dir)
+        .to_path_buf();
+    println!("cargo:rerun-if-changed={}", watched.display());
     let mut files = Vec::new();
     let mut stack = vec![dir.clone()];
     while let Some(d) = stack.pop() {
