@@ -1487,6 +1487,13 @@ pub struct Diagnosis {
     /// Its findings' requests one after another, by place, when it has them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub serial: Option<usize>,
+    /// Its requests one after another (`serial`) are moot: the other
+    /// findings' fix leaves fewer than two of them (a key read 40 times,
+    /// cached, is read once), nothing to send at once. Kept among its
+    /// findings for the fix loop, said as no member: an agent making every
+    /// member's fix wrapped one cached read in a pool of eight (38.0).
+    #[serde(skip)]
+    pub moot: bool,
     /// What acting on it saves, all its findings at once ([`what_if`] of
     /// them together, never their sum): time waited, money, requests. Each
     /// said, 0 too (37.0: left out at 0, and an agent's `d["savesCost"]`
@@ -1718,6 +1725,8 @@ pub fn diagnose(
             };
             let stays = |id: &&u64| !gone.contains(id);
             let left = chained.map_or(0, |s| findings[s].timed_ids.iter().filter(stays).count());
+            // fewer than two left: nothing to send at once
+            let at_once_left = left >= 2;
             // what sending those left at once saves: the finding's figure
             // was reckoned with every one of its requests, so the part of
             // it those left are of its requests' waiting (as [`what_if`]
@@ -1744,6 +1753,7 @@ pub fn diagnose(
                 level: "info",
                 // (attached: its place is set below, once the findings are in order)
                 serial,
+                moot: serial.is_some() && !at_once_left,
                 saves_ms: ms,
                 saves_cost: cost,
                 saves_requests: requests,
@@ -1752,15 +1762,16 @@ pub fn diagnose(
                 saving: Vec::new(),
                 saving_text: String::new(),
                 rest: None,
-                // (none left once the others' fix is made: nothing to say
-                // of sending them at once, never "the other 0")
-                at_once: chained.filter(|_| left > 0).map(|_| AtOnce {
+                // (fewer than two left once the others' fix is made:
+                // nothing to say of sending them at once, never "the
+                // other 0" or "the other 1 request 8 at once")
+                at_once: chained.filter(|_| at_once_left).map(|_| AtOnce {
                     requests: left,
                     concurrency: crate::profile::CHAIN_CONCURRENCY,
                     saves_ms: left_ms,
                 }),
             };
-            d.rest = serial.filter(|_| left > 0).map(|_| {
+            d.rest = serial.filter(|_| at_once_left).map(|_| {
                 crate::phrase::p(
                     "obs.serial.rest",
                     &[

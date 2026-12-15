@@ -797,6 +797,9 @@ fn diagnosis_json(
     let members: Vec<serde_json::Value> = d
         .findings
         .iter()
+        // (requests one after another the others' fix leaves fewer than
+        // two of: no change of their own to make)
+        .filter(|&&i| !(d.moot && Some(i) == d.serial))
         .filter_map(|&i| a.observations.get(i))
         .map(|o| {
             let mut x = serde_json::json!({

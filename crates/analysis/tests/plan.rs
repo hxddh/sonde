@@ -398,3 +398,57 @@ fn sending_the_requests_a_change_leaves_at_once_saves_their_part_alone() {
     let serial = &a.observations[d.findings[0]];
     assert_eq!(d.at_once.as_ref().unwrap().saves_ms, serial.saves_ms);
 }
+
+/// 38.0's eval: a key checked with a HEAD and read 40 times one after
+/// another was one diagnosis of three (GET alone, read it once, and "send
+/// the other 1 request 8 at once"): an agent making every member's fix
+/// wrapped one cached read in a pool of eight. Requests one after another
+/// that the others' fix leaves fewer than two of are moot: kept among the
+/// diagnosis's findings (the fix loop knows them), no member to act on, and
+/// never "the other 1 request".
+#[test]
+fn a_loop_the_others_fix_leaves_one_request_of_is_no_change_to_make() {
+    let mut rs = Vec::new();
+    let mut at = 0;
+    for _ in 0..40 {
+        for (op, ms) in [("HeadObject", 5.0), ("GetObject", 5.0)] {
+            rs.push(rec(rs.len() as u64 + 1, at, ms, op, "conf.json"));
+            at += (ms as i64 + 1) * 1000;
+        }
+    }
+    let a = analysed(&rs);
+    let d = a
+        .diagnoses
+        .iter()
+        .find(|d| d.serial.is_some())
+        .unwrap_or_else(|| panic!("{:#?}", a.diagnoses));
+    let kinds: Vec<&str> = d
+        .findings
+        .iter()
+        .map(|&i| a.observations[i].kind.as_str())
+        .collect();
+    assert!(kinds.contains(&"obs.hot"), "{kinds:?}");
+    assert!(d.moot, "{d:#?}");
+    assert_eq!(d.rest, None, "never the other 1 request");
+    assert_eq!(d.at_once, None);
+    // still among its identities: the fix loop says it fixed with the cache
+    assert!(
+        d.identities.iter().any(|i| i.starts_with("obs.serial|")),
+        "{:?}",
+        d.identities
+    );
+    // forty keys each checked then read: the HEADs dropped leave forty GETs,
+    // sent at once beside it
+    let mut rs = Vec::new();
+    let mut at = 0;
+    for i in 0..40 {
+        for (op, ms) in [("HeadObject", 5.0), ("GetObject", 5.0)] {
+            rs.push(rec(rs.len() as u64 + 1, at, ms, op, &format!("in/{i}.csv")));
+            at += (ms as i64 + 1) * 1000;
+        }
+    }
+    let a = analysed(&rs);
+    let d = a.diagnoses.iter().find(|d| d.serial.is_some()).unwrap();
+    assert!(!d.moot, "{d:#?}");
+    assert_eq!(d.rest.as_ref().unwrap().args["n"], "40");
+}

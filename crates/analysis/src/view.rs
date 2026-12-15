@@ -215,6 +215,7 @@ impl Analysis {
                     identities: Vec::new(),
                     level: "info",
                     serial: None,
+                    moot: false,
                     saves_ms: 0.0,
                     saves_cost: 0.0,
                     saves_requests: 0,
