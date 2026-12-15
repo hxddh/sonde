@@ -1,0 +1,52 @@
+name: nsh next
+
+# The app's tests against Native Shell's upstream main as it is today, not the
+# commit Cargo.toml pins (docs/dev/decisions.md D-207): what the next nsh
+# breaks, or fixes (docs/dev/nsh-issues.md), seen a week ahead of moving the
+# pin. It informs and holds nothing: no pull request or release waits on it.
+# The pin is changed on the runner alone; nothing is committed.
+on:
+  schedule:
+    - cron: "41 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ui:
+    name: ui (linux, nsh main)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust
+      # main's commit today, pinned in place of the tag's for this run (the app's crate and the CLI the same commit)
+      - id: rev
+        run: |
+          rev=$(git ls-remote https://github.com/longbridge/nsh refs/heads/main | cut -f1)
+          [ -n "$rev" ] || { echo "::error title=nsh next::no main on longbridge/nsh"; exit 1; }
+          pinned=$(sed -n 's/^nsh-core = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' Cargo.toml)
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          sed -i "s/$pinned/$rev/" Cargo.toml
+          # main's version may be past the range nsh.json asks for
+          sed -i 's/"nsh": "[^"]*"/"nsh": ">=0.9"/' app/nsh.json
+          cargo update -p nsh-core
+          echo "nsh main: \`$rev\` (pinned: \`$pinned\`)" >> "$GITHUB_STEP_SUMMARY"
+      - run: |
+          for n in 1 2 3; do
+            cargo install --force --locked --git https://github.com/longbridge/nsh --rev ${{ steps.rev.outputs.rev }} nsh-cli && exit 0
+            sleep $((n * 20))
+          done
+          exit 1
+      - run: nsh --version
+      - run: cd app && nsh check
+      # each part, the next one run whatever the last did
+      - run: scripts/ui-tests.sh desktop
+      - if: ${{ !cancelled() }}
+        run: scripts/ui-tests.sh screens run
+      - if: ${{ !cancelled() }}
+        run: scripts/ui-tests.sh layout viewer
