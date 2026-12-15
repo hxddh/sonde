@@ -8,7 +8,7 @@ import { bytes, count, duration, rate, transfer } from "../../format";
 import { t } from "../../i18n";
 import { bytesRate, sizeLabel, sizeRange } from "../../signals";
 import type { Profile, Signals } from "../../types";
-import { pressedRow, AXIS_LABEL, CROSS_BAND, ChartNote, ChartTip, type Focus, statusTone, GUTTER, HOVER, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, PITCH, PLOT, TICK_ROOM, type Outcome, axisName, groupName, injectedLegend, nearest, pct, rowsHeight, stretch, tipValue, toneOf, tones, type LegendItem, MARK, TIP, TimeAxis, ValueAxis, runSpan, BARS, CELLS, DASH, FOCUS_RULE, GRID, HEADROOM, OUTCOMES, STROKE, ZERO_SLIVER, slotMs, sliceAt } from "./system";
+import { pressedRow, AXIS_LABEL, CROSS_BAND, ChartNote, ChartTip, type Focus, statusTone, GUTTER, HOVER, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, PITCH, PLOT, TICK_ROOM, type Outcome, axisName, groupName, injectedLegend, nearest, pct, rowsHeight, stretch, tipValue, toneOf, tones, type LegendItem, MARK, TIP, TimeAxis, ValueAxis, runSpan, BARS, CELLS, DASH, FOCUS_RULE, GRID, HEADROOM, OUTCOMES, STROKE, ZERO_SLIVER, bucketTicks, slotMs, sliceAt } from "./system";
 import { textual, SimpleTable, TEXT, TONE } from "../kit";
 import { bytesSaid, lanesSaid, slicePeak } from "./answers";
 
@@ -477,8 +477,10 @@ export function Sizes(props: { signals: Signals }) {
     const r = hovered() === null ? null : rows()[hovered()!];
     return r ? { title: sizeRange(r.le), lines: [t("sizes.sentLine", { n: count(r.up), size: bytes(r.upBytes) }), t("sizes.receivedLine", { n: count(r.down), size: bytes(r.downBytes) })] } : null;
   };
-  // every bucket named where there is room for it, else every other one
-  const ticks = () => rows().map((_, i) => i).filter((i) => rows().length <= 12 || i % 2 === 0);
+  // every bucket named where there is room for it, else every other one (or third…): names never run together, at
+  // any width
+  const width = signal(0);
+  const ticks = () => bucketTicks(rows().length, width());
   // how many, at each bar's end (so the scale writes zero alone): "0" beside a bar that has a count, none where neither has
   const n = (r: { up: number; down: number }, v: number) => (v > 0 || r.up + r.down > 0 ? count(v) : "");
   // a bar of none beside one with a count is drawn as a sliver on the baseline, so its "0" has a bar to stand on
@@ -501,6 +503,7 @@ export function Sizes(props: { signals: Signals }) {
         tooltipOffset={10}
         tooltipContent={<ChartTip tip={tip()} />}
         onHoverChange={({ index }) => hovered.set(index)}
+        onLayout={(e) => width.set(Math.round(e.bounds.size.width))}
         class={`${TICK_ROOM} ${PLOT} w-full`}
       >
         <Bar value={(r) => shown(r, r.up)} class="fill-chart-1" cornerRadii={TIP.up} inactiveOpacity={INACTIVE} label={(_, i) => n(rows()[i], rows()[i].up)} labelClass={LABEL.top} />

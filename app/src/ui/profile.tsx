@@ -2,24 +2,31 @@
 // much), Latency (which operations were slow, how long, where the time went),
 // Errors (when, what share, what was answered), Where (which prefixes, at
 // what cost, on which path) — each chart in the one frame, titled by the
-// question it answers. A stretch picked on the timeline is the pane's
+// question it answers; a strip over the board jumps to each group (the one in
+// view lit), and a group folds under its heading as the reader left it. A
+// stretch picked on the timeline is the pane's
 // selection: the charts over time zoom to it, and every other chart is
 // reckoned again from the requests that started in it (the bridge's
 // `stretch`), saying so. A signal pressed in the run's header brings its
 // chart into view.
 
-import { batch, computed, effect, type JSX, List, type ListRef, resource, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { batch, cleanup, computed, effect, type JSX, List, type ListRef, resource, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { t } from "../i18n";
 import { bytes, costColumn, count, duration, percent } from "../format";
 import { FEW, handful, kindStats, type SignalId, signalsOf } from "../signals";
 import { type Range, slicesOf } from "../range";
 import type { ChartRows } from "../csv";
 import type { Ledger, ProjectBudget, RunView, Signals, Split, SplitBy, StatusPick, Stretch } from "../types";
-import { Await, Button, DOT, Heading, ICON, Notice, Options, popupMenu, Pressable, Title, EMPHASIS, SimpleTable, TEXT, TONE } from "./kit";
+import { Await, Button, DOT, Heading, ICON, Notice, Options, popupMenu, Pressable, Segmented, Title, EMPHASIS, SimpleTable, TEXT, TONE, TRANSITION } from "./kit";
+import { isFolded, setFolded } from "./sizes";
 import { Icon } from "./icon";
 import { diagnosesOf, findingMarks, headOf, runMs, StatusMark } from "./runview";
 import { observationText, say } from "../phrases";
-import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend } from "./plots";
+import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend } from "./plots";
+
+/** How far the board scrolls before it is away from its top, and how near the top it is back (points). */
+const AWAY = 48;
+const BACK = 8;
 
 /** A cent of the run's currency: under it, a run's cost has no shape over time worth a chart. */
 const CENT = 0.01;
@@ -59,7 +66,10 @@ interface ChartSpec {
 /** A row of the board: a group's heading (its hairline and name), or a line of
  * its charts (a wide one, or two abreast). The board is a
  * list in the pane's scroll, so a chart is built as it comes into view. */
-type BoardRow = { key: string; group: Group; index: number } & ({ head: true } | { head: false; charts: ChartSpec[]; under: boolean });
+type BoardRow = { key: string; group: Group; index: number } & ({ head: true; /** folded: its charts are not drawn, their number said */ folded: boolean; n: number } | { head: false; charts: ChartSpec[]; under: boolean });
+
+/** What a group's fold is kept as (`sizes.ts`): one fold a group, the same on every run. */
+const foldOf = (g: Group) => `board-${g}`;
 
 /** The chart a signal's tile opens. */
 const SIGNAL_CHART: Record<SignalId, string> = { rate: "timeline", errors: "errors", latency: "latency", bytes: "bytes", inFlight: "lanes" };
@@ -290,7 +300,7 @@ export const callerOfRow = (s: Split, name: string | null): string | null => {
 export const statusWords = (s: StatusPick) => [s.status === null ? t("statuses.noAnswer") : `${s.status}`, s.code].filter(Boolean).join(" ");
 
 /** The Time pane of a run. */
-export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** a split of the requests by a dimension (the app's bridge): with it, the by-kind table's title chooses what it is by */ splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch>; /** the run is still recorded: a chart once shown keeps its place until it ends, so the board does not jump as the run grows */ live?: boolean; /** Group by caller: a row pressed, that caller's operations */ onCaller?: (place: string) => void }) {
+export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** a split of the requests by a dimension (the app's bridge): with it, the by-kind table's title chooses what it is by */ splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch>; /** the run is still recorded: a chart once shown keeps its place until it ends, so the board does not jump as the run grows */ live?: boolean; /** Group by caller: a row pressed, that caller's operations */ onCaller?: (place: string) => void; /** a saving's bar pressed: its finding (by its place in the plan), in the inspector */ onFinding?: (index: number) => void; /** the board scrolled away from its top (true) or back to it: what holds the pane may fold its header */ onAway?: (away: boolean) => void }) {
   const p = () => props.view.profile;
   // the four signals, as Rust counted them (an older share: what its profile holds of them)
   const sig = () => signalsOf(props.view)!;
@@ -406,7 +416,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
     const v = props.view;
     const ds = diagnosesOf(v).map((d, i) => {
       const o = headOf(v, d);
-      return { name: `${count(i + 1)}. ${o ? observationText(o) : d.id}`, savesMs: d.savesMs ?? o?.savesMs, savesCost: d.savesCost ?? o?.savesCost, savesRequests: d.savesRequests ?? o?.savesRequests, simulated: d.simulated };
+      return { index: i, name: `${count(i + 1)}. ${o ? observationText(o) : d.id}`, savesMs: d.savesMs ?? o?.savesMs, savesCost: d.savesCost ?? o?.savesCost, savesRequests: d.savesRequests ?? o?.savesRequests, simulated: d.simulated };
     });
     const w = v.whatIf;
     const all = w ? { ms: w.waitingMs ? w.waitingMs[0] - w.waitingMs[1] : undefined, cost: w.cost[0] - w.cost[1], requests: w.requests[0] - w.requests[1], simulated: w.simulated } : null;
@@ -460,7 +470,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       text: () => [savingSaid(saving(), p().cost.currency), stretch() ? t("time.ofWhole") : ""].filter(Boolean).join(" · "),
       how: () => t("saves.hint"),
       rows: () => ({ columns: ["fix", saving().measure === "ms" ? "saves_ms" : saving().measure === "cost" ? "saves_cost" : "saves_requests", "modelled_low_ms", "modelled_high_ms"], rows: saving().rows.map((r) => [r.name, r.value, r.low ?? null, r.high ?? null]) }),
-      body: () => <FixSavings saving={saving()} currency={p().cost.currency} />,
+      body: () => <FixSavings saving={saving()} currency={p().cost.currency} onOpen={props.onFinding} />,
     },
     {
       // the whole run, its findings marked; the stretch picked here is what every chart follows
@@ -509,8 +519,8 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       title: () => t("saturation.title"),
       text: () => saturationSaid(saturation()),
       how: () => t("saturation.hint"),
-      legend: saturationLegend,
-      rows: () => ({ columns: ["ms", "mean_in_flight", saturation().bytes ? "bytes_per_s" : "requests_per_s"], rows: saturation().points.map((q) => [q.tMs, q.x, q.y]) }),
+      legend: () => saturationLegend(saturation()),
+      rows: () => ({ columns: ["ms", "mean_in_flight", saturation().bytes ? "bytes_per_s" : "requests_per_s", "throttled"], rows: saturation().points.map((q) => [q.tMs, q.x, q.y, q.throttled]) }),
       body: () => <Saturation saturation={{ ...saturation(), points: saturation().points.filter((q) => !zoomMs() || (q.tMs >= zoomMs()![0] && q.tMs < zoomMs()![1])) }} binMs={zp().binMs} focus={focus} />,
     },
     {
@@ -746,6 +756,21 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
     },
     { id: "cost", group: "where", stretched: true, when: () => sig().cost.kinds.some((x) => x.cost > 0), title: () => t("costBy.title"), text: () => costSaid(sa(), sel() ? null : p().cost), how: () => t("costBy.hint"), body: () => <CostBy signals={sa()} /> },
     { id: "heat", group: "where", zooms: true, when: () => !!p().heat?.length, title: () => t("heat.title"), text: () => heatSaid(zp(), zr()), how: () => t("heat.hint"), legend: () => heatLegend(zp().heat.filter((c) => !zr() || (c.bin >= zr()![0] && c.bin <= zr()![1])).map((c) => c.n)), body: () => <Heat profile={zp()} range={zr()} /> },
+    {
+      // the same grid by what its requests met: each prefix's p95 a slice, its failures and throttles ringed (where the
+      // app's bridge reckoned them: a shared page has the counts alone)
+      id: "prefixLatency",
+      group: "where",
+      zooms: true,
+      testID: "prefix-latency-chart",
+      when: () => timed(p()) && p().rate.length > 1 && p().heat.some((c) => c.p95Ms != null),
+      title: () => t("prefixLatency.title"),
+      text: () => prefixLatencySaid(zp(), zr()),
+      how: () => t("prefixLatency.hint"),
+      legend: () => prefixLatencyLegend(zp(), zr()),
+      rows: () => ({ columns: ["prefix", "ms", "requests", "p95_ms", "failed", "throttled"], rows: zp().heat.filter((c) => c.p95Ms != null).map((c) => [zp().prefixes[c.prefix]?.prefix ?? "", slotMs(zp(), c.bin), c.n, c.p95Ms ?? null, c.failed ?? 0, c.throttled ?? 0]) }),
+      body: () => <PrefixLatency profile={zp()} range={zr()} />,
+    },
     { id: "flows", group: "where", wide: true, stretched: true, testID: "flows-chart", when: () => !!p().flows?.length, title: () => t("flows.title"), text: () => flowsSaid(pa()), how: () => t("flows.hint"), body: () => <Flows profile={pa()} /> },
   ];
   // while the run grows, a chart once shown keeps its slot (its rule may say no for a moment: a stretch of few
@@ -768,17 +793,22 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
     const stretch = c.stretched ? ofStretch() : c.zooms && z ? t("time.ofStretch", { a: duration(z[0]), b: duration(z[1]) }) : "";
     return stretch ? (text ? `${text} · ${stretch}` : stretch) : text;
   };
-  // the board as rows, in the four groups' reading order: a chart line under its group's heading
+  // the groups that have a chart to show, each with its charts
+  const board = computed(() => GROUPS.map((group) => ({ group, charts: of(group) })).filter((x) => x.charts.length > 0));
+  // the board as rows, in the four groups' reading order: a chart line under its group's heading; a group folded is
+  // its heading alone
   const rows = computed((): BoardRow[] => {
     const out: BoardRow[] = [];
-    GROUPS.filter((g) => of(g).length > 0).forEach((group, index) => {
-      out.push({ key: group, group, index, head: true });
+    board().forEach(({ group, charts: shown }, index) => {
+      const folded = isFolded(foldOf(group));
+      out.push({ key: group, group, index, head: true, folded, n: shown.length });
+      if (folded) return;
       let line: ChartSpec[] = [];
       const flush = () => {
         if (line.length) out.push({ key: line.map((c) => c.id).join("+"), group, index, head: false, charts: line, under: out[out.length - 1].head });
         line = [];
       };
-      for (const c of of(group)) {
+      for (const c of shown) {
         if (c.wide) flush();
         line.push(c);
         if (c.wide || line.length === 2) flush();
@@ -787,15 +817,38 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
     });
     return out;
   });
-  // a signal pressed scrolls its chart's line into view (the list builds it as it comes)
-  let board: ListRef | undefined;
+  // a signal pressed scrolls its chart's line into view (the list builds it as it comes), its group opened if folded;
+  // under the strip, which stays over the board
+  let list: ListRef | undefined;
+  // the strip's height: what a line scrolled to stands under
+  const stripHeight = signal(0);
   // the chart asked for before the board was there: shown once it is
   let wanted: string | null = null;
   const show = (id: string) => {
+    const group = charts.find((c) => c.id === id)?.group;
+    if (group) setFolded(foldOf(group), false);
     const at = untracked(rows).findIndex((r) => !r.head && r.charts.some((c) => c.id === id));
-    wanted = board && at >= 0 ? null : id;
-    if (board && at >= 0) board.scrollToIndex({ index: at, viewPosition: 0 });
+    wanted = list && at >= 0 ? null : id;
+    if (list && at >= 0) list.scrollToIndex({ index: at, viewPosition: 0, viewOffset: untracked(stripHeight) });
   };
+  // the strip: a press brings its group's heading under it (opened, if it was folded); the group in view is lit — the
+  // one pressed while it is still in view (the board's last group may not reach the top), else the first in view
+  const asked = signal<Group | null>(null);
+  const inView = signal<Group[]>([]);
+  const current = () => {
+    const a = asked();
+    return a && inView().includes(a) ? a : (inView()[0] ?? board()[0]?.group ?? "traffic");
+  };
+  const jump = (g: Group) => {
+    setFolded(foldOf(g), false);
+    asked.set(g);
+    const at = untracked(rows).findIndex((r) => r.head && r.group === g);
+    if (list && at >= 0) list.scrollToIndex({ index: at, viewPosition: 0, viewOffset: untracked(stripHeight) });
+  };
+  const fold = (g: Group) => setFolded(foldOf(g), !isFolded(foldOf(g)));
+  // whether the board is scrolled away from its top (told to `onAway` as it changes)
+  let away = false;
+  cleanup(() => away && props.onAway?.(false));
   let revealed = -1;
   effect(() => {
     const r = props.reveal;
@@ -807,7 +860,24 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
     if (target) show(target.id);
   });
   return (
-    <Scroll testID="time-pane" class="min-h-0 flex-1" contentClass="gap-6 pb-4">
+    <Scroll
+      testID="time-pane"
+      class="min-h-0 flex-1"
+      contentClass="gap-4 pb-4"
+      // away from the top past a few lines, back at it near its top: no flicker at the edge
+      onScroll={props.onAway ? (e) => {
+        const y = e.offset.y;
+        if (!away && y > AWAY) props.onAway!((away = true));
+        else if (away && y < BACK) props.onAway!((away = false));
+      } : undefined}
+    >
+      {/* the board's groups, over it as it scrolls: a press brings one into view, the one in view lit (a run with one
+          group has nothing to jump between) */}
+      <If when={board().length > 1}>
+        <View testID="board-strip" class="sticky top-0 z-10 flex-row bg-background pb-2" onLayout={(e) => stripHeight.set(Math.round(e.bounds.size.height))}>
+          <Segmented testID="board-groups" value={current()} items={board().map((b) => ({ value: b.group, title: t(`board.${b.group}`) }))} onChange={(g) => jump(g as Group)} />
+        </View>
+      </If>
       {/* a log without times (CloudTrail): when and what, never how long */}
       <If when={!timed(p())}>
         <Notice testID="untimed" text={t("profile.untimed")} />
@@ -819,8 +889,16 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
         each={rows()}
         keyExtractor={(r) => r.key}
         estimatedItemSize={260}
+        viewabilityConfig={{ itemVisibleThreshold: 0.25 }}
+        onViewableItemsChange={({ viewableItems }) => {
+          const seen = [...new Set(viewableItems.filter((v) => v.isViewable).sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).map((v) => v.item.group))];
+          batch(() => {
+            inView.set(seen);
+            if (asked() && !seen.includes(asked()!)) asked.set(null);
+          });
+        }}
         ref={(r) => {
-          board = r;
+          list = r;
           if (wanted) show(wanted);
         }}
       >
@@ -856,7 +934,20 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
               <If when={r().index > 0}>
                 <View class="h-px bg-border" />
               </If>
-              <Title>{t(`board.${r().group}`)}</Title>
+              {/* its name folds it and opens it again (kept as left); folded, how many charts it holds */}
+              <View class="flex-row items-center gap-2">
+                <Pressable label={t(`board.${r().group}`)} expanded={!(r() as { folded?: boolean }).folded} onPress={() => fold(r().group)} testID={`board-fold-${r().group}`}>
+                  <View class="flex-row items-center gap-1">
+                    <View class={`${(r() as { folded?: boolean }).folded ? "" : "rotate-90"} ${TRANSITION}`}>
+                      <Icon name="chevron-right" size={ICON.small} tint="muted-foreground" />
+                    </View>
+                    <Title>{t(`board.${r().group}`)}</Title>
+                  </View>
+                </Pressable>
+                <If when={(r() as { folded?: boolean }).folded}>
+                  <Text testID={`board-folded-${r().group}`} class={TEXT.note}>{t("board.folded", { n: (r() as { n?: number }).n ?? 0 })}</Text>
+                </If>
+              </View>
             </View>
           </If>
         )}

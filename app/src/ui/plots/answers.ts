@@ -238,10 +238,30 @@ export function failuresSaid(s: Signals, range?: [number, number] | null, of: Si
   const whole = failing.reduce((k, x) => k + x.count, 0) === all.count;
   const what = all.counts.injected === all.count ? t("failures.bySonde") : whole && failing.length === 1 ? calledOf(failing[0]) : null;
   const said = what ? t(n === 2 ? "failures.textBoth" : "failures.textAll", { n: count(n), what, when }) : t("failures.text", { n: count(n), when });
+  // most of them in one burst, narrower than their spread: named, with when and how long it lasted
+  const burst = burstOf(e.series, a, b);
+  const bursted = burst && burst.n >= Math.max(BURST_LEAST, BURST_SHARE * n) && burst.to - burst.from < last - first ? t("failures.burst", { k: count(burst.n), t: duration((burst.to - burst.from + 1) * s.binMs), at: duration(slotMs(s, burst.from)) }) : "";
   // of the whole run, where Rust counted them (34.7): the time the failures took, and why requests got no answer
   const took = !range && (all.failedMs ?? 0) > 0 ? t("signal.failedTook", { t: duration(all.failedMs!) }) : "";
   const causes = !range ? transportSaid(of) : "";
-  return [said, took, causes, again].filter(Boolean).join("; ");
+  return [said, bursted, took, causes, again].filter(Boolean).join("; ");
+}
+
+/** The fewest failures, and the least share of them, a burst is named of. */
+const BURST_LEAST = 5;
+const BURST_SHARE = 0.6;
+/** The run of slices (`from` to `to`, each with a failure) holding the most failures of slices `a` to `b`. */
+export function burstOf(series: number[], a: number, b: number): { from: number; to: number; n: number } | null {
+  let best: { from: number; to: number; n: number } | null = null;
+  let run: { from: number; to: number; n: number } | null = null;
+  for (let i = a; i <= b; i++) {
+    const k = series[i] ?? 0;
+    if (k > 0) {
+      run = run === null ? { from: i, to: i, n: k } : { from: run.from, to: i, n: run.n + k };
+      if (!best || run.n > best.n) best = run;
+    } else run = null;
+  }
+  return best;
 }
 
 /** What share failed: of the stretch shown, and its worst slice. */
@@ -342,6 +362,30 @@ export function heatSaid(p: Profile, range?: [number, number] | null): string {
   const cell = p.heat.filter((c) => c.bin >= range[0] && c.bin <= range[1]).reduce<Profile["heat"][number] | null>((m, c) => (!m || c.n > m.n ? c : m), null);
   const prefix = cell ? p.prefixes[cell.prefix]?.prefix : null;
   return cell && prefix ? t("heat.textAt", { prefix, n: count(cell.n), at: duration(slotMs(p, cell.bin)) }) : "";
+}
+
+/** Which prefixes were slow or failed (of the stretch shown): the slowest cell's prefix, its p95 and when (of a cell
+ * of three requests or more where there is one), then the failures and the throttles, and the prefix most of each
+ * were under. */
+export function prefixLatencySaid(p: Profile, range?: [number, number] | null): string {
+  const [a, b] = within(p.rate.length, range);
+  const cells = p.heat.filter((c) => c.p95Ms != null && c.bin >= a && c.bin <= b);
+  if (!cells.length) return "";
+  const name = (i: number) => (p.prefixes[i]?.prefix === "other" ? t("flows.otherPrefixes") : (p.prefixes[i]?.prefix ?? ""));
+  const told = cells.filter((c) => c.n >= 3);
+  const pool = told.length ? told : cells;
+  const worst = pool.reduce((m, c) => (c.p95Ms! > m.p95Ms! ? c : m), pool[0]);
+  const slow = t("prefixLatency.text", { prefix: name(worst.prefix), p95: duration(worst.p95Ms!), at: duration(slotMs(p, worst.bin)) });
+  // each kind of trouble, its count and the prefix that had most of it
+  const most = (k: "failed" | "throttled") => {
+    const by = new Map<number, number>();
+    for (const c of cells) if ((c[k] ?? 0) > 0) by.set(c.prefix, (by.get(c.prefix) ?? 0) + c[k]!);
+    const n = [...by.values()].reduce((x, y) => x + y, 0);
+    if (!n) return "";
+    const [top, m] = [...by.entries()].reduce((x, y) => (y[1] > x[1] ? y : x));
+    return t(k === "failed" ? "prefixLatency.textFailed" : "prefixLatency.textThrottled", { n: count(n), share: percent(m / n), prefix: name(top) });
+  };
+  return [slow, most("failed"), most("throttled")].filter(Boolean).join(" · ");
 }
 
 /** Where requests went: how many were answered, and the prefix most went to. */

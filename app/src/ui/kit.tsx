@@ -1916,9 +1916,9 @@ export function ActionRow(props: { room: number; actions: () => { id: string; la
 /** A press area around what is not a button's label (a verdict's badge in a
  * cell): hover, press and focus as every control, the place it stands in
  * decided where it is placed. */
-export function Pressable(props: { label: string; onPress: () => void; children: JSX.Element; testID?: string; /** said where the pointer rests */ tip?: string; /** it opens a popup (a menu) */ hasPopup?: boolean; ref?: (r: ViewRef) => void }) {
+export function Pressable(props: { label: string; onPress: () => void; children: JSX.Element; testID?: string; /** said where the pointer rests */ tip?: string; /** it opens a popup (a menu) */ hasPopup?: boolean; /** it opens and closes what follows it (a section): whether that is open */ expanded?: boolean; ref?: (r: ViewRef) => void }) {
   return (
-    <BaseButton ref={props.ref} testID={props.testID} accessibilityLabel={props.label} onPress={props.onPress} hasPopup={props.hasPopup} tooltip={props.tip ? <Tip text={props.tip} /> : undefined} class={`rounded-(--radius-sm) px-1 py-1 hover:bg-muted active:bg-muted ${PRESS.control} ${FOCUS}`}>
+    <BaseButton ref={props.ref} testID={props.testID} accessibilityLabel={props.label} onPress={props.onPress} hasPopup={props.hasPopup} expanded={props.expanded} tooltip={props.tip ? <Tip text={props.tip} /> : undefined} class={`rounded-(--radius-sm) px-1 py-1 hover:bg-muted active:bg-muted ${PRESS.control} ${FOCUS}`}>
       {props.children}
     </BaseButton>
   );

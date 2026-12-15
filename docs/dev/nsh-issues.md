@@ -16,6 +16,7 @@ Native Shell.
   `family_names`) but never get one.
 - **Expected**: the token keeps the list, as `fontFamily` does (`nsh_core::font_families`).
 - **Repro**: `"font-mono": "SF Mono, monospace"`; `<Text class="font-mono">0123 iiii WWWW</Text>` on GTK is proportional.
+  Still so on main (`c1d653b`, 2026-12-15).
 
 ## setColorScheme leaves the main window's backdrop in the system's appearance (macOS)
 
@@ -64,6 +65,8 @@ Native Shell.
 
 - **What**: `nodeLabel` draws on the node, over the ribbons on middle columns.
 - **Expected**: `nodeLabelPlacement`: `inside`, `outside`, `auto`.
+- **sonde today**: the Flows chart labels its first and last columns only, and names the middle column's prefixes in a
+  note under the chart (`app/src/ui/plots/where.tsx`).
 
 ## The Terminal component has no find, links or marks
 
@@ -135,9 +138,9 @@ Native Shell.
 - **Expected**: the wheel the table cannot use goes on to the scroll view around it (as a nested scroll view's does at
   its end), as in `v0.7.2`: `pan_by_wheel` says when it moved nothing, and the event goes on.
 - **sonde today**: the Time pane's tables (its answers, prefixes and kinds) stop a wheel over them; the pane scrolls
-  with the pointer beside them. The tour scrolls again with the window a little shorter when the pane did not move;
-  in the least window, which is no shorter, it reaches the board's end by one long scroll from its top, a wheel being
-  the view's it began over (`app/tests/tour.ts`).
+  with the pointer beside them. The tour reaches a chart by the board's group strip (its group's head at the top),
+  then scrolls by the wheel only where no table is under the pointer, upward from the next group's head when the
+  chart sits under a table (`boardTo`, `app/tests/tour.ts`). Still so on main (`c1d653b`, 2026-12-15).
 
 ## `nsh test --jobs` does not help an app with Rust code
 

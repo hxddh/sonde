@@ -31,13 +31,22 @@ export const latencyLegend = (profile?: Profile): LegendItem[] => [
   ...(!profile || hasTail(profile) ? [{ label: t("latencyTime.p99"), swatch: "bg-latency-tail" }] : []),
 ];
 
+/** The fewest requests a slice of latency's bands is drawn of, where two slices or more have as many. */
+export const SLICE_LEAST = 3;
+/** The fewest requests a slice of `p` is drawn of on latency's bands: `SLICE_LEAST`, or one where fewer than two slices
+ * have that many (a run of a request or two a slice is drawn whole). */
+export const bandLeast = (p: Pick<Profile, "rate">) => (p.rate.filter((b) => inSlice(b) >= SLICE_LEAST).length >= 2 ? SLICE_LEAST : 1);
+
 /** How long requests took over the run, on a log scale (a decade a step, as the scatter's): the median a line,
  * the band from it to p95 and the band on to p99 where a slice has `FEW` requests or more; slices without requests
  * leave a gap. */
 export function LatencyBand(props: { profile: Profile; class?: string; testID?: string; domainMs?: [number, number] | null; focus?: Focus; /** on the board: its time axis under it */ axis?: boolean }) {
   // every slice, so one without requests leaves a gap rather than a line across it
   const rows = () => props.profile.rate;
-  const has = (b: Profile["rate"][number]) => inSlice(b) > 0;
+  // a slice of one or two requests among slices of more is a lone spike of one request's luck: a gap, as one of none
+  // (its requests stay in the scatter and the grid); where few slices have more, every slice with a request is drawn
+  const least = computed(() => bandLeast(props.profile));
+  const has = (b: Profile["rate"][number]) => inSlice(b) >= least();
   const answered = () => rows().filter(has);
   const lg = (ms: number) => log10(Math.max(ms, 0.01));
   // each run of slices with requests its own line, each of slices with a tail its own bands: never joined across a gap
@@ -72,8 +81,9 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
   };
   const tip = () => {
     const b = hovered() === null ? null : rows()[hovered()!];
-    if (!b || !has(b)) return null;
-    // a slice of a few: its median, and how many (no tail to tell)
+    if (!b || inSlice(b) === 0) return null;
+    // a slice too few to draw: how many; a slice of a few: its median, and how many (no tail to tell)
+    if (!has(b)) return { title: `+${duration(b.tMs)}`, lines: [t("runs.requestsN", { n: inSlice(b) })] };
     return { title: `+${duration(b.tMs)}`, lines: [tells(b) ? t("band.line", { p50: duration(b.p50Ms), p95: duration(b.p95Ms), p99: duration(b.p99Ms) }) : t("band.lineFew", { p50: duration(b.p50Ms) }), t("runs.requestsN", { n: inSlice(b) })] };
   };
   return (
