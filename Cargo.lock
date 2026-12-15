@@ -1728,7 +1728,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "probes"
-version = "37.0.0"
+version = "38.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -1874,7 +1874,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reqlog"
-version = "37.0.0"
+version = "38.0.0"
 dependencies = [
  "chrono",
  "parking_lot",
@@ -2131,7 +2131,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s3raw"
-version = "37.0.0"
+version = "38.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-analysis"
-version = "37.0.0"
+version = "38.0.0"
 dependencies = [
  "base64",
  "bytes",
@@ -2467,7 +2467,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-cli"
-version = "37.0.0"
+version = "38.0.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2499,7 +2499,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-core"
-version = "37.0.0"
+version = "38.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2529,7 +2529,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-fmt"
-version = "37.0.0"
+version = "38.0.0"
 dependencies = [
  "chrono",
  "serde_json",
@@ -2537,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-nsh"
-version = "37.0.0"
+version = "38.0.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2561,7 +2561,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-proxy"
-version = "37.0.0"
+version = "38.0.0"
 dependencies = [
  "base64",
  "bytes",
