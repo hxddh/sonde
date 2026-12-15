@@ -1643,11 +1643,6 @@ async fn every_json_output_is_as_its_schema_says() {
             );
         }
         std::fs::remove_file(b.path("sonde.toml")).unwrap();
-    }
-    holds(
-        "show",
-        &b.json(&["show", s, "--since", s, "-f", "json"], 0).await,
-    );
         // no limit, no baseline: nothing to check, a code of its own that
         // names `--init` (38.0)
         let e = b
@@ -1659,6 +1654,11 @@ async fn every_json_output_is_as_its_schema_says() {
             "{e}"
         );
         holds("error", &e);
+    }
+    holds(
+        "show",
+        &b.json(&["show", s, "--since", s, "-f", "json"], 0).await,
+    );
     holds("runs", &b.json(&["runs", "-f", "json"], 0).await);
 
     // a program's runs one after another (`job`, each a few reads): steady,

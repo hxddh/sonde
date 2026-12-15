@@ -1338,6 +1338,10 @@ fn gated_line(g: &sonde_analysis::program::Gated) -> String {
     }
 }
 
+/// `-f json`'s code for a run with nothing to hold it to: no limit, no
+/// baseline, no trial (64, as any usage error). 38.0.
+pub(crate) const NOTHING_TO_CHECK: &str = "nothing-to-check";
+
 /// Why a run records nothing, and where to look.
 const NOT_THROUGH_SONDE: &str = "The program's S3 client did not use the endpoint sonde gave it (AWS_ENDPOINT_URL; `sonde run` says how each SDK is pointed at it), or it sent nothing.";
 
@@ -1345,10 +1349,6 @@ const NOT_THROUGH_SONDE: &str = "The program's S3 client did not use the endpoin
 fn no_baseline_text(program: Option<&str>) -> String {
     match program {
         Some(key) => format!(
-/// `-f json`'s code for a run with nothing to hold it to: no limit, no
-/// baseline, no trial (64, as any usage error). 38.0.
-pub(crate) const NOTHING_TO_CHECK: &str = "nothing-to-check";
-
             "no baseline yet for program `{key}` in this data folder (`auto` is the one set on this machine; a new data folder, as CI's, has none): held to sonde.toml's limits alone. Set one with `sonde check FILE --set-baseline` or in the app, or give one with --baseline FILE|URL"
         ),
         None => "no baseline yet: this run has no command, so it is no program's run".into(),

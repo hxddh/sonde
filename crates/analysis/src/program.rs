@@ -1518,13 +1518,13 @@ pub fn known_of(
 pub struct InitFile {
     pub text: String,
     pub max_requests: u64,
+    /// The `max-errors` it writes (38.0: in `check --init -f json`).
+    pub max_errors: usize,
     pub known: std::collections::BTreeMap<String, usize>,
     pub wrong: Vec<(String, String)>,
 }
 
 /// What a program's runs are held to once its `sonde.toml` is written
-    /// The `max-errors` it writes (38.0: in `check --init -f json`).
-    pub max_errors: usize,
 /// ([`init_file`]): its baseline (this run, set as the file is written; or
 /// the one it has), or, for a run of no program, a budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1560,14 +1560,14 @@ pub fn init_file(
         Held::Baseline => base.unwrap_or(run),
         Held::Budget | Held::Set => run,
     };
+    let max_requests = (of.requests as f64 * grow - 1e-9)
+        .ceil()
+        .max(of.requests as f64) as u64;
     // whole figures a person reads and edits
     let waiting = timing_limit(run.waiting_ms, tolerance / 100.0).ceil();
     let held: Vec<_> = findings
         .iter()
         .filter(|o| header.endpoint != "demo" || !by_time_alone(o))
-    let max_requests = (of.requests as f64 * grow - 1e-9)
-        .ceil()
-        .max(of.requests as f64) as u64;
         .cloned()
         .collect();
     let (known, wrong) = known_of(&held);
@@ -1648,12 +1648,12 @@ pub fn init_file(
     InitFile {
         text: text.join("\n"),
         max_requests,
+        max_errors: errors,
         known,
         wrong,
     }
 }
 
-        max_errors: errors,
 /// The change [`init_file`] makes to a `sonde.toml` there is already
 /// (`existing`, its text), line by line, the rest of it as it is: with no
 /// `[check]`, its `[check]` and `[check.findings]` added at its end; with
@@ -2890,6 +2890,7 @@ mod tests {
         let init = InitFile {
             text: "# head\n[program]\nname = \"etl\"\n\n[check]\nmax-requests = 11\n\n[check.findings]\n\"obs.hot|b/k\" = 3\n".into(),
             max_requests: 11,
+            max_errors: 0,
             known: Default::default(),
             wrong: vec![],
         };
@@ -2911,7 +2912,6 @@ mod tests {
             "[check]\nmax-requests = 20\n\n[check.findings]\n\"obs.hot|b/k\" = 1   # the cache\n\"obs.listed|b/\" = 4\n\n[record]\n"
         );
         // nothing less: no change
-            max_errors: 0,
         assert_eq!(init_change(file, &init, &[]), None);
     }
 
