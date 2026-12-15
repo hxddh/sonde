@@ -11,7 +11,11 @@
     },
     "maxRequests": {
       "type": "integer",
-      "description": "The requests a later run may send: its program's baseline's with `[check] tolerance` of room (this run's, when `--init` set it as the baseline, or for a run of no program). Held through the program's baseline; written as `[check] max-requests` only for a run of no program, which has no baseline (35.0). A run over its baseline (`overBaseline`) is past it."
+      "description": "`[check] max-requests`, the requests a later run may send: this run's (its program's baseline's, when it had one) with `[check] tolerance` of room, rounded up, so at least one request (38.0). It holds a run where the baseline is not (CI's new data folder: 37.0). A run over its baseline (`overBaseline`) is past it."
+    },
+    "maxErrors": {
+      "type": "integer",
+      "description": "`[check] max-errors`, the requests a later run may have fail after its retries: this run's (its program's baseline's) (38.0)."
     },
     "overBaseline": {
       "type": "array",
@@ -62,6 +66,7 @@
   "required": [
     "wrote",
     "maxRequests",
+    "maxErrors",
     "findings",
     "command",
     "uses"

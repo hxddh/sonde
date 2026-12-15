@@ -281,7 +281,7 @@ The run is held to the baseline's requests, waiting, cost and errors, with `tole
 the baseline did not have.
 
 - `auto`: the one set for the run's program (in the index; the app's too). None, and no limit in `sonde.toml`:
-  nothing checked, 64 (as `none` with no limit), naming `--set-baseline` and `check --init`.
+  nothing checked, 64 (as `none` with no limit; `-f json`: `nothing-to-check`, its hint `check --init`).
 - A URL is fetched (a CI artifact, presigned). `http://`, or a missing file: 64. `none`: no baseline at all.
 - `--set-baseline` sets this run (`baseline for NAME: FILE`) and checks nothing. A run that failed: 64.
 - No baseline yet: the budget alone decides, said in every format (`no baseline yet` on stderr and in the verdict,
@@ -292,7 +292,7 @@ the baseline did not have.
 
 `check --init` writes a `sonde.toml` (or `--config`'s) this run passes: `[program]`; the waiting, commented out;
 `baseline = "auto"` (this run, when the program has none); `max-requests` and `max-errors` (the run's, or its
-baseline's, plus `tolerance`), so a CI without the baseline still holds a limit; `[check.findings]`
+baseline's, plus `tolerance` rounded up: one request of room at least), so a CI without the baseline still holds a limit; `[check.findings]`
 (`obs.connections` counted 1). A read written back (`obs.rmw`) is never known: it fails until fixed (`notKnown`). No
 trials.
 
@@ -323,7 +323,7 @@ hxddh/sonde@vN` at this major. JSON: [check-init](schemas/check-init.schema.json
   `reason`, `programExit`, `noBaseline`, `verify` when they apply.
 - `-f markdown`: a pull-request comment ([what it says](ci.md#the-comment)), ending with `SONDE_REPORT_URL`'s link.
   `-f github`: annotations, findings on the line that sent them.
-- 64: nothing to check (no budget, baseline or trials; also `auto` with none set); a `sonde.toml` that does not parse or has an unknown key.
+- 64: nothing to check (no budget, baseline or trials; also `auto` with none set: `nothing-to-check`); a `sonde.toml` that does not parse or has an unknown key.
 
 ### sonde share
 

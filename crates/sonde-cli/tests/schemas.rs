@@ -1582,6 +1582,8 @@ async fn every_json_output_is_as_its_schema_says() {
         let known = init["findings"].as_object().unwrap();
         assert!(!known.is_empty(), "{init}");
         let toml = std::fs::read_to_string(b.path("sonde.toml")).unwrap();
+        // (38.0: max-errors said as it is written)
+        assert!(init["maxErrors"].is_u64(), "{init}");
         assert!(toml.contains("[check.findings]"), "{toml}");
         assert!(!toml.contains("tolerance"), "{toml}");
         let passed = b
@@ -1646,6 +1648,17 @@ async fn every_json_output_is_as_its_schema_says() {
         "show",
         &b.json(&["show", s, "--since", s, "-f", "json"], 0).await,
     );
+        // no limit, no baseline: nothing to check, a code of its own that
+        // names `--init` (38.0)
+        let e = b
+            .json(&["check", s, "--baseline", "none", "-f", "json"], 64)
+            .await;
+        assert_eq!(e["error"]["code"], "nothing-to-check", "{e}");
+        assert!(
+            e["error"]["hint"].as_str().unwrap().contains("--init"),
+            "{e}"
+        );
+        holds("error", &e);
     holds("runs", &b.json(&["runs", "-f", "json"], 0).await);
 
     // a program's runs one after another (`job`, each a few reads): steady,

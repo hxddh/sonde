@@ -1955,9 +1955,10 @@ fn check_init_leaves_the_limits_of_time_for_a_person_to_set() {
     );
     // the requests and errors are limits of their own besides the
     // program's baseline (37.0: a CI without the baseline holds them; 36.0
-    // wrote neither, and its first CI run passed whatever it did)
+    // wrote neither, and its first CI run passed whatever it did; 38.0:
+    // 12 requests and 10% of room, rounded up)
     assert!(
-        text.contains("\nmax-requests = 13\n") && text.contains("\nmax-errors = 0\n"),
+        text.contains("\nmax-requests = 14\n") && text.contains("\nmax-errors = 0\n"),
         "{text}"
     );
     assert!(text.contains("baseline = \"auto\""), "{text}");
@@ -3462,6 +3463,8 @@ fn check_init_says_the_baseline_s_limit() {
         assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
         let doc: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
         let toml = std::fs::read_to_string(t.join("sonde.toml")).unwrap();
+        // (38.0: max-errors said as it is written)
+        assert_eq!(doc["maxErrors"], 0, "{doc}");
         std::fs::remove_file(t.join("sonde.toml")).unwrap();
         (doc["maxRequests"].as_u64().unwrap(), toml)
     };
@@ -3474,7 +3477,8 @@ fn check_init_says_the_baseline_s_limit() {
     // the first run: the program's baseline, set by --init
     let (first, toml) = init(t.path());
     assert!(
-        toml.contains("set by --init") && toml.contains("max-requests = 1\n"),
+        // (38.0: its 10% of room rounded up, one request at least)
+        toml.contains("set by --init") && toml.contains("max-requests = 2\n"),
         "{toml}"
     );
     // a later run of the same program, sending twelve times as many
@@ -3486,7 +3490,7 @@ fn check_init_says_the_baseline_s_limit() {
     assert_eq!(later, first, "held to the baseline's figures");
     assert!(toml.contains("the baseline set for the program"), "{toml}");
     // (37.0: its limit the baseline's too)
-    assert!(toml.contains("\nmax-requests = 1\n"), "{toml}");
+    assert!(toml.contains("\nmax-requests = 2\n"), "{toml}");
     // 35.0.1 said the later run, over that baseline, passed the file it
     // wrote; `check` then failed it. Said over, in text and JSON
     let c = sonde_in(t.path(), t.path(), &["check", "--init", "-f", "json"]);

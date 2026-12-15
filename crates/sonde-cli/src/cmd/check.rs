@@ -148,7 +148,8 @@ fn init_project(
     // what `check` will say of this run against the file: a program's
     // baseline set before may be below it
     let over = over_baseline(checked, base, &init.text, tolerance);
-    let (max_requests, known, wrong) = (init.max_requests, init.known, init.wrong);
+    let (max_requests, max_errors, known, wrong) =
+        (init.max_requests, init.max_errors, init.known, init.wrong);
     std::fs::write(&path, &init.text)?;
     // the program's own command, and the store it ran against as the run
     // said it (`-e NAME`, `--url URL`): nothing to fill in
@@ -166,6 +167,7 @@ fn init_project(
         let mut doc = serde_json::json!({
             "wrote": path.to_string_lossy(),
             "maxRequests": max_requests,
+            "maxErrors": max_errors,
             "findings": known,
             "command": ci.run,
             "uses": uses,
@@ -738,9 +740,6 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     };
     // the baseline: its figures and its findings
     let base = base_path.as_ref().map(read).transpose()?;
-    if let Some(why) = &no_baseline {
-        eprintln!("{why}");
-    }
     let base_program = match &base {
         Some(_) if by_program => program.clone(),
         Some(b) => sonde_analysis::program::key_of(&b.3),
@@ -845,15 +844,29 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         // nothing to hold the run to: a mistake, with `baseline = "auto"`
         // and none found as with `--baseline none` (37.0: the first passed,
         // and a regression in CI's new data folder with it)
+        // (its own code, 38.0: CI tells a first run, which has nothing
+        // to hold it to yet, from a mistake in the command)
         if !waived {
-            return Err(super::usage(match &no_baseline {
-                Some(_) => format!(
-                    "nothing checked: no baseline yet for program `{}` in this data folder (`auto` is the one set on this machine; a new data folder, as CI's, has none), and sonde.toml has no limit (max-requests, max-errors, [check.findings]): `sonde check --init` writes them, or give a baseline with --baseline FILE|URL",
-                    program.as_deref().unwrap_or("no command")
-                ),
-                None => "nothing to check: give a budget (sonde.toml's [check]: max-requests, max-waiting, max-errors, max-transfer) or a --baseline, or try the program (`sonde run --trial`); `sonde check --init` writes a sonde.toml this run passes".into(),
-            }));
+            return Err(super::usage_as(
+                NOTHING_TO_CHECK,
+                match &no_baseline {
+                    Some(_) => format!(
+                        "nothing checked: no baseline yet for program `{}` in this data folder (`auto` is the one set on this machine; a new data folder, as CI's, has none), and sonde.toml has no limit (max-requests, max-errors, [check.findings]): `sonde check --init` writes them, or give a baseline with --baseline FILE|URL",
+                        program.as_deref().unwrap_or("no command")
+                    ),
+                    None => "nothing to check: give a budget (sonde.toml's [check]: max-requests, max-waiting, max-errors, max-transfer) or a --baseline, or try the program (`sonde run --trial`); `sonde check --init` writes a sonde.toml this run passes".into(),
+                },
+                Some(format!(
+                    "`sonde check {} --init` writes a sonde.toml this run passes; or give a baseline with --baseline FILE|URL",
+                    sonde_analysis::program::shell_join(&[file.to_string_lossy().into_owned()])
+                )),
+            ));
         }
+    }
+    // (said once the run is held to something: before a refusal it read as
+    // "held to sonde.toml's limits", and then "nothing checked")
+    if let Some(why) = &no_baseline {
+        eprintln!("{why}");
     }
     // which program this is, and what it goes by: a baseline is a program's
     let named = match (&program, header.name.as_deref().map(str::trim)) {
@@ -1332,6 +1345,10 @@ const NOT_THROUGH_SONDE: &str = "The program's S3 client did not use the endpoin
 fn no_baseline_text(program: Option<&str>) -> String {
     match program {
         Some(key) => format!(
+/// `-f json`'s code for a run with nothing to hold it to: no limit, no
+/// baseline, no trial (64, as any usage error). 38.0.
+pub(crate) const NOTHING_TO_CHECK: &str = "nothing-to-check";
+
             "no baseline yet for program `{key}` in this data folder (`auto` is the one set on this machine; a new data folder, as CI's, has none): held to sonde.toml's limits alone. Set one with `sonde check FILE --set-baseline` or in the app, or give one with --baseline FILE|URL"
         ),
         None => "no baseline yet: this run has no command, so it is no program's run".into(),
