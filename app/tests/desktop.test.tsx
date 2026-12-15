@@ -1,7 +1,7 @@
 // The desktop form, headless (`platform: "macos"`, a window-sized viewport).
 
 import { expect, test } from "nsh/test";
-import { openDemo, openExample, desktop, place, open, slow } from "./helpers";
+import { openDemo, openExample, desktop, goneOrBusy, place, open, slow } from "./helpers";
 import type { Signals } from "../src/types";
 // the commands the app's scrubCommand and program.rs's scrub_command are both held to
 import scrubCorpus from "../../tests/scrub-corpus.json";
@@ -15,7 +15,8 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   expect(app.shows("id:welcome")).toBe(true);
   // (on Windows the real cursor moves on a focus change and can cancel a simulated press: pressed again only while
   // the welcome is still there and its button is not at work)
-  const took = () => !app.shows("id:welcome") || !app.enabled("id:welcome-demo");
+  // (Welcome gone, or its demo button gone or at work: goneOrBusy never throws for a view that unmounts between looks)
+  const took = () => !app.shows("id:welcome") || goneOrBusy(app, "id:welcome-demo");
   for (let n = 0; n < 4 && !took(); n++) {
     await app.press("id:welcome-demo");
     await app.waitUntil(took, { timeout: 4000 }).catch(() => {});

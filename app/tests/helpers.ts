@@ -24,6 +24,17 @@ export function slow(ms: number): number {
   return (host as { os?: string }).os === "macos" || (host as { os?: string }).os === "windows" ? ms * 3 : ms;
 }
 
+/** Whether the view `selector` names is gone or takes no input: a press it was given has been taken. One look that
+ * cannot throw: between `shows` true and `enabled`, a view the press unmounts (Welcome, once its demo starts) is
+ * gone, and `enabled` of a view that is gone throws "no view matches". Gone is moved on. */
+export function goneOrBusy(app: App, selector: string): boolean {
+  try {
+    return !app.shows(selector) || !app.enabled(selector);
+  } catch {
+    return true;
+  }
+}
+
 const STORE = ["browse", "capacity", "multipart"];
 const SETTINGS = ["settings", "endpoints"];
 const ACTIVITY = ["jobs", "audit"];

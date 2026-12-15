@@ -7,7 +7,7 @@
 // of tests/fixtures/runs, which the scripts put in its data folder.
 
 import type { App } from "nsh/test";
-import { reach, slow } from "./helpers";
+import { goneOrBusy, reach, slow } from "./helpers";
 
 /** The tour's program in the shell Run starts it in: sh, or cmd.exe on
  * Windows. The recording endpoint is in AWS_ENDPOINT_URL either way. */
@@ -260,7 +260,8 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // sent it, the code for the program's own SDK, Apply)
   // (on Windows the real cursor moves on a focus change and can cancel a simulated press: pressed again only while
   // the welcome is still there and its button is not at work, as openRow does)
-  const took = () => !app.shows("id:welcome-demo") || !app.enabled("id:welcome-demo");
+  // (gone between two looks, as Welcome unmounts on the press, is taken: goneOrBusy)
+  const took = () => goneOrBusy(app, "id:welcome-demo");
   for (let n = 0; n < 4 && !took(); n++) {
     await app.press("id:welcome-demo");
     await app.waitUntil(took, { timeout: 4000 }).catch(() => {});
