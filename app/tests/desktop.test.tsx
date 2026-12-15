@@ -267,6 +267,22 @@ test("Check for updates in the palette opens Settings on the tab that has it", a
   await app.waitFor("id:updates", { timeout: 5000 });
 });
 
+for (const os of ["macos", "windows", "linux"] as const)
+  test(`Settings' pages on ${os}: a bar along the top on a Mac, a list down the left on Windows and Linux`, async () => {
+    const app = await open("../App.tsx", { ...desktop, platform: os });
+    await place(app, "endpoints");
+    await app.waitFor("id:add-endpoint");
+    const tabs = app.layout("id:settings-tabs")!;
+    if (os === "macos") expect(tabs.width).toBeGreaterThan(tabs.height);
+    else {
+      expect(tabs.height).toBeGreaterThan(tabs.width);
+      // the page beside the list, not under it
+      expect(app.layout("id:add-endpoint")!.x).toBeGreaterThan(tabs.x + tabs.width);
+    }
+    await app.press("id:tab-settings");
+    await app.waitFor("id:updates");
+  });
+
 test("updates: asking is the user's move; a development run is up to date", async () => {
   const app = await open("../App.tsx", desktop);
   await place(app, "settings");

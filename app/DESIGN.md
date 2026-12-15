@@ -58,8 +58,8 @@ frame, and the runs once per change of the list, shared by every reader (`runLis
 | Target | Form |
 |---|---|
 | macOS | Hidden title bar; the sidebar the window's height, its top strip holding the window's buttons and the sidebar's toggle (as Mail's), and the app's toolbar over the place only; the window's sidebar material behind the sidebar (`window.backdrop: "sidebar"`); glass on floating surfaces; Settings' tabs centred, the Settings window named by its pane; no row lit under the pointer (`HOVER_ROW`), no tray item (the Dock says what is at work) |
-| Linux | macOS's shape (libadwaita's split view) with opaque fills: the sidebar the window's height, its toggle in its top strip, the toolbar over the place; the menus behind the toolbar's menu button (☰) |
-| Windows | The toolbar across the window, the sidebar's toggle at its start; opaque fills, and no system backdrop asked (Mica would never show through them); the menus behind the toolbar's `⋯` |
+| Linux | macOS's shape (libadwaita's split view) with opaque fills: the sidebar the window's height, its toggle in its top strip, the toolbar over the place; the menus behind the toolbar's menu button (☰); Settings' pages in a list down the left (as GNOME Settings') |
+| Windows | The toolbar across the window, the sidebar's toggle at its start; opaque fills, and no system backdrop asked (Mica would never show through them); the menus behind the toolbar's `⋯`; Settings' pages in a list down the left (as Windows Settings') |
 | Web (`sonde share`) | The app's run page, read-only: its header, its tabs, the pane — the shape strip and the findings over the operations |
 
 ## Type
