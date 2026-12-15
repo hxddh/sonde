@@ -879,7 +879,76 @@ fn view_of(path: &str) -> Result<JsonValue, String> {
     if origin(path) == Origin::Elsewhere {
         view.insert("external".into(), json!(true));
     }
+    if let Some(profile) = view.get_mut("profile") {
+        heat_met(
+            profile,
+            &s.records,
+            &crate::state::request_prices_for(&s.header.endpoint),
+            None,
+        );
+    }
     Ok(with_trials(JsonValue::Object(view), path))
+}
+
+/// The heat map's cells (`profile.heat`: a prefix and a slice) with what their requests met: their p95 (`p95Ms`), how
+/// many failed (`failed`: not a miss) and how many the store throttled (`throttled`: 503 SlowDown, 429) — what the
+/// board's "which prefixes were slow or failed, and when?" draws. Of the same requests, slices (`origin`, as the
+/// profile's) and prefixes as the cells; added to the profile handed to the app alone (an app that does not read them
+/// reads the cells as before).
+fn heat_met(
+    profile: &mut JsonValue,
+    records: &[reqlog::Record],
+    prices: &sonde_analysis::profile::RequestPrices,
+    origin: Option<i64>,
+) {
+    use std::collections::HashMap;
+    let Some(heat) = profile.get_mut("heat").and_then(|h| h.as_array_mut()) else {
+        return;
+    };
+    if heat.is_empty() {
+        return;
+    }
+    let Some(tl) = sonde_analysis::profile::Timeline::from_origin(records, origin) else {
+        return;
+    };
+    let (_, _, slots) = sonde_analysis::profile::prefix_stats(records, prices);
+    // a cell's latencies, its failures and its throttles
+    let mut met: HashMap<(usize, usize), (Vec<f64>, usize, usize)> = HashMap::new();
+    for (r, slot) in records.iter().zip(&slots) {
+        let c = met.entry((*slot as usize, tl.bin_of(r))).or_default();
+        // as every figure takes a request's time: never negative, never past a day
+        c.0.push(if r.latency_ms.is_finite() {
+            r.latency_ms.clamp(0.0, reqlog::MAX_LATENCY_MS)
+        } else {
+            0.0
+        });
+        c.1 += usize::from(r.is_error() && !sonde_analysis::summary::is_miss(r));
+        // the store asking to slow down, not sonde in its place (a trial's injected 503)
+        c.2 += usize::from(
+            r.rare().injected.is_none()
+                && (matches!(r.status, Some(503 | 429))
+                    || r.rare()
+                        .error_body
+                        .as_deref()
+                        .is_some_and(|b| b.contains("<Code>SlowDown</Code>"))),
+        );
+    }
+    for cell in heat.iter_mut() {
+        let at = |k: &str| cell.get(k).and_then(JsonValue::as_u64).map(|v| v as usize);
+        let (Some(prefix), Some(bin)) = (at("prefix"), at("bin")) else {
+            continue;
+        };
+        let Some((took, failed, throttled)) = met.get_mut(&(prefix, bin)) else {
+            continue;
+        };
+        took.sort_by(f64::total_cmp);
+        let p95 = sonde_analysis::profile::percentile(took, 0.95);
+        if let Some(c) = cell.as_object_mut() {
+            c.insert("p95Ms".into(), json!(p95));
+            c.insert("failed".into(), json!(*failed));
+            c.insert("throttled".into(), json!(*throttled));
+        }
+    }
 }
 
 /// [`Runs::stretch`] over `records`: those that started from `from_ms`
@@ -920,7 +989,9 @@ fn stretch_of(
             profile,
         )
     });
-    json!({ "summary": to_json(summary), "profile": to_json(profile), "signals": to_json(signals) })
+    let mut profile = to_json(profile);
+    heat_met(&mut profile, &held, prices, origin);
+    json!({ "summary": to_json(summary), "profile": profile, "signals": to_json(signals) })
 }
 
 /// Whether a run's file of `len` bytes is whole: compressed, a finished
@@ -4534,6 +4605,31 @@ mod tests {
         // a stretch nothing started in: a run of nothing, said as such
         let none = stretch_of(&s.records, &prices, 50_000.0, 60_000.0);
         assert_eq!(none["summary"]["requests"], 0);
+    }
+
+    #[test]
+    fn the_heat_maps_cells_say_what_their_requests_met() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("many.sonde");
+        // one request every 100 ms, the 4th and the 54th answered 500
+        many(&path, 100);
+        let s = open_run(&path.to_string_lossy()).unwrap();
+        let prices = sonde_analysis::profile::RequestPrices::default();
+        let v = stretch_of(&s.records, &prices, 0.0, 100_000.0);
+        let heat = v["profile"]["heat"].as_array().unwrap();
+        assert!(!heat.is_empty());
+        let sum = |k: &str| heat.iter().map(|c| c[k].as_u64().unwrap()).sum::<u64>();
+        assert_eq!(sum("n"), 100);
+        assert_eq!(sum("failed"), 2);
+        assert_eq!(sum("throttled"), 0);
+        // each cell's p95 one of its requests' times (1.1 ms to 11 ms)
+        assert!(heat.iter().all(|c| {
+            let p = c["p95Ms"].as_f64().unwrap();
+            (1.0..=11.0).contains(&p)
+        }));
+        // the view's profile has them too
+        let v = view_of(&path.to_string_lossy()).unwrap();
+        assert!(v["profile"]["heat"][0]["p95Ms"].is_number());
     }
 
     #[test]

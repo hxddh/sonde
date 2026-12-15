@@ -814,7 +814,9 @@ export interface Profile {
   cost: RunCost;
   prices: { per1000Writes: number; per1000Reads: number; currency: string; perGibOut?: number; egress?: boolean; perGibMonth?: number };
   prefixes: { prefix: string; /** Folders under it shown with it (absent: this folder alone). */ folders?: number; requests: number; reads: number; writes: number; errors: number; peakPerSecond: number; peakReads: number; peakWrites: number; cost?: number }[];
-  heat: { prefix: number; bin: number; n: number }[];
+  /** Requests by prefix and slice; with what they met where the app's bridge reckoned it (38.0): their p95, how many
+   * failed (not a miss) and how many the store throttled. */
+  heat: { prefix: number; bin: number; n: number; p95Ms?: number; failed?: number; throttled?: number }[];
   flows: { source: string; target: string; value: number }[];
   /** Requests that each waited for the one before, longest first. */
   chains?: { startMs: number; endMs: number; requests: number; ids: number[]; atOnceMs: number }[];
