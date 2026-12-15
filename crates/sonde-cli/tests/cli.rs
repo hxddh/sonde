@@ -6048,3 +6048,68 @@ fn a_usage_error_names_its_next_step() {
         assert!(!hint.contains("sonde help"), "{args:?}: {e}");
     }
 }
+
+/// 38.0: a run limited by its client's pool, more at once getting more
+/// done, has a diagnosis of it, first, with the SDK's larger pool: what an
+/// agent following the plan reaches, in text and in JSON.
+#[test]
+fn a_pool_too_small_is_in_the_plan_with_its_setting() {
+    use reqlog::Sink;
+    let t = tempfile::tempdir().unwrap();
+    let path = t.path().join("pool.sonde");
+    let h = sonde_analysis::run::RunHeader::new(
+        "e",
+        "http://127.0.0.1:9",
+        "us-east-1",
+        Some("python3 etl.py".into()),
+    );
+    let w = sonde_analysis::run::RunWriter::create(&path, &h).unwrap();
+    let t0 = chrono::Utc::now();
+    let (mut at, mut id) = (0.0, 0u64);
+    // a few waves of 4 and 8 at once, then most of the run at 16, each as fast
+    for (k, waves) in [(4u64, 20), (8, 20), (16, 60)] {
+        for _ in 0..waves {
+            for _ in 0..k {
+                id += 1;
+                let mut r = reqlog::Record {
+                    id,
+                    time: t0 + chrono::Duration::microseconds((at * 1000.0) as i64),
+                    method: "GET".into(),
+                    kind: "GetObject".into(),
+                    bucket: Some("b".into()),
+                    key: Some(format!("k{id}").into()),
+                    status: Some(200),
+                    latency_ms: 50.0,
+                    ..Default::default()
+                };
+                r.first_byte_ms = Some(45.0).into();
+                r.lists_mut().request_headers.push(reqlog::Header::new(
+                    "user-agent",
+                    "Boto3/1.44.2 md/Botocore#1.44.2 Botocore/1.44.2",
+                ));
+                w.write(&r);
+            }
+            at += 50.0;
+        }
+    }
+    w.flush().unwrap();
+    drop(w);
+    let file = path.to_str().unwrap();
+    let o = sonde(t.path(), &["show", file]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(
+        text.contains(
+            "requests queued for the client's pool of 16, and more at once got more done"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("if the store keeps up"), "{text}");
+    assert!(text.contains("Config(max_pool_connections=32)"), "{text}");
+    let o = sonde(t.path(), &["show", file, "-f", "json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let d = &v["diagnoses"][0];
+    assert_eq!(d["kind"], "obs.pool", "{d}");
+    assert!(d["savesMs"].as_f64().unwrap() > 0.0, "{d}");
+    assert_eq!(d["members"][0]["fix"]["sdk"], "python", "{d}");
+}

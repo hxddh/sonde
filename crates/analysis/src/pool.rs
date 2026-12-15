@@ -236,6 +236,128 @@ pub fn fixes(records: &[Record], at_once: Option<&AtOnce>, peak: usize) -> Vec<F
     out
 }
 
+/// The identity of [`finding`]: one a program, whatever its pool.
+pub const IDENTITY: &str = "obs.pool";
+
+/// A run limited by its client's pool as a finding and a diagnosis of its
+/// own (`obs.pool`), carrying [`fixes`]: what an agent following the plan
+/// reaches. What it saves is modelled from what more at once bought: `rises`,
+/// half the time the pool was full, were the store to keep up with twice
+/// as many (the fixes' pool); otherwise not known (none said, 0). Of the
+/// run's timing alone: `check` fails no run for it
+/// ([`crate::program::by_time_alone`]). None but for `concurrency` with fixes.
+pub fn finding(
+    limit: &crate::depth::Limit,
+    records: &[Record],
+) -> Option<(crate::episode::Observation, crate::fixes::Diagnosis)> {
+    use crate::phrase::p;
+    if limit.kind != "concurrency" || limit.fixes.is_empty() {
+        return None;
+    }
+    let peak = limit
+        .phrases
+        .first()
+        .and_then(|ph| ph.args.get("k"))
+        .map(|k| k.to_string())
+        .unwrap_or_default();
+    let rises = limit.at_once.as_ref().is_some_and(|a| a.reading == "rises");
+    let phrases = vec![p(
+        if rises { "obs.pool" } else { "obs.pool.untold" },
+        &[("k", peak)],
+    )];
+    let saves_ms = if rises {
+        (limit.queued_ms / 2.0 * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let saving = if saves_ms > 0.0 && limit.wall_ms > 0.0 {
+        let pct = (saves_ms * 100.0 / limit.wall_ms).round().clamp(1.0, 100.0) as usize;
+        p(
+            "obs.pool.saves",
+            &[
+                ("time", sonde_fmt::duration(saves_ms)),
+                ("wall", sonde_fmt::duration(limit.wall_ms)),
+                ("pct", pct.to_string()),
+            ],
+        )
+    } else {
+        p("obs.pool.unknown", &[])
+    };
+    let o = crate::episode::Observation {
+        level: "info",
+        text: crate::phrase::en(&phrases),
+        phrases,
+        episodes: Vec::new(),
+        impact: records.len(),
+        saving: Some(saving.clone()),
+        saving_text: Some(saving.en()),
+        saves_requests: 0,
+        saves_ms,
+        saves_bytes: 0,
+        saved_ids: Vec::new(),
+        kept_ids: Vec::new(),
+        keeps_bytes: false,
+        timed_ids: Vec::new(),
+        fixes: limit.fixes.clone(),
+        callers: Vec::new(),
+        sdk: sonde_proxy::callers::sdk_of(records),
+        identity: IDENTITY.into(),
+        kind: IDENTITY.into(),
+        saves_cost: 0.0,
+        expected: None,
+        simulated: None,
+        planned: None,
+        near_threshold: true,
+        hold_only: false,
+    };
+    let d = crate::fixes::Diagnosis {
+        id: crate::fixes::diagnosis_id(&[IDENTITY]),
+        findings: Vec::new(),
+        identities: Vec::new(),
+        level: "info",
+        serial: None,
+        moot: false,
+        saves_ms,
+        saves_cost: 0.0,
+        saves_requests: 0,
+        basis: (saves_ms > 0.0).then_some(crate::depth::MODELLED),
+        simulated: None,
+        saving_text: saving.en(),
+        saving: vec![saving],
+        rest: None,
+        at_once: None,
+    };
+    Some((o, d))
+}
+
+/// [`finding`]'s, put in the plan: after what is wrong and what saves more
+/// time, before what saves less (with its saving not known, last).
+pub(crate) fn into_plan(
+    (o, d): (crate::episode::Observation, crate::fixes::Diagnosis),
+    diagnoses: &mut Vec<crate::fixes::Diagnosis>,
+    findings: &mut Vec<crate::episode::Observation>,
+) {
+    let mut all: Vec<(crate::fixes::Diagnosis, Vec<usize>)> = std::mem::take(diagnoses)
+        .into_iter()
+        .map(|d| {
+            let g = d.findings.clone();
+            (d, g)
+        })
+        .collect();
+    let at = all
+        .iter()
+        .position(|(e, g)| {
+            let wrong = g
+                .first()
+                .is_some_and(|&i| crate::fixes::wrong(&findings[i]));
+            !wrong && d.saves_ms > 0.0 && e.saves_ms < d.saves_ms
+        })
+        .unwrap_or(all.len());
+    all.insert(at, (d, vec![findings.len()]));
+    findings.push(o);
+    *diagnoses = crate::fixes::in_order(all, findings);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,5 +506,107 @@ mod tests {
             slices: 9,
         };
         assert!(fixes(&sent_by("Boto3/1.44.2"), Some(&flat), 10).is_empty());
+    }
+
+    fn limit(reading: Option<&'static str>, fixes: Vec<Fix>) -> crate::depth::Limit {
+        let ph = crate::phrase::p("limit.concurrency", &[("k", "16".to_string())]);
+        crate::depth::Limit {
+            kind: "concurrency",
+            share: 0.8,
+            ms: 800.0,
+            wall_ms: 1000.0,
+            second: None,
+            why: None,
+            parts: Default::default(),
+            basis: crate::depth::DERIVED,
+            text: String::new(),
+            phrases: vec![ph],
+            at_once: reading.map(|reading| AtOnce {
+                reading,
+                from: None,
+                rate: None,
+                slices: 9,
+            }),
+            fixes,
+            queued_ms: 600.0,
+        }
+    }
+
+    #[test]
+    fn a_pool_is_a_finding_whose_saving_is_modelled_only_when_more_at_once_got_more_done() {
+        let rs = sent_by("Boto3/1.44.2");
+        let fixes = sdks(16).to_vec();
+        let (o, d) = finding(&limit(Some("rises"), fixes.clone()), &rs).unwrap();
+        assert_eq!(
+            (o.kind.as_str(), o.identity.as_str()),
+            ("obs.pool", "obs.pool")
+        );
+        assert_eq!(o.phrases[0].key, "obs.pool");
+        assert!(o.near_threshold && crate::program::by_time_alone(&o));
+        // half the time the pool was full
+        assert_eq!((d.saves_ms, d.basis), (300.0, Some(crate::depth::MODELLED)));
+        assert_eq!(o.fixes, fixes);
+        // too little change to tell: tried, its saving not known
+        let (o, d) = finding(&limit(Some("narrow"), fixes.clone()), &rs).unwrap();
+        assert_eq!(o.phrases[0].key, "obs.pool.untold");
+        assert_eq!((d.saves_ms, d.basis), (0.0, None));
+        assert_eq!(d.saving[0].key, "obs.pool.unknown");
+        // no fix (flat, another engine): none
+        assert!(finding(&limit(Some("flat"), Vec::new()), &rs).is_none());
+    }
+
+    #[test]
+    fn a_pool_goes_in_the_plan_by_what_it_saves() {
+        let rs = sent_by("Boto3/1.44.2");
+        let other = |ms: f64, level: &'static str| {
+            let (mut o, mut d) = finding(&limit(Some("rises"), sdks(16).to_vec()), &rs).unwrap();
+            (o.level, o.identity, o.saves_ms, d.saves_ms) =
+                (level, format!("obs.other{ms}"), ms, ms);
+            (o, d)
+        };
+        let mut findings = Vec::new();
+        let mut plan = Vec::new();
+        for (o, d) in [
+            other(0.0, "warn"),
+            other(500.0, "info"),
+            other(100.0, "info"),
+        ] {
+            into_plan_last(o, d, &mut plan, &mut findings);
+        }
+        into_plan(
+            finding(&limit(Some("rises"), sdks(16).to_vec()), &rs).unwrap(),
+            &mut plan,
+            &mut findings,
+        );
+        let ids: Vec<&str> = plan.iter().map(|d| d.identities[0].as_str()).collect();
+        assert_eq!(
+            ids,
+            ["obs.other0", "obs.other500", "obs.pool", "obs.other100"]
+        );
+        // its saving not known: last
+        into_plan(
+            finding(&limit(None, sdks(16).to_vec()), &rs).unwrap(),
+            &mut plan,
+            &mut findings,
+        );
+        assert_eq!(plan.last().unwrap().identities[0], "obs.pool");
+    }
+
+    fn into_plan_last(
+        o: crate::episode::Observation,
+        d: crate::fixes::Diagnosis,
+        plan: &mut Vec<crate::fixes::Diagnosis>,
+        findings: &mut Vec<crate::episode::Observation>,
+    ) {
+        let mut all: Vec<_> = std::mem::take(plan)
+            .into_iter()
+            .map(|d| {
+                let g = d.findings.clone();
+                (d, g)
+            })
+            .collect();
+        all.push((d, vec![findings.len()]));
+        findings.push(o);
+        *plan = crate::fixes::in_order(all, findings);
     }
 }

@@ -1251,16 +1251,19 @@ pub fn rows_said(verdicts: &[Verdict]) -> Vec<Verdict> {
 }
 
 /// A finding made of a run's times alone: requests one after another that
-/// at once would have taken less (`obs.serial`). Not held of a run whose
+/// at once would have taken less (`obs.serial`), a client's pool too small
+/// (`obs.pool`, 38.0). Not held of a run whose
 /// times are not meaningful ([`Budget::demo_run`]).
 pub fn by_time_alone(o: &Observation) -> bool {
-    o.kind == "obs.serial"
+    kind_of_time_alone(&o.kind)
 }
 
 /// [`by_time_alone`] of an identity (or a kind) as `[check.findings]`
 /// names it.
 pub fn kind_of_time_alone(identity: &str) -> bool {
-    crate::profile::kind_of(identity) == "obs.serial"
+    // a pool too small (38.0): the client at its most comes and goes with
+    // the store's answers
+    matches!(crate::profile::kind_of(identity), "obs.serial" | "obs.pool")
 }
 
 /// One line of a check.

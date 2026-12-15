@@ -443,6 +443,7 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.serial` | requests one after another, one code line and key shape, that 8 at once would finish 100 ms sooner | send them at once, as the operation they are |
 | `obs.connections` | 20+ requests, four in five on a new connection; one a run | one client, made once |
 | `obs.checksum` | uploads a non-AWS store refused for a checksum the SDK added unasked; a warning | `when_required`, or `AWS_REQUEST_CHECKSUM_CALCULATION=when_required` |
+| `obs.pool` | the limit is `concurrency` and more at once got more done, or it cannot be told (`obs.pool.untold`) | a pool twice the most at once ([what limits a run](#what-limits-a-run)) |
 | `obs.unfinished` | multipart uploads never completed or aborted | a lifecycle rule |
 | `obs.orphans` | a table's files written with no commit after them | the table's cleanup |
 | `obs.rename`, `obs.markers` | Hadoop s3a: commits by rename, directory markers deleted | the magic committer; keep markers |
@@ -474,6 +475,9 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
   nor says it gone. In a diagnosis, a loop its other findings' fix leaves under 2 requests of (a key read 40 times,
   cached) is no member: nothing is left to send at once.
 - `obs.connections`: not after 30 s idle (it may have closed); not of a run recorded before 34.6.0, nor an import.
+- `obs.pool` (38.0): of the run's timing alone, `nearThreshold` always: `check` fails no run for it. Its saving,
+  `modelled`, is half the time the pool was full when more at once got more done (were the store to keep up with
+  twice as many); otherwise not known (0, said so). Its fix is `limit.fixes`'.
 - `obs.checksum`: uploads only (`PutObject`, `UploadPart`, `CompleteMultipartUpload`, a POST); refused is a 501, or a 400 about the checksum; the SDK adds one unasked from boto3 1.36, Java 2.30,
   Go v2 and JS v3 of 2025 (by its user agent).
 
@@ -513,7 +517,8 @@ bytes, transfer, throttled, other failures.
 - `concurrency` (38.0) says whether more at once got more done (`limit.atOnce`, the app's *More at once, more
   done?* read over 6+ slices): `rises` (a larger pool should finish sooner), `flat` (from about `from` at once
   requests held near `rate` a second: the store or the network, no fix), `narrow` (about as many throughout: too
-  little change to tell). Unless `flat`, `limit.fixes` give a pool twice the most at once: DuckDB's
+  little change to tell). Unless `flat`, `limit.fixes` give a pool twice the most at once, a diagnosis of its own too
+  (`obs.pool`): DuckDB's
   `http_client_pool_capacity` and `async_threads` (`threads` before 2.0) for DuckDB's requests, else boto3's
   `max_pool_connections`, Java's `maxConcurrency`, JS's `maxSockets`, Go's `MaxIdleConnsPerHost`, the run's SDK first.
 - Under half the time with another within a tenth: both, `no one limit`.

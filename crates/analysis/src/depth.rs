@@ -360,6 +360,10 @@ pub struct Limit {
     /// client's settings that keep more in flight (38.0).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fixes: Vec<crate::fixes::Fix>,
+    /// `concurrency`: the time with the client at its most in flight (nine
+    /// tenths of its peak): what a larger pool works on.
+    #[serde(skip)]
+    pub queued_ms: f64,
 }
 
 /// A request throttled by the store (or by a trial's fault in its place:
@@ -412,6 +416,7 @@ pub(crate) fn limit(
             phrases: vec![t],
             at_once: None,
             fixes: Vec::new(),
+            queued_ms: 0.0,
         });
     };
     let mut parts = Parts {
@@ -453,6 +458,7 @@ pub(crate) fn limit(
     let n = records.len();
     let mut kind = top;
     let mut at_once = None;
+    let mut queued_ms = 0.0;
     let mut phrase = match top {
         "program" => p("limit.program", &[("pct", pct(ms)), ("time", time(ms))]),
         "transfer" => {
@@ -477,10 +483,11 @@ pub(crate) fn limit(
             let median = time(profile.p50_ms);
             let peak = profile.peak_in_flight as i64;
             let full = (peak - peak / 10).max(4);
-            let queued = || {
-                peak >= 4
-                    && profile.waiting_ms > 0.0
-                    && at_least_ms(records, orders, full) >= QUEUED * profile.waiting_ms
+            let mut queued = || {
+                peak >= 4 && profile.waiting_ms > 0.0 && {
+                    queued_ms = at_least_ms(records, orders, full);
+                    queued_ms >= QUEUED * profile.waiting_ms
+                }
             };
             if n >= crate::signals::FEW && profile.mean_in_flight < ONE_AT_A_TIME {
                 kind = "roundTrips";
@@ -575,6 +582,11 @@ pub(crate) fn limit(
         phrases,
         at_once: at_once.filter(|_| kind == "concurrency"),
         fixes,
+        queued_ms: if kind == "concurrency" {
+            round(queued_ms)
+        } else {
+            0.0
+        },
     })
 }
 

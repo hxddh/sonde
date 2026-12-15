@@ -1967,7 +1967,7 @@ pub(crate) fn in_order(
 
 /// A diagnosis's id: its findings' identities (sorted), hashed (FNV-1a):
 /// the same findings, the same id, in any run.
-fn diagnosis_id(identities: &[&str]) -> String {
+pub(crate) fn diagnosis_id(identities: &[&str]) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in identities.join("\n").bytes() {
         h ^= b as u64;
@@ -2302,6 +2302,7 @@ fn kind_name(key: &str) -> &'static str {
         "obs.polled" => "a missing key polled",
         "obs.serial" => "requests one after another",
         "obs.connections" | "obs.connections.cli" => "a connection opened for each request",
+        "obs.pool" | "obs.pool.untold" => "requests queued for the client's pool",
         _ => "another",
     }
 }

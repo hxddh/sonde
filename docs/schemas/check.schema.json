@@ -101,7 +101,7 @@
         },
         "near": {
           "type": "array",
-          "description": "Findings of the run's timing alone (`obs.serial`) near the threshold they are found at (`nearThreshold` in `show --all -f json`) that `[check.findings]` does not know, or knows with less: not failed, as a run of the same code may not have them (38.0). Each as in `findings`. A known one of them gone is not `loose` either.",
+          "description": "Findings of the run's timing alone (`obs.serial`, `obs.pool`) near the threshold they are found at (`nearThreshold` in `show --all -f json`) that `[check.findings]` does not know, or knows with less: not failed, as a run of the same code may not have them (38.0). Each as in `findings`. A known one of them gone is not `loose` either.",
           "items": {
             "type": "object",
             "properties": {

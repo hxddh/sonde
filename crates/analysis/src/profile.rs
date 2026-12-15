@@ -2716,6 +2716,8 @@ pub const FINDING_KINDS: &[&str] = &[
     "obs.serial",
     "obs.connections",
     "obs.checksum",
+    // a client's pool too small (38.0: [`crate::pool::finding`])
+    "obs.pool",
     // a fault scenario the program did not survive ([`crate::trial::findings`])
     "trial",
 ];

@@ -319,7 +319,7 @@ impl Analysis {
             profile.cost.amount,
             &profile.cost.currency,
         );
-        let diagnoses =
+        let mut diagnoses =
             crate::fixes::diagnose(&mut observations, &episodes, &reckoning, month.as_ref());
         // the kinds each operation sent, a bit a kind; the answers it got, the
         // latency buckets its requests fell in, and the folders they went to
@@ -393,6 +393,14 @@ impl Analysis {
             header,
         );
         drop(reckoning);
+        // queued for the client's pool: a diagnosis of its own, so the plan
+        // leads to its settings (38.0)
+        if let Some(f) = limit
+            .as_ref()
+            .and_then(|l| crate::pool::finding(l, records))
+        {
+            crate::pool::into_plan(f, &mut diagnoses, &mut observations);
+        }
         let tail = crate::depth::tail(records, &profile, timed);
         let headroom = crate::depth::headroom(records, timed);
         let requesters = requested && !placed;

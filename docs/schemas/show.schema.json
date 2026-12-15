@@ -436,6 +436,7 @@
             "obs.serial",
             "obs.connections",
             "obs.checksum",
+            "obs.pool",
             "trial"
           ],
           "description": "What kind of finding it is, as `identity` begins (docs/cli.md#findings)."
@@ -490,7 +491,7 @@
         },
         "nearThreshold": {
           "type": "boolean",
-          "description": "Present (true) on a finding of the run's timing alone (`obs.serial`) near the threshold it is found at: it saves under twice it (200 ms), or under it and past half of it, found because the program's run before had it (the run header's `heldFindings`). A run of the same code may not have it: `sonde check` fails no run for it (`check.near`) (38.0)."
+          "description": "Present (true) on a finding of the run's timing alone (`obs.serial`; `obs.pool` always, 38.0) near the threshold it is found at: it saves under twice it (200 ms), or under it and past half of it, found because the program's run before had it (the run header's `heldFindings`). A run of the same code may not have it: `sonde check` fails no run for it (`check.near`) (38.0)."
         }
       },
       "required": [
@@ -2497,7 +2498,7 @@
         },
         "fixes": {
           "type": "array",
-          "description": "With `concurrency` (38.0), unless `atOnce` is `flat`: the client's settings that keep more in flight, twice its most at once. DuckDB's (`http_client_pool_capacity`, `async_threads`; `threads` before 2.0) where its requests are DuckDB's; else each SDK's pool (boto3 `max_pool_connections`, Java `maxConcurrency`, JS `maxSockets`, Go `MaxIdleConnsPerHost`), the run's own first. Absent otherwise.",
+          "description": "With `concurrency` (38.0), unless `atOnce` is `flat`: the client's settings that keep more in flight, twice its most at once. DuckDB's (`http_client_pool_capacity`, `async_threads`; `threads` before 2.0) where its requests are DuckDB's; else each SDK's pool (boto3 `max_pool_connections`, Java `maxConcurrency`, JS `maxSockets`, Go `MaxIdleConnsPerHost`), the run's own first; the fix of an `obs.pool` diagnosis too. Absent otherwise.",
           "items": {
             "$ref": "#/$defs/fix"
           }
