@@ -1645,8 +1645,7 @@ fn fault_error(status: u16, code: &str, message: &str, scenario: &str) -> Respon
     if let Some(ms) = fault::retry_after(status, code) {
         b = b.header("x-amz-retry-after", ms.to_string());
     }
-    b.body(full(Bytes::from(body)))
-        .expect("static response")
+    b.body(full(Bytes::from(body))).expect("static response")
 }
 
 fn full(b: Bytes) -> Out {

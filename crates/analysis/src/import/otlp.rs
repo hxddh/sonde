@@ -372,9 +372,9 @@ fn s3_code(t: &str) -> Option<String> {
         None => last,
         Some(q) if q.ends_with("errorfactory") => last,
         // the Java SDK's modeled exceptions (S3Exception is any of them)
-        Some(q) if q.ends_with(".s3.model") => last
-            .strip_suffix("Exception")
-            .filter(|c| *c != "S3")?,
+        Some(q) if q.ends_with(".s3.model") => {
+            last.strip_suffix("Exception").filter(|c| *c != "S3")?
+        }
         Some(_) => return None,
     };
     let word = last.chars().next().is_some_and(|c| c.is_ascii_uppercase())

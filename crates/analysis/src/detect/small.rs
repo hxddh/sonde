@@ -114,11 +114,11 @@ pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         }
         out.push(
             found
-            .weigh(put_ids.len(), put_saved.len(), total)
-            .saving_of(put_saved)
-            // packed, the same bytes are uploaded in fewer writes
-            .keeping_bytes()
-            .across(put_buckets),
+                .weigh(put_ids.len(), put_saved.len(), total)
+                .saving_of(put_saved)
+                // packed, the same bytes are uploaded in fewer writes
+                .keeping_bytes()
+                .across(put_buckets),
         );
     }
 }

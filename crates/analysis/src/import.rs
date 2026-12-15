@@ -1200,7 +1200,10 @@ mod tests {
         let kinds: Vec<&str> = s.records.iter().map(|r| r.kind.as_str()).collect();
         assert_eq!(
             kinds,
-            ["PutBucketDefaultStorageClass", "GetBucketDefaultStorageClass"]
+            [
+                "PutBucketDefaultStorageClass",
+                "GetBucketDefaultStorageClass"
+            ]
         );
         let ct = r#"{"Records":[
           {"eventTime":"2026-02-06T00:00:01Z","eventSource":"s3.amazonaws.com","eventName":"PutBucketDefaultStorageClass","requestParameters":{"bucketName":"lake","default-storage-class":""}},

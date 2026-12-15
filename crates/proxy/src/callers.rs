@@ -511,7 +511,10 @@ mod tests {
                 "aws-sdk-java/2.58.1 ua/2.1 os/Linux#6.8 lang/java#21 m/D,N cfg/retry-mode#STANDARD",
                 Some("standard"),
             ),
-            ("aws-sdk-go-v2/1.48.0 ua/2.1 os/linux lang/go#1.25 m/E", None),
+            (
+                "aws-sdk-go-v2/1.48.0 ua/2.1 os/linux lang/go#1.25 m/E",
+                None,
+            ),
             ("Boto3/1.44.2 cfg/retry-mode#", None),
             ("object_store/0.14.3", None),
         ] {

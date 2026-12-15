@@ -863,7 +863,12 @@ mod tests {
         );
         let json = serde_json::to_value(&small).unwrap();
         assert_eq!(json["tieringSmall"], 2);
-        assert!(serde_json::to_value(&tiered).unwrap().get("tieringSmall").is_none());
+        assert!(
+            serde_json::to_value(&tiered)
+                .unwrap()
+                .get("tieringSmall")
+                .is_none()
+        );
     }
 
     #[test]

@@ -3163,7 +3163,10 @@ mod tests {
         for k in 0..10u64 {
             let key = format!("k{k}");
             let base = 100 + k as i64 * 10;
-            run.push(boto(fault(put(100 + k * 2, base, &key, 503), "slowdown"), "standard"));
+            run.push(boto(
+                fault(put(100 + k * 2, base, &key, 503), "slowdown"),
+                "standard",
+            ));
             if k < 5 {
                 run.push(boto(put(101 + k * 2, base + 8, &key, 200), "standard"));
             }
@@ -3177,11 +3180,23 @@ mod tests {
         assert_eq!(advice.args["m"].as_ref() as &str, "5");
         let fixes = fixes_for(&advice);
         let python = fixes.iter().find(|f| f.sdk == "python").unwrap();
-        assert!(python.code.contains("\"mode\": \"adaptive\""), "{}", python.code);
+        assert!(
+            python.code.contains("\"mode\": \"adaptive\""),
+            "{}",
+            python.code
+        );
         assert!(!python.code.contains("max_attempts"), "{}", python.code);
-        assert!(t.line().starts_with("10 faults, 5 retried (standard retry mode)"), "{}", t.line());
+        assert!(
+            t.line()
+                .starts_with("10 faults, 5 retried (standard retry mode)"),
+            "{}",
+            t.line()
+        );
         let j = serde_json::to_value(t.verdict()).unwrap();
-        assert_eq!((j["retryMode"].as_str(), j["retriesStopped"].as_str()), (Some("standard"), Some("quota")));
+        assert_eq!(
+            (j["retryMode"].as_str(), j["retriesStopped"].as_str()),
+            (Some("standard"), Some("quota"))
+        );
 
         // none sent again: retries off, and the advice turns them on
         let off: Vec<Record> = run.iter().filter(|r| faulted(r)).cloned().collect();
@@ -3196,7 +3211,13 @@ mod tests {
         for k in 0..4u64 {
             let key = format!("k{k}");
             for a in 0..3u64 {
-                run.push(boto(fault(put(100 + k * 3 + a, 100 + (k * 30 + a * 9) as i64, &key, 503), "slowdown"), "standard"));
+                run.push(boto(
+                    fault(
+                        put(100 + k * 3 + a, 100 + (k * 30 + a * 9) as i64, &key, 503),
+                        "slowdown",
+                    ),
+                    "standard",
+                ));
             }
         }
         let t = judge(&slowdown(), &clean[..4], 0, &run, 0);
@@ -3226,7 +3247,9 @@ mod tests {
         assert_eq!((t.retry_after_ms, t.retry_after_early), (Some(500), 1));
         assert_eq!(t.standing, Standing::Survived, "said, not held against it");
         assert!(
-            t.line().contains("1 retry sent sooner than the 500 ms the store asked for (x-amz-retry-after)"),
+            t.line().contains(
+                "1 retry sent sooner than the 500 ms the store asked for (x-amz-retry-after)"
+            ),
             "{}",
             t.line()
         );
