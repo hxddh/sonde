@@ -420,9 +420,14 @@ fn query_of(q: &str) -> Vec<(String, String)> {
 }
 
 /// The S3 error code an HTTP status most often means, for sources that give
-/// only one of the two.
+/// only one of the two: 400 for a code not known.
 fn status_of(code: &str) -> u16 {
-    match code {
+    known_status(code).unwrap_or(400)
+}
+
+/// The HTTP status of an S3 error code sonde knows (none for another).
+fn known_status(code: &str) -> Option<u16> {
+    Some(match code {
         c if c.starts_with("NoSuch") || c.contains("NotFound") => 404,
         "BucketAlreadyOwnedByYou" | "BucketAlreadyExists" | "OperationAborted" => 409,
         "MethodNotAllowed" => 405,
@@ -436,10 +441,10 @@ fn status_of(code: &str) -> u16 {
         "InternalError" => 500,
         "InvalidRange" => 416,
         "EntityTooLarge" | "EntityTooSmall" | "InvalidArgument" | "InvalidRequest"
-        | "MalformedXML" => 400,
+        | "MalformedXML" | "RequestTimeout" | "BadDigest" | "ExpiredToken" => 400,
         "" => 200,
-        _ => 400,
-    }
+        _ => return None,
+    })
 }
 
 fn record(

@@ -250,9 +250,34 @@ pub(super) fn span_of(
             query.push((name.to_string(), v.to_string()));
         }
     }
+    let http = |v: &str| v.parse::<u16>().ok().filter(|s| (100..=999).contains(s));
+    // what failed: the store's error code, when the span names one (an
+    // exception's type, `NoSuchKey`, `botocore.errorfactory.NoSuchKey`)
+    let exception = span["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["name"].as_str() == Some("exception"))
+        .find_map(|e| {
+            attributes(&e["attributes"])
+                .into_iter()
+                .find(|(k, _)| *k == "exception.type")
+                .map(|(_, v)| v)
+        });
+    let code = get(&["aws.s3.error_code", "error.type"])
+        .map(String::from)
+        .or(exception)
+        .and_then(|t| s3_code(&t));
+    // the HTTP status; else the RPC's (semconv 1.45 `rpc.status_code`,
+    // before it `rpc.response.status_code`), a number or the store's code;
+    // else `error.type` as a number or a code S3 answers with
+    let rpc = get(&["rpc.status_code", "rpc.response.status_code"]);
+    let code = code.or_else(|| rpc.and_then(s3_code));
     let status = get(&["http.response.status_code", "http.status_code"])
-        .and_then(|s| s.parse::<u16>().ok())
-        .filter(|s| (100..=999).contains(s));
+        .and_then(http)
+        .or_else(|| rpc.and_then(http))
+        .or_else(|| get(&["error.type"]).and_then(http))
+        .or_else(|| code.as_deref().and_then(super::known_status));
     // an error span with no status: no answer came (a timeout, the
     // connection lost); else one that said nothing of it is answered
     let error = span["status"]["code"].as_i64() == Some(2)
@@ -311,27 +336,6 @@ pub(super) fn span_of(
     let size = |keys: &[&str]| get(keys).and_then(|v| v.parse::<u64>().ok());
     r.request_bytes = size(&["http.request.body.size", "http.request_content_length"]).into();
     r.response_bytes = size(&["http.response.body.size", "http.response_content_length"]).into();
-    // what failed: the store's error code, when the exception names
-    // one (`NoSuchKey`, `botocore.errorfactory.NoSuchKey`)
-    let exception = span["events"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|e| e["name"].as_str() == Some("exception"))
-        .find_map(|e| {
-            attributes(&e["attributes"])
-                .into_iter()
-                .find(|(k, _)| *k == "exception.type")
-                .map(|(_, v)| v)
-        });
-    let code = get(&["aws.s3.error_code", "error.type"])
-        .map(String::from)
-        .or(exception)
-        .map(|t| t.rsplit(['.', ':', '$']).next().unwrap_or(&t).to_string())
-        .filter(|c| {
-            c.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-                && c.chars().all(|c| c.is_ascii_alphanumeric())
-        });
     match status {
         Some(s) if s >= 300 => {
             if let Some(c) = code {
@@ -349,6 +353,35 @@ pub(super) fn span_of(
         _ => {}
     }
     Some(r)
+}
+
+/// The S3 error code a span's `error.type`, exception type or RPC status
+/// names: the last word of a qualified name (`NoSuchKey` of
+/// `botocore.errorfactory.NoSuchKey`, of the Java SDK's
+/// `software.amazon.awssdk.services.s3.model.NoSuchKeyException`), in
+/// S3's own case (`SlowDown`). None for a class of the language's or the
+/// SDK's own (`java.net.SocketTimeoutException`,
+/// `botocore.exceptions.ReadTimeoutError`: no answer came), a gRPC status
+/// (`UNAVAILABLE`), or `_OTHER`.
+fn s3_code(t: &str) -> Option<String> {
+    let (qualifier, last) = match t.rfind(['.', ':', '$']) {
+        Some(i) => (Some(&t[..i]), &t[i + 1..]),
+        None => (None, t),
+    };
+    let last = match qualifier {
+        None => last,
+        Some(q) if q.ends_with("errorfactory") => last,
+        // the Java SDK's modeled exceptions (S3Exception is any of them)
+        Some(q) if q.ends_with(".s3.model") => last
+            .strip_suffix("Exception")
+            .filter(|c| *c != "S3")?,
+        Some(_) => return None,
+    };
+    let word = last.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        && last.chars().all(|c| c.is_ascii_alphanumeric())
+        && last.chars().any(|c| c.is_ascii_lowercase())
+        && !last.ends_with("Exception");
+    word.then(|| last.to_string())
 }
 
 /// An OTLP JSON file's S3 calls: one document, or one a line (the
@@ -551,6 +584,28 @@ mod tests {
         assert_eq!((r.kind.as_str(), r.method.as_str()), ("PutObject", "PUT"));
         assert_eq!(r.rare().request_id.as_deref(), Some("R1"));
         assert_eq!(r.rare().host_id.as_deref(), Some("H2"));
+    }
+
+    #[test]
+    fn an_s3_code_is_the_stores_word_never_a_class_of_the_language() {
+        for (t, code) in [
+            ("NoSuchKey", Some("NoSuchKey")),
+            ("SlowDown", Some("SlowDown")),
+            ("botocore.errorfactory.NoSuchKey", Some("NoSuchKey")),
+            (
+                "software.amazon.awssdk.services.s3.model.NoSuchKeyException",
+                Some("NoSuchKey"),
+            ),
+            ("software.amazon.awssdk.services.s3.model.S3Exception", None),
+            ("java.net.SocketTimeoutException", None),
+            ("botocore.exceptions.ReadTimeoutError", None),
+            ("botocore.exceptions.ClientError", None),
+            ("UNAVAILABLE", None),
+            ("_OTHER", None),
+            ("503", None),
+        ] {
+            assert_eq!(s3_code(t).as_deref(), code, "{t}");
+        }
     }
 
     #[test]

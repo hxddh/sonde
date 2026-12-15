@@ -346,3 +346,41 @@ fn a_streamed_import_refuses_what_the_import_in_memory_refuses_in_its_words() {
     let run = sonde_analysis::run::RunFile::open(&out).unwrap();
     assert_eq!(run.records.len(), before * 2);
 }
+
+/// Semantic conventions 1.45 (2026): a span may carry no HTTP status, only
+/// the RPC's (`rpc.status_code`, before it `rpc.response.status_code`) or
+/// `error.type`. Each reads as the status and the store's code it says; a
+/// class of the language's (a socket's timeout) as no answer.
+#[test]
+fn a_span_without_an_http_status_reads_the_rpcs_or_its_error_type() {
+    let text = std::fs::read_to_string(sample("otlp-semconv-1.45.json")).unwrap();
+    let i = import::import_counted(&text, "semconv").unwrap();
+    let got: Vec<(String, Option<u16>, Option<String>, bool)> = i
+        .run
+        .records
+        .iter()
+        .map(|r| {
+            (
+                r.key.as_deref().unwrap_or("").to_string(),
+                r.status,
+                r.rare().error_body.clone(),
+                r.rare().transport_error.is_some(),
+            )
+        })
+        .collect();
+    let code = |c: &str| Some(format!("<Error><Code>{c}</Code></Error>"));
+    assert_eq!(
+        got,
+        vec![
+            ("t/a.parquet".into(), Some(200), None, false),
+            // the Java SDK's S3Exception names no code: the RPC's status does
+            ("t/b.parquet".into(), Some(503), None, false),
+            ("t/missing".into(), Some(404), code("NoSuchKey"), false),
+            ("t/c.parquet".into(), None, None, true),
+            ("t/d.parquet".into(), Some(200), None, false),
+            ("t/e.parquet".into(), Some(503), code("SlowDown"), false),
+            ("t/f.parquet".into(), Some(500), None, false),
+            ("t/g.parquet".into(), Some(404), code("NoSuchKey"), false),
+        ]
+    );
+}

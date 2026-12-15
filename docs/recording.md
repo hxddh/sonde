@@ -258,7 +258,10 @@ baseline across imports; a file is a run of its own.
 - A 404 `NoSuchBucket` is an error; a missing key is a lookup.
 - A trace's requests are an AWS SDK's S3 calls, as its OpenTelemetry instrumentation names them: `rpc.system` or the
   stable conventions' `rpc.system.name` `aws-api`, and S3 in `rpc.service`, a qualified `rpc.method` (`S3/GetObject`,
-  `com.amazonaws.s3.GetObject`), the span's name (`S3.GetObject`) or `aws.s3.bucket`. `aws.extended_request_id` is
+  `com.amazonaws.s3.GetObject`), the span's name (`S3.GetObject`) or `aws.s3.bucket`. Its status is
+  `http.response.status_code`, else the RPC's (`rpc.status_code`, semconv 1.45; `rpc.response.status_code` before),
+  else `error.type` (a status, or S3's code: `NoSuchKey`, `botocore.errorfactory.NoSuchKey`); a class of the
+  language's (`java.net.SocketTimeoutException`) is no answer. `aws.extended_request_id` is
   the request's `x-amz-id-2`. Other spans (the program's own, the HTTP client's under a call, other services') are
   counted and left out; a trace of none of S3's says so. Where its `code.*` attributes say, a call's place in the program is its caller, as a recording's.
   OTLP protobuf is not read: export JSON (the Collector's `file` exporter, or `otlphttp` with `encoding: json`).
