@@ -153,7 +153,7 @@
       ]
     },
     "limit": {
-      "description": "What limits the run (34.9.0): `kind` and `share`, whole with `--all` (36.0: whole in every output); null for a run that sent nothing.",
+      "description": "What limits the run (34.9.0): `kind` and `share` (and, 38.0, `atOnce` and `fixes`), whole with `--all` (36.0: whole in every output); null for a run that sent nothing.",
       "anyOf": [
         {
           "$ref": "#/$defs/limit"
@@ -2463,6 +2463,44 @@
         "text": {
           "type": "string",
           "description": "With `--all` (36.0: in every output). Display text, not stable."
+        },
+        "atOnce": {
+          "type": "object",
+          "description": "With `concurrency` (38.0): whether more requests at once got more done, the app's \"More at once, more done?\" read over the run's slices. Absent under 6 slices that sent requests, or of a run recorded before 37.0.",
+          "properties": {
+            "reading": {
+              "type": "string",
+              "enum": [
+                "rises",
+                "flat",
+                "narrow"
+              ],
+              "description": "`rises`: requests a second grew with those in flight (a larger pool should finish sooner, `fixes`); `flat`: from `from` at once they held near `rate` a second (past the client: the store or the network); `narrow`: about `from` at once throughout, too little change to tell."
+            },
+            "from": {
+              "type": "number",
+              "description": "`flat`: from about how many at once requests held; `narrow`: how many at once (the slices' median)."
+            },
+            "rate": {
+              "type": "number",
+              "description": "`flat`: the requests a second they held near."
+            },
+            "slices": {
+              "type": "integer",
+              "description": "The slices it is read of."
+            }
+          },
+          "required": [
+            "reading",
+            "slices"
+          ]
+        },
+        "fixes": {
+          "type": "array",
+          "description": "With `concurrency` (38.0), unless `atOnce` is `flat`: the client's settings that keep more in flight, twice its most at once. DuckDB's (`http_client_pool_capacity`, `async_threads`; `threads` before 2.0) where its requests are DuckDB's; else each SDK's pool (boto3 `max_pool_connections`, Java `maxConcurrency`, JS `maxSockets`, Go `MaxIdleConnsPerHost`), the run's own first. Absent otherwise.",
+          "items": {
+            "$ref": "#/$defs/fix"
+          }
         }
       },
       "required": [

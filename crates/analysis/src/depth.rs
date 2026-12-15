@@ -353,6 +353,13 @@ pub struct Limit {
     pub basis: &'static str,
     pub phrases: Vec<Phrase>,
     pub text: String,
+    /// `concurrency`: whether more at once got more done (38.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_once: Option<crate::pool::AtOnce>,
+    /// `concurrency`, unless more at once did not get more done: the
+    /// client's settings that keep more in flight (38.0).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<crate::fixes::Fix>,
 }
 
 /// A request throttled by the store (or by a trial's fault in its place:
@@ -403,6 +410,8 @@ pub(crate) fn limit(
             basis: DERIVED,
             text: t.en(),
             phrases: vec![t],
+            at_once: None,
+            fixes: Vec::new(),
         });
     };
     let mut parts = Parts {
@@ -443,6 +452,7 @@ pub(crate) fn limit(
     let time = sonde_fmt::duration;
     let n = records.len();
     let mut kind = top;
+    let mut at_once = None;
     let mut phrase = match top {
         "program" => p("limit.program", &[("pct", pct(ms)), ("time", time(ms))]),
         "transfer" => {
@@ -485,6 +495,7 @@ pub(crate) fn limit(
                 )
             } else if queued() {
                 kind = "concurrency";
+                at_once = crate::pool::at_once(profile);
                 p(
                     "limit.concurrency",
                     &[
@@ -505,6 +516,26 @@ pub(crate) fn limit(
         phrase = p("limit.nothing", &[]);
     }
     let mut phrases = vec![phrase];
+    // queued for the client's pool: whether more at once got more done
+    let fixes = match (&at_once, kind) {
+        (_, k) if k != "concurrency" => Vec::new(),
+        (a, _) => crate::pool::fixes(records, a.as_ref(), profile.peak_in_flight),
+    };
+    if let Some(a) = at_once.as_ref().filter(|_| kind == "concurrency") {
+        // 16, 4.5: a tenth only under ten
+        let at = |v: Option<f64>| match v.unwrap_or(0.0) {
+            v if v >= 10.0 => sonde_fmt::count(v.round() as u64),
+            v => sonde_fmt::to_fixed(v, 1).trim_end_matches(".0").to_string(),
+        };
+        phrases.push(match a.reading {
+            "rises" => p("limit.atOnce.rises", &[]),
+            "flat" => p(
+                "limit.atOnce.flat",
+                &[("n", at(a.from)), ("rate", at(a.rate))],
+            ),
+            _ => p("limit.atOnce.narrow", &[("n", at(a.from))]),
+        });
+    }
     // no one limit: the next is said beside it
     let (next, next_ms) = ranked[1];
     let second = (kind != "unknown"
@@ -542,6 +573,8 @@ pub(crate) fn limit(
         basis: DERIVED,
         text: crate::phrase::en(&phrases),
         phrases,
+        at_once: at_once.filter(|_| kind == "concurrency"),
+        fixes,
     })
 }
 
@@ -1355,6 +1388,23 @@ mod tests {
         let l = limit_of(&records, None);
         assert_eq!(l.kind, "concurrency", "{l:?}");
         assert!(l.text.contains("8 requests at once"), "{}", l.text);
+        // queued for its pool: each SDK's larger one (38.0); eight at once
+        // throughout, too little change to tell what more would buy
+        let a = l.at_once.as_ref().unwrap();
+        assert_eq!((a.reading, a.from), ("narrow", Some(8.0)));
+        assert!(l.text.contains("about 8 at once throughout"), "{}", l.text);
+        assert_eq!(l.fixes.len(), 4, "{l:?}");
+        assert!(
+            l.fixes
+                .iter()
+                .any(|f| f.code.contains("max_pool_connections=16"))
+        );
+        // not queued: neither
+        let one: Vec<Record> = (0..30)
+            .map(|i| rec(i + 1, i as i64 * 21, 20.0, Some(18.0)))
+            .collect();
+        let one = limit_of(&one, None);
+        assert!(one.at_once.is_none() && one.fixes.is_empty(), "{one:?}");
     }
 
     #[test]

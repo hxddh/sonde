@@ -714,6 +714,13 @@ pub(super) fn print_summary_of(
     // timed to the second says why it cannot tell on its time line, below)
     if let Some(l) = a.limit.as_ref().filter(|l| l.why != Some("untimed")) {
         say(format!("  {}", paint(&l.text, "1", color)));
+        // queued for the client's pool: what keeps more in flight (38.0)
+        if let Some(f) = l.fixes.first() {
+            say(match &f.setting {
+                Some(s) => format!("  more in flight: {}", s.line()),
+                None => "  more in flight: a larger client pool (each SDK's: `limit.fixes` of show -f json)".into(),
+            });
+        }
     }
     // a run again, against the program's run before: what changed
     let changes = (says == Says::Changes)

@@ -1088,6 +1088,71 @@ async fn every_json_output_is_as_its_schema_says() {
         assert_eq!(shown["tail"]["newConnections"], 5, "{}", shown["tail"]);
         holds("show", &shown);
     }
+    // queued for the client's pool (38.0): more at once got more done, so a
+    // larger pool, the run's SDK first; or it held, and none
+    for (name, rises) in [("rises.sonde", true), ("flat.sonde", false)] {
+        use reqlog::Sink;
+        let path = b.path(name);
+        let header = sonde_analysis::run::RunHeader::new(
+            "adhoc",
+            "http://127.0.0.1:9",
+            "us-east-1",
+            Some("python3 etl.py".into()),
+        );
+        let t0 = chrono::Utc::now();
+        let w = sonde_analysis::run::RunWriter::create(&path, &header).unwrap();
+        let (mut at, mut id) = (0.0, 0u64);
+        // a few waves of 4 and 8 at once, then most of the run at 16: each
+        // as fast (rises), or slower as more are in flight (flat)
+        for (k, waves) in [(4u64, 20), (8, 20), (16, 60)] {
+            let ms = if rises { 50.0 } else { 12.5 * k as f64 };
+            for _ in 0..waves {
+                for _ in 0..k {
+                    id += 1;
+                    let mut r = reqlog::Record {
+                        id,
+                        time: t0 + chrono::Duration::microseconds((at * 1000.0) as i64),
+                        method: "GET".into(),
+                        kind: "GetObject".into(),
+                        bucket: Some("b".into()),
+                        key: Some(format!("k{id}").into()),
+                        status: Some(200),
+                        latency_ms: ms,
+                        ..Default::default()
+                    };
+                    r.first_byte_ms = Some(ms * 0.9).into();
+                    r.lists_mut().request_headers.push(reqlog::Header::new(
+                        "user-agent",
+                        "Boto3/1.44.2 md/Botocore#1.44.2 Botocore/1.44.2",
+                    ));
+                    w.write(&r);
+                }
+                at += ms;
+            }
+        }
+        w.flush().unwrap();
+        drop(w);
+        let shown = b
+            .json(&["show", path.to_str().unwrap(), "-f", "json"], 0)
+            .await;
+        let limit = &shown["limit"];
+        assert_eq!(limit["kind"], "concurrency", "{limit}");
+        if rises {
+            assert_eq!(limit["atOnce"]["reading"], "rises", "{limit}");
+            assert_eq!(limit["fixes"][0]["sdk"], "python", "{limit}");
+            assert!(
+                limit["fixes"][0]["code"]
+                    .as_str()
+                    .unwrap()
+                    .contains("max_pool_connections=32")
+            );
+        } else {
+            assert_eq!(limit["atOnce"]["reading"], "flat", "{limit}");
+            assert!(limit["atOnce"]["rate"].as_f64().is_some_and(|l| l > 0.0), "{limit}");
+            assert!(limit.get("fixes").is_none(), "{limit}");
+        }
+        holds("show", &shown);
+    }
     holds(
         "show",
         &b.json(&["show", s, "--requests", "-f", "json"], 0).await,

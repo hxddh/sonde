@@ -510,6 +510,12 @@ bytes, transfer, throttled, other failures.
 
 - First bytes over many requests about one at a time (under 1.5 in flight): `roundTrips`. With the client at its
   most in flight (4+) half its waiting or more: `concurrency`.
+- `concurrency` (38.0) says whether more at once got more done (`limit.atOnce`, the app's *More at once, more
+  done?* read over 6+ slices): `rises` (a larger pool should finish sooner), `flat` (from about `from` at once
+  requests held near `rate` a second: the store or the network, no fix), `narrow` (about as many throughout: too
+  little change to tell). Unless `flat`, `limit.fixes` give a pool twice the most at once: DuckDB's
+  `http_client_pool_capacity` and `async_threads` (`threads` before 2.0) for DuckDB's requests, else boto3's
+  `max_pool_connections`, Java's `maxConcurrency`, JS's `maxSockets`, Go's `MaxIdleConnsPerHost`, the run's SDK first.
 - Under half the time with another within a tenth: both, `no one limit`.
 - Timed to the second (an import) or no time accounted for: it cannot tell.
 
