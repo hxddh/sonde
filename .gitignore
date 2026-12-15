@@ -10,3 +10,4 @@
 /tools/fix-check/node/node_modules
 /tools/fix-check/java/target
 /tools/fix-check/rust/target
+__pycache__/
