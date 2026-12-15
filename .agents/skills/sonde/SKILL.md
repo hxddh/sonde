@@ -33,7 +33,7 @@ and, run again, says what the change did. JSON on stdout, no prompts.
    `--data-dir` when needed):
 
    ```sh
-   sonde run -e demo -o r-2.sonde --verdict --since /work/r.sonde -- python3 etl.py
+   sonde run -e demo -o r-2.sonde --force --verdict --since /work/r.sonde -- python3 etl.py
    ```
 
 4. Read the result: `sonde show r-2.sonde -f json`, then `since.verdict` (`better`, `same`, `worse`, `unclear`)

@@ -4618,7 +4618,7 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
             v(verify).replace(
                 " --verdict",
                 &format!(
-                    " -o {} --verdict --since {}",
+                    " -o {} --force --verdict --since {}",
                     beside.display(),
                     file.display()
                 )
@@ -4714,7 +4714,8 @@ fn a_run_written_elsewhere_is_in_its_programs_history_and_verify_writes_beside_i
     );
     // (quoted where the shell would need it: a Windows path)
     assert!(
-        verify.contains("job2.sonde --verdict ") || verify.contains("job2.sonde\" --verdict "),
+        verify.contains("job2.sonde --force --verdict ")
+            || verify.contains("job2.sonde\" --force --verdict "),
         "{verify}"
     );
     // again, into the runs folder: the run written elsewhere is the one before
@@ -4730,6 +4731,21 @@ fn a_run_written_elsewhere_is_in_its_programs_history_and_verify_writes_beside_i
     let j: serde_json::Value = serde_json::from_str(&stdout(&shown)).unwrap();
     let previous = j["since"]["previous"].as_str().unwrap_or_default();
     assert!(previous.ends_with("job1.sonde"), "{}", j["since"]);
+    // `verify` run again (an agent retries) writes over the run it wrote,
+    // not refused as a file that is there (38.0: 64)
+    #[cfg(unix)]
+    for _ in 0..2 {
+        let o = Command::new("sh")
+            .args(["-c", verify])
+            .current_dir(t.path())
+            .env("SONDE_CONFIG_DIR", t.path().join("config"))
+            .no_aws(t.path())
+            .output()
+            .unwrap();
+        assert_ne!(o.status.code(), Some(64), "{}", stderr(&o));
+        assert!(out.join("job2.sonde").is_file());
+        assert!(!out.join("job3.sonde").exists());
+    }
 }
 
 /// The demo's store on a port of its own, for as long as the test runs, and

@@ -1118,9 +1118,12 @@ pub(super) fn verify_command(
     if header.tls {
         args.push("--tls".into());
     }
+    // a name free now, and `--force`: the same command run again (an
+    // agent retries) writes over the run it wrote before, not refused 64
+    // as a file that is there (38.0); its run before is `--since`'s, apart
     if let Some(out) = next_beside(s, path) {
         args.push(format!(
-            "-o {}",
+            "-o {} --force",
             sonde_analysis::program::shell_join(&[out.to_string_lossy().into_owned()])
         ));
     }

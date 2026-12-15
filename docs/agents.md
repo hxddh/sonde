@@ -10,17 +10,17 @@ sonde run --demo -o before.sonde -- python3 etl.py   # record (--demo: the built
                                                      #  -e NAME or --url URL for yours)
 sonde show before.sonde -f json                      # read: diagnoses[0] is the change to make
 # make every diagnoses[0].members[].fix (its setting, or its code) at its at[].file:line
-sonde run --verdict -e demo -o before-2.sonde --since before.sonde -- python3 etl.py   # `verify`: exit 0 better,
+sonde run --verdict -e demo -o before-2.sonde --force --since before.sonde -- python3 etl.py   # `verify`: 0 better,
                                                      # 1 worse, 3 the same, 5 not told, 6 the program failed
 sonde show before-2.sonde -f json                    # since.verdict, since.findings[].state: what moved
 ```
 
 One rule: make **every member's fix of `diagnoses[0]`**, each at its own `at[]`, then run `verify` as it is written.
 `verify` is the whole next command: sonde (by its path when no `sonde` is on PATH), the store (`-e demo` is
-`--demo`), `--verdict`, `-o` beside the run, `--since` the run it is of, and `--data-dir` (and `--config-dir` for
-`-e NAME`) when they are not the platform's. A fix out of your reach (the input's layout, another team's service,
-the store's setting): leave it, say it in your report, and act on the next diagnosis; a finding the project keeps on
-purpose goes in `[check] expect` in `sonde.toml`, with why.
+`--demo`), `--verdict`, `-o` beside the run with `--force` (run again, it writes over the run it wrote), `--since` the
+run it is of, and `--data-dir` (and `--config-dir` for `-e NAME`) when they are not the platform's. A fix out of your
+reach (the input's layout, another team's service, the store's setting): leave it, say it in your report, and act on
+the next diagnosis; a finding the project keeps on purpose goes in `[check] expect` in `sonde.toml`, with why.
 
 `run` leaves stdout to the program and prints its summary on stderr; read `show -f json`, not text (text may change
 in any release). `-o` keeps a handle on the run (`sonde runs` and the app list it too); without it, `show` takes the
@@ -54,7 +54,7 @@ From `show -f json` ([schema](schemas/show.schema.json)):
 | `limit` | What limits the run (`kind`: `program`, `firstByte`, `roundTrips`, `concurrency`, `transfer`, `throttled`, `failed`, `unknown`) and its `share` of the run's time: where to look first ([how](cli.md#what-limits-a-run)). |
 | `diagnoses[].savesMs`, `savesCost`, `savesRequests` | What acting on it saves after the diagnoses above it, predicted (`savesMs`: time of the run, attributed; all its findings at once; the diagnoses' savings add up to all of them at once). `--all` adds how it was read: `basis`, `simulated` (`low`–`high`, the run replayed without them), `atOnce` (its requests one after another, counted). |
 | `diagnoses[].identities`, `expected`, `id` | Its findings' identities (the same finding across runs); `expected`: those the project keeps on purpose (`[check] expect` in `sonde.toml`), by identity, each with why: leave them alone, do not "fix" them. `id`: the same diagnosis across runs. |
-| `verify` | The command that records the program again, in `run.cwd`, as it was run (its store, with `--path-style` and `--ca-file` for a `--url`; `--policy`, `--tls`; `-o` beside it; `--verdict`; `--data-dir` and `--config-dir` when not the platform's), with `--fault S` for each scenario of its last trial that did not survive: run it after the change. A secret given as an argument is not kept in the run's file (`…`); `verify` has it as typed only on the machine that recorded the run, and is null elsewhere, said in `verifyMissing`. |
+| `verify` | The command that records the program again, in `run.cwd`, as it was run (its store, with `--path-style` and `--ca-file` for a `--url`; `--policy`, `--tls`; `-o` beside it with `--force`, so run again it writes over its own run; `--verdict`; `--data-dir` and `--config-dir` when not the platform's), with `--fault S` for each scenario of its last trial that did not survive: run it after the change. A secret given as an argument is not kept in the run's file (`…`); `verify` has it as typed only on the machine that recorded the run, and is null elsewhere, said in `verifyMissing`. |
 | `since.findings[].state` | Against the program's run before (or the run `--since RUN` names), by counts: `fixed`, `less`, `more`, `new`, `open` (a `trial` finding: against the program's trial before); joined to a diagnosis by `identity`. A fixed or less one has `savedRequests` (its own requests the run did not send) beside `predicted` (as its plan said it), and `savedText`. The run's time is the run's: `since.change.wallMs`, with `withinNoise` when it moved by no more than the program's runs vary (`noiseMs`, [the band](cli.md#the-fix-loop)): not told from noise, run it again. `since.verdict` says it in a word (`better`, `same`, `worse`, `unclear`), as `run --verdict` exits. `since` is null on a program's first run, and `sinceMissing` says where sonde looked for the run before. |
 | `since.change.commandChanged`, `workloadChanged` | The command changed, or the workload grew or shrank ([when](cli.md#the-fix-loop)): what moved is not counted as a fix. Check the job did the same work. |
 | `since.change.sdkChanged` | The SDK, or the checksum headers it sends, changed ([when](cli.md#the-fix-loop)): a store that refuses a new checksum is failing for that, not the program; `fix` is the setting. |

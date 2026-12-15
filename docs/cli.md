@@ -227,9 +227,9 @@ concentrate: `80% of the slow requests (over 120 ms) are under b/wal/, over 8 Mi
 
 What an agent acts on, not growing with the run ([the fields](agents.md#the-fields),
 [schema](schemas/show.schema.json)): `run`, `summary`, `limit`, `diagnoses`, `since` (null on a first run, with
-`sinceMissing`), `verify` (`-o` under the next name; null with `verifyMissing` for a run from elsewhere whose command
-hides a value), `trials`. No display phrases; times to 0.1 ms, other figures to
-6 significant digits. A trial's run says first that its faults were sonde's.
+`sinceMissing`), `verify` (`-o` under the next name, `--force`: run again, it writes over the run it wrote; null
+with `verifyMissing` for a run from elsewhere whose command hides a value), `trials`. No display phrases; times to
+0.1 ms, other figures to 6 significant digits. A trial's run says first that its faults were sonde's.
 
 `--all` adds `operationsTotal`, `waiting`, `cost`, `month`, `time`, `tail`, `headroom`, `ledger`, `whatIf`,
 `signals`, each diagnosis's `text` and saving's readings, how the run was recorded, `findings` (whole) and every
