@@ -54,7 +54,7 @@ test("a program that ended with findings opens on them, as Stop does; one with n
   await app.waitFor("id:operations");
   expect(app.shows("id:output")).toBe(false);
   // its Output a tab away
-  await app.waitUntil(() => app.enabled("id:run-pane-mode-output"), { timeout: 10000 });
+  await app.waitUntil(() => app.shows("id:run-pane-mode-output"), { timeout: 10000 });
 }, 90000);
 
 test("a program that runs a while is read as it goes: its terminal beside its operations, Stop its primary", async () => {
@@ -85,7 +85,8 @@ test("a program that runs a while is read as it goes: its terminal beside its op
   await app.waitFor("id:run-again", { timeout: 10000 });
   expect(app.shows("id:run-terminal")).toBe(false);
   expect(app.shows("id:output")).toBe(false);
-  expect(app.enabled("id:run-pane-mode-output")).toBe(false);
+  // (and no Output tab: an ended run with no output never has any)
+  expect(app.shows("id:run-pane-mode-output")).toBe(false);
   expect(app.shows("id:run-shape")).toBe(true);
 });
 
@@ -1237,7 +1238,7 @@ test("Stop is to diagnose: the stopped run turns from its terminal to its operat
   expect(app.shows("id:run-terminal")).toBe(false);
   expect(app.shows("id:output")).toBe(false);
   await app.waitFor("text:Stopped before the program ended: a partial run, what it did up to Stop", { timeout: 10000 });
-  await app.waitUntil(() => app.enabled("id:run-pane-mode-output"), { timeout: 10000 });
+  await app.waitUntil(() => app.shows("id:run-pane-mode-output"), { timeout: 10000 });
 }, 90000);
 
 /** A run's text with a line of code named on each request (`x-sonde-caller`): odd ids from one line, even from another. */

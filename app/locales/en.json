@@ -920,7 +920,6 @@
  "byOp.p50": "Median",
  "byOp.few": "~ of fewer than %{n} requests: too few to tell percentiles apart",
  "runs.noRuns": "not a program's run",
- "runs.noOutput": "this run has no output",
  "compare.requests": "Requests",
  "compare.waiting": "Waiting on the store",
  "compare.cost": "Request cost",

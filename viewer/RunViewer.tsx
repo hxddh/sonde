@@ -262,7 +262,8 @@ export function RunViewer(props: { data: SharedRun }) {
           items={[
             ...(props.data.compare ? [{ value: "compare", title: t("viewer.compared"), icon: "git-compare-arrows" as const }] : []),
             { value: "operations", title: t("runs.operations"), icon: "list-filter" as const },
-            { value: "output", title: t("runs.output"), icon: "scroll-text" as const, disabled: !d.lines.length, why: t("runs.noOutput") },
+            // (a run with no output has no Output tab: it never will)
+            ...(d.lines.length ? [{ value: "output", title: t("runs.output"), icon: "scroll-text" as const }] : []),
             { value: "time", title: t("profile.pane"), icon: "chart-pie" as const, disabled: !d.profile },
           ]}
           onChange={(p) => pane.set(p as Pane)}

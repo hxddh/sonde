@@ -522,7 +522,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // dimmed and says why, it does not go (and the others do not move)
   const panes = () => [
     { value: "operations", title: t("runs.operations"), icon: "list-filter" as const },
-    { value: "output", title: t("runs.output"), icon: "scroll-text" as const, disabled: !live() && !hasOutput(), why: t("runs.noOutput") },
+    // (Output where the run has output, or will: a run that ended with none never has any, and has no tab for it)
+    ...(live() || hasOutput() ? [{ value: "output", title: t("runs.output"), icon: "scroll-text" as const }] : []),
     { value: "time", title: t("profile.pane"), icon: "chart-pie" as const },
     { value: "runs", title: t("history.pane"), icon: "clock" as const, disabled: !hasRuns() && !against(), why: t("runs.noRuns") },
   ];

@@ -920,7 +920,6 @@
  "byOp.p50": "中位数",
  "byOp.few": "~ 不足 %{n} 个请求：太少，分位数无法区分",
  "runs.noRuns": "不是程序的运行",
- "runs.noOutput": "这次运行没有输出",
  "compare.requests": "请求",
  "compare.waiting": "等待存储",
  "compare.cost": "请求费用",

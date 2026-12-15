@@ -221,8 +221,10 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
   - a chart's sentence wraps to two lines, the whole of it in its title's popover; a row's name that does not fit its gutter is cut in its middle
     (`axisName`), a path at its start (`tail`); an operation's name in a table is cut in its middle by the text
     itself (`ellipsis-middle`), never at its end.
-- **Nothing appears and goes.** What a place may show has its room from the start: a run's four tabs (Output is
-  dimmed for a run with none, History for a run that has none; neither goes). **History asks "did it work?"**: what
+- **Nothing appears and goes.** What a place may show has its room from the start: a run's tabs (History is
+  dimmed for a run that has none, and does not go; Output is there while the program runs and for a run that has
+  output, and a run that ended with none, which never will, has no Output tab, as macOS and Fluent hide a view that
+  cannot apply). **History asks "did it work?"**: what
   holds the program and whether this run passed (CI), what changed against the run before — or the baseline, or a
   run a link asked for (a replay) — its charts inline, how it stood under faults, then the program's trends where
   there are three runs or more (of two, the comparison says it). There is no page of its own for two runs. The
