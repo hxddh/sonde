@@ -9,7 +9,8 @@
 #   layout    tests/layout.test.tsx: the tour's every stop held to fit
 #   viewer    the web viewer's (viewer/tests/viewer.test.tsx)
 # `ui-tests.sh perf` runs the performance tests alone (100,000 rows loaded and
-# scrolled; a run of 100,000 operations opened and scrolled; CI's nightly run).
+# scrolled; a run of 100,000 operations opened and scrolled; startup, and a still
+# Time pane's work; CI's nightly run).
 set -eu
 cd "$(dirname "$0")/../app"
 tmp="$(mktemp -d)"
