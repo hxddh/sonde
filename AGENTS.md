@@ -4,7 +4,8 @@ For coding agents changing sonde itself. Using sonde from an agent: [docs/agents
 the checks CI runs and the tour: [CONTRIBUTING.md](CONTRIBUTING.md#test).
 
 - **Build into a folder of your own.** `export CARGO_TARGET_DIR=<your folder>/target CARGO_INCREMENTAL=0`, so two
-  sessions never share or overwrite a build. The workspace is large: watch the disk.
+  sessions never share or overwrite a build. The workspace is large and cargo keeps every stale build (30+ GB
+  seen): `scripts/check.sh` says when the folder is past 20 GB; `cargo clean` it then.
 - **One command checks.** `scripts/check.sh quick|app|full`; its last line is `ok` or `failed`.
 - **Never run `nsh test` bare.** It runs the app's tests against your own sonde data. Use `bash scripts/ui-tests.sh`.
 - **Read the lint scripts' last line** (`scripts/lint-*.py`, `scripts/check-locales.py`): `ok` or `failed`.

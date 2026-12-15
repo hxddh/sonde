@@ -42,6 +42,8 @@ python3 scripts/gen-probe-docs.py --check   # docs/probes.md is what the catalog
 # ui (Linux on every change; macOS and Windows nightly and by hand)
 bash scripts/ui-tests.sh                 # the app's tests, headless, with data folders of their own (tests/shell.ts: sh, or cmd.exe on Windows)
 bash scripts/ui-tests.sh layout          # its layout tests alone: the tour's every stop, wide and least, en and zh, held to fit
+bash scripts/ui-tests.sh screens run     # any of its parts, in order: desktop, screens, run, layout, viewer (CI's ui (linux) runs
+                                         # `desktop`, `screens run` and `layout viewer` side by side); `perf` alone is ui-perf's
 # action (then the action itself, with this commit's sonde)
 shellcheck action/*.sh install.sh scripts/release-wait*.sh scripts/changelog-section*.sh scripts/check-stripped*.sh scripts/check.sh && actionlint
 bash action/test.sh                      # the GitHub Action's scripts
