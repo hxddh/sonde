@@ -201,7 +201,9 @@ pub fn no_delete(op: &str) -> NoDelete {
         | "PutBucketAnalyticsConfiguration"
         | "PutBucketMetricsConfiguration"
         | "PutBucketInventoryConfiguration"
-        | "PutBucketIntelligentTieringConfiguration" => Passes,
+        | "PutBucketIntelligentTieringConfiguration"
+        // where a write without a class goes: nothing stored is changed
+        | "PutBucketDefaultStorageClass" => Passes,
         "PutBucketVersioning" | "PutObjectLegalHold" => Document,
         "DeleteObject"
         | "DeleteObjects"

@@ -368,6 +368,7 @@ fn no_delete_has_a_row_for_every_operation() {
         "PutBucketMetricsConfiguration",
         "PutBucketInventoryConfiguration",
         "PutBucketIntelligentTieringConfiguration",
+        "PutBucketDefaultStorageClass",
     ];
     let own = [
         "DeleteObject",
