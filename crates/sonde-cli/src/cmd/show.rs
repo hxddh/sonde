@@ -1053,15 +1053,40 @@ fn of_a_program(command: &str) -> bool {
         && !command.starts_with(sonde_analysis::program::LOGS_OF)
 }
 
-/// Why a program's run has no `verify` (`verifyMissing`): its command came
-/// from elsewhere with a value hidden, and is not known here as typed.
+/// Why a run has no `verify` (`verifyMissing`): a program's run whose
+/// command came from elsewhere with a value hidden, and is not known here as
+/// typed; or a run no command records again (an import, a replay, a run of
+/// no command), with what does instead (38.0: an import's said nothing).
 pub(super) fn verify_missing(
     s: &Sonde,
     header: &sonde_analysis::run::RunHeader,
 ) -> Option<&'static str> {
-    header.command.as_deref().filter(|c| of_a_program(c))?;
+    let Some(command) = header.command.as_deref() else {
+        return Some(NO_COMMAND_WHY);
+    };
+    if command.starts_with(sonde_analysis::program::LOGS_OF) {
+        return Some(LOGS_WHY);
+    }
+    if command.starts_with("imported from ") {
+        return Some(IMPORT_WHY);
+    }
+    if command.starts_with("replay of ") {
+        return Some(REPLAY_WHY);
+    }
+    if !of_a_program(command) {
+        return Some(NO_COMMAND_WHY);
+    }
     sonde_analysis::typed::to_run(&s.paths().runs(), header).err()
 }
+
+/// `verifyMissing` of an import of a file of logs.
+const IMPORT_WHY: &str = "an import is no program's run: record the program with `sonde run -- <command>`, or import the next period's logs (`sonde import FILE`) and compare them with `--since`";
+/// `verifyMissing` of an import of the logs where they are delivered.
+const LOGS_WHY: &str = "an import of the logs where they are delivered: after a change has shipped, the same `sonde import s3://…` reads what arrived since";
+/// `verifyMissing` of a replay.
+const REPLAY_WHY: &str = "a replay: `sonde replay` of the run it replayed sends it again";
+/// `verifyMissing` of a run of no command (`run --listen`).
+const NO_COMMAND_WHY: &str = "the run has no command (`sonde run --listen`): record the program with `sonde run -- <command>`";
 
 /// How a command sonde prints runs sonde: `sonde` when a `sonde` is on
 /// PATH, else this binary by its path (37.0: `sonde` whatever, and a binary

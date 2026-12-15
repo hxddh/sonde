@@ -157,7 +157,7 @@
     },
     "verifyMissing": {
       "type": "string",
-      "description": "Why `verify` is absent for a program's run (36.0), as `show -f json`'s `verifyMissing`: its command was recorded on another machine with a value hidden. Display text, not stable."
+      "description": "Why `verify` is absent, as `show -f json`'s `verifyMissing` (36.0; of every run, 38.0): a program's run whose command was recorded on another machine with a value hidden, an import, a replay, a run of no command. Display text, not stable."
     },
     "noBaseline": {
       "type": "string",

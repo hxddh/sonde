@@ -1065,6 +1065,14 @@ async fn every_json_output_is_as_its_schema_says() {
         assert!(shown["whatIf"].is_null(), "{}", shown["whatIf"]);
         // a log's time is no program's: no time account
         assert!(shown["time"].is_null(), "{}", shown["time"]);
+        // no command records an import again: said, with what does (38.0)
+        assert!(shown["verify"].is_null(), "{shown}");
+        assert!(
+            shown["verifyMissing"]
+                .as_str()
+                .is_some_and(|w| w.contains("sonde run")),
+            "{shown}"
+        );
         holds("show", &shown);
         holds(
             "show",
