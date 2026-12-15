@@ -1,5 +1,5 @@
 # the budget the action job in ci.yml holds its demo run to, on a branch with no baseline kept yet
-# (37.0: with no baseline and no limit, check exits 64)
+# (its next step runs with none: a first run, nothing to check, which passes)
 [check]
 max-requests = 10
 max-errors = 0

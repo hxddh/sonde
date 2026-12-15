@@ -358,6 +358,24 @@ jobs:
           RUN: ${{ steps.sonde.outputs.file }}
           REPORT: ${{ steps.sonde.outputs.report-url }}
         run: test "$PASSED" = true && test -f "$RUN" && test -n "$REPORT"
+      # a first run on a fresh repository: no sonde.toml, no baseline kept (an artifact no run kept, out of any
+      # git checkout, so no merge-base either): it passes, said, with its report, and is kept (38.0: 64, red)
+      - run: mkdir -p "$RUNNER_TEMP/first"
+      - uses: ./
+        id: first
+        with:
+          version: path
+          run: aws s3 ls s3://demo
+          run-args: --demo
+          working-directory: ${{ runner.temp }}/first
+          artifact: sonde-action-first-${{ github.run_id }}-${{ github.run_attempt }}
+          comment: "false"
+      - name: The first run's outputs
+        env:
+          PASSED: ${{ steps.first.outputs.passed }}
+          RUN: ${{ steps.first.outputs.file }}
+          REPORT: ${{ steps.first.outputs.report-url }}
+        run: test "$PASSED" = true && test -f "$RUN" && test -n "$REPORT"
 
   integration:
     # Ceph RGW and RustFS together, every change (their images are pulled, not built)

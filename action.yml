@@ -51,7 +51,7 @@ inputs:
 
 outputs:
   passed:
-    description: "`true` when the run is within its budget and baseline and no trial broke."
+    description: "`true` when the run is within its budget and baseline and no trial broke; and on a first run with nothing to hold it to (`baseline: auto` found none, and sonde.toml has no limit), kept as the baseline."
     value: ${{ steps.check.outputs.passed }}
   file:
     description: The run's file (.sonde).
@@ -109,8 +109,11 @@ runs:
         SONDE_CHECK_ARGS: ${{ inputs.check-args }}
       run: bash "$GITHUB_ACTION_PATH/action/sonde-action.sh" check
 
+    # (the steps below run after a check that could not check the run too:
+    # its report and the program's run are still of use)
     - name: Report
       id: report
+      if: ${{ !cancelled() && steps.record.outputs.file != '' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -121,16 +124,17 @@ runs:
 
     - name: Keep the report
       id: report-upload
-      if: steps.report.outputs.file != ''
+      if: ${{ !cancelled() && steps.report.outputs.file != '' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.artifact }}-report
         path: ${{ steps.report.outputs.file }}
         overwrite: true
 
-    # (a run whose program failed is no baseline: it is in the report, and not kept)
+    # (a run whose program failed is no baseline: it is in the report, and not kept;
+    # one whose check failed is kept, and never fetched: only a run that succeeded is a baseline)
     - name: Keep the run (the baseline of the pull requests that follow)
-      if: steps.record.outputs.exit == '0'
+      if: ${{ !cancelled() && steps.record.outputs.exit == '0' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.artifact }}
@@ -139,6 +143,7 @@ runs:
 
     - name: Comment
       id: comment
+      if: ${{ !cancelled() && steps.record.outputs.file != '' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -151,6 +156,7 @@ runs:
         SONDE_REPORT_URL: ${{ steps.report-upload.outputs.artifact-url }}
         SONDE_PR: ${{ github.event.pull_request.number }}
         SONDE_EXIT: ${{ steps.record.outputs.exit }}
+        SONDE_NOTHING: ${{ steps.check.outputs.nothing }}
         GH_TOKEN: ${{ inputs.github-token }}
         # (whether the token is the workflow's own: its comments are github-actions[bot]'s)
         SONDE_WORKFLOW_TOKEN: ${{ inputs.github-token == github.token }}

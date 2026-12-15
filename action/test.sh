@@ -56,6 +56,8 @@ case "$1" in
     [ -z "${FAKE_EXEC:-}" ] || { shift; SONDE_UNDER=1 "$@" || true; }
     exit "${FAKE_RUN_EXIT:-0}" ;;
   check) printf '%s\n' "${SONDE_REPORT_URL:-}" >"$FAKE/sonde.report-url"
+    # (asked for JSON: its error, as sonde writes it on stdout)
+    case " $* " in *" -f json "*) printf '%s\n' "${FAKE_CHECK_JSON:-}"; exit "${FAKE_CHECK:-0}" ;; esac
     echo "### sonde: within budget ✅"
     [ -z "${FAKE_CHECK_MD:-}" ] || cat "$FAKE_CHECK_MD"
     exit "${FAKE_CHECK:-0}" ;;
@@ -181,9 +183,13 @@ FAKE_FAILED_RUNS="33" FAKE_RUNS="11 22" FAKE_HAS=33 step baseline >"$t/said"
 is "a failed run's artifact is not the baseline" "$(output baseline)" auto
 is "only runs that succeeded are asked for" "$(grep -c -- '--status success' "$t/gh.log")" "$(grep -c '^gh run list' "$t/gh.log")"
 is "the Baseline step reads the config input's sonde.toml, as Check does" "$(awk '/^    - name: Baseline/ { on = 1; next } /^    - name:/ { on = 0 } on && /SONDE_CONFIG: \$\{\{ inputs.config \}\}/ { print 1 }' "$here/../action.yml")" 1
-is "the run is kept as a baseline only when the program succeeded" "$(awk '/^    - name: Keep the run/ { on = 1; next } /^    - name:/ { on = 0 } on && /if: steps.record.outputs.exit == .0./ { print 1 }' "$here/../action.yml")" 1
+is "the run is kept as a baseline only when the program succeeded" "$(awk '/^    - name: Keep the run/ { on = 1; next } /^    - name:/ { on = 0 } on && /if: .*steps.record.outputs.exit == .0./ { print 1 }' "$here/../action.yml")" 1
+# (38.0: after a check that could not check the run too, never only on success())
+for s in "Report" "Keep the report" "Keep the run" "Comment"; do
+  is "the $s step runs unless cancelled" "$(awk -v s="$s" 'index($0, "    - name: " s) == 1 { on = 1; next } /^    - name:/ { on = 0 } on && /if: \$\{\{ !cancelled\(\) && / { print 1 }' "$here/../action.yml")" 1
+done
 FAKE_RUNS="11" step baseline >"$t/said"
-is "none kept: auto (no baseline yet, which a first run passes)" "$(output baseline)" auto
+is "none kept: auto (no baseline yet: held to sonde.toml's limits, else a first run)" "$(output baseline)" auto
 is "none kept: a warning" "$(grep -c '^::warning title=sonde::no baseline' "$t/said")" 1
 # sonde.toml naming a baseline: nothing passed, so it applies
 mkdir -p "$t/proj/sub" && printf '[program]\nname = "x"\n\n[check]  # the gate\r\nbaseline = "base.sonde"\r\n' >"$t/proj/sonde.toml"
@@ -378,6 +384,17 @@ is "no baseline found: none passed, so sonde.toml's applies" "$(grep -c -- --bas
 FAKE_CHECK=1 step check >/dev/null
 is "a check that failed" "$(output passed)" false
 if FAKE_CHECK=64 step check >/dev/null; then is "a check that could not run fails the step" 0 1; fi
+# a first run: no baseline kept yet (auto) and no limit, nothing to check
+nothing='{"error": {"code": "nothing-to-check", "message": "nothing checked", "hint": "sonde check --init"}}'
+GITHUB_BASE_REF="" SONDE_BASELINE=auto FAKE_CHECK=64 FAKE_CHECK_JSON="$nothing" step check >"$t/said"
+is "a first push with nothing to check passes" "$(output passed)" true
+is "said as nothing held" "$(output nothing)" true
+is "it says the run is kept as the baseline, and what holds the next" "$(grep -c '^::notice title=sonde::no baseline yet: this run is kept as the baseline .*sonde check RUN --init' "$t/said")" 1
+GITHUB_BASE_REF=main SONDE_BASELINE=auto FAKE_CHECK=64 FAKE_CHECK_JSON="$nothing" step check >"$t/said"
+is "a pull request with nothing to check passes" "$(output passed)" true
+is "not said kept" "$(grep -c 'kept as the baseline' "$t/said")" 0
+if SONDE_BASELINE=none FAKE_CHECK=64 FAKE_CHECK_JSON="$nothing" step check >/dev/null; then is "baseline: none with nothing to check fails the step" 0 1; fi
+if SONDE_BASELINE=auto FAKE_CHECK=64 FAKE_CHECK_JSON='{"error": {"code": "usage"}}' step check >/dev/null; then is "auto and another mistake fails the step" 0 1; fi
 
 # every step given a path by the inputs (a baseline: baseline/main.sonde)
 # runs where the command does
@@ -426,6 +443,17 @@ is "an app's token (no user): the bot's comment is edited" "$(output url)" "http
 is "the Comment step says whether its token is the workflow's" "$(awk '/^    - name: Comment/ { on = 1; next } /^    - name:/ { on = 0 } on && /SONDE_WORKFLOW_TOKEN: \$\{\{ inputs.github-token == github.token \}\}/ { print 1 }' "$here/../action.yml")" 1
 SONDE_COMMENT=false FAKE_COMMENT=99 step comment
 is "comment: false writes none" "$(output url)" ""
+# a run nothing held: its own comment, which says what holds the next
+rm -f "$t/sonde.check"
+SONDE_NOTHING=true step comment >/dev/null
+is "nothing held: a comment still" "$(output url)" "https://github.test/repos/o/r/issues/7/comments"
+is "it says so" "$(sed -n 2p "$t/body")" "### sonde: no baseline yet"
+is "with the report" "$(grep -c '^\[The report\](https://github.test/artifact/1)' "$t/body")" 1
+is "and how to hold the next" "$(grep -c 'sonde check RUN --init' "$t/body")" 1
+is "check is not asked for markdown" "$([ -f "$t/sonde.check" ] && echo asked || echo not)" not
+GITHUB_STEP_SUMMARY="$t/summary2" FAKE_CHECK=64 step comment >"$t/said"
+is "a check that could not run: no comment" "$(output url)" ""
+is "said" "$(grep -c '^::warning title=sonde::no comment: sonde check could not check the run (exit 64)' "$t/said")" 1
 # the fix and the command that sees it work, folded, reach the pull request as
 # sonde wrote them: fences, backticks, `$` and the line breaks kept
 cat >"$t/check.md" <<'MD'
