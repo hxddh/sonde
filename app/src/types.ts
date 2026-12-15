@@ -946,6 +946,13 @@ export interface Trial {
   backoffMs?: [number, number, number];
   /** Whether the waits differ within one attempt; absent: not said (too few retries to tell). */
   jitter?: boolean;
+  /** The retry mode the SDK's user agent says (`standard`, `adaptive`, `legacy`). */
+  retryMode?: string;
+  /** Why failed requests stopped being sent again, where the requests tell it. */
+  retriesStopped?: "off" | "quota" | "attempts";
+  /** The longest wait an answer asked for (`x-amz-retry-after`, ms), and the retries sent sooner. */
+  retryAfterMs?: number;
+  retryAfterEarly?: number;
   requests: number;
   cleanRequests: number;
   wallMs?: number;

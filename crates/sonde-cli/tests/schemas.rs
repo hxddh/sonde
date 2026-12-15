@@ -889,6 +889,10 @@ async fn every_json_output_is_as_its_schema_says() {
         now.backoff_ms = Some([10.0, 20.0, 40.0]);
         now.jitter = Some(false);
         now.jitter_too_short = true;
+        now.retry_mode = Some("standard".into());
+        now.retries_stopped = Some(trial::RetriesStopped::Quota);
+        now.retry_after_ms = Some(500);
+        now.retry_after_early = 1;
         now.delayed = 1;
         now.left_uploads = 1;
         now.wrote_twice = 1;

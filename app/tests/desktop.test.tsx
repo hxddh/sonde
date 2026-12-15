@@ -526,6 +526,10 @@ test("a trial reads as figures (the faults and retries, the wait, the load), and
   expect(trialText({ ...unsaid, standing: "degraded", faults: 3, retried: 1, notRetryable: 2, lostWrites: 1, delayed: 40, wallMs: 4200, cleanWallMs: 900, requests: 64 })).toBe(
     nb("3 faults, 1 retried · 2 no retry was owed for · 40 requests held back · took 4.20 s (clean run: 900 ms)"),
   );
+  // the SDK's retry mode, and retries sent sooner than the store's x-amz-retry-after asked
+  expect(trialText({ ...unsaid, standing: "survived", faults: 2, retried: 2, retryMode: "standard", retryAfterMs: 500, retryAfterEarly: 1, requests: 64 })).toBe(
+    nb("2 faults, all retried · standard retry mode · 1 sent again sooner than the 500 ms the store asked for"),
+  );
 });
 
 test("a trial is followed scenario by scenario: waiting, running, done with its standing", async () => {

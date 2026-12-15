@@ -458,6 +458,22 @@
           "type": "boolean",
           "description": "Present (true) when the waits are too short to say whether they are jittered."
         },
+        "retryMode": {
+          "type": "string",
+          "description": "The retry mode the program's SDK says in its user agent (`cfg/retry-mode#standard`), lower case: `standard`, `adaptive`, `legacy`. Absent when it does not say (38.0)."
+        },
+        "retriesStopped": {
+          "enum": ["off", "quota", "attempts"],
+          "description": "Why failed requests stopped being sent again, where the requests tell it: `off` (none was), `quota` (the first were and, partway through, nearly none after: an SDK's retry quota ran out), `attempts` (each given up after the same number of attempts). Absent otherwise (38.0)."
+        },
+        "retryAfterMs": {
+          "type": "integer",
+          "description": "The longest wait a failure's answer asked for in `x-amz-retry-after`, in milliseconds: sonde asks for 500 on each 503 SlowDown and 429 it answers (38.0)."
+        },
+        "retryAfterEarly": {
+          "type": "integer",
+          "description": "Retries sent sooner than their answer's `x-amz-retry-after` asked, within one sender. Absent when none (38.0)."
+        },
         "requests": {
           "type": "integer",
           "description": "Requests under the scenario."

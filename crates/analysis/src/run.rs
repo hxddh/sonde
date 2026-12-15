@@ -1390,6 +1390,8 @@ pub fn read_by_analysis(name: &str) -> bool {
         "x-amz-rename-source",
         // where an object was stored: the class asked for, or named back
         "x-amz-storage-class",
+        // the wait a throttling answer asked for, which a trial holds a retry to
+        "x-amz-retry-after",
         // which call and attempt (D-387): what pairs a retry, as the app reads it
         CALL_HEADER,
         "amz-sdk-request",
