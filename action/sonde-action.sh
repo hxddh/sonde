@@ -339,6 +339,12 @@ none_found() {
 # Whether the project's sonde.toml (`config`, else found from here up) has
 # a `baseline` in its `[check]`.
 toml_names_baseline() {
+  toml_baseline >/dev/null
+}
+
+# The project's sonde.toml's `[check] baseline` (`config`, else the
+# sonde.toml found from here up), unquoted: none when it has none.
+toml_baseline() {
   local file="${SONDE_CONFIG:-}" dir="$PWD"
   while [ -z "$file" ]; do
     if [ -f "$dir/sonde.toml" ]; then
@@ -353,8 +359,15 @@ toml_names_baseline() {
   awk '
     { sub(/\r$/, "") }
     /^[ \t]*\[/ { t = $0; sub(/#.*/, "", t); gsub(/[][ \t]/, "", t); next }
-    t == "check" && /^[ \t]*baseline[ \t]*=/ { found = 1 }
-    END { exit !found }
+    t == "check" && /^[ \t]*baseline[ \t]*=/ {
+      v = $0
+      sub(/^[ \t]*baseline[ \t]*=[ \t]*/, "", v)
+      if (v ~ /^"/) { sub(/^"/, "", v); sub(/".*/, "", v) }
+      else if (v ~ /^\047/) { sub(/^\047/, "", v); sub(/\047.*/, "", v) }
+      else { sub(/[ \t]*#.*/, "", v); sub(/[ \t]+$/, "", v) }
+      found = 1
+    }
+    END { if (found) print v; exit !found }
   ' "$file"
 }
 
@@ -368,7 +381,8 @@ check_args() {
 }
 
 # Annotations on the run and the diff; whether it passed. A first run, with
-# no baseline kept yet (`auto` found none) and no limit in sonde.toml, has
+# no baseline kept yet (`auto`, the step's or sonde.toml's, found none) and
+# no limit in sonde.toml, has
 # nothing to hold it to (`sonde check` exits 64, `nothing-to-check`): it
 # passes, said, and a push's run is kept as the baseline of the runs that
 # follow (38.0: it failed, nothing was kept, and every push failed again).
@@ -381,7 +395,7 @@ check() {
     0) out passed true ;;
     1) out passed false ;;
     *)
-      if [ "$status" = 64 ] && [ "${SONDE_BASELINE:-}" = auto ] && nothing_to_check; then
+      if [ "$status" = 64 ] && baseline_is_auto && nothing_to_check; then
         out passed true
         out nothing true
         if [ -z "${GITHUB_BASE_REF:-}" ]; then
@@ -393,6 +407,16 @@ check() {
       fi
       fail "sonde check could not check the run (exit $status)"
       ;;
+  esac
+}
+
+# Whether the baseline `sonde check` takes is `auto`: the step's, else
+# (none passed) sonde.toml's `[check] baseline = "auto"`.
+baseline_is_auto() {
+  case "${SONDE_BASELINE:-}" in
+    auto) return 0 ;;
+    "") [ "$(toml_baseline 2>/dev/null)" = auto ] ;;
+    *) return 1 ;;
   esac
 }
 

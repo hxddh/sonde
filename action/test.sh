@@ -395,6 +395,16 @@ is "a pull request with nothing to check passes" "$(output passed)" true
 is "not said kept" "$(grep -c 'kept as the baseline' "$t/said")" 0
 if SONDE_BASELINE=none FAKE_CHECK=64 FAKE_CHECK_JSON="$nothing" step check >/dev/null; then is "baseline: none with nothing to check fails the step" 0 1; fi
 if SONDE_BASELINE=auto FAKE_CHECK=64 FAKE_CHECK_JSON='{"error": {"code": "usage"}}' step check >/dev/null; then is "auto and another mistake fails the step" 0 1; fi
+# sonde.toml's `baseline = "auto"` with none found: no baseline passed, the
+# same first run (38.0's review: it failed, exit 64)
+printf '[check]  # the gate\nbaseline = "auto"  # kept by CI\n' >"$t/proj/auto.toml"
+SONDE_CONFIG="$t/proj/auto.toml" GITHUB_BASE_REF="" SONDE_BASELINE="" FAKE_CHECK=64 FAKE_CHECK_JSON="$nothing" step check >"$t/said"
+is "sonde.toml's auto with nothing to check passes" "$(output passed)" true
+is "and is said as nothing held" "$(output nothing)" true
+printf "[check]\nbaseline = 'base.sonde'\n" >"$t/proj/named-run.toml"
+if SONDE_CONFIG="$t/proj/named-run.toml" SONDE_BASELINE="" FAKE_CHECK=64 FAKE_CHECK_JSON="$nothing" step check >/dev/null; then is "sonde.toml naming a run with nothing to check fails the step" 0 1; fi
+printf '[check]\nbaseline = "none"\n' >"$t/proj/none.toml"
+if SONDE_CONFIG="$t/proj/none.toml" SONDE_BASELINE="" FAKE_CHECK=64 FAKE_CHECK_JSON="$nothing" step check >/dev/null; then is "sonde.toml's none with nothing to check fails the step" 0 1; fi
 
 # every step given a path by the inputs (a baseline: baseline/main.sonde)
 # runs where the command does
