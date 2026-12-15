@@ -1148,7 +1148,10 @@ async fn every_json_output_is_as_its_schema_says() {
             );
         } else {
             assert_eq!(limit["atOnce"]["reading"], "flat", "{limit}");
-            assert!(limit["atOnce"]["rate"].as_f64().is_some_and(|l| l > 0.0), "{limit}");
+            assert!(
+                limit["atOnce"]["rate"].as_f64().is_some_and(|l| l > 0.0),
+                "{limit}"
+            );
             assert!(limit.get("fixes").is_none(), "{limit}");
         }
         holds("show", &shown);
