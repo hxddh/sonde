@@ -101,6 +101,15 @@ pub struct DuReport {
     /// credentials may not list versions): their zeros are then "not
     /// counted", not "none". `None`: they were counted.
     pub versions_unknown: Option<String>,
+    /// Current objects in INTELLIGENT_TIERING under 128 KiB: never moved to
+    /// a cheaper tier (and never charged monitoring), Standard's price for
+    /// good (38.0).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tiering_small: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl DuReport {
@@ -160,6 +169,11 @@ pub struct Accumulator {
     pub prefixes: BTreeMap<String, Slice>,
     pub bands: Vec<SizeBand>,
     pub months: BTreeMap<String, Agg>,
+    /// Versions in INTELLIGENT_TIERING of 128 KiB or more (monitored, each
+    /// charged [`crate::config::IT_MONITORING_PER_1000`]), and current ones
+    /// under it (never tiered).
+    pub tiering_monitored: u64,
+    pub tiering_small: u64,
 }
 
 impl Accumulator {
@@ -193,6 +207,13 @@ impl Accumulator {
             self.months.entry(month.to_string()).or_default().add(size);
         }
         let class = class.unwrap_or("STANDARD").to_string();
+        if class == "INTELLIGENT_TIERING" {
+            if size >= crate::config::IT_MONITORED_MIN {
+                self.tiering_monitored += 1;
+            } else if current {
+                self.tiering_small += 1;
+            }
+        }
         let top = self.top(key);
         let c = self.classes.entry(class.clone()).or_insert_with(|| Slice {
             name: class,
@@ -255,7 +276,13 @@ impl Accumulator {
                 c.total_bytes() as f64 / GIB as f64 * s.storage_price_for(endpoint, Some(&c.name))
             })
             .sum::<f64>()
-            + multipart.bytes as f64 / GIB as f64 * s.storage_price_for(endpoint, None);
+            + multipart.bytes as f64 / GIB as f64 * s.storage_price_for(endpoint, None)
+            // Intelligent-Tiering's monitoring, where its storage is charged
+            + if s.storage_price_for(endpoint, Some("INTELLIGENT_TIERING")) > 0.0 {
+                self.tiering_monitored as f64 / 1000.0 * crate::config::IT_MONITORING_PER_1000
+            } else {
+                0.0
+            };
         let total_bytes = self.current.bytes + self.noncurrent.bytes + multipart.bytes;
         let mut r = DuReport {
             endpoint: endpoint.into(),
@@ -286,6 +313,7 @@ impl Accumulator {
             scanned_at: sonde_fmt::clock::now().to_rfc3339(),
             requests,
             versions_unknown: None,
+            tiering_small: self.tiering_small,
         };
         r.say_findings();
         r
@@ -434,6 +462,17 @@ pub fn findings_text(r: &DuReport) -> Vec<Vec<Phrase>> {
         f.push((
             0,
             vec![ph!("du.small", pct = format!("{:.0}", pct(small, objects)))],
+        ));
+    }
+    if r.tiering_small > 0 {
+        f.push((
+            0,
+            vec![ph!(
+                "du.tieringSmall",
+                n = r.tiering_small,
+                s = if r.tiering_small == 1 { "" } else { "s" },
+                are = if r.tiering_small == 1 { "is" } else { "are" }
+            )],
         ));
     }
     f.sort_by_key(|x| std::cmp::Reverse(x.0));
@@ -779,6 +818,52 @@ mod tests {
             r.total_bytes
         );
         assert!(to_csv(&r).lines().count() == 4);
+    }
+
+    /// Intelligent-Tiering: priced as Standard (its Frequent Access tier),
+    /// its monitoring charged for each object of 128 KiB or more, and its
+    /// objects under that said: never tiered down.
+    #[test]
+    fn intelligent_tiering_is_monitored_from_128_kib_and_small_objects_are_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Sonde::open(crate::Paths::rooted(dir.path())).unwrap();
+        let cost = |objects: &[(u64, &str)]| {
+            let mut a = Accumulator::new("");
+            for (i, (size, class)) in objects.iter().enumerate() {
+                a.object(&format!("k{i}"), *size, Some(class), true, None);
+            }
+            a.finish(&s, "e", "b", "ListObjectsV2", Agg::default(), 1)
+        };
+        let standard = cost(&[(GIB, "STANDARD")]);
+        let tiered = cost(&[(GIB, "INTELLIGENT_TIERING")]);
+        // 0.023 a GiB, and 0.0025 for a thousand objects monitored
+        assert!((standard.cost_per_month - 0.023).abs() < 1e-12);
+        assert!(
+            (tiered.cost_per_month - (0.023 + 0.0025 / 1000.0)).abs() < 1e-12,
+            "{}",
+            tiered.cost_per_month
+        );
+        assert_eq!(tiered.tiering_small, 0);
+        // under 128 KiB: not monitored, never tiered, said
+        let small = cost(&[
+            (128 * KIB - 1, "INTELLIGENT_TIERING"),
+            (KIB, "INTELLIGENT_TIERING"),
+            (KIB, "STANDARD"),
+        ]);
+        let bytes = (128 * KIB - 1 + 2 * KIB) as f64 / GIB as f64;
+        assert!((small.cost_per_month - bytes * 0.023).abs() < 1e-12);
+        assert_eq!(small.tiering_small, 2);
+        assert!(
+            small
+                .findings
+                .iter()
+                .any(|f| f.starts_with("2 objects in INTELLIGENT_TIERING are under 128 KiB")),
+            "{:?}",
+            small.findings
+        );
+        let json = serde_json::to_value(&small).unwrap();
+        assert_eq!(json["tieringSmall"], 2);
+        assert!(serde_json::to_value(&tiered).unwrap().get("tieringSmall").is_none());
     }
 
     #[test]

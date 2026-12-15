@@ -228,7 +228,11 @@ fn usd() -> String {
 
 /// AWS's storage prices of the classes other than Standard, per
 /// GiB-month (us-east-1). Standard, and a class not listed, is
-/// [`Prices::default_per_gib_month`].
+/// [`Prices::default_per_gib_month`]; so is INTELLIGENT_TIERING, at its
+/// Frequent Access tier's, which is Standard's (the AWS Price List,
+/// us-east-1, 2026-12-14): an object's tier a listing does not say, and an
+/// object under 128 KiB never leaves that tier. Its monitoring is
+/// [`IT_MONITORING_PER_1000`].
 pub const CLASS_PRICES: &[(&str, f64)] = &[
     ("STANDARD_IA", 0.0125),
     ("ONEZONE_IA", 0.01),
@@ -237,6 +241,15 @@ pub const CLASS_PRICES: &[(&str, f64)] = &[
     ("DEEP_ARCHIVE", 0.00099),
     ("EXPRESS_ONEZONE", 0.11),
 ];
+
+/// Intelligent-Tiering's monitoring and automation, per 1,000 objects a
+/// month (us-east-1, the AWS Price List of 2026-12-14): charged for each
+/// object of [`IT_MONITORED_MIN`] or more, none for a smaller one.
+pub const IT_MONITORING_PER_1000: f64 = 0.0025;
+
+/// The least size Intelligent-Tiering monitors and moves between tiers:
+/// an object under 128 KiB stays in Frequent Access, unmonitored.
+pub const IT_MONITORED_MIN: u64 = 128 * 1024;
 
 impl Default for Prices {
     fn default() -> Self {
@@ -442,6 +455,11 @@ credentials = { kind = "profile", name = "prod" }
         assert_eq!(c.settings.prices.per_gib_month(Some("STANDARD")), 0.02);
         assert_eq!(c.settings.prices.per_gib_month(Some("NEW_CLASS")), 0.02);
         assert_eq!(c.settings.prices.per_gib_month(Some("GLACIER")), 0.0036);
+        // Intelligent-Tiering's Frequent Access tier is Standard's price
+        assert_eq!(
+            c.settings.prices.per_gib_month(Some("INTELLIGENT_TIERING")),
+            0.02
+        );
         assert_eq!(
             c.endpoints[1].credentials,
             CredentialSource::Profile {

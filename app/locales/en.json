@@ -1704,6 +1704,7 @@
  "core.du.prefix": "Prefix %{prefix} holds %{pct}% of the bytes (%{size}).",
  "core.du.class": "Storage class %{class} holds %{pct}% of the stored versions' bytes.",
  "core.du.small": "%{pct}% of objects are under 128 KiB: request costs dominate, and IA classes bill each as 128 KiB.",
+ "core.du.tieringSmall": "%{n} object%{s} in INTELLIGENT_TIERING %{are} under 128 KiB: Intelligent-Tiering never moves such an object to a cheaper tier (nor charges it monitoring), so each costs Standard's price for good.",
  "core.progress.versions": "%{n} versions, %{markers} delete markers",
  "core.progress.objects": "%{n} objects",
  "core.job.du": "Size of %{bucket}/%{prefix}",

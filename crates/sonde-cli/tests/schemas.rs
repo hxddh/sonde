@@ -663,8 +663,8 @@ async fn store() -> MiniS3 {
     store
 }
 
-/// A store that lists one object and no uploads, and refuses everything
-/// else, its versions too (403, with the ids and the body S3 sends): its URL.
+/// A store that lists one object (small, in Intelligent-Tiering) and no
+/// uploads, and refuses everything else, its versions too (403, with the ids and the body S3 sends): its URL.
 async fn refusing() -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -690,7 +690,7 @@ async fn refusing() -> String {
                 } else if line.starts_with("GET") && line.contains("list-type=2") {
                     (
                         "200 OK",
-                        "<ListBucketResult><Name>b</Name><KeyCount>1</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>logs/a.json</Key><LastModified>2026-03-01T00:00:00.000Z</LastModified><ETag>\"e\"</ETag><Size>2048</Size><StorageClass>STANDARD</StorageClass></Contents></ListBucketResult>",
+                        "<ListBucketResult><Name>b</Name><KeyCount>1</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>logs/a.json</Key><LastModified>2026-03-01T00:00:00.000Z</LastModified><ETag>\"e\"</ETag><Size>2048</Size><StorageClass>INTELLIGENT_TIERING</StorageClass></Contents></ListBucketResult>",
                     )
                 } else {
                     (
@@ -2303,6 +2303,8 @@ async fn every_json_output_is_as_its_schema_says() {
         .json(&["bucket", "size", "-e", "x", "-b", "b", "-f", "json"], 0)
         .await;
     assert!(listed["versionsUnknown"].is_string(), "{listed}");
+    // its one object small in Intelligent-Tiering: never tiered, said
+    assert_eq!(listed["tieringSmall"], 1, "{listed}");
     holds("bucket-size", &listed);
     let probed = b
         .json(

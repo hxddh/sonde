@@ -137,6 +137,10 @@
         "null"
       ],
       "description": "Why versions were not counted: their zeros are not \"none\"."
+    },
+    "tieringSmall": {
+      "type": "integer",
+      "description": "Current objects in INTELLIGENT_TIERING under 128 KiB: never moved to a cheaper tier nor charged monitoring, so Standard's price for good. Absent when 0 (38.0)."
     }
   },
   "required": [

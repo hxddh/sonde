@@ -1704,6 +1704,7 @@
  "core.du.prefix": "前缀 %{prefix} 占了 %{pct}% 的字节 (%{size})。",
  "core.du.class": "存储类别 %{class} 占了所存版本字节的 %{pct}%。",
  "core.du.small": "%{pct}% 的对象小于 128 KiB：请求费用占主要部分，而且 IA 类别会把每个对象按 128 KiB 计费。",
+ "core.du.tieringSmall": "INTELLIGENT_TIERING 中有 %{n} 个对象小于 128 KiB：智能分层从不把这样的对象移到更便宜的层（也不收监控费），所以每个都一直按 Standard 的价格计费。",
  "core.progress.versions": "%{n} 个版本，%{markers} 个删除标记",
  "core.progress.objects": "%{n} 个对象",
  "core.job.du": "大小：%{bucket}/%{prefix}",

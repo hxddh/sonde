@@ -49,7 +49,8 @@ theme = "system"            # system, light, dark
 language = "auto"           # auto, en, zh
 
 [settings.prices]           # for multipart, capacity and request costs
-default-per-gib-month = 0.023  # storage: S3 Standard's (other AWS classes at AWS's list prices)
+default-per-gib-month = 0.023  # storage: S3 Standard's, and Intelligent-Tiering's (other AWS classes at AWS's
+                               # list prices; Intelligent-Tiering adds its monitoring, $0.0025 per 1,000 objects of 128 KiB or more)
 currency = "USD"
 per-1000-writes = 0.005     # PUT, COPY, POST, LIST
 per-1000-reads = 0.0004     # GET, HEAD and the rest (DELETE is free)
