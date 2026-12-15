@@ -8,7 +8,7 @@ import { laidOutAtOwnSize } from "../ui/windows";
 import { sectionLabel } from "../labels";
 import { SETTINGS_TABS, type SettingsTab, settingsTab } from "../store";
 import { Icon, type IconName } from "../ui/icon";
-import { ListRow, Segmented, TEXT, windowFace } from "../ui/kit";
+import { ListRow, Segmented, TEXT, WIDTH, windowFace } from "../ui/kit";
 import { Toaster } from "../ui/toast";
 import { Endpoints } from "./Endpoints";
 import { SettingsScreen } from "./Settings";
@@ -28,7 +28,7 @@ export function SettingsBody() {
           <Segmented testID="tab" value={settingsTab()} items={SETTINGS_TABS.map((s) => ({ value: s, title: sectionLabel(s), icon: TAB_ICON[s] }))} onChange={(s) => settingsTab.set(s as SettingsTab)} />
         </View>
       ) : (
-        <View testID="settings-tabs" class="w-48 shrink-0 gap-0.5 border-r border-border bg-sidebar p-2">
+        <View testID="settings-tabs" class={`${WIDTH.settingsPages} shrink-0 gap-1 border-r border-border bg-sidebar p-2`}>
           {SETTINGS_TABS.map((s) => (
             <ListRow testID={`tab-${s}`} label={sectionLabel(s)} selected={settingsTab() === s} onPress={() => settingsTab.set(s)}>
               <Icon name={TAB_ICON[s]} tint={settingsTab() === s ? "foreground" : "muted-foreground"} />

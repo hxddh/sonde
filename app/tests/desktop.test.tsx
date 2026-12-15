@@ -1268,7 +1268,7 @@ test("failures mostly in one burst narrower than their spread are named: how man
   expect(burstOf([0, 1, 0, 3, 9, 2, 0, 1], 0, 7)).toEqual({ from: 3, to: 5, n: 14 });
   const sig = (series: number[]) => ({ binMs: 10, startMs: 0, statuses: [{ status: 503, code: "SlowDown", count: 16, injected: 0, firstMs: 0, lastMs: 0 }], errors: { series, retries: series.map(() => 0), count: 16, counts: { injected: 0 } } }) as unknown as Signals;
   // 14 of 16 within 30 ms from +30 ms
-  expect(failuresSaid(sig([0, 1, 0, 3, 9, 2, 0, 1]))).toContain("14 of them within 30 ms from +30 ms");
+  expect(failuresSaid(sig([0, 1, 0, 3, 9, 2, 0, 1]))).toContain(nb("14 of them within 30 ms from +30 ms"));
   // spread evenly: no burst to name
   expect(failuresSaid(sig([2, 2, 2, 2, 2, 2, 2, 2]))).not.toContain("of them within");
 });
@@ -1397,7 +1397,7 @@ test("which prefixes were slow or failed: the slowest cell, then the failures an
     ],
   } as never;
   const said = prefixLatencySaid(p);
-  expect(said).toContain("Slowest under db/wal/ at +100 ms (p95 340 ms)");
+  expect(said).toContain(nb("Slowest under db/wal/ at +100 ms (p95 340 ms)"));
   expect(said).toContain("8 failed, 75% of them under db/wal/");
   expect(said).toContain("the store throttled 6");
   // its ramp a decade at least, as logs; its legend the ramp's ends and both rings

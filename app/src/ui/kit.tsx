@@ -430,6 +430,8 @@ export const WIDTH = {
   switcher: "max-w-60",
   switcherTight: "max-w-48",
   search: "w-44",
+  /** Settings' list of its pages, down the left (Windows, Linux) */
+  settingsPages: "w-48",
   pill: "max-w-[200px]",
 } as const;
 /** Surfaces and regions with a size of their own, each named once: the
