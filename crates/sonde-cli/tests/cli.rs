@@ -646,7 +646,9 @@ fn a_shared_page_of_two_runs_is_their_comparison() {
         assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
         let html = std::fs::read_to_string(&page).unwrap();
         // one file: the viewer and the run, the run before it compared first
-        assert!(html.contains("id=\"nsh-params\">{\"compare\":{\"change\":"));
+        // (gzipped in base64, 38.0)
+        let doc = sonde_analysis::share::page_document(html.as_bytes()).unwrap();
+        assert!(doc.starts_with(b"{\"compare\":{\"change\":"));
         assert!(!html.contains("<\\/script") && html.matches("</script>").count() >= 3);
     }
     // two runs or a baseline, not both

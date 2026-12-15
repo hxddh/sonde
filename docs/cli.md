@@ -330,7 +330,8 @@ hxddh/sonde@vN` at this major. JSON: [check-init](schemas/check-init.schema.json
 `sonde share [[BEFORE] FILE] [--baseline FILE|auto|URL] [-o FILE [--force]] [--redact]` writes one HTML file
 (default `./<run>.html`; refused when there unless `--force`, as every `-o` file is): the app's views,
 read-only (figures, findings, operations, output, every chart, a request in full). Nothing is fetched; it opens from
-a disk. It holds what the run holds: share it as you would the run. Titled by the program.
+a disk. It holds what the run holds, gzipped (a 300k-request run: 30 MB, not 290 MB; the browser unpacks it): share
+it as you would the run. Titled by the program.
 
 - Two runs, or `--baseline` (as `check` takes it): it opens on what changed, as the app's Compare.
 - `--redact`: bucket and key names become tokens; only the headers analysis reads are kept; bodies, URLs, request

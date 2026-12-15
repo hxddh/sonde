@@ -324,32 +324,6 @@ pub fn write_run_json(
     Ok(())
 }
 
-/// What a JSON document is written through inside the page's `<script>`:
-/// every `<` becomes `\u003c` (the same text to JSON: JSON has `<` only in
-/// strings), so no string in it opens a comment or closes the script.
-struct InScript<W: Write> {
-    out: W,
-}
-
-impl<W: Write> Write for InScript<W> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let mut from = 0;
-        for (i, &b) in buf.iter().enumerate() {
-            if b == b'<' {
-                self.out.write_all(&buf[from..i])?;
-                self.out.write_all(b"\\u003c")?;
-                from = i + 1;
-            }
-        }
-        self.out.write_all(&buf[from..])?;
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.out.flush()
-    }
-}
-
 /// Text for the page's markup: `&`, `<`, `>` and `"` escaped.
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -405,6 +379,14 @@ const BOOT: &str = r#"(async () => {
     if (how !== "g") return raw;
     return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
   };
+  // the run's document, gzipped: the viewer's parameters, set before it starts
+  const run = document.getElementById("sonde-run");
+  if (run) {
+    const b64 = run.textContent;
+    const raw = Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    document.getElementById("nsh-params").textContent = await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    run.remove();
+  }
   const urls = {};
   const text = {};
   for (const [p, f] of Object.entries(files)) {
@@ -519,12 +501,17 @@ pub fn write_page(
     let mut out = std::io::BufWriter::new(out);
     write!(
         out,
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<title>{} · sonde</title>\n<meta name=\"color-scheme\" content=\"light dark\">\n{style}\n</head>\n<body>\n<div id=\"app\"></div>\n<div id=\"status\" role=\"status\" aria-live=\"polite\"><div class=\"spinner\" aria-label=\"Loading\"></div></div>\n<noscript><div id=\"nojs\">This page needs JavaScript.</div></noscript>\n{app}\n<script type=\"application/json\" id=\"nsh-params\">",
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<title>{} · sonde</title>\n<meta name=\"color-scheme\" content=\"light dark\">\n{style}\n</head>\n<body>\n<div id=\"app\"></div>\n<div id=\"status\" role=\"status\" aria-live=\"polite\"><div class=\"spinner\" aria-label=\"Loading\"></div></div>\n<noscript><div id=\"nojs\">This page needs JavaScript.</div></noscript>\n{app}\n<script type=\"application/json\" id=\"nsh-params\"></script>\n<script type=\"text/plain\" id=\"{RUN_ID}\">",
         esc(&title)
     )?;
+    // the run's document gzipped, in base64 (no `<` in it): the page
+    // decompresses it into `nsh-params` before the viewer starts (38.0: a
+    // 300k-request run's document was 285 MB as it was; a page of an
+    // earlier sonde, its own viewer in it, still opens as it did)
     {
-        let mut inside = InScript { out: &mut out };
-        write_run_json(s, full, prices, compared, &mut inside)?;
+        let mut packed = pack(&mut out);
+        write_run_json(s, full, prices, compared, &mut packed)?;
+        packed.finish()?.finish()?;
     }
     write!(
         out,
@@ -534,29 +521,95 @@ pub fn write_page(
     out.flush()
 }
 
+/// The id of the page's element that holds the run's document, gzipped and
+/// in base64 ([`write_page`]).
+const RUN_ID: &str = "sonde-run";
+
+/// How hard the run's document is compressed: gzip's default (a
+/// 300k-request run's 285 MB: 18 MB in 2.5 s; level 3, 22 MB in 1.1 s;
+/// level 9, 17 MB in 6.6 s).
+const RUN_LEVEL: u32 = 6;
+
+/// What the run's document is written through into the page: gzip, then
+/// base64, whose letters hold no `<` to open or close markup.
+fn pack<W: Write>(
+    out: W,
+) -> flate2::write::GzEncoder<
+    base64::write::EncoderWriter<'static, base64::engine::GeneralPurpose, W>,
+> {
+    let b64 = base64::write::EncoderWriter::new(out, &base64::engine::general_purpose::STANDARD);
+    flate2::write::GzEncoder::new(b64, flate2::Compression::new(RUN_LEVEL))
+}
+
+/// The run's document (`write_run_json`'s) a page holds: gzipped in
+/// base64 (38.0), or as it is in its `nsh-params` (a page of an earlier
+/// sonde). None for a page that holds none.
+pub fn page_document(page: &[u8]) -> Option<Vec<u8>> {
+    let inside = |open: &[u8]| -> Option<&[u8]> {
+        let i = page.windows(open.len()).position(|w| w == open)? + open.len();
+        let j = page[i..].windows(9).position(|w| w == b"</script>")?;
+        Some(&page[i..i + j])
+    };
+    let open = format!("<script type=\"text/plain\" id=\"{RUN_ID}\">");
+    if let Some(b64) = inside(open.as_bytes()) {
+        use base64::Engine;
+        let gz = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&gz[..]), &mut out).ok()?;
+        return Some(out);
+    }
+    // (an earlier page: the document itself, each `<` written `\u003c`)
+    inside(b"<script type=\"application/json\" id=\"nsh-params\">")
+        .filter(|d| !d.is_empty())
+        .map(<[u8]>::to_vec)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// 38.0: the run's document is gzipped in base64, where it was 285 MB
+    /// of a 300k-request run as it was; read back, as an earlier page's.
     #[test]
-    fn no_text_in_the_document_opens_or_closes_markup_in_the_page() {
+    fn the_runs_document_is_packed_with_no_markup_and_reads_back() {
         let doc = serde_json::json!({
             "k": "<!-- <script>x</script> </SCRIPT <ScRiPt",
             "n": ["<", "<<", "a</", "<!--"],
+            "records": vec!["GET demo/reports/2026/01/02/part-0001.parquet"; 2000],
         });
         let text = serde_json::to_vec(&doc).unwrap();
-        // written in pieces cut anywhere
-        for cut in 0..text.len() {
-            let mut page = Vec::new();
-            {
-                let mut inside = InScript { out: &mut page };
-                inside.write_all(&text[..cut]).unwrap();
-                inside.write_all(&text[cut..]).unwrap();
+        let mut body = Vec::new();
+        {
+            let mut packed = pack(&mut body);
+            // written in pieces
+            for piece in text.chunks(77) {
+                packed.write_all(piece).unwrap();
             }
-            assert!(!page.contains(&b'<'), "{}", String::from_utf8_lossy(&page));
-            let back: Value = serde_json::from_slice(&page).unwrap();
-            assert_eq!(back, doc);
+            packed.finish().unwrap().finish().unwrap();
         }
+        assert!(!body.contains(&b'<'), "{}", String::from_utf8_lossy(&body));
+        assert!(
+            body.len() * 10 < text.len(),
+            "{} of {}",
+            body.len(),
+            text.len()
+        );
+        let mut page = format!(
+            "<script type=\"application/json\" id=\"nsh-params\"></script>\n<script type=\"text/plain\" id=\"{RUN_ID}\">"
+        )
+        .into_bytes();
+        page.extend(&body);
+        page.extend(b"</script>\n<script>boot</script>");
+        let back: Value = serde_json::from_slice(&page_document(&page).unwrap()).unwrap();
+        assert_eq!(back, doc);
+        // a page of an earlier sonde: the document itself, `<` escaped
+        let old = format!(
+            "<script type=\"application/json\" id=\"nsh-params\">{}</script>",
+            String::from_utf8(text).unwrap().replace('<', "\\u003c")
+        );
+        let back: Value = serde_json::from_slice(&page_document(old.as_bytes()).unwrap()).unwrap();
+        assert_eq!(back, doc);
+        assert!(page_document(b"<html></html>").is_none());
     }
 
     #[test]
@@ -687,6 +740,8 @@ mod tests {
         // (a build without the viewer refuses the page: the document is what it holds)
         if write_page(&s, None, &Default::default(), None, &mut page).is_ok() {
             assert!(!String::from_utf8_lossy(&page).contains("hunter2"));
+            let doc = page_document(&page).expect("the page holds the run");
+            assert!(!String::from_utf8_lossy(&doc).contains("hunter2"));
         }
     }
 }
