@@ -460,7 +460,10 @@ pub fn fix_for(said: &Phrase, engine: Engine, rs: &[&Record], records: &[Record]
             ))
         }
         // Trino's native S3 file system: `s3.retry-mode` (LEGACY by
-        // default; STANDARD, ADAPTIVE), in the catalog's properties file
+        // default; STANDARD, ADAPTIVE), in the catalog's properties file.
+        // Still LEGACY in Trino 484 (S3FileSystemConfig, 2026-10): it names
+        // the SDK's legacyRetryStrategy itself, so the SDKs' standard
+        // default of 2026-11 does not reach it
         (_, Some(Tool::Trino)) if key.starts_with("obs.throttled") => Some(fix(
             "# Trino was throttled: adaptive retries pace its requests to the store's (native S3 file system; LEGACY by default)\n# etc/catalog/<catalog>.properties\ns3.retry-mode=ADAPTIVE".into(),
             Some(setting("Trino", "s3.retry-mode", "ADAPTIVE", &[])),
