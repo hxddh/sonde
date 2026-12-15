@@ -520,23 +520,22 @@ jobs:
           if-no-files-found: warn
 
   shots-desktops:
-    # the tour on AppKit and Win32, in two halves each: the nightly and by hand (on any branch: Actions › CI › Run
-    # workflow, the way to see a pull request's pictures there before it merges), never a pull request's or a push's
-    # (the tours were half of CI's minutes). A record; they hold nothing.
+    # the tour on AppKit and Win32: the nightly and by hand (on any branch: Actions › CI › Run workflow, the way to see
+    # a pull request's pictures there before it merges), never a pull request's or a push's (the tours were half of
+    # CI's minutes). A record; they hold nothing. Its four variants one after another on one build, as Linux's: two
+    # halves side by side built the same development host cold twice (20 minutes on macOS, 22 on Windows, each night)
+    # and asked for one more macOS runner, the kind GitHub most often could not give.
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, name: macos, part: "1", filter: part 1 }
-          - { os: macos-26, name: macos, part: "2", filter: part 2 }
-          - { os: windows-2025, name: windows, part: "1", filter: part 1 }
-          - { os: windows-2025, name: windows, part: "2", filter: part 2 }
-    name: shots (${{ matrix.name }}, ${{ matrix.part }})
+          - { os: macos-26, name: macos }
+          - { os: windows-2025, name: windows }
+    name: shots (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    # (a half takes nearly five minutes on macOS, its build aside; Windows' cold build alone took 22, and it is
-    # built cold each night: its cache is not kept)
-    timeout-minutes: 90
+    # (a variant takes five to seven minutes, its build aside, which is about 35 on a cold runner: its cache is not kept)
+    timeout-minutes: 100
     defaults:
       run: { shell: bash }
     steps:
@@ -549,12 +548,11 @@ jobs:
         # window is cut off, and system_profiler does not say so there
         env:
           SONDE_SHOT_MAX: ${{ runner.os == 'macOS' && '1024x688' || '' }}
-          SHOTS_FILTER: ${{ matrix.filter }}
         run: scripts/shots.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: sonde-shots-${{ matrix.name }}-part-${{ matrix.part }}
+          name: sonde-shots-${{ matrix.name }}-part-all
           path: app/shots/*.png
           if-no-files-found: warn
 

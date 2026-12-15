@@ -3,8 +3,8 @@
 # machine's desktop target (GTK on Linux, under a virtual display when there
 # is none; AppKit on macOS; Win32 on Windows). Fresh config and data; PNGs in
 # app/shots (or $SONDE_SHOTS). SHOTS_FILTER="shots wide" or "part 1": those
-# variants only (CI's macOS and Windows tours run their halves side by side;
-# Linux's runs the four variants one after another, on one build). The walk
+# variants only (CI runs the four variants one after another on each
+# platform, on one build: halves side by side built it twice). The walk
 # is tests/tour.ts's, which tests/layout.test.tsx walks too.
 set -eu
 cd "$(dirname "$0")/../app"
@@ -76,7 +76,7 @@ fi
 # what the tour is told of this machine (its largest window, its system): a file, as its VM has no environment
 printf '{ "max": "%s", "os": "%s" }\n' "${SONDE_SHOT_MAX:-}" "$target" > tests/shots.env.json
 mkdir -p shots
-# a half (CI's "part 1") or the whole tour, a variant at a time (tests/shots.test.tsx's variants by their part)
+# a half ("part 1") or the whole tour, a variant at a time (tests/shots.test.tsx's variants by their part)
 case "${SHOTS_FILTER:-}" in
   "part 1") variants="wide min" ;;
   "part 2") variants="dark zh" ;;
