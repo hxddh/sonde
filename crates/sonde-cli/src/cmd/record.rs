@@ -945,10 +945,13 @@ pub(super) fn refuse_existing_for(out: &Path, asked: &Path, force: bool) -> anyh
                 )
             })
             .unwrap_or_default();
-        return Err(super::usage(format!(
-            "-o {}: the file is there; --force writes over it{free}",
-            out.display()
-        )));
+        return Err(super::usage_hint(
+            format!(
+                "-o {}: the file is there; --force writes over it{free}",
+                out.display()
+            ),
+            format!("--force writes over it{free}"),
+        ));
     }
     Ok(())
 }

@@ -113,7 +113,10 @@ fn scrub_url(header: &mut sonde_analysis::run::RunHeader) {
 
 pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
     if a.files.len() == 2 && a.baseline.is_some() {
-        return Err(super::usage("two runs, or --baseline: not both"));
+        return Err(super::usage_hint(
+            "two runs, or --baseline: not both",
+            "`sonde share BEFORE AFTER`, or `sonde share RUN --baseline BEFORE`",
+        ));
     }
     let file = match a.files.last() {
         Some(f) => super::runs::resolve(s, f),

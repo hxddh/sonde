@@ -47,7 +47,7 @@ and, run again, says what the change did. JSON on stdout, no prompts.
 | `run` | the program's own; 64 usage; 70 the command cannot start |
 | `run --verdict` | 0 better, 1 worse, 3 the same, 5 not told (the next line says why), 6 the program failed |
 | `show` | 0; 64 no such run; 65 not a run |
-| `check` | 0 within budget; 1 over budget or baseline; 64 nothing to check |
+| `check` | 0 within budget; 1 over budget or baseline; 64 nothing to check (`nothing-to-check`: `sonde check RUN --init`) |
 
 With `-f json`, a failed command writes `{"error": {"code", "message", "hint"}}` on stdout with the same code.
 

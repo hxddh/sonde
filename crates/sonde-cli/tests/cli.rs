@@ -5995,3 +5995,40 @@ fn verify_runs_the_command_as_typed_here_and_none_with_a_hidden_value_elsewhere(
         "{there}"
     );
 }
+
+/// 38.0: a usage error's hint names the next step where there is one (37.0
+/// said "`sonde help <command>` lists its flags" of each), and nothing to
+/// check has a code of its own.
+#[test]
+fn a_usage_error_names_its_next_step() {
+    let t = tempfile::tempdir().unwrap();
+    let r = sonde_in(
+        t.path(),
+        t.path(),
+        &[&["run", "--demo", "--"][..], &one_request(t.path())].concat(),
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    let error = |args: &[&str]| {
+        let c = sonde_in(t.path(), t.path(), args);
+        assert_eq!(c.status.code(), Some(64), "{args:?}: {}", stderr(&c));
+        let e: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
+        (e["error"].clone(), stderr(&c))
+    };
+    let (e, said) = error(&["check", "--baseline", "auto", "-f", "json"]);
+    assert_eq!(e["code"], "nothing-to-check", "{e}");
+    assert!(e["hint"].as_str().unwrap().contains("--init"), "{e}");
+    // (no "held to sonde.toml's limits" before "nothing checked")
+    assert!(!said.contains("limits alone"), "{said}");
+    let c = sonde_in(t.path(), t.path(), &["check", "--init"]);
+    assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+    for args in [
+        &["check", "--init", "-f", "json"][..],
+        &["check", "--baseline", "http://x.test/r.sonde", "-f", "json"],
+        &["check", "--init", "--set-baseline", "-f", "json"],
+        &["endpoints", "test", "-f", "json"],
+    ] {
+        let (e, _) = error(args);
+        let hint = e["hint"].as_str().unwrap();
+        assert!(!hint.contains("sonde help"), "{args:?}: {e}");
+    }
+}

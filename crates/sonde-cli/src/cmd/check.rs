@@ -130,10 +130,16 @@ fn init_project(
         .clone()
         .unwrap_or_else(|| PathBuf::from("sonde.toml"));
     if path.exists() {
-        return Err(super::usage(format!(
-            "{} exists: edit its [check], or remove it first",
-            path.display()
-        )));
+        return Err(super::usage_hint(
+            format!(
+                "{} exists: edit its [check], or remove it first",
+                path.display()
+            ),
+            format!(
+                "edit {}'s [check]; or --config OTHER.toml writes another",
+                path.display()
+            ),
+        ));
     }
     let tolerance = sonde_analysis::program::DEFAULT_TOLERANCE * 100.0;
     // one text with the app's "Write sonde.toml…" (History)
@@ -452,9 +458,10 @@ pub(super) async fn fetch_baseline(url: &str) -> anyhow::Result<tempfile::TempPa
     const MAX: u64 = 1 << 30;
     let shown = url_shown(url);
     if !url.starts_with("https://") {
-        return Err(super::usage(format!(
-            "baseline {shown}: only https URLs are fetched"
-        )));
+        return Err(super::usage_hint(
+            format!("baseline {shown}: only https URLs are fetched"),
+            "--baseline https://…, or download it and give its path",
+        ));
     }
     let client = s3raw::http_client()
         .timeout(std::time::Duration::from_secs(60))
@@ -503,10 +510,13 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         .filter_map(|(on, flag)| on.then_some(flag))
         .collect();
         if !given.is_empty() {
-            return Err(super::usage(format!(
-                "--init writes the [check] from the run, not {}: edit the file it writes",
-                given.join(", ")
-            )));
+            return Err(super::usage_hint(
+                format!(
+                    "--init writes the [check] from the run, not {}: edit the file it writes",
+                    given.join(", ")
+                ),
+                format!("`sonde check RUN --init` without {}", given.join(", ")),
+            ));
         }
     }
     // the project's budget, which the flags override
@@ -636,42 +646,52 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     let failed = sonde_analysis::fixloop::failed(&file);
     // a run that failed holds nothing to: what it did not get to is not there
     if let Some(x) = failed.filter(|_| a.init || a.set_baseline) {
-        return Err(super::usage(format!(
-            "the run failed (exit {x}): it is no {}; record one that succeeds",
-            if a.init {
-                "budget's source"
-            } else {
-                "baseline"
-            }
-        )));
+        return Err(super::usage_hint(
+            format!(
+                "the run failed (exit {x}): it is no {}; record one that succeeds",
+                if a.init {
+                    "budget's source"
+                } else {
+                    "baseline"
+                }
+            ),
+            "fix the program, then `sonde run -- <command>` records a run that succeeds",
+        ));
     }
     // a run that sent nothing is no program's figures to hold another to
     if run.0.requests == 0 && (a.init || a.set_baseline) {
-        return Err(super::usage(format!(
-            "{}: the run recorded no request, so it is no {}. {}",
-            sonde_analysis::program::NOTHING_REACHED,
-            if a.init {
-                "budget's source"
-            } else {
-                "baseline"
-            },
-            NOT_THROUGH_SONDE
-        )));
+        return Err(super::usage_hint(
+            format!(
+                "{}: the run recorded no request, so it is no {}. {}",
+                sonde_analysis::program::NOTHING_REACHED,
+                if a.init {
+                    "budget's source"
+                } else {
+                    "baseline"
+                },
+                NOT_THROUGH_SONDE
+            ),
+            "point the program's S3 client at sonde's endpoint (AWS_ENDPOINT_URL: `sonde run` says how), then record it again",
+        ));
     }
     if a.init {
         // a file imported is no program's run: no next file is held to
         // what is written from it (the logs where they are delivered are)
         // (a run of no command, a proxy left listening, is the program `proxy`'s)
         if header.command.is_some() && sonde_analysis::program::key_of(&header).is_none() {
-            return Err(super::usage(format!(
-                "this run is no program's ({}): a sonde.toml made of it would hold no later run. To check production each day, import its logs where they are delivered (`sonde import s3://BUCKET/PREFIX -e E`): each import is a run of program `logs of s3://…`, and `check --init` on one holds the next",
-                header.command.as_deref().unwrap_or("no command")
-            )));
+            return Err(super::usage_hint(
+                format!(
+                    "this run is no program's ({}): a sonde.toml made of it would hold no later run. To check production each day, import its logs where they are delivered (`sonde import s3://BUCKET/PREFIX -e E`): each import is a run of program `logs of s3://…`, and `check --init` on one holds the next",
+                    header.command.as_deref().unwrap_or("no command")
+                ),
+                "`sonde import s3://BUCKET/PREFIX -e E`, then `sonde check --init` on that import; or `sonde run -- <command>` records the program",
+            ));
         }
         // the tour's job is sonde's own, played in sonde: no step runs it
         if sonde_core::tour::is_tour(header.command.as_deref()) {
-            return Err(super::usage(
+            return Err(super::usage_hint(
                 "this run is the tour's (sonde's own job): a sonde.toml made of it would hold your program to it. Record your program first: `sonde run -- <command>` (`--demo` for the built-in store), then `sonde check --init`",
+                "`sonde run --demo -o run.sonde -- <command>`, then `sonde check run.sonde --init`",
             ));
         }
         // the program's baseline, this run when it has none yet
@@ -702,8 +722,9 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     }
     if a.set_baseline {
         let Some(key) = &program else {
-            return Err(super::usage(
+            return Err(super::usage_hint(
                 "this run has no command, so it is no program's baseline",
+                "`sonde run -- <command>` records a program's run; `--baseline FILE` holds a run to this one",
             ));
         };
         make_baseline(&dir, &file, key)?;

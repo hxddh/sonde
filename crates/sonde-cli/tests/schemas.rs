@@ -1577,13 +1577,13 @@ async fn every_json_output_is_as_its_schema_says() {
             .json(&["check", s, "--config", config, "--init", "-f", "json"], 0)
             .await;
         holds("check-init", &init);
+        // (38.0: max-errors said as it is written)
+        assert!(init["maxErrors"].is_u64(), "{init}");
         // the store as the run was told it: no placeholder to fill in
         assert_eq!(init["runArgs"], "-e moto", "{init}");
         let known = init["findings"].as_object().unwrap();
         assert!(!known.is_empty(), "{init}");
         let toml = std::fs::read_to_string(b.path("sonde.toml")).unwrap();
-        // (38.0: max-errors said as it is written)
-        assert!(init["maxErrors"].is_u64(), "{init}");
         assert!(toml.contains("[check.findings]"), "{toml}");
         assert!(!toml.contains("tolerance"), "{toml}");
         let passed = b
