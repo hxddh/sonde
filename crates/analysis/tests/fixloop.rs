@@ -2605,6 +2605,24 @@ fn a_findings_count_alone_moves_no_verdict() {
     other.change.as_mut().unwrap().same_program = false;
     other.change.as_mut().unwrap().wall_ms = (1000.0, 100.0);
     assert_eq!(v(&other), fixloop::Verdict::Unclear);
+    let why = fixloop::unclear_why(&other).expect("said why");
+    assert!(why.contains("another program's"), "{why}");
+    // 38.0's review: the command changed and the time moved far past what a
+    // verdict needs read "only the time moved … run it again", and an agent
+    // ran the changed command again and again: the reason is the command
+    let mut changed = since(State::Open, (50, 50));
+    changed.change.as_mut().unwrap().command_changed = Some("0.1 → 1.5".into());
+    changed.change.as_mut().unwrap().wall_ms = (343.0, 1780.0);
+    assert_eq!(v(&changed), fixloop::Verdict::Unclear);
+    let why = fixloop::unclear_why(&changed).expect("said why");
+    assert!(why.starts_with("the command changed (0.1 → 1.5)"), "{why}");
+    assert!(!why.contains("run it again"), "{why}");
+    // and so of a workload that grew, the time moved or not
+    let mut grew = since(State::Open, (50, 50));
+    grew.change.as_mut().unwrap().workload_changed = Some("objects 120 → 402, 3.4×".into());
+    grew.change.as_mut().unwrap().objects = (120, 402);
+    let why = fixloop::unclear_why(&grew).expect("said why");
+    assert!(why.starts_with("the workload grew (objects 120 → 402, 3.4×)"), "{why}");
 }
 
 /// 37.0: "the run before" was the newest run of the program's name in any

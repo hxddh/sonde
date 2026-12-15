@@ -1659,13 +1659,30 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
     }
 }
 
-/// Why a verdict is unclear when its run is compared: its time moved past
-/// its band but not clearly ([`time_clearly`]), the findings saying fixed
-/// or nothing (`Some`); none otherwise.
+/// Why a verdict is unclear when its run is compared (`Some`): another
+/// program's run, the command changed or the workload grew or shrank (what
+/// [`verdict`] does not judge), else its time moved past its band but not
+/// clearly ([`time_clearly`]), the findings saying fixed or nothing; none
+/// otherwise. Never "run it again" of a changed command: the same command
+/// again is told (38.0: an agent looped on it).
 pub fn unclear_why(s: &SinceLast) -> Option<String> {
     let c = s.change.as_ref()?;
+    if verdict(Some(s)) != Verdict::Unclear || s.previous.is_none() {
+        return None;
+    }
+    if s.failed.is_some() || s.empty {
+        return None;
+    }
+    if !c.same_program {
+        return Some("the run before is another program's: two programs' runs are not judged".into());
+    }
+    if let Some(why) = c.uncounted(true) {
+        return Some(format!(
+            "{why}: a verdict compares runs of one command and workload; the next run of this one is told against this run"
+        ));
+    }
     let moved = time_moved(c)?;
-    (verdict(Some(s)) == Verdict::Unclear && s.previous.is_some()).then(|| {
+    (time_clearly(c) != Some(moved)).then(|| {
         let fixed = s
             .findings
             .iter()

@@ -27,7 +27,8 @@ What breaks, and why this is a major:
 
 - **Time-only verdicts say `unclear` until clearly past the noise.** When only the time moved, `run --verdict`,
   `since.verdict` and `verify` say `worse` or `better` only past 1.5 × a band read from 3+ runs (3 × a band of fewer,
-  or one run's room); between, `unclear` (exit 5), "run it again". `since.change.noiseRuns` says how many runs the
+  or one run's room); between, `unclear` (exit 5), "run it again" (a changed command or workload is said as the
+  reason instead). `since.change.noiseRuns` says how many runs the
   band is from. 40 identical runs on a local store: 2 false `worse` before, none now. `check`'s `waiting` row held to
   a baseline fails only past half its room again; between, it passes `unclear`.
 - **Hysteresis for findings of the run's timing alone** (`obs.serial`, `obs.pool`): a loop the program's run before
@@ -97,7 +98,8 @@ What breaks, and why this is a major:
 - 变更（不兼容）：存储桶的 `GET`/`PUT ?default-storage-class` 记为 `GetBucketDefaultStorageClass`/
   `PutBucketDefaultStorageClass`（操作的 `kind`、场景的 `on`、CloudTrail 与访问日志）；37.0 记为 `ListObjects` 和 `Unknown`。
 - 新增：只有时间变化时，`run --verdict`、`since.verdict` 和 `verify` 只有超出波动范围的 1.5 倍（范围来自 3 次以上运行；更少
-  或只有一次运行的余量时为 3 倍）才判为 `worse` 或 `better`；其间为 `unclear`（退出码 5），并提示再运行一次。
+  或只有一次运行的余量时为 3 倍）才判为 `worse` 或 `better`；其间为 `unclear`（退出码 5），并提示再运行一次（命令或工作量变了时
+  则说明这一原因）。
   `since.change.noiseRuns` 给出范围来自几次运行。在本地存储上 40 次相同运行：以前 2 次误判 `worse`，现在没有。`check` 对照基线
   的 `waiting` 行只有超出余量再加一半才失败；其间通过并标为 `unclear`。
 - 新增：只由运行时间得出的发现（`obs.serial`、`obs.pool`）加入迟滞：上一次运行发现的循环降到 50 毫秒仍算发现（运行头的
