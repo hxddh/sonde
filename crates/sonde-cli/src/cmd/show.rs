@@ -716,7 +716,7 @@ fn run_json(
 
 /// How a run was recorded, which `show -f json`'s `run` says only with
 /// `--all` (36.0).
-const RECORDED_HOW: [&str; 10] = [
+const RECORDED_HOW: [&str; 11] = [
     "format",
     "version",
     "sonde",
@@ -727,6 +727,7 @@ const RECORDED_HOW: [&str; 10] = [
     "tls",
     "policy",
     "programStart",
+    "heldFindings",
 ];
 
 /// `v` without [`LEFT_OUT`], at any depth.

@@ -3681,6 +3681,8 @@ mod tests {
             expected: None,
             simulated: None,
             planned: None,
+            near_threshold: false,
+            hold_only: false,
         };
         let mut two = vec![listed("b/t00/"), listed("b/t01/")];
         name_findings(&mut two, &[]);
@@ -3765,6 +3767,8 @@ mod tests {
             expected: None,
             simulated: None,
             planned: None,
+            near_threshold: false,
+            hold_only: false,
         };
         // a prefix near its rate, reads or writes, is a throttling of it
         // (a prefix is said near one of the two, the nearer)

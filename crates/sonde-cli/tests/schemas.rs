@@ -419,6 +419,41 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
         "timed: requests one after another join another finding's diagnosis only as a run's timing falls (35.0's macOS runner, now and then)",
     ),
     (
+        "show",
+        "/$defs/runHeader/properties/heldFindings",
+        "timed: a run is held to what its program's run before found of its timing alone; fixloop.rs's hysteresis test holds it",
+    ),
+    (
+        "show-by",
+        "/$defs/runHeader/properties/heldFindings",
+        "timed: a run is held to what its program's run before found of its timing alone; fixloop.rs's hysteresis test holds it",
+    ),
+    (
+        "check",
+        "/properties/check/properties/near",
+        "timed: a loop near its threshold is the run's timing; fixloop.rs's hysteresis test holds it",
+    ),
+    (
+        "check",
+        "/properties/check/properties/near/items/properties/identity",
+        "timed: as `near`",
+    ),
+    (
+        "check",
+        "/properties/check/properties/near/items/properties/text",
+        "timed: as `near`",
+    ),
+    (
+        "check",
+        "/properties/check/properties/near/items/properties/count",
+        "timed: as `near`",
+    ),
+    (
+        "check",
+        "/properties/check/properties/near/items/properties/known",
+        "timed: as `near`",
+    ),
+    (
         "check",
         "/$defs/row/properties/unclear",
         "timed: a waiting row just past its room is one run's timing; program.rs's check tests hold it",

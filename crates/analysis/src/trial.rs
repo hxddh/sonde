@@ -2383,6 +2383,8 @@ pub fn findings(trials: &[Trial]) -> Vec<crate::episode::Observation> {
                 expected: None,
                 simulated: None,
                 planned: None,
+                near_threshold: false,
+                hold_only: false,
             })
         })
         .collect()

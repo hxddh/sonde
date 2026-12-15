@@ -1129,6 +1129,9 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         if let Some(t) = sonde_analysis::program::loose_line(&c.loose) {
             println!("::notice title=sonde check::{}", gh_escape(&t));
         }
+        if let Some(t) = sonde_analysis::program::near_line(&c.near) {
+            println!("::notice title=sonde check::{}", gh_escape(&t));
+        }
         // what it went through to pass
         if let Some(t) = sonde_analysis::program::retried_line(&run.0, base.as_ref().map(|b| &b.0))
         {
@@ -1289,6 +1292,9 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         println!("{} {}", paint("!", "33", color), gated_line(g));
     }
     if let Some(t) = sonde_analysis::program::loose_line(&c.loose) {
+        println!("{} {t}", paint("·", "2", color));
+    }
+    if let Some(t) = sonde_analysis::program::near_line(&c.near) {
         println!("{} {t}", paint("·", "2", color));
     }
     if let Some(t) = sonde_analysis::program::retried_line(&run.0, base.as_ref().map(|b| &b.0)) {

@@ -248,6 +248,13 @@
           "type": "number",
           "description": "The program's time from its start to its exit, in ms. Absent as programStart is."
         },
+        "heldFindings": {
+          "type": "array",
+          "description": "The findings of the run's timing alone (`obs.serial`) its program's run before had, by identity, as `sonde run` read them when it began: each is found in this run down to half its threshold (50 ms), so one near it does not come and go between runs of the same code (38.0). Absent when none.",
+          "items": {
+            "type": "string"
+          }
+        },
         "exitCode": {
           "type": "integer",
           "description": "The program's exit code, when sonde ran it and saw it end (`sonde run`, the app); 128 + signal for one ended by a signal. Absent for an import, a replay, `--listen`, a run whose end was not seen (36.0)."

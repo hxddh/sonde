@@ -1602,6 +1602,17 @@ pub struct Observation {
     /// ([`crate::fixes::share_out`]). What a fix is predicted to save.
     #[serde(skip)]
     pub planned: Option<(f64, Option<crate::depth::Range>)>,
+    /// Made of the run's timing, and near the threshold it is found at:
+    /// saves under twice it, or under it and found because the program's
+    /// run before had it ([`crate::run::RunHeader::held_findings`]). Such
+    /// a finding comes and goes between runs of the same code: `check`
+    /// fails no run for it (38.0).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub near_threshold: bool,
+    /// Under its threshold, past half of it: a finding only when the
+    /// program's run before had it (hysteresis), else none.
+    #[serde(skip)]
+    pub hold_only: bool,
 }
 
 /// `n` of `total` as a whole percent, rounded: one rule for every share a
@@ -1998,7 +2009,21 @@ pub(crate) fn sent_by_sdk(records: &[Record]) -> bool {
 }
 
 pub fn observations(records: &[Record], episodes: &[Episode]) -> Vec<Observation> {
+    held_observations(records, episodes, &[])
+}
+
+/// [`observations`], those under their threshold and past half of it
+/// ([`Observation::hold_only`]) kept when `held` names them: what the
+/// program's run before found of the run's timing is found again down to
+/// half its threshold, so a finding near it does not come and go between
+/// runs of the same code (38.0).
+pub fn held_observations(
+    records: &[Record],
+    episodes: &[Episode],
+    held: &[String],
+) -> Vec<Observation> {
     let mut out = crate::detect::observations_at(records, episodes, false);
+    out.retain(|o| !o.hold_only || held.contains(&o.identity));
     // two that read the same once what changes between runs is taken out,
     // one a finding and the other any object of the run (`t/01/` read under
     // a threshold): told apart, as two findings are
@@ -2028,7 +2053,10 @@ pub fn observations_of(
     records: &[Record],
     episodes: &[Episode],
 ) -> Vec<Observation> {
-    of_header(header, observations(records, episodes))
+    of_header(
+        header,
+        held_observations(records, episodes, &header.held_findings),
+    )
 }
 
 /// [`traces`] of a run, as [`observations_of`] says its findings.

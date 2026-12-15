@@ -386,6 +386,8 @@ pub(crate) fn said(level: &'static str, t: Phrase, episodes: Vec<usize>) -> Obse
         expected: None,
         simulated: None,
         planned: None,
+        near_threshold: false,
+        hold_only: false,
     }
 }
 

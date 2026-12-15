@@ -170,13 +170,18 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         .map(|((place, _, _), (l, w, f))| (place, l, w, f))
         .collect();
     // a loop worth its own change saves 100 ms; loops that each save less
-    // and together save that are each worth one, the least of them aside
+    // and together save that are each worth one, the least of them aside.
+    // One the program's run before found is found down to half that
+    // (`hold_only` until its identity is known: [`crate::episode::held_observations`]),
+    // and one under twice it is near it: hysteresis, so a loop of the same
+    // code saving 90 ms, then 110, then 95 is not found, gone, found (38.0)
     let all: f64 = weighed.iter().map(|(_, _, w, f)| (w - f).max(0.0)).sum();
+    let found_at = |saved: f64, ms: f64| saved >= ms || (all >= ms && saved * 10.0 >= all);
     let mut found: Vec<(f64, Observation)> = Vec::new();
     for (place, mut l, waiting, fast) in weighed {
         let saved = (waiting - fast).max(0.0);
-        let together = all >= 100.0 && saved * 10.0 >= all;
-        if !(saved >= 100.0 || together || (any && saved > 0.0)) {
+        let full = found_at(saved, SERIAL_MS) || (any && saved > 0.0);
+        if !(full || found_at(saved, SERIAL_MS / 2.0)) {
             continue;
         }
         let Some((_, first)) = l.first else { continue };
@@ -221,6 +226,8 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             o.saves_ms,
         ));
         o.timed_ids = ids;
+        o.hold_only = !full;
+        o.near_threshold = !any && !found_at(saved, 2.0 * SERIAL_MS);
         found.push((saved, o));
     }
     // the most saved first, the place in the run after
@@ -230,6 +237,11 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     });
     out.extend(found.into_iter().take(ctx.most()).map(|(_, o)| o));
 }
+
+/// What a loop of requests one after another must save to be a finding of
+/// its own, in ms: half of it for one the program's run before had, twice
+/// it for one not near it ([`Observation::near_threshold`]).
+pub(crate) const SERIAL_MS: f64 = 100.0;
 
 /// The loops (by their file and function, and shape of key) whose requests
 /// the run sent [`CHAIN_CONCURRENCY`] or more at once at some point: a

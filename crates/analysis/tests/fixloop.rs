@@ -2759,3 +2759,82 @@ fn a_fix_is_predicted_to_save_what_its_plan_said_once() {
         within.text
     );
 }
+
+/// 38.0's eval: requests one after another saving about 100 ms, the
+/// threshold, were a finding in 6 runs of 10 of the same code, and
+/// `[check.findings]` failed a run in two. Hysteresis: a loop the program's
+/// run before found is found down to half the threshold; one under twice it
+/// is near it, and `check` fails no run for it.
+#[test]
+fn a_loop_near_its_threshold_is_held_and_never_fails_a_check() {
+    // keys read one after another, 8 ms each: 8 at once saves 7 of each 8
+    let reads = |n: u64| -> Vec<Record> {
+        (1..=n)
+            .map(|i| Record {
+                latency_ms: 8.0,
+                ..get(i, &format!("d/{i}.json"))
+            })
+            .collect()
+    };
+    let serial = |os: &[sonde_analysis::episode::Observation]| {
+        os.iter()
+            .find(|o| o.kind == "obs.serial")
+            .map(|o| (o.identity.clone(), o.near_threshold))
+    };
+    let eps = |rs: &[Record]| sonde_analysis::episode::episodes(rs);
+    // 12 reads save 80 ms: no finding, unless the run before had it
+    let rs = reads(12);
+    assert_eq!(
+        serial(&sonde_analysis::episode::observations(&rs, &eps(&rs))),
+        None
+    );
+    let id = serial(&sonde_analysis::episode::traces(&rs, &eps(&rs)))
+        .expect("a trace of it")
+        .0;
+    let held =
+        sonde_analysis::episode::held_observations(&rs, &eps(&rs), std::slice::from_ref(&id));
+    assert_eq!(serial(&held), Some((id.clone(), true)));
+    // as the run's header says it, read whenever it is
+    let mut h =
+        sonde_analysis::run::RunHeader::new("e", "http://e", "", Some("python job.py".into()));
+    h.held_findings = vec![id.clone()];
+    let of = sonde_analysis::episode::observations_of(&h, &rs, &eps(&rs));
+    assert_eq!(serial(&of), Some((id.clone(), true)));
+    // 20 save 136 ms: found, near it; 40 save 280 ms: not near
+    let rs = reads(20);
+    assert_eq!(
+        serial(&sonde_analysis::episode::observations(&rs, &eps(&rs))).map(|s| s.1),
+        Some(true)
+    );
+    let rs = reads(40);
+    assert_eq!(
+        serial(&sonde_analysis::episode::observations(&rs, &eps(&rs))).map(|s| s.1),
+        Some(false)
+    );
+    // `[check.findings]` without it: one near its threshold does not fail,
+    // and is said; one past twice it does
+    let known: std::collections::BTreeMap<String, usize> = Default::default();
+    let check = |rs: &[Record]| {
+        let os = sonde_analysis::episode::observations(rs, &eps(rs));
+        (
+            sonde_analysis::program::gated(&os, &known).len(),
+            sonde_analysis::program::near_gated(&os, &known).len(),
+        )
+    };
+    assert_eq!(check(&reads(20)), (0, 1));
+    assert_eq!(check(&reads(40)), (1, 0));
+    // known, and gone from a run: not said loose (its timing's doing)
+    let known: std::collections::BTreeMap<String, usize> = [(id.clone(), 12)].into();
+    let rs = reads(12);
+    let os = sonde_analysis::episode::observations(&rs, &eps(&rs));
+    assert!(sonde_analysis::program::loose(&os, &known).is_empty());
+    // the program keeps what its newest run found of its timing alone:
+    // what its next run is held to
+    let mut p = fixloop::Program::default();
+    let found =
+        sonde_analysis::episode::held_observations(&rs, &eps(&rs), std::slice::from_ref(&id));
+    p.take("r1.sonde", "2026-12-01T00:00:00Z", &found, &[], None);
+    assert_eq!(p.timed, vec![id.clone()]);
+    p.take("r2.sonde", "2026-12-02T00:00:00Z", &[], &[], None);
+    assert!(p.timed.is_empty(), "under half its threshold: let go");
+}

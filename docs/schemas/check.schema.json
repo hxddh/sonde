@@ -99,6 +99,33 @@
             ]
           }
         },
+        "near": {
+          "type": "array",
+          "description": "Findings of the run's timing alone (`obs.serial`) near the threshold they are found at (`nearThreshold` in `show --all -f json`) that `[check.findings]` does not know, or knows with less: not failed, as a run of the same code may not have them (38.0). Each as in `findings`. A known one of them gone is not `loose` either.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "identity": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string",
+                "description": "Display text, not stable."
+              },
+              "count": {
+                "type": "integer"
+              },
+              "known": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "identity",
+              "text",
+              "count"
+            ]
+          }
+        },
         "expected": {
           "type": "array",
           "description": "The run's findings the project keeps on purpose (`[check] expect`), each with why: leave them.",

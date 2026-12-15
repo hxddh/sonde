@@ -469,7 +469,10 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 - `obs.serial`: one a loop (`obs.serial|b/in/{n}.json|read|job.py load`); loops under 100 ms count when together they save it,
   each a tenth. Each chain's saving is its own. A loop whose requests are already 8 or more at once somewhere in the
   run is none. Not: a HEAD paired with its GET, a missing key asked again, a conditional write, a request that must
-  wait ([what waits](dev/architecture.md#how-the-figures-are-reckoned)).
+  wait ([what waits](dev/architecture.md#how-the-figures-are-reckoned)). A loop the program's run before found is found
+  down to 50 ms (`heldFindings`); one under 200 ms is `nearThreshold`, and `check` fails no run for it (`check.near`)
+  nor says it gone. In a diagnosis, a loop its other findings' fix leaves under 2 requests of (a key read 40 times,
+  cached) is no member: nothing is left to send at once.
 - `obs.connections`: not after 30 s idle (it may have closed); not of a run recorded before 34.6.0, nor an import.
 - `obs.checksum`: uploads only (`PutObject`, `UploadPart`, `CompleteMultipartUpload`, a POST); refused is a 501, or a 400 about the checksum; the SDK adds one unasked from boto3 1.36, Java 2.30,
   Go v2 and JS v3 of 2025 (by its user agent).

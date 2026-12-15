@@ -728,6 +728,7 @@ mod tests {
                 policy: None,
                 program_start: None,
                 program_ms: None,
+                held_findings: Vec::new(),
             },
             records: vec![],
             logs: vec![],

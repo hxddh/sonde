@@ -998,15 +998,19 @@ pub struct Recent {
 
 /// What a run's [`Recent::findings`] are: its command and each finding's
 /// identity and count, hashed (FNV-1a). A finding whose count moves with
-/// the timing ([`varying_count`]: requests one after another, throttled)
-/// by its identity alone: two runs of one program differ in it by noise.
+/// the timing ([`varying_count`]: throttled) by its identity alone: two
+/// runs of one program differ in it by noise; one of the run's timing alone
+/// (requests one after another) not at all.
 /// A count of [`COUNT_EXACT_UNDER`] or more by its first two digits
 /// (10,003 as 10,000): a count that large moves by a retry or a page with
 /// no fix between the runs.
 pub fn findings_of(command: Option<&str>, found: &[Observation]) -> String {
     let mut each: Vec<String> = found
         .iter()
-        .filter(|o| !o.identity.is_empty())
+        // (one of the run's timing alone, there or not by its timing near
+        // its threshold, is none: 38.0, the band of a program whose runs
+        // had it every other run never formed)
+        .filter(|o| !o.identity.is_empty() && !crate::program::by_time_alone(o))
         .map(|o| match varying_count(o) {
             Some(_) => o.identity.clone(),
             None => format!("{}={}", o.identity, leading(count_of(o))),
@@ -1054,6 +1058,11 @@ pub struct Program {
     /// noise is read from ([`noise_ms`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent: Vec<Recent>,
+    /// The findings of its newest run's timing alone (requests one after
+    /// another), by identity: what its next run finds down to half their
+    /// threshold ([`crate::run::RunHeader::held_findings`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timed: Vec<String>,
 }
 
 fn first_rules() -> u32 {
@@ -1067,6 +1076,7 @@ impl Default for Program {
             findings: BTreeMap::new(),
             rules: crate::profile::IDENTITY_RULES,
             recent: Vec::new(),
+            timed: Vec::new(),
         }
     }
 }
@@ -1227,6 +1237,11 @@ impl Program {
             return took || kept;
         }
         self.last = Some((created.to_string(), run.to_string()));
+        self.timed = found
+            .iter()
+            .filter(|o| crate::program::by_time_alone(o) && !o.identity.is_empty())
+            .map(|o| o.identity.clone())
+            .collect();
         true
     }
 
