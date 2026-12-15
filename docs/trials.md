@@ -204,9 +204,9 @@ The program broke under 1 of 1.
 ! broke under slowdown: 1 write failed and was never sent again, and the program exited 0 (at PutObject scratch/etl-slowdown/state)
     at etl.py:12 save (1 request)
     fix for boto3:
-      # boto3 1.43 did not send it again: turn its retries on (…)
+      # boto3 1.43 did not send it again: turn its retries on, in standard mode (…)
       from botocore.config import Config
-      s3 = boto3.client("s3", config=Config(retries={"mode": "standard", "max_attempts": 5}))
+      s3 = boto3.client("s3", config=Config(retries={"mode": "standard"}))
 ```
 
 ## Trying again

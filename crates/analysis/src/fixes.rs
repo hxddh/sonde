@@ -97,18 +97,42 @@ pub fn rekeyed(old: Vec<Fix>, key: &str) -> Vec<Fix> {
 }
 
 /// The SDK's own setting that turns its retries on, by language (`python`,
-/// `java`, `go`, `js`, `rust-aws`): what a trial advises when a failed request was not
-/// sent again. Retries and nothing else: no pool, no adaptive mode.
+/// `java`, `go`, `js`, `rust-aws`): what a trial advises when no failed request was
+/// sent again. The mode named, standard: every AWS SDK's default since
+/// 2026-11-10 (botocore 1.44.0, Java 2.58, Go v2 1.48), 3 attempts and a
+/// retry quota; the attempts left at that default, which is not what turned
+/// them off. Retries and nothing else: no pool, no adaptive mode.
 pub fn retries_on(sdk: &str) -> Option<&'static str> {
+    Some(match sdk {
+        "python" => "boto3.client(\"s3\", config=Config(retries={\"mode\": \"standard\"}))",
+        "java" => {
+            "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(RetryMode.STANDARD)).build()"
+        }
+        "go" => "config.LoadDefaultConfig(ctx, config.WithRetryMode(aws.RetryModeStandard))",
+        "js" => "new S3Client({ retryMode: \"standard\" })",
+        RUST_AWS => {
+            "aws_config::defaults(BehaviorVersion::latest()).retry_config(RetryConfig::standard()).load().await"
+        }
+        _ => return None,
+    })
+}
+
+/// The SDK's own setting that allows more attempts than the standard
+/// mode's 3, by language: what a trial advises when each failed request was
+/// given up after the same number of attempts (`slowdown:3` against the
+/// default). The one place the attempts are what to change.
+pub fn more_attempts(sdk: &str) -> Option<&'static str> {
     Some(match sdk {
         "python" => {
             "boto3.client(\"s3\", config=Config(retries={\"mode\": \"standard\", \"max_attempts\": 5}))"
         }
         "java" => {
-            "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(RetryMode.STANDARD)).build()"
+            "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(AwsRetryStrategy.standardRetryStrategy().toBuilder().maxAttempts(5).build())).build()"
         }
-        "go" => "config.LoadDefaultConfig(ctx, config.WithRetryMaxAttempts(5))",
-        "js" => "new S3Client({ maxAttempts: 5 })",
+        "go" => {
+            "config.LoadDefaultConfig(ctx, config.WithRetryMode(aws.RetryModeStandard), config.WithRetryMaxAttempts(5))"
+        }
+        "js" => "new S3Client({ retryMode: \"standard\", maxAttempts: 5 })",
         RUST_AWS => {
             "aws_config::defaults(BehaviorVersion::latest()).retry_config(RetryConfig::standard().with_max_attempts(5)).load().await"
         }
@@ -2263,6 +2287,14 @@ mod tests {
             retries_on(language("aws-sdk-rust 1.3").unwrap())
                 .is_some_and(|s| s.contains("RetryConfig::standard()"))
         );
+        // retries turned on name the mode, and leave the attempts at its
+        // default (3 since 2026-11-10); more attempts are a setting of their own
+        for lang in ["python", "java", "go", "js", RUST_AWS] {
+            let on = retries_on(lang).unwrap();
+            assert!(on.to_ascii_lowercase().contains("standard"), "{on}");
+            assert!(!on.contains('5'), "{on}");
+            assert!(more_attempts(lang).unwrap().contains('5'), "{lang}");
+        }
         // every finding with code for the four SDKs has it for Rust's too
         for s in catalogue().iter().filter(|s| s.fix.sdk == "go") {
             let rust = s.id.replace("/go", "/rust-aws");

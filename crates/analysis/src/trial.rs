@@ -2267,16 +2267,16 @@ fn fixes_for(advice: &Said) -> Vec<crate::fixes::Fix> {
             // a stall is 5 s or more (sonde's slow-first-byte holds 10 s); a
             // timeout of 2 s on each read, not on a whole download
             ("trial.advice.timeout", "python") => Borrowed(
-                "from botocore.config import Config\ns3 = boto3.client(\"s3\", config=Config(connect_timeout=2, read_timeout=2, retries={\"mode\": \"standard\", \"max_attempts\": 5}))",
+                "from botocore.config import Config\ns3 = boto3.client(\"s3\", config=Config(connect_timeout=2, read_timeout=2, retries={\"mode\": \"standard\"}))",
             ),
             ("trial.advice.timeout", "js") => Borrowed(
-                "new S3Client({ maxAttempts: 5, requestHandler: new NodeHttpHandler({ connectionTimeout: 2000, socketTimeout: 2000 }) })",
+                "new S3Client({ retryMode: \"standard\", requestHandler: new NodeHttpHandler({ connectionTimeout: 2000, socketTimeout: 2000 }) })",
             ),
             ("trial.advice.timeout", "go") => Borrowed(
                 "s3.NewFromConfig(cfg, func(o *s3.Options) {\n    o.HTTPClient = awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { t.ResponseHeaderTimeout = 2 * time.Second })\n})",
             ),
             ("trial.advice.timeout", crate::fixes::RUST_AWS) => Borrowed(
-                "aws_config::defaults(BehaviorVersion::latest()).timeout_config(TimeoutConfig::builder().connect_timeout(Duration::from_secs(2)).read_timeout(Duration::from_secs(2)).build()).retry_config(RetryConfig::standard().with_max_attempts(5)).load().await",
+                "aws_config::defaults(BehaviorVersion::latest()).timeout_config(TimeoutConfig::builder().connect_timeout(Duration::from_secs(2)).read_timeout(Duration::from_secs(2)).build()).retry_config(RetryConfig::standard()).load().await",
             ),
             ("trial.advice.timeout", "java") => Borrowed(
                 "// (the artifact apache5-client, the SDK's HTTP client; on an older SDK, ApacheHttpClient of apache-client)\nS3Client.builder().httpClientBuilder(Apache5HttpClient.builder().socketTimeout(Duration.ofSeconds(2))).overrideConfiguration(o -> o.retryStrategy(RetryMode.STANDARD)).build()",
@@ -4609,7 +4609,8 @@ mod tests {
         assert_eq!(fix.sdk, "python");
         assert!(
             fix.code.starts_with("# boto3 1.34 did not send it again")
-                && fix.code.contains("\"max_attempts\": 5"),
+                && fix.code.contains("retries={\"mode\": \"standard\"}")
+                && !fix.code.contains("max_attempts"),
             "{}",
             fix.code
         );
