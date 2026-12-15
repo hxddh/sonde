@@ -84,7 +84,8 @@ jobs:
         with: { targets: wasm32-unknown-unknown }
       - uses: ./.github/actions/nsh
         id: nsh
-      - run: sudo apt-get update -q && sudo apt-get install -y -q llvm
+      - run: scripts/ci-apt.sh llvm
+        timeout-minutes: 20
       # what takes long is Native Shell's web runtime, which an installed nsh
       # does not carry: built in a checkout of the pinned commit, and kept
       # while that commit and Rust are the same (NSH_RUNTIME points nsh at it)
@@ -156,7 +157,8 @@ jobs:
         with: { save-if: "${{ github.ref == 'refs/heads/main' && startsWith(matrix.target, 'x86_64-unknown-linux') }}", key: "${{ matrix.target }}" }
       - name: musl toolchain
         if: contains(matrix.target, 'musl')
-        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+        timeout-minutes: 20
+        run: scripts/ci-apt.sh musl-tools
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: sonde-viewer, path: viewer/.nsh/out/sonde-viewer }
       - name: Build sonde
@@ -249,7 +251,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { save-if: "${{ github.ref == 'refs/heads/main' }}", key: "desktop-${{ matrix.target }}" }
       - if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev clang
+        timeout-minutes: 20
+        run: scripts/ci-apt.sh libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev clang
       - uses: ./.github/actions/nsh
       # the app's Share writes the run as the viewer's web page
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

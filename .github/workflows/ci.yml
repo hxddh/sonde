@@ -495,19 +495,10 @@ jobs:
       - run: mkdir -p app/.nsh/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: app, save-if: false, workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
-      # (a mirror that stalls held the job 28 minutes once: each try is cut off and asked again)
+      # (a mirror that stalls held the job 28 minutes once: its download is cut off and asked again, never dpkg)
       - name: The tour's packages
         timeout-minutes: 20
-        run: |
-          apt=(sudo timeout 300 apt-get -q -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=120)
-          for try in 1 2 3; do
-            if "${apt[@]}" update && "${apt[@]}" install -y libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev clang xvfb openbox fonts-noto-cjk mesa-utils; then
-              exit 0
-            fi
-            echo "::warning title=apt-get::try $try failed or stalled; asking again"
-            sleep 15
-          done
-          exit 1
+        run: scripts/ci-apt.sh libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev clang xvfb openbox fonts-noto-cjk mesa-utils
       # the machine that draws, beside the tour (the Capacity screen drew a blank on some runners only)
       - name: The machine that draws
         run: |
