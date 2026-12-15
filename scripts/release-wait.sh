@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # release.yml: a release is a promotion of what CI already checked. It looks up
-# CI's run of the commit being released (ci.yml, on main: a push, the nightly
-# or one by hand; never a pull request's, which builds Linux alone) and writes
-# its id as `run=` to $GITHUB_OUTPUT once its decisive jobs are green.
+# CI's run of the commit being released (ci.yml, on main: a push or one by
+# hand; never a pull request's or the nightly's, whose decisive build is Linux
+# alone) and writes its id as `run=` to $GITHUB_OUTPUT once its decisive jobs
+# are green.
 #
 # Decisive is said once: the `needs` of ci.yml's `decisive` job, and that job
 # (scripts/decisive-jobs.py reads them). Every other job informs: what it said
@@ -42,7 +43,7 @@ while :; do
   waited=$(((SECONDS - started) / 60))
   # one line per run: id, status, conclusion (a failed call is asked again, as a run not yet started is)
   runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=50" --jq \
-    '.workflow_runs[] | select((.event == "push" or .event == "schedule" or .event == "workflow_dispatch") and .head_branch == "main" and .head_repository.full_name == env.REPO) | "\(.id) \(.status) \(.conclusion)"')" ||
+    '.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and .head_branch == "main" and .head_repository.full_name == env.REPO) | "\(.id) \(.status) \(.conclusion)"')" ||
     { echo "::warning::GitHub's API did not answer; asking again"; runs="?"; }
   green=
   told=

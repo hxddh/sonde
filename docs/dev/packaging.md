@@ -64,7 +64,8 @@ runs `sonde --version` in `debian:bookworm-slim`.
 |---|---|---|
 | Pull request, Dependabot's too (a newer push cancels it) | the decisive jobs (`decisive.needs` in `ci.yml`) but the macOS and Windows unit tests | Linux x86_64 (glibc, musl, desktop) |
 | Push to `main` | every decisive job, and Linux's tour (`shots`, `shots-report`) | everything a release ships |
-| Nightly, Actions › CI › Run workflow | the same, and what informs: every platform's tour and UI tests, `timed`, `ui-perf`, `advisories`, `java` (Maven Central), `minio` | everything a release ships |
+| Actions › CI › Run workflow | the same, and what informs: every platform's tour and UI tests, `timed`, `ui-perf`, `advisories`, `java` (Maven Central), `minio` | everything a release ships |
+| Nightly | as by hand; its decisive `build` is a pull request's, and the rest a release ships is built in `build-rest` (`build (nightly)`), which informs: a macOS runner GitHub cannot give is not a red | everything a release ships |
 
 The tour's pictures are a record, not a gate ([the tour](../../CONTRIBUTING.md#the-tour-and-its-pictures)); a red
 nightly job (an advisory, Maven, MinIO) holds nothing and is seen the next morning. Rust's caches are a few
@@ -80,8 +81,8 @@ the viewer's web runtime is kept by that commit and Rust's version. `fuzz.yml` r
    `app/nsh.json` `version` and `build`, `viewer/nsh.json` `version`; a new major also the action's `@vN` in
    `README.md`, `docs/ci.md` and `action.yml` (`scripts/check-readme-images.py` fails on one left behind).
 2. Merge to `main`, then push tag `vx.y.z` on that commit, or run Actions › Release › Run workflow with `x.y.z` (it
-   tags the chosen commit). `release.yml` builds nothing: it promotes CI's run of that commit on `main` (its push,
-   the nightly or one by hand; never a pull request's) once its decisive jobs are green (`decisive.needs` in
+   tags the chosen commit). `release.yml` builds nothing: it promotes CI's run of that commit on `main` (its push
+   or one by hand; never a pull request's or the nightly's) once its decisive jobs are green (`decisive.needs` in
    `ci.yml`), whatever the informational jobs are at; a decisive job red refuses it at once, by name; decisive jobs
    at work are waited for an hour at most — and publishes that run's files (`scripts/release-wait.sh`). The release has the changelog
    section (`latest.json` carries its Chinese part as `notes.zh.md`), what it skipped for want of secrets (signing, notarization, Windows' Authenticode, the signed package),

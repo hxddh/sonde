@@ -6,8 +6,9 @@ on:
       release:
         type: boolean
         default: false
-      # pr: Linux x86_64; all: every file a release ships (main's runs, the
-      # nightly, by hand: release.yml publishes what main's run built)
+      # pr: Linux x86_64; all: every file a release ships (main's runs and one
+      # by hand: release.yml publishes what main's run built); rest: all but
+      # pr's (the nightly's, which informs: ci.yml's build-rest)
       set:
         type: string
         default: all
@@ -37,7 +38,6 @@ jobs:
       cli: ${{ steps.plan.outputs.cli }}
       desktop: ${{ steps.plan.outputs.desktop }}
       macos-app: ${{ steps.plan.outputs.macos-app }}
-      any: ${{ steps.plan.outputs.any }}
     steps:
       - id: plan
         shell: python
@@ -45,7 +45,8 @@ jobs:
           SET: ${{ inputs.set }}
         run: |
           import json, os
-          level = {"pr": 0, "all": 1}[os.environ["SET"]]
+          # level 0: what a pull request builds; 1: the rest a release ships
+          levels = {"pr": {0}, "all": {0, 1}, "rest": {1}}[os.environ["SET"]]
           # the glibc builds in Ubuntu 22.04's container, on 24.04's runners: glibc 2.35 is what they link against
           # (D-020), and the ubuntu-22.04 runners end in April 2027
           jammy = "ubuntu:22.04"
@@ -64,68 +65,18 @@ jobs:
               (0, "ubuntu-24.04", "linux", "linux-x86_64"),
               (1, "windows-2025", "windows", "windows-x86_64"),
           ]
-          t = [{"os": o, "target": g, "name": n, "container": c} for l, o, g, n, c in cli if l <= level]
-          d = [{"os": o, "target": g, "name": n} for l, o, g, n in desktop if l <= level]
-          m = level >= 1
+          t = [{"os": o, "target": g, "name": n, "container": c} for l, o, g, n, c in cli if l in levels]
+          d = [{"os": o, "target": g, "name": n} for l, o, g, n in desktop if l in levels]
+          m = 1 in levels
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"cli={json.dumps(t)}\ndesktop={json.dumps(d)}\n")
-              out.write(f"macos-app={str(m).lower()}\nany={str(bool(t or d or m)).lower()}\n")
+              out.write(f"macos-app={str(m).lower()}\n")
           print("cli:", [x["name"] for x in t], "desktop:", [x["name"] for x in d], "macos-app:", m)
 
-  viewer:
-    # the page `sonde share` writes: Native Shell's web target, made once
-    needs: plan
-    if: needs.plan.outputs.any == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/rust
-        id: rust
-        with: { targets: wasm32-unknown-unknown }
-      - uses: ./.github/actions/nsh
-        id: nsh
-      - run: scripts/ci-apt.sh llvm
-        timeout-minutes: 20
-      # what takes long is Native Shell's web runtime, which an installed nsh
-      # does not carry: built in a checkout of the pinned commit, and kept
-      # while that commit and Rust are the same (NSH_RUNTIME points nsh at it)
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: runtime
-        with:
-          path: ${{ runner.temp }}/nsh-runtime
-          key: nsh-web-${{ steps.nsh.outputs.rev }}-${{ steps.rust.outputs.cachekey }}
-      - name: Native Shell's web runtime
-        if: steps.runtime.outputs.cache-hit != 'true'
-        env:
-          NSH_REV: ${{ steps.nsh.outputs.rev }}
-        run: |
-          git init -q "$RUNNER_TEMP/nsh" && cd "$RUNNER_TEMP/nsh"
-          git fetch -q --depth 1 https://github.com/longbridge/nsh "$NSH_REV" && git checkout -q FETCH_HEAD
-          # the installed nsh is this commit's nsh-cli: in the checkout's
-          # target/release it builds the web runtime from the checkout (from
-          # 0.9, a folder cargo locks: its .cargo-lock says it is one)
-          nsh="$RUNNER_TEMP/nsh/target/release/nsh"
-          mkdir -p "$(dirname "$nsh")" && cp "$(command -v nsh)" "$nsh" && touch "$(dirname "$nsh")/.cargo-lock"
-          (cd "$GITHUB_WORKSPACE/viewer" && "$nsh" package App.tsx --target web)
-          web="$RUNNER_TEMP/nsh/target/wasm32-unknown-unknown/web"
-          mkdir -p "$RUNNER_TEMP/nsh-runtime/web"
-          cp "$web/nsh-browser.wasm" "$web/nsh-syntaxes.bin" crates/nsh-platform-web/web/nsh.js "$RUNNER_TEMP/nsh-runtime/web/"
-          # the runtime's browser modules (nsh.js imports them): without them the page starts nothing
-          cp -r crates/nsh-platform-web/web/browser "$RUNNER_TEMP/nsh-runtime/web/"
-      - name: Build the viewer
-        env:
-          NSH_RUNTIME: ${{ runner.temp }}/nsh-runtime
-        run: |
-          cd viewer && nsh package App.tsx --target web
-          ls -la .nsh/out/sonde-viewer
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sonde-viewer
-          path: viewer/.nsh/out/sonde-viewer
-
   cli:
-    # the CLI, one binary with the web viewer `sonde share` writes embedded
-    needs: [plan, viewer]
+    # the CLI, one binary with the web viewer `sonde share` writes embedded (the sonde-viewer artifact: ci.yml's
+    # viewer job, which runs before this workflow)
+    needs: plan
     if: needs.plan.outputs.cli != '[]'
     strategy:
       fail-fast: false
@@ -236,7 +187,7 @@ jobs:
 
   desktop:
     # the app on Linux (GTK 4) and Windows (Win32), as Native Shell packages it
-    needs: [plan, viewer]
+    needs: plan
     if: needs.plan.outputs.desktop != '[]'
     strategy:
       fail-fast: false
@@ -299,7 +250,7 @@ jobs:
           path: dist/sonde-[0-9]*
 
   macos-app:
-    needs: [plan, viewer]
+    needs: plan
     if: needs.plan.outputs.macos-app == 'true'
     runs-on: macos-26
     steps:

@@ -5,8 +5,9 @@ name: CI
 # release takes main's run of its commit once that job is green:
 # scripts/release-wait.sh). A pull request runs that same set, so main is
 # green by construction, but for the macOS and Windows unit tests (main's
-# pushes, the nightly and by hand) and builds Linux x86_64 alone; main's run,
-# the nightly and one by hand build everything a release ships. What reaches
+# pushes, the nightly and by hand) and builds Linux x86_64 alone; main's run
+# and one by hand build everything a release ships, decisively, and the nightly
+# builds it too, informing (build-rest). What reaches
 # a service that may not answer (the advisory database, Maven Central, MinIO
 # built from its source) and what is too slow for every change (timed,
 # ui-perf, the macOS and Windows UI tests) run on the nightly and by hand, and
@@ -321,8 +322,8 @@ jobs:
     # the GitHub Action (action.yml): its scripts linted and run against
     # stand-ins, then the action itself with this commit's sonde
     # (action-live.yml: against a real baseline and comment, daily)
-    # (after build: its report is `sonde share`'s page, which needs the web viewer)
-    needs: build
+    # (after the viewer: its report is `sonde share`'s page, which needs it; nothing else of build's)
+    needs: viewer
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -630,7 +631,7 @@ jobs:
     # not). It ends once every job it needs has, and is green only when each is green, or skipped on a pull request
     # by design (unit-desktops runs on main's pushes, the nightly and by hand). A job not named here informs. A
     # matrix's every row is needed: `ui` is its three parts.
-    needs: [lint, msrv, unit, unit-desktops, fixes, budgets, supply, action, integration, record, ui, build]
+    needs: [lint, msrv, unit, unit-desktops, fixes, budgets, supply, action, integration, record, ui, viewer, build]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -648,16 +649,67 @@ jobs:
           fi
           echo "every decisive job is green"
 
+  viewer:
+    # the page `sonde share` writes: Native Shell's web target, made once, as the sonde-viewer artifact that build's
+    # CLIs and apps embed and the action's report is (a job of its own, not build's: the action needs it alone)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust
+        id: rust
+        with: { targets: wasm32-unknown-unknown }
+      - uses: ./.github/actions/nsh
+        id: nsh
+      - run: scripts/ci-apt.sh llvm
+        timeout-minutes: 20
+      # what takes long is Native Shell's web runtime, which an installed nsh
+      # does not carry: built in a checkout of the pinned commit, and kept
+      # while that commit and Rust are the same (NSH_RUNTIME points nsh at it)
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: runtime
+        with:
+          path: ${{ runner.temp }}/nsh-runtime
+          key: nsh-web-${{ steps.nsh.outputs.rev }}-${{ steps.rust.outputs.cachekey }}
+      - name: Native Shell's web runtime
+        if: steps.runtime.outputs.cache-hit != 'true'
+        env:
+          NSH_REV: ${{ steps.nsh.outputs.rev }}
+        run: |
+          git init -q "$RUNNER_TEMP/nsh" && cd "$RUNNER_TEMP/nsh"
+          git fetch -q --depth 1 https://github.com/longbridge/nsh "$NSH_REV" && git checkout -q FETCH_HEAD
+          # the installed nsh is this commit's nsh-cli: in the checkout's
+          # target/release it builds the web runtime from the checkout (from
+          # 0.9, a folder cargo locks: its .cargo-lock says it is one)
+          nsh="$RUNNER_TEMP/nsh/target/release/nsh"
+          mkdir -p "$(dirname "$nsh")" && cp "$(command -v nsh)" "$nsh" && touch "$(dirname "$nsh")/.cargo-lock"
+          (cd "$GITHUB_WORKSPACE/viewer" && "$nsh" package App.tsx --target web)
+          web="$RUNNER_TEMP/nsh/target/wasm32-unknown-unknown/web"
+          mkdir -p "$RUNNER_TEMP/nsh-runtime/web"
+          cp "$web/nsh-browser.wasm" "$web/nsh-syntaxes.bin" crates/nsh-platform-web/web/nsh.js "$RUNNER_TEMP/nsh-runtime/web/"
+          # the runtime's browser modules (nsh.js imports them): without them the page starts nothing
+          cp -r crates/nsh-platform-web/web/browser "$RUNNER_TEMP/nsh-runtime/web/"
+      - name: Build the viewer
+        env:
+          NSH_RUNTIME: ${{ runner.temp }}/nsh-runtime
+        run: |
+          cd viewer && nsh package App.tsx --target web
+          ls -la .nsh/out/sonde-viewer
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonde-viewer
+          path: viewer/.nsh/out/sonde-viewer
+
   build:
-    # a pull request: Linux x86_64; main, nightly and by hand: everything a
-    # release ships (main's is the release's: a signature its macOS app
-    # lacks is a warning)
+    # a pull request and the nightly: Linux x86_64; main's pushes and by hand: everything a release ships (main's is
+    # the release's: a signature its macOS app lacks is a warning). The nightly builds the rest in build-rest, which
+    # informs: a macOS runner GitHub could not give it (2026-12-13 and 14, "not acquired") is no red of the product.
+    needs: viewer
     uses: ./.github/workflows/build.yml
     with:
-      set: ${{ github.event_name == 'pull_request' && 'pr' || 'all' }}
+      set: ${{ (github.event_name == 'pull_request' || github.event_name == 'schedule') && 'pr' || 'all' }}
       release: ${{ github.event_name == 'push' }}
     # by name: only what signing needs (docs/dev/packaging.md)
-    secrets:
+    secrets: &signing
       MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
       MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
       MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
@@ -670,3 +722,14 @@ jobs:
       AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
       AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
       AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+
+  build-rest:
+    # the nightly's: what a release ships beyond build's Linux x86_64 (the other CLIs, the macOS and Windows apps),
+    # built as main's pushes build it, and informing (scripts/release-wait.sh takes no nightly run)
+    if: ${{ github.event_name == 'schedule' }}
+    name: build (nightly)
+    needs: viewer
+    uses: ./.github/workflows/build.yml
+    with:
+      set: rest
+    secrets: *signing
