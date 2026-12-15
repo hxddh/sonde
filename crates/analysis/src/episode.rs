@@ -1018,8 +1018,16 @@ fn status_owes_retry(status: u16) -> bool {
 
 /// The S3 codes a retry is owed for, whatever status they come with: S3
 /// sends `RequestTimeout` as a 400, and `RequestTimeTooSkewed` as a 403 to
-/// a request an SDK signs again, its clock set by the answer's `Date`.
-const CODES_OWE_RETRY: &[&str] = &["SlowDown", "RequestTimeout", "RequestTimeTooSkewed"];
+/// a request an SDK signs again, its clock set by the answer's `Date`; and
+/// `ExpiredToken` (400 or 403), which an SDK sends again with credentials
+/// it fetches anew (botocore's standard mode does): one retried into an
+/// answer is the credentials' turn coming, no failure of the run's.
+const CODES_OWE_RETRY: &[&str] = &[
+    "SlowDown",
+    "RequestTimeout",
+    "RequestTimeTooSkewed",
+    "ExpiredToken",
+];
 
 /// S3's code of an answer: in its error document, or, for an answer sonde
 /// gave in the store's place, at the head of what the record keeps

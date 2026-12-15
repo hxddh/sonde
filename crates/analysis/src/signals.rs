@@ -1772,6 +1772,31 @@ mod tests {
     }
 
     #[test]
+    fn an_expired_token_sent_again_with_new_credentials_is_not_given_up() {
+        let expired = |id, at, status| {
+            let mut r = get(id, at, "k", status);
+            reqlog::Answered {
+                error: Some((
+                    "ExpiredToken".into(),
+                    "<Error><Code>ExpiredToken</Code></Error>".into(),
+                )),
+                not_deleted: None,
+            }
+            .mark(&mut r);
+            r
+        };
+        for status in [400, 403] {
+            let run = [expired(1, 0, status), get(2, 300, "k", 200)];
+            assert_eq!(retries(&run), 1, "{status}");
+            assert_eq!(gave_up(&run), vec![false, false], "{status}");
+            let s = signals(&run, &RequestPrices::default());
+            assert_eq!((s.errors.count, s.errors.gave_up), (1, 0));
+            // never sent again: given up, as any failure
+            assert_eq!(gave_up(&[expired(1, 0, status)]), vec![true]);
+        }
+    }
+
+    #[test]
     fn a_retry_follows_its_failure_within_the_window_and_in_time_order() {
         // a 503, and the same read an hour later: not its retry
         assert_eq!(
