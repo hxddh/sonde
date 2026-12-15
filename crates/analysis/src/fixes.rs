@@ -1851,7 +1851,51 @@ pub fn diagnose(
         ranked.push((d, g));
     }
     let out = ranked;
-    in_order(out, findings)
+    let out = in_order(out, findings);
+    share_out(&out, findings);
+    out
+}
+
+/// Shares each diagnosis's saving (`saves_ms` and its replayed range, said
+/// after those above it) among its findings by what each saves on its own
+/// ([`Observation::planned`]): what fixing them is predicted to save adds
+/// up to what the plan says, never a request's time twice.
+pub fn share_out(diagnoses: &[Diagnosis], findings: &mut [Observation]) {
+    for d in diagnoses {
+        let own: f64 = d
+            .findings
+            .iter()
+            .filter_map(|&i| findings.get(i))
+            .map(|o| o.saves_ms.max(0.0))
+            .sum();
+        let n = d.findings.len().max(1) as f64;
+        let round = |v: f64| (v * 10.0).round() / 10.0;
+        // (the last takes what rounding left: the shares add up to it)
+        let (mut ms, mut low, mut high) = (0.0, 0.0, 0.0);
+        let last = d.findings.len().saturating_sub(1);
+        for (j, &i) in d.findings.iter().enumerate() {
+            let Some(o) = findings.get_mut(i) else {
+                continue;
+            };
+            let part = if own > 0.0 {
+                o.saves_ms.max(0.0) / own
+            } else {
+                1.0 / n
+            };
+            let share = |all: f64, so_far: f64| match j == last {
+                true => round(all - so_far),
+                false => round(all * part),
+            };
+            let this = share(d.saves_ms, ms);
+            let range = d.simulated.map(|r| {
+                let (l, h) = (share(r.low, low), share(r.high, high));
+                (low, high) = (low + l, high + h);
+                crate::depth::Range::ms(l, h)
+            });
+            ms += this;
+            o.planned = Some((this, range));
+        }
+    }
 }
 
 /// What a diagnosis adds to those above it: the run after acting on them

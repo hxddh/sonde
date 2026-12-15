@@ -100,15 +100,20 @@ fn is_zero_f(v: &f64) -> bool {
 }
 
 impl Saving {
-    /// What a finding predicts acting on it saves.
+    /// What a finding predicts acting on it saves: its share of its
+    /// diagnosis's saving as the plan said it ([`Observation::planned`]),
+    /// else its own. 38.0: each finding's own was added up, and two
+    /// findings of one key (read once; sent at once) were predicted the
+    /// same requests' time twice (155 ms, the plan 108 ms).
     pub fn predicted(o: &Observation) -> Saving {
+        let (ms, simulated) = o.planned.unwrap_or((o.saves_ms, o.simulated));
         Saving {
             requests: o.saves_requests,
-            ms: o.saves_ms,
+            ms,
             cost: o.saves_cost,
-            low: o.simulated.map_or(0.0, |r| r.low),
-            high: o.simulated.map_or(0.0, |r| r.high),
-            modelled: o.simulated.is_some(),
+            low: simulated.map_or(0.0, |r| r.low),
+            high: simulated.map_or(0.0, |r| r.high),
+            modelled: simulated.is_some(),
         }
     }
 

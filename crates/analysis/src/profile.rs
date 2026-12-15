@@ -3220,6 +3220,9 @@ impl Run {
         let reckoning =
             crate::fixes::Reckoning::of(records, &profile, !header.whole_seconds).on(header);
         crate::fixes::rank_by_saving(&mut observations, &reckoning);
+        // and diagnosed as a plan does: what fixing each is predicted to
+        // save is its share of its diagnosis's ([`crate::fixes::share_out`])
+        crate::fixes::diagnose(&mut observations, &episodes, &reckoning, None);
         drop(reckoning);
         let traces = crate::episode::traces_of(header, records, &episodes);
         drop(episodes);
@@ -3677,6 +3680,7 @@ mod tests {
             saves_cost: 0.0,
             expected: None,
             simulated: None,
+            planned: None,
         };
         let mut two = vec![listed("b/t00/"), listed("b/t01/")];
         name_findings(&mut two, &[]);
@@ -3760,6 +3764,7 @@ mod tests {
             saves_cost: 0.0,
             expected: None,
             simulated: None,
+            planned: None,
         };
         // a prefix near its rate, reads or writes, is a throttling of it
         // (a prefix is said near one of the two, the nearer)

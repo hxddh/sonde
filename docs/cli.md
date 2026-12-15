@@ -614,8 +614,9 @@ time saved or lost.
   compared with none, and none with it.
 
 **Measured and predicted**: a finding fixed or less has `savedRequests` (its requests no longer sent) and
-`predicted` (`ms`, `low`–`high`). The time moved is weighed against the predictions added up: within, under, over,
-or within noise (`predicted 120 ms–273 ms less for the 1 finding fixed (273 ms attributed); measured 190 ms less:
+`predicted` (`ms`, `low`–`high`): its share of its diagnosis's `savesMs`, so the predictions add up to what the plan
+said, each request's time once. The time moved is weighed against the predictions added up: within, under, over
+(past the range by the noise; inside the noise it is said `more than predicted, within the runs' noise`), or within noise (`predicted 120 ms–273 ms less for the 1 finding fixed (273 ms attributed); measured 190 ms less:
 within the prediction`; `since.change.calibration`). With no band yet, against `check`'s room, `provisional`. Each
 request gone is credited to one finding.
 

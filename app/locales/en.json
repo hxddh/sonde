@@ -1312,6 +1312,8 @@
  "phrase.calib.within": ": within the prediction",
  "phrase.calib.under": ": less than predicted",
  "phrase.calib.over": ": more than predicted",
+ "phrase.calib.overNoise": ": more than predicted, within the runs' noise",
+ "phrase.calib.underNoise": ": less than predicted, within the runs' noise",
  "phrase.calib.noise": ": within the runs' noise, not told apart",
  "phrase.calib.provisional": " (one run before: judged against 10% and 50 ms, provisional)",
  "phrase.sim.run": "replayed without them: the run in %{a}–%{b}, not %{wall} (modelled)",

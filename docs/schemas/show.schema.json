@@ -2789,7 +2789,7 @@
               },
               "predicted": {
                 "$ref": "#/$defs/saving",
-                "description": "What acting on it was predicted to save, as the plan said it in the run it was found in (its time from the plan's ranking): beside `savedRequests`, when there is one."
+                "description": "What acting on it was predicted to save, as the plan said it in the run it was found in: its time is its share of its diagnosis's `savesMs` (and `simulated`), by what each of the diagnosis's findings saves alone, so two findings never claim one request's time and those of a diagnosis add up to its `savesMs` (38.0: each finding's own, which overlapped). Beside `savedRequests`, when there is one."
               },
               "savedText": {
                 "type": "string",

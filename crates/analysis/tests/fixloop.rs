@@ -2672,3 +2672,90 @@ fn the_run_before_is_said_as_its_folder_lists_it() {
     let previous = s.previous.expect("a run before");
     assert!(listed.contains(&previous), "{previous} in {listed:?}");
 }
+
+/// 38.0's eval: a key checked with a HEAD and read 40 times one after
+/// another was planned to save 108 ms (`diagnoses[0].savesMs`), and its
+/// fix was then predicted to save 155 ms: each finding's own saving added
+/// up, the key read again and the reads one after another both credited
+/// the time of the same 40 GETs. What a fix is predicted to save is the
+/// plan's figure, each request's time credited once; and a time saved past
+/// the prediction's high within the noise is said so, not "within".
+#[test]
+fn a_fix_is_predicted_to_save_what_its_plan_said_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let prices = |_: &str| RequestPrices::default();
+    let mut before = Vec::new();
+    let mut at = 0i64;
+    for _ in 0..40 {
+        for kind in ["HeadObject", "GetObject"] {
+            let id = before.len() as u64 + 1;
+            before.push(Record {
+                time: DateTime::from_timestamp_millis(1_700_000_000_000 + at).unwrap(),
+                method: if kind == "HeadObject" { "HEAD" } else { "GET" }.into(),
+                kind: kind.into(),
+                latency_ms: 5.0,
+                ..get(id, "conf.json")
+            });
+            at += 6;
+        }
+    }
+    let after = vec![get(1, "conf.json")];
+    let since = |minute: i64, records: &[Record]| {
+        let (path, header) = job(dir.path(), minute);
+        write_run(&path, &header, records);
+        sonde_analysis::index::set(&path, sonde_analysis::index::Change::Exit(0));
+        let r = Run::analysed(&header, records, &RequestPrices::default());
+        fixloop::since_last(dir.path(), &path, &header, records, r, &prices, None).unwrap()
+    };
+    let (_, h) = job(dir.path(), 1);
+    let plan = sonde_analysis::view::Analysis::of_records(&h, &before, &RequestPrices::default());
+    let planned: f64 = plan.diagnoses.iter().map(|d| d.saves_ms).sum();
+    let own: f64 = plan
+        .observations
+        .iter()
+        .filter(|o| o.saves_ms > 0.0)
+        .map(|o| o.saves_ms)
+        .sum();
+    assert!(
+        own > planned + 1.0,
+        "the findings' own overlap: {own} of {planned}"
+    );
+    since(1, &before);
+    let fixed = since(2, &after);
+    let c = fixed.change.as_ref().unwrap();
+    assert!(
+        fixed.findings.iter().all(|f| f.state == State::Fixed),
+        "{:#?}",
+        fixed.findings
+    );
+    let cal = c
+        .calibration
+        .as_ref()
+        .expect("a fix predicted to save time");
+    assert!(
+        (cal.predicted_ms - planned).abs() < 0.15,
+        "predicted {} of the plan's {planned}",
+        cal.predicted_ms
+    );
+    // measured past the high, within the noise: said so
+    let mut c = c.clone();
+    c.within_noise = false;
+    c.noise_ms = Some(100.0);
+    c.noise_runs = Some(5);
+    c.wall_ms.1 = c.wall_ms.0 - cal.predicted.high - 50.0;
+    let over = sonde_analysis::depth::calibrate(&c, &c.findings).unwrap();
+    assert_eq!(over.verdict, "within");
+    assert!(
+        over.text
+            .ends_with(": more than predicted, within the runs' noise"),
+        "{}",
+        over.text
+    );
+    c.wall_ms.1 = c.wall_ms.0 - cal.predicted.high;
+    let within = sonde_analysis::depth::calibrate(&c, &c.findings).unwrap();
+    assert!(
+        within.text.ends_with(": within the prediction"),
+        "{}",
+        within.text
+    );
+}

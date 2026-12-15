@@ -2382,6 +2382,7 @@ pub fn findings(trials: &[Trial]) -> Vec<crate::episode::Observation> {
                 saves_cost: 0.0,
                 expected: None,
                 simulated: None,
+                planned: None,
             })
         })
         .collect()

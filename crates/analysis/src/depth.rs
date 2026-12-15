@@ -1187,6 +1187,10 @@ pub fn calibrate(
             "noise" => "calib.noise",
             "under" => "calib.under",
             "over" => "calib.over",
+            // within it give or take the noise, said which (38.0: 188 ms
+            // measured of 155 at most read "within the prediction")
+            _ if measured > predicted.high => "calib.overNoise",
+            _ if measured < predicted.low => "calib.underNoise",
             _ => "calib.within",
         },
         &[],

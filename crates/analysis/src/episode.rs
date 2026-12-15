@@ -1595,6 +1595,13 @@ pub struct Observation {
     /// chains cannot be told (`saves_ms`, attributed, stands alone).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub simulated: Option<crate::depth::Range>,
+    /// Its share of what its diagnosis saves, as the plan says it (the
+    /// time attributed and the replayed range): the diagnoses' savings
+    /// shared out among their findings by what each saves on its own, so
+    /// two findings never claim one request's time
+    /// ([`crate::fixes::share_out`]). What a fix is predicted to save.
+    #[serde(skip)]
+    pub planned: Option<(f64, Option<crate::depth::Range>)>,
 }
 
 /// `n` of `total` as a whole percent, rounded: one rule for every share a

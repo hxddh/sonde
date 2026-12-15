@@ -1312,6 +1312,8 @@
  "phrase.calib.within": "：在预测范围内",
  "phrase.calib.under": "：少于预测",
  "phrase.calib.over": "：多于预测",
+ "phrase.calib.overNoise": "：多于预测，但在运行之间的波动之内",
+ "phrase.calib.underNoise": "：少于预测，但在运行之间的波动之内",
  "phrase.calib.noise": "：在运行之间的波动之内，无法区分",
  "phrase.calib.provisional": "（只有之前一次运行：按 10% 加 50 毫秒判断，仅供参考）",
  "phrase.sim.run": "去掉这些请求重放：本次运行约需 %{a}–%{b}，而不是 %{wall}（模型估算）",
