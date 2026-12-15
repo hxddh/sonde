@@ -2068,6 +2068,11 @@ pub struct RunChange {
     /// one with no fix between them; none with fewer than two.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noise_ms: Option<f64>,
+    /// How many runs `noise_ms` is read from (2 to 5): a band of fewer than
+    /// [`crate::fixloop::BAND_RUNS`] says worse or better of the time alone
+    /// only far past it ([`crate::fixloop::clear_ms`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noise_runs: Option<usize>,
     /// The run's wall time moved by less than `noise_ms`: what moved is
     /// not told from noise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -3489,6 +3494,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         sdk_changed: sdk_change(a, b),
         endpoints: None,
         noise_ms: None,
+        noise_runs: None,
         within_noise: false,
         tolerance: None,
         waiting_known: true,

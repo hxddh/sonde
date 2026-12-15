@@ -1273,6 +1273,11 @@ pub struct Verdict {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<f64>,
     pub ok: bool,
+    /// A timing past its limit, but not clearly ([`clear_timing_limit`]):
+    /// not failed, said so (38.0: one run's timing failed a check of the
+    /// same code).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unclear: bool,
 }
 
 impl Verdict {
@@ -1870,6 +1875,14 @@ pub fn timing_room(base_ms: f64, tolerance: f64) -> f64 {
     base_ms * tolerance + WAITING_SLACK_MS
 }
 
+/// The most a timing of `base_ms` may be before `check` fails it against
+/// its baseline: past [`timing_limit`] by half its room again
+/// ([`crate::fixloop::CLEAR_PAST_BAND`]). Between the two the row passes,
+/// `unclear`: a timing of one run is told from noise only clearly past it.
+pub fn clear_timing_limit(base_ms: f64, tolerance: f64) -> f64 {
+    base_ms + timing_room(base_ms, tolerance) * crate::fixloop::CLEAR_PAST_BAND
+}
+
 pub fn baseline_limits(base: &RunPoint, tolerance: f64) -> BaselineLimits {
     let grow = 1.0 + tolerance;
     BaselineLimits {
@@ -1895,7 +1908,7 @@ pub fn baseline_limits(base: &RunPoint, tolerance: f64) -> BaselineLimits {
 pub fn past_baseline(run: &RunPoint, base: &RunPoint, tolerance: f64) -> bool {
     let l = baseline_limits(base, tolerance);
     run.requests as f64 > l.requests
-        || run.waiting_ms > l.waiting_ms
+        || run.waiting_ms > clear_timing_limit(base.waiting_ms, tolerance)
         || run.cost > l.cost
         || run.errors as f64 > l.errors
 }
@@ -1958,6 +1971,7 @@ pub fn check(
             against,
             base: None,
             ok: value <= limit + 1e-12,
+            unclear: false,
         })
     };
     if let Some(n) = budget.max_requests {
@@ -2006,13 +2020,19 @@ pub fn check(
         if let Some(t) = budget.tolerance {
             let l = baseline_limits(base, t);
             let mut held = |what, value: f64, limit: f64, base: f64| {
+                // a timing fails only clearly past its limit
+                let fails_past = match what {
+                    "waiting" => clear_timing_limit(base, t),
+                    _ => limit,
+                };
                 v.push(Verdict {
                     what,
                     value,
                     limit,
                     against: "baseline",
                     base: Some(base),
-                    ok: value <= limit + 1e-12,
+                    ok: value <= fails_past + 1e-12,
+                    unclear: value > limit + 1e-12 && value <= fails_past + 1e-12,
                 })
             };
             held(
@@ -2059,6 +2079,7 @@ pub fn check(
                 against: "baseline",
                 base: None,
                 ok: new_warnings.is_empty(),
+                unclear: false,
             });
         }
     }
@@ -3630,6 +3651,44 @@ mod tests {
         );
     }
 
+    /// 38.0: one run's timing past its room failed a check of the same
+    /// code. A waiting row held to the baseline fails only past half its
+    /// room again; between the two it passes, said unclear.
+    #[test]
+    fn a_waiting_just_past_its_room_is_unclear_not_failed() {
+        let base: Vec<Record> = (0..10).map(|i| rec(i + 1, &format!("k{i}"))).collect();
+        let (mut pb, prb, ob) = point(&base);
+        pb.waiting_ms = 500.0;
+        let held = |waiting: f64| {
+            let mut run = pb.clone();
+            run.waiting_ms = waiting;
+            let c = check(
+                (&run, &base, &prb, &ob),
+                Some((&pb, &base, &prb, &ob)),
+                &Budget {
+                    tolerance: Some(0.1),
+                    ..Default::default()
+                },
+            );
+            let v = c
+                .verdicts
+                .iter()
+                .find(|v| v.what == "waiting")
+                .unwrap()
+                .clone();
+            (v.ok, v.unclear, c.passed)
+        };
+        // room: 50 ms + 50 ms; 600 ms its limit, 650 ms where it fails
+        assert_eq!(held(590.0), (true, false, true));
+        assert_eq!(held(640.0), (true, true, true));
+        assert_eq!(held(660.0), (false, false, false));
+        let mut run = pb.clone();
+        run.waiting_ms = 640.0;
+        assert!(!past_baseline(&run, &pb, 0.1), "not clearly past");
+        run.waiting_ms = 660.0;
+        assert!(past_baseline(&run, &pb, 0.1));
+    }
+
     #[test]
     fn a_small_cost_is_held_to_its_percent_and_a_failed_row_says_by_how_much() {
         let base: Vec<Record> = (0..10).map(|i| rec(i + 1, &format!("k{i}"))).collect();
@@ -3787,6 +3846,7 @@ mod tests {
             against: "budget",
             base: None,
             ok,
+            unclear: false,
         };
         let both = [
             row("findings", 0.0, true),

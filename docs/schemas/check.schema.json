@@ -542,6 +542,10 @@
         },
         "ok": {
           "type": "boolean"
+        },
+        "unclear": {
+          "type": "boolean",
+          "description": "Present (true) on a `waiting` row held to the baseline that is past `limit` but not clearly: within half its room again (the baseline's figure + 1.5 × (`tolerance` of it + 50 ms)). It passes (`ok`): one run's timing is told from noise only clearly past its room; run it again (38.0)."
         }
       },
       "required": [

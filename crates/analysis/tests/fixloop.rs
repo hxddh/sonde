@@ -2284,8 +2284,9 @@ fn requests_a_fix_did_away_with_are_no_smaller_workload_and_less_work_is() {
 /// 35.1's eval: a finding fixed and the run ten times slower read "better"
 /// (exit 0) on a program's second run: with one run before no band was known,
 /// so the time was never weighed. It is weighed against what one run can tell
-/// (10% and 50 ms, as `check` allows): a fix and a run slower past that is not
-/// told (unclear, said why), and slower with nothing fixed is worse.
+/// (10% + 50 ms, as `check` allows): a fix and a run slower past that is not
+/// told (unclear, said why), nor slower with nothing fixed; slower past three
+/// times it is worse (38.0).
 #[test]
 fn a_fix_and_a_run_slower_past_one_run_s_room_is_not_better() {
     let spaced = |keys: &[&str], gap: i64| -> Vec<Record> {
@@ -2299,8 +2300,9 @@ fn a_fix_and_a_run_slower_past_one_run_s_room_is_not_better() {
     };
     let dir = tempfile::tempdir().unwrap();
     ran(dir.path(), 1, &hot_every(12, 30), Some(0));
-    // the hot key read once (fixed), the run 3 s, not 335 ms
-    let slower = ran(dir.path(), 2, &spaced(&["hot", "a", "b"], 1_500), Some(0));
+    // the hot key read once (fixed), the run 465 ms, not 335 ms: past the
+    // room of one run, not three times it (38.0)
+    let slower = ran(dir.path(), 2, &spaced(&["hot", "a", "b"], 230), Some(0));
     assert_eq!(state_of(&slower.findings, "obs.hot"), State::Fixed);
     let c = slower.change.as_ref().unwrap();
     assert_eq!(c.noise_ms, None);
@@ -2308,9 +2310,14 @@ fn a_fix_and_a_run_slower_past_one_run_s_room_is_not_better() {
     assert_eq!(fixloop::verdict(Some(&slower)), fixloop::Verdict::Unclear);
     let why = fixloop::unclear_why(&slower).expect("said why");
     assert!(
-        why.contains("a finding fixed, but the run took 3.00 s, not 335 ms"),
+        why.contains("a finding fixed, but the time is up, 335 ms → 465 ms"),
         "{why}"
     );
+    // 3 s, not 335 ms: slower, fix or none
+    let dir = tempfile::tempdir().unwrap();
+    ran(dir.path(), 1, &hot_every(12, 30), Some(0));
+    let slower = ran(dir.path(), 2, &spaced(&["hot", "a", "b"], 1_500), Some(0));
+    assert_eq!(fixloop::verdict(Some(&slower)), fixloop::Verdict::Worse);
     // the same faster: better
     let dir = tempfile::tempdir().unwrap();
     ran(dir.path(), 1, &hot_every(12, 30), Some(0));
@@ -2560,12 +2567,39 @@ fn a_findings_count_alone_moves_no_verdict() {
     // new and fixed say it whatever the requests
     assert_eq!(v(&since(State::New, (50, 50))), fixloop::Verdict::Worse);
     assert_eq!(v(&since(State::Fixed, (50, 50))), fixloop::Verdict::Better);
-    // 18% slower: past 10% and 50 ms; within a project's 25%
+    // 18% slower: past 10% + 50 ms of one run before, not three times
+    // it (38.0: the time alone said worse of the same code); 50% slower is
+    // past that; within a project's 25%, the same
     let mut slower = since(State::Open, (50, 50));
     slower.change.as_mut().unwrap().wall_ms = (1000.0, 1180.0);
+    assert_eq!(v(&slower), fixloop::Verdict::Unclear);
+    let why = fixloop::unclear_why(&slower).expect("said why");
+    assert!(
+        why.starts_with("only the time moved, 1.00 s → 1.18 s"),
+        "{why}"
+    );
+    slower.change.as_mut().unwrap().wall_ms = (1000.0, 1500.0);
     assert_eq!(v(&slower), fixloop::Verdict::Worse);
+    slower.change.as_mut().unwrap().wall_ms = (1000.0, 1180.0);
     slower.change.as_mut().unwrap().tolerance = Some(0.25);
     assert_eq!(v(&slower), fixloop::Verdict::Same);
+    assert_eq!(fixloop::unclear_why(&slower), None);
+    // a band of three runs or more: past half as much again of it says it,
+    // either way; past the band and short of that is not told
+    let banded = |wall: f64, band: f64, runs: usize| {
+        let mut s = since(State::Open, (50, 50));
+        let c = s.change.as_mut().unwrap();
+        c.wall_ms = (1000.0, wall);
+        fixloop::within_noise(c, Some((band, runs)));
+        v(&s)
+    };
+    assert_eq!(banded(1180.0, 100.0, 3), fixloop::Verdict::Worse);
+    assert_eq!(banded(820.0, 100.0, 5), fixloop::Verdict::Better);
+    assert_eq!(banded(1120.0, 100.0, 5), fixloop::Verdict::Unclear);
+    assert_eq!(banded(880.0, 100.0, 5), fixloop::Verdict::Unclear);
+    assert_eq!(banded(1080.0, 100.0, 5), fixloop::Verdict::Same);
+    // (a band of two runs is no surer than one run's room)
+    assert_eq!(banded(1180.0, 100.0, 2), fixloop::Verdict::Unclear);
     // another program's run: not judged
     let mut other = since(State::Open, (50, 50));
     other.change.as_mut().unwrap().same_program = false;

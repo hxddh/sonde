@@ -1541,6 +1541,10 @@
           "type": "number",
           "description": "How much the program's wall time varies run to run, in ms: the band two of its runs differ within 19 times in 20, read from its runs before the later one alike in command and findings (no fix between them, up to 5): 2.77 × their range over the range a sample of that many has (1.19 × the range of five, 1.35 of four, 1.64 of three, 2.46 of two); of two, never under a tenth of their time and 50 ms, of three never under half of that. Absent with fewer than two such runs (no band). (33.0: before, the largest move from one of them to the next.)"
         },
+        "noiseRuns": {
+          "type": "integer",
+          "description": "How many runs `noiseMs` is read from (2 to 5). The time alone says `worse` or `better` only past 1.5 × `noiseMs` read from 3 runs or more; read from fewer, or with no band (the room of one run: a tenth of its time + 50 ms), past 3 × it. Past the band and short of that: `unclear` (38.0)."
+        },
         "withinNoise": {
           "type": "boolean",
           "description": "Present (true) when the run's wall time moved by `noiseMs` or less: what moved is not told from noise, run it again."
@@ -2827,7 +2831,7 @@
         "worse",
         "unclear"
       ],
-      "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0; 0, 3, 1, 5) and `check --baseline` says it of the run against its baseline (36.0): better (a finding fixed or less, or the time down past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up past the noise; a count moved only past chance, and a failure retried into a success is none: 35.0), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed)."
+      "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0; 0, 3, 1, 5) and `check --baseline` says it of the run against its baseline (36.0): better (a finding fixed or less, or the time down clearly past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up clearly past the noise; a count moved only past chance, and a failure retried into a success is none: 35.0), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed; or the time moved past the noise but not clearly, `noiseRuns`: run it again, 38.0)."
     }
   }
 }

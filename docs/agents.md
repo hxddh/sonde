@@ -81,7 +81,7 @@ bytes, time, cost and findings), `whatIf`, `month`, `cost`. It is large on a lar
 | Code | |
 |---|---|
 | `run` | the program's own exit code; 64 a usage error (and no store named from a script); 70 when the command cannot start |
-| `run --verdict` | against the program's run before: 0 better, 1 worse, 3 the same, 5 not told (a first run; the command or workload changed; nothing recorded; a finding fixed but the time up past the noise: the next line says why), 6 the program failed (its own code: `show -f json`'s `run.exitCode`) |
+| `run --verdict` | against the program's run before: 0 better, 1 worse, 3 the same, 5 not told (a first run; the command or workload changed; nothing recorded; the time past the noise but not clearly: run it again; the next line says why), 6 the program failed (its own code: `show -f json`'s `run.exitCode`) |
 | `show` | 0; 64 no such run; 65 not a run |
 | any, with `-f json` | the same code, and `{"error": {"code", "message", "hint"}}` on stdout; not `run`, whose stdout is the program's: its own errors are its exit code and stderr |
 | `check` | 0 within budget; 1 over budget or baseline, a new warning, a trial broke, nothing reached sonde, or the program failed; 64 nothing to check (`nothing-to-check`: `sonde check RUN --init` writes a sonde.toml) |

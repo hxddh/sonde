@@ -467,7 +467,7 @@ pub(super) fn time_moved(c: &RunChange) -> String {
     } else if c.within_noise {
         // one run before: the room `check` allows a timing
         t.push_str(&format!(
-            " · within {}% and 50 ms of one run: not told from noise",
+            " · within {}% + 50 ms of one run: not told from noise",
             (c.tolerance
                 .unwrap_or(sonde_analysis::program::DEFAULT_TOLERANCE)
                 * 100.0)
@@ -744,7 +744,7 @@ pub(super) fn since_other(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            noise = sonde_analysis::fixloop::noise_ms(
+            noise = sonde_analysis::fixloop::noise_of(
                 program,
                 &header.created.to_rfc3339(),
                 &name,

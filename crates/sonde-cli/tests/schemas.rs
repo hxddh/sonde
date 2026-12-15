@@ -419,6 +419,11 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
         "timed: requests one after another join another finding's diagnosis only as a run's timing falls (35.0's macOS runner, now and then)",
     ),
     (
+        "check",
+        "/$defs/row/properties/unclear",
+        "timed: a waiting row just past its room is one run's timing; program.rs's check tests hold it",
+    ),
+    (
         "show",
         "/$defs/calibration/properties/noiseMs",
         "no program here has runs enough to know its noise: depth.rs's calibrate tests hold it",
@@ -1733,6 +1738,8 @@ async fn every_json_output_is_as_its_schema_says() {
         // the fourth moved by less than the three before it vary
         let change = &last["since"]["change"];
         assert!(change["noiseMs"].is_number(), "{}", last["since"]);
+        // read from the three runs before it (38.0)
+        assert_eq!(change["noiseRuns"], 3, "{change}");
         assert_eq!(change["withinNoise"], true, "{change}");
         // more than half as many objects again: the workload's doing
         let more = job(5, 30, 0, "job", &endpoint);

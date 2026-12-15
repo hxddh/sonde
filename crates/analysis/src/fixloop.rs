@@ -1412,6 +1412,17 @@ pub const NOISE_RUNS: usize = 5;
 /// two of them differ within ([`spread_ms`]). A fix between two runs is not
 /// noise. None with fewer than two such runs: no band is known.
 pub fn noise_ms(program: &Program, created: &str, not: &str, cwd: Option<&str>) -> Option<f64> {
+    noise_of(program, created, not, cwd).map(|(band, _)| band)
+}
+
+/// [`noise_ms`], with how many runs the band is read from: a band of two
+/// runs is the room of one ([`spread_ms`]), and says little of a third.
+pub fn noise_of(
+    program: &Program,
+    created: &str,
+    not: &str,
+    cwd: Option<&str>,
+) -> Option<(f64, usize)> {
     let mut earlier = program
         .recent
         .iter()
@@ -1430,7 +1441,7 @@ pub fn noise_ms(program: &Program, created: &str, not: &str, cwd: Option<&str>) 
         .take(NOISE_RUNS)
         .map(|r| r.wall_ms)
         .collect();
-    spread_ms(&walls)
+    spread_ms(&walls).map(|band| (band, walls.len()))
 }
 
 /// The band two runs of one program differ within by noise alone, 19 times
@@ -1538,13 +1549,53 @@ pub fn time_moved(c: &RunChange) -> Option<std::cmp::Ordering> {
     ((b - a).abs() > band_ms(c)).then(|| b.total_cmp(&a))
 }
 
+/// How many of a program's runs its band must be read from for the time
+/// alone to say worse or better past [`CLEAR_PAST_BAND`] of it: two runs'
+/// band is the room of one, and the range of two says little of a third.
+pub const BAND_RUNS: usize = 3;
+
+/// How far past its band ([`band_ms`]) a run's time must move for the time
+/// alone to say worse or better, the band read from [`BAND_RUNS`] runs or
+/// more: half as much again. A band of five runs is the 95% of two runs'
+/// difference; a time 1.5× past it is a 1-in-1000 move by noise alone,
+/// where one just past it was 1 in 20, and a run again every 13 said worse
+/// of the same code (38.0).
+pub const CLEAR_PAST_BAND: f64 = 1.5;
+
+/// [`CLEAR_PAST_BAND`] of a band read from fewer than [`BAND_RUNS`] runs
+/// (none: the room of one run before): three times it. A run 298 ms then
+/// 3.54 s is slower, band or none; 470 ms then 368 ms is not told.
+pub const CLEAR_PAST_ROOM: f64 = 3.0;
+
+/// How far a run's time must move for the time alone to say worse or
+/// better: past [`CLEAR_PAST_BAND`] of its band when [`BAND_RUNS`] runs or
+/// more say it, else past [`CLEAR_PAST_ROOM`] of it.
+pub fn clear_ms(c: &RunChange) -> f64 {
+    let sure = c.noise_ms.is_some() && c.noise_runs.unwrap_or(0) >= BAND_RUNS;
+    band_ms(c)
+        * if sure {
+            CLEAR_PAST_BAND
+        } else {
+            CLEAR_PAST_ROOM
+        }
+}
+
+/// How the run's wall time moved against the run before past a clear
+/// margin of its band ([`clear_ms`]): none short of it.
+pub fn time_clearly(c: &RunChange) -> Option<std::cmp::Ordering> {
+    let (a, b) = c.wall_ms;
+    ((b - a).abs() > clear_ms(c)).then(|| b.total_cmp(&a))
+}
+
 /// The verdict of a run against the program's run before ([`Verdict`]):
 /// by its findings' states, then by its time against its band
 /// ([`band_ms`]: the program's noise, else the room `check` allows). Worse
 /// wins over better: a fix that adds a finding is no fix yet. A run slower
-/// past its band is never better: worse when its findings say nothing
-/// else, or past the program's own noise; unclear when its findings say
-/// fixed or less and only the room of one run before says it is slower.
+/// past its band is never better. The time alone says worse or better only
+/// past a clear margin of its band ([`time_clearly`]: half as much again,
+/// three times a band of fewer than [`BAND_RUNS`] runs); past the band and
+/// short of that, it is unclear: run it again (38.0: 3 runs in 40 of the
+/// same code said worse).
 ///
 /// A finding there before and after, more or less of it, says worse or
 /// better only when the run's requests moved the same way: a count that
@@ -1565,49 +1616,75 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
     {
         return Verdict::Unclear;
     }
+    use std::cmp::Ordering::{Greater, Less};
     let any = |states: &[State]| s.findings.iter().any(|f| states.contains(&f.state));
-    let moved = time_moved(c);
+    let (moved, clearly) = (time_moved(c), time_clearly(c));
     let (before, after) = c.requests;
     let fixed = any(&[State::Fixed]) || (any(&[State::Less]) && after < before);
     if any(&[State::New]) || (any(&[State::More]) && after > before) {
         Verdict::Worse
-    } else if moved == Some(std::cmp::Ordering::Greater) {
-        // (one run before: the room says slower, the findings say fixed)
-        if fixed && c.noise_ms.is_none() {
-            Verdict::Unclear
-        } else {
+    } else if moved == Some(Greater) {
+        // slower past the band: worse only past a clear margin of it
+        if clearly == Some(Greater) {
             Verdict::Worse
+        } else {
+            Verdict::Unclear
         }
-    } else if fixed || moved == Some(std::cmp::Ordering::Less) {
+    } else if fixed || clearly == Some(Less) {
         Verdict::Better
+    } else if moved == Some(Less) {
+        Verdict::Unclear
     } else {
         Verdict::Same
     }
 }
 
-/// Why a verdict is unclear when its run is compared: its findings say
-/// fixed and its time says slower (`Some`); none otherwise.
+/// Why a verdict is unclear when its run is compared: its time moved past
+/// its band but not clearly ([`time_clearly`]), the findings saying fixed
+/// or nothing (`Some`); none otherwise.
 pub fn unclear_why(s: &SinceLast) -> Option<String> {
     let c = s.change.as_ref()?;
-    (verdict(Some(s)) == Verdict::Unclear
-        && s.previous.is_some()
-        && time_moved(c) == Some(std::cmp::Ordering::Greater))
-    .then(|| {
+    let moved = time_moved(c)?;
+    (verdict(Some(s)) == Verdict::Unclear && s.previous.is_some()).then(|| {
+        let fixed = s
+            .findings
+            .iter()
+            .any(|f| matches!(f.state, State::Fixed | State::Less));
+        let first = if fixed && moved == std::cmp::Ordering::Greater {
+            "a finding fixed, but the time is up"
+        } else {
+            "only the time moved"
+        };
+        let band = if c.noise_ms.is_some() && c.noise_runs.unwrap_or(0) >= BAND_RUNS {
+            format!("its runs vary by {}", sonde_fmt::duration(band_ms(c)))
+        } else {
+            format!(
+                "{} run{} before can tell {} from noise",
+                c.noise_runs.unwrap_or(1),
+                if c.noise_runs.unwrap_or(1) == 1 {
+                    ""
+                } else {
+                    "s"
+                },
+                sonde_fmt::duration(band_ms(c)),
+            )
+        };
         format!(
-            "a finding fixed, but the run took {}, not {}: past what one run before can tell from noise ({}); run it again",
-            sonde_fmt::duration(c.wall_ms.1),
+            "{first}, {} → {}: past what {band}, not by the {} a verdict needs; run it again",
             sonde_fmt::duration(c.wall_ms.0),
-            sonde_fmt::duration(band_ms(c)),
+            sonde_fmt::duration(c.wall_ms.1),
+            sonde_fmt::duration(clear_ms(c)),
         )
     })
 }
 
 /// Says whether the run's wall time moved by no more than its band
-/// ([`band_ms`]: the program's runs' noise, `noise`, else the room of one
-/// run before): then what moved is not told from noise, and no time is
-/// said saved.
-pub fn within_noise(c: &mut RunChange, noise: Option<f64>) {
-    c.noise_ms = noise;
+/// ([`band_ms`]: the program's runs' noise, `noise` with the runs it is
+/// read from, else the room of one run before): then what moved is not
+/// told from noise, and no time is said saved.
+pub fn within_noise(c: &mut RunChange, noise: Option<(f64, usize)>) {
+    c.noise_ms = noise.map(|(band, _)| band);
+    c.noise_runs = noise.map(|(_, n)| n);
     c.within_noise = (c.wall_ms.0 - c.wall_ms.1).abs() <= band_ms(c);
 }
 
@@ -1797,7 +1874,7 @@ pub fn since_last(
             let changed = kept.take(&name, &created, &run.observations, &findings, Some(recent));
             // what the run's wall time moved by is said against the
             // program's own noise, read from its runs before this one
-            let noise = noise_ms(&kept, &created, &name, header.cwd.as_deref());
+            let noise = noise_of(&kept, &created, &name, header.cwd.as_deref());
             let changes = match serde_json::to_value(&kept) {
                 Ok(v) if changed => vec![(key.clone(), crate::index::Change::Findings(Some(v)))],
                 _ => Vec::new(),

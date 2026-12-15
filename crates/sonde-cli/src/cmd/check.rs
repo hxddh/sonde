@@ -1207,7 +1207,10 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         .iter()
         .map(|v| {
             vec![
-                if v.ok {
+                if v.unclear {
+                    // past its limit, not clearly: not failed
+                    paint("unclear", "33", color)
+                } else if v.ok {
                     paint("within", "32", color)
                 } else {
                     paint("over", "31", color)
@@ -1216,7 +1219,11 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 shown(v.what, v.value),
                 format!("≤ {}", shown(v.what, v.limit)),
                 v.against.to_string(),
-                v.over().unwrap_or_default(),
+                if v.unclear {
+                    "not clearly: run it again".into()
+                } else {
+                    v.over().unwrap_or_default()
+                },
             ]
         })
         .collect();

@@ -94,15 +94,15 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 
 | Exit | `since.verdict` | When |
 |---|---|---|
-| 0 | `better` | a finding fixed, or less with fewer requests, or the time down past the noise; nothing worse |
-| 1 | `worse` | a finding (or kind of failure) new, or more with more requests, or the time up past the noise |
+| 0 | `better` | a finding fixed, or less with fewer requests, or the time down clearly past the noise; nothing worse |
+| 1 | `worse` | a finding (or kind of failure) new, or more with more requests, or the time up clearly past the noise |
 | 3 | `same` | neither |
-| 5 | `unclear` | a first run; another program's run named; the command or workload changed; nothing recorded; a finding fixed but the time up past the noise. The next line says why. |
+| 5 | `unclear` | a first run; another program's run named; the command or workload changed; nothing recorded; the time past the noise but not clearly ([how](#time-and-noise)). The next line says why. |
 | 6 | | the command failed: `verdict: none, the program failed (exit N); sonde exits 6`; its status is `run.exitCode` |
 
 A finding's count moving while the run's requests do not (more polls in as many requests) moves no verdict. The noise
 is the program's [band](#time-and-noise); on its second run, the room `check` allows one run (`sonde.toml`'s
-`tolerance` of its time, else a tenth, and 50 ms).
+`tolerance` of its time, else a tenth, + 50 ms).
 
 #### The tour
 
@@ -278,7 +278,8 @@ finding (`expected` in JSON).
 #### The baseline
 
 The run is held to the baseline's requests, waiting, cost and errors, with `tolerance` of room, and to no warning
-the baseline did not have.
+the baseline did not have. Waiting past its room (`tolerance` + 50 ms) fails only past half of it again; between, the
+row is `unclear` (`unclear` in JSON) and passes: one run's timing.
 
 - `auto`: the one set for the run's program (in the index; the app's too). None, and no limit in `sonde.toml`:
   nothing checked, 64 (as `none` with no limit; `-f json`: `nothing-to-check`, its hint `check --init`).
@@ -605,8 +606,10 @@ alike to two digits): `its runs vary by 120 ms` (`noiseMs`). It is the band two 
 ([how](dev/architecture.md#how-the-figures-are-reckoned)). A change within it is `within noise` (`withinNoise`): no
 time saved or lost.
 
-- One such run: `check`'s room for one run stands in (`tolerance`, else a tenth, and 50 ms: `within 10% and 50 ms of one run: not told
-  from noise`). Two: the band is never under that room; three, never under half of it.
+- One such run: `check`'s room for one run stands in (`tolerance`, else a tenth, + 50 ms: `within 10% + 50 ms of one run: not
+  told from noise`). Two: the band is never under that room; three, never under half of it.
+- The time alone says worse or better only clearly past the band: 1.5 × a band of 3 runs or more (`noiseRuns`), 3 × a
+  band of fewer or the room. Past the band and short of that: `unclear`, `run it again`.
 - A trial's clean run of another command than the program's runs (`etl.py 40` of a program run as `etl.py`) is
   compared with none, and none with it.
 
