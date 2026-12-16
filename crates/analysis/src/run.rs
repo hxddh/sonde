@@ -537,6 +537,10 @@ impl RunWriter {
         let named =
             |e: std::io::Error| std::io::Error::new(e.kind(), format!("{}: {e}", path.display()));
         let file = reqlog::private::create(path).map_err(named)?;
+        // locked before its header says it is incomplete: a `runs` or `show`
+        // meanwhile takes a file with that header and no lock for one sonde
+        // was stopped in, and finishes it ([`settle`])
+        let lock = held(path);
         let mut out = BufWriter::new(Box::new(file) as Box<dyn Write + Send>);
         let begun = serde_json::to_writer(&mut out, header)
             .map_err(std::io::Error::from)
@@ -568,7 +572,7 @@ impl RunWriter {
             queue,
             thread: Some(thread),
             late: Default::default(),
-            lock: held(path),
+            lock,
         })
     }
 
@@ -1891,6 +1895,36 @@ mod tests {
         finish_as(&lost, Some((Utc::now(), 10.0)), true).unwrap();
         let lh = read_header(&lost).unwrap();
         assert!(lh.incomplete && lh.program_ms.is_some());
+    }
+
+    /// A reader at the moment a recording begins never takes it for one
+    /// stopped: its lock is held before its header says it is incomplete.
+    #[cfg(unix)]
+    #[test]
+    fn a_recording_as_it_begins_is_never_settled() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = RunHeader::new("e", "u", "r", Some("python3 etl.py".into()));
+        h.incomplete = true;
+        for i in 0..100 {
+            let path = dir.path().join(format!("r{i}.sonde"));
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let reader = std::thread::spawn({
+                let (path, done) = (path.clone(), done.clone());
+                move || {
+                    let mut settled = false;
+                    while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                        settled |= settle(&path);
+                    }
+                    settled
+                }
+            });
+            let w = RunWriter::create(&path, &h).unwrap();
+            w.flush().unwrap();
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert!(!reader.join().unwrap(), "a live recording was settled");
+            assert!(!is_compressed(&path));
+            drop(w);
+        }
     }
 
     /// `run -o FILE` killed leaves `.FILE.<pid>.<n>.recording`: found, put
