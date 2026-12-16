@@ -1828,6 +1828,14 @@ async fn every_json_output_is_as_its_schema_says() {
             .unwrap()
             .flush()
             .unwrap();
+        // written two days ago: where locks are not kept (Windows) one
+        // written today is taken for a run still being recorded
+        std::fs::File::options()
+            .write(true)
+            .open(&cut)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400))
+            .unwrap();
         let c = cut.to_str().unwrap();
         let shown = b.json(&["show", c, "-f", "json"], 0).await;
         assert_eq!(shown["run"]["incomplete"], true, "{}", shown["run"]);
