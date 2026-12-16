@@ -2859,3 +2859,78 @@ fn a_loop_near_its_threshold_is_held_and_never_fails_a_check() {
     p.take("r2.sonde", "2026-12-02T00:00:00Z", &[], &[], None);
     assert!(p.timed.is_empty(), "under half its threshold: let go");
 }
+
+/// A run limited by its client's pool of 16 (`obs.pool`): `waves` of each
+/// many at once, each as fast (as `a_pool_too_small_is_in_the_plan_with_its_setting`).
+fn pooled(waves: &[(u64, usize)]) -> Vec<Record> {
+    let t0 = DateTime::from_timestamp_millis(1_700_000_000_000).unwrap();
+    let (mut at, mut id, mut out) = (0.0f64, 0u64, Vec::new());
+    for &(k, waves) in waves {
+        for _ in 0..waves {
+            for _ in 0..k {
+                id += 1;
+                let mut r = Record {
+                    id,
+                    time: t0 + chrono::Duration::microseconds((at * 1000.0) as i64),
+                    method: "GET".into(),
+                    kind: "GetObject".into(),
+                    bucket: Some("b".into()),
+                    key: Some(format!("k{id}").into()),
+                    status: Some(200),
+                    latency_ms: 50.0,
+                    ..Default::default()
+                };
+                r.first_byte_ms = Some(45.0).into();
+                r.lists_mut().request_headers.push(reqlog::Header::new(
+                    "user-agent",
+                    "Boto3/1.44.2 md/Botocore#1.44.2 Botocore/1.44.2",
+                ));
+                out.push(r);
+            }
+            at += 50.0;
+        }
+    }
+    out
+}
+
+/// 38.0: two runs of unchanged code both limited by their pool, more at
+/// once getting more done (a saving modelled) or always at its 16 (none):
+/// the run before's `obs.pool` is made as the run's own is, so it is open,
+/// not new, and the verdict is not worse.
+#[test]
+fn a_pool_too_small_in_two_runs_alike_is_open_not_new() {
+    pool_in_two_runs_alike(&[(4, 20), (8, 20), (16, 60)]);
+    pool_in_two_runs_alike(&[(16, 100)]);
+}
+
+fn pool_in_two_runs_alike(waves: &[(u64, usize)]) {
+    let dir = tempfile::tempdir().unwrap();
+    let rs = pooled(waves);
+    let prices = |_: &str| RequestPrices::default();
+    let mut last = None;
+    for minute in [1, 2] {
+        let (path, header) = job(dir.path(), minute);
+        write_run(&path, &header, &rs);
+        sonde_analysis::index::set(&path, sonde_analysis::index::Change::Exit(0));
+        let a = sonde_analysis::view::Analysis::of_records(&header, &rs, &RequestPrices::default());
+        assert!(
+            a.observations.iter().any(|o| o.kind == "obs.pool"),
+            "{:?}",
+            a.observations.iter().map(|o| &o.kind).collect::<Vec<_>>()
+        );
+        last = a.since_last(dir.path(), &path, &header, &rs, &prices);
+    }
+    let since = last.expect("a run of a program");
+    let pool = since
+        .findings
+        .iter()
+        .find(|f| f.identity.starts_with("obs.pool"))
+        .expect("obs.pool compared");
+    assert_eq!(pool.state, State::Open, "{waves:?}: {:#?}", since.findings);
+    assert_eq!(pool.counts.map(|c| c[0] == c[1]), Some(true), "{pool:#?}");
+    assert_ne!(
+        fixloop::verdict(Some(&since)),
+        fixloop::Verdict::Worse,
+        "{waves:?}"
+    );
+}

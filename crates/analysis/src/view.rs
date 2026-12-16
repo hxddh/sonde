@@ -384,21 +384,11 @@ impl Analysis {
         }
         folder_at.push(folder_ids.len() as u32);
         drop(folder_of);
-        let mut limit = crate::depth::limit(
-            records,
-            &reckoning.waits,
-            reckoning.orders.as_ref(),
-            &profile,
-            &summary,
-            header,
-        );
+        let (mut limit, pool) = crate::pool::of_run(records, &reckoning, &summary, header);
         drop(reckoning);
         // queued for the client's pool: a diagnosis of its own, so the plan
         // leads to its settings (38.0)
-        if let Some(f) = limit
-            .as_ref()
-            .and_then(|l| crate::pool::finding(l, records))
-        {
+        if let Some(f) = pool {
             crate::pool::into_plan(f, &mut diagnoses, &mut observations);
         }
         let tail = crate::depth::tail(records, &profile, timed);

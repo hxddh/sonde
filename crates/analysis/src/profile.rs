@@ -3225,6 +3225,13 @@ impl Run {
         // and diagnosed as a plan does: what fixing each is predicted to
         // save is its share of its diagnosis's ([`crate::fixes::share_out`])
         crate::fixes::diagnose(&mut observations, &episodes, &reckoning, None);
+        // and queued for its client's pool as a run shown is, after the
+        // rest (`crate::pool::into_plan`): the run after's is not new
+        let summary = crate::summary::summarize_run(records, header);
+        if let (_, Some((o, _))) = crate::pool::of_run(records, &reckoning, &summary, header) {
+            observations.push(o);
+        }
+        drop(summary);
         drop(reckoning);
         let traces = crate::episode::traces_of(header, records, &episodes);
         drop(episodes);

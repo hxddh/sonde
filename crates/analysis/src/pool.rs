@@ -330,6 +330,32 @@ pub fn finding(
     Some((o, d))
 }
 
+/// What limited a run ([`crate::depth::limit`]) and, queued for its
+/// client's pool, its [`finding`]: made one way for a run analysed and for
+/// the run before it compared ([`crate::profile::Run::analysed`]), so two
+/// runs alike both have it (38.0: the run before had none, and the run's
+/// own read new).
+pub(crate) fn of_run(
+    records: &[Record],
+    reckoning: &crate::fixes::Reckoning,
+    summary: &crate::summary::Summary,
+    header: &crate::run::RunHeader,
+) -> (
+    Option<crate::depth::Limit>,
+    Option<(crate::episode::Observation, crate::fixes::Diagnosis)>,
+) {
+    let limit = crate::depth::limit(
+        records,
+        &reckoning.waits,
+        reckoning.orders.as_ref(),
+        reckoning.profile,
+        summary,
+        header,
+    );
+    let found = limit.as_ref().and_then(|l| finding(l, records));
+    (limit, found)
+}
+
 /// [`finding`]'s, put in the plan: after what is wrong and what saves more
 /// time, before what saves less (with its saving not known, last).
 pub(crate) fn into_plan(
