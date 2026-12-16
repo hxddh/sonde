@@ -69,6 +69,38 @@ pub struct ConnectivityReport {
     pub identity_note: Option<String>,
     pub error: Option<S3Error>,
     pub server: Option<String>,
+    /// What failed, when the test did, each with its own next step (39.0):
+    /// `credentials` (none found on this machine), `unreachable` (nothing
+    /// answered), `keysRefused` (the store refused the keys), `other`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+}
+
+impl ConnectivityReport {
+    /// [`ConnectivityReport::failure`] of a test that failed with `e`.
+    pub fn failure_of(e: &S3Error) -> &'static str {
+        match e {
+            e if e.kind == s3raw::ErrorKind::Credentials => "credentials",
+            e if e.status.is_none() => "unreachable",
+            e if refuses_keys(e) => "keysRefused",
+            _ => "other",
+        }
+    }
+}
+
+/// Whether a store's answer refuses the keys a request was signed with.
+pub fn refuses_keys(e: &S3Error) -> bool {
+    matches!(e.status, Some(401 | 403))
+        || e.code.as_deref().is_some_and(|c| {
+            [
+                "InvalidAccessKeyId",
+                "SignatureDoesNotMatch",
+                "AccessDenied",
+                "ExpiredToken",
+                "InvalidToken",
+            ]
+            .contains(&c)
+        })
 }
 
 struct State {
@@ -473,6 +505,7 @@ impl Sonde {
                     identity_note: None,
                     error: Some(S3Error::config(format!("no endpoint {id:?}"))),
                     server: None,
+                    failure: Some("other".into()),
                 };
             }
         };
@@ -488,10 +521,12 @@ impl Sonde {
             identity_note: None,
             error: None,
             server: None,
+            failure: None,
         };
         let client = match self.client(id) {
             Ok(c) => c,
             Err(err) => {
+                report.failure = Some(ConnectivityReport::failure_of(&err).into());
                 report.error = Some(err);
                 return report;
             }
@@ -502,6 +537,7 @@ impl Sonde {
                     Some(c.map(|c| c.source).unwrap_or_else(|| "anonymous".into()))
             }
             Err(err) => {
+                report.failure = Some(ConnectivityReport::failure_of(&err).into());
                 report.error = Some(err);
                 return report;
             }
@@ -538,6 +574,12 @@ impl Sonde {
             report.server = rec.header("server").map(String::from);
         }
         report.latency_ms = start.elapsed().as_secs_f64() * 1000.0;
+        if let Some(err) = &report.error {
+            // (who the keys are is no question while the store refused them or
+            // never answered: 38.0 said "Other has no STS GetCallerIdentity")
+            report.failure = Some(ConnectivityReport::failure_of(err).into());
+            return report;
+        }
         if e.vendor.has_sts_identity() {
             match e.vendor.sts_endpoint(&e.region) {
                 Some(sts) => match client.caller_identity(&sts).await {

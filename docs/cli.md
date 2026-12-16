@@ -355,7 +355,7 @@ the program. A browser opens a page of up to about 180 MB of the run unpacked: s
 | `sonde endpoints list [-f json]` | Configured endpoints, never their credentials. |
 | `sonde endpoints add ID [URL] [--profile P] [--replace]` | Adds one. |
 | `sonde endpoints remove ID` | Removes one from `config.toml` (its runs stay). |
-| `sonde endpoints test [ID] [-f json]` | Lists buckets and, where the vendor has it, asks STS whose the keys are. |
+| `sonde endpoints test [ID] [-f json]` | Lists buckets and, where the vendor has it, asks STS whose the keys are; a test that fails says what failed (`failure`: no credentials, nothing answered, keys refused, other) and its next step. The app tests an endpoint as it is saved. |
 | `sonde endpoints test [ID] --probes BUCKET [-f json]` | The [compatibility probes](probes.md). |
 
 - Each `bucket` command takes `-e E -b B [-p PREFIX]`.

@@ -2483,6 +2483,9 @@ async fn every_json_output_is_as_its_schema_says() {
     // a store that refuses: the error, whole
     let refused = b.json(&["endpoints", "test", "x", "-f", "json"], 70).await;
     assert_eq!(refused["error"]["code"], "AccessDenied", "{refused}");
+    // what failed, for its next step; who the keys are is not asked then (39.0)
+    assert_eq!(refused["failure"], "keysRefused", "{refused}");
+    assert!(refused["identityNote"].is_null(), "{refused}");
     holds("endpoints-test", &refused);
     let unread = b
         .json(

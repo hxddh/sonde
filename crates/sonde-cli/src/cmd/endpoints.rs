@@ -253,18 +253,18 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
                             let replace = if configured { " --replace" } else { "" };
                             format!("`sonde endpoints add {ep} {at} {flags}{replace}`")
                         };
-                        let next = match r.error.as_ref() {
+                        let next = match r.failure.as_deref() {
                             // no keys to sign with: here, not at the store
-                            Some(e) if e.kind == s3raw::ErrorKind::Credentials => format!(
+                            Some("credentials") => format!(
                                 "next: sonde found no credentials for {ep} on this machine: check the profile it names (`aws configure list-profiles`) or the AWS_* variables, or name a profile ({}); then test it again",
                                 add("--profile NAME")
                             ),
                             // no answer at all: the address
-                            Some(e) if e.status.is_none() => format!(
+                            Some("unreachable") => format!(
                                 "next: nothing answered at {url}: check the URL and its port, and that the store is running; then test it again"
                             ),
                             // an answer that refuses the keys
-                            Some(e) if refuses_keys(e) => format!(
+                            Some("keysRefused") => format!(
                                 "next: the store refused the keys sonde signed with ({creds}): check them, or name others ({}); then test it again",
                                 add("--profile NAME")
                             ),
@@ -280,21 +280,6 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
             Ok(if r.ok { 0 } else { 70 })
         }
     }
-}
-
-/// Whether a store's answer refuses the keys a request was signed with.
-fn refuses_keys(e: &s3raw::S3Error) -> bool {
-    matches!(e.status, Some(401 | 403))
-        || e.code.as_deref().is_some_and(|c| {
-            [
-                "InvalidAccessKeyId",
-                "SignatureDoesNotMatch",
-                "AccessDenied",
-                "ExpiredToken",
-                "InvalidToken",
-            ]
-            .contains(&c)
-        })
 }
 
 /// The endpoint `endpoints test` tests: the one named, or the only one;
