@@ -110,10 +110,10 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &DuArgs) -> anyhow::Result<i32> 
                         .take(20)
                         .map(|c| vec![
                             c.name.clone(),
-                            output::grouped((c.current.objects + c.noncurrent.objects) as u64),
+                            output::grouped(c.current.objects + c.noncurrent.objects),
                             h(c.current.bytes),
                             h(c.noncurrent.bytes),
-                            output::grouped(c.delete_markers as u64)
+                            output::grouped(c.delete_markers)
                         ])
                         .collect::<Vec<_>>()
                 )
@@ -124,11 +124,7 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &DuArgs) -> anyhow::Result<i32> 
                     &["size", "objects", "bytes"],
                     &r.by_size
                         .iter()
-                        .map(|b| vec![
-                            b.label.clone(),
-                            output::grouped(b.objects as u64),
-                            h(b.bytes)
-                        ])
+                        .map(|b| vec![b.label.clone(), output::grouped(b.objects), h(b.bytes)])
                         .collect::<Vec<_>>()
                 )
             );
