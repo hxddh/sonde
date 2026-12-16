@@ -67,7 +67,8 @@ What breaks, and why this is a major:
   mode and leaves attempts at the default; `max_attempts` only where attempts ran out. An `ExpiredToken` sent again
   into an answer is no failure given up, nor an `obs.errors` finding.
 - **OpenTelemetry import** reads a span's status from `rpc.response.status_code`/`rpc.status_code` or `error.type`
-  when its HTTP status is missing.
+  when its HTTP status is missing. A generic `error.type` (`ClientError`, the Java SDK v1's `AmazonS3Exception`)
+  leaves the S3 code to the exception event: its type, else its message.
 - **A saved `verify` run again** writes over its own run (`--force` in the printed command) instead of exiting 64.
 - **`share` packs the run gzipped** in the page: a 300,000-request run's 285 MB → 24 MB; pages shared before open.
 - **The app**: "The slowest 5" bar is gone when none of their time could be split; latency bands draw no lone spikes
@@ -128,6 +129,7 @@ What breaks, and why this is a major:
 - 修复：重试建议适配 2026 年的默认（botocore 1.44：standard 模式、3 次尝试、500 个令牌的配额），写明 standard 模式，尝试次数
   保持默认；只在尝试次数用尽时才提 `max_attempts`。重试后得到回答的 `ExpiredToken` 不算放弃的失败，也不是 `obs.errors` 发现。
 - 修复：导入 OpenTelemetry 时，没有 HTTP 状态的 span 从 `rpc.response.status_code`/`rpc.status_code` 或 `error.type` 读状态。
+  泛化的 `error.type`（`ClientError`、Java SDK v1 的 `AmazonS3Exception`）不再遮住异常事件给出的 S3 错误码：先看其类型，再看其消息。
 - 修复：再次运行保存的 `verify` 会覆盖它自己的运行（打印的命令带 `--force`），不再以 64 退出。
 - 修复：`share` 在页面中以 gzip 压缩嵌入运行：30 万请求的运行从 285 MB 降到 24 MB；之前分享的页面仍可打开。
 - 修复（应用）：无法拆分耗时时不再显示"最慢的 5 个"条；延迟带不再因只有一两个请求的片段出现孤立尖峰；大小分桶的标签不再重叠；

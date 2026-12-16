@@ -253,21 +253,26 @@ pub(super) fn span_of(
     let http = |v: &str| v.parse::<u16>().ok().filter(|s| (100..=999).contains(s));
     // what failed: the store's error code, when the span names one (an
     // exception's type, `NoSuchKey`, `botocore.errorfactory.NoSuchKey`)
-    let exception = span["events"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|e| e["name"].as_str() == Some("exception"))
-        .find_map(|e| {
-            attributes(&e["attributes"])
-                .into_iter()
-                .find(|(k, _)| *k == "exception.type")
-                .map(|(_, v)| v)
-        });
+    let exception = |name: &str| {
+        span["events"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["name"].as_str() == Some("exception"))
+            .find_map(|e| {
+                attributes(&e["attributes"])
+                    .into_iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| v)
+            })
+    };
+    // a generic `error.type` (`ClientError`, the Java SDK v1's
+    // `AmazonS3Exception`) leaves it to the exception: its type, else the
+    // code its message names
     let code = get(&["aws.s3.error_code", "error.type"])
-        .map(String::from)
-        .or(exception)
-        .and_then(|t| s3_code(&t));
+        .and_then(s3_code)
+        .or_else(|| exception("exception.type").and_then(|t| s3_code(&t)))
+        .or_else(|| exception("exception.message").and_then(|m| code_in_message(&m)));
     // the HTTP status; else the RPC's (semconv 1.45 `rpc.status_code`,
     // before it `rpc.response.status_code`), a number or the store's code;
     // else `error.type` as a number or a code S3 answers with
@@ -372,9 +377,11 @@ fn s3_code(t: &str) -> Option<String> {
         None => last,
         Some(q) if q.ends_with("errorfactory") => last,
         // the Java SDK's modeled exceptions (S3Exception is any of them)
-        Some(q) if q.ends_with(".s3.model") => {
-            last.strip_suffix("Exception").filter(|c| *c != "S3")?
-        }
+        // (`S3Exception`, and the SDK v1's `AmazonS3Exception`, are any of
+        // them)
+        Some(q) if q.ends_with(".s3.model") => last
+            .strip_suffix("Exception")
+            .filter(|c| !matches!(*c, "S3" | "AmazonS3"))?,
         Some(_) => return None,
     };
     let word = last.chars().next().is_some_and(|c| c.is_ascii_uppercase())
@@ -382,6 +389,19 @@ fn s3_code(t: &str) -> Option<String> {
         && last.chars().any(|c| c.is_ascii_lowercase())
         && !last.ends_with("Exception");
     word.then(|| last.to_string())
+}
+
+/// The S3 error code an SDK's exception message names: botocore's
+/// `An error occurred (NoSuchKey) when calling …`, the Java SDK v1's
+/// `(Service: Amazon S3; Status Code: 404; Error Code: NoSuchKey; …)`.
+fn code_in_message(m: &str) -> Option<String> {
+    let after = |at: &str, end: &[char]| {
+        let rest = &m[m.find(at)? + at.len()..];
+        Some(&rest[..rest.find(end)?])
+    };
+    after("An error occurred (", &[')'])
+        .or_else(|| after("Error Code: ", &[';', ')']))
+        .and_then(|c| s3_code(c.trim()))
 }
 
 /// An OTLP JSON file's S3 calls: one document, or one a line (the
@@ -597,6 +617,9 @@ mod tests {
                 Some("NoSuchKey"),
             ),
             ("software.amazon.awssdk.services.s3.model.S3Exception", None),
+            // the Java SDK v1's one exception of every code (38.0's review:
+            // read as the code `AmazonS3`)
+            ("com.amazonaws.services.s3.model.AmazonS3Exception", None),
             ("java.net.SocketTimeoutException", None),
             ("botocore.exceptions.ReadTimeoutError", None),
             ("botocore.exceptions.ClientError", None),
@@ -606,6 +629,77 @@ mod tests {
         ] {
             assert_eq!(s3_code(t).as_deref(), code, "{t}");
         }
+    }
+
+    /// 38.0's review: a generic `error.type` (`ClientError`, the Java SDK
+    /// v1's `AmazonS3Exception`) hid the code the exception event names, by
+    /// its type or its message.
+    #[test]
+    fn a_generic_error_type_leaves_the_code_to_the_exception() {
+        let failed = |error_type: &str, exception: &[(&str, &str)]| {
+            let mut s = span(
+                "S3.GetObject",
+                &[
+                    ("rpc.system", "aws-api"),
+                    ("rpc.service", "S3"),
+                    ("rpc.method", "GetObject"),
+                    ("http.status_code", "404"),
+                    ("error.type", error_type),
+                ],
+            );
+            let attributes: Vec<Value> = exception
+                .iter()
+                .map(|(k, v)| serde_json::json!({"key": k, "value": {"stringValue": v}}))
+                .collect();
+            s["events"] = serde_json::json!([{"name": "exception", "attributes": attributes}]);
+            crate::episode::code_of(&read(&s).0.unwrap()).map(String::from)
+        };
+        assert_eq!(
+            failed(
+                "botocore.exceptions.ClientError",
+                &[("exception.type", "botocore.errorfactory.NoSuchKey")]
+            )
+            .as_deref(),
+            Some("NoSuchKey")
+        );
+        assert_eq!(
+            failed(
+                "botocore.exceptions.ClientError",
+                &[
+                    ("exception.type", "botocore.exceptions.ClientError"),
+                    (
+                        "exception.message",
+                        "An error occurred (NoSuchKey) when calling the GetObject operation: The specified key does not exist."
+                    )
+                ]
+            )
+            .as_deref(),
+            Some("NoSuchKey")
+        );
+        assert_eq!(
+            failed(
+                "com.amazonaws.services.s3.model.AmazonS3Exception",
+                &[
+                    ("exception.type", "com.amazonaws.services.s3.model.AmazonS3Exception"),
+                    (
+                        "exception.message",
+                        "The specified key does not exist. (Service: Amazon S3; Status Code: 404; Error Code: NoSuchKey; Request ID: R1)"
+                    )
+                ]
+            )
+            .as_deref(),
+            Some("NoSuchKey")
+        );
+        assert_eq!(
+            failed(
+                "com.amazonaws.services.s3.model.AmazonS3Exception",
+                &[(
+                    "exception.type",
+                    "com.amazonaws.services.s3.model.AmazonS3Exception"
+                )]
+            ),
+            None
+        );
     }
 
     #[test]
