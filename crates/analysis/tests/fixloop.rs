@@ -1528,6 +1528,46 @@ fn runs_alike_but_for_their_timing_have_a_noise_band() {
     );
 }
 
+/// 39.0's eval: 200 small files written, then each read three times, all
+/// written as one JSONL file read three times. The writes' fix (obs.small)
+/// does away with the reads of the files too: no smaller workload, a
+/// verdict (38.0: unclear, exit 5, every time).
+#[test]
+fn small_files_written_as_one_take_their_reads_with_them() {
+    let put = |id: u64, key: &str| {
+        let mut r = get(id, key);
+        r.method = "PUT".into();
+        r.kind = "PutObject".into();
+        r.request_bytes = Some(10).into();
+        r
+    };
+    let mut before = Vec::new();
+    for i in 0..200u64 {
+        before.push(put(i + 1, &format!("in/part-{i:04}.json")));
+    }
+    for round in 0..3u64 {
+        for i in 0..200u64 {
+            before.push(get(1000 + round * 200 + i, &format!("in/part-{i:04}.json")));
+        }
+    }
+    let mut after = vec![put(1, "in/part-0.jsonl")];
+    for round in 0..3u64 {
+        after.push(get(2 + round, "in/part-0.jsonl"));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    ran(dir.path(), 1, &before, Some(0));
+    let packed = ran(dir.path(), 2, &after, Some(0));
+    let c = packed.change.as_ref().unwrap();
+    assert!(c.workload_changed.is_none(), "{c:#?}");
+    assert!(
+        packed
+            .findings
+            .iter()
+            .any(|f| f.identity.starts_with("obs.small|") && f.state == fixloop::State::Fixed),
+        "{packed:#?}"
+    );
+}
+
 /// 31.0's eval: 600 small reads packed into one shard, and 60 prefixes
 /// listed one by one read as one listing, read "the workload shrank": the
 /// objects a fixed finding named that the later run no longer asks of are

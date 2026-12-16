@@ -334,7 +334,15 @@ pub fn freed(findings: &[FindingChange], a: &Run, b: &Run) -> usize {
         .flatten()
     {
         let now = b.counts.get(&ask.asked).copied().unwrap_or(0);
-        let n = ask.all.saturating_sub(now).min(ask.alone);
+        // small files written as fewer are a fix whoever read them: the
+        // reads of them go with them (39.0: a JSONL fix read as a smaller
+        // workload, its verdict never told)
+        let of = if ask.asked.starts_with("PutObject ") {
+            ask.saved
+        } else {
+            ask.alone
+        };
+        let n = ask.all.saturating_sub(now).min(of);
         let at = by_ask.entry(&ask.asked).or_default();
         *at = (*at).max(n);
     }
