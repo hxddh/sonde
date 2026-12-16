@@ -280,11 +280,11 @@ baseline across imports; a file is a run of its own.
 | HAR | total | — | yes |
 | OpenTelemetry trace | total | the code (`code.*`), else `service.name` | when the span says (`user_agent.original`) |
 
-## Operations, not requests
-
 A log's own requests were signed by the program: one it gave up on `ExpiredToken` says to upgrade an SDK older than
 the one that refreshes its credentials and sends the request again itself (boto3 1.45, CLI 2.44, Java 2.61, Go v2
 1.50, JS 3.1190), else that the credentials came expired from their source.
+
+## Operations, not requests
 
 `sonde show` groups requests into operations; `--requests` prints one line per request.
 

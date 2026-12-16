@@ -588,6 +588,7 @@ pub(crate) fn limit(
         phrases.push(p(key, &[("pct", pct(next_ms))]));
     }
     phrases.extend(all_failed(records, header));
+    phrases.extend(crate::episode::expired_note(records, header));
     // (the demo store's times are said indicative once, on the time line)
     let round = |v: f64| (v * 10.0).round() / 10.0;
     Some(Limit {
@@ -612,7 +613,6 @@ pub(crate) fn limit(
         queued_ms: if kind == "concurrency" {
             round(queued_ms)
         } else {
-    phrases.extend(crate::episode::expired_note(records, header));
             0.0
         },
     })

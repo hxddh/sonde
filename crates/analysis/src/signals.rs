@@ -809,16 +809,6 @@ fn median(v: &mut [f64]) -> f64 {
     quantile(v, 0.5)
 }
 
-pub fn signals(records: &[Record], prices: &RequestPrices) -> Signals {
-    signals_from(records, prices, None)
-}
-
-/// [`signals`] of a stretch of a run whose first request started at
-/// `origin_us`: on the run's axis, as [`crate::profile::profile_from`].
-pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Option<i64>) -> Signals {
-    let tl = Timeline::from_origin(records, origin_us);
-    let start_ms = tl.map_or(0.0, |t| t.start_ms);
-    let bins = tl.map_or(0, |t| t.bins);
 /// [`signals`] of a run as its header has it: one whose times are to the
 /// second (an imported log's) says no figure of how many were in flight at
 /// once, where the page and the app would read "up to N at once".
@@ -835,6 +825,16 @@ pub fn of_run(
     s
 }
 
+pub fn signals(records: &[Record], prices: &RequestPrices) -> Signals {
+    signals_from(records, prices, None)
+}
+
+/// [`signals`] of a stretch of a run whose first request started at
+/// `origin_us`: on the run's axis, as [`crate::profile::profile_from`].
+pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Option<i64>) -> Signals {
+    let tl = Timeline::from_origin(records, origin_us);
+    let start_ms = tl.map_or(0.0, |t| t.start_ms);
+    let bins = tl.map_or(0, |t| t.bins);
     let bin_ms = tl.map_or(1.0, |t| t.bin_ms);
     let bin_s = bin_ms / 1000.0;
     let t0 = tl.map_or(0, |t| t.t0_us);
@@ -1698,16 +1698,6 @@ mod tests {
         assert_eq!(d.finish(None, &header).errors, 1);
     }
 
-    /// 34.7.0's figures: what failed attempts cost, why the store was not
-    /// reached, what listings returned, the mean in flight.
-    #[test]
-    fn the_figures_a_run_has_are_said_and_none_it_has_not() {
-        let prices = RequestPrices::default();
-        let plain = [get(1, 0, "k", 200), get(2, 100, "j", 200)];
-        let s = signals(&plain, &prices);
-        assert_eq!((s.errors.failed_ms, s.listing.clone()), (None, None));
-        assert!(s.errors.transport_causes.is_empty());
-        let v = serde_json::to_value(&s).unwrap();
     /// 39.0: an imported log's times are to the second; the page and the
     /// app read its signals, and said "up to 2 at once" of it.
     #[test]
@@ -1721,6 +1711,16 @@ mod tests {
         assert_eq!((s.in_flight.value, s.in_flight.mean), (None, None));
     }
 
+    /// 34.7.0's figures: what failed attempts cost, why the store was not
+    /// reached, what listings returned, the mean in flight.
+    #[test]
+    fn the_figures_a_run_has_are_said_and_none_it_has_not() {
+        let prices = RequestPrices::default();
+        let plain = [get(1, 0, "k", 200), get(2, 100, "j", 200)];
+        let s = signals(&plain, &prices);
+        assert_eq!((s.errors.failed_ms, s.listing.clone()), (None, None));
+        assert!(s.errors.transport_causes.is_empty());
+        let v = serde_json::to_value(&s).unwrap();
         assert!(v["errors"].get("failedMs").is_none() && v.get("listing").is_none());
         // two at once for 5 ms: one each, on average
         assert_eq!(s.in_flight.mean, Some(1.0));

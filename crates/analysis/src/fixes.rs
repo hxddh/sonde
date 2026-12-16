@@ -2410,10 +2410,10 @@ mod tests {
         }
         // an SDK with no fix in its language, or none detected: none shown
         assert_eq!(pick(Some("aws-sdk-cpp 1.11")), None);
-        assert_eq!(pick(None), None);
         // the Python SDK v4 is configured unlike boto3: no boto3 code for it
         assert_eq!(pick(Some("aws-sdk-python 0.14")), None);
         assert_eq!(language("aws-sdk-python 0.14"), None);
+        assert_eq!(pick(None), None);
         // the AWS CLI is botocore underneath, and no Python a user writes:
         // boto3's code is no fix for it (D-258)
         assert_eq!(pick(Some("aws-cli 2.15")), None);

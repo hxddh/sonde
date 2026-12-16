@@ -99,7 +99,7 @@
         "string",
         "null"
       ],
-      "description": "The command that records the program again, in the folder it ran in (`run.cwd`), as it was recorded (its store, policy and TLS) and as it was typed (a run's file hides its secrets; the command as typed is kept only on the machine that recorded it), with `--fault S` for each scenario of its last trial it did not survive, to see a fix work: then `since.findings[].state` says fixed, less, more, new or open. Null for a run that is no program's (an import, a replay), and for one from elsewhere whose command hides a value: `verifyMissing` says why, and what to do instead."
+      "description": "The command that records the program again, in the folder it ran in (`run.cwd`), as it was recorded (its store, policy and TLS) and as it was typed (a run's file hides its secrets; the command as typed is kept only on the machine that recorded it), with `--trial=S,…` naming each scenario of its last trial it did not survive, to see a fix work: then `since.findings[].state` says fixed, less, more, new or open. Null for a run that is no program's (an import, a replay), and for one from elsewhere whose command hides a value: `verifyMissing` says why, and what to do instead."
     },
     "verifyArgv": {
       "type": "array",

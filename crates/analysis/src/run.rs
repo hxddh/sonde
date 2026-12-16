@@ -1573,6 +1573,7 @@ pub fn read_by_analysis(name: &str) -> bool {
         "x-amz-storage-class",
         // the wait a throttling answer asked for, which a trial holds a retry to
         "x-amz-retry-after",
+        "retry-after",
         // which call and attempt (D-387): what pairs a retry, as the app reads it
         CALL_HEADER,
         "amz-sdk-request",
@@ -1745,7 +1746,6 @@ impl Gathered {
         for mut r in b.records {
             if let Some(k) = &mut r.key {
                 match self.keys.get(k.as_str()) {
-        "retry-after",
                     Some(same) => *k = same.clone(),
                     None => {
                         self.keys.insert(k.clone());
