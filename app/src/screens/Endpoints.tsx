@@ -158,7 +158,8 @@ const KEYS_REFUSED = ["InvalidAccessKeyId", "SignatureDoesNotMatch", "ExpiredTok
 /** What failed, from the error a store's answer (or none) gave: as sonde-core's `ConnectivityReport::failure_of`. */
 export function failureOf(e: SondeError): Failure {
   if (e.kind === "credentials") return "credentials";
-  if (e.status === null || e.status === undefined) return "unreachable";
+  // nothing answered: a transport error alone (a CA file that cannot be read is `config`, no connection tried)
+  if (e.kind === "transport") return "unreachable";
   if (e.code && KEYS_REFUSED.includes(e.code)) return "keysRefused";
   return "other";
 }

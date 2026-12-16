@@ -1400,12 +1400,14 @@ test("39: the run before's median is in the legend only where a line of it is dr
 
 test("39: keys refused are the codes for keys a store does not take; AccessDenied or a 403 alone is not", async () => {
   const { failureOf } = await import("../src/screens/Endpoints");
-  const e = (status: number | null, code: string | null) => failureOf({ kind: "http", message: "", status, code });
+  const e = (status: number | null, code: string | null, kind = "http") => failureOf({ kind, message: "", status, code });
   expect(e(403, "InvalidAccessKeyId")).toBe("keysRefused");
   expect(e(403, "SignatureDoesNotMatch")).toBe("keysRefused");
   expect(e(403, "AccessDenied")).toBe("other");
   expect(e(403, null)).toBe("other");
-  expect(e(null, null)).toBe("unreachable");
+  expect(e(null, null, "transport")).toBe("unreachable");
+  // a local configuration error (a CA file that cannot be read) is no store unreachable: nothing was tried
+  expect(e(null, null, "config")).toBe("other");
 });
 
 test("39: the failures' burst of a stretch is the stretch's own, as its sentence says it", async () => {
