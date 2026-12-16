@@ -387,24 +387,25 @@ s3.put_object().bucket(b).key(k).body(body.into()).set_if_match(etag).send().awa
         "obs.polled" => vec![
             f(
                 "python",
-                "# back off between tries (1 s, doubling, up to a minute) until a deadline:\n# fewer requests, not less time (it may see the key a wait late); better, an event from its writer\nimport time\nfrom botocore.exceptions import ClientError\nwait, deadline = 1, time.monotonic() + 600\nwhile True:\n    try:\n        s3.head_object(Bucket=b, Key=k)\n        break\n    except ClientError as e:\n        if e.response[\"Error\"][\"Code\"] != \"404\" or time.monotonic() > deadline:\n            raise\n        time.sleep(wait)\n        wait = min(wait * 2, 60)",
+                "# back off between tries (1 s, doubling, up to a minute) until your loop's own deadline\n# (`deadline`, in seconds: its tries times its wait): fewer requests, not less time (it may\n# see the key a wait late); better, an event from its writer\nimport time\nfrom botocore.exceptions import ClientError\nwait, until = 1, time.monotonic() + deadline\nwhile True:\n    try:\n        s3.head_object(Bucket=b, Key=k)\n        break\n    except ClientError as e:\n        if e.response[\"Error\"][\"Code\"] != \"404\" or time.monotonic() > until:\n            raise\n        time.sleep(wait)\n        wait = min(wait * 2, 60)",
             ),
             f(
                 "java",
-                "// a waiter asks every 5 s, 20 times at most: fewer requests, not less time (it may see the key 5 s late)\ns3.waiter().waitUntilObjectExists(r -> r.bucket(b).key(k));",
+                "// a waiter backs off between tries until your loop's own deadline (`deadline`, in seconds: its\n// tries times its wait): fewer requests, not less time (it may see the key a wait late)\ns3.waiter().waitUntilObjectExists(r -> r.bucket(b).key(k), c -> c.waitTimeout(Duration.ofSeconds(deadline)));",
             ),
             f(
                 "go",
-                "// a waiter backs off between tries (5 s, growing to 2 min) for 10 min at most: fewer requests, not less time\nerr := s3.NewObjectExistsWaiter(s3c).Wait(ctx, &s3.HeadObjectInput{Bucket: &b, Key: &k}, 10*time.Minute)",
+                "// a waiter backs off between tries until your loop's own deadline (`deadline`, in seconds: its\n// tries times its wait): fewer requests, not less time (it may see the key a wait late)\nerr := s3.NewObjectExistsWaiter(s3c, func(o *s3.ObjectExistsWaiterOptions) { o.MinDelay = time.Second }).Wait(ctx, &s3.HeadObjectInput{Bucket: &b, Key: &k}, time.Duration(deadline)*time.Second)",
             ),
             f(
                 "js",
-                "// a waiter backs off between tries (5 s, growing to 2 min) for 10 min at most: fewer requests, not less time\nawait waitUntilObjectExists({ client: s3, maxWaitTime: 600 }, { Bucket: b, Key: k });",
+                "// a waiter backs off between tries until your loop's own deadline (`deadline`, in seconds: its\n// tries times its wait): fewer requests, not less time (it may see the key a wait late)\nawait waitUntilObjectExists({ client: s3, maxWaitTime: deadline, minDelay: 1 }, { Bucket: b, Key: k });",
             ),
             f(
                 RUST_AWS,
-                r##"// a waiter backs off between tries (5 s, growing to 2 min) for 10 min at most: fewer requests, not less time
-s3.wait_until_object_exists().bucket(b).key(k).wait(Duration::from_secs(600)).await?;"##,
+                r##"// a waiter backs off between tries until your loop's own deadline (`deadline`, in seconds: its
+// tries times its wait): fewer requests, not less time (it may see the key a wait late)
+s3.wait_until_object_exists().bucket(b).key(k).wait(Duration::from_secs(deadline)).await?;"##,
             ),
         ],
         "obs.small.parts" => vec![

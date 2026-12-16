@@ -569,6 +569,7 @@ var (
 	bodies, files                                 map[string][]byte
 	chunks, batch                                 [][]byte
 	start, end                                    int64
+	deadline                                      int
 	changed                                       func(io.Reader) io.Reader
 )
 "#;
@@ -624,6 +625,7 @@ const JAVA_NAMES: &str = r#"
     S3Client s3;
     S3AsyncClient s3Async;
     String b, k, key, prefix, p, name, uploadId, batchId;
+    long deadline;
     List<String> keys, prefixes;
     Map<String, byte[]> bodies;
     List<byte[]> chunks;
@@ -871,7 +873,7 @@ import pLimit from "p-limit";
 // what a fix names and does not declare: the program's own
 declare const s3: S3Client;
 declare const b: string, k: string, key: string, p: string, prefix: string, name: string;
-declare const batchId: string, uploadId: string, start: number, end: number;
+declare const batchId: string, uploadId: string, start: number, end: number, deadline: number;
 declare const keys: string[], prefixes: string[], batch: unknown[], files: unknown;
 declare const bodies: Record<string, Uint8Array>, chunks: Uint8Array[];
 declare const params: { Bucket: string; Key: string; Body: Uint8Array };
@@ -944,7 +946,7 @@ const RUST_AWS_USES: &str = r#"
 "#;
 
 /// What a fix for the AWS SDK for Rust names and does not declare.
-const RUST_AWS_NAMES: &str = "s3: &Client, b: &str, k: &str, key: &str, p: &str, prefix: &str, name: &str, upload_id: &str, batch_id: &str, keys: Vec<String>, prefixes: Vec<String>, bodies: &HashMap<String, Bytes>, chunks: Vec<Bytes>, batch: Vec<String>, start: u64, end: u64";
+const RUST_AWS_NAMES: &str = "s3: &Client, b: &str, k: &str, key: &str, p: &str, prefix: &str, name: &str, upload_id: &str, batch_id: &str, keys: Vec<String>, prefixes: Vec<String>, bodies: &HashMap<String, Bytes>, chunks: Vec<Bytes>, batch: Vec<String>, start: u64, end: u64, deadline: u64";
 
 const RUST_STORE_USES: &str = r#"
     use super::*;
@@ -1061,7 +1063,7 @@ for name, code in fixes:
         "boto3": boto3, "s3": client("s3"), "b": "demo", "k": "k", "key": "k", "p": "p/", "prefix": "p/",
         "name": "n", "keys": ["a", "b"], "prefixes": ["p/", "q/"], "batch": [{"a": 1}], "batch_id": "1",
         "bodies": {"a": b"x", "b": b"y"}, "chunks": [b"1", b"2", b"3"], "upload_id": "u", "files": [("f", tmp.name)],
-        "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9, "uri": "s3://demo/t",
+        "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9, "deadline": 5, "uri": "s3://demo/t",
     }
     try:
         exec(compile(code, name, "exec"), scope)
