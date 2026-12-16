@@ -666,8 +666,18 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           # (a pull request skips what runs on main alone; anywhere else a decisive job skipped is a run cut short)
           SKIP_OK: ${{ github.event_name == 'pull_request' }}
+          NIGHTLY: ${{ github.event_name == 'schedule' }}
+          ATTEMPT: ${{ github.run_attempt }}
         run: |
           red=$(jq -r --argjson skip "$SKIP_OK" 'to_entries[] | select(.value.result != "success" and ($skip and .value.result == "skipped" | not)) | "\(.key): \(.value.result)"' <<<"$NEEDS")
+          # the nightly's one rerun (ci-rerun.yml), said where its red is read; this job's rule is the same either way
+          if [ "$NIGHTLY" = true ] && [ -n "$red" ]; then
+            if [ "$ATTEMPT" = 1 ]; then
+              echo "Nightly: if every job not green is a macOS job cancelled before any runner took it, ci-rerun.yml runs them again once (attempt 2); anything else red stays red." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Nightly, attempt $ATTEMPT: ci-rerun.yml reruns attempt 1 alone, so red here stays red." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           if [ -n "$red" ]; then
             echo "::error title=Decisive jobs::not green: $(paste -sd, - <<<"$red")"
             exit 1
