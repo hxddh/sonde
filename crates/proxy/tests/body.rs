@@ -337,7 +337,8 @@ async fn a_program_that_goes_mid_body_makes_no_object() {
 
 /// A plain body shorter than its `Content-Length`: the program closes its
 /// side, or sends nothing more. Either way it is answered (once, with the
-/// idle limit's `RequestTimeout` when it only stopped) and nothing is made.
+/// idle limit's `RequestTimeout` when it only stopped), nothing is made,
+/// and its record has the bytes that arrived.
 #[tokio::test]
 async fn a_plain_body_shorter_than_its_content_length_is_answered_and_makes_no_object() {
     bounded(async {
@@ -366,6 +367,8 @@ async fn a_plain_body_shorter_than_its_content_length_is_answered_and_makes_no_o
             );
             let r = record_of(&log, key).await;
             assert!(r.rare().transport_error.is_some(), "{key}: {r:?}");
+            // what arrived, not the 100 bytes it said (39.0)
+            assert_eq!(r.request_bytes.get(), Some(50), "{key}: {r:?}");
             assert!(!store.keys("data").contains(&key.to_string()), "{key}");
         }
     })

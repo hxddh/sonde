@@ -2447,6 +2447,8 @@ async fn handle(
             if let Some(e) = upload.failed() {
                 let msg = e.message();
                 record.rare_mut().transport_error = Some(msg.clone());
+                // what arrived of it, not the length it said
+                record.request_bytes = Some(upload.so_far()).into();
                 held.push(record);
                 return Ok(xml_error(400, e.code, &msg));
             }
@@ -3120,7 +3122,9 @@ impl BodyError {
 /// handler reads it when the exchange with the store fails, to tell the
 /// program's mistake from the store's.
 #[derive(Clone, Default)]
-struct Upload(Arc<parking_lot::Mutex<(bool, Option<BodyError>, Option<u64>)>>);
+/// Whether the next piece is waited for, why the body failed, the payload
+/// of a body that ended as it should, and the payload that arrived so far.
+struct Upload(Arc<parking_lot::Mutex<(bool, Option<BodyError>, Option<u64>, u64)>>);
 
 impl Upload {
     fn wait(&self, waiting: bool) {
@@ -3149,6 +3153,17 @@ impl Upload {
     fn payload(&self) -> Option<u64> {
         self.0.lock().2
     }
+
+    /// The payload that has arrived so far is `n` bytes.
+    fn arrived(&self, n: u64) {
+        self.0.lock().3 = n;
+    }
+
+    /// The payload that arrived: of a body cut short, what its record says
+    /// was sent (39.0: the length it declared).
+    fn so_far(&self) -> u64 {
+        self.0.lock().3
+    }
 }
 
 /// How a body sent on as it arrives is read on its way.
@@ -3172,6 +3187,14 @@ enum Framing {
 }
 
 impl Framing {
+    /// The payload read so far, `raw` the bytes that arrived.
+    fn payload(&self, raw: u64) -> u64 {
+        match self {
+            Framing::Plain => raw,
+            Framing::Measured { decoder, .. } | Framing::Decoded { decoder, .. } => decoder.decoded,
+        }
+    }
+
     /// What of `piece` goes on, once it has been read.
     fn take(&mut self, piece: Bytes) -> Result<Bytes, BodyError> {
         match self {
@@ -3262,12 +3285,15 @@ fn client_body(
         /// The last piece read, not sent yet.
         held: Option<Bytes>,
         done: bool,
+        /// The bytes that arrived.
+        raw: u64,
     }
     let at = At {
         from: incoming.into_data_stream(),
         framing,
         held: None,
         done: false,
+        raw: 0,
     };
     let pieces = futures::stream::unfold(at, move |mut at| {
         let (moved, upload) = (moved.clone(), upload.clone());
@@ -3288,7 +3314,10 @@ fn client_body(
                 match next {
                     Some(Ok(piece)) => {
                         moved.touch();
-                        let out = match at.framing.take(piece) {
+                        at.raw += piece.len() as u64;
+                        let out = at.framing.take(piece);
+                        upload.arrived(at.framing.payload(at.raw));
+                        let out = match out {
                             Ok(out) => out,
                             Err(e) => return failed(at, e),
                         };
