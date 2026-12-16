@@ -12,6 +12,10 @@ set -uo pipefail
 as=(env DEBIAN_FRONTEND=noninteractive)
 [ "$(id -u)" = 0 ] || as=(sudo DEBIAN_FRONTEND=noninteractive)
 apt=(apt-get -q -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=120)
+# The runner's own Microsoft source is none of ours, and its index refused every try (403, 2026-12-16): drop it
+for list in /etc/apt/sources.list.d/*; do
+  [ -f "$list" ] && grep -q 'packages\.microsoft\.com' "$list" && "${as[@]}" rm -f "$list"
+done
 for try in 1 2 3; do
   "${as[@]}" dpkg --configure -a || true
   if "${as[@]}" timeout 120 "${apt[@]}" update &&
