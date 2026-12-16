@@ -81,7 +81,7 @@ is "a decisive job red in a finished run: refused at once" "$(waits "5 completed
 is "it names the decisive jobs, in one line" "$(grep -c 'title=CI failed::.*lint: failure; decisive: failure' "$t/said")" 1
 is "and not the informational one" "$(grep -c 'shots (macos, 1)' "$t/said")" 0
 is "a decisive job red while the run still goes: refused at once" \
-  "$(WAIT=60 waits "5 in_progress null" "failure unit (windows-latest);in_progress ui (macos);in_progress integration (ceph rustfs)")" "1 2 "
+  "$(WAIT=60 waits "5 in_progress null" "failure unit (windows-latest);in_progress ui (macos);in_progress integration (ceph ceph21 rustfs)")" "1 2 "
 is "it names it" "$(grep -c 'run 5: unit (windows-latest): failure' "$t/said")" 1
 is "a decisive job skipped (a run cancelled before it began) is red" \
   "$(waits "5 completed cancelled" "success lint;skipped ui (linux, layout viewer);skipped minio (nightly)")" "1 2 "
@@ -139,7 +139,7 @@ for key, job in jobs.items():
         if key not in pats and hit:
             bad.append(f"{key} informs, and its run {n!r} reads as decisive {hit} (give it another name)")
 want = {"lint": "lint", "unit (ubuntu-24.04)": "unit", "unit (macos-26)": "unit-desktops", "build / linux-x86_64": "build",
-        "ui (linux, desktop)": "ui", "ui (linux, screens run)": "ui", "ui (linux, layout viewer)": "ui", "integration (ceph rustfs)": "integration", "viewer": "viewer", "decisive": "decisive"}
+        "ui (linux, desktop)": "ui", "ui (linux, screens run)": "ui", "ui (linux, layout viewer)": "ui", "integration (ceph ceph21 rustfs)": "integration", "viewer": "viewer", "decisive": "decisive"}
 for n, k in want.items():
     if k not in match(n):
         bad.append(f"{n!r} does not read as decisive {k}")

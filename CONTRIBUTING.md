@@ -51,8 +51,8 @@ bash scripts/release-wait.test.sh        # the release's wait, and the decisive 
 bash scripts/changelog-section.test.sh   # the release notes, English and Chinese
 bash scripts/check-stripped.test.sh      # a packaged app holds no symbols
 # integration (MinIO, built from its source, nightly)
-scripts/integration.sh ceph rustfs       # against Ceph RGW and RustFS in Docker, each probe's verdict held
-SONDE_IT_VERDICTS=update scripts/integration.sh ceph rustfs   # a verdict changed on purpose: rewrite crates/probes/tests/live-verdicts.json
+scripts/integration.sh                   # against Ceph RGW 20.2 and 21.2 and RustFS in Docker, each probe's verdict held
+SONDE_IT_VERDICTS=update scripts/integration.sh   # a verdict changed on purpose: rewrite crates/probes/tests/live-verdicts.json
 ```
 
 Run the app's tests through `scripts/ui-tests.sh`, not `nsh test` alone: it keeps them off your own sonde data.
