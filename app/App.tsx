@@ -16,7 +16,7 @@ import { Activity, activityAnchor, activityOpen, atWork, runningJobs, watchJobs 
 import { BREAK, confirmAlert, oneAtATime, PANE, Recoverable, SidePanel, SPLIT_HANDLE, TEXT, Title, windowFace } from "./src/ui/kit";
 import { rememberedSize, restoreSizes } from "./src/ui/sizes";
 import { Palette, paletteOpen } from "./src/ui/palette";
-import { appMenus, find, FIND, onCloseMain, recentPaths, restoreSidebar, Sidebar, sidebarOpen, tallSidebar, Toolbar, windowMaterial } from "./src/ui/shell";
+import { appMenus, find, FIND, followAccent, onCloseMain, recentPaths, restoreSidebar, Sidebar, sidebarOpen, tallSidebar, Toolbar, windowMaterial } from "./src/ui/shell";
 import { Toaster } from "./src/ui/toast";
 import { runName } from "./src/ui/manage";
 
@@ -98,7 +98,7 @@ function Shell() {
     return false;
   });
   return (
-    // on macOS the window's own sidebar material shows through the sidebar
+    // the window's own material (macOS's sidebar backdrop, Windows' Mica) shows through the sidebar
     <View
       testID="shell"
       class={`flex-1 ${windowMaterial() ? "" : "bg-background"} ${windowFace()}`}
@@ -232,6 +232,7 @@ function App() {
     const theme = settings()?.theme ?? "system";
     setColorScheme(theme === "light" || theme === "dark" ? theme : "system");
   });
+  followAccent();
   installMenus();
   return <Shell />;
 }
