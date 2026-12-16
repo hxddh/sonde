@@ -361,3 +361,13 @@ mod tests {
         assert_eq!(t, "a    bb\n───  ──\nxxx  y");
     }
 }
+
+/// A sentence after a label's colon, as run and show write it: `lifecycle:
+/// the bucket has …`, not `Lifecycle: The bucket has …`.
+pub fn lowercase_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().chain(c).collect(),
+        None => String::new(),
+    }
+}

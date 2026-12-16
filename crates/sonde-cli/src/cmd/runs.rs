@@ -440,6 +440,10 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
                     println!("  with {}", t.strip_prefix(&dir).unwrap_or(t).display());
                 }
             }
+            // the commands kept as typed of the runs deleted go with them
+            if yes {
+                let _ = sonde_analysis::typed::compact(&dir);
+            }
             if !yes {
                 eprintln!(
                     "dry run: to delete {}, run again with --yes",

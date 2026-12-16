@@ -563,6 +563,34 @@ fn check_holds_a_run_to_its_programs_baseline() {
     assert_eq!(runs_json(t.path()).len(), 1);
 }
 
+/// 38.0's `bucket` wrote in a style of its own: `Why so big:`, `•`,
+/// `Lifecycle: The bucket …`, and `100000` in its tables.
+#[test]
+fn bucket_writes_as_run_and_show_do() {
+    let t = tempfile::tempdir().unwrap();
+    let o = sonde(t.path(), &["bucket", "size", "-e", "demo", "-b", "demo-large"]);
+    let said = stdout(&o);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(said.contains("current             100,000"), "{said}");
+    assert!(said.contains("\nwhy so big:\n  · "), "{said}");
+    let o = sonde(t.path(), &["bucket", "uploads", "-e", "demo", "-b", "demo"]);
+    assert!(stdout(&o).contains("\nlifecycle: the bucket has no"), "{}", stdout(&o));
+}
+
+/// 38.0: a pruned run's command as typed (a secret perhaps) stayed in
+/// `.commands.jsonl` until the next `sonde runs`.
+#[test]
+fn prune_lets_go_of_a_deleted_runs_typed_command() {
+    let t = tempfile::tempdir().unwrap();
+    let o = sonde(t.path(), &["run", "-e", "demo", "--", "true", "--password=hunter2"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let kept = t.path().join("data/runs/.commands.jsonl");
+    assert!(std::fs::read_to_string(&kept).unwrap().contains("hunter2"));
+    let o = sonde(t.path(), &["runs", "prune", "--keep", "0", "--yes"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(!std::fs::read_to_string(&kept).unwrap_or_default().contains("hunter2"));
+}
+
 /// Every fraction in `v` as `show -f json` writes it: a time (`…Ms`, `ms`)
 /// to a tenth of a millisecond, any other figure to 6 significant digits.
 fn rounded_as_show(v: &serde_json::Value, key: &str) {
@@ -4878,8 +4906,7 @@ fn yes_runs_the_plan_its_dry_run_kept_once_and_nothing_without_one() {
     // another command's --yes is not this plan's: its prefix, its option
     for other in [
         &["abort-uploads", "--yes", "-p", "videos/"][..],
-        &["abort-uploads", "--yes", "--older-than-days", "30"],
-        &["abort-uploads", "--yes", "--plan", "0000"],
+        &["abort-uploads", "--yes", "--days", "30"],
         &["lifecycle", "--yes"],
     ] {
         let o = store.bucket(t.path(), other);
@@ -4887,11 +4914,16 @@ fn yes_runs_the_plan_its_dry_run_kept_once_and_nothing_without_one() {
     }
     assert_eq!(store.uploads(t.path()), all);
     assert_eq!(plans(t.path()), kept);
-    // --plan without --yes confirms nothing
-    let o = store.bucket(t.path(), &["abort-uploads", "--plan", id]);
-    assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
+    // 39.0: `--plan ID` and `--older-than-days` are gone (`--days`, as lifecycle has it)
+    for gone in [
+        &["abort-uploads", "--yes", "--plan", id][..],
+        &["abort-uploads", "--older-than-days", "30"],
+    ] {
+        let o = store.bucket(t.path(), gone);
+        assert_eq!(o.status.code(), Some(64), "{gone:?}: {}", stderr(&o));
+    }
     // its own --yes: once
-    let o = store.bucket(t.path(), &["abort-uploads", "--yes", "--plan", id]);
+    let o = store.bucket(t.path(), &["abort-uploads", "--yes"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(stdout(&o).contains("aborted 2, failed 0"), "{}", stdout(&o));
     assert_eq!(store.uploads(t.path()), ["upload-new"]);
@@ -4973,7 +5005,7 @@ fn a_bucket_changed_since_the_dry_run_is_not_touched() {
     assert!(audit(t.path()).is_empty());
     // an upload begun since the dry run was not shown: it is left, said so,
     // and what was shown is aborted
-    dry(&["abort-uploads", "--older-than-days=-1"]);
+    dry(&["abort-uploads", "--days=-1"]);
     let begun = S3Request::new("CreateMultipartUpload", http::Method::POST)
         .bucket("demo")
         .key("since")
@@ -4981,7 +5013,7 @@ fn a_bucket_changed_since_the_dry_run_is_not_touched() {
     store.rt.block_on(store.client.send_raw(begun)).unwrap();
     let o = store.bucket(
         t.path(),
-        &["abort-uploads", "--older-than-days=-1", "--yes"],
+        &["abort-uploads", "--days=-1", "--yes"],
     );
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(stdout(&o).contains("aborted 2, failed 0"), "{}", stdout(&o));
