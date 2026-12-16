@@ -403,6 +403,9 @@ pub(crate) fn limit(
     let wall_ms = summary.wall_ms().max(profile.waiting_ms);
     let (Some(orders), false, true) = (orders, header.whole_seconds, profile.timed) else {
         let t = p("limit.untimed", &[]);
+        let phrases: Vec<Phrase> = std::iter::once(t)
+            .chain(crate::episode::expired_note(records, header))
+            .collect();
         return Some(Limit {
             kind: "unknown",
             share: 0.0,
@@ -412,8 +415,8 @@ pub(crate) fn limit(
             why: Some("untimed"),
             parts: Parts::default(),
             basis: DERIVED,
-            text: t.en(),
-            phrases: vec![t],
+            text: crate::phrase::en(&phrases),
+            phrases,
             at_once: None,
             fixes: Vec::new(),
             queued_ms: 0.0,
@@ -585,6 +588,7 @@ pub(crate) fn limit(
         queued_ms: if kind == "concurrency" {
             round(queued_ms)
         } else {
+    phrases.extend(crate::episode::expired_note(records, header));
             0.0
         },
     })

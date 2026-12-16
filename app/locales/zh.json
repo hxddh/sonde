@@ -1200,6 +1200,8 @@
  "phrase.slate.wal.empty": "写入空的 WAL %{n}（隔离标记）",
  "phrase.slate.wal": "刷写 WAL %{n} · %{size}",
  "phrase.slate.sst": "SST 刷写到 L0 · %{size}",
+ "phrase.limit.expired.upgrade": " · %{n} 个请求因 ExpiredToken 被放弃：把 %{sdk} 升级到 %{min} 或更高版本，它会自己获取新凭证并重发请求",
+ "phrase.limit.expired.source": " · %{n} 个请求因 ExpiredToken 被放弃：程序拿到凭证的地方（IMDS、STS、SSO）给的已经过期；不是存储拒绝了有效的凭证",
  "phrase.slate.compactions": "写入 compaction 状态 %{n}",
  "phrase.iceberg.metadata.v": "提交：表元数据 v%{v}",
  "phrase.iceberg.metadata": "提交：表元数据",

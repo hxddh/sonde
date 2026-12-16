@@ -1200,6 +1200,8 @@
  "phrase.slate.wal.empty": "WAL %{n} written empty (fencing marker)",
  "phrase.slate.wal": "WAL %{n} flushed · %{size}",
  "phrase.slate.sst": "SST flushed to L0 · %{size}",
+ "phrase.limit.expired.upgrade": " · %{n} request%{s} given up on ExpiredToken: upgrade %{sdk} to %{min} or later, which fetches new credentials and sends the request again itself",
+ "phrase.limit.expired.source": " · %{n} request%{s} given up on ExpiredToken: the credentials were already expired where the program got them (IMDS, STS, SSO); the store did not refuse valid ones",
  "phrase.slate.compactions": "compaction state %{n} written",
  "phrase.iceberg.metadata.v": "commit: table metadata v%{v}",
  "phrase.iceberg.metadata": "commit: table metadata",
