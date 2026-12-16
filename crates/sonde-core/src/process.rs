@@ -36,8 +36,9 @@ pub fn end_tree(pid: u32) -> bool {
 pub struct ProgramGuard(Option<std::process::Child>);
 
 impl ProgramGuard {
-    /// Made before the program starts, so that a starter killed as soon as
-    /// it did leaves no program unwatched; told which ([`ProgramGuard::watch`]).
+    /// Made before the program starts, so that only a starter killed
+    /// between the program's start and [`ProgramGuard::watch`] (no wait
+    /// between them) leaves it unwatched; told which by `watch`.
     /// POSIX: a shell's `read` waits, and a `kill` ends it. Windows: started
     /// by `watch`.
     pub fn ready() -> Self {
@@ -60,10 +61,7 @@ impl ProgramGuard {
     pub fn watch(&mut self, pid: Option<u32>, group: bool, windows: Option<std::path::PathBuf>) {
         let Some(pid) = pid else {
             // nothing to watch: told nothing, it ends
-            if let Some(mut c) = self.0.take() {
-                drop(c.stdin.take());
-                let _ = c.wait();
-            }
+            self.end();
             return;
         };
         #[cfg(unix)]
@@ -113,12 +111,28 @@ impl ProgramGuard {
     /// (waited for: a few milliseconds).
     pub fn release(mut self) {
         use std::io::Write;
+        if let Some(to) = self.0.as_mut().and_then(|c| c.stdin.as_mut()) {
+            let _ = to.write_all(b"x\n");
+        }
+        self.end();
+    }
+
+    /// Its pipe closed, and waited for: told nothing yet, it ends with
+    /// nothing done; told a program, it ends it first. Waited for, or it
+    /// stays a zombie for its starter's life.
+    fn end(&mut self) {
         if let Some(mut c) = self.0.take() {
-            if let Some(mut to) = c.stdin.take() {
-                let _ = to.write_all(b"x\n");
-            }
+            drop(c.stdin.take());
             let _ = c.wait();
         }
+    }
+}
+
+/// Dropped (an error before the program was watched, or after it was and
+/// before it ended): it ends as its starter's end would make it.
+impl Drop for ProgramGuard {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 
@@ -153,6 +167,15 @@ mod tests {
         let mut guard = ProgramGuard::ready();
         guard.watch(None, true, None);
         guard.release();
+    }
+
+    #[test]
+    fn a_guard_dropped_before_it_watched_is_waited_for() {
+        // (40's review: an error before `watch` left a zombie `sh`)
+        let guard = ProgramGuard::ready();
+        let pid = guard.0.as_ref().expect("a guard on unix").id();
+        drop(guard);
+        assert!(!alive(pid), "the guard was left unwaited");
     }
 
     #[test]

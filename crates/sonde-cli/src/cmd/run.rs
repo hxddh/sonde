@@ -989,7 +989,9 @@ async fn run_once(
     // sonde ended, killed even (SIGKILL has no handler), ends its program
     // too: a process of its own watches for it (39.0: left running), as
     // for the app's Run; ready before the program starts (Windows: `sonde
-    // guard PID`, sonde's own, once it has)
+    // guard PID`, sonde's own, once it has). A sonde killed between the
+    // spawn and `watch` still leaves its program unwatched (a narrower
+    // window than 39's)
     let mut guard = sonde_core::process::ProgramGuard::ready();
     let mut child = match child.spawn() {
         Ok(c) => c,
