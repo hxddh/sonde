@@ -201,34 +201,41 @@ export function FixSavings(props: { saving: { measure: SavingMeasure; rows: Savi
     const r = i === null ? null : rows()[i];
     if (r?.index !== undefined) props.onOpen?.(r.index);
   };
+  const plot = () => (
+    <Plot
+      testID="fix-savings"
+      data={rows()}
+      yScale={{ type: "band", ...BARS.rows }}
+      xScale={{ type: "linear", domain: [0, top()] }}
+      accessibilityLabel={label()}
+      accessibilityValue={tipValue(tip())}
+      appearGeneration={1}
+      motion={MOTION}
+      crossLineClass={CROSS_BAND}
+      tooltipPlacement="pointer"
+      tooltipOffset={10}
+      tooltipContent={<ChartTip tip={tip()} />}
+      onHoverChange={({ index }) => hovered.set(index)}
+      class={GUTTER}
+      style={{ height: rowsHeight(rows().length) }}
+    >
+      {/* (SIDE_BY_SIDE.saves: the bar and its whisker) */}
+      <Bar value="value" class="fill-chart-1" cornerRadii={TIP.across} inactiveOpacity={INACTIVE} stagger={0.3} />
+      <Rule base={(r: SavingRow) => (r.low ?? (undefined as unknown as number))} value={(r: SavingRow) => (r.high ?? (undefined as unknown as number))} class={`stroke-muted-foreground/60 ${STROKE.link}`} inactiveOpacity={INACTIVE} />
+      <PlotLabel class={LABEL.figure} texts={rows().map((r, i) => ({ text: r.figure, x: Math.max(r.value, r.high ?? 0), y: i, align: "left" as const, class: ROW_FIGURE }))} />
+      <PlotAxis placement="left" format={(i) => axisName(rows()[i]?.name ?? "")} labelClass={AXIS_LABEL} />
+    </Plot>
+  );
   return (
     <If when={!textual()} else={<SimpleTable columns={[t("saves.fix"), t("saves.saves")]} rows={rows().map((r) => [r.name, r.figure])} />}>
       <View class="gap-2">
-        <BaseButton testID="fix-savings-press" accessibilityLabel={label()} disabled={!props.onOpen} onPress={press} class="rounded-(--radius)">
-        <Plot
-          testID="fix-savings"
-          data={rows()}
-          yScale={{ type: "band", ...BARS.rows }}
-          xScale={{ type: "linear", domain: [0, top()] }}
-          accessibilityLabel={label()}
-          accessibilityValue={tipValue(tip())}
-          appearGeneration={1}
-          motion={MOTION}
-          crossLineClass={CROSS_BAND}
-          tooltipPlacement="pointer"
-          tooltipOffset={10}
-          tooltipContent={<ChartTip tip={tip()} />}
-          onHoverChange={({ index }) => hovered.set(index)}
-          class={GUTTER}
-          style={{ height: rowsHeight(rows().length) }}
-        >
-          {/* (SIDE_BY_SIDE.saves: the bar and its whisker) */}
-          <Bar value="value" class="fill-chart-1" cornerRadii={TIP.across} inactiveOpacity={INACTIVE} stagger={0.3} />
-          <Rule base={(r: SavingRow) => (r.low ?? (undefined as unknown as number))} value={(r: SavingRow) => (r.high ?? (undefined as unknown as number))} class={`stroke-muted-foreground/60 ${STROKE.link}`} inactiveOpacity={INACTIVE} />
-          <PlotLabel class={LABEL.figure} texts={rows().map((r, i) => ({ text: r.figure, x: Math.max(r.value, r.high ?? 0), y: i, align: "left" as const, class: ROW_FIGURE }))} />
-          <PlotAxis placement="left" format={(i) => axisName(rows()[i]?.name ?? "")} labelClass={AXIS_LABEL} />
-        </Plot>
-        </BaseButton>
+        {/* a press opens a finding where there is one to open (the app's); the shared viewer's is the chart alone, not
+            a dimmed button */}
+        <If when={!!props.onOpen} else={plot()}>
+          <BaseButton testID="fix-savings-press" accessibilityLabel={label()} onPress={press} class="rounded-(--radius)">
+            {plot()}
+          </BaseButton>
+        </If>
         <Legend gutter items={[{ label: t(`saves.basis.${props.saving.measure}`), swatch: "bg-chart-1" }, ...(rows().some((r) => r.low !== undefined) ? [{ label: t("saves.modelled"), swatch: "border-muted-foreground/60", line: "solid" as const }] : [])]} />
       </View>
     </If>

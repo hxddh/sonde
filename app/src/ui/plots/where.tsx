@@ -243,7 +243,8 @@ export function PrefixLatency(props: { profile: Profile; range?: [number, number
       .map((c) => ({ x: `${c.bin}`, y: names()[c.prefix] ?? "", n: c.n, p95: c.p95Ms!, failed: c.failed ?? 0, throttled: c.throttled ?? 0, bin: c.bin, prefix: c.prefix })),
   );
   const hovered = signal<number | null>(null);
-  // of the whole run, on a log scale: a tenfold slower cell is a step, not the whole ramp
+  // of the profile drawn (a stretch's own once reckoned: its tones and legend are its own), on a log scale: a
+  // tenfold slower cell is a step, not the whole ramp
   const scale = () => prefixLatencyScale(p());
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
