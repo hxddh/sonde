@@ -20,7 +20,8 @@ jobs:
   ui:
     name: ui (linux, nsh main)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # (cold, nsh's CLI and the app's build take most of an hour before the three parts run)
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust
@@ -30,12 +31,17 @@ jobs:
           rev=$(git ls-remote https://github.com/longbridge/nsh refs/heads/main | cut -f1)
           [ -n "$rev" ] || { echo "::error title=nsh next::no main on longbridge/nsh"; exit 1; }
           pinned=$(sed -n 's/^nsh-core = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' Cargo.toml)
+          [ -n "$pinned" ] || { echo "::error title=nsh next::no nsh-core rev in Cargo.toml (its line's form changed?)"; exit 1; }
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
           sed -i "s/$pinned/$rev/" Cargo.toml
           # main's version may be past the range nsh.json asks for
           sed -i 's/"nsh": "[^"]*"/"nsh": ">=0.9"/' app/nsh.json
           cargo update -p nsh-core
           echo "nsh main: \`$rev\` (pinned: \`$pinned\`)" >> "$GITHUB_STEP_SUMMARY"
+      # a cache of its own (the pin is not the app's): the week before's build, mostly the same crates
+      - run: mkdir -p app/.nsh/rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { shared-key: nsh-next, workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
       - run: |
           for n in 1 2 3; do
             cargo install --force --locked --git https://github.com/longbridge/nsh --rev ${{ steps.rev.outputs.rev }} nsh-cli && exit 0
