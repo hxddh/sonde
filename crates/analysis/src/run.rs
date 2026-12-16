@@ -1007,8 +1007,13 @@ fn held(path: &Path) -> Option<File> {
 
 /// Whether a sonde is still writing the run at `path`: its lock is held
 /// ([`RunWriter::hold`]). Where locks are not kept (Windows, a file system
-/// without them), a file written to in the last day is taken for one.
+/// without them), a file written to in the last day is taken for one,
+/// unless it is compressed: a run is compressed once it is finished
+/// ([`settle`] included), so none still being written is.
 pub fn live(path: &Path) -> bool {
+    if is_compressed(path) {
+        return false;
+    }
     let recent = || {
         std::fs::metadata(path)
             .and_then(|m| m.modified())
@@ -1893,6 +1898,10 @@ mod tests {
         let lost = dir.path().join("lost.sonde");
         drop(RunWriter::create(&lost, &h).unwrap());
         finish_as(&lost, Some((Utc::now(), 10.0)), true).unwrap();
+        // finished just now, and so compressed: on every system no
+        // recording, though written this minute (Windows keeps no locks)
+        assert!(is_compressed(&lost));
+        assert!(!live(&lost));
         let lh = read_header(&lost).unwrap();
         assert!(lh.incomplete && lh.program_ms.is_some());
     }
