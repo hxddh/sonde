@@ -448,11 +448,13 @@ jobs:
     # them the layout tests (tests/layout.test.tsx): the tour's every stop, wide and least, English and Chinese, held
     # to fit (in the window, no text cut that is not marked to be, no buttons over each other, charts with room).
     # On three runners side by side, each a part of scripts/ui-tests.sh on the same warm cache: the pull request's
-    # longest path (33-41 minutes in one job in 36.0.0) is its longest part. Each part is decisive.
+    # longest path (33-41 minutes in one job in 36.0.0) is its longest part. Each part is decisive. Each builds for
+    # about ten minutes before it tests: the layout's least-size variants go beside the desktop tests' half minute
+    # (38.0's `layout viewer`, all four, was 18.5 minutes; `screens run` 15).
     strategy:
       fail-fast: false
       matrix:
-        part: [desktop, screens run, layout viewer]
+        part: [desktop layout:min, screens run, layout:wide viewer]
     name: ui (linux, ${{ matrix.part }})
     runs-on: ubuntu-24.04
     # (a test that hangs fails the job, not the hours after it)
@@ -465,7 +467,7 @@ jobs:
       - run: mkdir -p app/.nsh/rust
       # (one part saves it, on main: each builds the same runner; three saves of one key would race)
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { shared-key: app, save-if: "${{ github.ref == 'refs/heads/main' && matrix.part == 'desktop' }}", workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
+        with: { shared-key: app, save-if: "${{ github.ref == 'refs/heads/main' && matrix.part == 'desktop layout:min' }}", workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
       - uses: ./.github/actions/nsh
       - env: { PART: "${{ matrix.part }}" }
         run: read -ra parts <<<"$PART" && scripts/ui-tests.sh "${parts[@]}"
