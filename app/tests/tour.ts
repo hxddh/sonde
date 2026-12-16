@@ -153,7 +153,9 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // shows what it is named for at every size. (A chart the run does not draw: refused, with what the pane showed)
   const GROUPS = ["traffic", "latency", "errors", "where"];
   const MARKS = [...GROUPS.map((g) => `board-${g}`), ...["timeline", "bytes", "sizes", "throughput", "operations", "latency", "kinds", "scatter", "spent", "distribution", "firstByte", "chains", "errors", "errorRate", "statuses", "prefixes", "cost", "heat"].map((c) => `chart-${c}`), "spent-chart", "saves-chart", "lanes-chart", "saturation-chart", "latency-heat-chart", "scatter-size-chart", "cost-time-chart", "flows-chart"];
-  const boardTo = async (chart: string, group: string) => {
+  // (`until`: a chart further down the board; once it shows, `chart` is not on it: a run without a cost has no cost
+  // chart, and the walk to the board's end, a pause at each step, took minutes on macOS)
+  const boardTo = async (chart: string, group: string, until?: string) => {
     const after = GROUPS.slice(GROUPS.indexOf(group) + 1).find((g) => app.shows(`id:board-groups-${g}`));
     await app.press(`id:board-groups-${after ?? group}`);
     await stops.settle();
@@ -165,7 +167,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
       const pane = app.layout("id:time-pane");
       return !!at && !!pane && at.y >= pane.y + strip();
     };
-    for (let n = 0; n < 40 && !(app.shows(chart) && (!after || below())); n++) {
+    for (let n = 0; n < 40 && !(app.shows(chart) && (!after || below())) && !(until && app.shows(until) && !app.shows(chart)); n++) {
       // (an end of the board reached: what is not there by now is not on it)
       const moved = await paneBy(after ? -200 : 200, where);
       await stops.settle();
@@ -525,7 +527,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await stops.at("03j-spent", { charts: true });
   await boardTo("id:chart-prefixes", "where");
   await stops.at("03k-prefixes", { charts: true });
-  if (await boardTo("id:cost-time-chart", "where").then(() => true, () => false)) await stops.at("03ka-cost", { charts: true });
+  if (await boardTo("id:cost-time-chart", "where", "id:flows-chart").then(() => true, () => false)) await stops.at("03ka-cost", { charts: true });
   await boardTo("id:flows-chart", "where").catch(async (e) => {
     // (what the pane showed instead, for a tour that did not find it)
     await stops.at("03l-flows-missing");
