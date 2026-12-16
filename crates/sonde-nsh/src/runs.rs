@@ -3244,8 +3244,12 @@ impl Runs {
                     &budget,
                 );
                 // a run that failed or sent nothing has its findings gone
-                // for that reason: no tightening is made of it (as `check`)
-                if c.empty || sonde_analysis::fixloop::failed(Path::new(&path)).is_some() {
+                // for that reason: no tightening is made of it, nor of one
+                // cut short (as `check`)
+                if c.empty
+                    || rs.header.incomplete
+                    || sonde_analysis::fixloop::failed(Path::new(&path)).is_some()
+                {
                     c.loose.clear();
                 }
                 // the same check as a pull request's comment, with what the run
@@ -3257,6 +3261,7 @@ impl Runs {
                         findings: &rob,
                         points: Some((&rp, baseline.as_ref().map(|b| &b.0))),
                         verify: None,
+                        incomplete: rs.header.incomplete,
                         ..Default::default()
                     },
                 );

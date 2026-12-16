@@ -1845,6 +1845,13 @@ async fn every_json_output_is_as_its_schema_says() {
             "show-by",
             &b.json(&["show", c, "--by", "kind", "-f", "json"], 0).await,
         );
+        // `check` says it as `show` does (39.0)
+        let checked = b
+            .json(&["check", c, "--baseline", s, "-f", "json"], 1)
+            .await;
+        assert_eq!(checked["run"]["incomplete"], true, "{}", checked["run"]);
+        assert_eq!(checked["since"]["incomplete"], true, "{}", checked["since"]);
+        holds("check", &checked);
     }
     holds("runs", &b.json(&["runs", "-f", "json"], 0).await);
 

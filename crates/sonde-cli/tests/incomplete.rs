@@ -275,8 +275,9 @@ fn a_run_not_whole_is_compared_with_none() {
     );
     assert!(e["error"]["hint"].as_str().is_some(), "{e}");
     // and one checked passes nothing: fewer requests than its baseline is
-    // what it did not get to (unclear, 5)
-    for format in ["json", "text"] {
+    // what it did not get to (unclear, 5), in every format (39.0: the
+    // pull request's comment said "within its baseline ✅")
+    for format in ["json", "text", "markdown", "github"] {
         let o = sonde(
             t.path(),
             &[
@@ -291,10 +292,42 @@ fn a_run_not_whole_is_compared_with_none() {
         assert_eq!(o.status.code(), Some(5), "{}", stderr(&o));
         let out = String::from_utf8_lossy(&o.stdout);
         assert!(out.contains("incomplete"), "{out}");
-        if format == "json" {
-            assert_eq!(json(&o)["passed"], false);
+        match format {
+            "json" => {
+                let v = json(&o);
+                assert_eq!(v["passed"], false, "{v}");
+                assert_eq!(v["run"]["incomplete"], true, "{v}");
+            }
+            "markdown" => {
+                let head = out.lines().next().unwrap_or_default();
+                assert!(
+                    head.starts_with("### sonde: unclear: the run is incomplete")
+                        && !head.contains('✅'),
+                    "{out}"
+                );
+                // its fewer requests are what it did not get to, not a gain
+                assert!(!out.contains("(-70%)"), "{out}");
+            }
+            "github" => assert!(
+                out.contains("::warning title=sonde check::the run is incomplete"),
+                "{out}"
+            ),
+            _ => {}
         }
     }
+    // a whole run's check says nothing of it
+    let o = sonde(
+        t.path(),
+        &[
+            "check",
+            c.to_str().unwrap(),
+            "--baseline",
+            runs.join("a.sonde").to_str().unwrap(),
+            "-f",
+            "json",
+        ],
+    );
+    assert_eq!(json(&o)["run"].get("incomplete"), None, "{}", json(&o));
     // the newest whole one is kept: b counts for none
     let o = sonde(t.path(), &["runs", "prune", "--keep", "1"]);
     assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));

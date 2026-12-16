@@ -300,6 +300,10 @@
         },
         "findings": {
           "type": "integer"
+        },
+        "incomplete": {
+          "type": "boolean",
+          "description": "True: the run did not end whole, as `show -f json`'s `run.incomplete`: sonde was stopped as it recorded it, or requests were not written (a full disk). A check that would pass is then unclear (`passed` false, exit 5) and `since.incomplete` is true (39.0). Absent otherwise."
         }
       },
       "required": [

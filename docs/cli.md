@@ -73,7 +73,8 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
   show)`).
 - Nothing sent: it says how to point the program's own client at sonde.
 - Exit: the command's status (128 + signal; 143 when sonde gets SIGTERM, said). An unknown option before `--`, or no
-  endpoint and no AWS credentials: 64. A command that cannot start: 70, no run.
+  endpoint and no AWS credentials: 64. A command that cannot start: 70, no run. Requests not written (a full disk)
+  of a program that exited 0: 70, the run kept `incomplete` (`run.exitCode` 0).
 - **No endpoint** configured or given: at a terminal it goes where an AWS SDK would (the default credential chain;
   `AWS_REGION`, else the profile's, else us-east-1; `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` if set), said on
   stderr. From a script or an agent (stdin and stdout not a terminal) it is refused (64), naming `-e demo`, `-e NAME`
@@ -243,8 +244,8 @@ operation. `--errors`: the failed `operations` (the summary stays the run's). `-
 ### sonde check
 
 `sonde check [FILE] [options]` holds a run to a budget, a baseline and its trials. Exit 1 when its program failed,
-nothing reached sonde, it is over budget or baseline, or a trial broke; 5 when it would pass but is incomplete (an
-incomplete `--baseline` is refused, 64).
+nothing reached sonde, it is over budget or baseline, or a trial broke; 5 when it would pass but is incomplete
+(`run.incomplete` in JSON; an incomplete `--baseline` is refused, 64).
 
 | Option | |
 |---|---|

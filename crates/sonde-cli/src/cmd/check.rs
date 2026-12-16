@@ -863,9 +863,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         base.as_ref().map(|b| (&b.0, &[][..], &b.1, &b.2[..])),
         &budget,
     );
+    // a run that did not end whole ([`sonde_analysis::fixloop::incomplete`])
+    let incomplete = sonde_analysis::fixloop::incomplete(&file);
     // a run that failed or sent nothing has its findings gone for that
-    // reason: no tightening is made of it
-    if failed.is_some() || c.empty {
+    // reason: no tightening is made of it, nor of one cut short (what it
+    // did not get to)
+    if failed.is_some() || c.empty || incomplete {
         c.loose.clear();
     }
     // a known finding gone reads as its program kept it: kept where `show`
@@ -895,15 +898,9 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     };
     // a run that did not end whole passes nothing: what it did not get to
     // would read as within its limits. Unclear (5), as its verdict is (39.0)
-    let unclear = passed && sonde_analysis::fixloop::incomplete(&file);
+    let unclear = passed && incomplete;
     let (passed, closing) = if unclear {
-        (
-            false,
-            format!(
-                "unclear: the run is {}; record the program again",
-                sonde_analysis::fixloop::INCOMPLETE
-            ),
-        )
+        (false, sonde_analysis::program::unclear_closing())
     } else {
         (passed, closing)
     };
@@ -1032,7 +1029,8 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 program: program.clone().unwrap_or_default(),
                 failed,
                 empty: c.empty,
-                incomplete: false,
+                // (a baseline cut short is refused: this run's)
+                incomplete,
                 previous: Some(match (&fetched, baseline_arg.as_deref()) {
                     (Some(_), Some(u)) => url_shown(u),
                     _ => base_path
@@ -1079,6 +1077,10 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         if let Some(code) = failed {
             doc["programExit"] = serde_json::json!(code);
         }
+        // as `show -f json` says it: the run did not end whole (39.0)
+        if incomplete {
+            doc["run"]["incomplete"] = serde_json::json!(true);
+        }
         if let Some(v) = &verify {
             doc["verify"] = serde_json::json!(v);
             doc["verifyArgv"] = serde_json::json!(sonde_analysis::program::shell_argv(v));
@@ -1111,6 +1113,16 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 gh_escape(&format!(
                     "{}: the run recorded no request. {NOT_THROUGH_SONDE}",
                     sonde_analysis::program::NOTHING_REACHED
+                ))
+            );
+        }
+        // cut short: what it did not get to is not within its limits
+        if incomplete {
+            println!(
+                "::warning title=sonde check::{}",
+                gh_escape(&format!(
+                    "the run is {}: its figures stop where it was cut short; record the program again",
+                    sonde_analysis::fixloop::INCOMPLETE
                 ))
             );
         }
@@ -1290,6 +1302,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                     failed: failed.map(|code| (code, run.0.refused.as_deref())),
                     points: Some((&run.0, base.as_ref().map(|b| &b.0))),
                     verify: again.as_deref(),
+                    incomplete,
                 }
             )
         );
