@@ -163,8 +163,10 @@ async fn listen(
     // finished: compressed to a tenth or less, still a .sonde file
     let file = started.path.clone();
     said_late(&started.writer);
+    let (held, lost) = (started.writer.hold(), started.writer.lost());
     drop(started);
-    let _ = sonde_analysis::run::compress(&file);
+    let _ = sonde_analysis::run::finish_as(&file, None, lost > 0);
+    drop(held);
     if rec.out.is_some() {
         note_recorded(s, &file);
     }
@@ -371,6 +373,8 @@ struct Ran {
     verdict: Option<sonde_analysis::fixloop::Verdict>,
     /// Why the verdict is unclear, when its findings and its time disagree.
     unclear: Option<String>,
+    /// Requests not written (a full disk): the run is not whole.
+    lost: u64,
 }
 
 pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> {
@@ -500,6 +504,9 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         // own 1 read as "worse"); its code is `show -f json`'s `run.exitCode`
         return Ok(match (clean.signal, clean.verdict) {
             (Some(15), _) => 143,
+            // the program's own failure first; else a run not whole fails
+            // as an operation that failed (no verdict is read of it)
+            _ if clean.lost > 0 && code == 0 => 70,
             _ if a.verdict && code != 0 => {
                 eprintln!(
                     "verdict: none, the program failed (exit {code}); sonde exits {}",
@@ -529,6 +536,10 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             "\nNo trial: the clean run exited {code}. A trial is read against a run that worked: nothing was tried."
         );
         return Ok(code);
+    }
+    if clean.lost > 0 {
+        eprintln!("\nNo trial: the clean run is incomplete (requests not written).");
+        return Ok(70);
     }
     let clean_run = RunFile::open(&file).map_err(|e| anyhow::anyhow!(e))?;
     if clean_run.records.is_empty() {
@@ -663,9 +674,22 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             .and_then(|h| super::record::store_args(&h))
             .map(|a| format!("{a} "))
             .unwrap_or_default();
+        // its name kept: the trial's history is the named program's (39.0)
+        let name = a
+            .name
+            .as_deref()
+            .map(|n| n.trim())
+            .filter(|n| !n.is_empty())
+            .map(|n| {
+                format!(
+                    "--name {} ",
+                    sonde_analysis::program::shell_join(&[n.to_string()])
+                )
+            })
+            .unwrap_or_default();
         // as every command says its next step (`next: …`)
         let command = format!(
-            "sonde run {store}{} -- {}",
+            "sonde run {store}{name}{} -- {}",
             again.join(" "),
             sonde_analysis::program::shell_join(&a.command)
         );
@@ -778,8 +802,19 @@ async fn run_once(
         Some(t) => {
             // (its earlier verdicts go now, as a run recorded again)
             sonde_analysis::trial::remove(t);
+            // one to this file sonde was stopped in is kept, said, beside it
+            for was in sonde_analysis::run::recover(t, false) {
+                sonde_analysis::index::note_elsewhere(&s.paths().runs(), &was);
+                eprintln!(
+                    "sonde: a run to {} that sonde was stopped in is kept as {} (incomplete)",
+                    t.display(),
+                    was.display()
+                );
+            }
+            // listed already: one this sonde is stopped in is found by `runs`
+            sonde_analysis::index::note_elsewhere(&s.paths().runs(), t);
             Recording {
-                out: Some(recording_path(t)),
+                out: Some(sonde_analysis::run::recording_path(t)),
                 ..ctx.rec.clone()
             }
         }
@@ -938,6 +973,9 @@ async fn run_once(
             }));
         }
     };
+    // sonde ended, killed even (SIGKILL has no handler), ends its program
+    // too: a process of sonde's own watches for it (39.0: left running)
+    let guard = Guard::start(child.id(), own_group);
     let feeder = match (&ctx.input, child.stdin.take()) {
         (Some(kept), Some(mut to)) if under.is_none() => {
             // sonde's input, to the program and kept: read on a thread of
@@ -1010,6 +1048,7 @@ async fn run_once(
         }
     };
     let wall_ms = began.elapsed().as_secs_f64() * 1000.0;
+    guard.release().await;
     if let Some(f) = feeder {
         f.abort();
     }
@@ -1028,6 +1067,8 @@ async fn run_once(
     if let Some(lost) = started.writer.not_written() {
         eprintln!("sonde: {lost}");
     }
+    // requests lost (a full disk): the run is not whole, said and kept so
+    let lost = started.writer.lost();
     let mut verdict = None;
     let mut unclear = None;
     if under.is_none() {
@@ -1036,6 +1077,7 @@ async fn run_once(
         // as the file will say once finished
         run.header.program_start = Some(began_at);
         run.header.program_ms = Some(sonde_analysis::run::program_ms(wall_ms));
+        run.header.incomplete = lost > 0;
         if let Some(t) = &target {
             started.path = place(&started.path, t, a.force)?;
             // listed with the data directory's runs
@@ -1143,18 +1185,42 @@ async fn run_once(
                 )
             );
         }
+        // DuckDB in the program's own process reads no AWS_ENDPOINT_URL: its
+        // requests went elsewhere (real AWS refused sonde's keys), unseen
+        // here (39.0: nothing said)
+        if signal.is_none()
+            && duckdb_init.is_none()
+            && (code != 0 || run.records.is_empty())
+            && uses_duckdb(&a.command)
+        {
+            eprintln!(
+                "{}",
+                paint(
+                    &format!(
+                        "the program uses DuckDB, which does not read AWS_ENDPOINT_URL: its requests go to S3 itself unless it is pointed at sonde ({})",
+                        sonde_analysis::phrase::p("pointed.duckdb", &[]).en()
+                    ),
+                    "33",
+                    color
+                )
+            );
+        }
     }
-    // finished: compressed to a tenth or less, still a .sonde file
+    // finished: compressed to a tenth or less, still a .sonde file (held
+    // until then: no other sonde takes it for one it was stopped in)
     let file = started.path.clone();
     said_late(&started.writer);
+    let held = started.writer.hold();
     drop(started);
-    let _ = sonde_analysis::run::finish(&file, Some((began_at, wall_ms)));
+    let _ = sonde_analysis::run::finish_as(&file, Some((began_at, wall_ms)), lost > 0);
+    drop(held);
     if target.is_some() {
         note_recorded(s, &file);
     }
     Ok(Ran {
         file,
         code,
+        lost,
         wall_ms,
         signal,
         verdict,
@@ -1162,18 +1228,9 @@ async fn run_once(
     })
 }
 
-/// Where `-o FILE` is recorded until the run ends: beside it, a name of
-/// this run's own that no listing takes for a run.
-fn recording_path(target: &std::path::Path) -> PathBuf {
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "run.sonde".into());
-    target.with_file_name(format!(
-        ".{name}.{}.{}.recording",
-        std::process::id(),
-        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
-    ))
+/// An error of the file at `path`, said with its path.
+fn named(path: &std::path::Path, e: std::io::Error) -> std::io::Error {
+    std::io::Error::new(e.kind(), format!("{}: {e}", path.display()))
 }
 
 /// Puts a finished recording at `target`: over a file there only with
@@ -1185,7 +1242,7 @@ fn place(
     force: bool,
 ) -> anyhow::Result<PathBuf> {
     if force {
-        std::fs::rename(recorded, target)?;
+        std::fs::rename(recorded, target).map_err(|e| named(target, e))?;
         return Ok(target.to_path_buf());
     }
     // a link made new is refused when the name is taken, as a rename is not
@@ -1200,7 +1257,7 @@ fn place(
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "run".into());
             let fresh = sonde_analysis::run::fresh_path(&runs_dir(target), &stem);
-            std::fs::rename(recorded, &fresh)?;
+            std::fs::rename(recorded, &fresh).map_err(|e| named(&fresh, e))?;
             eprintln!(
                 "sonde: {} was written by another run meanwhile: this run is {}",
                 target.display(),
@@ -1210,10 +1267,10 @@ fn place(
         }
         // a file system without links: the name is looked at, then taken
         Err(_) if target.symlink_metadata().is_err() => {
-            std::fs::rename(recorded, target)?;
+            std::fs::rename(recorded, target).map_err(|e| named(target, e))?;
             Ok(target.to_path_buf())
         }
-        Err(e) => Err(e.into()),
+        Err(e) => Err(named(target, e).into()),
     }
 }
 
@@ -1315,6 +1372,84 @@ fn signal_group(_child: &tokio::process::Child, _kill: bool) -> bool {
     false
 }
 
+/// A process of sonde's own (`sonde guard PID`, hidden) that ends the
+/// program sonde started when sonde ends before it, whatever ended sonde:
+/// it waits on a pipe from sonde, and its end with no word from sonde
+/// first is sonde's end. Told the program ended ([`Guard::release`]), it
+/// ends by itself. None when it could not be started (said nowhere: the
+/// run goes on).
+struct Guard(Option<tokio::process::Child>);
+
+impl Guard {
+    fn start(pid: Option<u32>, group: bool) -> Guard {
+        let Some(pid) = pid else {
+            return Guard(None);
+        };
+        let Ok(me) = std::env::current_exe() else {
+            return Guard(None);
+        };
+        let mut cmd = tokio::process::Command::new(me);
+        cmd.arg("guard").arg(pid.to_string());
+        if group {
+            cmd.arg("--group");
+        }
+        cmd.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        // (not in the program's group: it outlives what it ends)
+        Guard(cmd.spawn().ok())
+    }
+
+    /// The program ended: the guard is told, and ends with nothing done.
+    async fn release(mut self) {
+        use tokio::io::AsyncWriteExt;
+        if let Some(mut c) = self.0.take() {
+            if let Some(mut to) = c.stdin.take() {
+                let _ = to.write_all(b"x").await;
+            }
+            let _ = c.wait().await;
+        }
+    }
+}
+
+/// `sonde guard PID [--group]`: waits for a word from the sonde that
+/// started it on stdin; at its end with none (sonde ended first), ends the
+/// program PID (its process group, `--group`; Windows: its tree).
+pub fn guard(pid: u32, group: bool) -> i32 {
+    use std::io::Read;
+    let mut b = [0u8; 1];
+    let read = loop {
+        match std::io::stdin().read(&mut b) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            r => break r.unwrap_or(0),
+        }
+    };
+    if read == 0 {
+        end_program(pid, group);
+    }
+    0
+}
+
+#[cfg(unix)]
+fn end_program(pid: u32, group: bool) {
+    use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+    if let Some(pid) = Pid::from_raw(pid as i32) {
+        if group {
+            let _ = kill_process_group(pid, Signal::KILL);
+        } else {
+            let _ = kill_process(pid, Signal::KILL);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn end_program(pid: u32, _group: bool) {
+    sonde_core::process::end_tree(pid);
+}
+
+#[cfg(not(any(unix, windows)))]
+fn end_program(_pid: u32, _group: bool) {}
+
 /// What a run stopped by a signal sonde was sent says: `sonde was sent
 /// SIGTERM: the program was stopped (exit 143)`.
 fn stopped_text(signal: Option<i32>) -> Option<String> {
@@ -1340,6 +1475,23 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 /// of the clients the command names, and where the others' are. The app
 /// says the same lines ([`sonde_analysis::pointed`]). On the demo's store,
 /// that it sent nothing alone.
+/// Whether the command runs DuckDB in a program of its own: a word of it,
+/// or a script it names (a few MiB at most) that imports it.
+fn uses_duckdb(command: &[String]) -> bool {
+    command.iter().any(|w| {
+        let p = std::path::Path::new(w);
+        let named = w.to_ascii_lowercase().contains("duckdb");
+        let script = !named
+            && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() < 4 << 20)
+            && std::fs::read(p).is_ok_and(|b| {
+                String::from_utf8_lossy(&b)
+                    .to_ascii_lowercase()
+                    .contains("duckdb")
+            });
+        named || script
+    })
+}
+
 fn no_requests(command: &[String], demo: bool) -> String {
     if demo {
         return format!("\n{}", sonde_analysis::pointed::no_requests_demo().en());

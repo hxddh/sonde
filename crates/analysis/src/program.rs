@@ -916,6 +916,12 @@ fn yaml_quoted(text: &str) -> String {
         .collect()
 }
 
+/// A command line [`shell_join`] made, as its words again: what runs it
+/// with no shell (`verifyArgv`, 39.0).
+pub fn shell_argv(command: &str) -> Vec<String> {
+    shell_words(command).iter().map(|w| unquote(w)).collect()
+}
+
 /// A command as one line a shell runs as it was given: each argument quoted
 /// when it needs to be (how `sonde run -- prog "my file.py"` is kept).
 pub fn shell_join(args: &[String]) -> String {

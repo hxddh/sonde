@@ -222,7 +222,9 @@ and a path that names no bucket are no policy's.
 
 - JSON lines: a header, then a record per completed request ([format](dev/run-format.md)), redacted, written in
   batches at most 50 ms apart. A crash loses at most the last 50 ms and a torn last line, which is skipped; a full
-  disk, a torn last line.
+  disk, a torn last line. Either way the run is said `incomplete` (`show`, `runs`): sonde killed before `-o FILE`
+  was put in place leaves `.FILE.<pid>.<n>.recording`, which the next `show FILE` or `runs` puts there. Such a run is
+  never the run another is compared with; a full disk makes `run` exit 70. The program sonde started ends with it.
 - In `<data>/runs/` ([`sonde runs prune`](cli.md#read-a-run)), or `-o FILE`. Gzipped in place when finished (about
   a tenth; still `.sonde`); a live one stays plain (the app reads only what was appended).
 

@@ -204,7 +204,10 @@ fn a_poll_backs_off_as_the_fix_says_and_is_not_much_later() {
     let j = run(t.path(), "poll", &bad, &[]);
     let before = j["run"]["programMs"].as_f64().unwrap();
     // (the program's own deadline, which the fix keeps: 39.0)
-    let fixed = format!("{PRELUDE}{writer}deadline = 30\n{}\n", fix(&j, "obs.polled"));
+    let fixed = format!(
+        "{PRELUDE}{writer}deadline = 30\n{}\n",
+        fix(&j, "obs.polled")
+    );
     let j = run(t.path(), "poll", &fixed, &[]);
     assert!(
         !kinds(&j).contains(&"\"obs.polled\"".into()),

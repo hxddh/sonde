@@ -182,6 +182,13 @@
       "type": "string",
       "description": "The command that records the program again, as `show -f json`'s `verify` (34.7.0): run it after a change, then `sonde check`. Absent for a run no command can record again (an import, a replay), and for one from elsewhere whose command hides a value (`verifyMissing`)."
     },
+    "verifyArgv": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "`verify` as its words (39.0): the program and each argument, to run with no shell (PowerShell, an agent's exec)."
+    },
     "verifyMissing": {
       "type": "string",
       "description": "Why `verify` is absent, as `show -f json`'s `verifyMissing` (36.0; of every run, 38.0): a program's run whose command was recorded on another machine with a value hidden, an import, a replay, a run of no command. Display text, not stable."

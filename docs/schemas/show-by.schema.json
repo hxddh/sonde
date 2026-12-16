@@ -255,6 +255,10 @@
             "type": "string"
           }
         },
+        "incomplete": {
+          "type": "boolean",
+          "description": "True: the run did not end whole: sonde was stopped as it recorded it (killed; `show` or `runs` finds and finishes such a run) or requests were not written (a full disk). It is never the run another is compared with, nor a baseline (39.0). Absent otherwise."
+        },
         "exitCode": {
           "type": "integer",
           "description": "The program's exit code, when sonde ran it and saw it end (`sonde run`, the app); 128 + signal for one ended by a signal. Absent for an import, a replay, `--listen`, a run whose end was not seen (36.0)."

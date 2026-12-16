@@ -64,10 +64,12 @@ impl Recording {
         self.proxy.shutdown(grace).await;
         let _ = self.writer.flush();
         let lost = self.writer.not_written();
+        let (held, whole) = (self.writer.hold(), self.writer.lost() == 0);
         let file = self.path.clone();
         drop(self);
         // finished: a tenth of its size; still a .sonde file every reader opens
-        let _ = sonde_analysis::run::finish(&file, program);
+        let _ = sonde_analysis::run::finish_as(&file, program, !whole);
+        drop(held);
         (file.to_string_lossy().into_owned(), lost)
     }
 }
@@ -433,6 +435,8 @@ async fn begin(
     {
         eprintln!("sonde: the command as typed is not kept: {e}");
     }
+    // not whole until it ends whole ([`sonde_analysis::run::finish`])
+    header.incomplete = true;
     let writer = Arc::new(RunWriter::create(&path, &header).map_err(err_msg)?);
     let log = RequestLog::new(4096);
     log.set_sink(Some(writer.clone()));
@@ -3638,8 +3642,9 @@ impl Runs {
             }
             std::fs::remove_file(&p).map_err(err_msg)?;
         }
-        // its trials go with it, and all its index kept of it
+        // its trials go with it, its page, and all its index kept of it
         sonde_analysis::trial::remove(&p);
+        let _ = std::fs::remove_file(sonde().paths().shared_page(&path));
         forget(&p);
         sonde_analysis::index::set(&p, sonde_analysis::index::Change::Gone);
         // and the command it was typed as, a secret perhaps
@@ -3702,19 +3707,7 @@ impl Runs {
                 "this build has no web viewer: `sonde share` makes the page",
             ));
         }
-        let stem = Path::new(&path)
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "run".into());
-        // the stem and where the file is: two runs of one name never share a page
-        // FNV-1a of the path: the same file from one version of sonde to the next
-        let hash = path.bytes().fold(0x811c_9dc5u32, |h, b| {
-            (h ^ b as u32).wrapping_mul(0x0100_0193)
-        });
-        let file = sonde()
-            .paths()
-            .shared()
-            .join(format!("{stem}-{hash:08x}.html"));
+        let file = sonde().paths().shared_page(&path);
         let page = file.clone();
         tokio::task::spawn_blocking(move || {
             let run = full_run(&path).map_err(std::io::Error::other)?;

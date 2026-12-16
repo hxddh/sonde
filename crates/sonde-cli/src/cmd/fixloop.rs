@@ -536,6 +536,13 @@ pub(super) fn since_lines(
         ));
         return out;
     }
+    // not whole, it or the run asked for (39.0)
+    if since.change.is_none()
+        && let Some(why) = sonde_analysis::fixloop::unclear_why(since)
+    {
+        out.push(paint(&why, "33", color));
+        return out;
+    }
     let (Some(c), Some(previous)) = (&since.change, &since.previous) else {
         return out;
     };
@@ -557,6 +564,11 @@ pub(super) fn since_lines(
     } else if let Some(x) = c.failed {
         Some(format!(
             "a run compared failed (exit {x}); their findings are not compared"
+        ))
+    } else if since.incomplete {
+        Some(format!(
+            "a run compared is {}: no verdict is read",
+            sonde_analysis::fixloop::INCOMPLETE
         ))
     } else if c.requests.0 == 0 || c.requests.1 == 0 {
         Some(format!(
@@ -772,6 +784,7 @@ pub(super) fn since_other(
         program: ka.unwrap_or_default(),
         failed: None,
         empty: false,
+        incomplete: header.incomplete || hb.incomplete,
         previous: Some(
             std::path::absolute(&other)
                 .unwrap_or(other)

@@ -1779,6 +1779,31 @@ async fn every_json_output_is_as_its_schema_says() {
         "show",
         &b.json(&["show", s, "--since", s, "-f", "json"], 0).await,
     );
+    // a run sonde was stopped in as it recorded it: said incomplete in its
+    // record, `show` and `runs`, and compared with none (39.0)
+    {
+        let cut = b.path("data/runs/cut.sonde");
+        let mut header = sonde_analysis::run::RunHeader::new(
+            "adhoc",
+            "http://127.0.0.1:9",
+            "us-east-1",
+            Some("python3 cut.py".into()),
+        );
+        header.incomplete = true;
+        sonde_analysis::run::RunWriter::create(&cut, &header)
+            .unwrap()
+            .flush()
+            .unwrap();
+        let c = cut.to_str().unwrap();
+        let shown = b.json(&["show", c, "-f", "json"], 0).await;
+        assert_eq!(shown["run"]["incomplete"], true, "{}", shown["run"]);
+        assert_eq!(shown["since"]["incomplete"], true, "{}", shown["since"]);
+        holds("show", &shown);
+        holds(
+            "show-by",
+            &b.json(&["show", c, "--by", "kind", "-f", "json"], 0).await,
+        );
+    }
     holds("runs", &b.json(&["runs", "-f", "json"], 0).await);
 
     // a program's runs one after another (`job`, each a few reads): steady,

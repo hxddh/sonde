@@ -426,6 +426,9 @@ pub struct Counted {
     pub program: Option<String>,
     /// Recorded from a program's own requests (not a replay, an import, a trial).
     pub recording: bool,
+    /// The run did not end whole ([`crate::run::RunHeader::incomplete`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
     #[serde(default)]
     pub git: Option<crate::run::GitStamp>,
     pub requests: u64,
@@ -682,6 +685,7 @@ impl Counter {
             name: header.name.clone(),
             program: crate::program::key_of(header),
             recording: header.is_recording(),
+            incomplete: header.incomplete,
             git: header.git.clone(),
             requests: self.requests,
             errors: self.errors,

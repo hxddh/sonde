@@ -39,8 +39,8 @@ another run of it, and the [fix loop](#the-fix-loop) says the command changed.
 ### Which run
 
 With none named, `show`, `share` and `check` take the newest run of `[program] name`, else the newest recorded in
-this folder (its `cwd`); none is 64, never another folder's run. Only runs from `run` count (with `-o` ones; never a
-replay, import or trial). `check` says which it took.
+this folder (its `cwd`), else the newest import; none is 64, never another folder's run. A replay or a trial is
+named to be read. `check` says which it took.
 
 A `sonde.toml` applies only to its own program's runs (by name, else recorded in its folder or below). `check` of
 another's says so and leaves its `[check]` out; one given with `--config` applies.
@@ -165,9 +165,11 @@ endpoint (default: `--url`, or the only one configured) under a prefix of its ow
 
 `sonde runs [-f json]` lists runs newest first, `-o` ones by path (never pruned). Columns: the program (name, else
 command, cut in the middle); the client from its user agents (`boto3`, `Lance`, `Iceberg (pyiceberg)`; two when each sent a tenth); requests; duration;
-errors; exit code (blank when unknown: `run --listen`, a replay, an import); worst trial verdict.
+errors; exit code (blank when unknown: `run --listen`, a replay, an import; `incomplete` for a run that did not end
+whole: [why](recording.md#a-runs-file)); worst trial verdict.
 
-`sonde runs prune --keep N [--yes]` deletes all but the newest N, each with its trials (`with trials/NAME`); baselines are kept.
+`sonde runs prune --keep N [--yes]` deletes all but each program's newest N (by when the file was written; an
+incomplete run counts for none), each with its trials (`with trials/NAME`) and the app's shared page; baselines are kept.
 Exit 4 when the dry run would delete any.
 
 ### sonde show
@@ -396,7 +398,7 @@ writes the manual pages (`sonde.1`, one per command). Neither is in `--help`. Th
 | 4 | Worth attention: stale uploads or no abort rule; a dry run. |
 | 64 | Usage or configuration: an unknown command or option; a value sonde cannot take (`replay --prefix /`); `run` from a script with no store. |
 | 65 | Bad data: not a run (no header, another format version, a bad line inside); a CloudTrail document cut short (said where); an import of nothing (an empty file or folder, no S3 requests). |
-| 70 | The operation failed: connection, credentials, permission; probes could not run; a replay left objects; the audit log could not take a change's outcome (said); `endpoints add` or `remove` could not write `config.toml`. |
+| 70 | The operation failed: connection, credentials, permission; `run`'s requests not written (a full disk); probes could not run; a replay left objects; the audit log could not take a change's outcome (said); `endpoints add` or `remove` could not write `config.toml`. |
 | 77 | Refused before anything changed: an endpoint sonde protects; a `--yes` with nothing to confirm. |
 | 130, 143 | `run --trial` interrupted (Ctrl-C, SIGTERM). Otherwise `run` exits as its command did, but with `--verdict`. |
 

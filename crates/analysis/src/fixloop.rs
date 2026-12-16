@@ -1334,6 +1334,26 @@ pub fn failed(run: &Path) -> Option<i32> {
     crate::index::get(run).exit.filter(|x| *x != 0)
 }
 
+/// What a run that did not end whole is, said.
+pub const INCOMPLETE: &str =
+    "incomplete (sonde was stopped as it recorded it, or requests were not written)";
+
+/// Whether a run did not end whole ([`RunHeader::incomplete`]: sonde was
+/// stopped as it recorded it, or it lost requests): it is compared with
+/// nothing, and nothing is compared with it, as a run that failed.
+pub fn incomplete(run: &Path) -> bool {
+    crate::run::read_header(run).is_some_and(|h| h.incomplete)
+}
+
+/// Why a run is no run to compare with, when it is not (it failed, or is
+/// [`incomplete`]).
+pub fn unfit(run: &Path) -> Option<String> {
+    if incomplete(run) {
+        return Some(format!("is {INCOMPLETE}"));
+    }
+    failed(run).map(|x| format!("failed (exit {x})"))
+}
+
 /// Whether a run recorded no request: nothing reached sonde (the program
 /// sent its requests elsewhere, or none). It is compared with nothing, as
 /// a run that failed is not: what did not reach sonde is not fixed.
@@ -1398,6 +1418,7 @@ fn earlier_runs<'a>(
         .filter_map(|p| {
             let h = crate::run::read_header(&p)?;
             (h.is_recording()
+                && !h.incomplete
                 && h.created < created
                 && same_folder(cwd, h.cwd.as_deref())
                 && crate::program::key_of(&h).as_deref() == Some(key))
@@ -1634,7 +1655,11 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
     let Some(s) = s else {
         return Verdict::Unclear;
     };
-    let Some(c) = s.change.as_ref().filter(|_| s.failed.is_none() && !s.empty) else {
+    let Some(c) = s
+        .change
+        .as_ref()
+        .filter(|_| s.failed.is_none() && !s.empty && !s.incomplete)
+    else {
         return Verdict::Unclear;
     };
     if s.previous.is_none()
@@ -1674,6 +1699,22 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
 /// otherwise. Never "run it again" of a changed command: the same command
 /// again is told (38.0: an agent looped on it).
 pub fn unclear_why(s: &SinceLast) -> Option<String> {
+    // the run asked to compare with is none to compare with (39.0: a killed
+    // run before read "better")
+    if let (None, Some(p), None, false, false) =
+        (&s.change, &s.previous, s.failed, s.empty, s.incomplete)
+        && let Some(why) = unfit(Path::new(p))
+    {
+        return Some(format!(
+            "the run asked to compare with {why}: compared with none; without --since, the run before that ended whole is"
+        ));
+    }
+    if s.incomplete {
+        return Some(match s.change {
+            None => format!("the run is {INCOMPLETE}: not compared"),
+            Some(_) => format!("a run compared is {INCOMPLETE}: no verdict is read"),
+        });
+    }
     let c = s.change.as_ref()?;
     if verdict(Some(s)) != Verdict::Unclear || s.previous.is_none() {
         return None;
@@ -1749,6 +1790,11 @@ pub struct SinceLast {
     /// compared, and the program's kept findings are left as they were.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub empty: bool,
+    /// The run, or the run it is compared with (`show --since`), did not
+    /// end whole ([`incomplete`]): no verdict is read, and the program's
+    /// kept findings are left as they were (39.0).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
     /// The run before, by path: none for a program's first run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
@@ -1783,12 +1829,26 @@ pub fn since_last(
     if !header.is_recording() {
         return None;
     }
+    // nor is a run cut short: what it did not get to is not gone
+    if header.incomplete {
+        return Some(SinceLast {
+            program: key,
+            failed: None,
+            empty: false,
+            incomplete: true,
+            previous: None,
+            change: None,
+            findings: Vec::new(),
+            unsaved: None,
+        });
+    }
     // a crash is no fix: what it did not get to is not gone
     if let Some(exit) = failed(path) {
         return Some(SinceLast {
             program: key,
             failed: Some(exit),
             empty: false,
+            incomplete: false,
             previous: None,
             change: None,
             findings: Vec::new(),
@@ -1801,6 +1861,7 @@ pub fn since_last(
             program: key,
             failed: None,
             empty: true,
+            incomplete: false,
             previous: None,
             change: None,
             findings: Vec::new(),
@@ -1812,6 +1873,25 @@ pub fn since_last(
         Some(p) => Some(p.to_path_buf()),
         None => previous_run(dir, &key, header, path),
     };
+    // one asked for that failed or is not whole: compared with none, said
+    // ([`unclear_why`])
+    if let Some(p) = named.filter(|p| unfit(p).is_some()) {
+        return Some(SinceLast {
+            program: key,
+            failed: None,
+            empty: false,
+            incomplete: false,
+            previous: Some(
+                std::path::absolute(p)
+                    .unwrap_or_else(|_| p.to_path_buf())
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            change: None,
+            findings: Vec::new(),
+            unsaved: None,
+        });
+    }
     if let Some(p) = &previous
         && named.is_none()
         && tried_otherwise(
@@ -1951,6 +2031,7 @@ pub fn since_last(
         program: key,
         failed: None,
         empty: false,
+        incomplete: false,
         // (always whole: `./r-2.sonde` read from another folder is another
         // run; one whole already as the runs list spells it, so the app
         // finds it there: Windows' `absolute` turns `C:/data\runs` round)

@@ -114,6 +114,14 @@ enum Command {
         /// The job's file (`export.py`, as the tour writes it).
         file: std::path::PathBuf,
     },
+    /// Ends the program PID when the sonde that ran it ends first (`run`'s own).
+    #[command(hide = true)]
+    Guard {
+        pid: u32,
+        /// PID leads a process group: the whole group is ended.
+        #[arg(long)]
+        group: bool,
+    },
 }
 
 /// `sonde completions <shell>` and `sonde man <dir>`: what a release
@@ -293,6 +301,10 @@ fn main() -> ExitCode {
             return ExitCode::from(64);
         }
     };
+    // (no runtime, no data directory: a pipe waited on)
+    if let Command::Guard { pid, group } = &cli.command {
+        return ExitCode::from(cmd::run::guard(*pid, *group) as u8);
+    }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -319,6 +331,7 @@ fn main() -> ExitCode {
             Command::Bucket(a) => cmd::bucket::run(&sonde, &cli, a).await,
             Command::Endpoints(a) => cmd::endpoints::run(&sonde, &cli, a).await,
             Command::DemoJob { file } => cmd::demo::job(file).await,
+            Command::Guard { .. } => Ok(0),
         };
         let e = match code {
             Ok(c) => return c,

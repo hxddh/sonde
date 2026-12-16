@@ -101,6 +101,13 @@
       ],
       "description": "The command that records the program again, in the folder it ran in (`run.cwd`), as it was recorded (its store, policy and TLS) and as it was typed (a run's file hides its secrets; the command as typed is kept only on the machine that recorded it), with `--fault S` for each scenario of its last trial it did not survive, to see a fix work: then `since.findings[].state` says fixed, less, more, new or open. Null for a run that is no program's (an import, a replay), and for one from elsewhere whose command hides a value: `verifyMissing` says why, and what to do instead."
     },
+    "verifyArgv": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "`verify` as its words (39.0): the program and each argument, to run with no shell (PowerShell, an agent's exec)."
+    },
     "trials": {
       "type": "array",
       "description": "The run's last trial, scenario by scenario, each with its history (`sonde run --trial`).",
@@ -610,6 +617,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "incomplete": {
+          "type": "boolean",
+          "description": "True: the run did not end whole: sonde was stopped as it recorded it (killed; `show` or `runs` finds and finishes such a run) or requests were not written (a full disk). It is never the run another is compared with, nor a baseline (39.0). Absent otherwise."
         },
         "exitCode": {
           "type": "integer",
@@ -2872,6 +2883,10 @@
               "text"
             ]
           }
+        },
+        "incomplete": {
+          "type": "boolean",
+          "description": "True: the run, or the run it is compared with (`show --since`), did not end whole (`run.incomplete`): no verdict is read of it, and with no `change` it is not compared (39.0)."
         },
         "empty": {
           "type": "boolean",

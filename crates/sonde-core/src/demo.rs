@@ -2296,7 +2296,9 @@ mod tests {
         let (status, body) = get("GET /demo?default-storage-class HTTP/1.1");
         assert_eq!(status, 200);
         assert!(
-            body.contains("<DefaultStorageClassConfiguration><StorageClass>STANDARD</StorageClass>"),
+            body.contains(
+                "<DefaultStorageClassConfiguration><StorageClass>STANDARD</StorageClass>"
+            ),
             "{body}"
         );
         let put = "<DefaultStorageClassConfiguration><StorageClass>INTELLIGENT_TIERING</StorageClass></DefaultStorageClassConfiguration>";
@@ -2307,15 +2309,26 @@ mod tests {
             put.as_bytes().to_vec(),
         );
         assert_eq!(status, 200);
-        assert!(get("GET /demo?default-storage-class HTTP/1.1").1.contains("INTELLIGENT_TIERING"));
+        assert!(
+            get("GET /demo?default-storage-class HTTP/1.1")
+                .1
+                .contains("INTELLIGENT_TIERING")
+        );
         // a setting the demo does not keep is no listing either
         let (status, body) = get("GET /demo?cors HTTP/1.1");
         assert_eq!(status, 501, "{body}");
         // a listing still lists
-        assert!(get("GET /demo?list-type=2&prefix=reports/ HTTP/1.1").1.contains("ListBucketResult"));
+        assert!(
+            get("GET /demo?list-type=2&prefix=reports/ HTTP/1.1")
+                .1
+                .contains("ListBucketResult")
+        );
         let (status, body) = get("GET /nope?list-type=2 HTTP/1.1");
         assert_eq!(status, 404);
-        assert!(body.contains("NoSuchBucket") && body.contains("demo, demo-large"), "{body}");
+        assert!(
+            body.contains("NoSuchBucket") && body.contains("demo, demo-large"),
+            "{body}"
+        );
     }
 
     #[tokio::test]

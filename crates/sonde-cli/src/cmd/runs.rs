@@ -32,9 +32,9 @@ struct ListArgs {
 
 #[derive(Subcommand)]
 enum Action {
-    /// Delete all but the newest N (baselines are kept): a dry run, unless --yes.
+    /// Delete all but the newest N of each program (baselines are kept): a dry run, unless --yes.
     Prune {
-        /// How many of the newest runs to keep.
+        /// How many of each program's newest runs to keep (an incomplete one counts for none).
         #[arg(long, value_name = "N")]
         keep: usize,
         /// Delete the runs the dry run lists.
@@ -77,6 +77,10 @@ struct Row {
     /// SIGTERM). None when not known: a proxy's, a replay's, an import's.
     #[serde(skip_serializing_if = "Option::is_none")]
     exit: Option<i32>,
+    /// It did not end whole: sonde was stopped as it recorded it, or
+    /// requests were not written (39.0). Never a run another is compared with.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    incomplete: bool,
     /// Its first line in the middle that is no record: `show` refuses the
     /// file, so it is not listed as a run that reads.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,6 +95,7 @@ struct Row {
 /// counts kept in its folder's index (made the first time it is listed and
 /// when it is recorded), never from the run read whole.
 fn rows(s: &Sonde) -> Vec<Row> {
+    settle(s);
     let dir = s.paths().runs();
     let own = std::fs::read_dir(&dir)
         .into_iter()
@@ -106,6 +111,8 @@ fn rows(s: &Sonde) -> Vec<Row> {
             if p.extension().and_then(|x| x.to_str()) != Some("sonde") {
                 return None;
             }
+            // one sonde was stopped in is finished as such first
+            sonde_analysis::run::settle(&p);
             let c = sonde_analysis::summary::counted(&p)?;
             Some(Row {
                 // one written elsewhere by its path: its name alone is not where it is
@@ -129,6 +136,8 @@ fn rows(s: &Sonde) -> Vec<Row> {
                 trials: sonde_analysis::trial::worst(&sonde_analysis::trial::load(&p))
                     .map(|s| s.label()),
                 exit: sonde_analysis::index::get(&p).exit,
+                // (one still being recorded is not, yet)
+                incomplete: c.incomplete && !sonde_analysis::run::live(&p),
                 unreadable: c.unreadable,
                 elsewhere,
             })
@@ -307,7 +316,11 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
                         },
                         output::duration(r.program_ms.unwrap_or(r.seconds * 1000.0)),
                         output::grouped(r.errors),
-                        r.exit.map(|x| x.to_string()).unwrap_or_default(),
+                        if r.incomplete {
+                            "incomplete".into()
+                        } else {
+                            r.exit.map(|x| x.to_string()).unwrap_or_default()
+                        },
                         r.trials.unwrap_or("").to_string(),
                         output::bytes(r.bytes),
                     ]
@@ -320,7 +333,9 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
             // a table has no column with nothing in it (no run's exit is
             // known: imports, replays); a file's columns stay what they are
             const EXIT: usize = 8;
-            if matches!(format, Format::Text) && all.iter().all(|r| r.exit.is_none()) {
+            if matches!(format, Format::Text)
+                && all.iter().all(|r| r.exit.is_none() && !r.incomplete)
+            {
                 heads.remove(EXIT);
                 for r in &mut rows {
                     r.remove(EXIT);
@@ -366,17 +381,32 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
                     .collect();
             // a run written elsewhere is the writer's to keep; one gone is let go
             sonde_analysis::index::forget_gone_elsewhere(&dir);
-            let all: Vec<&Row> = all.iter().filter(|r| !r.elsewhere).collect();
+            let mut all: Vec<&Row> = all.iter().filter(|r| !r.elsewhere).collect();
+            // newest by when its file was written (an import's records are
+            // the log's time: 38.0 deleted the runs just imported)
+            let written = |r: &Row| std::fs::metadata(&r.path).and_then(|m| m.modified()).ok();
+            all.sort_by_key(|r| std::cmp::Reverse(written(r)));
+            // the newest N of each program that ended whole are kept, and one
+            // not whole among them (39.0: a killed run was kept in a whole
+            // one's place, and one program's runs pushed out another's)
+            let mut whole: std::collections::HashMap<Option<String>, usize> = Default::default();
             let gone: Vec<&Row> = all
                 .iter()
-                .skip(*keep)
+                .filter(|r| {
+                    let n = whole
+                        .entry(r.program.clone().or_else(|| r.command.clone()))
+                        .or_default();
+                    let past = *n >= *keep;
+                    *n += usize::from(!r.incomplete);
+                    past
+                })
                 .filter(|r| !baselines.contains(&r.name) && !being_recorded(&r.path))
                 .copied()
                 .collect();
             if gone.is_empty() {
                 // said, not silence: nothing was past the newest N
                 println!(
-                    "nothing to remove: {} here, {} kept{}",
+                    "nothing to remove: {} here, {} of each program kept{}",
                     output::count(all.len(), "run"),
                     keep,
                     if all.len() > *keep {
@@ -395,6 +425,8 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
                 if yes {
                     std::fs::remove_file(run)?;
                     sonde_analysis::trial::remove(run);
+                    // and the page the app made of it
+                    let _ = std::fs::remove_file(s.paths().shared_page(&r.path));
                     // and what was counted of it, kept beside it
                     sonde_analysis::summary::forget(run);
                     sonde_analysis::index::set(run, sonde_analysis::index::Change::Gone);
@@ -422,14 +454,33 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
 }
 
 /// A run still being recorded: not compressed yet (a finished run is,
-/// [`sonde_analysis::run::compress`]) and written to in the last day (one
-/// left so by a recording that was killed is not kept forever).
+/// [`sonde_analysis::run::compress`]) and a sonde writes it.
 fn being_recorded(path: &str) -> bool {
     let p = std::path::Path::new(path);
-    !sonde_analysis::run::is_compressed(p)
-        && std::fs::metadata(p)
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 24 * 3600))
+    !sonde_analysis::run::is_compressed(p) && sonde_analysis::run::live(p)
+}
+
+/// The runs written with `-o` that sonde was stopped in before it put them
+/// in their place (`.FILE.<pid>.<n>.recording`): put there, said not whole
+/// ([`sonde_analysis::run::recover`]), and listed.
+pub(super) fn settle(s: &Sonde) {
+    let dir = s.paths().runs();
+    let listed = sonde_analysis::index::of(&dir).folder.elsewhere.clone();
+    for t in listed {
+        recover(s, std::path::Path::new(&t));
+    }
+}
+
+/// [`settle`] of the file `target` alone: what `show FILE` reads.
+pub(super) fn recover(s: &Sonde, target: &std::path::Path) {
+    for was in sonde_analysis::run::recover(target, true) {
+        sonde_analysis::index::note_elsewhere(&s.paths().runs(), &was);
+        eprintln!(
+            "sonde: {} was being recorded when sonde was stopped: kept as {} (incomplete)",
+            target.display(),
+            was.display()
+        );
+    }
 }
 
 #[derive(Args)]

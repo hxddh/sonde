@@ -277,7 +277,7 @@ pub fn endpoint(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
                     "no endpoint {e:?}: `sonde endpoints list` shows the configured ones, --url adds one for this run, `-e demo` is the built-in store"
                 ),
                 Some(
-                    "`sonde endpoints list` shows the configured ones; `--demo` is the built-in store",
+                    "`sonde endpoints list` shows the configured ones; `-e demo` is the built-in store",
                 ),
             ));
         }

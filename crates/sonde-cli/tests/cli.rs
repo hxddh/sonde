@@ -4407,31 +4407,32 @@ fn an_endpoint_added_takes_its_url_s_region_else_the_environment_s() {
 }
 
 /// 27.0's `runs prune --keep 0 --yes` deleted a run still being recorded:
-/// the recording then ended on a file that was not there.
+/// the recording then ended on a file that was not there. (39.0: a run is
+/// being recorded while a sonde holds its file, not while it is recent.)
 #[test]
 fn prune_keeps_a_run_still_being_recorded() {
     let t = tempfile::tempdir().unwrap();
     let finished = t.path().join("data/runs").join(demo_run(t.path()));
-    // not compressed yet, and written to just now: a recording's
+    // not compressed yet, and held as a recording sonde holds it
     let live = run_of(
         t.path(),
         "live.sonde",
         "python etl.py",
         "2030-01-01T00:00:00Z",
     );
+    let held = std::fs::File::open(&live).unwrap();
+    held.lock_shared().unwrap();
     let o = sonde(t.path(), &["runs", "prune", "--keep", "0", "--yes"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(!finished.exists() && live.is_file(), "{}", stdout(&o));
-    // one left so a day ago was a recording that was killed: let go
-    std::fs::File::options()
-        .write(true)
-        .open(&live)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86400))
-        .unwrap();
-    let o = sonde(t.path(), &["runs", "prune", "--keep", "0", "--yes"]);
-    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
-    assert!(!live.exists(), "{}", stdout(&o));
+    // let go (the sonde recording it was killed): no longer kept (on
+    // Windows, a day after it was last written)
+    drop(held);
+    if cfg!(unix) {
+        let o = sonde(t.path(), &["runs", "prune", "--keep", "0", "--yes"]);
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+        assert!(!live.exists(), "{}", stdout(&o));
+    }
 }
 
 /// 33.0: `verify` of a run recorded with `--path-style`, `--ca-file`,

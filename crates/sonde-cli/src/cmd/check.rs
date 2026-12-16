@@ -305,6 +305,17 @@ fn over_baseline(run: &Checked, base: Option<&Checked>, text: &str, tolerance: f
 /// run of the folder by its name, one written elsewhere (-o) by its whole
 /// path, listed with the folder's.
 fn make_baseline(dir: &Path, file: &Path, key: &str) -> anyhow::Result<()> {
+    // a run cut short is no baseline: what it did not get to would read as fixed
+    if sonde_analysis::fixloop::incomplete(file) {
+        return Err(super::usage_hint(
+            format!(
+                "{} is {}: it is no baseline",
+                file.display(),
+                sonde_analysis::fixloop::INCOMPLETE
+            ),
+            "record the program again (`sonde run -- <command>`), then set that run",
+        ));
+    }
     // compared whole: `x.sonde` given from inside the directory has an empty parent
     let parent = std::path::absolute(file)
         .ok()
@@ -702,10 +713,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                     .get(k)
                     .map(|n| dir.join(n))
             })
-            .filter(|p| p.is_file());
+            .filter(|p| p.is_file() && !sonde_analysis::fixloop::incomplete(p));
         let held = match (&program, &set) {
             (None, _) => Held::Budget,
             (Some(_), Some(_)) => Held::Baseline,
+            // (a run cut short is set as no baseline)
+            (Some(_), None) if sonde_analysis::fixloop::incomplete(&file) => Held::Budget,
             (Some(_), None) => Held::Set,
         };
         // the baseline's figures: what a later run is held to
@@ -741,9 +754,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         Some(_) if fetched.is_some() => fetched.as_ref().map(|p| p.to_path_buf()),
         Some("auto") => {
             let all = sonde_analysis::program::baselines(&dir);
-            let found = program
-                .as_ref()
-                .and_then(|k| all.get(k).map(|n| dir.join(n)).filter(|p| p.is_file()));
+            // (never one cut short: 39.0)
+            let found = program.as_ref().and_then(|k| {
+                all.get(k)
+                    .map(|n| dir.join(n))
+                    .filter(|p| p.is_file() && !sonde_analysis::fixloop::incomplete(p))
+            });
             if found.is_none() {
                 // no baseline yet is not a mistake: a first run in CI has
                 // none. The budget is checked, and this is said
@@ -868,6 +884,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         // (its own code, 38.0: CI tells a first run, which has nothing
         // to hold it to yet, from a mistake in the command)
         if !waived {
+            let has_baseline = no_baseline.is_none()
+                && baseline_arg.is_none()
+                && a.baseline.as_deref() != Some("none")
+                && program
+                    .as_ref()
+                    .is_some_and(|k| sonde_analysis::program::baselines(&dir).contains_key(k));
             return Err(super::usage_as(
                 NOTHING_TO_CHECK,
                 match &no_baseline {
@@ -875,12 +897,24 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                         "nothing checked: no baseline yet for program `{}` in this data folder (`auto` is the one set on this machine; a new data folder, as CI's, has none), and sonde.toml has no limit (max-requests, max-errors, [check.findings]): `sonde check --init` writes them, or give a baseline with --baseline FILE|URL",
                         program.as_deref().unwrap_or("no command")
                     ),
+                    // a baseline set (`--set-baseline`) is held to with `auto`
+                    None if has_baseline => format!(
+                        "nothing to check: program `{}` has a baseline, which `sonde check --baseline auto` holds the run to (or `baseline = \"auto\"` in sonde.toml's [check]); or give a budget there",
+                        program.as_deref().unwrap_or_default()
+                    ),
                     None => "nothing to check: give a budget (sonde.toml's [check]: max-requests, max-waiting, max-errors, max-transfer) or a --baseline, or try the program (`sonde run --trial`); `sonde check --init` writes a sonde.toml this run passes".into(),
                 },
-                Some(format!(
-                    "`sonde check {} --init` writes a sonde.toml this run passes; or give a baseline with --baseline FILE|URL",
-                    sonde_analysis::program::shell_join(&[file.to_string_lossy().into_owned()])
-                )),
+                Some(if has_baseline {
+                    format!(
+                        "`sonde check {} --baseline auto` holds it to the baseline set",
+                        sonde_analysis::program::shell_join(&[file.to_string_lossy().into_owned()])
+                    )
+                } else {
+                    format!(
+                        "`sonde check {} --init` writes a sonde.toml this run passes; or give a baseline with --baseline FILE|URL",
+                        sonde_analysis::program::shell_join(&[file.to_string_lossy().into_owned()])
+                    )
+                }),
             ));
         }
     }
@@ -944,6 +978,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 program: program.clone().unwrap_or_default(),
                 failed,
                 empty: c.empty,
+                incomplete: false,
                 previous: Some(match (&fetched, baseline_arg.as_deref()) {
                     (Some(_), Some(u)) => url_shown(u),
                     _ => base_path
@@ -992,6 +1027,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         }
         if let Some(v) = &verify {
             doc["verify"] = serde_json::json!(v);
+            doc["verifyArgv"] = serde_json::json!(sonde_analysis::program::shell_argv(v));
         } else if let Some(why) = super::show::verify_missing(s, &header) {
             doc["verifyMissing"] = serde_json::json!(why);
         }

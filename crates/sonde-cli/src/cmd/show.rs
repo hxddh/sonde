@@ -229,9 +229,15 @@ fn print_lines(n: usize, all: bool, what: &str, line: &dyn Fn(usize) -> String) 
 
 pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
     let file = match &a.file {
-        Some(f) => super::runs::resolve(s, f),
+        Some(f) => {
+            // (one written with -o that sonde was stopped in is put there first)
+            super::runs::recover(s, f);
+            super::runs::resolve(s, f)
+        }
         None => which_run(s, project_name().as_deref())?.0,
     };
+    // one sonde was stopped in is finished as such ([`sonde_analysis::run::settle`])
+    sonde_analysis::run::settle(&file);
     // a run in a folder sonde keeps no index in (a file sent, fixtures) is
     // only read: no cache or history is left beside it
     // (both folders as they are: a bare `x.sonde` has an empty parent, and a
@@ -450,6 +456,10 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 leveled(&mut w, "findings", findings)?;
             }
             w.field("verify", &verify)?;
+            // the same as words, to run with no shell (39.0)
+            if let Some(v) = &verify {
+                w.field("verifyArgv", &sonde_analysis::program::shell_argv(v))?;
+            }
             if let Some(why) = verify_why.filter(|_| verify.is_none()) {
                 w.field("verifyMissing", &why)?;
             }
@@ -939,6 +949,7 @@ fn compared(s: &sonde_analysis::fixloop::SinceLast) -> bool {
     s.previous.is_some()
         || s.failed.is_some()
         || s.empty
+        || s.incomplete
         || s.unsaved.is_some()
         || s.findings
             .iter()
@@ -1172,8 +1183,25 @@ pub(super) fn verify_command(
     if faults.is_empty() {
         args.push("--verdict".into());
     }
-    if faults.is_empty() && dirs {
-        let this = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    // (one that failed or is not whole is none to compare with: the
+    // program's run before it that ended whole, else the one sonde finds)
+    let against = if header.incomplete || sonde_analysis::fixloop::failed(path).is_some() {
+        sonde_analysis::program::key_of(header).and_then(|k| {
+            sonde_analysis::fixloop::previous_run(
+                &super::fixloop::history_of(s, path),
+                &k,
+                header,
+                path,
+            )
+        })
+    } else {
+        Some(path.to_path_buf())
+    };
+    if faults.is_empty()
+        && dirs
+        && let Some(against) = against
+    {
+        let this = std::path::absolute(&against).unwrap_or(against);
         args.push(format!(
             "--since {}",
             sonde_analysis::program::shell_join(&[this.to_string_lossy().into_owned()])

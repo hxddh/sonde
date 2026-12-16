@@ -121,8 +121,10 @@ async fn play(
     drop(app);
     // all of it in the file before it is finished (the log holds the writer)
     let _ = started.writer.flush();
+    let held = started.writer.hold();
     drop(started);
     let _ = sonde_analysis::run::finish(&file, Some((began.0, ran)));
+    drop(held);
     if rec.out.is_some() {
         super::run::note_recorded(s, &file);
     }
