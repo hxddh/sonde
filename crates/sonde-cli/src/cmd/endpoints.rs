@@ -268,6 +268,13 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
                                 "next: the store refused the keys sonde signed with ({creds}): check them, or name others ({}); then test it again",
                                 add("--profile NAME")
                             ),
+                            // keys taken, the list refused: allowed fewer buckets
+                            _ if r.error.as_ref().is_some_and(|e| e.status == Some(403)) => {
+                                format!(
+                                    "next: the store took the keys ({creds}) and refused them the list of buckets: keys allowed some buckets only still record a program that uses those (`sonde run {} -- <command>`); else check what their policy allows",
+                                    super::store_flags(s, &ep)
+                                )
+                            }
                             _ => format!(
                                 "next: check the URL ({url}), and `--path-style` for a store that is not AWS ({}); then test it again",
                                 add("--path-style")
