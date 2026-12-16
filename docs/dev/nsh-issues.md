@@ -1,11 +1,11 @@
 # Native Shell issues found by sonde
 
-Drafts for `longbridge/nsh`, last checked at `v0.9.0` (`24aaed6`, sonde's pin since 35.1.0): those below still stand (the
-macOS backdrop one waits on CI's macOS pictures). 0.9.0
-resolved three, gone from here: GTK no longer focuses a window's first field on its own (`FocusRest` went, D-554), a `Button` says it is expanded or opens a popup (`expanded`, `hasPopup`: the kit's
-`Button`, `IconButton` and `Pressable`), and `open`'s `width` and `height` size an app's first window (the tests' own
-`setViewport` after it went). sonde works around the rest in its own code (FINDINGS 18, 19, 22, 23) and does not patch
-Native Shell.
+Drafts for `longbridge/nsh`, last checked at `v0.10.0` (`138a434`, sonde's pin since 40.0): those below still stand (the
+macOS backdrop one waits on CI's macOS pictures: 0.10 sets the application's appearance too, #5270). 0.10.0 resolved
+three more, gone from here: GTK reports a window's own size as it opens (#5552: `laidOutAtOwnSize` went, D-560), Linux's
+menu shortcuts reach the app's own windows (#6009: the keys bound by hand are Windows' alone, D-556), and the file
+dialogs and the file manager are in TSX too (#5230, #5442, #5152; sonde's Rust calls stay, as they work). 0.9.0 resolved
+three before them. sonde works around the rest in its own code (FINDINGS 18, 19, 23) and does not patch Native Shell.
 
 ## A theme font token keeps only the first family of its list
 
@@ -16,7 +16,7 @@ Native Shell.
   `family_names`) but never get one.
 - **Expected**: the token keeps the list, as `fontFamily` does (`nsh_core::font_families`).
 - **Repro**: `"font-mono": "SF Mono, monospace"`; `<Text class="font-mono">0123 iiii WWWW</Text>` on GTK is proportional.
-  Still so on main (`c1d653b`, 2026-12-15).
+  Still so at `v0.10.0`.
 
 ## setColorScheme leaves the main window's backdrop in the system's appearance (macOS)
 
@@ -89,12 +89,6 @@ Native Shell.
 
 - **What**: `WindowAttributes` has neither, and there is no system recent list; apps keep their own Open Recent.
 
-## File dialogs and the file manager are Rust-only
-
-- **What**: `reveal_path`, `move_to_trash`, `pick_save_path`, `open_path` are in `nsh_core::element`; JS has only
-  `Picker.pickFiles`. sonde calls them from its own module.
-- **Expected**: a JS module behind a capability.
-
 ## A Button has no context menu event
 
 - **What**: `onContextMenu` is on views and tables, not `Button`; a row with a menu wraps its button in a view.
@@ -111,21 +105,6 @@ Native Shell.
 - **Expected**: the same two on `DataTable`: open at and follow the end; a viewport start (`{ row, offset }`) that
   `scrollToRow` can restore.
 - **Would remove**: `OperationsTable`'s `follow` bookkeeping.
-
-## On GTK, a window `Window.open` opens is laid out at the main window's size
-
-- **What** (Linux, GTK 4, from `v0.9.0`): a window opened by `Window.open` at an integer `defaultSize` (or at the
-  bounds it restores) is drawn at its size but laid out at the main window's (or the host's 390 × 844) until it is
-  first resized. Its root is presented first as a dialog in the host surface, which reports the host's size
-  (`navigation::present` → `size_modal`); a0d2909 (#5029) then takes the window as laid out already
-  (`already_laid_out`, `nsh-platform-linux/src/window.rs`) and skips `resize()`, so `set_root_size` never says its
-  own. macOS and Windows always report it.
-- **Repro**: `Window.open(() => <View testID="r" class="flex-1" />, { id: "w", defaultSize: { width: 780, height: 680 } })`
-  from an app whose main view is the host surface; `nsh test --target linux`: `r` is 390 wide.
-- **Expected**: laid out at 780 × 680, as in `v0.7.2`. A `set_root_size(id, content, …)` in the `already_laid_out`
-  branch fixes it.
-- **sonde today**: Settings and a run's window are made one point wider and back as they show, Linux only
-  (`app/src/ui/windows.ts`, D-560).
 
 ## A DataTable's screen reader tree has unnamed parts
 
@@ -152,7 +131,7 @@ Native Shell.
 - **sonde today**: the Time pane's tables (its answers, prefixes and kinds) stop a wheel over them; the pane scrolls
   with the pointer beside them. The tour reaches a chart by the board's group strip (its group's head at the top),
   then scrolls by the wheel only where no table is under the pointer, upward from the next group's head when the
-  chart sits under a table (`boardTo`, `app/tests/tour.ts`). Still so on main (`c1d653b`, 2026-12-15).
+  chart sits under a table (`boardTo`, `app/tests/tour.ts`). Still so at `v0.10.0`.
 
 ## `nsh test --jobs` does not help an app with Rust code
 
@@ -168,20 +147,6 @@ Native Shell.
 - **Expected**: `hasTranslation(key, locale?)` (or `t(key, { fallback: null })`).
 - **sonde today**: it reads its own `locales/en.json`'s keys into a set and asks that first (`app/src/i18n.ts`).
 
-## On Windows and Linux the application menu's shortcuts reach no window
-
-- **What** (0.7.0, GTK; the Win32 code reads the same way): `Menu.setApplicationMenu` items' `shortcut`s do nothing
-  in an app window: the menu is installed on the hidden host's surface, and a key pressed in a window looks only at
-  that window's own (`nsh-platform-linux/src/chrome.rs` `menu_shortcut`, `nsh-platform-windows/src/chrome.rs`
-  `shortcut`). Headless, they still work. sonde's tour under `--target linux` stopped at ⌘K.
-- **Expected**: menu accelerators are application-level, as `docs/dev/window-model.md` says ("menu accelerators are
-  application-level").
-- **sonde today**: on Windows and Linux it binds its menus' shortcuts itself (`keymap.bind(…, { scope: "app" })`
-  in `App.tsx`).
-- **At `v0.9.0`**: Windows shows the menu on each window with the system's title bar and its shortcuts reach the
-  window they are pressed in (#3620; the app's own bindings are heard first, so nothing runs twice); Linux's still go
-  to the host ("Window model v2 does not yet show it on Linux"), so the bindings stay.
-
 ## On GTK a window can shrink as the app lays itself out anew
 
 - **What** (0.7.2, Linux under Xvfb, now and then): after the sidebar is put away (`mod+b`) and a header's chips are
@@ -192,8 +157,8 @@ Native Shell.
 
 ## `nsh check` wants every language to take English's grammar placeholders
 
-- **What** (0.9.0): `nsh check` warns of a key whose `%{name}`s differ from English's in any way. English's plurals
-  and pronouns are placeholders (`%{n} request%{s}`, `%{it}`, `%{was}`) that Chinese has no use for: 62 of sonde's
+- **What** (0.9.0, still at 0.10.0): `nsh check` warns of a key whose `%{name}`s differ from English's in any way. English's plurals
+  and pronouns are placeholders (`%{n} request%{s}`, `%{it}`, `%{was}`) that Chinese has no use for: 67 of sonde's
   phrases warn though nothing is missing.
 - **Expected**: a language may leave out a placeholder (warn only of one English does not have), or a way to mark a
   placeholder optional.

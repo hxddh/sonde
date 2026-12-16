@@ -165,10 +165,11 @@ function installMenus() {
   });
   // closing the main window from the menu (⌘W) is closing it as its own button does
   onCloseMain(() => void quitAsked().then((yes) => yes && quitNow()));
-  // (the places, ⌘K, ⌘B, ⌘O, ⌘N, ⌘W, ⌘F are the menus' own shortcuts: bound there, once; on Windows and Linux the
-  // menu is the hidden app host's and its keys reach no window (Native Shell 0.7.0), so they are bound here, in every
-  // window. The place menu's are its commands' own, bound by offerCommands as they show)
-  if (platform.os !== "macos") keymap.bind(Object.fromEntries([...menuKeys(appMenus(open, false)), [FIND, find] as [string, () => void]]), { scope: "app" });
+  // (the places, ⌘K, ⌘B, ⌘O, ⌘N, ⌘W, ⌘F are the menus' own shortcuts: bound there, once, and they reach every window
+  // on macOS and, from Native Shell 0.10, Linux. Windows keeps them bound here too, heard before the menu's so nothing
+  // runs twice, until a Windows run shows the menu's own reach a window whose title bar is the app's (D-556). The
+  // place menu's are its commands' own, bound by offerCommands)
+  if (platform.os === "windows") keymap.bind(Object.fromEntries([...menuKeys(appMenus(open, false)), [FIND, find] as [string, () => void]]), { scope: "app" });
   // the palette's key, the toolbar's field its other way (no menu item: 38.0 had File › Search, a third)
   keymap.bind({ "mod+k": () => paletteOpen.set(!paletteOpen()) }, { scope: "app" });
   // Buckets' sections, in their row's order; not while typing, where Windows reports AltGr

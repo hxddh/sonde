@@ -43,7 +43,6 @@ import { RunShape, SHAPE_STRIP, TICK_ROOM, faultMoments, began } from "../ui/plo
 import { RecordDetail } from "../ui/request";
 import { type Range, rangeOnOpen, rangeParam, shownRange } from "../range";
 import { busy, lastRun, recordingPath, running, runAgain, stop, stoppable, stoppedRun } from "../run";
-import { laidOutAtOwnSize } from "../ui/windows";
 import { NewRun, NoRequests, ProgramTerminal } from "./Run";
 
 type Pane = "operations" | "output" | "time" | "runs";
@@ -998,7 +997,7 @@ function openRunWindow(path: string) {
     return;
   }
   const me = api.runs.list().find((s) => s.path === path);
-  const opened = Window.open(
+  Window.open(
     () => (
       // a pane that fails to draw says so in its window, and can try again
       <View class={`flex-1 ${windowFace()}`}>
@@ -1009,7 +1008,6 @@ function openRunWindow(path: string) {
     ),
     { id: windowId(path), title: me ? runName(me) : fileName(path), defaultSize: { width: 1100, height: 720 }, restoreBounds: true },
   );
-  laidOutAtOwnSize(opened);
 }
 
 /** The list a second later, while a run is live: its row's count from the recording (no folder read each
