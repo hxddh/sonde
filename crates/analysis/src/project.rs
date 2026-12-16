@@ -23,19 +23,29 @@ pub struct Check {
     pub max_errors: Option<usize>,
     /// Bytes read out of the store, at most: bytes as a number, or "10 GiB".
     pub max_transfer: Option<toml::Value>,
-    /// Findings kept on purpose, each with why: an identity as `sonde show
-    /// -f json` writes it (or a kind, for all of it) and the reason. Never a
-    /// new warning; every output says the reason.
-    #[serde(default)]
-    pub expect: std::collections::BTreeMap<String, String>,
-    /// The findings the project knows, by identity, each with its count
-    /// (`[check.findings]`, written by `sonde check --init`): a run with a
-    /// finding of another identity, or more of one, fails.
-    #[serde(default)]
+    /// `[check.findings]` as written: each finding the project knows, by
+    /// identity, with its count (written by `sonde check --init`: a run with
+    /// a finding of another identity, or more of one, fails), or with why it
+    /// is kept on purpose (a string; an identity or a kind for all of it:
+    /// never a warning, and every output says the reason). Read into
+    /// [`Check::findings`] and [`Check::expect`].
+    #[serde(default, rename = "findings")]
+    written: std::collections::BTreeMap<String, Known>,
+    /// 38.0's `[check] expect`, now strings in `[check.findings]`: refused,
+    /// with where it went.
+    #[serde(default, rename = "expect")]
+    expect_before: Option<toml::Value>,
+    /// The findings known with their count.
+    #[serde(skip)]
     pub findings: std::collections::BTreeMap<String, usize>,
-    /// The file has a `[check.findings]` table, empty or not: an empty one
-    /// (what `check --init` writes of a run with no finding) knows none,
-    /// and any finding fails (37.0: it checked none).
+    /// The findings kept on purpose, each with why.
+    #[serde(skip)]
+    pub expect: std::collections::BTreeMap<String, String>,
+    /// The file has an empty `[check.findings]` table: what `check --init`
+    /// writes of a run with no finding. It knows none, and any finding
+    /// fails (37.0: it checked none). A table with a count holds every
+    /// finding it does not name too ([`Check::known`]); one of reasons
+    /// alone holds none.
     #[serde(skip)]
     pub findings_listed: bool,
     pub tolerance: Option<f64>,
@@ -172,6 +182,14 @@ impl ScenarioTable {
     }
 }
 
+/// An entry of `[check.findings]`: a count, or why it is kept.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum Known {
+    Count(usize),
+    Why(String),
+}
+
 /// `sonde.toml` as written.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -196,6 +214,9 @@ pub struct Project {
     pub policy: Option<Policy>,
 }
 
+/// What 38.0's `[check] expect` is now (39.0).
+pub const EXPECT_MOVED: &str = "[check] expect is now [check.findings] (39.0): move each entry there as it was, `\"obs.hot|bucket/key\" = \"the reason\"`; a count there is a finding known, a reason one kept on purpose";
+
 /// `sonde.toml` in `from` or a folder above it, to the repository's root.
 pub fn find(from: &Path) -> Option<PathBuf> {
     let mut dir = from.to_path_buf();
@@ -218,29 +239,38 @@ pub fn parse(text: &str) -> Result<Project, String> {
     let mut file: File = toml::from_str(text).map_err(|e| {
         let hint = if text.contains("[[scenarios]]") {
             "\na scenario is a [[scenario]] table, one for each"
-        } else if text.contains("expect = [") {
-            "\n[check] expect says why each is kept: expect = { \"obs.hot|bucket/key\" = \"the reason\" }"
         } else {
             ""
         };
         format!("{}{hint}", e.to_string().trim_end())
     })?;
     file.program.check()?;
-    file.check.findings_listed = toml::from_str::<toml::Table>(text).is_ok_and(|t| {
-        t.get("check")
-            .and_then(toml::Value::as_table)
-            .is_some_and(|c| c.contains_key("findings"))
-    });
+    // a table of reasons alone holds no other finding: kept on purpose is
+    // said, not a gate (38.0's `expect` without `[check.findings]`)
+    file.check.findings_listed = file.check.written.is_empty()
+        && toml::from_str::<toml::Table>(text).is_ok_and(|t| {
+            t.get("check")
+                .and_then(toml::Value::as_table)
+                .is_some_and(|c| c.contains_key("findings"))
+        });
     if let Some(t) = file.check.tolerance {
         tolerance(t).map_err(|e| format!("[check] {e}"))?;
     }
-    if let Some(why) = file
-        .check
-        .expect
-        .iter()
-        .find_map(|(e, why)| crate::program::expect_error(e, why))
-    {
-        return Err(why);
+    if file.check.expect_before.is_some() {
+        return Err(EXPECT_MOVED.into());
+    }
+    for (k, v) in std::mem::take(&mut file.check.written) {
+        match v {
+            Known::Count(n) => {
+                file.check.findings.insert(k, n);
+            }
+            Known::Why(why) => {
+                if let Some(e) = crate::program::expect_error(&k, &why) {
+                    return Err(e);
+                }
+                file.check.expect.insert(k, why);
+            }
+        }
     }
     let scenarios =
         sonde_proxy::fault::project_scenarios(file.scenario.iter().map(ScenarioTable::scenario))?;
@@ -479,27 +509,42 @@ mod tests {
             ("[check]\ntolerance = nan\n", "0 or more"),
             // words of a finding's text are no identity
             (
-                "[check]\nexpect = { \"read again\" = \"kept\" }\n",
+                "[check.findings]\n\"read again\" = \"kept\"\n",
                 "not a finding's identity",
             ),
             (
-                "[check]\nexpect = { \"obs.retried\" = \"kept\" }\n",
+                "[check.findings]\n\"obs.retried\" = \"kept\"\n",
                 "obs.retried",
             ),
             // each says why it is kept
             (
-                "[check]\nexpect = { \"obs.listed\" = \" \" }\n",
+                "[check.findings]\n\"obs.listed\" = \" \"\n",
                 "needs its reason",
             ),
-            // the list of before is said as what it is now
+            // 38.0's `[check] expect` says where it went
             (
-                "[check]\nexpect = [\"obs.listed\"]\n",
-                "says why each is kept",
+                "[check]\nexpect = { \"obs.listed\" = \"kept\" }\n",
+                "[check] expect is now [check.findings]",
             ),
+            ("[check]\nexpect = [\"obs.listed\"]\n", "is now [check.findings]"),
         ] {
             let e = parse(text).unwrap_err();
             assert!(e.contains(says), "{text}: {e}");
         }
+        // a count is a finding known, a reason one kept on purpose
+        let p = parse(
+            "[check.findings]\n\"obs.listed|b/\" = 2\n\"obs.hot\" = \"read by every worker\"\n",
+        )
+        .unwrap();
+        assert!(p.file.check.known().is_some());
+        // reasons alone: said, and no other finding held
+        let why = parse("[check.findings]\n\"obs.hot\" = \"read by every worker\"\n").unwrap();
+        assert_eq!(why.file.check.known(), None);
+        assert_eq!(p.file.check.findings.get("obs.listed|b/"), Some(&2));
+        assert_eq!(
+            p.file.check.expect.get("obs.hot").map(String::as_str),
+            Some("read by every worker")
+        );
         // a budget's durations are check's to refuse, not a run's
         let p = parse("[check]\nmax-waiting = \"soon\"\n").unwrap();
         assert!(p.file.check.budget().unwrap_err().contains("soon"));

@@ -414,11 +414,11 @@
         },
         "identity": {
           "type": "string",
-          "description": "The same finding across runs: what `[check] expect` names. One about its bucket with objects in several names each, sorted (`obs.small|data,logs`; before 33.0, `obs.small|/`, and a read written back the bucket of the key written back the most)."
+          "description": "The same finding across runs: what `[check.findings]` names. One about its bucket with objects in several names each, sorted (`obs.small|data,logs`; before 33.0, `obs.small|/`, and a read written back the bucket of the key written back the most)."
         },
         "expected": {
           "type": "string",
-          "description": "Why the project keeps it on purpose (`[check] expect` in the run's sonde.toml): leave it."
+          "description": "Why the project keeps it on purpose (`[check.findings]` in the run's sonde.toml): leave it."
         },
         "kind": {
           "type": "string",
@@ -1835,7 +1835,7 @@
             "warn",
             "info"
           ],
-          "description": "`warn` when one of its findings is a warning the project does not keep on purpose (`[check] expect`): what `sonde check` holds against a baseline as a new warning, and the text marks `!`; else `info`."
+          "description": "`warn` when one of its findings is a warning the project does not keep on purpose (`[check.findings]`): what `sonde check` holds against a baseline as a new warning, and the text marks `!`; else `info`."
         },
         "serial": {
           "type": "integer",
@@ -1897,7 +1897,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Its findings the project keeps on purpose (`[check] expect` in sonde.toml), by identity, each with why: leave them."
+          "description": "Its findings the project keeps on purpose (`[check.findings]` in sonde.toml), by identity, each with why: leave them."
         },
         "basis": {
           "type": "string",

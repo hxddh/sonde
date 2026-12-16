@@ -18,7 +18,9 @@ use super::record::*;
 
 #[derive(Args)]
 pub struct CheckArgs {
-    /// The run to check (default: the newest run).
+    /// The run to check (default: the newest run of
+    /// sonde.toml's program, else the newest recorded in this folder; said
+    /// on stderr).
     file: Option<PathBuf>,
     /// A run to hold it to: its requests, waiting, cost and errors with
     /// sonde.toml's `tolerance` of room (10%), and no warning it did not
@@ -80,7 +82,23 @@ type Checked = (
     Option<sonde_analysis::profile::Run>,
 );
 
-/// What the project a run is of keeps on purpose (`[check] expect`, each
+/// The text table's rows, a figure held to the same limit by the budget
+/// and the baseline said once, from both (`budget, baseline`): `check
+/// --init` writes `max-requests` as the baseline's with its room, and 38.0
+/// printed `requests 40 ≤ 44` twice. JSON keeps a row each.
+fn one_row_a_figure(rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = Vec::new();
+    for r in rows {
+        let same = |o: &Vec<String>| o[..4] == r[..4] && o[5] == r[5];
+        match out.iter_mut().find(|o| same(o)) {
+            Some(o) => o[4] = format!("{}, {}", o[4], r[4]),
+            None => out.push(r),
+        }
+    }
+    out
+}
+
+/// What the project a run is of keeps on purpose (`[check.findings]` reasons, each
 /// with why): the sonde.toml of the folder the run ran in (else this one),
 /// when the run is that project's ([`sonde_analysis::project::holds`]). A sonde.toml that
 /// cannot be read keeps nothing here, said once on stderr (`run` and
@@ -100,7 +118,7 @@ pub(super) fn expect_of(h: &RunHeader) -> std::collections::BTreeMap<String, Str
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
             eprintln!(
-                "sonde: {} (its [check] expect is not read)",
+                "sonde: {} (its [check.findings] is not read)",
                 e.lines().next().unwrap_or_default()
             )
         });
@@ -701,8 +719,8 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         // the tour's job is sonde's own, played in sonde: no step runs it
         if sonde_core::tour::is_tour(header.command.as_deref()) {
             return Err(super::usage_hint(
-                "this run is the tour's (sonde's own job): a sonde.toml made of it would hold your program to it. Record your program first: `sonde run -- <command>` (`--demo` for the built-in store), then `sonde check --init`",
-                "`sonde run --demo -o run.sonde -- <command>`, then `sonde check run.sonde --init`",
+                "this run is the tour's (sonde's own job): a sonde.toml made of it would hold your program to it. Record your program first: `sonde run -- <command>` (`-e demo` for the built-in store), then `sonde check --init`",
+                "`sonde run -e demo -o run.sonde -- <command>`, then `sonde check run.sonde --init`",
             ));
         }
         // the program's baseline, this run when it has none yet
@@ -815,12 +833,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     let untimed = budget.untimed;
     if untimed && budget.max_waiting_ms.is_some() {
         eprintln!(
-            "note: a run on the built-in demo store (--demo): its times are not meaningful, so max-waiting is not checked"
+            "note: a run on the built-in demo store (-e demo): its times are not meaningful, so max-waiting is not checked"
         );
     }
     if budget.demo_run && run.2.iter().any(sonde_analysis::program::by_time_alone) {
         eprintln!(
-            "note: a run on the built-in demo store (--demo): requests one after another are found by their times, so that finding is not held"
+            "note: a run on the built-in demo store (-e demo): requests one after another are found by their times, so that finding is not held"
         );
     }
     // (a run is held by its figures and its findings: `check` reads no
@@ -1266,6 +1284,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             ]
         })
         .collect();
+    let rows = one_row_a_figure(rows);
     // which run this is about comes first: "the newest" is not a name
     println!("{judged}");
     println!("{named}");
@@ -1455,6 +1474,22 @@ pub(super) fn run_line(file: &Path, header: Option<&sonde_analysis::run::RunHead
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_figure_held_to_one_limit_twice_is_one_row() {
+        let row = |w: &str, v: &str, l: &str, f: &str| -> Vec<String> {
+            ["within", w, v, l, f, ""].map(String::from).to_vec()
+        };
+        let r = vec![
+            row("requests", "20", "≤ 22", "budget"),
+            row("errors", "0", "≤ 0", "budget"),
+            row("requests", "20", "≤ 22", "baseline"),
+            row("cost", "1", "≤ 2", "baseline"),
+        ];
+        let out = one_row_a_figure(r);
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert_eq!(out[0][4], "budget, baseline");
+    }
     use sonde_analysis::program::md_text;
 
     #[test]

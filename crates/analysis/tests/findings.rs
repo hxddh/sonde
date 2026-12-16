@@ -1259,7 +1259,7 @@ fn a_run_whose_every_request_failed_says_why() {
     let a = Analysis::of_records(&h, &recs, &Default::default());
     let text = &a.limit.as_ref().expect("a limit").text;
     assert!(
-        text.contains("every request failed: no bucket nosuchbucket on the store (NoSuchBucket): the demo store has the buckets demo and demo-large"),
+        text.contains("every request failed: no bucket nosuchbucket on the store (NoSuchBucket): the demo store has the buckets demo and demo-large, and any the program creates (CreateBucket)"),
         "{text}"
     );
     // elsewhere, the bucket alone; another failure, its code

@@ -128,7 +128,7 @@
         },
         "expected": {
           "type": "array",
-          "description": "The run's findings the project keeps on purpose (`[check] expect`), each with why: leave them.",
+          "description": "The run's findings the project keeps on purpose (`[check.findings]`), each with why: leave them.",
           "items": {
             "type": "object",
             "properties": {
@@ -142,7 +142,7 @@
               },
               "expected": {
                 "type": "string",
-                "description": "Why it is kept: the reason `[check] expect` gives."
+                "description": "Why it is kept: the reason `[check.findings]` gives."
               }
             },
             "required": [

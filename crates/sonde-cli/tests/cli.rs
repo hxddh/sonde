@@ -2932,7 +2932,7 @@ fn an_expected_finding_says_why_in_every_output() {
     std::fs::write(
         t.path().join("sonde.toml"),
         format!(
-            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\nexpect = {{ \"obs.serial|etl-bucket/run/out/small-{{n}}.bin|write|etl.py <module>\" = {why:?} }}\n"
+            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\n[check.findings]\n\"obs.serial|etl-bucket/run/out/small-{{n}}.bin|write|etl.py <module>\" = {why:?}\n"
         ),
     )
     .unwrap();
@@ -3004,7 +3004,7 @@ fn an_expect_that_is_no_findings_identity_is_a_usage_error() {
     ] {
         std::fs::write(
             &cfg,
-            format!("[check]\nmax-requests = 100000\nexpect = {{ {expect:?} = \"kept\" }}\n"),
+            format!("[check]\nmax-requests = 100000\n[check.findings]\n{expect:?} = \"kept\"\n"),
         )
         .unwrap();
         let c = sonde(
@@ -5638,7 +5638,7 @@ fn a_grown_finding_is_annotated_on_its_line_with_what_to_do() {
         .find(|l| l.starts_with("- grew "))
         .unwrap_or_else(|| panic!("{md}"));
     assert!(
-        item.contains(" — `") && item.contains("`expect` it"),
+        item.contains(" — `") && item.contains("its reason in `[check.findings]`"),
         "{item}"
     );
     assert!(item.contains("in `[check.findings]` (`\""), "{item}");
@@ -5859,7 +5859,7 @@ fn show_says_once_that_the_runs_sonde_toml_does_not_read() {
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     let err = stderr(&o);
     assert_eq!(
-        err.matches("(its [check] expect is not read)").count(),
+        err.matches("(its [check.findings] is not read)").count(),
         1,
         "{err}"
     );

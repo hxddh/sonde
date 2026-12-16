@@ -828,13 +828,13 @@ test("a shared page's next step: run again only for a program's run, and an iden
   const own = sharedNext("python3 etl.py", "obs.hot|b/k");
   expect(own.length).toBe(2);
   expect(own[0].includes("sonde run -- python3 etl.py")).toBe(true);
-  expect(own[1].includes('expect = { "obs.hot|b/k" = ')).toBe(true);
+  expect(own[1].includes('"obs.hot|b/k" = "') && own[1].includes("[check.findings]")).toBe(true);
   // a file imported, a replay: recorded by no command, held to no expect (34.3 said "sonde run -- imported from …")
   for (const c of ["imported from S3 server access log", "replay of x.sonde", null]) expect(sharedNext(c, "obs.hot|b/k").length).toBe(0);
   // a pass of logs: no run again, but its next pass is checked, so a finding may be expected
   const logs = sharedNext("logs of s3://b/logs/", "obs.hot|b/k");
   expect(logs.length).toBe(1);
-  expect(logs[0].includes("expect = {")).toBe(true);
+  expect(logs[0].includes("[check.findings]")).toBe(true);
   // an identity with a quote or a control character stays one TOML string
   expect(sharedNext("etl", 'obs.hot|b/"k\u001b')[1].includes('"obs.hot|b/\\"k\\u001b"')).toBe(true);
 });

@@ -1708,7 +1708,7 @@ pub fn init_file(
         },
         "# baseline = \"https://…/main.sonde\"   # or the main branch's run, kept by CI".into(),
         String::new(),
-        "# The run's findings, each with its count: a run with another, or more of one, fails (none listed: any fails).".into(),
+        "# The run's findings, each with its count: a run with another, or more of one, fails (none listed: any fails). One kept on purpose: its reason in place of the count.".into(),
         "[check.findings]".into(),
     ]);
     // (an identity is written as a TOML string: JSON's escapes are TOML's)
@@ -1795,7 +1795,7 @@ pub fn init_change(existing: &str, init: &InitFile, loose: &[Gated]) -> Option<S
 pub struct Expected {
     pub identity: String,
     pub text: String,
-    /// Why it is kept (`sonde.toml`'s `[check] expect`).
+    /// Why it is kept (`sonde.toml`'s `[check.findings]` reason).
     pub expected: String,
 }
 
@@ -1874,17 +1874,18 @@ fn expected_identity(e: &str) -> String {
     crate::profile::by_rules(e)
 }
 
-/// What is wrong with an entry of `[check] expect`, when something is: its
-/// kind is none sonde finds, or it gives no reason.
+/// What is wrong with an entry of `[check.findings]` kept on purpose (a
+/// reason, not a count), when something is: its kind is none sonde finds,
+/// or the reason is empty.
 pub fn expect_error(e: &str, why: &str) -> Option<String> {
     let kind = e.trim().split('|').next().unwrap_or("");
     if crate::profile::FINDING_KINDS.contains(&kind) {
         return why.trim().is_empty().then(|| {
-            format!("[check] expect: {e:?} needs its reason, what the team keeps it for (\"{e}\" = \"rewritten by the scheduler\")")
+            format!("[check.findings] {e:?} needs its reason, what the team keeps it for (\"{e}\" = \"rewritten by the scheduler\"), or its count")
         });
     }
     Some(format!(
-        "[check] expect = {e:?} is not a finding's identity: give one as `sonde show -f json` writes it (\"obs.hot|bucket/key\"), or a kind for all of it ({})",
+        "[check.findings] {e:?} is not a finding's identity: give one as `sonde show -f json` writes it (\"obs.hot|bucket/key\"), or a kind for all of it ({})",
         crate::profile::FINDING_KINDS.join(", ")
     ))
 }
@@ -2499,7 +2500,7 @@ fn gated_md(g: &Gated, place: &str) -> String {
         format!("`{entry}`")
     };
     format!(
-        "{what}: {}{place}. Fix it (`sonde show` has the change and the line), or, kept on purpose, give it its count in `[check.findings]` ({entry}) or `expect` it",
+        "{what}: {}{place}. Fix it (`sonde show` has the change and the line), or, kept on purpose, give it its count or its reason in `[check.findings]` ({entry})",
         md_text(&g.text)
     )
 }
@@ -2883,7 +2884,7 @@ fn fixes_md(acted: &[&str], findings: &[Observation], verify: Option<&str>) -> S
         md.push_str(&format!(
             "Then record it again{}:\n\n{fence}sh\n{}\n{fence}\n",
             if v.contains("--verdict") {
-                " (it exits 0 better than the run before, 3 the same, 1 worse)"
+                " (its exit code says the [verdict](https://github.com/hxddh/sonde/blob/main/docs/cli.md#the-verdict) against the run before)"
             } else {
                 ""
             },

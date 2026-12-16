@@ -1645,7 +1645,7 @@ pub struct Observation {
     /// The SDK that sent them, from their user agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sdk: Option<String>,
-    /// The same finding across runs (`sonde.toml`'s `expect` names it so).
+    /// The same finding across runs (`sonde.toml`'s `[check.findings]` names it so).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub identity: String,
     /// What kind of finding it is, as its identity begins (`obs.headget`).

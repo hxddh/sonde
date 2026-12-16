@@ -1644,7 +1644,7 @@ async fn every_json_output_is_as_its_schema_says() {
         .unwrap();
         std::fs::write(
             b.path("sonde.toml"),
-            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\nexpect = { \"obs.serial\" = \"kept\" }\n",
+            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\n[check.findings]\n\"obs.serial\" = \"kept\"\n",
         )
         .unwrap();
         let k = kept.to_str().unwrap();
