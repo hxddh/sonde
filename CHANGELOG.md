@@ -106,6 +106,16 @@ What breaks, and why this is a major:
   UI job builds its crates twice; Windows' tour runs on 1920×1080 and the tour settles by layout. Dependabot's #86,
   #96, #97, #98, #99 and nine Rust patch releases.
 
+- **An incomplete run, said alike everywhere**: `check -f markdown` (the pull request's comment) of an incomplete run
+  that would pass says `unclear: the run is incomplete …` ⚠️, as text, `-f github` and the exit (5) do, not "within its
+  baseline ✅" with the cut-short counts as a gain; nothing is said of it against the baseline (figures, kinds, findings
+  gone, bytes read, "Tighten the budget"). `check -f json` has `run.incomplete`, and its `since` is the run's. The
+  Action takes 5 as a check that did not pass (`passed: false`, the comment written, the Verdict "unclear"), and tells
+  sonde's own 70 (requests not written) from the program's: sonde failed, and the run is not kept as a baseline. A run
+  recovered (or put by `run -o`) where a deleted run was no longer takes its exit code, title or trials from the
+  folder's index. `check`'s 5 is in cli.md, agents.md, the skill and `check --help` alike. On Windows, a stopped run
+  `show` has just finished stays incomplete (a finished, compressed run is never taken for one being recorded).
+
 ### 中文
 
 让 sonde 说的话属实，让闭环走通，让 CLI 更简单。没有完整结束的运行标为不完整，不作判定，也不当基线；录制时 sonde 被杀的运行
@@ -177,6 +187,14 @@ What breaks, and why this is a major:
   上以系统自己的形式显示路径。
 - 修复（CI）：应用 Linux 测试最长的部分变短（布局的最小尺寸与桌面测试并行），UI 任务不再把 crate 构建两次；Windows 的巡览在
   1920×1080 上运行，巡览按布局稳定后再走。合入 Dependabot 的 #86、#96、#97、#98、#99 和九个 Rust 补丁版本。
+
+- 修复（不完整的运行处处说法一致）：本可通过但不完整的运行，`check -f markdown`（拉取请求的评论）写 `unclear: the run is
+  incomplete …` ⚠️，与文本、`-f github` 和退出码（5）一致，不再写"within its baseline ✅"并把被截断的计数当作改进；不再拿它与
+  基线比较（数字、请求种类、消失的发现、读取字节、"Tighten the budget"）。`check -f json` 新增 `run.incomplete`，其 `since`
+  取自该运行。Action 把 5 当作未通过的检查（`passed: false`，评论照发，Verdict 为"unclear"），并区分 sonde 自身的 70（请求
+  未写入）与程序的 70：说明是 sonde 失败，且该运行不保留为基线。在已删运行原路径上恢复（或由 `run -o` 放置）的运行，不再从
+  索引继承旧运行的退出码、标题或试验。`check` 的 5 在 cli.md、agents.md、技能说明和 `check --help` 中一致。在 Windows 上，
+  `show` 刚收尾的中断运行仍标为不完整（已完成并压缩的运行不会被当作正在记录）。
 
 ## [38.0.0] - 2026-12-15
 
