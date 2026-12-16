@@ -46,8 +46,9 @@ Also:
 ### Fixed
 
 - **A trial of a read made several times** (three identical LISTs) no longer says "survived" when the SDK gave up on
-  one: a call the SDK numbered that ended in error, with fewer answers than the clean run, is a read given up ("gave
-  up on 1 failed read", with the attempts to allow); the SDK's own next attempt is a retry, never "read again later".
+  one: a call the SDK numbered that ended in error, with fewer answers than the clean run and as many calls, is a read
+  given up ("gave up on 1 failed read", with the attempts to allow); the SDK's own next attempt is a retry, never "read
+  again later". A loop polling for a fixed time, which makes fewer calls when backoff uses the time, still survives.
 - **A run whose every request failed says why in place of the limit**, as the app does: a store never reached no
   longer gets "limited by your program's own work: 98%", and its next step names the endpoint (`sonde endpoints test
   dead`); refusals say "every request failed (AccessDenied)". An invalid bucket name beside NoSuchBucket is said by its
@@ -82,8 +83,8 @@ Also:
   边缘处淡出。
 - 删去：应用在 Linux 上针对新窗口尺寸和菜单快捷键的两个变通做法，Native Shell 0.10 已修复这两个问题。
 - 修复：对同一读取发出多次的程序（三次相同的 LIST）在试验中，SDK 放弃了其中一次时不再说"存活"：SDK 编号的尝试以错误结束、
-  且程序得到的回答比干净运行少的调用，算作放弃的读取（"放弃了 1 次失败的读取"，并给出应允许的尝试次数）；SDK 自己的下一次
-  尝试是重试，不再是"稍后再次读取"。
+  且程序得到的回答比干净运行少而调用不少于干净运行的调用，算作放弃的读取（"放弃了 1 次失败的读取"，并给出应允许的尝试次数）；
+  SDK 自己的下一次尝试是重试，不再是"稍后再次读取"。按固定时长轮询的循环因退避占用时间而调用更少，仍算存活。
 - 修复：所有请求都失败的运行与应用一样，以原因代替"受限于"一行：无法连到存储时不再说"受限于你的程序自身的工作：98%"，下一步
   写出端点（`sonde endpoints test dead`）；被拒绝时说"每个请求都失败了（AccessDenied）"。与 NoSuchBucket 并存的无效桶名按其
   错误码说，不再说"没有这个桶"。

@@ -558,6 +558,28 @@ fn next_attempt(r: &Record, next: &Record) -> Option<bool> {
     Some(m > n && (a.is_none() || b.is_none() || a == b))
 }
 
+/// The calls a program made of a request: its distinct
+/// `amz-sdk-invocation-id`s, and each attempt that carries none as one.
+fn calls(group: &[&Record]) -> usize {
+    let mut ids = BTreeSet::new();
+    let mut unnamed = 0;
+    for r in group {
+        match r
+            .request_headers()
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case("amz-sdk-invocation-id"))
+            .map(|h| h.value.trim())
+            .filter(|v| !v.is_empty())
+        {
+            Some(id) => {
+                ids.insert(id);
+            }
+            None => unnamed += 1,
+        }
+    }
+    ids.len() + unnamed
+}
+
 fn unfinished_uploads(records: &[Record]) -> usize {
     let eps = episodes(records);
     observations(records, &eps)
@@ -1169,8 +1191,11 @@ pub fn judge(
         // which the program got fewer answers of than its clean run: the
         // answers after it were its other calls', not this one's (40.0:
         // three lists, the first raised, said "survived"); the last such
-        // calls, as many as the answers it is short of
-        let ended: Vec<usize> = if read && want > 1 {
+        // calls, as many as the answers it is short of. Only when the
+        // program made as many calls as its clean run: one making fewer
+        // ran out of time, as a loop that polls for a fixed time does when
+        // backoff uses it, and gave nothing up
+        let ended: Vec<usize> = if read && want > 1 && calls(group) >= want {
             owed.iter()
                 .copied()
                 .filter(|&i| {
@@ -3658,6 +3683,39 @@ mod tests {
         }
         let t = judge(&slowdown(), &clean, 0, &run, 0);
         assert_eq!(t.dropped_reads, 0, "{}", t.line());
+        assert_eq!(t.standing, Standing::Survived, "{:?}", t.reasons());
+    }
+
+    /// 40's review: a loop that polls a key for a fixed time, its first
+    /// call given up after its 3 attempts and caught: the backoff used the
+    /// time, so it made fewer calls than its clean run (7 of 10), and gave
+    /// nothing up.
+    #[test]
+    fn a_poll_for_a_fixed_time_that_makes_fewer_calls_gave_nothing_up() {
+        let clean: Vec<Record> = (0..10)
+            .map(|i| get(i + 1, i as i64 * 500, "k", 200))
+            .collect();
+        let mut run: Vec<Record> = (1..=3u32)
+            .map(|n| {
+                let r = fault(get(n as u64, n as i64 * 400, "k", 503), "slowdown");
+                call(r, "c0", n)
+            })
+            .collect();
+        run.extend((1..=6u64).map(|c| {
+            call(
+                get(3 + c, 1500 + c as i64 * 500, "k", 200),
+                &format!("c{c}"),
+                1,
+            )
+        }));
+        let run: Vec<Record> = run.into_iter().map(|r| boto(r, "standard")).collect();
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(
+            (t.retried, t.read_again, t.dropped_reads),
+            (2, 1, 0),
+            "{}",
+            t.line()
+        );
         assert_eq!(t.standing, Standing::Survived, "{:?}", t.reasons());
     }
 
