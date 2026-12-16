@@ -1869,33 +1869,54 @@ pub fn share_out(diagnoses: &[Diagnosis], findings: &mut [Observation]) {
             .map(|o| o.saves_ms.max(0.0))
             .sum();
         let n = d.findings.len().max(1) as f64;
-        let round = |v: f64| (v * 10.0).round() / 10.0;
-        // (the last takes what rounding left: the shares add up to it)
-        let (mut ms, mut low, mut high) = (0.0, 0.0, 0.0);
-        let last = d.findings.len().saturating_sub(1);
-        for (j, &i) in d.findings.iter().enumerate() {
-            let Some(o) = findings.get_mut(i) else {
-                continue;
-            };
-            let part = if own > 0.0 {
-                o.saves_ms.max(0.0) / own
-            } else {
-                1.0 / n
-            };
-            let share = |all: f64, so_far: f64| match j == last {
-                true => round(all - so_far),
-                false => round(all * part),
-            };
-            let this = share(d.saves_ms, ms);
-            let range = d.simulated.map(|r| {
-                let (l, h) = (share(r.low, low), share(r.high, high));
-                (low, high) = (low + l, high + h);
-                crate::depth::Range::ms(l, h)
-            });
-            ms += this;
-            o.planned = Some((this, range));
+        let present: Vec<usize> = d
+            .findings
+            .iter()
+            .copied()
+            .filter(|&i| i < findings.len())
+            .collect();
+        let parts: Vec<f64> = present
+            .iter()
+            .map(|&i| {
+                if own > 0.0 {
+                    findings[i].saves_ms.max(0.0) / own
+                } else {
+                    1.0 / n
+                }
+            })
+            .collect();
+        let ms = shares(d.saves_ms, &parts);
+        let range = d
+            .simulated
+            .map(|r| (shares(r.low, &parts), shares(r.high, &parts)));
+        for (j, &i) in present.iter().enumerate() {
+            let range = range
+                .as_ref()
+                .map(|(l, h)| crate::depth::Range::ms(l[j], h[j]));
+            findings[i].planned = Some((ms[j], range));
         }
     }
+}
+
+/// `all` shared out by `parts` (adding up to 1), each to a tenth, by where
+/// each part's running sum rounds to: the shares add up to `all` (as
+/// rounded) and none is below 0. 38.0's review: each but the last was
+/// rounded apart and the last took what was left, which could be negative.
+fn shares(all: f64, parts: &[f64]) -> Vec<f64> {
+    let round = |v: f64| (v * 10.0).round() / 10.0;
+    let last = parts.len().saturating_sub(1);
+    let (mut sum, mut before) = (0.0, 0.0);
+    parts
+        .iter()
+        .enumerate()
+        .map(|(j, p)| {
+            sum += p;
+            let upto = round(if j == last { all } else { all * sum });
+            let share = round(upto - before).max(0.0);
+            before = upto;
+            share
+        })
+        .collect()
 }
 
 /// What a diagnosis adds to those above it: the run after acting on them
@@ -2309,6 +2330,24 @@ fn kind_name(key: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+
+    /// 38.0's review: each share but the last rounded apart, the last taking
+    /// what was left: four of 0.25 ms gave 0.1 three times and -0.1.
+    #[test]
+    fn planned_shares_add_up_and_are_never_negative() {
+        let q = super::shares(0.25, &[0.25; 4]);
+        assert!(q.iter().all(|s| *s >= 0.0), "{q:?}");
+        assert!((q.iter().sum::<f64>() - 0.3).abs() < 1e-9, "{q:?}");
+        assert_eq!(
+            super::shares(100.0, &[0.5, 0.3, 0.2]),
+            vec![50.0, 30.0, 20.0]
+        );
+        for k in 1..30 {
+            let s = super::shares(12.34, &vec![1.0 / k as f64; k]);
+            assert!(s.iter().all(|s| *s >= 0.0), "{s:?}");
+            assert!((s.iter().sum::<f64>() - 12.3).abs() < 1e-6, "{k}: {s:?}");
+        }
+    }
     use super::*;
     use crate::episode::{episodes, observations};
     use crate::profile::{RequestPrices, profile};
