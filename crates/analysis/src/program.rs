@@ -153,7 +153,10 @@ fn shell_spans(command: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let mut chars = command.char_indices().peekable();
     // where the word being read starts
     let mut from = 0;
-    let flush = |word: &mut String, words: &mut Vec<(std::ops::Range<usize>, String)>, from: usize, to: usize| {
+    let flush = |word: &mut String,
+                 words: &mut Vec<(std::ops::Range<usize>, String)>,
+                 from: usize,
+                 to: usize| {
         if !word.is_empty() {
             words.push((from..to, std::mem::take(word)));
         }
@@ -834,8 +837,8 @@ fn ci_words(command: &str, hidden_marks: bool) -> CiCommand {
     let scrubbed = scrub_command(rest);
     // (a run recorded since 36.0 keeps its command scrubbed: what it hid
     // is `…` already)
-    let hidden = scrubbed != rest
-        || (hidden_marks && shell_words(rest).iter().any(|w| w.contains('…')));
+    let hidden =
+        scrubbed != rest || (hidden_marks && shell_words(rest).iter().any(|w| w.contains('…')));
     let mut run = kept.join(" ");
     if !run.is_empty() && !rest.is_empty() {
         run.push(' ');

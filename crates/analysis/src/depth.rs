@@ -692,7 +692,10 @@ fn all_failed(records: &[Record], header: &crate::run::RunHeader) -> Vec<Phrase>
             .rare()
             .error_body
             .as_deref()
-            .map(|b| b.trim_start_matches("sonde refused the request: ").to_string())
+            .map(|b| {
+                b.trim_start_matches("sonde refused the request: ")
+                    .to_string()
+            })
             .unwrap_or_default();
         return vec![p("limit.refused", &[("why", why)])];
     }
@@ -708,7 +711,10 @@ fn all_failed(records: &[Record], header: &crate::run::RunHeader) -> Vec<Phrase>
         let code: Vec<&str> = codes.iter().map(String::as_str).take(3).collect();
         out.push(p(
             "limit.keysRefused",
-            &[("code", code.join(", ")), ("endpoint", header.endpoint.clone())],
+            &[
+                ("code", code.join(", ")),
+                ("endpoint", header.endpoint.clone()),
+            ],
         ));
     } else if !missing.is_empty() {
         let names: Vec<&str> = missing.into_iter().collect();

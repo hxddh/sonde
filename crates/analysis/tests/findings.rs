@@ -1381,7 +1381,12 @@ fn every_request_failed_for_keys_sonde_refused_or_a_store_away_is_said_whole() {
     use reqlog::Header;
     use sonde_analysis::run::RunHeader;
     use sonde_analysis::view::Analysis;
-    let h = RunHeader::new("badkey", "http://127.0.0.1:5000", "r", Some("python etl.py".into()));
+    let h = RunHeader::new(
+        "badkey",
+        "http://127.0.0.1:5000",
+        "r",
+        Some("python etl.py".into()),
+    );
     let of = |status: u16, body: &str, sonde: bool| -> Vec<Record> {
         (1..=2u64)
             .map(|i| {
@@ -1399,7 +1404,11 @@ fn every_request_failed_for_keys_sonde_refused_or_a_store_away_is_said_whole() {
     let keys = of(403, "<Error><Code>InvalidAccessKeyId</Code></Error>", false);
     let a = Analysis::of_records(&h, &keys, &Default::default());
     let l = a.limit.as_ref().unwrap();
-    assert!(l.phrases.iter().any(|p| p.key == "limit.keysRefused"), "{}", l.text);
+    assert!(
+        l.phrases.iter().any(|p| p.key == "limit.keysRefused"),
+        "{}",
+        l.text
+    );
     assert!(
         l.text.contains("every request failed (InvalidAccessKeyId): the store refused the keys sonde signed with for badkey"),
         "{}",
@@ -1408,7 +1417,13 @@ fn every_request_failed_for_keys_sonde_refused_or_a_store_away_is_said_whole() {
     // the demo store's keys are sonde's own: never said of it
     let demo = RunHeader::new("demo", "http://127.0.0.1:1", "r", None);
     let a = Analysis::of_records(&demo, &keys, &Default::default());
-    assert!(!a.limit.unwrap().phrases.iter().any(|p| p.key == "limit.keysRefused"));
+    assert!(
+        !a.limit
+            .unwrap()
+            .phrases
+            .iter()
+            .any(|p| p.key == "limit.keysRefused")
+    );
     // sonde refused them: its reason, not "(403)"
     let unsigned = of(
         403,
@@ -1426,7 +1441,8 @@ fn every_request_failed_for_keys_sonde_refused_or_a_store_away_is_said_whole() {
         .map(|i| {
             let mut r = rec(i, i as i64 * 10, "GetObject", Some("k"), 200, 5.0);
             r.status = None;
-            r.rare_mut().transport_error = Some("tcp connect error: Connection refused (os error 111)".into());
+            r.rare_mut().transport_error =
+                Some("tcp connect error: Connection refused (os error 111)".into());
             r
         })
         .collect();
