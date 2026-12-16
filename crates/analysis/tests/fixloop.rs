@@ -2999,13 +2999,6 @@ fn pool_in_two_runs_alike(waves: &[(u64, usize)]) {
 fn a_larger_pool_no_faster_is_the_stores_limit_and_held() {
     let dir = tempfile::tempdir().unwrap();
     let prices = |_: &str| RequestPrices::default();
-    // as `sonde run` reads the run before's when it begins
-    let before = |header: &sonde_analysis::run::RunHeader| {
-        let key = sonde_analysis::program::key_of(header).unwrap();
-        fixloop::read(dir.path())
-            .remove(&key)
-            .and_then(|p| p.recent.iter().rev().find_map(|r| r.pool.clone()))
-    };
     let mut said = Vec::new();
     // 16 at once; then 32, each request twice as slow: as long
     for (minute, rs) in [
@@ -3014,12 +3007,25 @@ fn a_larger_pool_no_faster_is_the_stores_limit_and_held() {
         (3, pooled_at(&[(32, 30)], 100.0)),
     ] {
         let (path, mut header) = job(dir.path(), minute);
-        header.pool_before = before(&header);
+        // as `sonde run` and the app's Run read the run before's when it begins
+        fixloop::hold(&mut header, &[dir.path()]);
         write_run(&path, &header, &rs);
         sonde_analysis::index::set(&path, sonde_analysis::index::Change::Exit(0));
         let a = sonde_analysis::view::Analysis::of_records(&header, &rs, &RequestPrices::default());
         let l = a.limit.clone().expect("a limit");
-        assert_eq!(l.kind, "concurrency", "{minute}: {}", l.text);
+        // queued for the pool each time; the client's limit only where a
+        // larger pool is offered, the store's after (40.0: one verdict)
+        let kind = if minute == 1 {
+            "concurrency"
+        } else {
+            "firstByte"
+        };
+        assert_eq!(l.kind, kind, "{minute}: {}", l.text);
+        assert!(
+            minute == 1 || !l.text.contains("client's concurrency"),
+            "{minute}: {}",
+            l.text
+        );
         let pool = a.observations.iter().any(|o| o.kind == "obs.pool");
         said.push((pool, l.fixes.is_empty(), l.text.clone()));
         a.since_last(dir.path(), &path, &header, &rs, &prices);

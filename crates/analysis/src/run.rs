@@ -87,15 +87,15 @@ pub struct RunHeader {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program_ms: Option<f64>,
     /// The findings of the run's timing alone (requests one after another)
-    /// its program's run before had, by identity, as `sonde run` found them
-    /// when it began: each is found in this run down to half its threshold
+    /// its program's run before had, by identity, as `sonde run` and the
+    /// app's Run found them when it began ([`crate::fixloop::hold`]): each is found in this run down to half its threshold
     /// ([`crate::episode::held_observations`]). Written once, so the run
     /// says the same whenever it is read (38.0).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held_findings: Vec<String>,
     /// What its program's newest run limited by its client's concurrency
-    /// was offered ([`crate::pool::Tried`]), as `sonde run` read it when it
-    /// began: a larger pool that made the run no faster is the store's
+    /// was offered ([`crate::pool::Tried`]), as `sonde run` and the app's
+    /// Run read it when it began: a larger pool that made the run no faster is the store's
     /// limit, and a pool said not to help is held so (39.0).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool_before: Option<crate::pool::Tried>,

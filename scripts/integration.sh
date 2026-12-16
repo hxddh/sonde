@@ -1,7 +1,9 @@
 #!/usr/bin/env sh
 # Integration tests against real S3 implementations.
 #
-#   scripts/integration.sh [ceph rustfs minio]     (default: ceph rustfs)
+#   scripts/integration.sh [ceph ceph21 rustfs minio]     (default: ceph ceph21 rustfs)
+#
+# ceph is Ceph 20.2 (Tentacle), ceph21 Ceph 21.2: each its own verdicts.
 #
 # MinIO no longer publishes images anyone may pull: `minio` is built from its
 # source first (tests/integration/minio/Dockerfile, a few minutes).
@@ -12,7 +14,7 @@
 # guard) and probes (the whole suite, with cleanup) through S3.
 set -eu
 cd "$(dirname "$0")/.."
-services="${*:-ceph rustfs}"
+services="${*:-ceph ceph21 rustfs}"
 compose="docker compose -f tests/integration/docker-compose.yml"
 for s in $services; do $compose --profile "$s" up -d --build "$s"; done
 targets=""
@@ -29,6 +31,7 @@ for s in $services; do
   case "$s" in
     minio) wait_for minio http://127.0.0.1:9000/minio/health/live; targets="$targets;minio=http://127.0.0.1:9000,sondeminio,sondeminio-secret,minio" ;;
     ceph) wait_for ceph http://127.0.0.1:7480; targets="$targets;ceph=http://127.0.0.1:7480,sondeaccess,sondesecret,ceph-rgw" ;;
+    ceph21) wait_for ceph21 http://127.0.0.1:7481; targets="$targets;ceph21=http://127.0.0.1:7481,sondeaccess,sondesecret,ceph-rgw" ;;
     rustfs) wait_for rustfs http://127.0.0.1:9100; targets="$targets;rustfs=http://127.0.0.1:9100,rustfsadmin,rustfsadmin,other" ;;
   esac
 done

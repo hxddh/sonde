@@ -67,6 +67,11 @@ runs `sonde --version` in `debian:bookworm-slim`.
 | Actions › CI › Run workflow | the same, and what informs: every platform's tour and UI tests, `timed`, `ui-perf`, `advisories`, `java` (Maven Central), `minio` | everything a release ships |
 | Nightly | as by hand; its decisive `build` is a pull request's, and the rest a release ships is built in `build-rest` (`build (nightly)`), which informs: a macOS runner GitHub cannot give is not a red | everything a release ships |
 
+The nightly is rerun once, by `ci-rerun.yml`, when its first attempt is red only because GitHub gave a macOS job
+no runner (cancelled after about 30 minutes queued, "not acquired"): every job not green but `decisive` is such a
+job. A failure, a timeout, a job cancelled on its runner, or a second cancel keeps the night red; `decisive`'s rule
+is the same on every attempt. Both runs' summaries say it.
+
 The tour's pictures are a record, not a gate ([the tour](../../CONTRIBUTING.md#the-tour-and-its-pictures)); a red
 nightly job (an advisory, Maven, MinIO) holds nothing and is seen the next morning. Rust's caches are a few
 shared keys (`debug`, `release`, `lint`, `app`, …), each saved by one job of `main`'s runs, so a pull request's
@@ -87,7 +92,7 @@ the viewer's web runtime is kept by that commit and Rust's version. `fuzz.yml` r
    at work are waited for an hour at most — and publishes that run's files (`scripts/release-wait.sh`). The release has the changelog
    section (`latest.json` carries its Chinese part as `notes.zh.md`), what it skipped for want of secrets (signing, notarization, Windows' Authenticode, the signed package),
    `SHA256SUMS` and a `.sha256` per file; each file is attested.
-3. `action-tag.yml` then moves the major tag (`v39`) to the release, so `uses: hxddh/sonde@v39` installs it (a
+3. `action-tag.yml` then moves the major tag (`v40`) to the release, so `uses: hxddh/sonde@v40` installs it (a
    pre-release does not move it; to repair one: Actions › Action tag › Run workflow with `x.y.z`), and
    `action-live.yml` runs the Action against it.
 

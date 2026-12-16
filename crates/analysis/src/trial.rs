@@ -13,6 +13,9 @@
 //! when the clean run reads the key more than once (a poll), that answer is
 //! called a retry only if it came sooner than the program's own rhythm, and
 //! "read again later" otherwise: which of the two it was cannot be seen.
+//! A call the SDK numbered and gave up on (its next request another call)
+//! is given up when the program got fewer answers of it than its clean
+//! run: the answers after it were its other calls'.
 //!
 //! Each run of a trial is given a place of its own by its name (`{trial}`,
 //! `SONDE_TRIAL`: `clean`, then the scenario's), so the two runs' keys
@@ -553,6 +556,28 @@ fn next_attempt(r: &Record, next: &Record) -> Option<bool> {
     let ((a, n), (b, m)) = (attempt(r)?, attempt(next)?);
     // (a lean record keeps no id of a call of one attempt)
     Some(m > n && (a.is_none() || b.is_none() || a == b))
+}
+
+/// The calls a program made of a request: its distinct
+/// `amz-sdk-invocation-id`s, and each attempt that carries none as one.
+fn calls(group: &[&Record]) -> usize {
+    let mut ids = BTreeSet::new();
+    let mut unnamed = 0;
+    for r in group {
+        match r
+            .request_headers()
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case("amz-sdk-invocation-id"))
+            .map(|h| h.value.trim())
+            .filter(|v| !v.is_empty())
+        {
+            Some(id) => {
+                ids.insert(id);
+            }
+            None => unnamed += 1,
+        }
+    }
+    ids.len() + unnamed
 }
 
 fn unfinished_uploads(records: &[Record]) -> usize {
@@ -1161,13 +1186,47 @@ pub fn judge(
             let last = (owed.last() == Some(&(group.len() - 1))) as usize;
             owed.len().min(short.max(last))
         };
+        // a read the program means to make more than once, whose call the
+        // SDK gave up on (its next request another call, numbered so) and
+        // which the program got fewer answers of than its clean run: the
+        // answers after it were its other calls', not this one's (40.0:
+        // three lists, the first raised, said "survived"); the last such
+        // calls, as many as the answers it is short of. Only when the
+        // program made as many calls as its clean run: one making fewer
+        // ran out of time, as a loop that polls for a fixed time does when
+        // backoff uses it, and gave nothing up
+        let ended: Vec<usize> = if read && want > 1 && calls(group) >= want {
+            owed.iter()
+                .copied()
+                .filter(|&i| {
+                    // numbered, and no later request is the SDK's next
+                    // attempt at its call: calls made at once interleave,
+                    // so the next request may be another's while this
+                    // one's own retry comes after it
+                    after_last(i)
+                        && group
+                            .get(i + 1)
+                            .is_some_and(|next| next_attempt(group[i], next).is_some())
+                        && !group[i + 1..]
+                            .iter()
+                            .any(|r| next_attempt(group[i], r) == Some(true))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let short = want
+            .saturating_sub(group.iter().filter(|r| answered(r)).count())
+            .min(ended.len());
+        let ended = &ended[ended.len() - short..];
+        let unretried = unretried + if read { short } else { 0 };
         let made_good = owed.len() - unretried;
         // a write's last failures are the ones not made good; a read's are
         // those of a call nothing followed (three lists given up are three
-        // reads, each after its attempts)
+        // reads, each after its attempts), or one ended short of answers
         let gave_up = |n: usize, i: usize| {
             if read {
-                !after_last(i) && !sent_again(i)
+                (!after_last(i) && !sent_again(i)) || ended.contains(&i)
             } else {
                 n >= made_good
             }
@@ -1208,6 +1267,7 @@ pub fn judge(
             let polled = read
                 && want > 1
                 && !faulted(next)
+                && next_attempt(r, next) != Some(true)
                 && m.and_then(|m| m.rhythm).is_none_or(|g| waited >= g / 2.0);
             if polled {
                 read_again += 1;
@@ -3599,6 +3659,92 @@ mod tests {
             "{}",
             t.line()
         );
+        // 40.0 (eval39 F6): its first call raised to the program, which
+        // got two lists of its three: given up, not survived ("4 retried,
+        // 1 read again later"); c2's third attempt is the SDK's retry
+        assert_eq!(
+            (
+                t.faults,
+                t.retried,
+                t.read_again,
+                t.dropped_reads,
+                t.attempts
+            ),
+            (5, 4, 0, 1, 3),
+            "{}",
+            t.line()
+        );
+        assert_ne!(t.standing, Standing::Survived, "{}", t.line());
+        assert_eq!(t.reasons()[0], "gave up on 1 failed read");
+        assert_eq!(t.advice().unwrap().key, "trial.advice.attempts");
+        // the program calling it again itself, as many lists as its clean
+        // run's: made good
+        let mut run = run;
+        let again: Vec<Record> = run.drain(3..).collect();
+        run.push(boto(call(list(8, 1310, 200), "c1b", 1), "standard"));
+        for (i, r) in again.into_iter().enumerate() {
+            let mut r = r;
+            r.id = 9 + i as u64;
+            r.time += chrono::Duration::milliseconds(10);
+            run.push(r);
+        }
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(t.dropped_reads, 0, "{}", t.line());
+        assert_eq!(t.standing, Standing::Survived, "{:?}", t.reasons());
+    }
+
+    /// 40's review (Codex): calls made at once interleave, `A/1:503,
+    /// B/1:200, A/2:200, C/1:503`: A's own retry after B's call made it
+    /// good, and only C (nothing after it) is given up.
+    #[test]
+    fn a_call_whose_own_retry_comes_after_another_call_gave_nothing_up() {
+        let list = |id, at, status| rec(id, at, "GET", "ListObjectsV2", "", status);
+        let clean: Vec<Record> = (0..3).map(|k| list(k + 1, k as i64 * 10, 200)).collect();
+        let failed = |id, at| fault(list(id, at, 503), "slowdown");
+        let run: Vec<Record> = [
+            call(failed(1, 0), "a", 1),
+            call(list(2, 5, 200), "b", 1),
+            call(list(3, 400, 200), "a", 2),
+            call(failed(4, 900), "c", 1),
+        ]
+        .into_iter()
+        .map(|r| boto(r, "standard"))
+        .collect();
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!((t.retried, t.dropped_reads), (1, 1), "{}", t.line());
+    }
+
+    /// 40's review: a loop that polls a key for a fixed time, its first
+    /// call given up after its 3 attempts and caught: the backoff used the
+    /// time, so it made fewer calls than its clean run (7 of 10), and gave
+    /// nothing up.
+    #[test]
+    fn a_poll_for_a_fixed_time_that_makes_fewer_calls_gave_nothing_up() {
+        let clean: Vec<Record> = (0..10)
+            .map(|i| get(i + 1, i as i64 * 500, "k", 200))
+            .collect();
+        let mut run: Vec<Record> = (1..=3u32)
+            .map(|n| {
+                let r = fault(get(n as u64, n as i64 * 400, "k", 503), "slowdown");
+                call(r, "c0", n)
+            })
+            .collect();
+        run.extend((1..=6u64).map(|c| {
+            call(
+                get(3 + c, 1500 + c as i64 * 500, "k", 200),
+                &format!("c{c}"),
+                1,
+            )
+        }));
+        let run: Vec<Record> = run.into_iter().map(|r| boto(r, "standard")).collect();
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(
+            (t.retried, t.read_again, t.dropped_reads),
+            (2, 1, 0),
+            "{}",
+            t.line()
+        );
+        assert_eq!(t.standing, Standing::Survived, "{:?}", t.reasons());
     }
 
     /// 39's review: Go v2, Java v2, JS v3 and the AWS CLI wait as

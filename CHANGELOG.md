@@ -2,6 +2,101 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [40.0.0] - 2026-12-16
+
+One recording path, heads that never contradict, Native Shell 0.10, and CI that tells the truth. A run's head gives
+one verdict on what limits it, and says why when every request failed; a trial no longer calls a read the SDK gave up
+on survived. The app's Run holds a run to its program's runs before and ends its program with the app, as `sonde run`
+does. No new command, flag or setting. A major for one reading: a full pool that more at once did not help is
+`limit.kind` `firstByte`, not `concurrency` ([contract](docs/contract.md#breaks)).
+
+### Changed
+
+What breaks, and why this is a major:
+
+- **One verdict on what limits a run**: requests queued at the client's most whose pool is judged not to help (more
+  at once flat, a larger pool than the run before's no faster, or the run before's said so) are the store's limit,
+  "limited by waiting for the store's first byte … a larger pool will not help", not "limited by the client's
+  concurrency" and then "the store is the limit". `limit.kind` is `firstByte` there (as identical later runs already
+  read), with `limit.atOnce` kept; `concurrency` only where a larger pool is offered (`obs.pool`).
+
+Also:
+
+- **Runs recorded in the app are held to their program's runs before**, as `sonde run`'s are: one function reads
+  `heldFindings` and `poolBefore` for both (`fixloop::hold`), so identical runs recorded in the app no longer flip
+  `obs.serial` or `obs.pool` between new and fixed.
+- **The app's program ends with the app**: an app killed or crashed ends the program its Run started, with its process
+  group, by the guard `sonde run` uses (Linux, macOS); on Windows its pseudo-console closes with the app, and the
+  program with it (no Job Object: D-677). `sonde run`'s guard is a shell's `read`, ready before the program starts, so
+  only a sonde killed between the program's start and telling the guard its id (no wait between them) leaves it
+  running; a guard never told one is waited for, never left a zombie.
+- **Native Shell 0.10.0** (was 0.9.0). On Windows 11 the sidebar and toolbar show the window's Mica, light and dark
+  alike, and buttons, focus rings and selections take the system's accent colour (the theme's own blue in an
+  appearance where the accent is too faint for text, below 3:1).
+- **CI**: the nightly is rerun once when it is red only because GitHub gave a macOS job no runner; any other red stays
+  red. Integration tests run against Ceph 21.2 beside 20.2, each with its own held verdicts (Dependabot #91).
+
+### Added
+
+- **The app**: a middle click on a run in the runs list opens it in its own window; the runs list, the Time pane and
+  a run's plan fade out at an edge where more continues.
+
+### Removed
+
+- **The app's Linux workarounds** for a new window's size and for menu shortcuts: Native Shell 0.10 fixes both.
+
+### Fixed
+
+- **A trial of a read made several times** (three identical LISTs) no longer says "survived" when the SDK gave up on
+  one: a call the SDK numbered that ended in error, with fewer answers than the clean run and as many calls, is a read
+  given up ("gave up on 1 failed read", with the attempts to allow); the SDK's own next attempt is a retry, never "read
+  again later". A loop polling for a fixed time, which makes fewer calls when backoff uses the time, still survives.
+- **A run whose every request failed says why in place of the limit**, as the app does: a store never reached no
+  longer gets "limited by your program's own work: 98%", and its next step names the endpoint (`sonde endpoints test
+  dead`); refusals say "every request failed (AccessDenied)". An invalid bucket name beside NoSuchBucket is said by its
+  codes, not "no bucket".
+- **`sonde runs` lists a run written with `-o`** from this folder, `~`, or a folder or two up (`../wd/r.sonde`), not by
+  its whole path (~200 columns); `-f json` keeps the whole path.
+- **The app writes no signal from an effect of its own** (Native Shell 0.10 warns of it in debug builds).
+- **A flaky test**: `a_run_again_says_only_what_changed` asked for the time line alone, but where a run's time is said
+  (its own line or the limit's) depends on the demo store's load.
+
+### 中文
+
+一条录制路径、不再自相矛盾的标题、Native Shell 0.10，以及说真话的 CI。运行的标题对受限于什么只给一个结论，所有请求都失败时
+说明原因；试验不再把 SDK 已放弃的读取说成存活。应用的「运行」与 `sonde run` 一样承接程序上一次运行的结论，并在应用结束时结束
+它的程序。没有新命令、新参数或新设置。这是一个大版本，因为一处解读：同时多发无济于事的满连接池，`limit.kind` 为 `firstByte`
+而非 `concurrency`（[契约](docs/contract.md#breaks)）。
+
+- 变更（不兼容）："受限于"一行只给一个结论：请求在客户端上限处排队、但判断连接池无济于事（同时多发没做得更多、比上一次运行
+  更大的连接池并不更快，或上一次运行已这样判断），就是存储的瓶颈——"受限于等待存储返回首字节……更大的连接池无济于事"——而
+  不再先说"受限于客户端的并发"再说"瓶颈在存储"。此时 `limit.kind` 为 `firstByte`（相同的后续运行本就如此），保留
+  `limit.atOnce`；只有提供更大连接池（`obs.pool`）时才说 `concurrency`。
+- 变更：应用中录制的运行与 `sonde run` 一样承接同一程序上一次运行的结论：`heldFindings` 与 `poolBefore` 由同一函数
+  （`fixloop::hold`）为两者读取，应用中录制的相同运行不再在 new 与 fixed 之间来回翻转 `obs.serial` 或 `obs.pool`。
+- 变更：应用的程序随应用结束：应用被杀死或崩溃时，它的「运行」启动的程序连同进程组一并结束，用的是 `sonde run` 的守护
+  （Linux、macOS）；在 Windows 上伪控制台随应用关闭，程序随之结束（不用 Job Object：D-677）。`sonde run` 的守护改为程序
+  启动前就绪的 shell `read`，只有在程序启动后、告诉守护其进程号之前（两者之间没有等待）被杀死的 sonde 会留下程序；未被告知
+  进程号的守护会被等待结束，不会留下僵尸进程。
+- 变更：Native Shell 升级到 0.10.0（原为 0.9.0）。在 Windows 11 上，侧栏和工具栏透出窗口的 Mica 材质，浅色和深色都一样；
+  按钮、焦点框和选中项使用系统的强调色（强调色在某一外观下作为文字对比度不足 3:1 时，该外观仍用主题自己的蓝色）。
+- 变更（CI）：夜间运行仅因 GitHub 未给 macOS 任务分配运行器而失败时，自动重跑一次；其他失败照旧标红。集成测试同时针对
+  Ceph 21.2 与 20.2，各自保留其判定结果（Dependabot #91）。
+- 新增（应用）：在运行列表里用鼠标中键点一个运行，会在单独的窗口中打开它；运行列表、时间面板和运行的计划在后面还有内容的
+  边缘处淡出。
+- 删去：应用在 Linux 上针对新窗口尺寸和菜单快捷键的两个变通做法，Native Shell 0.10 已修复这两个问题。
+- 修复：对同一读取发出多次的程序（三次相同的 LIST）在试验中，SDK 放弃了其中一次时不再说"存活"：SDK 编号的尝试以错误结束、
+  且程序得到的回答比干净运行少而调用不少于干净运行的调用，算作放弃的读取（"放弃了 1 次失败的读取"，并给出应允许的尝试次数）；
+  SDK 自己的下一次尝试是重试，不再是"稍后再次读取"。按固定时长轮询的循环因退避占用时间而调用更少，仍算存活。
+- 修复：所有请求都失败的运行与应用一样，以原因代替"受限于"一行：无法连到存储时不再说"受限于你的程序自身的工作：98%"，下一步
+  写出端点（`sonde endpoints test dead`）；被拒绝时说"每个请求都失败了（AccessDenied）"。与 NoSuchBucket 并存的无效桶名按其
+  错误码说，不再说"没有这个桶"。
+- 修复：`sonde runs` 列出用 `-o` 写出的运行时，从当前文件夹、`~` 或上一两级文件夹起写路径（`../wd/r.sonde`），而不是完整路径
+  （约 200 列）；`-f json` 仍是完整路径。
+- 修复：应用自身的 effect 不再写入信号（Native Shell 0.10 在调试构建中会对此发出警告）。
+- 修复：一个不稳定的测试：`a_run_again_says_only_what_changed` 只认单独的时间一行，而运行的时间说在自己那一行还是"受限于"
+  那一行，取决于演示存储的负载。
+
 ## [39.0.0] - 2026-12-17
 
 What sonde says made true, loops that close, and a simpler CLI. A run that did not end whole is said incomplete and

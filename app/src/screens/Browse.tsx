@@ -1,7 +1,7 @@
 // Browse: prefixes and objects of a bucket (ListObjectsV2, loaded page by
 // page and kept in Rust), and an object's details.
 
-import { batch, cleanup, computed, effect, resource, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { batch, cleanup, computed, effect, linkedSignal, resource, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { DataTable, type DataTableRef, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { isAvailable } from "nsh/desktop";
 import { bytes, count, date } from "../format";
@@ -230,20 +230,24 @@ function Objects(props: { /** an object chosen: its inspector, on its versions w
     untracked(stopSearch);
     if (!ep || !b) return;
     const l = new Listing(ep, b, p, flat() ? null : "/");
-    batch(() => {
-      listing.set(l);
-      start.set(0);
-      filter.set("");
-      // a search belongs to its place: its state goes with it
-      searchState.set(null);
-      searchHits.set(null);
-      loading.set(false);
-      loadingAll.set(false);
-      failure.set(null);
+    // the place's state starts again with its new listing, which then reads its first page: steps taken once per
+    // listing, as a resource's load is (untracked: nothing they write is what this effect follows)
+    untracked(() => {
+      batch(() => {
+        listing.set(l);
+        start.set(0);
+        filter.set("");
+        // a search belongs to its place: its state goes with it
+        searchState.set(null);
+        searchHits.set(null);
+        loading.set(false);
+        loadingAll.set(false);
+        failure.set(null);
+      });
+      // the row chosen was the place before's
+      table?.select(null);
+      void load(l);
     });
-    // the row chosen was the place before's
-    table?.select(null);
-    untracked(() => void load(l));
     cleanup(() => l.dispose());
   });
   cleanup(stopSearch);
@@ -571,15 +575,10 @@ const detailWidth = rememberedSize("browse.detail", 400);
 export function Browse() {
   // what the sections say of this bucket and prefix, found out as it opens (the section row is the way to them)
   useBucketFacts();
-  // the object in the inspector, and whether it opened on its versions
-  const selected = signal<Entry | null>(null);
-  const onVersions = signal(false);
+  // the object in the inspector, and whether it opened on its versions: none in another bucket or prefix
+  const selected = linkedSignal<Entry | null>(() => (bucket(), prefix(), null));
+  const onVersions = linkedSignal(() => (bucket(), prefix(), false));
   const choose = (e: Entry | null, versions = false) => batch(() => (selected.set(e), onVersions.set(versions)));
-  effect(() => {
-    bucket();
-    prefix();
-    choose(null);
-  });
   return (
     <View class="flex-1" testID="screen-browse">
       <If when={endpoint() && bucket()} else={<Empty icon="database" title={endpoint() ? t("store.pickTitle") : undefined} text={endpoint() ? t("store.pickText") : t("common.chooseEndpoint")}><If when={endpoint()}><ShowSidebar /></If></Empty>}>

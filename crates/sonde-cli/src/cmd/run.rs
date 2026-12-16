@@ -986,6 +986,13 @@ async fn run_once(
     }
     let began = std::time::Instant::now();
     let began_at = chrono::Utc::now();
+    // sonde ended, killed even (SIGKILL has no handler), ends its program
+    // too: a process of its own watches for it (39.0: left running), as
+    // for the app's Run; ready before the program starts (Windows: `sonde
+    // guard PID`, sonde's own, once it has). A sonde killed between the
+    // spawn and `watch` still leaves its program unwatched (a narrower
+    // window than 39's)
+    let mut guard = sonde_core::process::ProgramGuard::ready();
     let mut child = match child.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -1003,9 +1010,7 @@ async fn run_once(
             }));
         }
     };
-    // sonde ended, killed even (SIGKILL has no handler), ends its program
-    // too: a process of sonde's own watches for it (39.0: left running)
-    let guard = Guard::start(child.id(), own_group);
+    guard.watch(child.id(), own_group, std::env::current_exe().ok());
     let feeder = match (&ctx.input, child.stdin.take()) {
         (Some(kept), Some(mut to)) if under.is_none() => {
             // sonde's input, to the program and kept: read on a thread of
@@ -1078,7 +1083,7 @@ async fn run_once(
         }
     };
     let wall_ms = began.elapsed().as_secs_f64() * 1000.0;
-    guard.release().await;
+    guard.release();
     if let Some(f) = feeder {
         f.abort();
     }
@@ -1379,55 +1384,10 @@ fn signal_group(_child: &tokio::process::Child, _kill: bool) -> bool {
     false
 }
 
-/// A process of sonde's own (`sonde guard PID`, hidden) that ends the
-/// program sonde started when sonde ends before it, whatever ended sonde:
-/// it waits on a pipe from sonde, and its end with no word from sonde
-/// first is sonde's end. Told the program ended ([`Guard::release`]), it
-/// ends by itself. None when it could not be started (said nowhere: the
-/// run goes on).
-struct Guard(Option<tokio::process::Child>);
-
-impl Guard {
-    fn start(pid: Option<u32>, group: bool) -> Guard {
-        let Some(pid) = pid else {
-            return Guard(None);
-        };
-        let Ok(me) = std::env::current_exe() else {
-            return Guard(None);
-        };
-        let mut cmd = tokio::process::Command::new(me);
-        cmd.arg("guard").arg(pid.to_string());
-        if group {
-            cmd.arg("--group");
-        }
-        cmd.stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        // (not in the program's group: it outlives what it ends; nor in
-        // sonde's: Ctrl-C at the terminal ended it, and a program that
-        // ignores Ctrl-C then outlived a sonde killed after)
-        #[cfg(unix)]
-        cmd.process_group(0);
-        #[cfg(windows)]
-        cmd.creation_flags(0x0000_0200); // CREATE_NEW_PROCESS_GROUP
-        Guard(cmd.spawn().ok())
-    }
-
-    /// The program ended: the guard is told, and ends with nothing done.
-    async fn release(mut self) {
-        use tokio::io::AsyncWriteExt;
-        if let Some(mut c) = self.0.take() {
-            if let Some(mut to) = c.stdin.take() {
-                let _ = to.write_all(b"x").await;
-            }
-            let _ = c.wait().await;
-        }
-    }
-}
-
 /// `sonde guard PID [--group]`: waits for a word from the sonde that
 /// started it on stdin; at its end with none (sonde ended first), ends the
-/// program PID (its process group, `--group`; Windows: its tree).
+/// program PID (its process group, `--group`; Windows: its tree). Windows'
+/// [`sonde_core::process::ProgramGuard`]; elsewhere a shell waits.
 pub fn guard(pid: u32, group: bool) -> i32 {
     use std::io::Read;
     let mut b = [0u8; 1];

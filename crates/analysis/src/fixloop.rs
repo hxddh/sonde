@@ -1315,6 +1315,29 @@ pub fn folder_of(run: &Path) -> PathBuf {
         .to_path_buf()
 }
 
+/// What a program's run is held to, read as it begins, by `sonde run` and
+/// the app's Run alike (40.0: the app's held nothing, and identical runs
+/// flipped): the findings of its timing alone its run before had
+/// ([`RunHeader::held_findings`]) and what its newest run limited by its
+/// client's pool was offered ([`RunHeader::pool_before`]), from the first
+/// of `folders` that keeps the program. Written in the header once, so the
+/// run says the same whenever it is read. A trial's run, and a run of no
+/// program, is held to nothing.
+pub fn hold(header: &mut RunHeader, folders: &[&Path]) {
+    if header.trial_of.is_some() {
+        return;
+    }
+    let Some(key) = crate::program::key_of(header) else {
+        return;
+    };
+    if let Some(p) = folders.iter().find_map(|d| read(d).remove(&key)) {
+        // the newest of its runs that queued for its pool: one between
+        // that read otherwise lets go of nothing
+        header.pool_before = p.recent.iter().rev().find_map(|r| r.pool.clone());
+        header.held_findings = p.timed;
+    }
+}
+
 /// Every program's findings, as the folder's index keeps them, those kept
 /// under older rules of identity made again ([`Program::rekey`]). One that
 /// does not read is no program's.

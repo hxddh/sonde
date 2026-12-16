@@ -701,7 +701,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -776,7 +776,7 @@ checksum = "7faf4684e58845f735514afb09ff7404ab7c26faf9f4d84dbc783a691256ee07"
 dependencies = [
  "io-lifetimes 2.0.4",
  "rustix",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1259,7 +1259,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "174362052ac8354d7e0c8be593872c476f204f83e6c4987d9ba760a3d801de26"
 dependencies = [
  "io-lifetimes 3.0.2",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1512,8 +1512,8 @@ dependencies = [
 
 [[package]]
 name = "nsh-core"
-version = "0.9.0"
-source = "git+https://github.com/longbridge/nsh?rev=24aaed6cad66d4456cbaae5145694dd9c1aafae0#24aaed6cad66d4456cbaae5145694dd9c1aafae0"
+version = "0.10.0"
+source = "git+https://github.com/longbridge/nsh?rev=138a434c038b0d7604eb8eaf82719aeb882629b2#138a434c038b0d7604eb8eaf82719aeb882629b2"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -1541,8 +1541,8 @@ dependencies = [
 
 [[package]]
 name = "nsh-macros"
-version = "0.9.0"
-source = "git+https://github.com/longbridge/nsh?rev=24aaed6cad66d4456cbaae5145694dd9c1aafae0#24aaed6cad66d4456cbaae5145694dd9c1aafae0"
+version = "0.10.0"
+source = "git+https://github.com/longbridge/nsh?rev=138a434c038b0d7604eb8eaf82719aeb882629b2#138a434c038b0d7604eb8eaf82719aeb882629b2"
 dependencies = [
  "imagesize",
  "proc-macro2",
@@ -1717,7 +1717,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "probes"
-version = "39.0.0"
+version = "40.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -1863,7 +1863,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reqlog"
-version = "39.0.0"
+version = "40.0.0"
 dependencies = [
  "chrono",
  "parking_lot",
@@ -2019,7 +2019,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2085,7 +2085,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2120,7 +2120,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s3raw"
-version = "39.0.0"
+version = "40.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2425,7 +2425,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-analysis"
-version = "39.0.0"
+version = "40.0.0"
 dependencies = [
  "base64",
  "bytes",
@@ -2456,7 +2456,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-cli"
-version = "39.0.0"
+version = "40.0.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2488,7 +2488,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-core"
-version = "39.0.0"
+version = "40.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2518,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-fmt"
-version = "39.0.0"
+version = "40.0.0"
 dependencies = [
  "chrono",
  "serde_json",
@@ -2526,7 +2526,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-nsh"
-version = "39.0.0"
+version = "40.0.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2550,7 +2550,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-proxy"
-version = "39.0.0"
+version = "40.0.0"
 dependencies = [
  "base64",
  "bytes",
@@ -2672,7 +2672,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3203,7 +3203,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3405,7 +3405,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "18e241e21bf0690cf99541caedf959c02c24f36f0bafec8f142ed4e6505ba774"
 dependencies = [
  "bitflags 2.13.2",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

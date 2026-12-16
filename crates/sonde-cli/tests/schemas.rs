@@ -1164,7 +1164,10 @@ async fn every_json_output_is_as_its_schema_says() {
             .json(&["show", path.to_str().unwrap(), "--all", "-f", "json"], 0)
             .await;
         let limit = &shown["limit"];
-        assert_eq!(limit["kind"], "concurrency", "{limit}");
+        // more at once that got no more done is the store's limit (40.0),
+        // its reading kept
+        let kind = if rises { "concurrency" } else { "firstByte" };
+        assert_eq!(limit["kind"], kind, "{limit}");
         assert_eq!(
             shown["run"]["poolBefore"].is_object(),
             !rises,

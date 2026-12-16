@@ -146,7 +146,7 @@ case "$mode" in
     if have nsh; then step "the app's tests (scripts/ui-tests.sh)" sh scripts/ui-tests.sh; else skip "the app's tests" "no nsh"; fi
     # integration
     if have docker && docker info >/dev/null 2>&1; then
-      step "integration (ceph rustfs)" scripts/integration.sh ceph rustfs
+      step "integration (ceph ceph21 rustfs)" scripts/integration.sh
     else
       skip "integration" "no docker"
     fi

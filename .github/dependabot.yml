@@ -50,6 +50,11 @@ updates:
   - package-ecosystem: docker-compose
     directory: "/tests/integration"
     schedule: { interval: monthly }
+    ignore:
+      # Ceph 20.2 and 21.2 side by side, each its own verdicts: patches move each, a new major is added beside by hand
+      # (quay.io/ceph/ceph: Dependabot names an image without its registry, which it keeps as the source)
+      - dependency-name: "ceph/ceph"
+        update-types: ["version-update:semver-major"]
     groups: { stores: { patterns: ["*"] } }
   # MinIO's builder image (its source is pinned in the Dockerfile itself)
   - package-ecosystem: docker

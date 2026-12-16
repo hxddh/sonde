@@ -160,12 +160,6 @@ pub(super) async fn start_under(
     }
     header.tls = r.tls;
     header.policy = Some(policy.name().into());
-    // what the program's run before found of its timing alone: found again
-    // down to half its threshold (a trial's run is held to its clean run)
-    if under.is_none() {
-        (header.held_findings, header.pool_before) =
-            super::fixloop::held_of(s, &header, r.out.as_deref());
-    }
     // a run recorded again starts with no verdict of its last recording
     if under.is_none() {
         sonde_analysis::trial::remove(&path);
@@ -174,6 +168,16 @@ pub(super) async fn start_under(
         header.scenario = Some(u.scenario.name.clone());
         header.trial_of = Some(u.of.clone());
     }
+    // what the program's run before found of its timing alone (found again
+    // down to half its threshold) and offered its pool, as the app's Run
+    // reads them: from the runs folder, else the folder `-o` writes to
+    let (runs, out) = (
+        s.paths().runs(),
+        r.out.as_deref().map(sonde_analysis::fixloop::folder_of),
+    );
+    let mut folders = vec![runs.as_path()];
+    folders.extend(out.as_deref());
+    sonde_analysis::fixloop::hold(&mut header, &folders);
     // under no-delete a program may remove what it made (a trial's runs
     // share its clean run's)
     let made = of.made.clone().unwrap_or_default();
@@ -717,15 +721,32 @@ pub(super) fn print_summary_of(
     say(format!("\n{}", paint(&head, "1", color)));
     // a store never reached: why, and where to look, before anything else
     if let Some(why) = &a.unreachable {
-        let why = sonde_analysis::signals::unreachable_said(why);
+        let why = sonde_analysis::signals::unreachable_said(why, &header.endpoint);
         say(format!("  {}", paint(&why, "33", color)));
     }
     if says == Says::Head {
         return;
     }
+    // every request failed: why, in place of what limits it, as the app's
+    // head says it (40.0: "limited by your program's own work" of a store
+    // never reached); the store never reached is said above
+    let failed = a.limit.as_ref().and_then(|l| l.failed());
+    let unreached = a
+        .unreachable
+        .as_ref()
+        .is_some_and(|u| u.key == "unreachable");
+    if let Some(f) = failed.as_ref().filter(|_| !unreached) {
+        let why = sonde_analysis::phrase::en(f);
+        let why = why.trim_start_matches([' ', '·']);
+        say(format!("  {}", paint(why, "33", color)));
+    }
     // what limits it, first: the one thing most of its time went to (a run
     // timed to the second says why it cannot tell on its time line, below)
-    if let Some(l) = a.limit.as_ref().filter(|l| l.why != Some("untimed")) {
+    if let Some(l) = a
+        .limit
+        .as_ref()
+        .filter(|l| l.why != Some("untimed") && failed.is_none() && !unreached)
+    {
         // (the demo store's caveat goes with the time line, or here without it)
         let caveat = match (&a.time, time) {
             (Some(t), None) if t.indicative => {

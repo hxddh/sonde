@@ -4,7 +4,7 @@
 //! a probe that flips is seen, not passed over. When the change is meant (a
 //! probe changed, the store's image moved), write the new ones and commit them:
 //!
-//!   SONDE_IT_VERDICTS=update scripts/integration.sh ceph rustfs
+//!   SONDE_IT_VERDICTS=update scripts/integration.sh
 
 mod common;
 
@@ -165,7 +165,7 @@ async fn suite_runs_and_cleans_up() {
     }
     assert!(
         changed.is_empty(),
-        "verdicts that differ from {} (meant? SONDE_IT_VERDICTS=update scripts/integration.sh ceph rustfs, then commit it):\n  {}",
+        "verdicts that differ from {} (meant? SONDE_IT_VERDICTS=update scripts/integration.sh, then commit it):\n  {}",
         path.display(),
         changed.join("\n  ")
     );

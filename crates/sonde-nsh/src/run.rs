@@ -125,12 +125,17 @@ pub fn spawn(
     cmd.env("TERM", "xterm-256color");
     // line-buffered output, so lines arrive when they are printed
     cmd.env("PYTHONUNBUFFERED", "1");
+    // the app ended, killed even, ends its program too, as `sonde run`'s
+    // (40.0: left running): its terminal's group, which it leads. Windows:
+    // its pseudo-console closes with the app, and with it its programs
+    let mut guard = sonde_core::process::ProgramGuard::ready();
     let mut child = pair.slave.spawn_command(cmd)?;
+    let pid = child.process_id();
+    guard.watch(pid, true, None);
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader()?;
     let writer = pair.master.take_writer()?;
     let killer = child.clone_killer();
-    let pid = child.process_id();
     let (out_tx, out_rx) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
@@ -148,6 +153,7 @@ pub fn spawn(
     let (exit_tx, exit_rx) = oneshot::channel();
     std::thread::spawn(move || {
         let code = child.wait().ok().map(|s| s.exit_code() as i32);
+        guard.release();
         let _ = exit_tx.send(code);
     });
     Ok((
@@ -273,5 +279,99 @@ mod group {
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
         assert!(!alive(), "the program's own process went with it");
+    }
+}
+
+/// The app killed (no handler, no quit) ends the program its Run started
+/// (40.0: left running). Linux: the program ignores the hangup its
+/// terminal's end sends, and the guard ends it, as `sonde run`'s does.
+/// Windows: no guard; its pseudo-console closes with the app and ends what
+/// is attached to it (D-677: no Job Object, the workspace has no `unsafe`).
+#[cfg(all(test, any(target_os = "linux", windows)))]
+mod guarded {
+    const RECORDER: &str = "SONDE_TEST_RECORDER";
+
+    /// A program that would outlive its terminal but for its end: it
+    /// writes its process id to `pid` in its folder.
+    #[cfg(target_os = "linux")]
+    const PROGRAM: &str = "trap '' HUP INT; sleep 300 & echo $! > pid; wait";
+    #[cfg(windows)]
+    const PROGRAM: &str = "powershell -NoProfile -NonInteractive -Command Set-Content -Path pid -Value $PID; Start-Sleep -Seconds 300";
+
+    /// The process `pid` is gone (Linux: a zombie of a dead parent is).
+    #[cfg(target_os = "linux")]
+    fn gone(pid: u32) -> bool {
+        !std::path::Path::new(&format!("/proc/{pid}")).exists()
+            || std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|s| s.contains(") Z "))
+    }
+
+    #[cfg(windows)]
+    fn gone(pid: u32) -> bool {
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .expect("tasklist");
+        !String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+    }
+
+    #[tokio::test]
+    async fn a_program_ends_with_the_app_killed() {
+        // the app: starts the program in the folder given, then waits to
+        // be killed
+        if let Ok(dir) = std::env::var(RECORDER) {
+            let (mut out, _exit, mut running) =
+                super::spawn(PROGRAM, Some(dir.as_str()), &[], &[], 80, 24).unwrap();
+            // answers where the cursor is, as the app's Run does: Windows'
+            // pseudo-console asks before its program runs, and waits
+            let mut seen = Vec::new();
+            while let Some(b) = out.recv().await {
+                seen.extend_from_slice(&b);
+                if seen.windows(4).any(|w| w == b"\x1b[6n") {
+                    seen.clear();
+                    running.write(b"\x1b[1;1R");
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("pid");
+        let mut app = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "run::guarded::a_program_ends_with_the_app_killed",
+                "--nocapture",
+            ])
+            .env(RECORDER, dir.path())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let waited = std::time::Instant::now();
+        let pid = loop {
+            // (PowerShell's Set-Content may write a byte-order mark)
+            if let Some(p) = std::fs::read_to_string(&pidfile).ok().and_then(|p| {
+                p.trim_matches(|c: char| !c.is_ascii_digit())
+                    .parse::<u32>()
+                    .ok()
+            }) {
+                break p;
+            }
+            assert!(waited.elapsed().as_secs() < 60, "the program never started");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        assert!(!gone(pid), "the program runs");
+        app.kill().unwrap();
+        app.wait().unwrap();
+        let waited = std::time::Instant::now();
+        while !gone(pid) {
+            assert!(
+                waited.elapsed().as_secs() < 15,
+                "the program outlived the app"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
 }

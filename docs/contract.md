@@ -136,6 +136,14 @@ Within a major:
   - `runs prune --keep N` keeps each program's newest N by when the file was written, not the newest N in all.
   - `run --verdict` and `since.verdict`: `obs.pool` new or fixed moves no verdict.
   - `endpoints test -f json`: `identityNote` is null once the test failed (STS is not asked).
+- **40.0**:
+  - `limit.kind` of a run whose requests queued at the client's most but whose pool more at once did not help (`atOnce`
+    `flat`, a larger pool than the run before's no faster, or the run before's said so) is `firstByte`, the store's
+    limit, with `atOnce` kept as evidence; 39.0 said `concurrency` and then that the store was the limit.
+    `concurrency` is only a run offered a larger pool (`obs.pool`). A reading fixed, in a major.
+  - A trial's read made several times whose call the SDK gave up on (numbered attempts ending in error, fewer answers
+    than the clean run) is given up, the scenario `degraded`, not `survived`; the SDK's own next attempt is a retry,
+    not read again later.
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

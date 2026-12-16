@@ -18,7 +18,7 @@ services:
     image: quay.io/ceph/ceph:v20.2.5@sha256:4337ac8ac81d40df136e5eac92ca53bb52360a5e039f3d1f7935e729eb5ef42c
     entrypoint: ["/demo.sh"]
     volumes: ["./ceph/demo.sh:/demo.sh:ro"]
-    environment:
+    environment: &ceph-env
       MON_IP: 172.31.0.10
       CEPH_PUBLIC_NETWORK: 172.31.0.0/24
       CEPH_DEMO_UID: sonde
@@ -30,6 +30,21 @@ services:
         ipv4_address: 172.31.0.10
     ports: ["7480:7480"]
     profiles: ["ceph", "all"]
+  ceph21:
+    # Ceph 21.2 beside 20.2, the same one-node cluster on :7481: what a store a release ahead answers, its verdicts
+    # held under its own name (they are not 20.2's: most single-part checksums pass on 21.2). Each keeps to its major
+    # (Dependabot moves patches; a new major is added beside the last by hand, as this one was)
+    image: quay.io/ceph/ceph:v21.2.0@sha256:c9e6ed4ac3fcf67b28f38358bb9619dee4d1dfb96ddd4b9b583eee316a15f04d
+    entrypoint: ["/demo.sh"]
+    volumes: ["./ceph/demo.sh:/demo.sh:ro"]
+    environment:
+      <<: *ceph-env
+      MON_IP: 172.31.0.11
+    networks:
+      s3:
+        ipv4_address: 172.31.0.11
+    ports: ["7481:7480"]
+    profiles: ["ceph21", "all"]
   rustfs:
     image: rustfs/rustfs:1.0.7
     environment:

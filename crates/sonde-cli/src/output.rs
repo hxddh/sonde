@@ -311,8 +311,95 @@ pub fn lowercase_first(s: &str) -> String {
     }
 }
 
+/// A path as a person types it here: from this folder when it is under
+/// it, else from home (`~/…`), else from a folder or two up, else whole (40.0: `sonde runs` listed `-o`
+/// runs by their whole path, 200 columns wide). Text only: JSON keeps it
+/// whole.
+pub fn path_said(path: &std::path::Path) -> String {
+    let here = std::env::current_dir()
+        .ok()
+        .map(|h| h.canonicalize().unwrap_or(h));
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from);
+    path_from(path, here.as_deref(), home.as_deref())
+}
+
+fn path_from(
+    path: &std::path::Path,
+    here: Option<&std::path::Path>,
+    home: Option<&std::path::Path>,
+) -> String {
+    let under = |base: Option<&std::path::Path>| {
+        base.filter(|b| b.is_absolute() && b.parent().is_some())
+            .and_then(|b| path.strip_prefix(b).ok())
+            .filter(|rest| !rest.as_os_str().is_empty())
+    };
+    if let Some(rest) = under(here) {
+        return rest.display().to_string();
+    }
+    if let Some(rest) = under(home) {
+        return format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display());
+    }
+    // a folder or two up from here, below a folder of two names or more
+    // (`../wd/r.sonde`, never `../../../tmp/…`)
+    if let Some(here) = here.filter(|h| h.is_absolute()) {
+        for (ups, base) in here.ancestors().enumerate().take(3).skip(1) {
+            if base
+                .components()
+                .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                .count()
+                >= 2
+                && let Ok(rest) = path.strip_prefix(base)
+            {
+                let up = format!("..{}", std::path::MAIN_SEPARATOR).repeat(ups);
+                return format!("{up}{}", rest.display());
+            }
+        }
+    }
+    path.display().to_string()
+}
+
 #[cfg(test)]
 mod tests {
+    /// 40.0: `-o` runs listed from this folder, else from home, else whole;
+    /// never the folder itself as nothing, nor `/` taken as home.
+    #[test]
+    fn a_path_is_said_from_here_else_from_home() {
+        use std::path::Path;
+        // absolute on both: `C:/…` on Windows, said back with `/`
+        let abs = |s: &str| format!("{}{s}", if cfg!(windows) { "C:" } else { "" });
+        let p = abs("/home/u/work/etl/runs/a.sonde");
+        let said = |here: &str, home: &str| {
+            let (here, home) = (abs(here), abs(home));
+            super::path_from(
+                Path::new(&p),
+                Some(Path::new(&here)),
+                Some(Path::new(&home)),
+            )
+            .replace('\\', "/")
+            .replace("C:/", "/")
+        };
+        assert_eq!(said("/home/u/work/etl", "/home/u"), "runs/a.sonde");
+        assert_eq!(said("/tmp", "/home/u"), "~/work/etl/runs/a.sonde");
+        assert_eq!(said("/home/u/work/web", "/root"), "../etl/runs/a.sonde");
+        assert_eq!(
+            said("/home/u/work/web/x", "/root"),
+            "../../etl/runs/a.sonde"
+        );
+        assert_eq!(
+            said("/home/u/play/x", "/root"),
+            "../../work/etl/runs/a.sonde"
+        );
+        assert_eq!(
+            said("/home/v/a/b", "/root"),
+            "/home/u/work/etl/runs/a.sonde"
+        );
+        assert_eq!(said("/home/x", "/root"), "/home/u/work/etl/runs/a.sonde");
+        assert_eq!(said("/tmp", "/root"), "/home/u/work/etl/runs/a.sonde");
+        assert_eq!(said("/", "/"), "/home/u/work/etl/runs/a.sonde");
+    }
+
     /// 27.0 wrote a key's DEL and U+202E as `\x7f` and `\u{202e}`: no JSON.
     #[test]
     fn json_escapes_what_a_terminal_acts_on_as_json_does() {

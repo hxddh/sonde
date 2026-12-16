@@ -1,0 +1,62 @@
+name: CI rerun
+
+# The nightly's one rerun (docs/dev/packaging.md#ci). A macOS job GitHub never gives a runner ("not acquired",
+# about 30 minutes queued, then cancelled: 2026-12-09 to 15) is no red of sonde's, but it fails `decisive` and the
+# night. When the nightly's first attempt ends red and every job not green is a macOS job cancelled before any runner
+# took it (`decisive` aside: it is red because they are), its failed and cancelled jobs are run again, once, and
+# `decisive` with them. Anything else red (a failure, a timeout, a job cancelled on its runner, a Linux or Windows
+# job) leaves the night red as it is, and so does a second attempt cancelled again: this reruns attempt 1 alone.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    if: >-
+      ${{ github.event.workflow_run.event == 'schedule' && github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.conclusion != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Rerun the nightly's macOS jobs GitHub gave no runner, once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          # each job of attempt 1 not green: its name, its conclusion, and whether it is a macOS job no runner took
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/1/jobs?per_page=100" --jq '.jobs[]
+            | select(.name != "decisive" and .conclusion != "success" and .conclusion != "skipped")
+            | [.name, .conclusion,
+               (.conclusion == "cancelled" and ((.runner_name // "") == "")
+                and any(.labels[]; startswith("macos")))] | @tsv' > red.tsv
+          {
+            echo "### The nightly's one rerun"
+            echo
+            echo "[CI run $RUN]($URL), attempt 1. Rerun once when every job not green but \`decisive\` is a macOS job"
+            echo "cancelled before any runner took it; anything else red keeps the night red."
+            echo
+            echo "| Job | Conclusion | No runner, macOS |"
+            echo "|---|---|---|"
+            while IFS=$'\t' read -r name conclusion norunner; do
+              echo "| $name | $conclusion | $norunner |"
+            done < red.tsv
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -s red.tsv ]; then
+            echo "Not rerun: no job but \`decisive\` is red (the run's own red is to be read there)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if cut -f3 red.tsv | grep -qv '^true$'; then
+            echo "Not rerun: a job is red for another reason than a macOS runner GitHub never gave." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs" > /dev/null
+          echo "Rerun: $(wc -l < red.tsv) macOS job(s) and \`decisive\`, as attempt 2 of the same run (not rerun again)." >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Nightly rerun::$(cut -f1 red.tsv | paste -sd, -) had no macOS runner: run $RUN rerun once"

@@ -4,7 +4,6 @@
 import { effect, platform, Text, View } from "nsh";
 import { currentWindow, Window } from "nsh/desktop";
 import { t } from "../i18n";
-import { laidOutAtOwnSize } from "../ui/windows";
 import { sectionLabel } from "../labels";
 import { SETTINGS_TABS, type SettingsTab, settingsTab } from "../store";
 import { Icon, type IconName } from "../ui/icon";
@@ -49,7 +48,7 @@ export function openSettingsWindow() {
     open.focus();
     return;
   }
-  const opened = Window.open(
+  Window.open(
     () => {
       // a Mac's settings window is named by the pane it shows ("General", "Endpoints"), as its Window menu lists it
       if (platform.os === "macos") {
@@ -65,5 +64,4 @@ export function openSettingsWindow() {
     },
     { id: "settings", title: t("nav.settings"), defaultSize: { width: 780, height: 680 }, minSize: { width: 620, height: 480 }, restoreBounds: true },
   );
-  laidOutAtOwnSize(opened);
 }
