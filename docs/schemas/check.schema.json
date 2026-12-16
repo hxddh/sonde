@@ -472,7 +472,7 @@
         },
         "retryAfterEarly": {
           "type": "integer",
-          "description": "Retries sent sooner than their answer's `x-amz-retry-after` asked, within one sender. Absent when none (38.0)."
+          "description": "Retries sent sooner than their answer's `x-amz-retry-after` asked, within one sender, by an SDK that waits as asked (botocore's standard and adaptive modes). Absent when none (38.0)."
         },
         "requests": {
           "type": "integer",

@@ -138,7 +138,7 @@ repeatable; duplicates run once.
 | **read again later** | failed polled reads answered later |
 | **after … to …** | shortest and longest wait from failure to retry, single sender only. *Jittered* / *in step* compared among waits before the same attempt number (1 s, 2 s, 4 s is in step); needs four waits; under 50 ms: *too short to tell jitter* |
 | **(standard retry mode)** | the mode the SDK's user agent says (`cfg/retry-mode#…`); JSON `retryMode` |
-| **N retries sent sooner than the 500 ms the store asked for** | each 503 SlowDown and 429 sonde answers carries `x-amz-retry-after: 500`; retries within one sender that waited less. Said, not held against the program; JSON `retryAfterMs`, `retryAfterEarly` |
+| **N retries sent sooner than the 500 ms the store asked for** | each 503 SlowDown and 429 sonde answers carries `x-amz-retry-after: 500`; retries within one sender that waited less, of an SDK that waits as asked (botocore's standard and adaptive modes; Go v2, JS v3 and Java v2 do not, and are not said). Said, not held against the program; JSON `retryAfterMs`, `retryAfterEarly` |
 | **none a retry is owed for** | non-retryable fault, or no clean-run answer; the verdict is the exit's and state's |
 | **N delayed · took … (the clean run …)** | `slow`: wall time against the clean run's |
 | **× the requests** | against the clean run |

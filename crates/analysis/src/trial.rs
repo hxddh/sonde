@@ -381,6 +381,19 @@ fn retry_mode_in(run: &[Record]) -> Option<String> {
     n.into_iter().rev().max_by_key(|(_, k)| *k).map(|(m, _)| m)
 }
 
+/// Whether the SDK that sent `r` waits as a failure's `x-amz-retry-after`
+/// asks: botocore's (boto3's, the AWS CLI's) standard and adaptive retries
+/// do (`retries/standard.py`); its legacy mode, Go v2, JS v3 and Java v2
+/// do not.
+fn honours_retry_after(r: &Record) -> bool {
+    let botocore = sonde_proxy::callers::sdk(r).is_some_and(|s| {
+        ["boto3 ", "botocore ", "aws-cli "]
+            .iter()
+            .any(|p| s.starts_with(p))
+    });
+    botocore && sonde_proxy::callers::retry_mode_of(r).as_deref() != Some("legacy")
+}
+
 fn is_zero(n: &usize) -> bool {
     *n == 0
 }
@@ -926,7 +939,7 @@ pub fn judge(
     // (which attempt the wait came before, the wait)
     let mut waits: Vec<(u32, f64)> = Vec::new();
     // (the wait a failure's answer asked for, the wait before its retry)
-    let mut asked_waits: Vec<(u64, f64)> = Vec::new();
+    let mut asked_waits: Vec<(u64, f64, bool)> = Vec::new();
     // each owed failure: sent again (None), or given up after this many
     // attempts in a row ([`stopped`])
     let mut outcomes: Vec<(&Record, Option<u32>)> = Vec::new();
@@ -965,7 +978,7 @@ pub fn judge(
                 if let Some(ms) =
                     response_header(r, "x-amz-retry-after").and_then(|v| v.parse().ok())
                 {
-                    asked_waits.push((ms, waited));
+                    asked_waits.push((ms, waited, honours_retry_after(r)));
                 }
             }
         };
@@ -1345,11 +1358,13 @@ pub fn judge(
     let jitter_too_short = jitter_too_short && jitter.is_none();
     let retry_mode = retry_mode_in(run);
     let stopped = stopped(&outcomes);
-    let retry_after_ms = asked_waits.iter().map(|(a, _)| *a).max();
-    // sooner than asked by more than the machine's timing
+    let retry_after_ms = asked_waits.iter().map(|(a, _, _)| *a).max();
+    // sooner than asked by more than the machine's timing, by an SDK that
+    // says it waits as asked: of another, the wait is sonde's to ask, not
+    // the program's defect (38.0's review)
     let retry_after_early = asked_waits
         .iter()
-        .filter(|(a, w)| *w < *a as f64 * 0.9)
+        .filter(|(a, w, honours)| *honours && *w < *a as f64 * 0.9)
         .count();
     // a stall: a request held before its first byte. Cut short, it was
     // given up on (its record says so, or another attempt at it began while
@@ -3319,12 +3334,23 @@ mod tests {
                 .push(Header::new("x-amz-retry-after", "500"));
             r
         };
-        let run = vec![
+        let run: Vec<Record> = vec![
             asked(fault(put(1, 0, "a", 503), "slowdown")),
             put(2, 105, "a", 200),
             asked(fault(put(3, 1000, "b", 503), "slowdown")),
             put(4, 1600, "b", 200),
         ];
+        // an SDK that does not say it waits as asked (Go v2, JS v3, Java
+        // v2): the wait asked is said, a retry sooner is not its defect
+        // (38.0's review)
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!((t.retry_after_ms, t.retry_after_early), (Some(500), 0));
+        assert!(!t.line().contains("sooner than"), "{}", t.line());
+        let legacy: Vec<Record> = run.iter().cloned().map(|r| boto(r, "legacy")).collect();
+        let t = judge(&slowdown(), &clean, 0, &legacy, 0);
+        assert_eq!(t.retry_after_early, 0);
+        // botocore's standard mode waits as asked: one sooner is said
+        let run: Vec<Record> = run.into_iter().map(|r| boto(r, "standard")).collect();
         let t = judge(&slowdown(), &clean, 0, &run, 0);
         assert_eq!((t.retry_after_ms, t.retry_after_early), (Some(500), 1));
         assert_eq!(t.standing, Standing::Survived, "said, not held against it");
