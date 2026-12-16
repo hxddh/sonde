@@ -123,18 +123,15 @@ pub struct Tried {
     pub offered: bool,
 }
 
-/// [`Tried`] of a run analysed: none unless its limit is `concurrency`.
-/// `ms` is filled where the run's compared time is known.
+/// [`Tried`] of a run analysed: none unless its requests queued for the
+/// client's pool ([`crate::depth::Limit::queued_at`]: `concurrency`, or the
+/// store's limit a larger pool was read not to help). `ms` is filled where
+/// the run's compared time is known.
 pub fn tried(
     limit: Option<&crate::depth::Limit>,
     found: &[crate::episode::Observation],
 ) -> Option<Tried> {
-    let l = limit.filter(|l| l.kind == "concurrency")?;
-    let at_once = l
-        .phrases
-        .first()
-        .and_then(|ph| ph.args.get("k"))
-        .and_then(|k| k.to_string().parse().ok())?;
+    let at_once = limit?.queued_at?;
     Some(Tried {
         at_once,
         ms: 0.0,
@@ -702,6 +699,7 @@ mod tests {
             }),
             fixes,
             queued_ms: 600.0,
+            queued_at: Some(16),
         }
     }
 

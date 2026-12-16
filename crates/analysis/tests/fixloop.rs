@@ -3019,7 +3019,19 @@ fn a_larger_pool_no_faster_is_the_stores_limit_and_held() {
         sonde_analysis::index::set(&path, sonde_analysis::index::Change::Exit(0));
         let a = sonde_analysis::view::Analysis::of_records(&header, &rs, &RequestPrices::default());
         let l = a.limit.clone().expect("a limit");
-        assert_eq!(l.kind, "concurrency", "{minute}: {}", l.text);
+        // queued for the pool each time; the client's limit only where a
+        // larger pool is offered, the store's after (40.0: one verdict)
+        let kind = if minute == 1 {
+            "concurrency"
+        } else {
+            "firstByte"
+        };
+        assert_eq!(l.kind, kind, "{minute}: {}", l.text);
+        assert!(
+            minute == 1 || !l.text.contains("client's concurrency"),
+            "{minute}: {}",
+            l.text
+        );
         let pool = a.observations.iter().any(|o| o.kind == "obs.pool");
         said.push((pool, l.fixes.is_empty(), l.text.clone()));
         a.since_last(dir.path(), &path, &header, &rs, &prices);

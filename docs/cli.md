@@ -165,7 +165,7 @@ endpoint (default: `--url`, or the only one configured) under a prefix of its ow
 
 ### sonde runs
 
-`sonde runs [-f json]` lists runs newest first, `-o` ones by path (never pruned). Columns: the program (name, else
+`sonde runs [-f json]` lists runs newest first, `-o` ones by path, from this folder, `~` or a folder or two up (whole in JSON; never pruned). Columns: the program (name, else
 command, cut in the middle); the client from its user agents (`boto3`, `Lance`, `Iceberg (pyiceberg)`; two when each sent a tenth); requests; duration;
 errors; exit code (blank when unknown: `run --listen`, a replay, an import; `incomplete` for a run that did not end
 whole: [why](recording.md#a-runs-file)); worst trial verdict.
@@ -524,7 +524,9 @@ request's [attributed](#findings) part at its first byte: the program's own (not
 bytes, transfer, throttled, other failures.
 
 - First bytes over many requests about one at a time (under 1.5 in flight): `roundTrips`. With the client at its
-  most in flight (4+) half its waiting or more: `concurrency`.
+  most in flight (4+) half its waiting or more: `concurrency`, when a larger pool is offered; else (more at once read
+  not to help) the store's, `firstByte` with its `atOnce` (40.0: one verdict, not both).
+- Every request failed: why, in place of the limit (the store never reached, the keys refused, no bucket, the codes).
 - `concurrency` (38.0) says whether more at once got more done (`limit.atOnce`, the app's *More at once, more
   done?* read over 6+ slices): `rises` (a larger pool should finish sooner), `flat` (from about `from` at once
   requests held near `rate` a second: the store or the network, no fix), `narrow` (about as many throughout: too

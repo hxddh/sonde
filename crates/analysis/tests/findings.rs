@@ -1296,6 +1296,26 @@ fn a_run_whose_every_request_failed_says_why() {
     let a = Analysis::of_records(&h, &lost, &Default::default());
     let text = a.limit.as_ref().map_or("", |l| l.text.as_str());
     assert!(!text.contains("every request failed"), "{text}");
+    assert_eq!(a.limit.as_ref().and_then(|l| l.failed()), None);
+    // what the CLI says in place of the limit: the failure, the demo's
+    // buckets after it
+    h.endpoint = "demo".into();
+    let a = Analysis::of_records(&h, &recs, &Default::default());
+    let f = a.limit.as_ref().and_then(|l| l.failed()).expect("failed");
+    let keys: Vec<&str> = f.iter().map(|p| p.key).collect();
+    assert_eq!(keys, ["limit.noBucket", "limit.demoBuckets"]);
+    // eval40 G7: an invalid name beside NoSuchBucket is not "no bucket":
+    // its codes are said
+    h.endpoint = "moto".into();
+    let mut mixed = recs.clone();
+    mixed[0].status = Some(400);
+    mixed[0].rare_mut().error_body = Some("<Error><Code>InvalidBucketName</Code></Error>".into());
+    let a = Analysis::of_records(&h, &mixed, &Default::default());
+    let text = &a.limit.as_ref().unwrap().text;
+    assert!(
+        text.contains("every request failed (InvalidBucketName, NoSuchBucket)"),
+        "{text}"
+    );
 }
 
 /// Small objects stored in Intelligent-Tiering (38.0): under 128 KiB it
@@ -1450,8 +1470,8 @@ fn every_request_failed_for_keys_sonde_refused_or_a_store_away_is_said_whole() {
     let u = a.unreachable.as_ref().expect("unreachable");
     assert_eq!(u.key, "unreachable");
     assert_eq!(
-        sonde_analysis::signals::unreachable_said(u),
-        "sonde could not reach http://127.0.0.1:5000: connection refused; `sonde endpoints test` says what is wrong"
+        sonde_analysis::signals::unreachable_said(u, &h.endpoint),
+        "sonde could not reach http://127.0.0.1:5000: connection refused; `sonde endpoints test badkey` says what is wrong"
     );
     let v = a.view("p", &h);
     assert_eq!(v["unreachable"]["key"], "unreachable");

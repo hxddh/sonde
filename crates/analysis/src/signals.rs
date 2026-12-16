@@ -350,12 +350,17 @@ pub struct Signals {
 /// answer whose body was cut: the store was reached (39.0: both said it
 /// was not).
 pub fn unreachable(records: &[Record], url: &str) -> Option<String> {
-    unreachable_phrase(records, url).map(|p| unreachable_said(&p))
+    unreachable_phrase(records, url).map(|p| unreachable_said(&p, ""))
 }
 
-/// [`unreachable_phrase`] as the CLI says it: with its next step.
-pub fn unreachable_said(p: &crate::phrase::Phrase) -> String {
-    format!("{}; `sonde endpoints test` says what is wrong", p.en())
+/// [`unreachable_phrase`] as the CLI says it: with its next step, the
+/// endpoint named where the run was of one configured (40.0: it was not).
+pub fn unreachable_said(p: &crate::phrase::Phrase, endpoint: &str) -> String {
+    let test = match endpoint {
+        "" | "adhoc" | "demo" => "sonde endpoints test".to_string(),
+        e => format!("sonde endpoints test {e}"),
+    };
+    format!("{}; `{test}` says what is wrong", p.en())
 }
 
 /// [`unreachable`]'s sentence, as a phrase: the app's run says it as its

@@ -116,7 +116,8 @@ those named; duplicates run once.
 | Case | Read as |
 |---|---|
 | A key written twice on purpose | two answers expected |
-| A polled key | a failed read answered later is *retried* if sooner than half the clean run's shortest gap between reads of it, else *read again later*; never answered after: given up (degraded) |
+| A polled key | a failed read answered later is *retried* if sooner than half the clean run's shortest gap between reads of it (or the SDK's numbered next attempt), else *read again later*; never answered after: given up (degraded) |
+| A read made several times, its call given up by the SDK (numbered attempts, the next request another call) | given up when the program got fewer answers than its clean run (40.0: three LISTs, one raised, said survived) |
 | `times = 2` | two failures then an answer: two retries; one retry then nothing: one retried, one dropped |
 | An upload restarted under a new id | the same requests, retried |
 | A request the clean run never sent | expected once |

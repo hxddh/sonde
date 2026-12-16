@@ -717,15 +717,32 @@ pub(super) fn print_summary_of(
     say(format!("\n{}", paint(&head, "1", color)));
     // a store never reached: why, and where to look, before anything else
     if let Some(why) = &a.unreachable {
-        let why = sonde_analysis::signals::unreachable_said(why);
+        let why = sonde_analysis::signals::unreachable_said(why, &header.endpoint);
         say(format!("  {}", paint(&why, "33", color)));
     }
     if says == Says::Head {
         return;
     }
+    // every request failed: why, in place of what limits it, as the app's
+    // head says it (40.0: "limited by your program's own work" of a store
+    // never reached); the store never reached is said above
+    let failed = a.limit.as_ref().and_then(|l| l.failed());
+    let unreached = a
+        .unreachable
+        .as_ref()
+        .is_some_and(|u| u.key == "unreachable");
+    if let Some(f) = failed.as_ref().filter(|_| !unreached) {
+        let why = sonde_analysis::phrase::en(f);
+        let why = why.trim_start_matches([' ', '·']);
+        say(format!("  {}", paint(why, "33", color)));
+    }
     // what limits it, first: the one thing most of its time went to (a run
     // timed to the second says why it cannot tell on its time line, below)
-    if let Some(l) = a.limit.as_ref().filter(|l| l.why != Some("untimed")) {
+    if let Some(l) = a
+        .limit
+        .as_ref()
+        .filter(|l| l.why != Some("untimed") && failed.is_none() && !unreached)
+    {
         // (the demo store's caveat goes with the time line, or here without it)
         let caveat = match (&a.time, time) {
             (Some(t), None) if t.indicative => {

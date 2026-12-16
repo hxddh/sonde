@@ -353,17 +353,52 @@ pub struct Limit {
     pub basis: &'static str,
     pub phrases: Vec<Phrase>,
     pub text: String,
-    /// `concurrency`: whether more at once got more done (38.0).
+    /// Queued for the client's pool (`concurrency`, or the store's limit
+    /// a larger pool was read not to help, 40.0): whether more at once got
+    /// more done (38.0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at_once: Option<crate::pool::AtOnce>,
     /// `concurrency`, unless more at once did not get more done: the
     /// client's settings that keep more in flight (38.0).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fixes: Vec<crate::fixes::Fix>,
-    /// `concurrency`: the time with the client at its most in flight (nine
+    /// Queued: the time with the client at its most in flight (nine
     /// tenths of its peak): what a larger pool works on.
     #[serde(skip)]
     pub queued_ms: f64,
+    /// The client's most at once, when its requests queued for its pool:
+    /// `concurrency`, or the store's limit when a larger pool was read not
+    /// to help (40.0). What [`crate::pool::tried`] keeps for the next run.
+    #[serde(skip)]
+    pub queued_at: Option<usize>,
+}
+
+/// The phrases of [`all_failed`]: why every request of a run failed.
+const FAILED: [&str; 4] = [
+    "limit.refused",
+    "limit.keysRefused",
+    "limit.noBucket",
+    "limit.allFailed",
+];
+
+impl Limit {
+    /// Why every request of the run failed, as the limit says it (the keys
+    /// refused, sonde's refusal, the bucket not there, the store's codes),
+    /// with what follows it (the demo's buckets): said in place of what
+    /// limits it, as the app's head does (40.0: the CLI said "limited by
+    /// your program's own work" of a run whose every request failed). None
+    /// when some request went through.
+    pub fn failed(&self) -> Option<Vec<Phrase>> {
+        let at = self.phrases.iter().position(|p| FAILED.contains(&p.key))?;
+        Some(
+            self.phrases[at..]
+                .iter()
+                .enumerate()
+                .filter(|(i, p)| *i == 0 || p.key == "limit.demoBuckets")
+                .map(|(_, p)| p.clone())
+                .collect(),
+        )
+    }
 }
 
 /// A request throttled by the store (or by a trial's fault in its place:
@@ -420,6 +455,7 @@ pub(crate) fn limit(
             at_once: None,
             fixes: Vec::new(),
             queued_ms: 0.0,
+            queued_at: None,
         });
     };
     let mut parts = Parts {
@@ -462,6 +498,9 @@ pub(crate) fn limit(
     let mut kind = top;
     let mut at_once = None;
     let mut queued_ms = 0.0;
+    // the client's most at once, its requests queued for its pool
+    let mut queued_at = None;
+    let mut judged = None;
     let mut phrase = match top {
         "program" => p("limit.program", &[("pct", pct(ms)), ("time", time(ms))]),
         "transfer" => {
@@ -484,15 +523,23 @@ pub(crate) fn limit(
         "failed" => p("limit.failed", &[("pct", pct(ms)), ("time", time(ms))]),
         _ => {
             let median = time(profile.p50_ms);
+            // the store's own time: when the first byte came, or not recorded
+            let store = |median: String| {
+                if unsplit * 2.0 > ms {
+                    p("limit.store", &[("pct", pct(ms)), ("median", median)])
+                } else {
+                    p("limit.firstByte", &[("pct", pct(ms)), ("median", median)])
+                }
+            };
             let peak = profile.peak_in_flight as i64;
             let full = (peak - peak / 10).max(4);
             // a run before offered a larger pool: held down to half (39.0)
             let held = header.pool_before.as_ref().is_some_and(|b| b.offered);
-            let queued_at = if held { QUEUED / 2.0 } else { QUEUED };
+            let queued_share = if held { QUEUED / 2.0 } else { QUEUED };
             let mut queued = || {
                 peak >= 4 && profile.waiting_ms > 0.0 && {
                     queued_ms = at_least_ms(records, orders, full);
-                    queued_ms >= queued_at * profile.waiting_ms
+                    queued_ms >= queued_share * profile.waiting_ms
                 }
             };
             if n >= crate::signals::FEW && profile.mean_in_flight < ONE_AT_A_TIME {
@@ -507,20 +554,35 @@ pub(crate) fn limit(
                     ],
                 )
             } else if queued() {
-                kind = "concurrency";
+                // queued for the client's pool: its limit only when a larger
+                // pool is offered; more at once read not to help, or a larger
+                // pool made no faster, is the store's (40.0: "limited by the
+                // client's concurrency" and "the store is the limit" in one line)
                 at_once = crate::pool::at_once(profile);
-                p(
-                    "limit.concurrency",
-                    &[
-                        ("pct", pct(ms)),
-                        ("k", profile.peak_in_flight.to_string()),
-                        ("median", median),
-                    ],
-                )
-            } else if unsplit * 2.0 > ms {
-                p("limit.store", &[("pct", pct(ms)), ("median", median)])
+                queued_at = Some(profile.peak_in_flight);
+                let now_ms = crate::run::compared_ms(header, records).unwrap_or(profile.wall_ms);
+                let j = crate::pool::judged(
+                    at_once.as_ref(),
+                    profile.peak_in_flight,
+                    now_ms,
+                    header.pool_before.as_ref(),
+                );
+                judged = Some(j);
+                if j == crate::pool::Judged::Offer {
+                    kind = "concurrency";
+                    p(
+                        "limit.concurrency",
+                        &[
+                            ("pct", pct(ms)),
+                            ("k", profile.peak_in_flight.to_string()),
+                            ("median", median),
+                        ],
+                    )
+                } else {
+                    store(median)
+                }
             } else {
-                p("limit.firstByte", &[("pct", pct(ms)), ("median", median)])
+                store(median)
             }
         }
     };
@@ -531,44 +593,43 @@ pub(crate) fn limit(
     let mut phrases = vec![phrase];
     // queued for the client's pool: whether more at once got more done,
     // and a larger pool than the run before's did
-    let judged = (kind == "concurrency").then(|| {
-        let now_ms = crate::run::compared_ms(header, records).unwrap_or(profile.wall_ms);
-        crate::pool::judged(
-            at_once.as_ref(),
-            profile.peak_in_flight,
-            now_ms,
-            header.pool_before.as_ref(),
-        )
-    });
     let fixes = match judged {
         Some(crate::pool::Judged::Offer) => {
             crate::pool::fixes(records, at_once.as_ref(), profile.peak_in_flight)
         }
         _ => Vec::new(),
     };
-    if let Some(crate::pool::Judged::Store { at_once: was, ms }) = judged {
-        phrases.push(p(
+    // 16, 4.5: a tenth only under ten
+    let at = |v: Option<f64>| match v.unwrap_or(0.0) {
+        v if v >= 10.0 => sonde_fmt::count(v.round() as u64),
+        v => sonde_fmt::to_fixed(v, 1).trim_end_matches(".0").to_string(),
+    };
+    match (judged, at_once.as_ref()) {
+        _ if kind == "unknown" => {}
+        (Some(crate::pool::Judged::Store { at_once: was, ms }), _) => phrases.push(p(
             "limit.atOnce.store",
             &[
                 ("was", was.to_string()),
                 ("n", profile.peak_in_flight.to_string()),
                 ("before", time(ms)),
             ],
-        ));
-    } else if let Some(a) = at_once.as_ref().filter(|_| kind == "concurrency") {
-        // 16, 4.5: a tenth only under ten
-        let at = |v: Option<f64>| match v.unwrap_or(0.0) {
-            v if v >= 10.0 => sonde_fmt::count(v.round() as u64),
-            v => sonde_fmt::to_fixed(v, 1).trim_end_matches(".0").to_string(),
-        };
-        phrases.push(match a.reading {
-            "rises" => p("limit.atOnce.rises", &[]),
-            "flat" => p(
-                "limit.atOnce.flat",
-                &[("n", at(a.from)), ("rate", at(a.rate))],
-            ),
-            _ => p("limit.atOnce.narrow", &[("n", at(a.from))]),
-        });
+        )),
+        (Some(_), Some(a)) if a.reading == "rises" => phrases.push(p("limit.atOnce.rises", &[])),
+        (Some(_), Some(a)) if a.reading == "flat" => phrases.push(p(
+            "limit.atOnce.flat",
+            &[("n", at(a.from)), ("rate", at(a.rate))],
+        )),
+        // held: the run before's said more at once would not help
+        (Some(crate::pool::Judged::Not), a) => phrases.push(p(
+            "limit.atOnce.held",
+            &[(
+                "n",
+                at(a.and_then(|a| a.from)
+                    .or(Some(profile.peak_in_flight as f64))),
+            )],
+        )),
+        (Some(_), Some(a)) => phrases.push(p("limit.atOnce.narrow", &[("n", at(a.from))])),
+        _ => {}
     }
     // no one limit: the next is said beside it
     let (next, next_ms) = ranked[1];
@@ -608,13 +669,14 @@ pub(crate) fn limit(
         basis: DERIVED,
         text: crate::phrase::en(&phrases),
         phrases,
-        at_once: at_once.filter(|_| kind == "concurrency"),
+        at_once: at_once.filter(|_| kind != "unknown"),
         fixes,
-        queued_ms: if kind == "concurrency" {
-            round(queued_ms)
-        } else {
+        queued_ms: if kind == "unknown" || queued_at.is_none() {
             0.0
+        } else {
+            round(queued_ms)
         },
+        queued_at: queued_at.filter(|_| kind != "unknown"),
     })
 }
 
@@ -716,7 +778,9 @@ fn all_failed(records: &[Record], header: &crate::run::RunHeader) -> Vec<Phrase>
                 ("endpoint", header.endpoint.clone()),
             ],
         ));
-    } else if !missing.is_empty() {
+    } else if !missing.is_empty() && codes.iter().all(|c| c == "NoSuchBucket") {
+        // (no bucket only when that is every code: one whose name was
+        // invalid too is said by its codes, 40.0)
         let names: Vec<&str> = missing.into_iter().collect();
         out.push(p("limit.noBucket", &[("bucket", names.join(", "))]));
         if header.endpoint == "demo" {
@@ -1495,6 +1559,62 @@ mod tests {
             .collect();
         let one = limit_of(&one, None);
         assert!(one.at_once.is_none() && one.fixes.is_empty(), "{one:?}");
+    }
+
+    /// Waves of 4, 8 and 16 at once, each slower as more are in flight:
+    /// the client at its most, and more at once got no more done.
+    fn flat_waves() -> Vec<Record> {
+        let (mut out, mut at, mut id) = (Vec::new(), 0i64, 0u64);
+        for (k, waves) in [(4u64, 20), (8, 20), (16, 60)] {
+            let ms = 12.5 * k as f64;
+            for _ in 0..waves {
+                for _ in 0..k {
+                    id += 1;
+                    out.push(rec(id, at, ms, Some(ms * 0.9)));
+                }
+                at += ms as i64;
+            }
+        }
+        out
+    }
+
+    /// eval40 G6: "limited by the client's concurrency … requests queue for
+    /// the client's pool · … a larger pool will not help (the store or the
+    /// network is the limit)": two verdicts in one line. More at once that
+    /// got no more done is the store's limit, as `obs.pool` reads it (none
+    /// offered), and what the pool was is kept for the next run.
+    #[test]
+    fn a_full_pool_that_more_at_once_did_not_help_is_the_stores_limit() {
+        let l = limit_of(&flat_waves(), None);
+        assert_eq!(l.kind, "firstByte", "{}", l.text);
+        assert_eq!(l.phrases[0].key, "limit.firstByte", "{}", l.text);
+        assert!(!l.text.contains("client's concurrency"), "{}", l.text);
+        assert!(l.text.contains("a larger pool will not help"), "{}", l.text);
+        assert_eq!(l.at_once.as_ref().map(|a| a.reading), Some("flat"));
+        assert!(l.fixes.is_empty(), "{l:?}");
+        let tried = crate::pool::tried(Some(&l), &[]).expect("kept for the next run");
+        assert_eq!((tried.at_once, tried.offered), (16, false));
+        // the 8 at once of a run before said not to help: held, the store's
+        let records: Vec<Record> = (0..80)
+            .map(|i| rec(i + 1, (i / 8) as i64 * 50, 50.0, Some(45.0)))
+            .collect();
+        let mut h = header();
+        h.pool_before = Some(crate::pool::Tried {
+            at_once: 8,
+            ms: 600.0,
+            offered: false,
+        });
+        let prof = profile_of(&records);
+        let s = crate::summary::summarize_run(&records, &h);
+        let waits = crate::profile::waits_ms(&records);
+        let o = Orders::of(&records);
+        let l = limit(&records, &waits, Some(&o), &prof, &s, &h).unwrap();
+        assert_eq!(l.kind, "firstByte", "{}", l.text);
+        assert!(!l.text.contains("client's concurrency"), "{}", l.text);
+        assert_eq!(l.phrases[1].key, "limit.atOnce.held", "{}", l.text);
+        assert!(l.fixes.is_empty(), "{l:?}");
+        let tried = crate::pool::tried(Some(&l), &[]).expect("held for the next run");
+        assert_eq!((tried.at_once, tried.offered), (8, false));
     }
 
     #[test]
