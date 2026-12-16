@@ -353,6 +353,29 @@ struct Under {
     made: Arc<sonde_proxy::Made>,
 }
 
+/// A program's run's header as the app's Run writes it (`policy` given):
+/// the folder it ran in, the program's name, the trial it is of, and what
+/// the program's runs before it in `runs` hold it to
+/// ([`sonde_analysis::fixloop::hold`], as `sonde run`'s).
+fn program_header(
+    mut header: RunHeader,
+    runs: &Path,
+    cwd: Option<&Path>,
+    program: Option<String>,
+    under: Option<&Under>,
+) -> RunHeader {
+    if let Some(dir) = cwd {
+        header = header.ran_in(dir);
+    }
+    header.name = program;
+    if let Some(u) = under {
+        header.scenario = Some(u.scenario.name.clone());
+        header.trial_of = Some(u.of.clone());
+    }
+    sonde_analysis::fixloop::hold(&mut header, &[runs]);
+    header
+}
+
 /// Starts a recording: a local endpoint forwarding to `endpoint`; `under`
 /// a scenario, one that fails requests as it says.
 async fn begin(
@@ -413,17 +436,15 @@ async fn begin(
     // here, beside the runs, to run it again (D-586)
     let typed = command.clone();
     let command = command.map(|c| sonde_analysis::program::scrub_command(&c));
-    let mut header = RunHeader::new(&endpoint, cfg.endpoint.as_str(), &cfg.region, command);
-    if let Some(dir) = &cwd {
-        header = header.ran_in(dir);
-    }
-    header.name = program;
+    let mut header = program_header(
+        RunHeader::new(&endpoint, cfg.endpoint.as_str(), &cfg.region, command),
+        &dir,
+        cwd.as_deref(),
+        program,
+        under.as_ref(),
+    );
     // what the program is let do, for the run to say (`sonde show`'s verify)
     header.policy = Some(policy.name().into());
-    if let Some(u) = &under {
-        header.scenario = Some(u.scenario.name.clone());
-        header.trial_of = Some(u.of.clone());
-    }
     let faults = under
         .as_ref()
         .map(|u| Arc::new(sonde_proxy::fault::Faults::new(&u.scenario)));
@@ -5493,5 +5514,160 @@ mod tests {
         );
         assert_eq!(n.get("k").as_deref(), Some("job --day 3"));
         assert_eq!(n.get("other"), None);
+    }
+}
+
+/// The app's Run holds a program's run to its runs before as `sonde run`
+/// does ([`program_header`], [`sonde_analysis::fixloop::hold`]): identical
+/// runs recorded in the app say the same, run after run (40.0: they flipped
+/// fixed and new).
+#[cfg(test)]
+mod held {
+    use super::*;
+    use reqlog::Record;
+    use sonde_analysis::fixloop::State;
+    use sonde_analysis::profile::RequestPrices;
+
+    /// A run of `job` recorded in the app `minute` minutes in, kept in
+    /// `runs` and compared as the app's `sinceLast` does: its header, what
+    /// it found and how each finding moved.
+    fn recorded(
+        runs: &Path,
+        minute: i64,
+        records: &[Record],
+    ) -> (RunHeader, Vec<String>, Vec<(String, State)>) {
+        let mut header = program_header(
+            RunHeader::new("e", "http://e", "", Some("python job.py".into())),
+            runs,
+            None,
+            Some("job".into()),
+            None,
+        );
+        header.created =
+            chrono::DateTime::from_timestamp_millis(1_700_000_000_000 + minute * 60_000).unwrap();
+        let path = runs.join(format!("run-{minute:02}.sonde"));
+        {
+            use reqlog::Sink;
+            let w = RunWriter::create(&path, &header).unwrap();
+            for r in records {
+                w.write(r);
+            }
+            w.flush().unwrap();
+        }
+        sonde_analysis::index::set(&path, sonde_analysis::index::Change::Exit(0));
+        let prices = |_: &str| RequestPrices::default();
+        let a = Analysis::of_records(&header, records, &prices(""));
+        let found = a.observations.iter().map(|o| o.kind.clone()).collect();
+        let since = a
+            .since_last(runs, &path, &header, records, &prices)
+            .expect("a run of a program");
+        let moved = since
+            .findings
+            .iter()
+            .map(|f| (f.identity.clone(), f.state))
+            .collect();
+        (header, found, moved)
+    }
+
+    fn at(id: u64, ms: f64, key: String) -> Record {
+        Record {
+            id,
+            time: chrono::DateTime::from_timestamp_millis(1_700_000_000_000 + id as i64 * 10)
+                .unwrap(),
+            method: "GET".into(),
+            kind: "GetObject".into(),
+            bucket: Some("b".into()),
+            key: Some(key.into()),
+            status: Some(200),
+            latency_ms: ms,
+            ..Default::default()
+        }
+    }
+
+    /// Keys read one after another, 8 ms each: 12 save too little to be
+    /// found, unless the run before found it.
+    fn reads(n: u64) -> Vec<Record> {
+        (1..=n).map(|i| at(i, 8.0, format!("d/{i}.json"))).collect()
+    }
+
+    #[test]
+    fn a_loop_near_its_threshold_is_held_run_to_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let serial = |found: &[String]| found.iter().any(|k| k == "obs.serial");
+        let (h1, found, _) = recorded(dir.path(), 1, &reads(20));
+        assert!(h1.held_findings.is_empty());
+        assert!(serial(&found));
+        // the same loop a little shorter: alone, not found
+        let eps = sonde_analysis::episode::episodes(&reads(12));
+        assert!(
+            !sonde_analysis::episode::observations(&reads(12), &eps)
+                .iter()
+                .any(|o| o.kind == "obs.serial")
+        );
+        // held: found, and neither fixed nor new
+        let (h2, found, moved) = recorded(dir.path(), 2, &reads(12));
+        assert_eq!(h2.held_findings.len(), 1, "{h2:?}");
+        assert!(serial(&found), "{found:?}");
+        assert!(
+            moved
+                .iter()
+                .all(|(_, s)| !matches!(s, State::Fixed | State::New)),
+            "{moved:?}"
+        );
+        let (_, found, moved) = recorded(dir.path(), 3, &reads(20));
+        assert!(serial(&found));
+        assert!(
+            moved
+                .iter()
+                .all(|(_, s)| !matches!(s, State::Fixed | State::New)),
+            "{moved:?}"
+        );
+    }
+
+    /// A run limited by its client's pool: `k` at once, `waves` times, each
+    /// request `ms`.
+    fn pooled(k: u64, waves: usize, ms: f64) -> Vec<Record> {
+        let (mut out, mut id) = (Vec::new(), 0u64);
+        for wave in 0..waves {
+            for _ in 0..k {
+                id += 1;
+                let mut r = at(id, ms, format!("k{id}"));
+                r.time = chrono::DateTime::from_timestamp_millis(
+                    1_700_000_000_000 + (wave as f64 * ms) as i64,
+                )
+                .unwrap();
+                r.first_byte_ms = Some(ms - 5.0).into();
+                r.lists_mut().request_headers.push(reqlog::Header::new(
+                    "user-agent",
+                    "Boto3/1.44.2 md/Botocore#1.44.2 Botocore/1.44.2",
+                ));
+                out.push(r);
+            }
+        }
+        out
+    }
+
+    /// 38.0's DuckDB chase, recorded in the app: a pool twice as large and
+    /// no faster is the store's limit, and the next run, as slow, holds it
+    /// (as `a_larger_pool_no_faster_is_the_stores_limit_and_held`, the CLI's).
+    #[test]
+    fn a_pool_said_not_to_help_is_held_run_to_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = |found: &[String]| found.iter().any(|k| k == "obs.pool");
+        let (h1, found, _) = recorded(dir.path(), 1, &pooled(16, 60, 50.0));
+        assert!(h1.pool_before.is_none());
+        assert!(pool(&found), "{found:?}");
+        let (h2, found, _) = recorded(dir.path(), 2, &pooled(32, 30, 100.0));
+        assert!(h2.pool_before.is_some(), "{h2:?}");
+        assert!(!pool(&found), "the store's limit: {found:?}");
+        let (h3, found, moved) = recorded(dir.path(), 3, &pooled(32, 30, 100.0));
+        assert!(h3.pool_before.is_some(), "{h3:?}");
+        assert!(!pool(&found), "held: {found:?}");
+        assert!(
+            moved
+                .iter()
+                .all(|(_, s)| !matches!(s, State::Fixed | State::New)),
+            "{moved:?}"
+        );
     }
 }

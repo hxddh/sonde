@@ -160,12 +160,6 @@ pub(super) async fn start_under(
     }
     header.tls = r.tls;
     header.policy = Some(policy.name().into());
-    // what the program's run before found of its timing alone: found again
-    // down to half its threshold (a trial's run is held to its clean run)
-    if under.is_none() {
-        (header.held_findings, header.pool_before) =
-            super::fixloop::held_of(s, &header, r.out.as_deref());
-    }
     // a run recorded again starts with no verdict of its last recording
     if under.is_none() {
         sonde_analysis::trial::remove(&path);
@@ -174,6 +168,16 @@ pub(super) async fn start_under(
         header.scenario = Some(u.scenario.name.clone());
         header.trial_of = Some(u.of.clone());
     }
+    // what the program's run before found of its timing alone (found again
+    // down to half its threshold) and offered its pool, as the app's Run
+    // reads them: from the runs folder, else the folder `-o` writes to
+    let (runs, out) = (
+        s.paths().runs(),
+        r.out.as_deref().map(sonde_analysis::fixloop::folder_of),
+    );
+    let mut folders = vec![runs.as_path()];
+    folders.extend(out.as_deref());
+    sonde_analysis::fixloop::hold(&mut header, &folders);
     // under no-delete a program may remove what it made (a trial's runs
     // share its clean run's)
     let made = of.made.clone().unwrap_or_default();
