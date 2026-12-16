@@ -86,6 +86,13 @@ pub struct RunHeader {
     pub program_start: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program_ms: Option<f64>,
+    /// The findings of the run's timing alone (requests one after another)
+    /// its program's run before had, by identity, as `sonde run` found them
+    /// when it began: each is found in this run down to half its threshold
+    /// ([`crate::episode::held_observations`]). Written once, so the run
+    /// says the same whenever it is read (38.0).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_findings: Vec<String>,
 }
 
 /// The commit a run's code was at.
@@ -175,6 +182,7 @@ impl RunHeader {
             policy: None,
             program_start: None,
             program_ms: None,
+            held_findings: Vec::new(),
         }
     }
 
@@ -1380,6 +1388,10 @@ pub fn read_by_analysis(name: &str) -> bool {
         "x-amz-version-id",
         "x-amz-delete-marker",
         "x-amz-rename-source",
+        // where an object was stored: the class asked for, or named back
+        "x-amz-storage-class",
+        // the wait a throttling answer asked for, which a trial holds a retry to
+        "x-amz-retry-after",
         // which call and attempt (D-387): what pairs a retry, as the app reads it
         CALL_HEADER,
         "amz-sdk-request",

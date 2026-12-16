@@ -1606,6 +1606,8 @@ async fn a_fault_is_answered_without_the_store_and_the_retry_goes_through() {
     let r = app.send_raw(put("k")).await.unwrap();
     assert_eq!(r.status, 503);
     assert!(r.text().contains("<Code>SlowDown</Code>"), "{}", r.text());
+    // the wait a throttled store may ask for, said and recorded
+    assert_eq!(r.header("x-amz-retry-after"), Some("500"));
     assert!(up.calls.lock().is_empty(), "the store never saw it");
     let r = app.send_raw(put("k")).await.unwrap();
     assert_eq!(r.status, 200, "{}", r.text());
@@ -1618,6 +1620,7 @@ async fn a_fault_is_answered_without_the_store_and_the_retry_goes_through() {
     assert_eq!(injected.len(), 1);
     assert_eq!(injected[0].status, Some(503));
     assert_eq!(injected[0].rare().injected.as_deref(), Some("slowdown"));
+    assert_eq!(answer_header(injected[0], "x-amz-retry-after"), Some("500"));
 }
 
 #[tokio::test]

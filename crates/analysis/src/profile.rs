@@ -2068,6 +2068,11 @@ pub struct RunChange {
     /// one with no fix between them; none with fewer than two.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noise_ms: Option<f64>,
+    /// How many runs `noise_ms` is read from (2 to 5): a band of fewer than
+    /// [`crate::fixloop::BAND_RUNS`] says worse or better of the time alone
+    /// only far past it ([`crate::fixloop::clear_ms`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noise_runs: Option<usize>,
     /// The run's wall time moved by less than `noise_ms`: what moved is
     /// not told from noise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2711,6 +2716,8 @@ pub const FINDING_KINDS: &[&str] = &[
     "obs.serial",
     "obs.connections",
     "obs.checksum",
+    // a client's pool too small (38.0: [`crate::pool::finding`])
+    "obs.pool",
     // a fault scenario the program did not survive ([`crate::trial::findings`])
     "trial",
 ];
@@ -3215,6 +3222,16 @@ impl Run {
         let reckoning =
             crate::fixes::Reckoning::of(records, &profile, !header.whole_seconds).on(header);
         crate::fixes::rank_by_saving(&mut observations, &reckoning);
+        // and diagnosed as a plan does: what fixing each is predicted to
+        // save is its share of its diagnosis's ([`crate::fixes::share_out`])
+        crate::fixes::diagnose(&mut observations, &episodes, &reckoning, None);
+        // and queued for its client's pool as a run shown is, after the
+        // rest (`crate::pool::into_plan`): the run after's is not new
+        let summary = crate::summary::summarize_run(records, header);
+        if let (_, Some((o, _))) = crate::pool::of_run(records, &reckoning, &summary, header) {
+            observations.push(o);
+        }
+        drop(summary);
         drop(reckoning);
         let traces = crate::episode::traces_of(header, records, &episodes);
         drop(episodes);
@@ -3489,6 +3506,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         sdk_changed: sdk_change(a, b),
         endpoints: None,
         noise_ms: None,
+        noise_runs: None,
         within_noise: false,
         tolerance: None,
         waiting_known: true,
@@ -3671,6 +3689,9 @@ mod tests {
             saves_cost: 0.0,
             expected: None,
             simulated: None,
+            planned: None,
+            near_threshold: false,
+            hold_only: false,
         };
         let mut two = vec![listed("b/t00/"), listed("b/t01/")];
         name_findings(&mut two, &[]);
@@ -3754,6 +3775,9 @@ mod tests {
             saves_cost: 0.0,
             expected: None,
             simulated: None,
+            planned: None,
+            near_threshold: false,
+            hold_only: false,
         };
         // a prefix near its rate, reads or writes, is a throttling of it
         // (a prefix is said near one of the two, the nearer)

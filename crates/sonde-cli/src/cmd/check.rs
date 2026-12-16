@@ -130,10 +130,16 @@ fn init_project(
         .clone()
         .unwrap_or_else(|| PathBuf::from("sonde.toml"));
     if path.exists() {
-        return Err(super::usage(format!(
-            "{} exists: edit its [check], or remove it first",
-            path.display()
-        )));
+        return Err(super::usage_hint(
+            format!(
+                "{} exists: edit its [check], or remove it first",
+                path.display()
+            ),
+            format!(
+                "edit {}'s [check]; or --config OTHER.toml writes another",
+                path.display()
+            ),
+        ));
     }
     let tolerance = sonde_analysis::program::DEFAULT_TOLERANCE * 100.0;
     // one text with the app's "Write sonde.toml…" (History)
@@ -148,7 +154,8 @@ fn init_project(
     // what `check` will say of this run against the file: a program's
     // baseline set before may be below it
     let over = over_baseline(checked, base, &init.text, tolerance);
-    let (max_requests, known, wrong) = (init.max_requests, init.known, init.wrong);
+    let (max_requests, max_errors, known, wrong) =
+        (init.max_requests, init.max_errors, init.known, init.wrong);
     std::fs::write(&path, &init.text)?;
     // the program's own command, and the store it ran against as the run
     // said it (`-e NAME`, `--url URL`): nothing to fill in
@@ -166,6 +173,7 @@ fn init_project(
         let mut doc = serde_json::json!({
             "wrote": path.to_string_lossy(),
             "maxRequests": max_requests,
+            "maxErrors": max_errors,
             "findings": known,
             "command": ci.run,
             "uses": uses,
@@ -450,9 +458,10 @@ pub(super) async fn fetch_baseline(url: &str) -> anyhow::Result<tempfile::TempPa
     const MAX: u64 = 1 << 30;
     let shown = url_shown(url);
     if !url.starts_with("https://") {
-        return Err(super::usage(format!(
-            "baseline {shown}: only https URLs are fetched"
-        )));
+        return Err(super::usage_hint(
+            format!("baseline {shown}: only https URLs are fetched"),
+            "--baseline https://…, or download it and give its path",
+        ));
     }
     let client = s3raw::http_client()
         .timeout(std::time::Duration::from_secs(60))
@@ -501,10 +510,13 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         .filter_map(|(on, flag)| on.then_some(flag))
         .collect();
         if !given.is_empty() {
-            return Err(super::usage(format!(
-                "--init writes the [check] from the run, not {}: edit the file it writes",
-                given.join(", ")
-            )));
+            return Err(super::usage_hint(
+                format!(
+                    "--init writes the [check] from the run, not {}: edit the file it writes",
+                    given.join(", ")
+                ),
+                format!("`sonde check RUN --init` without {}", given.join(", ")),
+            ));
         }
     }
     // the project's budget, which the flags override
@@ -634,42 +646,52 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     let failed = sonde_analysis::fixloop::failed(&file);
     // a run that failed holds nothing to: what it did not get to is not there
     if let Some(x) = failed.filter(|_| a.init || a.set_baseline) {
-        return Err(super::usage(format!(
-            "the run failed (exit {x}): it is no {}; record one that succeeds",
-            if a.init {
-                "budget's source"
-            } else {
-                "baseline"
-            }
-        )));
+        return Err(super::usage_hint(
+            format!(
+                "the run failed (exit {x}): it is no {}; record one that succeeds",
+                if a.init {
+                    "budget's source"
+                } else {
+                    "baseline"
+                }
+            ),
+            "fix the program, then `sonde run -- <command>` records a run that succeeds",
+        ));
     }
     // a run that sent nothing is no program's figures to hold another to
     if run.0.requests == 0 && (a.init || a.set_baseline) {
-        return Err(super::usage(format!(
-            "{}: the run recorded no request, so it is no {}. {}",
-            sonde_analysis::program::NOTHING_REACHED,
-            if a.init {
-                "budget's source"
-            } else {
-                "baseline"
-            },
-            NOT_THROUGH_SONDE
-        )));
+        return Err(super::usage_hint(
+            format!(
+                "{}: the run recorded no request, so it is no {}. {}",
+                sonde_analysis::program::NOTHING_REACHED,
+                if a.init {
+                    "budget's source"
+                } else {
+                    "baseline"
+                },
+                NOT_THROUGH_SONDE
+            ),
+            "point the program's S3 client at sonde's endpoint (AWS_ENDPOINT_URL: `sonde run` says how), then record it again",
+        ));
     }
     if a.init {
         // a file imported is no program's run: no next file is held to
         // what is written from it (the logs where they are delivered are)
         // (a run of no command, a proxy left listening, is the program `proxy`'s)
         if header.command.is_some() && sonde_analysis::program::key_of(&header).is_none() {
-            return Err(super::usage(format!(
-                "this run is no program's ({}): a sonde.toml made of it would hold no later run. To check production each day, import its logs where they are delivered (`sonde import s3://BUCKET/PREFIX -e E`): each import is a run of program `logs of s3://…`, and `check --init` on one holds the next",
-                header.command.as_deref().unwrap_or("no command")
-            )));
+            return Err(super::usage_hint(
+                format!(
+                    "this run is no program's ({}): a sonde.toml made of it would hold no later run. To check production each day, import its logs where they are delivered (`sonde import s3://BUCKET/PREFIX -e E`): each import is a run of program `logs of s3://…`, and `check --init` on one holds the next",
+                    header.command.as_deref().unwrap_or("no command")
+                ),
+                "`sonde import s3://BUCKET/PREFIX -e E`, then `sonde check --init` on that import; or `sonde run -- <command>` records the program",
+            ));
         }
         // the tour's job is sonde's own, played in sonde: no step runs it
         if sonde_core::tour::is_tour(header.command.as_deref()) {
-            return Err(super::usage(
+            return Err(super::usage_hint(
                 "this run is the tour's (sonde's own job): a sonde.toml made of it would hold your program to it. Record your program first: `sonde run -- <command>` (`--demo` for the built-in store), then `sonde check --init`",
+                "`sonde run --demo -o run.sonde -- <command>`, then `sonde check run.sonde --init`",
             ));
         }
         // the program's baseline, this run when it has none yet
@@ -700,8 +722,9 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     }
     if a.set_baseline {
         let Some(key) = &program else {
-            return Err(super::usage(
+            return Err(super::usage_hint(
                 "this run has no command, so it is no program's baseline",
+                "`sonde run -- <command>` records a program's run; `--baseline FILE` holds a run to this one",
             ));
         };
         make_baseline(&dir, &file, key)?;
@@ -738,9 +761,6 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     };
     // the baseline: its figures and its findings
     let base = base_path.as_ref().map(read).transpose()?;
-    if let Some(why) = &no_baseline {
-        eprintln!("{why}");
-    }
     let base_program = match &base {
         Some(_) if by_program => program.clone(),
         Some(b) => sonde_analysis::program::key_of(&b.3),
@@ -845,15 +865,29 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         // nothing to hold the run to: a mistake, with `baseline = "auto"`
         // and none found as with `--baseline none` (37.0: the first passed,
         // and a regression in CI's new data folder with it)
+        // (its own code, 38.0: CI tells a first run, which has nothing
+        // to hold it to yet, from a mistake in the command)
         if !waived {
-            return Err(super::usage(match &no_baseline {
-                Some(_) => format!(
-                    "nothing checked: no baseline yet for program `{}` in this data folder (`auto` is the one set on this machine; a new data folder, as CI's, has none), and sonde.toml has no limit (max-requests, max-errors, [check.findings]): `sonde check --init` writes them, or give a baseline with --baseline FILE|URL",
-                    program.as_deref().unwrap_or("no command")
-                ),
-                None => "nothing to check: give a budget (sonde.toml's [check]: max-requests, max-waiting, max-errors, max-transfer) or a --baseline, or try the program (`sonde run --trial`); `sonde check --init` writes a sonde.toml this run passes".into(),
-            }));
+            return Err(super::usage_as(
+                NOTHING_TO_CHECK,
+                match &no_baseline {
+                    Some(_) => format!(
+                        "nothing checked: no baseline yet for program `{}` in this data folder (`auto` is the one set on this machine; a new data folder, as CI's, has none), and sonde.toml has no limit (max-requests, max-errors, [check.findings]): `sonde check --init` writes them, or give a baseline with --baseline FILE|URL",
+                        program.as_deref().unwrap_or("no command")
+                    ),
+                    None => "nothing to check: give a budget (sonde.toml's [check]: max-requests, max-waiting, max-errors, max-transfer) or a --baseline, or try the program (`sonde run --trial`); `sonde check --init` writes a sonde.toml this run passes".into(),
+                },
+                Some(format!(
+                    "`sonde check {} --init` writes a sonde.toml this run passes; or give a baseline with --baseline FILE|URL",
+                    sonde_analysis::program::shell_join(&[file.to_string_lossy().into_owned()])
+                )),
+            ));
         }
+    }
+    // (said once the run is held to something: before a refusal it read as
+    // "held to sonde.toml's limits", and then "nothing checked")
+    if let Some(why) = &no_baseline {
+        eprintln!("{why}");
     }
     // which program this is, and what it goes by: a baseline is a program's
     let named = match (&program, header.name.as_deref().map(str::trim)) {
@@ -1095,6 +1129,9 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         if let Some(t) = sonde_analysis::program::loose_line(&c.loose) {
             println!("::notice title=sonde check::{}", gh_escape(&t));
         }
+        if let Some(t) = sonde_analysis::program::near_line(&c.near) {
+            println!("::notice title=sonde check::{}", gh_escape(&t));
+        }
         // what it went through to pass
         if let Some(t) = sonde_analysis::program::retried_line(&run.0, base.as_ref().map(|b| &b.0))
         {
@@ -1173,7 +1210,10 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         .iter()
         .map(|v| {
             vec![
-                if v.ok {
+                if v.unclear {
+                    // past its limit, not clearly: not failed
+                    paint("unclear", "33", color)
+                } else if v.ok {
                     paint("within", "32", color)
                 } else {
                     paint("over", "31", color)
@@ -1182,7 +1222,11 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 shown(v.what, v.value),
                 format!("≤ {}", shown(v.what, v.limit)),
                 v.against.to_string(),
-                v.over().unwrap_or_default(),
+                if v.unclear {
+                    "not clearly: run it again".into()
+                } else {
+                    v.over().unwrap_or_default()
+                },
             ]
         })
         .collect();
@@ -1248,6 +1292,9 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         println!("{} {}", paint("!", "33", color), gated_line(g));
     }
     if let Some(t) = sonde_analysis::program::loose_line(&c.loose) {
+        println!("{} {t}", paint("·", "2", color));
+    }
+    if let Some(t) = sonde_analysis::program::near_line(&c.near) {
         println!("{} {t}", paint("·", "2", color));
     }
     if let Some(t) = sonde_analysis::program::retried_line(&run.0, base.as_ref().map(|b| &b.0)) {
@@ -1324,6 +1371,10 @@ fn gated_line(g: &sonde_analysis::program::Gated) -> String {
         None => format!("new: {}", g.text),
     }
 }
+
+/// `-f json`'s code for a run with nothing to hold it to: no limit, no
+/// baseline, no trial (64, as any usage error). 38.0.
+pub(crate) const NOTHING_TO_CHECK: &str = "nothing-to-check";
 
 /// Why a run records nothing, and where to look.
 const NOT_THROUGH_SONDE: &str = "The program's S3 client did not use the endpoint sonde gave it (AWS_ENDPOINT_URL; `sonde run` says how each SDK is pointed at it), or it sent nothing.";

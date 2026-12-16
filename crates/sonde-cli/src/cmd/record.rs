@@ -160,6 +160,11 @@ pub(super) async fn start_under(
     }
     header.tls = r.tls;
     header.policy = Some(policy.name().into());
+    // what the program's run before found of its timing alone: found again
+    // down to half its threshold (a trial's run is held to its clean run)
+    if under.is_none() {
+        header.held_findings = super::fixloop::held_of(s, &header, r.out.as_deref());
+    }
     // a run recorded again starts with no verdict of its last recording
     if under.is_none() {
         sonde_analysis::trial::remove(&path);
@@ -945,10 +950,13 @@ pub(super) fn refuse_existing_for(out: &Path, asked: &Path, force: bool) -> anyh
                 )
             })
             .unwrap_or_default();
-        return Err(super::usage(format!(
-            "-o {}: the file is there; --force writes over it{free}",
-            out.display()
-        )));
+        return Err(super::usage_hint(
+            format!(
+                "-o {}: the file is there; --force writes over it{free}",
+                out.display()
+            ),
+            format!("--force writes over it{free}"),
+        ));
     }
     Ok(())
 }

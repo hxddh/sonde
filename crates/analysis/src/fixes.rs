@@ -97,18 +97,42 @@ pub fn rekeyed(old: Vec<Fix>, key: &str) -> Vec<Fix> {
 }
 
 /// The SDK's own setting that turns its retries on, by language (`python`,
-/// `java`, `go`, `js`, `rust-aws`): what a trial advises when a failed request was not
-/// sent again. Retries and nothing else: no pool, no adaptive mode.
+/// `java`, `go`, `js`, `rust-aws`): what a trial advises when no failed request was
+/// sent again. The mode named, standard: every AWS SDK's default since
+/// 2026-11-10 (botocore 1.44.0, Java 2.58, Go v2 1.48), 3 attempts and a
+/// retry quota; the attempts left at that default, which is not what turned
+/// them off. Retries and nothing else: no pool, no adaptive mode.
 pub fn retries_on(sdk: &str) -> Option<&'static str> {
+    Some(match sdk {
+        "python" => "boto3.client(\"s3\", config=Config(retries={\"mode\": \"standard\"}))",
+        "java" => {
+            "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(RetryMode.STANDARD)).build()"
+        }
+        "go" => "config.LoadDefaultConfig(ctx, config.WithRetryMode(aws.RetryModeStandard))",
+        "js" => "new S3Client({ retryMode: \"standard\" })",
+        RUST_AWS => {
+            "aws_config::defaults(BehaviorVersion::latest()).retry_config(RetryConfig::standard()).load().await"
+        }
+        _ => return None,
+    })
+}
+
+/// The SDK's own setting that allows more attempts than the standard
+/// mode's 3, by language: what a trial advises when each failed request was
+/// given up after the same number of attempts (`slowdown:3` against the
+/// default). The one place the attempts are what to change.
+pub fn more_attempts(sdk: &str) -> Option<&'static str> {
     Some(match sdk {
         "python" => {
             "boto3.client(\"s3\", config=Config(retries={\"mode\": \"standard\", \"max_attempts\": 5}))"
         }
         "java" => {
-            "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(RetryMode.STANDARD)).build()"
+            "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(AwsRetryStrategy.standardRetryStrategy().toBuilder().maxAttempts(5).build())).build()"
         }
-        "go" => "config.LoadDefaultConfig(ctx, config.WithRetryMaxAttempts(5))",
-        "js" => "new S3Client({ maxAttempts: 5 })",
+        "go" => {
+            "config.LoadDefaultConfig(ctx, config.WithRetryMode(aws.RetryModeStandard), config.WithRetryMaxAttempts(5))"
+        }
+        "js" => "new S3Client({ retryMode: \"standard\", maxAttempts: 5 })",
         RUST_AWS => {
             "aws_config::defaults(BehaviorVersion::latest()).retry_config(RetryConfig::standard().with_max_attempts(5)).load().await"
         }
@@ -1463,6 +1487,13 @@ pub struct Diagnosis {
     /// Its findings' requests one after another, by place, when it has them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub serial: Option<usize>,
+    /// Its requests one after another (`serial`) are moot: the other
+    /// findings' fix leaves fewer than two of them (a key read 40 times,
+    /// cached, is read once), nothing to send at once. Kept among its
+    /// findings for the fix loop, said as no member: an agent making every
+    /// member's fix wrapped one cached read in a pool of eight (38.0).
+    #[serde(skip)]
+    pub moot: bool,
     /// What acting on it saves, all its findings at once ([`what_if`] of
     /// them together, never their sum): time waited, money, requests. Each
     /// said, 0 too (37.0: left out at 0, and an agent's `d["savesCost"]`
@@ -1694,6 +1725,8 @@ pub fn diagnose(
             };
             let stays = |id: &&u64| !gone.contains(id);
             let left = chained.map_or(0, |s| findings[s].timed_ids.iter().filter(stays).count());
+            // fewer than two left: nothing to send at once
+            let at_once_left = left >= 2;
             // what sending those left at once saves: the finding's figure
             // was reckoned with every one of its requests, so the part of
             // it those left are of its requests' waiting (as [`what_if`]
@@ -1720,6 +1753,7 @@ pub fn diagnose(
                 level: "info",
                 // (attached: its place is set below, once the findings are in order)
                 serial,
+                moot: serial.is_some() && !at_once_left,
                 saves_ms: ms,
                 saves_cost: cost,
                 saves_requests: requests,
@@ -1728,15 +1762,16 @@ pub fn diagnose(
                 saving: Vec::new(),
                 saving_text: String::new(),
                 rest: None,
-                // (none left once the others' fix is made: nothing to say
-                // of sending them at once, never "the other 0")
-                at_once: chained.filter(|_| left > 0).map(|_| AtOnce {
+                // (fewer than two left once the others' fix is made:
+                // nothing to say of sending them at once, never "the
+                // other 0" or "the other 1 request 8 at once")
+                at_once: chained.filter(|_| at_once_left).map(|_| AtOnce {
                     requests: left,
                     concurrency: crate::profile::CHAIN_CONCURRENCY,
                     saves_ms: left_ms,
                 }),
             };
-            d.rest = serial.filter(|_| left > 0).map(|_| {
+            d.rest = serial.filter(|_| at_once_left).map(|_| {
                 crate::phrase::p(
                     "obs.serial.rest",
                     &[
@@ -1816,7 +1851,72 @@ pub fn diagnose(
         ranked.push((d, g));
     }
     let out = ranked;
-    in_order(out, findings)
+    let out = in_order(out, findings);
+    share_out(&out, findings);
+    out
+}
+
+/// Shares each diagnosis's saving (`saves_ms` and its replayed range, said
+/// after those above it) among its findings by what each saves on its own
+/// ([`Observation::planned`]): what fixing them is predicted to save adds
+/// up to what the plan says, never a request's time twice.
+pub fn share_out(diagnoses: &[Diagnosis], findings: &mut [Observation]) {
+    for d in diagnoses {
+        let own: f64 = d
+            .findings
+            .iter()
+            .filter_map(|&i| findings.get(i))
+            .map(|o| o.saves_ms.max(0.0))
+            .sum();
+        let n = d.findings.len().max(1) as f64;
+        let present: Vec<usize> = d
+            .findings
+            .iter()
+            .copied()
+            .filter(|&i| i < findings.len())
+            .collect();
+        let parts: Vec<f64> = present
+            .iter()
+            .map(|&i| {
+                if own > 0.0 {
+                    findings[i].saves_ms.max(0.0) / own
+                } else {
+                    1.0 / n
+                }
+            })
+            .collect();
+        let ms = shares(d.saves_ms, &parts);
+        let range = d
+            .simulated
+            .map(|r| (shares(r.low, &parts), shares(r.high, &parts)));
+        for (j, &i) in present.iter().enumerate() {
+            let range = range
+                .as_ref()
+                .map(|(l, h)| crate::depth::Range::ms(l[j], h[j]));
+            findings[i].planned = Some((ms[j], range));
+        }
+    }
+}
+
+/// `all` shared out by `parts` (adding up to 1), each to a tenth, by where
+/// each part's running sum rounds to: the shares add up to `all` (as
+/// rounded) and none is below 0. 38.0's review: each but the last was
+/// rounded apart and the last took what was left, which could be negative.
+fn shares(all: f64, parts: &[f64]) -> Vec<f64> {
+    let round = |v: f64| (v * 10.0).round() / 10.0;
+    let last = parts.len().saturating_sub(1);
+    let (mut sum, mut before) = (0.0, 0.0);
+    parts
+        .iter()
+        .enumerate()
+        .map(|(j, p)| {
+            sum += p;
+            let upto = round(if j == last { all } else { all * sum });
+            let share = round(upto - before).max(0.0);
+            before = upto;
+            share
+        })
+        .collect()
 }
 
 /// What a diagnosis adds to those above it: the run after acting on them
@@ -1888,7 +1988,7 @@ pub(crate) fn in_order(
 
 /// A diagnosis's id: its findings' identities (sorted), hashed (FNV-1a):
 /// the same findings, the same id, in any run.
-fn diagnosis_id(identities: &[&str]) -> String {
+pub(crate) fn diagnosis_id(identities: &[&str]) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in identities.join("\n").bytes() {
         h ^= b as u64;
@@ -2223,12 +2323,31 @@ fn kind_name(key: &str) -> &'static str {
         "obs.polled" => "a missing key polled",
         "obs.serial" => "requests one after another",
         "obs.connections" | "obs.connections.cli" => "a connection opened for each request",
+        "obs.pool" | "obs.pool.untold" => "requests queued for the client's pool",
         _ => "another",
     }
 }
 
 #[cfg(test)]
 mod tests {
+
+    /// 38.0's review: each share but the last rounded apart, the last taking
+    /// what was left: four of 0.25 ms gave 0.1 three times and -0.1.
+    #[test]
+    fn planned_shares_add_up_and_are_never_negative() {
+        let q = super::shares(0.25, &[0.25; 4]);
+        assert!(q.iter().all(|s| *s >= 0.0), "{q:?}");
+        assert!((q.iter().sum::<f64>() - 0.3).abs() < 1e-9, "{q:?}");
+        assert_eq!(
+            super::shares(100.0, &[0.5, 0.3, 0.2]),
+            vec![50.0, 30.0, 20.0]
+        );
+        for k in 1..30 {
+            let s = super::shares(12.34, &vec![1.0 / k as f64; k]);
+            assert!(s.iter().all(|s| *s >= 0.0), "{s:?}");
+            assert!((s.iter().sum::<f64>() - 12.3).abs() < 1e-6, "{k}: {s:?}");
+        }
+    }
     use super::*;
     use crate::episode::{episodes, observations};
     use crate::profile::{RequestPrices, profile};
@@ -2263,6 +2382,14 @@ mod tests {
             retries_on(language("aws-sdk-rust 1.3").unwrap())
                 .is_some_and(|s| s.contains("RetryConfig::standard()"))
         );
+        // retries turned on name the mode, and leave the attempts at its
+        // default (3 since 2026-11-10); more attempts are a setting of their own
+        for lang in ["python", "java", "go", "js", RUST_AWS] {
+            let on = retries_on(lang).unwrap();
+            assert!(on.to_ascii_lowercase().contains("standard"), "{on}");
+            assert!(!on.contains('5'), "{on}");
+            assert!(more_attempts(lang).unwrap().contains('5'), "{lang}");
+        }
         // every finding with code for the four SDKs has it for Rust's too
         for s in catalogue().iter().filter(|s| s.fix.sdk == "go") {
             let rust = s.id.replace("/go", "/rust-aws");

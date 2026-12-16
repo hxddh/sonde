@@ -224,6 +224,24 @@ pub struct Trial {
     pub jitter: Option<bool>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub jitter_too_short: bool,
+    /// The retry mode the program's SDK says in its user agent
+    /// (`cfg/retry-mode#standard`): `standard`, `adaptive`, `legacy`; the
+    /// one most of its requests say. None when it does not say (Go v2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_mode: Option<String>,
+    /// Why failed requests stopped being sent again, where the requests
+    /// tell it apart: retries off, a retry quota run out, or the attempts
+    /// used up ([`RetriesStopped`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retries_stopped: Option<RetriesStopped>,
+    /// The longest wait a failure's answer asked for (`x-amz-retry-after`,
+    /// in milliseconds: sonde asks for [`sonde_proxy::fault::RETRY_AFTER_MS`]
+    /// on each 503 SlowDown and 429 it answers), and the retries sent sooner
+    /// than their answer asked (by a tenth or more; within one sender).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub retry_after_early: usize,
     /// Requests under the scenario and in the clean run.
     pub requests: usize,
     pub clean_requests: usize,
@@ -277,6 +295,103 @@ pub struct TrialFinding {
     /// What to change (`trial.advice.*`), where the requests say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advice: Option<Said>,
+}
+
+/// Why a program stopped sending failed requests again, as its requests
+/// tell it ([`Trial::retries_stopped`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RetriesStopped {
+    /// It sent none again: its retries are off.
+    Off,
+    /// It sent the first failures again and, from one on, nearly none of
+    /// those after: as when an SDK's retry quota runs out (500 tokens a
+    /// client in botocore's, Java v2's and Go v2's standard and adaptive
+    /// modes; a retry spends 5 after a throttle, 14 after another error).
+    /// More attempts do not help.
+    Quota,
+    /// It gave each up after the same number of attempts.
+    Attempts,
+}
+
+/// Why the owed failures stopped being sent again ([`stopped_of_one`]),
+/// read of each client apart (its SDK and retry mode, by its user agent):
+/// that of the client most of the failures given up are of. A program
+/// whose first client retries and whose second does not is no quota run
+/// out (38.0's review), and its advice is the second's: turn retries on.
+fn stopped(outcomes: &[(&Record, Option<u32>)]) -> Option<(RetriesStopped, [usize; 2])> {
+    let mut by_client: BTreeMap<(Option<String>, Option<String>), Vec<(&Record, Option<u32>)>> =
+        BTreeMap::new();
+    for &(r, d) in outcomes {
+        let client = (
+            sonde_proxy::callers::sdk(r),
+            sonde_proxy::callers::retry_mode_of(r),
+        );
+        by_client.entry(client).or_default().push((r, d));
+    }
+    let drops = |o: &[(&Record, Option<u32>)]| o.iter().filter(|(_, d)| d.is_some()).count();
+    // (most given up; of as many, the one whose first is sent first)
+    let mut groups: Vec<_> = by_client.into_values().collect();
+    for g in &mut groups {
+        g.sort_by_key(|(r, _)| (r.time, r.id));
+    }
+    groups
+        .iter_mut()
+        .filter(|g| drops(g) > 0)
+        .min_by_key(|g| (std::cmp::Reverse(drops(g)), (g[0].0.time, g[0].0.id)))
+        .and_then(|g| stopped_of_one(g))
+}
+
+/// Why one client's owed failures stopped being sent again, from what
+/// became of each in the order sent (None: sent again, a failure's first
+/// attempt only; `Some(n)`: given up after `n` attempts in a row), with the
+/// figures its advice says: for a quota, the failures sent again before it
+/// and those not sent after it; for the attempts, how many.
+fn stopped_of_one(outcomes: &mut [(&Record, Option<u32>)]) -> Option<(RetriesStopped, [usize; 2])> {
+    outcomes.sort_by_key(|(r, _)| (r.time, r.id));
+    let drops: Vec<u32> = outcomes.iter().filter_map(|(_, d)| *d).collect();
+    let first = *drops.first()?;
+    if outcomes.iter().all(|(_, d)| d.is_some()) {
+        return drops
+            .iter()
+            .all(|&n| n == 1)
+            .then_some((RetriesStopped::Off, [0, drops.len()]));
+    }
+    // sent again, and then, from a failure never sent again on, hardly
+    // any: what was retried before is not retried now
+    if let Some(at) = outcomes.iter().position(|(_, d)| *d == Some(1)) {
+        let before = outcomes[..at].iter().filter(|(_, d)| d.is_none()).count();
+        let after = &outcomes[at..];
+        let cold = after.iter().filter(|(_, d)| *d == Some(1)).count();
+        if before >= 2 && cold >= 2 && cold * 5 >= after.len() * 4 {
+            return Some((RetriesStopped::Quota, [before, cold]));
+        }
+    }
+    (first >= 2 && drops.iter().all(|&n| n == first))
+        .then_some((RetriesStopped::Attempts, [first as usize, drops.len()]))
+}
+
+/// The retry mode most of a run's requests say in their user agent
+/// ([`sonde_proxy::callers::retry_mode`]).
+fn retry_mode_in(run: &[Record]) -> Option<String> {
+    let mut n: BTreeMap<String, usize> = BTreeMap::new();
+    for m in run.iter().filter_map(sonde_proxy::callers::retry_mode_of) {
+        *n.entry(m).or_default() += 1;
+    }
+    n.into_iter().rev().max_by_key(|(_, k)| *k).map(|(m, _)| m)
+}
+
+/// Whether the SDK that sent `r` waits as a failure's `x-amz-retry-after`
+/// asks: botocore's (boto3's, the AWS CLI's) standard and adaptive retries
+/// do (`retries/standard.py`); its legacy mode, Go v2, JS v3 and Java v2
+/// do not.
+fn honours_retry_after(r: &Record) -> bool {
+    let botocore = sonde_proxy::callers::sdk(r).is_some_and(|s| {
+        ["boto3 ", "botocore ", "aws-cli "]
+            .iter()
+            .any(|p| s.starts_with(p))
+    });
+    botocore && sonde_proxy::callers::retry_mode_of(r).as_deref() != Some("legacy")
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -823,6 +938,11 @@ pub fn judge(
     let (mut cut, mut resumed, mut reread, mut holes, mut taken) = (0, 0, 0, 0, 0);
     // (which attempt the wait came before, the wait)
     let mut waits: Vec<(u32, f64)> = Vec::new();
+    // (the wait a failure's answer asked for, the wait before its retry)
+    let mut asked_waits: Vec<(u64, f64, bool)> = Vec::new();
+    // each owed failure: sent again (None), or given up after this many
+    // attempts in a row ([`stopped`])
+    let mut outcomes: Vec<(&Record, Option<u32>)> = Vec::new();
     // retries of a write the store had made, which the store then refused
     // (its operation, how it was answered, whether an upload's completion)
     let mut refused: Vec<(String, String, bool)> = Vec::new();
@@ -853,7 +973,13 @@ pub fn judge(
                 _ => true,
             };
             if !concurrent && same_place {
-                waits.push((streak, ms_between(end_of(r), next.time).max(0.0)));
+                let waited = ms_between(end_of(r), next.time).max(0.0);
+                waits.push((streak, waited));
+                if let Some(ms) =
+                    response_header(r, "x-amz-retry-after").and_then(|v| v.parse().ok())
+                {
+                    asked_waits.push((ms, waited, honours_retry_after(r)));
+                }
             }
         };
 
@@ -975,6 +1101,7 @@ pub fn judge(
                 attempts = attempts.max(streak);
                 if read {
                     dropped_reads += 1;
+                    outcomes.push((r, Some(streak)));
                     keep(&mut at_read, r);
                 } else if lost_answer(r) && asked_after(r) {
                     // not sent again: looked for, and found
@@ -982,6 +1109,7 @@ pub fn judge(
                 } else {
                     dropped_writes += 1;
                     lost_writes += lost_answer(r) as usize;
+                    outcomes.push((r, Some(streak)));
                     keep(&mut at_write, r);
                 }
                 continue;
@@ -1001,6 +1129,10 @@ pub fn judge(
                 continue;
             }
             retried += 1;
+            // (a failure sent again counts once, not once an attempt)
+            if streak == 1 {
+                outcomes.push((r, None));
+            }
             wait(streak, r, next);
             if lost_answer(r) && is_write(r) && answered(next) {
                 if next.is_error() {
@@ -1224,6 +1356,16 @@ pub fn judge(
     }
     let jitter = (!told.is_empty()).then(|| told.iter().any(|j| *j));
     let jitter_too_short = jitter_too_short && jitter.is_none();
+    let retry_mode = retry_mode_in(run);
+    let stopped = stopped(&outcomes);
+    let retry_after_ms = asked_waits.iter().map(|(a, _, _)| *a).max();
+    // sooner than asked by more than the machine's timing, by an SDK that
+    // says it waits as asked: of another, the wait is sonde's to ask, not
+    // the program's defect (38.0's review)
+    let retry_after_early = asked_waits
+        .iter()
+        .filter(|(a, w, honours)| *honours && *w < *a as f64 * 0.9)
+        .count();
     // a stall: a request held before its first byte. Cut short, it was
     // given up on (its record says so, or another attempt at it began while
     // it was held) and its retry is read as any failure's; else it was
@@ -1603,6 +1745,29 @@ pub fn judge(
             } else if code_of(r) == Some("RequestTimeTooSkewed") {
                 Said::new("trial.advice.skew", &[])
             } else {
+                // more attempts, by the SDK's own setting
+                let more = sdk.as_deref().and_then(|s| {
+                    Some((s, crate::fixes::more_attempts(crate::fixes::language(s)?)?))
+                });
+                match (stopped, more) {
+                    (Some((RetriesStopped::Quota, [n, m])), _) => {
+                        return Said::new(
+                            "trial.advice.quota",
+                            &[("n", n.to_string()), ("m", m.to_string())],
+                        );
+                    }
+                    (Some((RetriesStopped::Attempts, [n, _])), Some((sdk, setting))) => {
+                        return Said::new(
+                            "trial.advice.attempts",
+                            &[
+                                ("sdk", sdk.to_string()),
+                                ("n", n.to_string()),
+                                ("setting", setting.to_string()),
+                            ],
+                        );
+                    }
+                    _ => {}
+                }
                 match sdk.as_deref().and_then(|s| Some((s, retry_setting(s)?))) {
                     Some((sdk, setting)) => Said::new(
                         "trial.advice.retries",
@@ -1646,6 +1811,10 @@ pub fn judge(
         backoff_ms,
         jitter,
         jitter_too_short,
+        retry_mode,
+        retries_stopped: stopped.map(|(s, _)| s),
+        retry_after_ms,
+        retry_after_early,
         requests: run.len(),
         clean_requests: clean.len(),
         delayed,
@@ -2063,6 +2232,9 @@ impl Trial {
             } else {
                 format!("{n}, {} retried", self.retried)
             };
+            if let Some(mode) = &self.retry_mode {
+                said.push_str(&format!(" ({mode} retry mode)"));
+            }
             if self.read_again > 0 {
                 // a poll: the answer after a failed read may be the loop's own
                 said.push_str(&format!(
@@ -2166,6 +2338,13 @@ impl Trial {
                 }
             });
         }
+        if let (n @ 1.., Some(asked)) = (self.retry_after_early, self.retry_after_ms) {
+            parts.push(format!(
+                "{n} retr{} sent sooner than the {} the store asked for (x-amz-retry-after)",
+                if n == 1 { "y" } else { "ies" },
+                ms_text(asked as f64)
+            ));
+        }
         if self.delayed > 0 && self.faults == 0 && self.wall_ms > 0.0 {
             parts.push(format!(
                 "{} delayed · took {} (the clean run {})",
@@ -2264,19 +2443,39 @@ fn fixes_for(advice: &Said) -> Vec<crate::fixes::Fix> {
             ("trial.advice.retries" | "trial.advice.retry" | "trial.advice.skew", l) => {
                 Borrowed(crate::fixes::retries_on(l)?)
             }
+            ("trial.advice.attempts", "python") => Owned(format!(
+                "from botocore.config import Config\ns3 = {}",
+                crate::fixes::more_attempts("python")?
+            )),
+            ("trial.advice.attempts", l) => Borrowed(crate::fixes::more_attempts(l)?),
+            // a quota run out: fewer calls failing at once, which adaptive
+            // mode paces, or (where the SDK lets it be) no quota
+            ("trial.advice.quota", "python") => Borrowed(
+                "from botocore.config import Config\ns3 = boto3.client(\"s3\", config=Config(retries={\"mode\": \"adaptive\"}))",
+            ),
+            ("trial.advice.quota", "java") => Borrowed(
+                "// or standard mode with no quota: AwsRetryStrategy.standardRetryStrategy().toBuilder().circuitBreakerEnabled(false).build()\nS3Client.builder().overrideConfiguration(o -> o.retryStrategy(AwsRetryStrategy.adaptiveRetryStrategy())).build()",
+            ),
+            ("trial.advice.quota", "go") => Borrowed(
+                "// or standard mode with no quota: config.WithRetryer(func() aws.Retryer { return retry.NewStandard(func(o *retry.StandardOptions) { o.RateLimiter = ratelimit.None }) })\nconfig.LoadDefaultConfig(ctx, config.WithRetryMode(aws.RetryModeAdaptive))",
+            ),
+            ("trial.advice.quota", "js") => Borrowed("new S3Client({ retryMode: \"adaptive\" })"),
+            ("trial.advice.quota", crate::fixes::RUST_AWS) => Borrowed(
+                "aws_config::defaults(BehaviorVersion::latest()).retry_config(RetryConfig::adaptive()).load().await",
+            ),
             // a stall is 5 s or more (sonde's slow-first-byte holds 10 s); a
             // timeout of 2 s on each read, not on a whole download
             ("trial.advice.timeout", "python") => Borrowed(
-                "from botocore.config import Config\ns3 = boto3.client(\"s3\", config=Config(connect_timeout=2, read_timeout=2, retries={\"mode\": \"standard\", \"max_attempts\": 5}))",
+                "from botocore.config import Config\ns3 = boto3.client(\"s3\", config=Config(connect_timeout=2, read_timeout=2, retries={\"mode\": \"standard\"}))",
             ),
             ("trial.advice.timeout", "js") => Borrowed(
-                "new S3Client({ maxAttempts: 5, requestHandler: new NodeHttpHandler({ connectionTimeout: 2000, socketTimeout: 2000 }) })",
+                "new S3Client({ retryMode: \"standard\", requestHandler: new NodeHttpHandler({ connectionTimeout: 2000, socketTimeout: 2000 }) })",
             ),
             ("trial.advice.timeout", "go") => Borrowed(
                 "s3.NewFromConfig(cfg, func(o *s3.Options) {\n    o.HTTPClient = awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) { t.ResponseHeaderTimeout = 2 * time.Second })\n})",
             ),
             ("trial.advice.timeout", crate::fixes::RUST_AWS) => Borrowed(
-                "aws_config::defaults(BehaviorVersion::latest()).timeout_config(TimeoutConfig::builder().connect_timeout(Duration::from_secs(2)).read_timeout(Duration::from_secs(2)).build()).retry_config(RetryConfig::standard().with_max_attempts(5)).load().await",
+                "aws_config::defaults(BehaviorVersion::latest()).timeout_config(TimeoutConfig::builder().connect_timeout(Duration::from_secs(2)).read_timeout(Duration::from_secs(2)).build()).retry_config(RetryConfig::standard()).load().await",
             ),
             ("trial.advice.timeout", "java") => Borrowed(
                 "// (the artifact apache5-client, the SDK's HTTP client; on an older SDK, ApacheHttpClient of apache-client)\nS3Client.builder().httpClientBuilder(Apache5HttpClient.builder().socketTimeout(Duration.ofSeconds(2))).overrideConfiguration(o -> o.retryStrategy(RetryMode.STANDARD)).build()",
@@ -2382,6 +2581,9 @@ pub fn findings(trials: &[Trial]) -> Vec<crate::episode::Observation> {
                 saves_cost: 0.0,
                 expected: None,
                 simulated: None,
+                planned: None,
+                near_threshold: false,
+                hold_only: false,
             })
         })
         .collect()
@@ -2987,6 +3189,179 @@ mod tests {
             t.line(),
             "6 faults, all retried · after 100 ms to 1.90 s · 3.0× the requests"
         );
+    }
+
+    /// botocore's user agent, in a retry mode.
+    fn boto(mut r: Record, mode: &str) -> Record {
+        r.lists_mut().request_headers.push(Header::new(
+            "user-agent",
+            format!("Boto3/1.44.2 md/Botocore#1.44.2 ua/2.1 os/linux#6.8.0 cfg/retry-mode#{mode} Botocore/1.44.2"),
+        ));
+        r
+    }
+
+    #[test]
+    fn retries_stopped_partway_are_a_quota_run_out_not_too_few_attempts() {
+        // ten writes failed once each: the first five sent again, the five
+        // after them not
+        let clean: Vec<Record> = (0..10).map(|k| put(k, 0, &format!("k{k}"), 200)).collect();
+        let mut run = Vec::new();
+        for k in 0..10u64 {
+            let key = format!("k{k}");
+            let base = 100 + k as i64 * 10;
+            run.push(boto(
+                fault(put(100 + k * 2, base, &key, 503), "slowdown"),
+                "standard",
+            ));
+            if k < 5 {
+                run.push(boto(put(101 + k * 2, base + 8, &key, 200), "standard"));
+            }
+        }
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(t.retry_mode.as_deref(), Some("standard"));
+        assert_eq!(t.retries_stopped, Some(RetriesStopped::Quota));
+        let advice = t.finding.as_ref().and_then(|f| f.advice.clone()).unwrap();
+        assert_eq!(advice.key, "trial.advice.quota");
+        assert_eq!(advice.args["n"].as_ref() as &str, "5");
+        assert_eq!(advice.args["m"].as_ref() as &str, "5");
+        let fixes = fixes_for(&advice);
+        let python = fixes.iter().find(|f| f.sdk == "python").unwrap();
+        assert!(
+            python.code.contains("\"mode\": \"adaptive\""),
+            "{}",
+            python.code
+        );
+        assert!(!python.code.contains("max_attempts"), "{}", python.code);
+        assert!(
+            t.line()
+                .starts_with("10 faults, 5 retried (standard retry mode)"),
+            "{}",
+            t.line()
+        );
+        let j = serde_json::to_value(t.verdict()).unwrap();
+        assert_eq!(
+            (j["retryMode"].as_str(), j["retriesStopped"].as_str()),
+            (Some("standard"), Some("quota"))
+        );
+
+        // none sent again: retries off, and the advice turns them on
+        let off: Vec<Record> = run.iter().filter(|r| faulted(r)).cloned().collect();
+        let t = judge(&slowdown(), &clean, 0, &off, 0);
+        assert_eq!(t.retries_stopped, Some(RetriesStopped::Off));
+        let advice = t.finding.as_ref().and_then(|f| f.advice.clone()).unwrap();
+        assert_eq!(advice.key, "trial.advice.retries");
+
+        // each given up after its third attempt: the attempts, and the
+        // setting that allows more
+        let mut run = Vec::new();
+        for k in 0..4u64 {
+            let key = format!("k{k}");
+            for a in 0..3u64 {
+                run.push(boto(
+                    fault(
+                        put(100 + k * 3 + a, 100 + (k * 30 + a * 9) as i64, &key, 503),
+                        "slowdown",
+                    ),
+                    "standard",
+                ));
+            }
+        }
+        let t = judge(&slowdown(), &clean[..4], 0, &run, 0);
+        assert_eq!(t.retries_stopped, Some(RetriesStopped::Attempts));
+        let advice = t.finding.as_ref().and_then(|f| f.advice.clone()).unwrap();
+        assert_eq!(advice.key, "trial.advice.attempts");
+        assert_eq!(advice.args["n"].as_ref() as &str, "3");
+        assert!(advice.args["setting"].contains("\"max_attempts\": 5"));
+    }
+
+    /// 38.0's review: a quota's advice counted each attempt sent again, not
+    /// each failure; and a program whose first client retries and whose
+    /// second does not read as a quota run out.
+    #[test]
+    fn retries_stopped_count_failures_and_are_read_of_each_client() {
+        let clean: Vec<Record> = (0..10).map(|k| put(k, 0, &format!("k{k}"), 200)).collect();
+        // five writes failed twice each, then made; five after them never
+        // sent again: 5 failures sent again, not 10 attempts
+        let mut run = Vec::new();
+        for k in 0..10u64 {
+            let key = format!("k{k}");
+            let base = 100 + k as i64 * 10;
+            run.push(boto(
+                fault(put(100 + k * 3, base, &key, 503), "slowdown"),
+                "standard",
+            ));
+            if k < 5 {
+                run.push(boto(
+                    fault(put(101 + k * 3, base + 3, &key, 503), "slowdown"),
+                    "standard",
+                ));
+                run.push(boto(put(102 + k * 3, base + 8, &key, 200), "standard"));
+            }
+        }
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(t.retries_stopped, Some(RetriesStopped::Quota));
+        let advice = t.finding.as_ref().and_then(|f| f.advice.clone()).unwrap();
+        assert_eq!(advice.key, "trial.advice.quota");
+        assert_eq!(advice.args["n"].as_ref() as &str, "5");
+        assert_eq!(advice.args["m"].as_ref() as &str, "5");
+
+        // the first five by boto3, sent again; the five after by a client
+        // with no retries (a raw HTTP client on presigned URLs): retries off
+        let mut run = Vec::new();
+        for k in 0..10u64 {
+            let key = format!("k{k}");
+            let base = 100 + k as i64 * 10;
+            let failed = fault(put(100 + k * 2, base, &key, 503), "slowdown");
+            if k < 5 {
+                run.push(boto(failed, "standard"));
+                run.push(boto(put(101 + k * 2, base + 8, &key, 200), "standard"));
+            } else {
+                run.push(failed);
+            }
+        }
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(t.retries_stopped, Some(RetriesStopped::Off));
+        let advice = t.finding.as_ref().and_then(|f| f.advice.clone()).unwrap();
+        assert_ne!(advice.key, "trial.advice.quota");
+    }
+
+    #[test]
+    fn a_retry_sooner_than_the_store_asked_is_said() {
+        let clean = vec![put(1, 0, "a", 200), put(2, 0, "b", 200)];
+        let asked = |mut r: Record| {
+            r.lists_mut()
+                .response_headers
+                .push(Header::new("x-amz-retry-after", "500"));
+            r
+        };
+        let run: Vec<Record> = vec![
+            asked(fault(put(1, 0, "a", 503), "slowdown")),
+            put(2, 105, "a", 200),
+            asked(fault(put(3, 1000, "b", 503), "slowdown")),
+            put(4, 1600, "b", 200),
+        ];
+        // an SDK that does not say it waits as asked (Go v2, JS v3, Java
+        // v2): the wait asked is said, a retry sooner is not its defect
+        // (38.0's review)
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!((t.retry_after_ms, t.retry_after_early), (Some(500), 0));
+        assert!(!t.line().contains("sooner than"), "{}", t.line());
+        let legacy: Vec<Record> = run.iter().cloned().map(|r| boto(r, "legacy")).collect();
+        let t = judge(&slowdown(), &clean, 0, &legacy, 0);
+        assert_eq!(t.retry_after_early, 0);
+        // botocore's standard mode waits as asked: one sooner is said
+        let run: Vec<Record> = run.into_iter().map(|r| boto(r, "standard")).collect();
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!((t.retry_after_ms, t.retry_after_early), (Some(500), 1));
+        assert_eq!(t.standing, Standing::Survived, "said, not held against it");
+        assert!(
+            t.line().contains(
+                "1 retry sent sooner than the 500 ms the store asked for (x-amz-retry-after)"
+            ),
+            "{}",
+            t.line()
+        );
+        assert_eq!(t.retries_stopped, None);
     }
 
     #[test]
@@ -4609,7 +4984,8 @@ mod tests {
         assert_eq!(fix.sdk, "python");
         assert!(
             fix.code.starts_with("# boto3 1.34 did not send it again")
-                && fix.code.contains("\"max_attempts\": 5"),
+                && fix.code.contains("retries={\"mode\": \"standard\"}")
+                && !fix.code.contains("max_attempts"),
             "{}",
             fix.code
         );

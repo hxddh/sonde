@@ -173,6 +173,10 @@ after the press, a row's inspector 0.54 s, 1,500 scroll frames down and back 0.7
 mount items, 40,880 layouts and 533 texts measured, held to a quarter more. Its rows are formatted once each, as they
 are first shown, and kept until the view or the language changes.
 
+Startup and idle (38.0, the same test): from asking for the app to its first screen 0.40 s (headless, debug host);
+then the run of 100 000 operations open on its Time pane, still for ten seconds: no operations, commits, layouts or
+texts measured, held at zero, so nothing ticks, polls or animates while nobody looks.
+
 ## Opening the Time pane
 
 Headless `nsh test --trace`, the example run (172 requests), three runs each, Native Shell `v0.6.1`, from the press on

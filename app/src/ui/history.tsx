@@ -66,11 +66,14 @@ export function trialText(x: Trial): string {
   const parts: string[] = [];
   if (x.faults > 0) parts.push(x.retried === x.faults ? t("trial.allRetried", { n: count(x.faults) }) : t("trial.retried", { n: count(x.faults), m: count(x.retried) }));
   if (x.notRetryable) parts.push(t("trial.notRetryable", { n: count(x.notRetryable) }));
+  if (x.retryMode) parts.push(t("trial.retryMode", { mode: x.retryMode }));
   if (x.backoffMs) {
     const [lo, , hi] = x.backoffMs;
     // jittered or in step only where the verdict says which
     parts.push(hi - lo < 1 ? t("trial.after", { t: duration(lo) }) : t(x.jitter === undefined || x.jitter === null ? "trial.afterRange" : x.jitter ? "trial.afterJitter" : "trial.afterStep", { lo: duration(lo), hi: duration(hi) }));
   }
+  // sent again sooner than the store's x-amz-retry-after asked
+  if (x.retryAfterEarly && x.retryAfterMs) parts.push(t("trial.retryAfterEarly", { n: count(x.retryAfterEarly), t: duration(x.retryAfterMs) }));
   if (x.delayed) parts.push(t("trial.delayed", { n: count(x.delayed) }));
   // more requests than the clean run: so many times its load; fewer: the two counts (never "0.1×")
   if (x.cleanRequests > 0 && x.requests > x.cleanRequests) parts.push(t("trial.load", { x: factor(x.requests / x.cleanRequests) }));

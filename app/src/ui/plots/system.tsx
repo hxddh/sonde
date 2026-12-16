@@ -21,11 +21,11 @@ export const pct = percent;
 /** The chart components: each draws its `Plot`s as the body of a `Chart`
  * frame. lint-charts fails a `Plot` outside these, and one of these used
  * outside a frame. */
-export const CHARTS = ["Lanes", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation"] as const;
+export const CHARTS = ["Lanes", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation", "PrefixLatency"] as const;
 /** The charts drawn over time: each has the one time axis (`TimeAxis`), so
  * they name the same moments at the same places. lint-charts fails one
  * without it, and a time axis made any other way. */
-export const OVER_TIME = ["Lanes", "RunShape", "LatencyBand", "LatencyHeat", "Chains", "Waterfall", "Heat", "RequestScatter", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "TrialOverClean", "KindsOverTime", "CostOverTime"] as const;
+export const OVER_TIME = ["Lanes", "RunShape", "LatencyBand", "LatencyHeat", "Chains", "Waterfall", "Heat", "RequestScatter", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "TrialOverClean", "KindsOverTime", "CostOverTime", "PrefixLatency"] as const;
 /** The charts of counts: each has the one value scale (`ValueAxis`: zero and the peak, with its unit). */
 export const COUNTS = ["RunShape", "Distribution", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "Sizes", "TrialOverClean", "CostOverTime"] as const;
 /** Marks that are not charts and stand in no frame: a run's requests a
@@ -209,7 +209,7 @@ export const LABEL = {
   },
   /** a flow's node: its name and count beside it (on the card's colour where it stands over ribbons) */
   get node() {
-    return `m-2 max-w-44 rounded-(--radius-sm) bg-card px-1 tabular-nums ${TEXT.small}`;
+    return `m-2 max-w-44 tabular-nums ${TEXT.small}`;
   },
 };
 /** A row's figures on the row's own line, past its last mark: the label's middle on the line. */
@@ -623,6 +623,14 @@ export const decades = (lo: number, hi: number) => {
 /** A bar of none that is said ("0" beside a bar with a count): drawn this share of the scale's top, a sliver on
  * the baseline for its label to stand on (Native Shell draws no bar, and no label, for a row of no value). */
 export const ZERO_SLIVER = 0.006;
+/** The room a bucket's words take under a chart of buckets (a size, "512 KiB"): where the buckets are narrower, every
+ * other one is named, or every third… so no two names run together. */
+export const BUCKET_ROOM = 64;
+/** The buckets a bottom axis names, of `n` across `width`: every one where there is room, else every `k`-th. */
+export const bucketTicks = (n: number, width: number): number[] => {
+  const every = width > 0 ? Math.max(1, Math.ceil((n * BUCKET_ROOM) / width)) : n > 12 ? 2 : 1;
+  return Array.from({ length: n }, (_, i) => i).filter((i) => i % every === 0);
+};
 
 /** A heat map's ramp, from a cell of one request to the busiest: its own two tones, so a few
  * requests read on the card in dark too (bar-track to chart-1 was navy on near-black there). */

@@ -94,15 +94,15 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 
 | Exit | `since.verdict` | When |
 |---|---|---|
-| 0 | `better` | a finding fixed, or less with fewer requests, or the time down past the noise; nothing worse |
-| 1 | `worse` | a finding (or kind of failure) new, or more with more requests, or the time up past the noise |
+| 0 | `better` | a finding fixed, or less with fewer requests, or the time down clearly past the noise; nothing worse |
+| 1 | `worse` | a finding (or kind of failure) new, or more with more requests, or the time up clearly past the noise |
 | 3 | `same` | neither |
-| 5 | `unclear` | a first run; another program's run named; the command or workload changed; nothing recorded; a finding fixed but the time up past the noise. The next line says why. |
+| 5 | `unclear` | a first run; another program's run named; the command or workload changed; nothing recorded; the time past the noise but not clearly ([how](#time-and-noise)). The next line says why. |
 | 6 | | the command failed: `verdict: none, the program failed (exit N); sonde exits 6`; its status is `run.exitCode` |
 
 A finding's count moving while the run's requests do not (more polls in as many requests) moves no verdict. The noise
 is the program's [band](#time-and-noise); on its second run, the room `check` allows one run (`sonde.toml`'s
-`tolerance` of its time, else a tenth, and 50 ms).
+`tolerance` of its time, else a tenth, + 50 ms).
 
 #### The tour
 
@@ -227,9 +227,9 @@ concentrate: `80% of the slow requests (over 120 ms) are under b/wal/, over 8 Mi
 
 What an agent acts on, not growing with the run ([the fields](agents.md#the-fields),
 [schema](schemas/show.schema.json)): `run`, `summary`, `limit`, `diagnoses`, `since` (null on a first run, with
-`sinceMissing`), `verify` (`-o` under the next name; null with `verifyMissing` for a run from elsewhere whose command
-hides a value), `trials`. No display phrases; times to 0.1 ms, other figures to
-6 significant digits. A trial's run says first that its faults were sonde's.
+`sinceMissing`), `verify` (`-o` under the next name, `--force`: run again, it writes over the run it wrote; null
+with `verifyMissing` for a run from elsewhere whose command hides a value), `trials`. No display phrases; times to
+0.1 ms, other figures to 6 significant digits. A trial's run says first that its faults were sonde's.
 
 `--all` adds `operationsTotal`, `waiting`, `cost`, `month`, `time`, `tail`, `headroom`, `ledger`, `whatIf`,
 `signals`, each diagnosis's `text` and saving's readings, how the run was recorded, `findings` (whole) and every
@@ -278,10 +278,11 @@ finding (`expected` in JSON).
 #### The baseline
 
 The run is held to the baseline's requests, waiting, cost and errors, with `tolerance` of room, and to no warning
-the baseline did not have.
+the baseline did not have. Waiting past its room (`tolerance` + 50 ms) fails only past half of it again; between, the
+row is `unclear` (`unclear` in JSON) and passes: one run's timing.
 
 - `auto`: the one set for the run's program (in the index; the app's too). None, and no limit in `sonde.toml`:
-  nothing checked, 64 (as `none` with no limit), naming `--set-baseline` and `check --init`.
+  nothing checked, 64 (as `none` with no limit; `-f json`: `nothing-to-check`, its hint `check --init`).
 - A URL is fetched (a CI artifact, presigned). `http://`, or a missing file: 64. `none`: no baseline at all.
 - `--set-baseline` sets this run (`baseline for NAME: FILE`) and checks nothing. A run that failed: 64.
 - No baseline yet: the budget alone decides, said in every format (`no baseline yet` on stderr and in the verdict,
@@ -292,7 +293,7 @@ the baseline did not have.
 
 `check --init` writes a `sonde.toml` (or `--config`'s) this run passes: `[program]`; the waiting, commented out;
 `baseline = "auto"` (this run, when the program has none); `max-requests` and `max-errors` (the run's, or its
-baseline's, plus `tolerance`), so a CI without the baseline still holds a limit; `[check.findings]`
+baseline's, plus `tolerance` rounded up: one request of room at least, but none over a baseline of 0 requests), so a CI without the baseline still holds a limit; `[check.findings]`
 (`obs.connections` counted 1). A read written back (`obs.rmw`) is never known: it fails until fixed (`notKnown`). No
 trials.
 
@@ -323,14 +324,15 @@ hxddh/sonde@vN` at this major. JSON: [check-init](schemas/check-init.schema.json
   `reason`, `programExit`, `noBaseline`, `verify` when they apply.
 - `-f markdown`: a pull-request comment ([what it says](ci.md#the-comment)), ending with `SONDE_REPORT_URL`'s link.
   `-f github`: annotations, findings on the line that sent them.
-- 64: nothing to check (no budget, baseline or trials; also `auto` with none set); a `sonde.toml` that does not parse or has an unknown key.
+- 64: nothing to check (no budget, baseline or trials; also `auto` with none set: `nothing-to-check`); a `sonde.toml` that does not parse or has an unknown key.
 
 ### sonde share
 
 `sonde share [[BEFORE] FILE] [--baseline FILE|auto|URL] [-o FILE [--force]] [--redact]` writes one HTML file
 (default `./<run>.html`; refused when there unless `--force`, as every `-o` file is): the app's views,
 read-only (figures, findings, operations, output, every chart, a request in full). Nothing is fetched; it opens from
-a disk. It holds what the run holds: share it as you would the run. Titled by the program.
+a disk. It holds what the run holds, gzipped (a 300k-request run: 30 MB, not 290 MB; the browser unpacks it): share
+it as you would the run. Titled by the program.
 
 - Two runs, or `--baseline` (as `check` takes it): it opens on what changed, as the app's Compare.
 - `--redact`: bucket and key names become tokens; only the headers analysis reads are kept; bodies, URLs, request
@@ -441,6 +443,7 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.serial` | requests one after another, one code line and key shape, that 8 at once would finish 100 ms sooner | send them at once, as the operation they are |
 | `obs.connections` | 20+ requests, four in five on a new connection; one a run | one client, made once |
 | `obs.checksum` | uploads a non-AWS store refused for a checksum the SDK added unasked; a warning | `when_required`, or `AWS_REQUEST_CHECKSUM_CALCULATION=when_required` |
+| `obs.pool` | the limit is `concurrency` and more at once got more done, or it cannot be told (`obs.pool.untold`) | a pool twice the most at once ([what limits a run](#what-limits-a-run)) |
 | `obs.unfinished` | multipart uploads never completed or aborted | a lifecycle rule |
 | `obs.orphans` | a table's files written with no commit after them | the table's cleanup |
 | `obs.rename`, `obs.markers` | Hadoop s3a: commits by rename, directory markers deleted | the magic committer; keep markers |
@@ -467,8 +470,14 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 - `obs.serial`: one a loop (`obs.serial|b/in/{n}.json|read|job.py load`); loops under 100 ms count when together they save it,
   each a tenth. Each chain's saving is its own. A loop whose requests are already 8 or more at once somewhere in the
   run is none. Not: a HEAD paired with its GET, a missing key asked again, a conditional write, a request that must
-  wait ([what waits](dev/architecture.md#how-the-figures-are-reckoned)).
+  wait ([what waits](dev/architecture.md#how-the-figures-are-reckoned)). A loop the program's run before found is found
+  down to 50 ms (`heldFindings`); one under 200 ms is `nearThreshold`, and `check` fails no run for it (`check.near`)
+  nor says it gone. In a diagnosis, a loop its other findings' fix leaves under 2 requests of (a key read 40 times,
+  cached) is no member: nothing is left to send at once.
 - `obs.connections`: not after 30 s idle (it may have closed); not of a run recorded before 34.6.0, nor an import.
+- `obs.pool` (38.0): of the run's timing alone, `nearThreshold` always: `check` fails no run for it. Its saving,
+  `modelled`, is half the time the pool was full when more at once got more done (were the store to keep up with
+  twice as many); otherwise not known (0, said so). Its fix is `limit.fixes`'.
 - `obs.checksum`: uploads only (`PutObject`, `UploadPart`, `CompleteMultipartUpload`, a POST); refused is a 501, or a 400 about the checksum; the SDK adds one unasked from boto3 1.36, Java 2.30,
   Go v2 and JS v3 of 2025 (by its user agent).
 
@@ -505,6 +514,13 @@ bytes, transfer, throttled, other failures.
 
 - First bytes over many requests about one at a time (under 1.5 in flight): `roundTrips`. With the client at its
   most in flight (4+) half its waiting or more: `concurrency`.
+- `concurrency` (38.0) says whether more at once got more done (`limit.atOnce`, the app's *More at once, more
+  done?* read over 6+ slices): `rises` (a larger pool should finish sooner), `flat` (from about `from` at once
+  requests held near `rate` a second: the store or the network, no fix), `narrow` (about as many throughout: too
+  little change to tell). Unless `flat`, `limit.fixes` give a pool twice the most at once, a diagnosis of its own too
+  (`obs.pool`): DuckDB's
+  `http_client_pool_capacity` and `async_threads` (`threads` before 2.0) for DuckDB's requests, else boto3's
+  `max_pool_connections`, Java's `maxConcurrency`, JS's `maxSockets`, Go's `MaxIdleConnsPerHost`, the run's SDK first.
 - Under half the time with another within a tenth: both, `no one limit`.
 - Timed to the second (an import) or no time accounted for: it cannot tell.
 
@@ -604,14 +620,17 @@ alike to two digits): `its runs vary by 120 ms` (`noiseMs`). It is the band two 
 ([how](dev/architecture.md#how-the-figures-are-reckoned)). A change within it is `within noise` (`withinNoise`): no
 time saved or lost.
 
-- One such run: `check`'s room for one run stands in (`tolerance`, else a tenth, and 50 ms: `within 10% and 50 ms of one run: not told
-  from noise`). Two: the band is never under that room; three, never under half of it.
+- One such run: `check`'s room for one run stands in (`tolerance`, else a tenth, + 50 ms: `within 10% + 50 ms of one run: not
+  told from noise`). Two: the band is never under that room; three, never under half of it.
+- The time alone says worse or better only clearly past the band: 1.5 × a band of 3 runs or more (`noiseRuns`), 3 × a
+  band of fewer or the room. Past the band and short of that: `unclear`, `run it again`.
 - A trial's clean run of another command than the program's runs (`etl.py 40` of a program run as `etl.py`) is
   compared with none, and none with it.
 
 **Measured and predicted**: a finding fixed or less has `savedRequests` (its requests no longer sent) and
-`predicted` (`ms`, `low`–`high`). The time moved is weighed against the predictions added up: within, under, over,
-or within noise (`predicted 120 ms–273 ms less for the 1 finding fixed (273 ms attributed); measured 190 ms less:
+`predicted` (`ms`, `low`–`high`): its share of its diagnosis's `savesMs`, so the predictions add up to what the plan
+said, each request's time once. The time moved is weighed against the predictions added up: within, under, over
+(past the range by the noise; inside the noise it is said `more than predicted, within the runs' noise`), or within noise (`predicted 120 ms–273 ms less for the 1 finding fixed (273 ms attributed); measured 190 ms less:
 within the prediction`; `since.change.calibration`). With no band yet, against `check`'s room, `provisional`. Each
 request gone is credited to one finding.
 

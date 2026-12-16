@@ -2,13 +2,14 @@
 // fixing each finding would save, and what more at once bought.
 
 import { computed, signal, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { Bar, Dot, Line, Plot, PlotAxis, PlotLabel, Rule } from "nsh/base/plot";
 import { cost, count, duration, percent, rate } from "../../format";
 import { t } from "../../i18n";
 import { bytesRate } from "../../signals";
 import type { Limit, Parts, Profile, Tail } from "../../types";
 import { textual, SimpleTable } from "../kit";
-import { AXIS_LABEL, axisName, BARS, ChartTip, CROSS_BAND, DASH, type Focus, FOCUS_RULE, GUTTER, HEADROOM, INACTIVE, LABEL, Legend, type LegendItem, MOTION, nearest, PLOT, ROW_FIGURE, rowsHeight, SPLIT_TONE, STROKE, TICK_ROOM, TIP, tipValue, ValueAxis } from "./system";
+import { pressedRow, AXIS_LABEL, axisName, BARS, ChartTip, CROSS_BAND, DASH, type Focus, FOCUS_RULE, GUTTER, HEADROOM, INACTIVE, LABEL, Legend, type LegendItem, MOTION, nearest, PLOT, ROW_FIGURE, rowsHeight, SPLIT_TONE, STROKE, TICK_ROOM, TIP, tipValue, ValueAxis } from "./system";
 
 // --- what the run's time was spent on ------------------------------------------------
 
@@ -41,7 +42,8 @@ export function splitRows(limit: Limit | null | undefined, tail: Tail | null | u
     // (a request whose first byte is not recorded is counted whole as first bytes in `firstByteMs` too: once here)
     parts.firstByte = Math.max(0, parts.firstByte - parts.unsplit);
     const total = SPLIT_KEYS.reduce((n, k) => n + parts[k], 0);
-    if (total > 0) out.push({ name: t("spent.tail", { n: count(tail.requests) }), parts, total, figure: t("spent.tailFigure", { t: duration(tail.thresholdMs ?? 0) }) });
+    // (a bar all "not recorded" says nothing of where their time went: none)
+    if (total > 0 && parts.unsplit < total) out.push({ name: t("spent.tail", { n: count(tail.requests) }), parts, total, figure: t("spent.tailFigure", { t: duration(tail.thresholdMs ?? 0) }) });
   }
   return out;
 }
@@ -136,6 +138,8 @@ export interface SavingRow {
   share?: number;
   figure: string;
   all?: boolean;
+  /** the diagnosis it is of, by its place in the plan (none: all of them) */
+  index?: number;
 }
 /** What the bars are of: time saved where the run's times are known, else money, else requests. */
 export type SavingMeasure = "ms" | "cost" | "requests";
@@ -147,7 +151,7 @@ const savedSaid = (v: number, measure: SavingMeasure, currency: string) => (meas
  * them all saves (`all`), in one measure: the time where any saves time, else the money, else the requests. A
  * saving of time is held within its modelled range (`Range::bound`: a bar never stands outside its whisker). */
 export function savingRows(
-  ds: { name: string; savesMs?: number; savesCost?: number; savesRequests?: number; simulated?: { low: number; high: number } }[],
+  ds: { name: string; savesMs?: number; savesCost?: number; savesRequests?: number; simulated?: { low: number; high: number }; index?: number }[],
   wallMs: number,
   timed: boolean,
   currency: string,
@@ -162,7 +166,10 @@ export function savingRows(
     const share = measure === "ms" && wallMs > 0 ? value / wallMs : undefined;
     return { name, value, low: r?.low, high: r ? Math.max(r.high, r.low) : undefined, share, figure: [savedSaid(value, measure, currency), share !== undefined ? percent(share) : ""].filter(Boolean).join(" · "), all: isAll };
   };
-  const rows = ds.flatMap((d) => of(d, d.name) ?? []);
+  const rows = ds.flatMap((d) => {
+    const r = of(d, d.name);
+    return r ? [{ ...r, ...(d.index !== undefined ? { index: d.index } : {}) }] : [];
+  });
   const whole = all && rows.length > 1 ? of(all, t("saves.all"), true) : null;
   return { measure, rows: whole ? [...rows, whole] : rows };
 }
@@ -177,42 +184,58 @@ export function savingSaid(s: { measure: SavingMeasure; rows: SavingRow[] }, cur
 }
 
 /** What fixing each finding would save: a bar each, in the plan's order, its modelled range a whisker over it where
- * the run was replayed without its requests, and its share of the run's time past it; all of them last. */
-export function FixSavings(props: { saving: { measure: SavingMeasure; rows: SavingRow[] }; currency: string }) {
+ * the run was replayed without its requests, and its share of the run's time past it; all of them last. With
+ * `onOpen`, a bar pressed opens its finding (with Return, the one that saves the most). */
+export function FixSavings(props: { saving: { measure: SavingMeasure; rows: SavingRow[] }; currency: string; onOpen?: (index: number) => void }) {
   const rows = () => props.saving.rows;
   const top = () => Math.max(1e-12, ...rows().map((r) => Math.max(r.value, r.high ?? 0))) * 1.45;
   const hovered = signal<number | null>(null);
   const label = () => savingSaid(props.saving, props.currency);
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
-    return r ? { title: r.name, lines: [r.figure, ...(r.low !== undefined && r.high !== undefined ? [t("saves.range", { a: duration(r.low), b: duration(r.high) })] : [])] } : null;
+    return r ? { title: r.name, lines: [r.figure, ...(r.low !== undefined && r.high !== undefined ? [t("saves.range", { a: duration(r.low), b: duration(r.high) })] : []), ...(props.onOpen && r.index !== undefined ? [t("saves.press")] : [])] } : null;
   };
+  /** A bar pressed (under the pointer; with Return, the one that saves the most): its finding (all of them: none). */
+  const press = () => {
+    const i = pressedRow(hovered(), rows(), (r) => (r.all ? -1 : r.value));
+    const r = i === null ? null : rows()[i];
+    if (r?.index !== undefined) props.onOpen?.(r.index);
+  };
+  const plot = () => (
+    <Plot
+      testID="fix-savings"
+      data={rows()}
+      yScale={{ type: "band", ...BARS.rows }}
+      xScale={{ type: "linear", domain: [0, top()] }}
+      accessibilityLabel={label()}
+      accessibilityValue={tipValue(tip())}
+      appearGeneration={1}
+      motion={MOTION}
+      crossLineClass={CROSS_BAND}
+      tooltipPlacement="pointer"
+      tooltipOffset={10}
+      tooltipContent={<ChartTip tip={tip()} />}
+      onHoverChange={({ index }) => hovered.set(index)}
+      class={GUTTER}
+      style={{ height: rowsHeight(rows().length) }}
+    >
+      {/* (SIDE_BY_SIDE.saves: the bar and its whisker) */}
+      <Bar value="value" class="fill-chart-1" cornerRadii={TIP.across} inactiveOpacity={INACTIVE} stagger={0.3} />
+      <Rule base={(r: SavingRow) => (r.low ?? (undefined as unknown as number))} value={(r: SavingRow) => (r.high ?? (undefined as unknown as number))} class={`stroke-muted-foreground/60 ${STROKE.link}`} inactiveOpacity={INACTIVE} />
+      <PlotLabel class={LABEL.figure} texts={rows().map((r, i) => ({ text: r.figure, x: Math.max(r.value, r.high ?? 0), y: i, align: "left" as const, class: ROW_FIGURE }))} />
+      <PlotAxis placement="left" format={(i) => axisName(rows()[i]?.name ?? "")} labelClass={AXIS_LABEL} />
+    </Plot>
+  );
   return (
     <If when={!textual()} else={<SimpleTable columns={[t("saves.fix"), t("saves.saves")]} rows={rows().map((r) => [r.name, r.figure])} />}>
       <View class="gap-2">
-        <Plot
-          testID="fix-savings"
-          data={rows()}
-          yScale={{ type: "band", ...BARS.rows }}
-          xScale={{ type: "linear", domain: [0, top()] }}
-          accessibilityLabel={label()}
-          accessibilityValue={tipValue(tip())}
-          appearGeneration={1}
-          motion={MOTION}
-          crossLineClass={CROSS_BAND}
-          tooltipPlacement="pointer"
-          tooltipOffset={10}
-          tooltipContent={<ChartTip tip={tip()} />}
-          onHoverChange={({ index }) => hovered.set(index)}
-          class={GUTTER}
-          style={{ height: rowsHeight(rows().length) }}
-        >
-          {/* (SIDE_BY_SIDE.saves: the bar and its whisker) */}
-          <Bar value="value" class="fill-chart-1" cornerRadii={TIP.across} inactiveOpacity={INACTIVE} stagger={0.3} />
-          <Rule base={(r: SavingRow) => (r.low ?? (undefined as unknown as number))} value={(r: SavingRow) => (r.high ?? (undefined as unknown as number))} class={`stroke-muted-foreground/60 ${STROKE.link}`} inactiveOpacity={INACTIVE} />
-          <PlotLabel class={LABEL.figure} texts={rows().map((r, i) => ({ text: r.figure, x: Math.max(r.value, r.high ?? 0), y: i, align: "left" as const, class: ROW_FIGURE }))} />
-          <PlotAxis placement="left" format={(i) => axisName(rows()[i]?.name ?? "")} labelClass={AXIS_LABEL} />
-        </Plot>
+        {/* a press opens a finding where there is one to open (the app's); the shared viewer's is the chart alone, not
+            a dimmed button */}
+        <If when={!!props.onOpen} else={plot()}>
+          <BaseButton testID="fix-savings-press" accessibilityLabel={label()} onPress={press} class="rounded-(--radius)">
+            {plot()}
+          </BaseButton>
+        </If>
         <Legend gutter items={[{ label: t(`saves.basis.${props.saving.measure}`), swatch: "bg-chart-1" }, ...(rows().some((r) => r.low !== undefined) ? [{ label: t("saves.modelled"), swatch: "border-muted-foreground/60", line: "solid" as const }] : [])]} />
       </View>
     </If>
@@ -228,6 +251,8 @@ export interface SatPoint {
   x: number;
   y: number;
   n: number;
+  /** of its requests, those the store throttled (503 SlowDown, 429): the store pushing back */
+  throttled: number;
 }
 /** Whether more at once bought more: `rises` (throughput grew with it), `flat` (from `knee` at once it held near
  * `level`), `narrow` (about the same many at once throughout: too little change to tell). */
@@ -258,7 +283,7 @@ export function saturationOf(p: Pick<Profile, "rate" | "binMs" | "startMs" | "wa
     const span = Math.min(b.tMs + p.binMs, end) - b.tMs;
     if (n === 0 || !(x > 0) || !(span > 0)) return [];
     const done = bytes ? (b.bytesUp ?? 0) + (b.bytesDown ?? 0) : n;
-    return [{ tMs: b.tMs, x, y: (done * 1000) / span, n }];
+    return [{ tMs: b.tMs, x, y: (done * 1000) / span, n, throttled: b.throttled ?? 0 }];
   });
   const slope = median(points.map((q) => q.y / q.x));
   if (points.length < SAT_LEAST) return { points, bytes, slope, verdict: null };
@@ -281,6 +306,14 @@ const throughputOf = (v: number, bytes: boolean) => (bytes ? bytesRate(v) : t("s
 
 /** What the saturation chart says: whether more at once bought more, and from where it did not. */
 export function saturationSaid(s: Saturation): string {
+  const verdict = saturationVerdict(s);
+  // where the store pushed back: how many it throttled, from how many at once (the fewest of a slice it did so in)
+  const pushed = s.points.filter((q) => q.throttled > 0);
+  const back = pushed.length ? t("saturation.throttledFrom", { n: count(pushed.reduce((n, q) => n + q.throttled, 0)), at: count(Math.round(Math.min(...pushed.map((q) => q.x)) * 10) / 10) }) : "";
+  return [verdict, back].filter(Boolean).join(" · ");
+}
+
+function saturationVerdict(s: Saturation): string {
   const at = (x: number) => count(Math.round(x * 10) / 10);
   if (s.verdict === "flat") return t(s.bytes ? "saturation.flatBytes" : "saturation.flat", { n: at(s.knee ?? 0), rate: throughputOf(s.level ?? 0, s.bytes) });
   if (s.verdict === "rises") return t(s.bytes ? "saturation.risesBytes" : "saturation.rises");
@@ -306,7 +339,7 @@ export function Saturation(props: { saturation: Saturation; binMs: number; focus
   const hovered = signal<number | null>(null);
   const tip = () => {
     const q = hovered() === null ? null : s().points[hovered()!];
-    return q ? { title: `+${duration(q.tMs)}`, lines: [t("saturation.line", { n: count(Math.round(q.x * 10) / 10), rate: throughputOf(q.y, s().bytes) }), t("runs.requestsN", { n: q.n })] } : null;
+    return q ? { title: `+${duration(q.tMs)}`, lines: [t("saturation.line", { n: count(Math.round(q.x * 10) / 10), rate: throughputOf(q.y, s().bytes) }), [t("runs.requestsN", { n: q.n }), q.throttled > 0 ? t("saturation.throttledN", { n: q.throttled }) : ""].filter(Boolean).join(" · ")] } : null;
   };
   return (
     <Plot
@@ -329,16 +362,29 @@ export function Saturation(props: { saturation: Saturation; binMs: number; focus
     >
       <Line data={reference()} x="x" y="y" curve="linear" class={`stroke-muted-foreground/60 ${STROKE.hair}`} style={{ strokeDasharray: DASH.reference }} hoverDotClass="hidden" />
       <Dot value="y" r={3} hitRadius={6} class="fill-chart-1" inactiveOpacity={INACTIVE} hoverDotClass="size-2 rounded-full border border-card bg-foreground" />
+      {/* a slice the store throttled in: a ring round its dot, in the throttle's tone (the store pushing back, where
+          more at once stopped buying more) */}
+      <Dot value={(q: SatPoint) => (q.throttled > 0 ? q.y : (undefined as unknown as number))} r={6} class={`fill-transparent stroke-status-throttled ${STROKE.line}`} inactiveOpacity={INACTIVE} hoverDotClass="hidden" />
       {/* the slice another chart's pointer rests on */}
       <Rule value={(_, i) => (hovered() === null && i === nearest(s().points, props.focus?.() ?? null) ? yTop() * HEADROOM.plot : (undefined as unknown as number))} base={0} class={FOCUS_RULE} />
-      <PlotAxis tickValues={[0, Math.floor(xTop())]} format={(v) => (v === 0 ? "0" : t("saturation.atOnce", { n: count(v) }))} labelClass={LABEL.bucket} />
+      <PlotAxis tickValues={atOnceTicks(xTop())} format={(v) => (v === 0 ? "0" : t("saturation.atOnce", { n: count(v) }))} labelClass={LABEL.bucket} />
       <ValueAxis peak={yTop()} say={(v) => throughputOf(v, s().bytes)} />
     </Plot>
   );
 }
 
-/** The saturation chart's legend: the slices, and the line of every request as fast as the median. */
-export const saturationLegend = (): LegendItem[] => [
+/** The saturation chart's legend: the slices, the line of every request as fast as the median, and the ring of a
+ * slice the store throttled in, where one was. */
+export const saturationLegend = (s?: Saturation): LegendItem[] => [
   { label: t("saturation.slice"), swatch: "bg-chart-1" },
   { label: t("saturation.reference"), swatch: "border-muted-foreground/60", line: "dashed" },
+  ...(s?.points.some((q) => q.throttled > 0) ? [{ label: t("saturation.throttled"), swatch: "bg-status-throttled" }] : []),
 ];
+
+/** The whole numbers of requests at once the saturation chart's axis names, from 0 to under `top`: every one up to
+ * five, else every 2, 5, 10… so there are four to six. */
+export function atOnceTicks(top: number): number[] {
+  const last = Math.floor(top);
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((k) => last / k <= 5) ?? Math.ceil(last / 5);
+  return Array.from({ length: Math.floor(last / step) + 1 }, (_, i) => i * step);
+}

@@ -109,7 +109,7 @@ repeatable; duplicates run once.
 - The clean run says how many times each request is sent. A failed **write** is retried only if the trial got at
   least as many answers for it; a failed **read** is made good by any later answer.
 - An answer is the store's own and not retryable. **Retryable** (one rule for trials, runs and signals): no
-  answer; 408, 429, 500, 502, 503, 504; `SlowDown`, `RequestTimeout`, `RequestTimeTooSkewed` at any status. 404,
+  answer; 408, 429, 500, 502, 503, 504; `SlowDown`, `RequestTimeout`, `RequestTimeTooSkewed`, `ExpiredToken` at any status. 404,
   412, 501 and 403 `AccessDenied` are answers.
 - A request the clean run never got an answer for is owed no retry.
 
@@ -137,6 +137,8 @@ repeatable; duplicates run once.
 | **faults, retried** | requests sonde failed; how many were sent again |
 | **read again later** | failed polled reads answered later |
 | **after … to …** | shortest and longest wait from failure to retry, single sender only. *Jittered* / *in step* compared among waits before the same attempt number (1 s, 2 s, 4 s is in step); needs four waits; under 50 ms: *too short to tell jitter* |
+| **(standard retry mode)** | the mode the SDK's user agent says (`cfg/retry-mode#…`); JSON `retryMode` |
+| **N retries sent sooner than the 500 ms the store asked for** | each 503 SlowDown and 429 sonde answers carries `x-amz-retry-after: 500`; retries within one sender that waited less, of an SDK that waits as asked (botocore's standard and adaptive modes; Go v2, JS v3 and Java v2 do not, and are not said). Said, not held against the program; JSON `retryAfterMs`, `retryAfterEarly` |
 | **none a retry is owed for** | non-retryable fault, or no clean-run answer; the verdict is the exit's and state's |
 | **N delayed · took … (the clean run …)** | `slow`: wall time against the clean run's |
 | **× the requests** | against the clean run |
@@ -191,7 +193,10 @@ It says:
 - the request it turned on, the first that applies: a write never resent, a cut body taken, a race not run again, a
   listing gone on without or rewritten, a read given up, a stall waited out, else the last failed request;
 - its code line (named by default);
-- the fix for the SDK that sent it (boto3, AWS SDKs for Java, Go v2, JavaScript v3): its retry setting; for skew,
+- the fix for the SDK that sent it (boto3, AWS SDKs for Java, Go v2, JavaScript v3): its retry setting, standard mode
+  named; when the first failures were sent again and nearly none after them, the SDK's retry quota ran out (500
+  tokens a client) and the fix is fewer calls failing at once or adaptive mode, not more attempts; when each was given
+  up after the same number of attempts, more attempts (JSON `retriesStopped`: `off`, `quota`, `attempts`); for skew,
   re-sign using the answer's `Date`; for a stall, a per-attempt timeout; for a cut body, read it to its end; for a
   stale listing, keep the written keys or list again; else the rule itself.
 
@@ -204,9 +209,9 @@ The program broke under 1 of 1.
 ! broke under slowdown: 1 write failed and was never sent again, and the program exited 0 (at PutObject scratch/etl-slowdown/state)
     at etl.py:12 save (1 request)
     fix for boto3:
-      # boto3 1.43 did not send it again: turn its retries on (…)
+      # boto3 1.43 did not send it again: turn its retries on, in standard mode (…)
       from botocore.config import Config
-      s3 = boto3.client("s3", config=Config(retries={"mode": "standard", "max_attempts": 5}))
+      s3 = boto3.client("s3", config=Config(retries={"mode": "standard"}))
 ```
 
 ## Trying again

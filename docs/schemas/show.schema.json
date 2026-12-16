@@ -99,7 +99,7 @@
         "string",
         "null"
       ],
-      "description": "The command that records the program again, in the folder it ran in (`run.cwd`), as it was recorded (its store, policy and TLS) and as it was typed (a run's file hides its secrets; the command as typed is kept only on the machine that recorded it), with `--fault S` for each scenario of its last trial it did not survive, to see a fix work: then `since.findings[].state` says fixed, less, more, new or open. Null for a run that is no program's (an import, a replay), and for one from elsewhere whose command hides a value (`verifyMissing`)."
+      "description": "The command that records the program again, in the folder it ran in (`run.cwd`), as it was recorded (its store, policy and TLS) and as it was typed (a run's file hides its secrets; the command as typed is kept only on the machine that recorded it), with `--fault S` for each scenario of its last trial it did not survive, to see a fix work: then `since.findings[].state` says fixed, less, more, new or open. Null for a run that is no program's (an import, a replay), and for one from elsewhere whose command hides a value: `verifyMissing` says why, and what to do instead."
     },
     "trials": {
       "type": "array",
@@ -121,7 +121,7 @@
     },
     "verifyMissing": {
       "type": "string",
-      "description": "Why `verify` is null for a program's run, when it is (36.0): its command was recorded on another machine with a value hidden (`…`), and is not known here as typed, so no command runs it with `…` in its place. Display text, not stable; absent when `verify` is not null."
+      "description": "Why `verify` is null, and what to do instead (36.0; of every run, 38.0): a program's run whose command was recorded on another machine with a value hidden (`…`), not known here as typed, so no command runs it with `…` in its place; an import (record the program with `sonde run`, or import the next logs); a replay; a run of no command (`run --listen`). Display text, not stable; absent when `verify` is not null."
     },
     "sinceMissing": {
       "type": "string",
@@ -153,7 +153,7 @@
       ]
     },
     "limit": {
-      "description": "What limits the run (34.9.0): `kind` and `share`, whole with `--all` (36.0: whole in every output); null for a run that sent nothing.",
+      "description": "What limits the run (34.9.0): `kind` and `share` (and, 38.0, `atOnce` and `fixes`), whole with `--all` (36.0: whole in every output); null for a run that sent nothing.",
       "anyOf": [
         {
           "$ref": "#/$defs/limit"
@@ -436,6 +436,7 @@
             "obs.serial",
             "obs.connections",
             "obs.checksum",
+            "obs.pool",
             "trial"
           ],
           "description": "What kind of finding it is, as `identity` begins (docs/cli.md#findings)."
@@ -487,6 +488,10 @@
         "simulated": {
           "$ref": "#/$defs/range",
           "description": "The time the run replayed without its requests is shorter by, its chains of requests timed again (35.0: before, the moments only they were in flight to `savesMs`): `low`–`high` the two readings of which request each follows. Absent when it saves no time, or the chains cannot be told (the readings too far apart): `savesMs`, attributed, stands alone."
+        },
+        "nearThreshold": {
+          "type": "boolean",
+          "description": "Present (true) on a finding of the run's timing alone (`obs.serial`; `obs.pool` always, 38.0) near the threshold it is found at: it saves under twice it (200 ms), or under it and past half of it, found because the program's run before had it (the run header's `heldFindings`). A run of the same code may not have it: `sonde check` fails no run for it (`check.near`) (38.0)."
         }
       },
       "required": [
@@ -598,6 +603,13 @@
         "programMs": {
           "type": "number",
           "description": "The program's time from its start to its exit, in ms. Absent as programStart is."
+        },
+        "heldFindings": {
+          "type": "array",
+          "description": "With `--all`. The findings of the run's timing alone (`obs.serial`) its program's run before had, by identity, as `sonde run` read them when it began: each is found in this run down to half its threshold (50 ms), so one near it does not come and go between runs of the same code (38.0). Absent when none.",
+          "items": {
+            "type": "string"
+          }
         },
         "exitCode": {
           "type": "integer",
@@ -931,6 +943,22 @@
         "jitterTooShort": {
           "type": "boolean",
           "description": "Present (true) when the waits are too short to say whether they are jittered."
+        },
+        "retryMode": {
+          "type": "string",
+          "description": "The retry mode the program's SDK says in its user agent (`cfg/retry-mode#standard`), lower case: `standard`, `adaptive`, `legacy`. Absent when it does not say (38.0)."
+        },
+        "retriesStopped": {
+          "enum": ["off", "quota", "attempts"],
+          "description": "Why failed requests stopped being sent again, where the requests tell it: `off` (none was), `quota` (the first were and, partway through, nearly none after: an SDK's retry quota ran out), `attempts` (each given up after the same number of attempts). Absent otherwise (38.0)."
+        },
+        "retryAfterMs": {
+          "type": "integer",
+          "description": "The longest wait a failure's answer asked for in `x-amz-retry-after`, in milliseconds: sonde asks for 500 on each 503 SlowDown and 429 it answers (38.0)."
+        },
+        "retryAfterEarly": {
+          "type": "integer",
+          "description": "Retries sent sooner than their answer's `x-amz-retry-after` asked, within one sender, by an SDK that waits as asked (botocore's standard and adaptive modes). Absent when none (38.0)."
         },
         "requests": {
           "type": "integer",
@@ -1540,6 +1568,10 @@
         "noiseMs": {
           "type": "number",
           "description": "How much the program's wall time varies run to run, in ms: the band two of its runs differ within 19 times in 20, read from its runs before the later one alike in command and findings (no fix between them, up to 5): 2.77 × their range over the range a sample of that many has (1.19 × the range of five, 1.35 of four, 1.64 of three, 2.46 of two); of two, never under a tenth of their time and 50 ms, of three never under half of that. Absent with fewer than two such runs (no band). (33.0: before, the largest move from one of them to the next.)"
+        },
+        "noiseRuns": {
+          "type": "integer",
+          "description": "How many runs `noiseMs` is read from (2 to 5). The time alone says `worse` or `better` only past 1.5 × `noiseMs` read from 3 runs or more; read from fewer, or with no band (the room of one run: a tenth of its time + 50 ms), past 3 × it. Past the band and short of that: `unclear` (38.0)."
         },
         "withinNoise": {
           "type": "boolean",
@@ -2432,6 +2464,44 @@
         "text": {
           "type": "string",
           "description": "With `--all` (36.0: in every output). Display text, not stable."
+        },
+        "atOnce": {
+          "type": "object",
+          "description": "With `concurrency` (38.0): whether more requests at once got more done, the app's \"More at once, more done?\" read over the run's slices. Absent under 6 slices that sent requests, or of a run recorded before 37.0.",
+          "properties": {
+            "reading": {
+              "type": "string",
+              "enum": [
+                "rises",
+                "flat",
+                "narrow"
+              ],
+              "description": "`rises`: requests a second grew with those in flight (a larger pool should finish sooner, `fixes`); `flat`: from `from` at once they held near `rate` a second (past the client: the store or the network); `narrow`: about `from` at once throughout, too little change to tell."
+            },
+            "from": {
+              "type": "number",
+              "description": "`flat`: from about how many at once requests held; `narrow`: how many at once (the slices' median)."
+            },
+            "rate": {
+              "type": "number",
+              "description": "`flat`: the requests a second they held near."
+            },
+            "slices": {
+              "type": "integer",
+              "description": "The slices it is read of."
+            }
+          },
+          "required": [
+            "reading",
+            "slices"
+          ]
+        },
+        "fixes": {
+          "type": "array",
+          "description": "With `concurrency` (38.0), unless `atOnce` is `flat`: the client's settings that keep more in flight, twice its most at once. DuckDB's (`http_client_pool_capacity`, `async_threads`; `threads` before 2.0) where its requests are DuckDB's; else each SDK's pool (boto3 `max_pool_connections`, Java `maxConcurrency`, JS `maxSockets`, Go `MaxIdleConnsPerHost`), the run's own first; the fix of an `obs.pool` diagnosis too. Absent otherwise.",
+          "items": {
+            "$ref": "#/$defs/fix"
+          }
         }
       },
       "required": [
@@ -2785,7 +2855,7 @@
               },
               "predicted": {
                 "$ref": "#/$defs/saving",
-                "description": "What acting on it was predicted to save, as the plan said it in the run it was found in (its time from the plan's ranking): beside `savedRequests`, when there is one."
+                "description": "What acting on it was predicted to save, as the plan said it in the run it was found in: its time is its share of its diagnosis's `savesMs` (and `simulated`), by what each of the diagnosis's findings saves alone, so two findings never claim one request's time and those of a diagnosis add up to its `savesMs` (38.0: each finding's own, which overlapped). Beside `savedRequests`, when there is one."
               },
               "savedText": {
                 "type": "string",
@@ -2827,7 +2897,7 @@
         "worse",
         "unclear"
       ],
-      "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0; 0, 3, 1, 5) and `check --baseline` says it of the run against its baseline (36.0): better (a finding fixed or less, or the time down past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up past the noise; a count moved only past chance, and a failure retried into a success is none: 35.0), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed)."
+      "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0; 0, 3, 1, 5) and `check --baseline` says it of the run against its baseline (36.0): better (a finding fixed or less, or the time down clearly past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up clearly past the noise; a count moved only past chance, and a failure retried into a success is none: 35.0), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed; or the time moved past the noise but not clearly, `noiseRuns`: run it again, 38.0)."
     }
   }
 }

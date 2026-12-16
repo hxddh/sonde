@@ -2,6 +2,148 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [38.0.0] - 2026-12-15
+
+Verdicts that don't flip on identical runs, loops that close from the first push, and the 2026 SDK defaults read
+right. Only the time moving says `worse` or `better` only clearly past the noise; a loop near its threshold holds;
+a diagnosis asks for no pointless fix, and `verify` predicts the plan's saving. The Action passes its first push and
+keeps it as the baseline; a run limited by its client's pool gets a diagnosis with the settings (DuckDB 2.0's
+included). Trials tell retries that are off from a spent retry quota; the bucket's default storage class is named
+and Intelligent-Tiering priced. The Time board is navigable by its groups and says more per prefix. CI's nightly is
+red only for the product. A major: [contract](docs/contract.md#breaks).
+
+### Changed
+
+What breaks, and why this is a major:
+
+- **`check` with nothing to check** has its own `-f json` code, `nothing-to-check` (was `usage`; still exit 64), and
+  names `sonde check RUN --init`. **The GitHub Action passes a first push** with no baseline and no limit (a notice),
+  keeps its run as the baseline and still writes the report and the comment, where 37.0 failed every push until
+  configured. `baseline: none` or a named run still fails; `sonde check` itself is unchanged.
+- **A bucket's `GET`/`PUT ?default-storage-class`** is `GetBucketDefaultStorageClass`/`PutBucketDefaultStorageClass`
+  (an operation's `kind`, a scenario's `on`, CloudTrail and access logs); 37.0 named them `ListObjects` and `Unknown`.
+
+### Added
+
+- **Time-only verdicts say `unclear` until clearly past the noise.** When only the time moved, `run --verdict`,
+  `since.verdict` and `verify` say `worse` or `better` only past 1.5 × a band read from 3+ runs (3 × a band of fewer,
+  or one run's room); between, `unclear` (exit 5), "run it again" (a changed command or workload is said as the
+  reason instead). `since.change.noiseRuns` says how many runs the
+  band is from. 40 identical runs on a local store: 2 false `worse` before, none now. `check`'s `waiting` row held to
+  a baseline fails only past half its room again; between, it passes `unclear`.
+- **Hysteresis for findings of the run's timing alone** (`obs.serial`, `obs.pool`): a loop the program's run before
+  found is found down to 50 ms (`heldFindings` in the run's header); one saving under 200 ms is `nearThreshold`.
+  `check` fails no run for one near its threshold (`check.near`, said on a line) and never says one gone. They no
+  longer count in the noise band's fingerprint, so the band forms on a program whose loop came and went.
+- **A run limited by its client's pool** says whether more at once got more done (`limit.atOnce`: `rises`, `flat`,
+  `narrow`) and, unless flat, how to have more (`limit.fixes`): DuckDB 2.0's `http_client_pool_capacity`,
+  `async_threads` and `read_ahead_depth` (D-609), boto3's `max_pool_connections`, Java's `maxConcurrency`, JS's
+  `maxSockets`, Go's `MaxIdleConnsPerHost`. It is a diagnosis of its own (`obs.pool`), so the plan leads to it; its
+  saving is modelled only when more at once got more done, else said not known.
+- **Trials read the SDK's retry mode** from its user agent (`retryMode`) and say why retries stopped
+  (`retriesStopped`: `off`; `quota`, the SDK's retry quota spent partway through a burst; `attempts`): a spent
+  quota's fix is fewer calls failing at once or adaptive mode, not more attempts. Each injected 503 SlowDown and 429
+  carries `x-amz-retry-after: 500`, and the verdict says retries sent sooner by botocore, which waits as asked
+  (`retryAfterMs`, `retryAfterEarly`).
+- **`sonde du` prices Intelligent-Tiering's monitoring** (on AWS) and says its objects under 128 KiB, which never tier down
+  (`tieringSmall`); `obs.small` says when small objects land in INTELLIGENT_TIERING, asked for or by the bucket's
+  default.
+- **`check --init -f json` says `maxErrors`**; `max-requests` is rounded up with one request of room at least (a
+  baseline of 0 requests gets 0).
+  **`verifyMissing`** says why of every run with no `verify`. **Usage errors name their next step** (`hint`).
+- **The app's Time board** has a strip of its groups (Traffic, Latency, Errors, Where) that stays at the top and jumps
+  to each; a group folds by its head and stays folded. A new chart, "Which prefixes were slow or failed, and when?",
+  draws each prefix's p95 over the run with failed and throttled slices ringed; the saturation chart rings where the
+  store throttled; the errors chart names a burst; a saving's bar opens its finding and fix.
+- **The app's perf tests** hold startup to the first screen (0.4 s headless) and a still Time pane of 100,000
+  operations doing no work at all. A weekly, non-gating workflow runs the app's tests against Native Shell's main.
+
+### Fixed
+
+- **A diagnosis asks for no pointless fix**: requests one after another that the other members' fix leaves under 2 of
+  (a key read 40 times, cached) are no member, and "the other 1 request 8 at once" is never said.
+- **`verify` predicts the plan's saving**: a fixed finding's `predicted` is its share of its diagnosis's `savesMs`, so
+  each request's time counts once (37.0 predicted 155 ms of a 108 ms plan); a saving past the prediction but within
+  the noise reads so, not "within the prediction".
+- **Retry advice for the 2026 defaults** (botocore 1.44, standard mode, 3 attempts, a 500-token quota) names standard
+  mode and leaves attempts at the default; `max_attempts` only where attempts ran out. An `ExpiredToken` sent again
+  into an answer is no failure given up, nor an `obs.errors` finding.
+- **OpenTelemetry import** reads a span's status from `rpc.response.status_code`/`rpc.status_code` or `error.type`
+  when its HTTP status is missing. A generic `error.type` (`ClientError`, the Java SDK v1's `AmazonS3Exception`)
+  leaves the S3 code to the exception event: its type, else its message.
+- **A saved `verify` run again** writes over its own run (`--force` in the printed command) instead of exiting 64.
+- **`share` packs the run gzipped** in the page: a 300,000-request run's 285 MB → 24 MB; pages shared before open.
+- **The app**: "The slowest 5" bar is gone when none of their time could be split; latency bands draw no lone spikes
+  from slices of a request or two; the size buckets' labels don't overlap; the at-once axis has whole, even ticks;
+  Flows labels no middle column over its ribbons; a fix's code wraps in the inspector; in a short window the run's
+  header folds to its command while the board is scrolled; the Output tab shows only where a run has output;
+  Settings' pages are a list down the left on Windows and Linux. The tour's stops reach their charts by id.
+- **CI**: the nightly's decisive build makes what a pull request makes, and the rest a release ships is built in
+  `build (nightly)`, which informs: GitHub's missing macOS runners (12-13, 12-14) no longer turn it red. The web
+  viewer is a job of its own and the action needs only it. The Rust toolchain is asked again after 30 and 90 s; apt
+  is cut off only while downloading, and dpkg is finished before a try again. sonde-analysis's build script watched
+  a missing path, so every `nsh test` rebuilt it (~4.5 min of a pull request's longest path); it watches the folder
+  the viewer is made in. The macOS and Windows tours build once each on one runner. The welcome demo's test race is
+  gone. `scripts/check.sh` says when the build folder passes 20 GB. Dependabot's #89, #90, #92, #93, #94 and thirteen
+  Rust patch releases.
+
+### 中文
+
+同样的运行不再得出相反的判定，闭环从第一次推送就能走通，2026 年 SDK 的新默认值也读得对。只有时间变化时，只有明显超出波动才判为
+`worse` 或 `better`；接近阈值的循环保持稳定；诊断不再要求无意义的修复，`verify` 按计划的节省来预测。Action 在首次推送时通过并
+将其存为基线；受客户端连接池限制的运行会得到一条带设置的诊断（包括 DuckDB 2.0）。试验能分清重试是关着的还是重试配额用尽了；
+存储桶的默认存储类有了名字，Intelligent-Tiering 也计入价格。耗时面板可按分组跳转，并按前缀说得更多。CI 的夜间构建只因产品而
+变红。这是一个大版本：[契约](docs/contract.md#breaks)。
+
+- 变更（不兼容）：`check` 无可检查时有独立的 `-f json` 错误码 `nothing-to-check`（原为 `usage`；仍以 64 退出），并指明
+  `sonde check RUN --init`。GitHub Action 在没有基线也没有限额的首次推送时通过（给出提示），把这次运行保留为基线，仍生成报告和
+  评论；37.0 在配置之前每次推送都失败。`baseline: none` 或指定的运行仍会失败；`sonde check` 本身不变。
+- 变更（不兼容）：存储桶的 `GET`/`PUT ?default-storage-class` 记为 `GetBucketDefaultStorageClass`/
+  `PutBucketDefaultStorageClass`（操作的 `kind`、场景的 `on`、CloudTrail 与访问日志）；37.0 记为 `ListObjects` 和 `Unknown`。
+- 新增：只有时间变化时，`run --verdict`、`since.verdict` 和 `verify` 只有超出波动范围的 1.5 倍（范围来自 3 次以上运行；更少
+  或只有一次运行的余量时为 3 倍）才判为 `worse` 或 `better`；其间为 `unclear`（退出码 5），并提示再运行一次（命令或工作量变了时
+  则说明这一原因）。
+  `since.change.noiseRuns` 给出范围来自几次运行。在本地存储上 40 次相同运行：以前 2 次误判 `worse`，现在没有。`check` 对照基线
+  的 `waiting` 行只有超出余量再加一半才失败；其间通过并标为 `unclear`。
+- 新增：只由运行时间得出的发现（`obs.serial`、`obs.pool`）加入迟滞：上一次运行发现的循环降到 50 毫秒仍算发现（运行头的
+  `heldFindings`）；节省不足 200 毫秒的标为 `nearThreshold`。`check` 不会因接近阈值的发现而失败（`check.near`，单独一行说明），
+  也不会说它已消失。它们不再计入波动范围的指纹，循环时有时无的程序也能形成波动范围。
+- 新增：受客户端连接池限制的运行会说明同时多发是否做得更多（`limit.atOnce`：`rises`、`flat`、`narrow`），除 `flat` 外还给出
+  如何同时发更多（`limit.fixes`）：DuckDB 2.0 的 `http_client_pool_capacity`、`async_threads` 和 `read_ahead_depth`（D-609），
+  boto3 的 `max_pool_connections`、Java 的 `maxConcurrency`、JS 的 `maxSockets`、Go 的 `MaxIdleConnsPerHost`。它也是一条独立的
+  诊断（`obs.pool`），计划会指向它；只有同时多发确实做得更多时才给出模型估计的节省，否则注明未知。
+- 新增：试验从 user agent 读出 SDK 的重试模式（`retryMode`），并说明重试为何停止（`retriesStopped`：`off`；`quota`，突发失败
+  中途耗尽了 SDK 的重试配额；`attempts`）：配额用尽的办法是让同时失败的调用少一些或改用 adaptive 模式，而不是加大尝试次数。注入
+  的每个 503 SlowDown 和 429 都带 `x-amz-retry-after: 500`，结论会说出 botocore（它会按要求等待）早于此发出的重试（`retryAfterMs`、
+  `retryAfterEarly`）。
+- 新增：`sonde du` 计入 Intelligent-Tiering 的监控费（AWS 上），并说出其中小于 128 KiB、永远不会降层的对象（`tieringSmall`）；小对象落在
+  INTELLIGENT_TIERING（请求指定或存储桶默认）时，`obs.small` 会说出来。
+- 新增：`check --init -f json` 给出 `maxErrors`；`max-requests` 向上取整，至少留一个请求的余量（0 个请求的基线为 0）。`verifyMissing` 说明每个没有
+  `verify` 的运行的原因。用法错误都给出下一步（`hint`）。
+- 新增：应用的耗时面板顶部有一条分组栏（流量、延迟、错误、位置），始终可见，点击即跳到该组；按组标题可折叠，下次仍保持折叠。
+  新图表"哪些前缀何时变慢或出错？"画出每个前缀在运行中的 p95，出错和被限流的片段加圈；饱和度图圈出存储限流之处；错误图说出集中
+  爆发；按下某项节省即打开对应的发现及其修复。
+- 新增：应用的性能测试约束启动到首屏的时间（无头 0.4 秒），以及 100,000 个操作的运行在耗时面板静止时完全不做工作。每周一次、
+  不把关的工作流用 Native Shell 的 main 运行应用的测试。
+- 修复：诊断不再要求无意义的修复：其他成员修复后只剩不到 2 个请求的依次请求（读取 40 次的键改为缓存）不再作为成员，也不再说
+  "把其余 1 个请求 8 个同时发送"。
+- 修复：`verify` 按计划的节省预测：已修复发现的 `predicted` 是它在所属诊断 `savesMs` 中的份额，每个请求的时间只计一次（37.0
+  对 108 毫秒的计划预测了 155 毫秒）；超出预测但在波动之内的节省如实说明，而不说"在预测范围内"。
+- 修复：重试建议适配 2026 年的默认（botocore 1.44：standard 模式、3 次尝试、500 个令牌的配额），写明 standard 模式，尝试次数
+  保持默认；只在尝试次数用尽时才提 `max_attempts`。重试后得到回答的 `ExpiredToken` 不算放弃的失败，也不是 `obs.errors` 发现。
+- 修复：导入 OpenTelemetry 时，没有 HTTP 状态的 span 从 `rpc.response.status_code`/`rpc.status_code` 或 `error.type` 读状态。
+  泛化的 `error.type`（`ClientError`、Java SDK v1 的 `AmazonS3Exception`）不再遮住异常事件给出的 S3 错误码：先看其类型，再看其消息。
+- 修复：再次运行保存的 `verify` 会覆盖它自己的运行（打印的命令带 `--force`），不再以 64 退出。
+- 修复：`share` 在页面中以 gzip 压缩嵌入运行：30 万请求的运行从 285 MB 降到 24 MB；之前分享的页面仍可打开。
+- 修复（应用）：无法拆分耗时时不再显示"最慢的 5 个"条；延迟带不再因只有一两个请求的片段出现孤立尖峰；大小分桶的标签不再重叠；
+  并发轴刻度为整数且间隔均匀；流向图不再把中间一列的标签压在色带上；检查器中修复的代码自动换行；窗口较矮时向下滚动会把运行标题
+  收起为命令一行；只有运行有输出时才显示"输出"标签页；在 Windows 和 Linux 上，设置的页面列在左侧。巡览的各站按 id 定位图表。
+- 修复（CI）：夜间的决定性构建只构建拉取请求所构建的内容，发布所需的其余部分由仅供参考的 `build (nightly)` 构建：GitHub 分配不
+  到 macOS 运行器（12-13、12-14）不再让它变红。网页查看器成为独立作业，action 只依赖它。Rust 工具链在 30 秒和 90 秒后重试；apt
+  只在下载阶段设超时，重试前先完成 dpkg。sonde-analysis 的构建脚本监视一个不存在的路径，导致每次 `nsh test` 都重建（拉取请求最长
+  路径中约 4.5 分钟）；现在监视查看器生成所在的目录。macOS 与 Windows 的截图巡览各在一个运行器上只构建一次。欢迎页演示的测试竞态已
+  修复。`scripts/check.sh` 在构建目录超过 20 GB 时提示。合入 Dependabot 的 #89、#90、#92、#93、#94 和十三个 Rust 补丁版本。
+
 ## [37.0.0] - 2026-12-13
 
 Verdicts and findings that hold still: timing, another checkout's run or a cold start no longer moves a verdict, and

@@ -15,6 +15,16 @@ cd "$(dirname "$0")/.." || exit 2
 mode="${1:-quick}"
 case "$mode" in quick | app | full) ;; *) echo "usage: scripts/check.sh quick|app|full" >&2; echo failed; exit 2 ;; esac
 [ -n "${CARGO_TARGET_DIR:-}" ] || echo "note: CARGO_TARGET_DIR is not set: cargo builds into ./target (AGENTS.md: build into a folder of your own)"
+# Cargo collects no stale build: every change to a crate leaves a copy (458 of sonde-analysis's 80 MB rlib, 36 GB in
+# all, seen once). Said past SONDE_TARGET_WARN_GB (20); the disk is the caller's to clear.
+target_size() {
+  local dir="${CARGO_TARGET_DIR:-target}" warn="${SONDE_TARGET_WARN_GB:-20}" kb
+  [ -d "$dir" ] || return 0
+  kb="$(timeout 30 du -sk "$dir" 2>/dev/null | cut -f1)" || return 0
+  [ -n "$kb" ] && [ "$kb" -gt $((warn * 1024 * 1024)) ] || return 0
+  echo "note: $dir holds $((kb / 1024 / 1024)) GB, mostly stale builds: \`cargo clean\` (or rm -rf it) frees it; the next build is a cold one"
+}
+target_size
 
 failed=()
 skipped=()

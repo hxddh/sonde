@@ -111,6 +111,12 @@ Within a major:
   - A `GET ?part&partNumber=N&uploadId=X` is `GetPart` (an operation's `kind`, a scenario's `on`), not `ListParts`
     (D-600).
   - The `sse-c` probe on a bucket that blocks SSE-C writes is `skipped`, not an error or `unsupported` (D-607).
+- **38.0**:
+  - `check` with nothing to check is `-f json` code `nothing-to-check`, not `usage` (still 64). The Action passes
+    a first run with nothing to check (`baseline: auto` found none, no limit), and keeps its run as the baseline,
+    where 37.0 failed it.
+  - A bucket's `GET`/`PUT ?default-storage-class` is `GetBucketDefaultStorageClass`/`PutBucketDefaultStorageClass` (an
+    operation's `kind`, a scenario's `on`); 37.0 named the GET `ListObjects` and the PUT `Unknown`.
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

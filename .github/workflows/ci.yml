@@ -5,8 +5,9 @@ name: CI
 # release takes main's run of its commit once that job is green:
 # scripts/release-wait.sh). A pull request runs that same set, so main is
 # green by construction, but for the macOS and Windows unit tests (main's
-# pushes, the nightly and by hand) and builds Linux x86_64 alone; main's run,
-# the nightly and one by hand build everything a release ships. What reaches
+# pushes, the nightly and by hand) and builds Linux x86_64 alone; main's run
+# and one by hand build everything a release ships, decisively, and the nightly
+# builds it too, informing (build-rest). What reaches
 # a service that may not answer (the advisory database, Maven Central, MinIO
 # built from its source) and what is too slow for every change (timed,
 # ui-perf, the macOS and Windows UI tests) run on the nightly and by hand, and
@@ -55,14 +56,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
         with: { components: "rustfmt, clippy" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: lint, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: ./.github/actions/nsh
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with: { tool: cargo-shear@1.14.1 }
       - name: No unused dependencies
         run: cargo shear
@@ -85,7 +86,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@766a42937d994bd78bb4591385445c188ccb3f09 # 1.97
+      - uses: ./.github/actions/rust
+        with: { toolchain: "1.97" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: msrv, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: The workspace builds with rust-version
@@ -107,7 +109,7 @@ jobs:
       run: { shell: bash }
     steps: &unit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       # the debug build of the workspace: saved here, read by action and record
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: debug, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -145,7 +147,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: debug, save-if: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -185,7 +187,7 @@ jobs:
       MAVEN_ARGS: -B -ntp -Daether.connector.connectTimeout=20000 -Daether.connector.requestTimeout=60000 -Daether.remoteRepositoryFilter.prefixes=false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: debug, save-if: false }
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -225,7 +227,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: release, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Budgets of a large run
@@ -249,7 +251,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: release, save-if: false }
       # crates/analysis/tests/signals.rs: two seconds, optimised
@@ -270,7 +272,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       - run: mkdir -p app/.nsh/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: app, save-if: false, workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
@@ -290,7 +292,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with: { tool: cargo-deny@0.22.3 }
       - name: Licences, sources and bans (deny.toml)
         run: cargo deny --locked check licenses bans sources
@@ -311,7 +313,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with: { tool: cargo-deny@0.22.3 }
       - name: Advisories (deny.toml)
         run: cargo deny --locked check advisories
@@ -320,8 +322,8 @@ jobs:
     # the GitHub Action (action.yml): its scripts linted and run against
     # stand-ins, then the action itself with this commit's sonde
     # (action-live.yml: against a real baseline and comment, daily)
-    # (after build: its report is `sonde share`'s page, which needs the web viewer)
-    needs: build
+    # (after the viewer: its report is `sonde share`'s page, which needs it; nothing else of build's)
+    needs: viewer
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -335,7 +337,7 @@ jobs:
       - run: bash scripts/release-wait.test.sh
       - run: bash scripts/changelog-section.test.sh
       - run: bash scripts/check-stripped.test.sh
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: debug, save-if: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -356,6 +358,24 @@ jobs:
           RUN: ${{ steps.sonde.outputs.file }}
           REPORT: ${{ steps.sonde.outputs.report-url }}
         run: test "$PASSED" = true && test -f "$RUN" && test -n "$REPORT"
+      # a first run on a fresh repository: no sonde.toml, no baseline kept (an artifact no run kept, out of any
+      # git checkout, so no merge-base either): it passes, said, with its report, and is kept (38.0: 64, red)
+      - run: mkdir -p "$RUNNER_TEMP/first"
+      - uses: ./
+        id: first
+        with:
+          version: path
+          run: aws s3 ls s3://demo
+          run-args: --demo
+          working-directory: ${{ runner.temp }}/first
+          artifact: sonde-action-first-${{ github.run_id }}-${{ github.run_attempt }}
+          comment: "false"
+      - name: The first run's outputs
+        env:
+          PASSED: ${{ steps.first.outputs.passed }}
+          RUN: ${{ steps.first.outputs.file }}
+          REPORT: ${{ steps.first.outputs.report-url }}
+        run: test "$PASSED" = true && test -f "$RUN" && test -n "$REPORT"
 
   integration:
     # Ceph RGW and RustFS together, every change (their images are pulled, not built)
@@ -364,7 +384,7 @@ jobs:
     env: { STORES: "ceph rustfs" }
     steps: &integration
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: integration, save-if: "${{ github.ref == 'refs/heads/main' && env.STORES == 'ceph rustfs' }}", workspaces: ". -> target" }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -395,7 +415,7 @@ jobs:
       AWS_SECRET_ACCESS_KEY: rustfsadmin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: debug, save-if: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -439,7 +459,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       # the app's crate (app/.nsh/rust) is written by nsh as it builds: made
       # first, so that the key is the same at every restore
       - run: mkdir -p app/.nsh/rust
@@ -470,7 +490,7 @@ jobs:
       run: { shell: bash }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       # (no Rust cache: the app is built cold. Its macOS and Windows caches, 2 to 3 GB each and read by the nightly
       # alone, evicted the Linux ones pull requests read: the top of this file. nsh is kept: .github/actions/nsh)
       - uses: ./.github/actions/nsh
@@ -489,24 +509,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       # as ui keeps it, and saves it
       - run: mkdir -p app/.nsh/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: app, save-if: false, workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
-      # (a mirror that stalls held the job 28 minutes once: each try is cut off and asked again)
+      # (a mirror that stalls held the job 28 minutes once: its download is cut off and asked again, never dpkg)
       - name: The tour's packages
-        timeout-minutes: 20
-        run: |
-          apt=(sudo timeout 300 apt-get -q -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=120)
-          for try in 1 2 3; do
-            if "${apt[@]}" update && "${apt[@]}" install -y libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev clang xvfb openbox fonts-noto-cjk mesa-utils; then
-              exit 0
-            fi
-            echo "::warning title=apt-get::try $try failed or stalled; asking again"
-            sleep 15
-          done
-          exit 1
+        timeout-minutes: 30
+        run: scripts/ci-apt.sh libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev clang xvfb openbox fonts-noto-cjk mesa-utils
       # the machine that draws, beside the tour (the Capacity screen drew a blank on some runners only)
       - name: The machine that draws
         run: |
@@ -527,28 +538,27 @@ jobs:
           if-no-files-found: warn
 
   shots-desktops:
-    # the tour on AppKit and Win32, in two halves each: the nightly and by hand (on any branch: Actions › CI › Run
-    # workflow, the way to see a pull request's pictures there before it merges), never a pull request's or a push's
-    # (the tours were half of CI's minutes). A record; they hold nothing.
+    # the tour on AppKit and Win32: the nightly and by hand (on any branch: Actions › CI › Run workflow, the way to see
+    # a pull request's pictures there before it merges), never a pull request's or a push's (the tours were half of
+    # CI's minutes). A record; they hold nothing. Its four variants one after another on one build, as Linux's: two
+    # halves side by side built the same development host cold twice (20 minutes on macOS, 22 on Windows, each night)
+    # and asked for one more macOS runner, the kind GitHub most often could not give.
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, name: macos, part: "1", filter: part 1 }
-          - { os: macos-26, name: macos, part: "2", filter: part 2 }
-          - { os: windows-2025, name: windows, part: "1", filter: part 1 }
-          - { os: windows-2025, name: windows, part: "2", filter: part 2 }
-    name: shots (${{ matrix.name }}, ${{ matrix.part }})
+          - { os: macos-26, name: macos }
+          - { os: windows-2025, name: windows }
+    name: shots (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    # (a half takes nearly five minutes on macOS, its build aside; Windows' cold build alone took 22, and it is
-    # built cold each night: its cache is not kept)
-    timeout-minutes: 90
+    # (a variant takes five to seven minutes, its build aside, which is about 35 on a cold runner: its cache is not kept)
+    timeout-minutes: 100
     defaults:
       run: { shell: bash }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust
       # (no Rust cache, as ui-desktops)
       - uses: ./.github/actions/nsh
       - name: Screenshots
@@ -556,12 +566,11 @@ jobs:
         # window is cut off, and system_profiler does not say so there
         env:
           SONDE_SHOT_MAX: ${{ runner.os == 'macOS' && '1024x688' || '' }}
-          SHOTS_FILTER: ${{ matrix.filter }}
         run: scripts/shots.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: sonde-shots-${{ matrix.name }}-part-${{ matrix.part }}
+          name: sonde-shots-${{ matrix.name }}-part-all
           path: app/shots/*.png
           if-no-files-found: warn
 
@@ -638,7 +647,7 @@ jobs:
     # not). It ends once every job it needs has, and is green only when each is green, or skipped on a pull request
     # by design (unit-desktops runs on main's pushes, the nightly and by hand). A job not named here informs. A
     # matrix's every row is needed: `ui` is its three parts.
-    needs: [lint, msrv, unit, unit-desktops, fixes, budgets, supply, action, integration, record, ui, build]
+    needs: [lint, msrv, unit, unit-desktops, fixes, budgets, supply, action, integration, record, ui, viewer, build]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -656,16 +665,67 @@ jobs:
           fi
           echo "every decisive job is green"
 
+  viewer:
+    # the page `sonde share` writes: Native Shell's web target, made once, as the sonde-viewer artifact that build's
+    # CLIs and apps embed and the action's report is (a job of its own, not build's: the action needs it alone)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust
+        id: rust
+        with: { targets: wasm32-unknown-unknown }
+      - uses: ./.github/actions/nsh
+        id: nsh
+      - run: scripts/ci-apt.sh llvm
+        timeout-minutes: 20
+      # what takes long is Native Shell's web runtime, which an installed nsh
+      # does not carry: built in a checkout of the pinned commit, and kept
+      # while that commit and Rust are the same (NSH_RUNTIME points nsh at it)
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: runtime
+        with:
+          path: ${{ runner.temp }}/nsh-runtime
+          key: nsh-web-${{ steps.nsh.outputs.rev }}-${{ steps.rust.outputs.cachekey }}
+      - name: Native Shell's web runtime
+        if: steps.runtime.outputs.cache-hit != 'true'
+        env:
+          NSH_REV: ${{ steps.nsh.outputs.rev }}
+        run: |
+          git init -q "$RUNNER_TEMP/nsh" && cd "$RUNNER_TEMP/nsh"
+          git fetch -q --depth 1 https://github.com/longbridge/nsh "$NSH_REV" && git checkout -q FETCH_HEAD
+          # the installed nsh is this commit's nsh-cli: in the checkout's
+          # target/release it builds the web runtime from the checkout (from
+          # 0.9, a folder cargo locks: its .cargo-lock says it is one)
+          nsh="$RUNNER_TEMP/nsh/target/release/nsh"
+          mkdir -p "$(dirname "$nsh")" && cp "$(command -v nsh)" "$nsh" && touch "$(dirname "$nsh")/.cargo-lock"
+          (cd "$GITHUB_WORKSPACE/viewer" && "$nsh" package App.tsx --target web)
+          web="$RUNNER_TEMP/nsh/target/wasm32-unknown-unknown/web"
+          mkdir -p "$RUNNER_TEMP/nsh-runtime/web"
+          cp "$web/nsh-browser.wasm" "$web/nsh-syntaxes.bin" crates/nsh-platform-web/web/nsh.js "$RUNNER_TEMP/nsh-runtime/web/"
+          # the runtime's browser modules (nsh.js imports them): without them the page starts nothing
+          cp -r crates/nsh-platform-web/web/browser "$RUNNER_TEMP/nsh-runtime/web/"
+      - name: Build the viewer
+        env:
+          NSH_RUNTIME: ${{ runner.temp }}/nsh-runtime
+        run: |
+          cd viewer && nsh package App.tsx --target web
+          ls -la .nsh/out/sonde-viewer
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonde-viewer
+          path: viewer/.nsh/out/sonde-viewer
+
   build:
-    # a pull request: Linux x86_64; main, nightly and by hand: everything a
-    # release ships (main's is the release's: a signature its macOS app
-    # lacks is a warning)
+    # a pull request and the nightly: Linux x86_64; main's pushes and by hand: everything a release ships (main's is
+    # the release's: a signature its macOS app lacks is a warning). The nightly builds the rest in build-rest, which
+    # informs: a macOS runner GitHub could not give it (2026-12-13 and 14, "not acquired") is no red of the product.
+    needs: viewer
     uses: ./.github/workflows/build.yml
     with:
-      set: ${{ github.event_name == 'pull_request' && 'pr' || 'all' }}
+      set: ${{ (github.event_name == 'pull_request' || github.event_name == 'schedule') && 'pr' || 'all' }}
       release: ${{ github.event_name == 'push' }}
     # by name: only what signing needs (docs/dev/packaging.md)
-    secrets:
+    secrets: &signing
       MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
       MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
       MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
@@ -678,3 +738,14 @@ jobs:
       AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
       AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
       AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+
+  build-rest:
+    # the nightly's: what a release ships beyond build's Linux x86_64 (the other CLIs, the macOS and Windows apps),
+    # built as main's pushes build it, and informing (scripts/release-wait.sh takes no nightly run)
+    if: ${{ github.event_name == 'schedule' }}
+    name: build (nightly)
+    needs: viewer
+    uses: ./.github/workflows/build.yml
+    with:
+      set: rest
+    secrets: *signing

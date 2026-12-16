@@ -2284,8 +2284,9 @@ fn requests_a_fix_did_away_with_are_no_smaller_workload_and_less_work_is() {
 /// 35.1's eval: a finding fixed and the run ten times slower read "better"
 /// (exit 0) on a program's second run: with one run before no band was known,
 /// so the time was never weighed. It is weighed against what one run can tell
-/// (10% and 50 ms, as `check` allows): a fix and a run slower past that is not
-/// told (unclear, said why), and slower with nothing fixed is worse.
+/// (10% + 50 ms, as `check` allows): a fix and a run slower past that is not
+/// told (unclear, said why), nor slower with nothing fixed; slower past three
+/// times it is worse (38.0).
 #[test]
 fn a_fix_and_a_run_slower_past_one_run_s_room_is_not_better() {
     let spaced = |keys: &[&str], gap: i64| -> Vec<Record> {
@@ -2299,8 +2300,9 @@ fn a_fix_and_a_run_slower_past_one_run_s_room_is_not_better() {
     };
     let dir = tempfile::tempdir().unwrap();
     ran(dir.path(), 1, &hot_every(12, 30), Some(0));
-    // the hot key read once (fixed), the run 3 s, not 335 ms
-    let slower = ran(dir.path(), 2, &spaced(&["hot", "a", "b"], 1_500), Some(0));
+    // the hot key read once (fixed), the run 465 ms, not 335 ms: past the
+    // room of one run, not three times it (38.0)
+    let slower = ran(dir.path(), 2, &spaced(&["hot", "a", "b"], 230), Some(0));
     assert_eq!(state_of(&slower.findings, "obs.hot"), State::Fixed);
     let c = slower.change.as_ref().unwrap();
     assert_eq!(c.noise_ms, None);
@@ -2308,9 +2310,14 @@ fn a_fix_and_a_run_slower_past_one_run_s_room_is_not_better() {
     assert_eq!(fixloop::verdict(Some(&slower)), fixloop::Verdict::Unclear);
     let why = fixloop::unclear_why(&slower).expect("said why");
     assert!(
-        why.contains("a finding fixed, but the run took 3.00 s, not 335 ms"),
+        why.contains("a finding fixed, but the time is up, 335 ms → 465 ms"),
         "{why}"
     );
+    // 3 s, not 335 ms: slower, fix or none
+    let dir = tempfile::tempdir().unwrap();
+    ran(dir.path(), 1, &hot_every(12, 30), Some(0));
+    let slower = ran(dir.path(), 2, &spaced(&["hot", "a", "b"], 1_500), Some(0));
+    assert_eq!(fixloop::verdict(Some(&slower)), fixloop::Verdict::Worse);
     // the same faster: better
     let dir = tempfile::tempdir().unwrap();
     ran(dir.path(), 1, &hot_every(12, 30), Some(0));
@@ -2560,17 +2567,65 @@ fn a_findings_count_alone_moves_no_verdict() {
     // new and fixed say it whatever the requests
     assert_eq!(v(&since(State::New, (50, 50))), fixloop::Verdict::Worse);
     assert_eq!(v(&since(State::Fixed, (50, 50))), fixloop::Verdict::Better);
-    // 18% slower: past 10% and 50 ms; within a project's 25%
+    // 18% slower: past 10% + 50 ms of one run before, not three times
+    // it (38.0: the time alone said worse of the same code); 50% slower is
+    // past that; within a project's 25%, the same
     let mut slower = since(State::Open, (50, 50));
     slower.change.as_mut().unwrap().wall_ms = (1000.0, 1180.0);
+    assert_eq!(v(&slower), fixloop::Verdict::Unclear);
+    let why = fixloop::unclear_why(&slower).expect("said why");
+    assert!(
+        why.starts_with("only the time moved, 1.00 s → 1.18 s"),
+        "{why}"
+    );
+    slower.change.as_mut().unwrap().wall_ms = (1000.0, 1500.0);
     assert_eq!(v(&slower), fixloop::Verdict::Worse);
+    slower.change.as_mut().unwrap().wall_ms = (1000.0, 1180.0);
     slower.change.as_mut().unwrap().tolerance = Some(0.25);
     assert_eq!(v(&slower), fixloop::Verdict::Same);
+    assert_eq!(fixloop::unclear_why(&slower), None);
+    // a band of three runs or more: past half as much again of it says it,
+    // either way; past the band and short of that is not told
+    let banded = |wall: f64, band: f64, runs: usize| {
+        let mut s = since(State::Open, (50, 50));
+        let c = s.change.as_mut().unwrap();
+        c.wall_ms = (1000.0, wall);
+        fixloop::within_noise(c, Some((band, runs)));
+        v(&s)
+    };
+    assert_eq!(banded(1180.0, 100.0, 3), fixloop::Verdict::Worse);
+    assert_eq!(banded(820.0, 100.0, 5), fixloop::Verdict::Better);
+    assert_eq!(banded(1120.0, 100.0, 5), fixloop::Verdict::Unclear);
+    assert_eq!(banded(880.0, 100.0, 5), fixloop::Verdict::Unclear);
+    assert_eq!(banded(1080.0, 100.0, 5), fixloop::Verdict::Same);
+    // (a band of two runs is no surer than one run's room)
+    assert_eq!(banded(1180.0, 100.0, 2), fixloop::Verdict::Unclear);
     // another program's run: not judged
     let mut other = since(State::Open, (50, 50));
     other.change.as_mut().unwrap().same_program = false;
     other.change.as_mut().unwrap().wall_ms = (1000.0, 100.0);
     assert_eq!(v(&other), fixloop::Verdict::Unclear);
+    let why = fixloop::unclear_why(&other).expect("said why");
+    assert!(why.contains("another program's"), "{why}");
+    // 38.0's review: the command changed and the time moved far past what a
+    // verdict needs read "only the time moved … run it again", and an agent
+    // ran the changed command again and again: the reason is the command
+    let mut changed = since(State::Open, (50, 50));
+    changed.change.as_mut().unwrap().command_changed = Some("0.1 → 1.5".into());
+    changed.change.as_mut().unwrap().wall_ms = (343.0, 1780.0);
+    assert_eq!(v(&changed), fixloop::Verdict::Unclear);
+    let why = fixloop::unclear_why(&changed).expect("said why");
+    assert!(why.starts_with("the command changed (0.1 → 1.5)"), "{why}");
+    assert!(!why.contains("run it again"), "{why}");
+    // and so of a workload that grew, the time moved or not
+    let mut grew = since(State::Open, (50, 50));
+    grew.change.as_mut().unwrap().workload_changed = Some("objects 120 → 402, 3.4×".into());
+    grew.change.as_mut().unwrap().objects = (120, 402);
+    let why = fixloop::unclear_why(&grew).expect("said why");
+    assert!(
+        why.starts_with("the workload grew (objects 120 → 402, 3.4×)"),
+        "{why}"
+    );
 }
 
 /// 37.0: "the run before" was the newest run of the program's name in any
@@ -2637,4 +2692,245 @@ fn the_run_before_is_said_as_its_folder_lists_it() {
         .collect();
     let previous = s.previous.expect("a run before");
     assert!(listed.contains(&previous), "{previous} in {listed:?}");
+}
+
+/// 38.0's eval: a key checked with a HEAD and read 40 times one after
+/// another was planned to save 108 ms (`diagnoses[0].savesMs`), and its
+/// fix was then predicted to save 155 ms: each finding's own saving added
+/// up, the key read again and the reads one after another both credited
+/// the time of the same 40 GETs. What a fix is predicted to save is the
+/// plan's figure, each request's time credited once; and a time saved past
+/// the prediction's high within the noise is said so, not "within".
+#[test]
+fn a_fix_is_predicted_to_save_what_its_plan_said_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let prices = |_: &str| RequestPrices::default();
+    let mut before = Vec::new();
+    let mut at = 0i64;
+    for _ in 0..40 {
+        for kind in ["HeadObject", "GetObject"] {
+            let id = before.len() as u64 + 1;
+            before.push(Record {
+                time: DateTime::from_timestamp_millis(1_700_000_000_000 + at).unwrap(),
+                method: if kind == "HeadObject" { "HEAD" } else { "GET" }.into(),
+                kind: kind.into(),
+                latency_ms: 5.0,
+                ..get(id, "conf.json")
+            });
+            at += 6;
+        }
+    }
+    let after = vec![get(1, "conf.json")];
+    let since = |minute: i64, records: &[Record]| {
+        let (path, header) = job(dir.path(), minute);
+        write_run(&path, &header, records);
+        sonde_analysis::index::set(&path, sonde_analysis::index::Change::Exit(0));
+        let r = Run::analysed(&header, records, &RequestPrices::default());
+        fixloop::since_last(dir.path(), &path, &header, records, r, &prices, None).unwrap()
+    };
+    let (_, h) = job(dir.path(), 1);
+    let plan = sonde_analysis::view::Analysis::of_records(&h, &before, &RequestPrices::default());
+    let planned: f64 = plan.diagnoses.iter().map(|d| d.saves_ms).sum();
+    let own: f64 = plan
+        .observations
+        .iter()
+        .filter(|o| o.saves_ms > 0.0)
+        .map(|o| o.saves_ms)
+        .sum();
+    assert!(
+        own > planned + 1.0,
+        "the findings' own overlap: {own} of {planned}"
+    );
+    since(1, &before);
+    let fixed = since(2, &after);
+    let c = fixed.change.as_ref().unwrap();
+    assert!(
+        fixed.findings.iter().all(|f| f.state == State::Fixed),
+        "{:#?}",
+        fixed.findings
+    );
+    let cal = c
+        .calibration
+        .as_ref()
+        .expect("a fix predicted to save time");
+    assert!(
+        (cal.predicted_ms - planned).abs() < 0.15,
+        "predicted {} of the plan's {planned}",
+        cal.predicted_ms
+    );
+    // measured past the high, within the noise: said so
+    let mut c = c.clone();
+    c.within_noise = false;
+    c.noise_ms = Some(100.0);
+    c.noise_runs = Some(5);
+    c.wall_ms.1 = c.wall_ms.0 - cal.predicted.high - 50.0;
+    let over = sonde_analysis::depth::calibrate(&c, &c.findings).unwrap();
+    assert_eq!(over.verdict, "within");
+    assert!(
+        over.text
+            .ends_with(": more than predicted, within the runs' noise"),
+        "{}",
+        over.text
+    );
+    c.wall_ms.1 = c.wall_ms.0 - cal.predicted.high;
+    let within = sonde_analysis::depth::calibrate(&c, &c.findings).unwrap();
+    assert!(
+        within.text.ends_with(": within the prediction"),
+        "{}",
+        within.text
+    );
+}
+
+/// 38.0's eval: requests one after another saving about 100 ms, the
+/// threshold, were a finding in 6 runs of 10 of the same code, and
+/// `[check.findings]` failed a run in two. Hysteresis: a loop the program's
+/// run before found is found down to half the threshold; one under twice it
+/// is near it, and `check` fails no run for it.
+#[test]
+fn a_loop_near_its_threshold_is_held_and_never_fails_a_check() {
+    // keys read one after another, 8 ms each: 8 at once saves 7 of each 8
+    let reads = |n: u64| -> Vec<Record> {
+        (1..=n)
+            .map(|i| Record {
+                latency_ms: 8.0,
+                ..get(i, &format!("d/{i}.json"))
+            })
+            .collect()
+    };
+    let serial = |os: &[sonde_analysis::episode::Observation]| {
+        os.iter()
+            .find(|o| o.kind == "obs.serial")
+            .map(|o| (o.identity.clone(), o.near_threshold))
+    };
+    let eps = |rs: &[Record]| sonde_analysis::episode::episodes(rs);
+    // 12 reads save 80 ms: no finding, unless the run before had it
+    let rs = reads(12);
+    assert_eq!(
+        serial(&sonde_analysis::episode::observations(&rs, &eps(&rs))),
+        None
+    );
+    let id = serial(&sonde_analysis::episode::traces(&rs, &eps(&rs)))
+        .expect("a trace of it")
+        .0;
+    let held =
+        sonde_analysis::episode::held_observations(&rs, &eps(&rs), std::slice::from_ref(&id));
+    assert_eq!(serial(&held), Some((id.clone(), true)));
+    // as the run's header says it, read whenever it is
+    let mut h =
+        sonde_analysis::run::RunHeader::new("e", "http://e", "", Some("python job.py".into()));
+    h.held_findings = vec![id.clone()];
+    let of = sonde_analysis::episode::observations_of(&h, &rs, &eps(&rs));
+    assert_eq!(serial(&of), Some((id.clone(), true)));
+    // 20 save 136 ms: found, near it; 40 save 280 ms: not near
+    let rs = reads(20);
+    assert_eq!(
+        serial(&sonde_analysis::episode::observations(&rs, &eps(&rs))).map(|s| s.1),
+        Some(true)
+    );
+    let rs = reads(40);
+    assert_eq!(
+        serial(&sonde_analysis::episode::observations(&rs, &eps(&rs))).map(|s| s.1),
+        Some(false)
+    );
+    // `[check.findings]` without it: one near its threshold does not fail,
+    // and is said; one past twice it does
+    let known: std::collections::BTreeMap<String, usize> = Default::default();
+    let check = |rs: &[Record]| {
+        let os = sonde_analysis::episode::observations(rs, &eps(rs));
+        (
+            sonde_analysis::program::gated(&os, &known).len(),
+            sonde_analysis::program::near_gated(&os, &known).len(),
+        )
+    };
+    assert_eq!(check(&reads(20)), (0, 1));
+    assert_eq!(check(&reads(40)), (1, 0));
+    // known, and gone from a run: not said loose (its timing's doing)
+    let known: std::collections::BTreeMap<String, usize> = [(id.clone(), 12)].into();
+    let rs = reads(12);
+    let os = sonde_analysis::episode::observations(&rs, &eps(&rs));
+    assert!(sonde_analysis::program::loose(&os, &known).is_empty());
+    // the program keeps what its newest run found of its timing alone:
+    // what its next run is held to
+    let mut p = fixloop::Program::default();
+    let found =
+        sonde_analysis::episode::held_observations(&rs, &eps(&rs), std::slice::from_ref(&id));
+    p.take("r1.sonde", "2026-12-01T00:00:00Z", &found, &[], None);
+    assert_eq!(p.timed, vec![id.clone()]);
+    p.take("r2.sonde", "2026-12-02T00:00:00Z", &[], &[], None);
+    assert!(p.timed.is_empty(), "under half its threshold: let go");
+}
+
+/// A run limited by its client's pool of 16 (`obs.pool`): `waves` of each
+/// many at once, each as fast (as `a_pool_too_small_is_in_the_plan_with_its_setting`).
+fn pooled(waves: &[(u64, usize)]) -> Vec<Record> {
+    let t0 = DateTime::from_timestamp_millis(1_700_000_000_000).unwrap();
+    let (mut at, mut id, mut out) = (0.0f64, 0u64, Vec::new());
+    for &(k, waves) in waves {
+        for _ in 0..waves {
+            for _ in 0..k {
+                id += 1;
+                let mut r = Record {
+                    id,
+                    time: t0 + chrono::Duration::microseconds((at * 1000.0) as i64),
+                    method: "GET".into(),
+                    kind: "GetObject".into(),
+                    bucket: Some("b".into()),
+                    key: Some(format!("k{id}").into()),
+                    status: Some(200),
+                    latency_ms: 50.0,
+                    ..Default::default()
+                };
+                r.first_byte_ms = Some(45.0).into();
+                r.lists_mut().request_headers.push(reqlog::Header::new(
+                    "user-agent",
+                    "Boto3/1.44.2 md/Botocore#1.44.2 Botocore/1.44.2",
+                ));
+                out.push(r);
+            }
+            at += 50.0;
+        }
+    }
+    out
+}
+
+/// 38.0: two runs of unchanged code both limited by their pool, more at
+/// once getting more done (a saving modelled) or always at its 16 (none):
+/// the run before's `obs.pool` is made as the run's own is, so it is open,
+/// not new, and the verdict is not worse.
+#[test]
+fn a_pool_too_small_in_two_runs_alike_is_open_not_new() {
+    pool_in_two_runs_alike(&[(4, 20), (8, 20), (16, 60)]);
+    pool_in_two_runs_alike(&[(16, 100)]);
+}
+
+fn pool_in_two_runs_alike(waves: &[(u64, usize)]) {
+    let dir = tempfile::tempdir().unwrap();
+    let rs = pooled(waves);
+    let prices = |_: &str| RequestPrices::default();
+    let mut last = None;
+    for minute in [1, 2] {
+        let (path, header) = job(dir.path(), minute);
+        write_run(&path, &header, &rs);
+        sonde_analysis::index::set(&path, sonde_analysis::index::Change::Exit(0));
+        let a = sonde_analysis::view::Analysis::of_records(&header, &rs, &RequestPrices::default());
+        assert!(
+            a.observations.iter().any(|o| o.kind == "obs.pool"),
+            "{:?}",
+            a.observations.iter().map(|o| &o.kind).collect::<Vec<_>>()
+        );
+        last = a.since_last(dir.path(), &path, &header, &rs, &prices);
+    }
+    let since = last.expect("a run of a program");
+    let pool = since
+        .findings
+        .iter()
+        .find(|f| f.identity.starts_with("obs.pool"))
+        .expect("obs.pool compared");
+    assert_eq!(pool.state, State::Open, "{waves:?}: {:#?}", since.findings);
+    assert_eq!(pool.counts.map(|c| c[0] == c[1]), Some(true), "{pool:#?}");
+    assert_ne!(
+        fixloop::verdict(Some(&since)),
+        fixloop::Verdict::Worse,
+        "{waves:?}"
+    );
 }

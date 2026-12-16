@@ -215,6 +215,7 @@ impl Analysis {
                     identities: Vec::new(),
                     level: "info",
                     serial: None,
+                    moot: false,
                     saves_ms: 0.0,
                     saves_cost: 0.0,
                     saves_requests: 0,
@@ -318,7 +319,7 @@ impl Analysis {
             profile.cost.amount,
             &profile.cost.currency,
         );
-        let diagnoses =
+        let mut diagnoses =
             crate::fixes::diagnose(&mut observations, &episodes, &reckoning, month.as_ref());
         // the kinds each operation sent, a bit a kind; the answers it got, the
         // latency buckets its requests fell in, and the folders they went to
@@ -383,15 +384,13 @@ impl Analysis {
         }
         folder_at.push(folder_ids.len() as u32);
         drop(folder_of);
-        let mut limit = crate::depth::limit(
-            records,
-            &reckoning.waits,
-            reckoning.orders.as_ref(),
-            &profile,
-            &summary,
-            header,
-        );
+        let (mut limit, pool) = crate::pool::of_run(records, &reckoning, &summary, header);
         drop(reckoning);
+        // queued for the client's pool: a diagnosis of its own, so the plan
+        // leads to its settings (38.0)
+        if let Some(f) = pool {
+            crate::pool::into_plan(f, &mut diagnoses, &mut observations);
+        }
         let tail = crate::depth::tail(records, &profile, timed);
         let headroom = crate::depth::headroom(records, timed);
         let requesters = requested && !placed;

@@ -7,7 +7,7 @@
 // of tests/fixtures/runs, which the scripts put in its data folder.
 
 import type { App } from "nsh/test";
-import { reach, slow } from "./helpers";
+import { goneOrBusy, reach, slow } from "./helpers";
 
 /** The tour's program in the shell Run starts it in: sh, or cmd.exe on
  * Windows. The recording endpoint is in AWS_ENDPOINT_URL either way. */
@@ -105,7 +105,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   const paneBy = async (by: number, probe: () => unknown = () => app.texts().join("\n")) => {
     const before = probe();
     await scroll(app, "id:time-pane", by);
-    if (probe() !== before) return;
+    if (probe() !== before) return true;
     // (a tall table can fill the middle of a short window: shorter again, until the middle is off it; never so short
     // the pane goes, which a step then cannot find. The least window is as short as it gets: there it moves nothing)
     const room = app.layout("id:time-pane")?.height ?? 0;
@@ -114,8 +114,9 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
       await app.setViewport(width, height - less).catch(() => {});
       await scroll(app, "id:time-pane", by);
       await app.setViewport(width, height).catch(() => {});
-      if (probe() !== before) return;
+      if (probe() !== before) return true;
     }
+    return false;
   };
   // what `query` names put `from` points below the pane's top, whatever the scroll that reached it moved (a wheel
   // is smoothed into steps that end where they end): the same picture each run
@@ -143,6 +144,37 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
       await scroll(app, "id:time-pane", 200);
       await stops.settle();
     }
+    await stops.settle();
+  };
+  // A chart of the board, reached by its id whatever the window's size or the board's length: its group from the strip
+  // over the board (a press brings a group's heading under the strip, no wheel), then a few points at a time to the
+  // chart — upwards from the group after it where there is one, so a gesture never begins over the table that opens
+  // Latency (a wheel over a table is the table's: docs/dev/nsh-issues.md) — and placed just under the strip: each stop
+  // shows what it is named for at every size. (A chart the run does not draw: refused, with what the pane showed)
+  const GROUPS = ["traffic", "latency", "errors", "where"];
+  const MARKS = [...GROUPS.map((g) => `board-${g}`), ...["timeline", "bytes", "sizes", "throughput", "operations", "latency", "kinds", "scatter", "spent", "distribution", "firstByte", "chains", "errors", "errorRate", "statuses", "prefixes", "cost", "heat"].map((c) => `chart-${c}`), "spent-chart", "saves-chart", "lanes-chart", "saturation-chart", "latency-heat-chart", "scatter-size-chart", "cost-time-chart", "flows-chart"];
+  // (`until`: a chart further down the board; once it shows, `chart` is not on it: a run without a cost has no cost
+  // chart, and the walk to the board's end, a pause at each step, took minutes on macOS)
+  const boardTo = async (chart: string, group: string, until?: string) => {
+    const after = GROUPS.slice(GROUPS.indexOf(group) + 1).find((g) => app.shows(`id:board-groups-${g}`));
+    await app.press(`id:board-groups-${after ?? group}`);
+    await stops.settle();
+    const strip = () => app.layout("id:board-strip")?.height ?? 0;
+    // (moved: where the board's headings and charts built now stand)
+    const where = () => JSON.stringify(MARKS.map((m) => app.layout(`id:${m}`)?.y ?? null));
+    const below = () => {
+      const at = app.layout(chart);
+      const pane = app.layout("id:time-pane");
+      return !!at && !!pane && at.y >= pane.y + strip();
+    };
+    for (let n = 0; n < 40 && !(app.shows(chart) && (!after || below())) && !(until && app.shows(until) && !app.shows(chart)); n++) {
+      // (an end of the board reached: what is not there by now is not on it)
+      const moved = await paneBy(after ? -200 : 200, where);
+      await stops.settle();
+      if (!moved) break;
+    }
+    if (!app.shows(chart)) throw new Error(`${chart} is not on the board`);
+    await pin(chart, strip() + 8);
     await stops.settle();
   };
   // The title bar's buttons are reached by their shortcuts: on macOS a
@@ -260,7 +292,8 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // sent it, the code for the program's own SDK, Apply)
   // (on Windows the real cursor moves on a focus change and can cancel a simulated press: pressed again only while
   // the welcome is still there and its button is not at work, as openRow does)
-  const took = () => !app.shows("id:welcome-demo") || !app.enabled("id:welcome-demo");
+  // (gone between two looks, as Welcome unmounts on the press, is taken: goneOrBusy)
+  const took = () => goneOrBusy(app, "id:welcome-demo");
   for (let n = 0; n < 4 && !took(); n++) {
     await app.press("id:welcome-demo");
     await app.waitUntil(took, { timeout: 4000 }).catch(() => {});
@@ -386,6 +419,19 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     throw new Error("the committed run has no output to line up beside its operations (tests/fixtures/runs)");
   });
   await stops.at("02k-output");
+  // In a short window the header folds to its command while the board is scrolled away from its top: its figures
+  // come back at the top, which the strip's first group reaches (its head at the top), else a long scroll up (a
+  // gesture begun over a table moves nothing: four tries)
+  const figures = async (id: string) => {
+    if (app.shows(`id:signal-${id}`)) return;
+    const first = GROUPS.find((g) => app.shows(`id:board-groups-${g}`));
+    if (first) {
+      await app.press(`id:board-groups-${first}`);
+      await stops.settle();
+    }
+    for (let n = 0; n < 4 && !app.shows(`id:signal-${id}`); n++) await scroll(app, "id:time-pane", -20000);
+    await stops.settle();
+  };
   // the run's own view (the committed run, its clean run): what failed over its time, and the first byte against
   // the rest
   await go("runs");
@@ -395,6 +441,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await align("id:chart-errors");
   await pin("id:chart-errors", 16);
   await stops.at("02c-errors", { charts: true });
+  await figures("latency");
   await app.press("id:signal-latency");
   // (the committed run has a large object: its first byte against the rest has a chart; the board builds it as it
   // comes into view)
@@ -469,61 +516,36 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // a slice chosen on the strip is the Time pane's too (its one chip): let go, the charts below are of the whole run
   // (the shape's middle may be a slice where no request began: then none was chosen)
   if (app.shows("id:clear-filter")) await app.press("id:clear-filter");
-  // further down the Time pane, a window at a time: every request and each
-  // kind over time; pushback and the distribution; time spent and chains;
-  // limits, heat and costs; the flows
-  await scroll(app, "id:time-pane", 300);
+  // further down the Time pane, each stop its chart by id, placed under the board's strip: every request (each kind
+  // over time beside it), the distribution, where the time was spent, the prefixes against S3's limit, what the run
+  // cost and when (34.7: a run that cost under a cent has no such chart), and the flows at the board's end
+  await boardTo("id:chart-scatter", "latency");
   await stops.at("03h-requests", { charts: true });
-  await scroll(app, "id:time-pane", 400);
+  await boardTo("id:chart-distribution", "latency");
   await stops.at("03i-distribution", { charts: true });
-  await scroll(app, "id:time-pane", 400);
+  await boardTo("id:chart-spent", "latency");
   await stops.at("03j-spent", { charts: true });
-  await scroll(app, "id:time-pane", 400);
+  await boardTo("id:chart-prefixes", "where");
   await stops.at("03k-prefixes", { charts: true });
-  // what the run cost, and when, the chart whole at every size. A hover brings a view into view, a gesture of up to
-  // four tenths of the pane at a time, until it is clear of the pane's edges: its plot, then its title. A few lines
-  // more give the chart's foot its room in the least window (the board builds a chart as it comes into view:
-  // scrolled to it first)
-  // (34.7: a run that cost under a cent has no such chart; the flows come after it)
-  for (let i = 0; i < 40 && !app.shows("id:cost-time-chart") && !app.shows("id:flows-chart"); i++) {
-    await paneBy(300);
-    // (the chart it brought built)
-    await app.waitUntil(() => app.shows("id:cost-time-chart") || app.shows("id:flows-chart"), { timeout: 50 }).catch(() => {});
-  }
-  if (app.shows("id:cost-time-chart")) {
-    await stops.settle();
-    await app.hover("id:cost-over-time");
-    await app.hover("id:cost-time-chart >> role:header");
-    await scroll(app, "id:time-pane", 60);
-    await stops.at("03ka-cost", { charts: true });
-  }
-  // to the board's end: where requests went (37.0: the board is longer, where the time went and what fixes save).
-  // Not by steps: in the least window the kinds' table fills the pane's middle once it is reached, and there a wheel
-  // moves nothing, the window no shorter. From the board's top (the pane opened again), long scrolls: a wheel's
-  // gesture is the view's it began over, and the board's top is charts, not a table
-  await app.press("id:run-pane-mode-operations");
-  await app.waitFor("id:operations");
-  await app.press("id:run-pane-mode-time");
-  await app.waitFor("id:time-pane");
-  await stops.settle();
-  for (let i = 0; i < 20 && !app.shows("id:flows-chart"); i++) {
-    await scroll(app, "id:time-pane", 20000);
-    await app.waitUntil(() => app.shows("id:flows-chart"), { timeout: 500 }).catch(() => {});
-  }
-  // (what the pane showed instead, for a tour that did not find it)
-  await app.waitFor("id:flows-chart").catch(async (e) => {
+  if (await boardTo("id:cost-time-chart", "where", "id:flows-chart").then(() => true, () => false)) await stops.at("03ka-cost", { charts: true });
+  await boardTo("id:flows-chart", "where").catch(async (e) => {
+    // (what the pane showed instead, for a tour that did not find it)
     await stops.at("03l-flows-missing");
     throw e;
   });
   await stops.at("03l-flows", { charts: true });
-  // a signal pressed in the header brings its chart into view: latency's bands, then bytes each way
+  // a signal pressed in the header brings its chart into view: latency's bands, then bytes each way (`figures`: the
+  // header's figures back, the board at its top)
+  await figures("latency");
   await app.press("id:signal-latency");
   await stops.at("03m-latency", { charts: true });
   // bytes, from the header's line of figures, the board at its top (should a narrow pane's line have no room for it,
   // the sidebar is put away for it, and taken back after; putting it away moves the board, so it goes back to its top)
+  // (and the header's figures shown, should a table have kept the wheel: latency's is in every pane's line)
   const top = async () => {
     await scroll(app, "id:time-pane", -10000);
     await stops.settle();
+    await figures("latency");
   };
   await top();
   const narrow = !app.shows("id:signal-bytes");
@@ -541,6 +563,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await stops.hold();
   await stops.at("03n-bytes", { charts: true });
   // (errors from the same header, before the sidebar comes back: its return lays the pane out anew)
+  await figures("errors");
   await app.press("id:signal-errors");
   await stops.hold();
   await stops.at("03o-errors", { charts: true });

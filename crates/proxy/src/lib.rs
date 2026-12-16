@@ -201,7 +201,9 @@ pub fn no_delete(op: &str) -> NoDelete {
         | "PutBucketAnalyticsConfiguration"
         | "PutBucketMetricsConfiguration"
         | "PutBucketInventoryConfiguration"
-        | "PutBucketIntelligentTieringConfiguration" => Passes,
+        | "PutBucketIntelligentTieringConfiguration"
+        // where a write without a class goes: nothing stored is changed
+        | "PutBucketDefaultStorageClass" => Passes,
         "PutBucketVersioning" | "PutObjectLegalHold" => Document,
         "DeleteObject"
         | "DeleteObjects"
@@ -1628,19 +1630,22 @@ fn xml_error(status: u16, code: &str, message: &str) -> Response<Out> {
         .expect("static response")
 }
 
-/// An injected fault's answer: S3's error document, marked as sonde's.
+/// An injected fault's answer: S3's error document, marked as sonde's, and
+/// a throttling one with the wait it asks for ([`fault::retry_after`]).
 fn fault_error(status: u16, code: &str, message: &str, scenario: &str) -> Response<Out> {
     let body = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{}</Code><Message>{}</Message><RequestId>sonde-fault</RequestId></Error>",
         xml_text(code),
         xml_text(message)
     );
-    Response::builder()
+    let mut b = Response::builder()
         .status(status)
         .header("content-type", "application/xml")
-        .header("x-sonde-fault", scenario)
-        .body(full(Bytes::from(body)))
-        .expect("static response")
+        .header("x-sonde-fault", scenario);
+    if let Some(ms) = fault::retry_after(status, code) {
+        b = b.header("x-amz-retry-after", ms.to_string());
+    }
+    b.body(full(Bytes::from(body))).expect("static response")
 }
 
 fn full(b: Bytes) -> Out {
@@ -2075,6 +2080,12 @@ async fn handle(
                 .lists_mut()
                 .response_headers
                 .push(Header::new("x-sonde-fault", &name));
+            if let Some(ms) = fault::retry_after(status, &code) {
+                record
+                    .lists_mut()
+                    .response_headers
+                    .push(Header::new("x-amz-retry-after", ms.to_string()));
+            }
             shared.log.push(record);
             return Ok(fault_error(status, &code, &msg, &name));
         }

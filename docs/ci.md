@@ -15,14 +15,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: hxddh/sonde@v37
+      - uses: hxddh/sonde@v38
         with:
           run: python etl.py --day 2
           run-args: --url ${{ vars.S3_URL }}
 ```
 
 Runs on Linux and macOS runners. Each push to `main` keeps its run as an artifact; a pull request is checked against
-the newest one.
+the newest one. The first push, with no run kept yet and no limit in `sonde.toml`, has nothing to be checked against:
+it passes with a notice, and its run is kept as the baseline. To hold every run to limits from the first, commit the
+`sonde.toml` that `sonde check RUN --init` writes.
 
 With none kept (the pull request that adds the workflow, an artifact expired, a run in a format this sonde no longer
 reads), the pull request's merge-base is recorded in the same job:
@@ -53,10 +55,10 @@ secret is written `…`, to replace (the app's Copy CI step alike).
 |---|---|
 | Install | The release binary of `version` (`install.sh`): SHA-256 checked; build provenance checked with `gh attestation verify` (the token signs gh in). `version: path` uses the `sonde` on `PATH`. |
 | Record | `sonde run -o FILE RUN-ARGS [--name NAME] -- RUN` in `working-directory`; RUN with shell syntax (`&&`, `|`, `>`, `cd x &&`, `$`) is `bash -c RUN`, all of it recorded; a plain RUN (`docker run …`, `spark-submit …`, a glob expanded) is run itself, so sonde sets it up. The program is named by what runs (`etl` of `python etl.py`). The program's exit status fails the job, after the steps below. |
-| Baseline | `auto`: the newest of the workflow's last 6 successful runs that kept the artifact `artifact` in a format this sonde reads (`gh run list`, `gh run download`). A failed run (program, check or build) is never a baseline. A pull request looks at push runs on its base branch; a push or a schedule at earlier runs of its own event and branch. None kept, on a pull request: its merge-base (above). None at all: a warning with why, and `--baseline auto` (a first run is held to its budget; with none, nothing checked: 64), unless sonde.toml's `[check]` names a baseline. |
-| Check | `sonde check -f github`: annotations on the run, findings on the code lines that sent them. |
+| Baseline | `auto`: the newest of the workflow's last 6 successful runs that kept the artifact `artifact` in a format this sonde reads (`gh run list`, `gh run download`). A failed run (program, check or build) is never a baseline. A pull request looks at push runs on its base branch; a push or a schedule at earlier runs of its own event and branch. None kept, on a pull request: its merge-base (above). None at all: a warning with why, and `--baseline auto` (held to sonde.toml's limits; with none, a first run: below), unless sonde.toml's `[check]` names a baseline. |
+| Check | `sonde check -f github`: annotations on the run, findings on the code lines that sent them. Nothing to check (`auto`, the input's or sonde.toml's `baseline`, found no baseline, and sonde.toml has no limit: `nothing-to-check`): passes with a notice, a first run. Nothing to check with `baseline: none` or a run named, or another error: the step fails; the steps below still run. |
 | Report | `sonde share RUN --baseline BASE` in `working-directory` (`--redact` with `redact: true`): one HTML file, the comparison first, then the run. Kept as the artifact `<artifact>-report`. |
-| Keep | The run, as the artifact `<artifact>`, when the program exited 0: the next runs' baseline (the repository's artifact retention, 90 days by default). |
+| Keep | The run, as the artifact `<artifact>`, when the program exited 0: the next runs' baseline (the repository's artifact retention, 90 days by default; only a workflow run that succeeded is a baseline). |
 | Comment | `sonde check -f markdown` (the report's link from `SONDE_REPORT_URL`): the job's summary, and one pull-request comment found by `<!-- sonde: <artifact> -->` and edited in place: the token's own (the workflow's token: `github-actions[bot]`'s; a personal token: its user's; an app's token: a bot's), never another person's. |
 | Verdict | Fails when the program failed, else when the check failed (`fail: false` keeps the job green). |
 
@@ -73,7 +75,7 @@ secret is written `…`, to replace (the app's Copy CI step alike).
 | `comment` | `true` | Needs `pull-requests: write`. A fork's pull request has a read-only token: no comment (a warning), the summary still has it. |
 | `redact` | `false` | Bucket and key names in the report become tokens. |
 | `fail` | `true` | |
-| `version` | the action's tag; at a branch, its own major; at a commit, its own version | `37.0.0`, `37`, `37.0` (the newest 37.0.x), `latest`, `path` ([below](#versions)). |
+| `version` | the action's tag; at a branch, its own major; at a commit, its own version | `38.0.0`, `38`, `38.0` (the newest 38.0.x), `latest`, `path` ([below](#versions)). |
 | `working-directory` | `.` | |
 | `github-token` | `github.token` | Needs `actions: read` for the baseline. |
 
@@ -81,7 +83,7 @@ Outputs: `passed` (`true`/`false`), `file` (the run's), `report-url`, `comment-u
 
 ### Versions
 
-Tag `@v37` installs the newest 37.x; `@v37.0.0` that release. At a branch (`@main`): the newest release of the major
+Tag `@v38` installs the newest 38.x; `@v38.0.0` that release. At a branch (`@main`): the newest release of the major
 its `Cargo.toml` says (none released yet fails the step). At a commit (`@<40-hex sha>`): the release its `Cargo.toml`
 says. `latest` is refused at a branch or a commit.
 
@@ -112,7 +114,7 @@ says. `latest` is refused at a branch or a commit.
 
 | Part | When |
 |---|---|
-| Heading | Always: the verdict, as every format closes. |
+| Heading | Always: the verdict, as every format closes. A run nothing held: `no baseline yet`, and how to hold the next. |
 | The report | With `SONDE_REPORT_URL` set: its link, under the heading. |
 | `> ❌ The program failed` | the run's program exited other than 0 (kept with the run): its status, and the first request the recording policy refused, if one was. |
 | Since | Over the baseline for several runs (needs the runs, so local history; not in a fresh runner). |

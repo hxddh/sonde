@@ -93,28 +93,107 @@ pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     };
     // two findings of one kind: each is fixed on its own
     if puts_found {
+        let mut found = info(
+            p(
+                "obs.small",
+                &[
+                    ("n", put_ids.len().to_string()),
+                    ("size", human(put_bytes)),
+                    (
+                        "prefix",
+                        written_to.filter(|d| !d.is_empty()).unwrap_or("/".into()),
+                    ),
+                ],
+            ),
+            ctx.of_records(&mut put_ids.iter().copied()),
+        );
+        // stored in Intelligent-Tiering: under 128 KiB, never tiered down
+        if let Some(how) = tiered(ctx, &put_ids) {
+            found.phrases.push(p(how, &[]));
+            found.text = crate::phrase::en(&found.phrases);
+        }
         out.push(
-            info(
-                p(
-                    "obs.small",
-                    &[
-                        ("n", put_ids.len().to_string()),
-                        ("size", human(put_bytes)),
-                        (
-                            "prefix",
-                            written_to.filter(|d| !d.is_empty()).unwrap_or("/".into()),
-                        ),
-                    ],
-                ),
-                ctx.of_records(&mut put_ids.iter().copied()),
-            )
-            .weigh(put_ids.len(), put_saved.len(), total)
-            .saving_of(put_saved)
-            // packed, the same bytes are uploaded in fewer writes
-            .keeping_bytes()
-            .across(put_buckets),
+            found
+                .weigh(put_ids.len(), put_saved.len(), total)
+                .saving_of(put_saved)
+                // packed, the same bytes are uploaded in fewer writes
+                .keeping_bytes()
+                .across(put_buckets),
         );
     }
+}
+
+/// The class a write without `x-amz-storage-class` is stored in, by
+/// bucket, where the run shows it (S3's bucket default storage class,
+/// 2026-11-29): a `PutBucketDefaultStorageClass` the store took, or a read
+/// whose answer named the class (none: STANDARD) of a key the run had
+/// written without one. The last the run shows, for each bucket.
+pub(super) fn default_classes(records: &[Record]) -> HashMap<&str, &str> {
+    const CLASS: &str = "x-amz-storage-class";
+    let mut in_time: Vec<&Record> = records.iter().filter(|r| !r.is_error()).collect();
+    in_time.sort_by_key(|r| (r.time, r.id));
+    let mut out: HashMap<&str, &str> = HashMap::new();
+    // each key's last write, whether it named a class
+    let mut written: HashMap<(&str, &str), bool> = HashMap::new();
+    for r in in_time {
+        let Some(b) = r.bucket.as_deref() else {
+            continue;
+        };
+        match (r.kind.as_str(), r.key.as_deref()) {
+            ("PutBucketDefaultStorageClass", _) => {
+                let body = r.rare().request_body.as_deref().unwrap_or("");
+                if body.contains("INTELLIGENT_TIERING") {
+                    out.insert(b, "INTELLIGENT_TIERING");
+                } else if body.contains("STANDARD") {
+                    out.insert(b, "STANDARD");
+                }
+            }
+            ("PutObject" | "CopyObject" | "CreateMultipartUpload", Some(k)) => {
+                written.insert((b, k), header(r, CLASS).is_some());
+            }
+            ("GetObject" | "HeadObject", Some(k)) if written.get(&(b, k)) == Some(&false) => {
+                let class = match response_header(r, CLASS) {
+                    Some(c) if c.eq_ignore_ascii_case("INTELLIGENT_TIERING") => {
+                        "INTELLIGENT_TIERING"
+                    }
+                    Some(c) if c.eq_ignore_ascii_case("STANDARD") => "STANDARD",
+                    Some(_) => continue,
+                    // S3 names no class of a Standard object
+                    None => "STANDARD",
+                };
+                out.insert(b, class);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether most of the small objects of `ids` (PUTs) went to
+/// Intelligent-Tiering, which never moves an object under 128 KiB to a
+/// cheaper tier: asked for (`x-amz-storage-class`), or the bucket's
+/// default ([`default_classes`]). The note it adds to `obs.small`.
+fn tiered(ctx: &Ctx, ids: &[u64]) -> Option<&'static str> {
+    let defaults = default_classes(ctx.records);
+    let (mut asked, mut by_default) = (0usize, 0usize);
+    for r in ids.iter().filter_map(|id| ctx.by_id.get(id)) {
+        match header(r, "x-amz-storage-class") {
+            Some(c) if c.eq_ignore_ascii_case("INTELLIGENT_TIERING") => asked += 1,
+            Some(_) => {}
+            None => {
+                let b = r.bucket.as_deref().unwrap_or("");
+                by_default += (defaults.get(b) == Some(&"INTELLIGENT_TIERING")) as usize;
+            }
+        }
+    }
+    if (asked + by_default) * 2 < ids.len().max(1) {
+        return None;
+    }
+    Some(if asked >= by_default {
+        "obs.small.tiering.asked"
+    } else {
+        "obs.small.tiering.default"
+    })
 }
 
 /// Small files uploaded in parts (`obs.small.parts`).

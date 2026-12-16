@@ -105,6 +105,8 @@ is "a run by hand on main is taken" "$(waits "{\"workflow_runs\":[$(run 7 workfl
 is "a run by hand of the commit on another branch is not" \
   "$(waits "{\"workflow_runs\":[$(run 7 workflow_dispatch topic)]}")" "1 1 "
 is "a pull request's run is not" "$(waits "{\"workflow_runs\":[$(run 7 pull_request main)]}")" "1 1 "
+# (its decisive build is Linux x86_64 alone: the rest a release ships is its informing build-rest's)
+is "the nightly's run is not" "$(waits "{\"workflow_runs\":[$(run 7 schedule main)]}")" "1 1 "
 
 # ---- the decisive set: ci.yml's `decisive` job's needs, read (scripts/decisive-jobs.py), and nothing else
 said="$(python3 - "$here/decisive-jobs.py" "$here/../.github/workflows/ci.yml" <<'PY'
@@ -137,11 +139,11 @@ for key, job in jobs.items():
         if key not in pats and hit:
             bad.append(f"{key} informs, and its run {n!r} reads as decisive {hit} (give it another name)")
 want = {"lint": "lint", "unit (ubuntu-24.04)": "unit", "unit (macos-26)": "unit-desktops", "build / linux-x86_64": "build",
-        "ui (linux, desktop)": "ui", "ui (linux, screens run)": "ui", "ui (linux, layout viewer)": "ui", "integration (ceph rustfs)": "integration", "decisive": "decisive"}
+        "ui (linux, desktop)": "ui", "ui (linux, screens run)": "ui", "ui (linux, layout viewer)": "ui", "integration (ceph rustfs)": "integration", "viewer": "viewer", "decisive": "decisive"}
 for n, k in want.items():
     if k not in match(n):
         bad.append(f"{n!r} does not read as decisive {k}")
-for n in ["ui (macos)", "ui (windows)", "shots (linux)", "timed", "ui-perf", "advisories", "java (nightly)", "minio (nightly)", "shots (macos, 1)"]:
+for n in ["ui (macos)", "ui (windows)", "shots (linux)", "timed", "ui-perf", "advisories", "java (nightly)", "minio (nightly)", "shots (macos)", "build (nightly) / macos-app"]:
     if match(n):
         bad.append(f"{n!r} reads as decisive {match(n)}")
 print("\n".join(bad) or "ok")

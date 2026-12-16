@@ -646,7 +646,9 @@ fn a_shared_page_of_two_runs_is_their_comparison() {
         assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
         let html = std::fs::read_to_string(&page).unwrap();
         // one file: the viewer and the run, the run before it compared first
-        assert!(html.contains("id=\"nsh-params\">{\"compare\":{\"change\":"));
+        // (gzipped in base64, 38.0)
+        let doc = sonde_analysis::share::page_document(html.as_bytes()).unwrap();
+        assert!(doc.starts_with(b"{\"compare\":{\"change\":"));
         assert!(!html.contains("<\\/script") && html.matches("</script>").count() >= 3);
     }
     // two runs or a baseline, not both
@@ -1955,9 +1957,10 @@ fn check_init_leaves_the_limits_of_time_for_a_person_to_set() {
     );
     // the requests and errors are limits of their own besides the
     // program's baseline (37.0: a CI without the baseline holds them; 36.0
-    // wrote neither, and its first CI run passed whatever it did)
+    // wrote neither, and its first CI run passed whatever it did; 38.0:
+    // 12 requests and 10% of room, rounded up)
     assert!(
-        text.contains("\nmax-requests = 13\n") && text.contains("\nmax-errors = 0\n"),
+        text.contains("\nmax-requests = 14\n") && text.contains("\nmax-errors = 0\n"),
         "{text}"
     );
     assert!(text.contains("baseline = \"auto\""), "{text}");
@@ -3462,6 +3465,8 @@ fn check_init_says_the_baseline_s_limit() {
         assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
         let doc: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
         let toml = std::fs::read_to_string(t.join("sonde.toml")).unwrap();
+        // (38.0: max-errors said as it is written)
+        assert_eq!(doc["maxErrors"], 0, "{doc}");
         std::fs::remove_file(t.join("sonde.toml")).unwrap();
         (doc["maxRequests"].as_u64().unwrap(), toml)
     };
@@ -3474,7 +3479,8 @@ fn check_init_says_the_baseline_s_limit() {
     // the first run: the program's baseline, set by --init
     let (first, toml) = init(t.path());
     assert!(
-        toml.contains("set by --init") && toml.contains("max-requests = 1\n"),
+        // (38.0: its 10% of room rounded up, one request at least)
+        toml.contains("set by --init") && toml.contains("max-requests = 2\n"),
         "{toml}"
     );
     // a later run of the same program, sending twelve times as many
@@ -3486,7 +3492,7 @@ fn check_init_says_the_baseline_s_limit() {
     assert_eq!(later, first, "held to the baseline's figures");
     assert!(toml.contains("the baseline set for the program"), "{toml}");
     // (37.0: its limit the baseline's too)
-    assert!(toml.contains("\nmax-requests = 1\n"), "{toml}");
+    assert!(toml.contains("\nmax-requests = 2\n"), "{toml}");
     // 35.0.1 said the later run, over that baseline, passed the file it
     // wrote; `check` then failed it. Said over, in text and JSON
     let c = sonde_in(t.path(), t.path(), &["check", "--init", "-f", "json"]);
@@ -4612,7 +4618,7 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
             v(verify).replace(
                 " --verdict",
                 &format!(
-                    " -o {} --verdict --since {}",
+                    " -o {} --force --verdict --since {}",
                     beside.display(),
                     file.display()
                 )
@@ -4708,7 +4714,8 @@ fn a_run_written_elsewhere_is_in_its_programs_history_and_verify_writes_beside_i
     );
     // (quoted where the shell would need it: a Windows path)
     assert!(
-        verify.contains("job2.sonde --verdict ") || verify.contains("job2.sonde\" --verdict "),
+        verify.contains("job2.sonde --force --verdict ")
+            || verify.contains("job2.sonde\" --force --verdict "),
         "{verify}"
     );
     // again, into the runs folder: the run written elsewhere is the one before
@@ -4724,6 +4731,21 @@ fn a_run_written_elsewhere_is_in_its_programs_history_and_verify_writes_beside_i
     let j: serde_json::Value = serde_json::from_str(&stdout(&shown)).unwrap();
     let previous = j["since"]["previous"].as_str().unwrap_or_default();
     assert!(previous.ends_with("job1.sonde"), "{}", j["since"]);
+    // `verify` run again (an agent retries) writes over the run it wrote,
+    // not refused as a file that is there (38.0: 64)
+    #[cfg(unix)]
+    for _ in 0..2 {
+        let o = Command::new("sh")
+            .args(["-c", verify])
+            .current_dir(t.path())
+            .env("SONDE_CONFIG_DIR", t.path().join("config"))
+            .no_aws(t.path())
+            .output()
+            .unwrap();
+        assert_ne!(o.status.code(), Some(64), "{}", stderr(&o));
+        assert!(out.join("job2.sonde").is_file());
+        assert!(!out.join("job3.sonde").exists());
+    }
 }
 
 /// The demo's store on a port of its own, for as long as the test runs, and
@@ -5988,4 +6010,106 @@ fn verify_runs_the_command_as_typed_here_and_none_with_a_hidden_value_elsewhere(
             .is_some_and(|w| w.contains("values hidden")),
         "{there}"
     );
+}
+
+/// 38.0: a usage error's hint names the next step where there is one (37.0
+/// said "`sonde help <command>` lists its flags" of each), and nothing to
+/// check has a code of its own.
+#[test]
+fn a_usage_error_names_its_next_step() {
+    let t = tempfile::tempdir().unwrap();
+    let r = sonde_in(
+        t.path(),
+        t.path(),
+        &[&["run", "--demo", "--"][..], &one_request(t.path())].concat(),
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    let error = |args: &[&str]| {
+        let c = sonde_in(t.path(), t.path(), args);
+        assert_eq!(c.status.code(), Some(64), "{args:?}: {}", stderr(&c));
+        let e: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
+        (e["error"].clone(), stderr(&c))
+    };
+    let (e, said) = error(&["check", "--baseline", "auto", "-f", "json"]);
+    assert_eq!(e["code"], "nothing-to-check", "{e}");
+    assert!(e["hint"].as_str().unwrap().contains("--init"), "{e}");
+    // (no "held to sonde.toml's limits" before "nothing checked")
+    assert!(!said.contains("limits alone"), "{said}");
+    let c = sonde_in(t.path(), t.path(), &["check", "--init"]);
+    assert_eq!(c.status.code(), Some(0), "{}", stderr(&c));
+    for args in [
+        &["check", "--init", "-f", "json"][..],
+        &["check", "--baseline", "http://x.test/r.sonde", "-f", "json"],
+        &["check", "--init", "--set-baseline", "-f", "json"],
+        &["endpoints", "test", "-f", "json"],
+    ] {
+        let (e, _) = error(args);
+        let hint = e["hint"].as_str().unwrap();
+        assert!(!hint.contains("sonde help"), "{args:?}: {e}");
+    }
+}
+
+/// 38.0: a run limited by its client's pool, more at once getting more
+/// done, has a diagnosis of it, first, with the SDK's larger pool: what an
+/// agent following the plan reaches, in text and in JSON.
+#[test]
+fn a_pool_too_small_is_in_the_plan_with_its_setting() {
+    use reqlog::Sink;
+    let t = tempfile::tempdir().unwrap();
+    let path = t.path().join("pool.sonde");
+    let h = sonde_analysis::run::RunHeader::new(
+        "e",
+        "http://127.0.0.1:9",
+        "us-east-1",
+        Some("python3 etl.py".into()),
+    );
+    let w = sonde_analysis::run::RunWriter::create(&path, &h).unwrap();
+    let t0 = chrono::Utc::now();
+    let (mut at, mut id) = (0.0, 0u64);
+    // a few waves of 4 and 8 at once, then most of the run at 16, each as fast
+    for (k, waves) in [(4u64, 20), (8, 20), (16, 60)] {
+        for _ in 0..waves {
+            for _ in 0..k {
+                id += 1;
+                let mut r = reqlog::Record {
+                    id,
+                    time: t0 + chrono::Duration::microseconds((at * 1000.0) as i64),
+                    method: "GET".into(),
+                    kind: "GetObject".into(),
+                    bucket: Some("b".into()),
+                    key: Some(format!("k{id}").into()),
+                    status: Some(200),
+                    latency_ms: 50.0,
+                    ..Default::default()
+                };
+                r.first_byte_ms = Some(45.0).into();
+                r.lists_mut().request_headers.push(reqlog::Header::new(
+                    "user-agent",
+                    "Boto3/1.44.2 md/Botocore#1.44.2 Botocore/1.44.2",
+                ));
+                w.write(&r);
+            }
+            at += 50.0;
+        }
+    }
+    w.flush().unwrap();
+    drop(w);
+    let file = path.to_str().unwrap();
+    let o = sonde(t.path(), &["show", file]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(
+        text.contains(
+            "requests queued for the client's pool of 16, and more at once got more done"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("if the store keeps up"), "{text}");
+    assert!(text.contains("Config(max_pool_connections=32)"), "{text}");
+    let o = sonde(t.path(), &["show", file, "-f", "json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let d = &v["diagnoses"][0];
+    assert_eq!(d["kind"], "obs.pool", "{d}");
+    assert!(d["savesMs"].as_f64().unwrap() > 0.0, "{d}");
+    assert_eq!(d["members"][0]["fix"]["sdk"], "python", "{d}");
 }

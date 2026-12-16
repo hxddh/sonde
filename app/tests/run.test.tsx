@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow } from "./helpers";
+import { elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -54,7 +54,7 @@ test("a program that ended with findings opens on them, as Stop does; one with n
   await app.waitFor("id:operations");
   expect(app.shows("id:output")).toBe(false);
   // its Output a tab away
-  await app.waitUntil(() => app.enabled("id:run-pane-mode-output"), { timeout: 10000 });
+  await app.waitUntil(() => app.shows("id:run-pane-mode-output"), { timeout: 10000 });
 }, 90000);
 
 test("a program that runs a while is read as it goes: its terminal beside its operations, Stop its primary", async () => {
@@ -85,7 +85,8 @@ test("a program that runs a while is read as it goes: its terminal beside its op
   await app.waitFor("id:run-again", { timeout: 10000 });
   expect(app.shows("id:run-terminal")).toBe(false);
   expect(app.shows("id:output")).toBe(false);
-  expect(app.enabled("id:run-pane-mode-output")).toBe(false);
+  // (and no Output tab: an ended run with no output never has any)
+  expect(app.shows("id:run-pane-mode-output")).toBe(false);
   expect(app.shows("id:run-shape")).toBe(true);
 });
 
@@ -655,7 +656,7 @@ test("a run tried under faults: said before it runs, followed on its History as 
   expect(app.shows("text:Waiting")).toBe(false);
   // a finished scenario, pressed: its own run (it is in no list), in Runs, marked as a trial (a row opens once the
   // whole trial has ended and its verdicts are kept)
-  await app.waitUntil(() => app.enabled("id:trial-slowdown"), { timeout: 10000 });
+  await app.waitUntil(() => pressable(app, "id:trial-slowdown"), { timeout: 10000 });
   await app.press("id:trial-slowdown");
   await app.waitFor("id:trial-note", { timeout: 10000 });
   expect(app.shows("text:/^A trial of curl under “The store asks to slow down”/")).toBe(true);
@@ -846,6 +847,41 @@ test("the least window keeps what a run is: its command, its headline and its fi
   await app.press("id:run-pane-mode-runs");
   await app.waitUntil(() => app.shows("id:history-pane") || app.shows("text:/^One run so far/"), { timeout: slow(10000) });
   expect(app.shows("id:run-headline")).toBe(true);
+});
+
+test("a short pane's header folds only for a board that, given its room, still scrolls; the strip's first group brings it back", async () => {
+  const app = await open("../App.tsx", { ...desktop, width: 900, height: 560 });
+  await openExample(app);
+  await app.waitFor("id:run-summary", { timeout: 10000 });
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  // a group's name: a heading holding the button that folds it
+  expect(app.accessibility("id:board-traffic >> role:header >> nth=0")?.level).toBe(2);
+  expect(app.accessibility("id:board-fold-traffic")?.expanded).toBe(true);
+  // scrolled down, the header folds to its command; the strip's first group is the board's top, and the figures are back
+  await app.scroll("id:time-pane", 1200);
+  await app.waitUntil(() => !app.shows("id:run-headline"));
+  await app.press("id:board-groups-traffic");
+  await app.waitFor("id:run-headline");
+  // every group folded: the board its strip and four names
+  for (let pass = 0; pass < 3; pass++)
+    for (const g of ["traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`) === false && app.shows(`id:board-fold-${g}`)) await app.press(`id:board-fold-${g}`);
+  // the window made so that the board overflows its pane by 60 points, less than the header gives back when it folds
+  const last = ["where", "errors", "latency", "traffic"].find((g) => app.shows(`id:board-${g}`))!;
+  const over = () => app.layout(`id:board-${last}`)!.y + app.layout(`id:board-${last}`)!.height + 16 - (app.layout("id:time-pane")!.y + app.layout("id:time-pane")!.height);
+  await app.setViewport(900, 560 + Math.round(over()) - 60);
+  expect(Math.abs(over() - 60)).toBeLessThan(8);
+  // wheel steps down past AWAY (48) and up again: the header stays as it is (it never folds, to be clamped back and
+  // unfold at once)
+  const seen: boolean[] = [];
+  for (const by of [10, 10, 10, 10, 10, -10, -10, -10, -10, -10]) {
+    await app.scroll("id:time-pane", by);
+    await app.wait(50);
+    seen.push(app.shows("id:run-headline"));
+  }
+  expect(seen.every((x) => x)).toBe(true);
+  // (the groups opened again: what is folded is kept)
+  for (const g of ["traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`)) await app.press(`id:board-fold-${g}`);
 });
 
 test("a program's newest run past its baseline says so in the sidebar", async () => {
@@ -1237,7 +1273,7 @@ test("Stop is to diagnose: the stopped run turns from its terminal to its operat
   expect(app.shows("id:run-terminal")).toBe(false);
   expect(app.shows("id:output")).toBe(false);
   await app.waitFor("text:Stopped before the program ended: a partial run, what it did up to Stop", { timeout: 10000 });
-  await app.waitUntil(() => app.enabled("id:run-pane-mode-output"), { timeout: 10000 });
+  await app.waitUntil(() => app.shows("id:run-pane-mode-output"), { timeout: 10000 });
 }, 90000);
 
 /** A run's text with a line of code named on each request (`x-sonde-caller`): odd ids from one line, even from another. */

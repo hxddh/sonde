@@ -267,7 +267,8 @@ workflow_file() {
 # The run the latest earlier run of this workflow kept on the base
 # branch (a pull request's) or on this branch (a push); for a pull request
 # with none, its merge-base recorded here ([merge_base]); when there is
-# none, `auto` (no baseline yet: held to its budget, else 64), or nothing when
+# none, `auto` (no baseline yet: held to its budget, else a first run that
+# passes, kept as the baseline [check]), or nothing when
 # sonde.toml's `[check] baseline` applies. `none` (no baseline at all,
 # `check --baseline none`) and another input are passed on as they are.
 baseline() {
@@ -320,15 +321,16 @@ baseline() {
       out baseline "$work/merge-base-run/merge-base.sonde"
       return
     fi
-    warn "no baseline: no $event run of $workflow on $base kept the artifact $artifact, and its merge-base could not be recorded ($WHY); this run is held to its budget (and to sonde.toml's baseline, if it names one)"
+    warn "no baseline: no $event run of $workflow on $base kept the artifact $artifact, and its merge-base could not be recorded ($WHY); this run is held to sonde.toml's limits (and its baseline, if it names one), if it has any"
     none_found
     return
   fi
-  warn "no baseline: no $event run of $workflow on $base kept the artifact $artifact (none yet, or it expired); this run is held to its budget (and to sonde.toml's baseline, if it names one)"
+  warn "no baseline: no $event run of $workflow on $base kept the artifact $artifact (none yet, or it expired); this run is held to sonde.toml's limits (and its baseline, if it names one), else it is the first baseline"
   none_found
 }
 
-# No baseline found: `auto` (no baseline yet: held to its budget, else 64),
+# No baseline found: `auto` (no baseline yet: held to its budget, else a
+# first run [check]),
 # unless sonde.toml names one, which then applies.
 none_found() {
   toml_names_baseline || out baseline auto
@@ -337,6 +339,12 @@ none_found() {
 # Whether the project's sonde.toml (`config`, else found from here up) has
 # a `baseline` in its `[check]`.
 toml_names_baseline() {
+  toml_baseline >/dev/null
+}
+
+# The project's sonde.toml's `[check] baseline` (`config`, else the
+# sonde.toml found from here up), unquoted: none when it has none.
+toml_baseline() {
   local file="${SONDE_CONFIG:-}" dir="$PWD"
   while [ -z "$file" ]; do
     if [ -f "$dir/sonde.toml" ]; then
@@ -351,8 +359,15 @@ toml_names_baseline() {
   awk '
     { sub(/\r$/, "") }
     /^[ \t]*\[/ { t = $0; sub(/#.*/, "", t); gsub(/[][ \t]/, "", t); next }
-    t == "check" && /^[ \t]*baseline[ \t]*=/ { found = 1 }
-    END { exit !found }
+    t == "check" && /^[ \t]*baseline[ \t]*=/ {
+      v = $0
+      sub(/^[ \t]*baseline[ \t]*=[ \t]*/, "", v)
+      if (v ~ /^"/) { sub(/^"/, "", v); sub(/".*/, "", v) }
+      else if (v ~ /^\047/) { sub(/^\047/, "", v); sub(/\047.*/, "", v) }
+      else { sub(/[ \t]*#.*/, "", v); sub(/[ \t]+$/, "", v) }
+      found = 1
+    }
+    END { if (found) print v; exit !found }
   ' "$file"
 }
 
@@ -365,7 +380,13 @@ check_args() {
   ARGS+=(${WORDS[@]+"${WORDS[@]}"})
 }
 
-# Annotations on the run and the diff; whether it passed.
+# Annotations on the run and the diff; whether it passed. A first run, with
+# no baseline kept yet (`auto`, the step's or sonde.toml's, found none) and
+# no limit in sonde.toml, has
+# nothing to hold it to (`sonde check` exits 64, `nothing-to-check`): it
+# passes, said, and a push's run is kept as the baseline of the runs that
+# follow (38.0: it failed, nothing was kept, and every push failed again).
+# `baseline: none` or a run named with nothing to check is the step's failure.
 check() {
   local status=0
   check_args
@@ -373,8 +394,55 @@ check() {
   case "$status" in
     0) out passed true ;;
     1) out passed false ;;
-    *) fail "sonde check could not check the run (exit $status)" ;;
+    *)
+      if [ "$status" = 64 ] && baseline_is_auto && nothing_to_check; then
+        out passed true
+        out nothing true
+        if [ -z "${GITHUB_BASE_REF:-}" ]; then
+          note "no baseline yet: this run is kept as the baseline of the runs that follow, and passes; nothing else held it. To hold every run to limits, commit the sonde.toml \`sonde check RUN --init\` writes"
+        else
+          note "no baseline and no limit: nothing held this run, and it passes. To hold pull requests to limits, commit the sonde.toml \`sonde check RUN --init\` writes"
+        fi
+        return
+      fi
+      fail "sonde check could not check the run (exit $status)"
+      ;;
   esac
+}
+
+# Whether the baseline `sonde check` takes is `auto`: the step's, else
+# (none passed) sonde.toml's `[check] baseline = "auto"`.
+baseline_is_auto() {
+  case "${SONDE_BASELINE:-}" in
+    auto) return 0 ;;
+    "") [ "$(toml_baseline 2>/dev/null)" = auto ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# Whether `sonde check`, with the step's flags, has nothing to hold the run
+# to: its JSON error's code (read with no jq, its blanks gone).
+nothing_to_check() {
+  local json
+  json="$(sonde check "${ARGS[@]}" -f json 2>/dev/null | tr -d '[:space:]')" || true
+  [[ "$json" == *'"code":"nothing-to-check"'* ]]
+}
+
+# The comment of a run nothing held (no baseline yet, no limit).
+nothing_md() {
+  echo "### sonde: no baseline yet"
+  echo
+  if [ -n "${SONDE_REPORT_URL:-}" ]; then
+    echo "[The report]($SONDE_REPORT_URL): the run, on one page"
+    echo
+  fi
+  if [ -z "${SONDE_PR:-}" ]; then
+    echo "Nothing held this run: no earlier run kept a baseline, and sonde.toml has no limit. It is kept as the baseline the runs that follow are checked against."
+  else
+    echo "Nothing held this run: no baseline was found, and sonde.toml has no limit."
+  fi
+  echo
+  echo "To hold every run to limits, a pull request's first too: \`sonde check RUN --init\` writes a \`sonde.toml\` from a run (its requests, errors and findings); commit it."
 }
 
 # The HTML report: the run against its baseline when there is one.
@@ -396,10 +464,18 @@ report() {
 # The comment: on the job's summary, and one comment on the pull request,
 # found by its marker and edited in place.
 comment() {
-  local md="$work/comment.md"
+  local md="$work/comment.md" status=0
   check_args
-  # (sonde check reads SONDE_REPORT_URL, the link the comment ends with)
-  sonde check "${ARGS[@]}" -f markdown >"$md" || [ $? -eq 1 ]
+  if [ "${SONDE_NOTHING:-}" = true ]; then
+    nothing_md >"$md"
+  else
+    # (sonde check reads SONDE_REPORT_URL, the link the comment ends with)
+    sonde check "${ARGS[@]}" -f markdown >"$md" || status=$?
+    if [ "$status" != 0 ] && [ "$status" != 1 ]; then
+      warn "no comment: sonde check could not check the run (exit $status)"
+      return
+    fi
+  fi
   cat "$md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
   if [ -z "${SONDE_PR:-}" ] || [ "${SONDE_COMMENT:-true}" != true ]; then
     return

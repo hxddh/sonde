@@ -1283,3 +1283,76 @@ fn a_run_whose_every_request_failed_says_why() {
         a.limit.as_ref().unwrap().text
     );
 }
+
+/// Small objects stored in Intelligent-Tiering (38.0): under 128 KiB it
+/// never moves them to a cheaper tier. Asked for by the PUT's class, or
+/// the bucket's default (S3, 2026-11-29) as the run shows it: a
+/// `PutBucketDefaultStorageClass`, or a read naming the class of a key
+/// written without one. `obs.small` says it.
+#[test]
+fn small_objects_in_intelligent_tiering_are_said_never_to_tier_down() {
+    use reqlog::Header;
+    let puts = |class: Option<&str>| -> Vec<Record> {
+        (0..60u64)
+            .map(|i| {
+                let mut r = put(i + 10, i as i64 * 10, &format!("out/{i}.json"));
+                if let Some(c) = class {
+                    r.lists_mut()
+                        .request_headers
+                        .push(Header::new("x-amz-storage-class", c));
+                }
+                r
+            })
+            .collect()
+    };
+    let read_back = |class: Option<&str>| {
+        let mut r = rec(100, 5_000, "GetObject", Some("out/0.json"), 200, 5.0);
+        if let Some(c) = class {
+            r.lists_mut()
+                .response_headers
+                .push(Header::new("x-amz-storage-class", c));
+        }
+        r
+    };
+    let note = |recs: &[Record]| -> Option<String> {
+        let obs = findings(recs);
+        let small = obs.iter().find(|o| key(o) == "obs.small").expect("small");
+        assert_eq!(small.phrases.len() > 1, small.text.contains("128 KiB"));
+        small.phrases.get(1).map(|p| p.key.to_string())
+    };
+    // asked for
+    assert_eq!(
+        note(&puts(Some("INTELLIGENT_TIERING"))).as_deref(),
+        Some("obs.small.tiering.asked")
+    );
+    // the bucket's default, read back
+    let mut recs = puts(None);
+    recs.push(read_back(Some("INTELLIGENT_TIERING")));
+    assert_eq!(note(&recs).as_deref(), Some("obs.small.tiering.default"));
+    let small = findings(&recs)
+        .into_iter()
+        .find(|o| key(o) == "obs.small")
+        .unwrap();
+    assert!(
+        small
+            .text
+            .ends_with("; they took the bucket's default class, INTELLIGENT_TIERING, which never moves an object under 128 KiB to a cheaper tier: send small objects with x-amz-storage-class STANDARD"),
+        "{}",
+        small.text
+    );
+    // the bucket's default, set by the run
+    let mut recs = puts(None);
+    let mut set = rec(1, -100, "PutBucketDefaultStorageClass", None, 200, 5.0);
+    set.method = "PUT".into();
+    set.rare_mut().request_body = Some(
+        "<DefaultStorageClassConfiguration><DefaultStorageClass>INTELLIGENT_TIERING</DefaultStorageClass></DefaultStorageClassConfiguration>".into(),
+    );
+    recs.insert(0, set);
+    assert_eq!(note(&recs).as_deref(), Some("obs.small.tiering.default"));
+    // Standard, read back with no class named; another class asked for; nothing known
+    let mut recs = puts(None);
+    recs.push(read_back(None));
+    assert_eq!(note(&recs), None);
+    assert_eq!(note(&puts(Some("STANDARD"))), None);
+    assert_eq!(note(&puts(None)), None);
+}

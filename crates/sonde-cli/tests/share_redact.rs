@@ -82,12 +82,17 @@ fn a_redacted_page_holds_no_id_from_a_key_and_no_name_of_the_run_before() {
     }
     assert_eq!(o.status.code(), Some(0), "{said}");
     let html = std::fs::read_to_string(&page).unwrap();
+    // the run's document, as the page holds it gzipped (38.0)
+    let doc = String::from_utf8(
+        sonde_analysis::share::page_document(html.as_bytes()).expect("the page holds the run"),
+    )
+    .unwrap();
     assert!(
-        html.contains("\"compare\":{"),
+        doc.contains("\"compare\":{"),
         "the comparison is in the page"
     );
     assert!(
-        html.contains("another run · recorded "),
+        doc.contains("another run · recorded "),
         "the run before, unnamed"
     );
     for held in IDS.iter().chain(&[
@@ -99,5 +104,6 @@ fn a_redacted_page_holds_no_id_from_a_key_and_no_name_of_the_run_before() {
         "amazonaws",
     ]) {
         assert!(!html.contains(held), "{held} is in the page");
+        assert!(!doc.contains(held), "{held} is in the run's document");
     }
 }

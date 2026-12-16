@@ -467,7 +467,7 @@ pub(super) fn time_moved(c: &RunChange) -> String {
     } else if c.within_noise {
         // one run before: the room `check` allows a timing
         t.push_str(&format!(
-            " · within {}% and 50 ms of one run: not told from noise",
+            " · within {}% + 50 ms of one run: not told from noise",
             (c.tolerance
                 .unwrap_or(sonde_analysis::program::DEFAULT_TOLERANCE)
                 * 100.0)
@@ -744,7 +744,7 @@ pub(super) fn since_other(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            noise = sonde_analysis::fixloop::noise_ms(
+            noise = sonde_analysis::fixloop::noise_of(
                 program,
                 &header.created.to_rfc3339(),
                 &name,
@@ -819,6 +819,26 @@ pub(super) fn since_named(
 /// it or written with `-o` and listed with it, so a run finds its
 /// program's runs before it the same way with `-o` or without; else the
 /// folder the run is in.
+/// The findings of its timing alone the program of a run about to be
+/// recorded (`header`, written to `out` when named) had in its newest run
+/// ([`sonde_analysis::fixloop::Program::timed`]): kept where its runs are
+/// compared, the data directory's runs folder, else `out`'s.
+pub(super) fn held_of(s: &Sonde, header: &RunHeader, out: Option<&Path>) -> Vec<String> {
+    let Some(key) = sonde_analysis::program::key_of(header) else {
+        return Vec::new();
+    };
+    let folders = [
+        Some(s.paths().runs()),
+        out.map(sonde_analysis::fixloop::folder_of),
+    ];
+    folders
+        .into_iter()
+        .flatten()
+        .find_map(|d| sonde_analysis::fixloop::read(&d).remove(&key))
+        .map(|p| p.timed)
+        .unwrap_or_default()
+}
+
 pub(super) fn history_of(s: &Sonde, path: &Path) -> PathBuf {
     let runs = s.paths().runs();
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());

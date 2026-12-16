@@ -100,15 +100,20 @@ fn is_zero_f(v: &f64) -> bool {
 }
 
 impl Saving {
-    /// What a finding predicts acting on it saves.
+    /// What a finding predicts acting on it saves: its share of its
+    /// diagnosis's saving as the plan said it ([`Observation::planned`]),
+    /// else its own. 38.0: each finding's own was added up, and two
+    /// findings of one key (read once; sent at once) were predicted the
+    /// same requests' time twice (155 ms, the plan 108 ms).
     pub fn predicted(o: &Observation) -> Saving {
+        let (ms, simulated) = o.planned.unwrap_or((o.saves_ms, o.simulated));
         Saving {
             requests: o.saves_requests,
-            ms: o.saves_ms,
+            ms,
             cost: o.saves_cost,
-            low: o.simulated.map_or(0.0, |r| r.low),
-            high: o.simulated.map_or(0.0, |r| r.high),
-            modelled: o.simulated.is_some(),
+            low: simulated.map_or(0.0, |r| r.low),
+            high: simulated.map_or(0.0, |r| r.high),
+            modelled: simulated.is_some(),
         }
     }
 
@@ -993,15 +998,19 @@ pub struct Recent {
 
 /// What a run's [`Recent::findings`] are: its command and each finding's
 /// identity and count, hashed (FNV-1a). A finding whose count moves with
-/// the timing ([`varying_count`]: requests one after another, throttled)
-/// by its identity alone: two runs of one program differ in it by noise.
+/// the timing ([`varying_count`]: throttled) by its identity alone: two
+/// runs of one program differ in it by noise; one of the run's timing alone
+/// (requests one after another) not at all.
 /// A count of [`COUNT_EXACT_UNDER`] or more by its first two digits
 /// (10,003 as 10,000): a count that large moves by a retry or a page with
 /// no fix between the runs.
 pub fn findings_of(command: Option<&str>, found: &[Observation]) -> String {
     let mut each: Vec<String> = found
         .iter()
-        .filter(|o| !o.identity.is_empty())
+        // (one of the run's timing alone, there or not by its timing near
+        // its threshold, is none: 38.0, the band of a program whose runs
+        // had it every other run never formed)
+        .filter(|o| !o.identity.is_empty() && !crate::program::by_time_alone(o))
         .map(|o| match varying_count(o) {
             Some(_) => o.identity.clone(),
             None => format!("{}={}", o.identity, leading(count_of(o))),
@@ -1049,6 +1058,11 @@ pub struct Program {
     /// noise is read from ([`noise_ms`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent: Vec<Recent>,
+    /// The findings of its newest run's timing alone (requests one after
+    /// another), by identity: what its next run finds down to half their
+    /// threshold ([`crate::run::RunHeader::held_findings`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timed: Vec<String>,
 }
 
 fn first_rules() -> u32 {
@@ -1062,6 +1076,7 @@ impl Default for Program {
             findings: BTreeMap::new(),
             rules: crate::profile::IDENTITY_RULES,
             recent: Vec::new(),
+            timed: Vec::new(),
         }
     }
 }
@@ -1222,6 +1237,11 @@ impl Program {
             return took || kept;
         }
         self.last = Some((created.to_string(), run.to_string()));
+        self.timed = found
+            .iter()
+            .filter(|o| crate::program::by_time_alone(o) && !o.identity.is_empty())
+            .map(|o| o.identity.clone())
+            .collect();
         true
     }
 
@@ -1412,6 +1432,17 @@ pub const NOISE_RUNS: usize = 5;
 /// two of them differ within ([`spread_ms`]). A fix between two runs is not
 /// noise. None with fewer than two such runs: no band is known.
 pub fn noise_ms(program: &Program, created: &str, not: &str, cwd: Option<&str>) -> Option<f64> {
+    noise_of(program, created, not, cwd).map(|(band, _)| band)
+}
+
+/// [`noise_ms`], with how many runs the band is read from: a band of two
+/// runs is the room of one ([`spread_ms`]), and says little of a third.
+pub fn noise_of(
+    program: &Program,
+    created: &str,
+    not: &str,
+    cwd: Option<&str>,
+) -> Option<(f64, usize)> {
     let mut earlier = program
         .recent
         .iter()
@@ -1430,7 +1461,7 @@ pub fn noise_ms(program: &Program, created: &str, not: &str, cwd: Option<&str>) 
         .take(NOISE_RUNS)
         .map(|r| r.wall_ms)
         .collect();
-    spread_ms(&walls)
+    spread_ms(&walls).map(|band| (band, walls.len()))
 }
 
 /// The band two runs of one program differ within by noise alone, 19 times
@@ -1538,13 +1569,53 @@ pub fn time_moved(c: &RunChange) -> Option<std::cmp::Ordering> {
     ((b - a).abs() > band_ms(c)).then(|| b.total_cmp(&a))
 }
 
+/// How many of a program's runs its band must be read from for the time
+/// alone to say worse or better past [`CLEAR_PAST_BAND`] of it: two runs'
+/// band is the room of one, and the range of two says little of a third.
+pub const BAND_RUNS: usize = 3;
+
+/// How far past its band ([`band_ms`]) a run's time must move for the time
+/// alone to say worse or better, the band read from [`BAND_RUNS`] runs or
+/// more: half as much again. A band of five runs is the 95% of two runs'
+/// difference; a time 1.5× past it is a 1-in-1000 move by noise alone,
+/// where one just past it was 1 in 20, and a run again every 13 said worse
+/// of the same code (38.0).
+pub const CLEAR_PAST_BAND: f64 = 1.5;
+
+/// [`CLEAR_PAST_BAND`] of a band read from fewer than [`BAND_RUNS`] runs
+/// (none: the room of one run before): three times it. A run 298 ms then
+/// 3.54 s is slower, band or none; 470 ms then 368 ms is not told.
+pub const CLEAR_PAST_ROOM: f64 = 3.0;
+
+/// How far a run's time must move for the time alone to say worse or
+/// better: past [`CLEAR_PAST_BAND`] of its band when [`BAND_RUNS`] runs or
+/// more say it, else past [`CLEAR_PAST_ROOM`] of it.
+pub fn clear_ms(c: &RunChange) -> f64 {
+    let sure = c.noise_ms.is_some() && c.noise_runs.unwrap_or(0) >= BAND_RUNS;
+    band_ms(c)
+        * if sure {
+            CLEAR_PAST_BAND
+        } else {
+            CLEAR_PAST_ROOM
+        }
+}
+
+/// How the run's wall time moved against the run before past a clear
+/// margin of its band ([`clear_ms`]): none short of it.
+pub fn time_clearly(c: &RunChange) -> Option<std::cmp::Ordering> {
+    let (a, b) = c.wall_ms;
+    ((b - a).abs() > clear_ms(c)).then(|| b.total_cmp(&a))
+}
+
 /// The verdict of a run against the program's run before ([`Verdict`]):
 /// by its findings' states, then by its time against its band
 /// ([`band_ms`]: the program's noise, else the room `check` allows). Worse
 /// wins over better: a fix that adds a finding is no fix yet. A run slower
-/// past its band is never better: worse when its findings say nothing
-/// else, or past the program's own noise; unclear when its findings say
-/// fixed or less and only the room of one run before says it is slower.
+/// past its band is never better. The time alone says worse or better only
+/// past a clear margin of its band ([`time_clearly`]: half as much again,
+/// three times a band of fewer than [`BAND_RUNS`] runs); past the band and
+/// short of that, it is unclear: run it again (38.0: 3 runs in 40 of the
+/// same code said worse).
 ///
 /// A finding there before and after, more or less of it, says worse or
 /// better only when the run's requests moved the same way: a count that
@@ -1565,49 +1636,94 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
     {
         return Verdict::Unclear;
     }
+    use std::cmp::Ordering::{Greater, Less};
     let any = |states: &[State]| s.findings.iter().any(|f| states.contains(&f.state));
-    let moved = time_moved(c);
+    let (moved, clearly) = (time_moved(c), time_clearly(c));
     let (before, after) = c.requests;
     let fixed = any(&[State::Fixed]) || (any(&[State::Less]) && after < before);
     if any(&[State::New]) || (any(&[State::More]) && after > before) {
         Verdict::Worse
-    } else if moved == Some(std::cmp::Ordering::Greater) {
-        // (one run before: the room says slower, the findings say fixed)
-        if fixed && c.noise_ms.is_none() {
-            Verdict::Unclear
-        } else {
+    } else if moved == Some(Greater) {
+        // slower past the band: worse only past a clear margin of it
+        if clearly == Some(Greater) {
             Verdict::Worse
+        } else {
+            Verdict::Unclear
         }
-    } else if fixed || moved == Some(std::cmp::Ordering::Less) {
+    } else if fixed || clearly == Some(Less) {
         Verdict::Better
+    } else if moved == Some(Less) {
+        Verdict::Unclear
     } else {
         Verdict::Same
     }
 }
 
-/// Why a verdict is unclear when its run is compared: its findings say
-/// fixed and its time says slower (`Some`); none otherwise.
+/// Why a verdict is unclear when its run is compared (`Some`): another
+/// program's run, the command changed or the workload grew or shrank (what
+/// [`verdict`] does not judge), else its time moved past its band but not
+/// clearly ([`time_clearly`]), the findings saying fixed or nothing; none
+/// otherwise. Never "run it again" of a changed command: the same command
+/// again is told (38.0: an agent looped on it).
 pub fn unclear_why(s: &SinceLast) -> Option<String> {
     let c = s.change.as_ref()?;
-    (verdict(Some(s)) == Verdict::Unclear
-        && s.previous.is_some()
-        && time_moved(c) == Some(std::cmp::Ordering::Greater))
-    .then(|| {
+    if verdict(Some(s)) != Verdict::Unclear || s.previous.is_none() {
+        return None;
+    }
+    if s.failed.is_some() || s.empty {
+        return None;
+    }
+    if !c.same_program {
+        return Some(
+            "the run before is another program's: two programs' runs are not judged".into(),
+        );
+    }
+    if let Some(why) = c.uncounted(true) {
+        return Some(format!(
+            "{why}: a verdict compares runs of one command and workload; the next run of this one is told against this run"
+        ));
+    }
+    let moved = time_moved(c)?;
+    (time_clearly(c) != Some(moved)).then(|| {
+        let fixed = s
+            .findings
+            .iter()
+            .any(|f| matches!(f.state, State::Fixed | State::Less));
+        let first = if fixed && moved == std::cmp::Ordering::Greater {
+            "a finding fixed, but the time is up"
+        } else {
+            "only the time moved"
+        };
+        let band = if c.noise_ms.is_some() && c.noise_runs.unwrap_or(0) >= BAND_RUNS {
+            format!("its runs vary by {}", sonde_fmt::duration(band_ms(c)))
+        } else {
+            format!(
+                "{} run{} before can tell {} from noise",
+                c.noise_runs.unwrap_or(1),
+                if c.noise_runs.unwrap_or(1) == 1 {
+                    ""
+                } else {
+                    "s"
+                },
+                sonde_fmt::duration(band_ms(c)),
+            )
+        };
         format!(
-            "a finding fixed, but the run took {}, not {}: past what one run before can tell from noise ({}); run it again",
-            sonde_fmt::duration(c.wall_ms.1),
+            "{first}, {} → {}: past what {band}, not by the {} a verdict needs; run it again",
             sonde_fmt::duration(c.wall_ms.0),
-            sonde_fmt::duration(band_ms(c)),
+            sonde_fmt::duration(c.wall_ms.1),
+            sonde_fmt::duration(clear_ms(c)),
         )
     })
 }
 
 /// Says whether the run's wall time moved by no more than its band
-/// ([`band_ms`]: the program's runs' noise, `noise`, else the room of one
-/// run before): then what moved is not told from noise, and no time is
-/// said saved.
-pub fn within_noise(c: &mut RunChange, noise: Option<f64>) {
-    c.noise_ms = noise;
+/// ([`band_ms`]: the program's runs' noise, `noise` with the runs it is
+/// read from, else the room of one run before): then what moved is not
+/// told from noise, and no time is said saved.
+pub fn within_noise(c: &mut RunChange, noise: Option<(f64, usize)>) {
+    c.noise_ms = noise.map(|(band, _)| band);
+    c.noise_runs = noise.map(|(_, n)| n);
     c.within_noise = (c.wall_ms.0 - c.wall_ms.1).abs() <= band_ms(c);
 }
 
@@ -1797,7 +1913,7 @@ pub fn since_last(
             let changed = kept.take(&name, &created, &run.observations, &findings, Some(recent));
             // what the run's wall time moved by is said against the
             // program's own noise, read from its runs before this one
-            let noise = noise_ms(&kept, &created, &name, header.cwd.as_deref());
+            let noise = noise_of(&kept, &created, &name, header.cwd.as_deref());
             let changes = match serde_json::to_value(&kept) {
                 Ok(v) if changed => vec![(key.clone(), crate::index::Change::Findings(Some(v)))],
                 _ => Vec::new(),

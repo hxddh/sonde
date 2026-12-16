@@ -25,6 +25,9 @@ const BUCKET_SUBRESOURCES: &[(&str, &str)] = &[
         "intelligent-tiering",
         "BucketIntelligentTieringConfiguration",
     ),
+    // the class a write without `x-amz-storage-class` is stored in
+    // (2026-11-29; botocore 1.44.14's model): STANDARD or INTELLIGENT_TIERING
+    ("default-storage-class", "BucketDefaultStorageClass"),
 ];
 
 /// Object subresources that name an operation sonde knows.
@@ -316,6 +319,7 @@ mod tests {
             "select",
             "renameObject",
             "encryption",
+            "default-storage-class",
             "torrent",
             "x-id=GetObjectTorrent",
             "x-id=PutObject",
@@ -404,6 +408,19 @@ mod tests {
             classify("GET", Some("b"), Some("k"), &q(&["part"]), none),
             "Unknown"
         );
+        // the bucket's default storage class (2026-11-29), and an SDK's marker
+        for (method, name) in [
+            ("GET", "GetBucketDefaultStorageClass"),
+            ("PUT", "PutBucketDefaultStorageClass"),
+        ] {
+            for query in [
+                &["default-storage-class"][..],
+                &["default-storage-class", "x-id=PutBucketDefaultStorageClass"],
+            ] {
+                assert_eq!(classify(method, Some("b"), None, &q(query), none), name);
+            }
+        }
+        assert!(!is_destructive("PutBucketDefaultStorageClass"));
         assert!(!is_destructive("GetPart"));
         assert!(is_destructive("DeleteObjects"));
         assert!(is_destructive("PutBucketLifecycleConfiguration"));

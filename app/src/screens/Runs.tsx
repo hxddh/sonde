@@ -135,8 +135,9 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     const r = linesRead();
     return r && r.path === props.path ? r.lines : [];
   };
-  // whether it has any (a boolean: what is drawn does not follow every line that arrives)
-  const hasOutput = computed(() => lines().length > 0);
+  // whether it has any (a boolean: what is drawn does not follow every line that arrives); its view says so before
+  // its lines are read, so its Output tab is there from the first frame
+  const hasOutput = computed(() => lines().length > 0 || !!view()?.output);
   // recorded now (a program, the demo's job, Record…): its terminal (or what to point an application at) stands
   // where its output will
   const live = () => recordingPath() === props.path;
@@ -522,7 +523,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // dimmed and says why, it does not go (and the others do not move)
   const panes = () => [
     { value: "operations", title: t("runs.operations"), icon: "list-filter" as const },
-    { value: "output", title: t("runs.output"), icon: "scroll-text" as const, disabled: !live() && !hasOutput(), why: t("runs.noOutput") },
+    // (Output where the run has output, or will: a run that ended with none never has any, and has no tab for it)
+    ...(live() || hasOutput() ? [{ value: "output", title: t("runs.output"), icon: "scroll-text" as const }] : []),
     { value: "time", title: t("profile.pane"), icon: "chart-pie" as const },
     { value: "runs", title: t("history.pane"), icon: "clock" as const, disabled: !hasRuns() && !against(), why: t("runs.noRuns") },
   ];
@@ -605,7 +607,11 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     </If>
   );
   const body = (v: () => RunView) => {
-    if (pane() === "time") return <TimePane view={v()} live={live()} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} status={status()} onStatus={(x) => batch(() => (status.set(x), x !== null && pane.set("operations")))} latency={latency()} onLatency={(x) => batch(() => (latency.set(x), x !== null && pane.set("operations")))} prefix={prefix()} onPrefix={(x) => batch(() => (prefix.set(x), x !== null && pane.set("operations")))} onCaller={chooseCaller} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} />;
+    if (pane() === "time") return <TimePane view={v()} live={live()} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} status={status()} onStatus={(x) => batch(() => (status.set(x), x !== null && pane.set("operations")))} latency={latency()} onLatency={(x) => batch(() => (latency.set(x), x !== null && pane.set("operations")))} prefix={prefix()} onPrefix={(x) => batch(() => (prefix.set(x), x !== null && pane.set("operations")))} onCaller={chooseCaller} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} onAway={(a) => boardAway.set(a)} foldRoom={headerRoom()} onFinding={(i) => {
+      // a saving's bar: its finding, its fix in the inspector, as the plan's row opens it
+      if (!inspecting()) glideLayout();
+      batch(() => (filter.set(i), op.set(null), rec.set(null), opHighlight.set([])));
+    }} />;
     if (pane() === "runs" && !v().trial) return <HistoryPane path={props.path} onOpen={open} onTrials={(only) => batch(() => { trialOnly.set(only); tryingFaults.set(true); })} against={against() ?? since()?.previous ?? null} previous={since()?.previous ?? null} onAgainst={(p) => against.set(p)} />;
     // a run that ended having sent nothing, whichever way it was opened: how to point its program at sonde
     if (!live() && v().operationsTotal === 0) return <NoRequests command={v().header.command ?? ""} endpoint={v().header.endpoint} last={lastRun()?.path === props.path ? lastRun() : null} />;
@@ -840,8 +846,9 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // the pane chosen takes all the room under its tabs
   const main = (v: () => RunView) => (
     <View class="min-h-0 flex-1">
-      <View class="shrink-0 px-4 pt-4">
-        <RunHeader view={v()} actions={actions} onSignal={showSignal} since={v().trial ? null : since()} onHistory={hasRuns() ? () => pane.set("runs") : undefined}>
+      {/* (its height open: the room a fold gives the board, at most) */}
+      <View class="shrink-0 px-4 pt-4" onLayout={(e) => untracked(folded) || headerRoom.set(Math.round(e.bounds.size.height))}>
+        <RunHeader view={v()} actions={actions} onSignal={showSignal} since={v().trial ? null : since()} onHistory={hasRuns() ? () => pane.set("runs") : undefined} folded={folded()}>
           {trialNote(v)}
           {exitNote()}
           {/* its file written again by another program while the reader was at something: said, with the way to read it */}
@@ -868,6 +875,11 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     </View>
   );
 
+  // a short pane's header folds to its command while the Time board is scrolled away from its top: the charts get
+  // the room its headline and figures took (a third of the least window); back at the top, they are back
+  const boardAway = signal(false);
+  const headerRoom = signal(0);
+  const folded = () => boardAway() && pane() === "time" && box().h < BREAK.short;
   // room for the inspector beside the operations, or it comes in from the edge
   const roomy = () => box().w >= BREAK.inspector;
   const inspecting = () => !!(episode() || record() || diagnosis());

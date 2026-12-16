@@ -66,7 +66,7 @@ FAMILIES = {
     "split.by.": "kind prefix size caller key",
     "trial.": "survived degraded broke untested refused",
     "verdict.": "pass fail differs unsupported error skipped requests waiting cost transfer errors warnings p95",
-    "why.": "obs.unfinished obs.orphans obs.small obs.small.parts obs.hot obs.hot.head obs.hot.mixed obs.rangeagain obs.nearranges obs.wholeread obs.smallreads obs.listed obs.crawl obs.headget obs.headget.one obs.deletes obs.rmw obs.rmw.log obs.rmw.one obs.polled obs.throttled obs.throttled.rate obs.serial obs.prefixrate obs.connections obs.connections.cli obs.checksum",
+    "why.": "obs.unfinished obs.orphans obs.small obs.small.parts obs.hot obs.hot.head obs.hot.mixed obs.rangeagain obs.nearranges obs.wholeread obs.smallreads obs.listed obs.crawl obs.headget obs.headget.one obs.deletes obs.rmw obs.rmw.log obs.rmw.one obs.polled obs.throttled obs.throttled.rate obs.serial obs.prefixrate obs.connections obs.connections.cli obs.checksum obs.pool obs.pool.untold",
 }
 
 # used: the key's own text in the source, or a member of a listed family
@@ -122,7 +122,10 @@ for k in en:
 
 # Keys gone since the last release, each named in the changelog or here with why it is no loss. Emptied at each
 # release (a release's changelog says what went); a key here is one whose words still reach the reader.
-GONE: dict[str, str] = {}
+GONE: dict[str, str] = {
+    # 38.0: a run with no output has no Output tab (it was dimmed, its tip this): nothing is left to explain
+    "runs.noOutput": "the dimmed Output tab it explained is gone",
+}
 
 
 def git(*args):

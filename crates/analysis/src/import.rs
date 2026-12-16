@@ -420,9 +420,14 @@ fn query_of(q: &str) -> Vec<(String, String)> {
 }
 
 /// The S3 error code an HTTP status most often means, for sources that give
-/// only one of the two.
+/// only one of the two: 400 for a code not known.
 fn status_of(code: &str) -> u16 {
-    match code {
+    known_status(code).unwrap_or(400)
+}
+
+/// The HTTP status of an S3 error code sonde knows (none for another).
+fn known_status(code: &str) -> Option<u16> {
+    Some(match code {
         c if c.starts_with("NoSuch") || c.contains("NotFound") => 404,
         "BucketAlreadyOwnedByYou" | "BucketAlreadyExists" | "OperationAborted" => 409,
         "MethodNotAllowed" => 405,
@@ -436,10 +441,10 @@ fn status_of(code: &str) -> u16 {
         "InternalError" => 500,
         "InvalidRange" => 416,
         "EntityTooLarge" | "EntityTooSmall" | "InvalidArgument" | "InvalidRequest"
-        | "MalformedXML" => 400,
+        | "MalformedXML" | "RequestTimeout" | "BadDigest" | "ExpiredToken" => 400,
         "" => 200,
-        _ => 400,
-    }
+        _ => return None,
+    })
 }
 
 fn record(
@@ -1179,6 +1184,43 @@ mod tests {
         assert_eq!(s.records[0].bucket.as_deref(), Some("lake"));
         assert_eq!(s.records[0].key.as_deref(), Some("t/k x"));
         assert_eq!(s.records[0].latency_ms, 7.0);
+    }
+
+    /// The bucket's default storage class (2026-11-29) imports as its
+    /// operations by name: an access log by its request's URI (the log's
+    /// own operation word for it is not relied on), CloudTrail by its
+    /// event's name.
+    #[test]
+    fn the_buckets_default_storage_class_imports_by_name() {
+        let log = [
+            r#"79a5 lake [06/Feb/2026:00:00:41 +0000] 192.0.2.3 arn:aws:iam::1:user/etl D1 REST.PUT.DEFAULT_STORAGE_CLASS - "PUT /lake?default-storage-class HTTP/1.1" 200 - - 140 12 - "-" "aws-cli/2.40.0" - xyz= SigV4 ECDHE AuthHeader lake.s3.amazonaws.com TLSv1.3 - -"#,
+            r#"79a5 lake [06/Feb/2026:00:00:42 +0000] 192.0.2.3 arn:aws:iam::1:user/etl D2 REST.GET.DEFAULT_STORAGE_CLASS - "GET /lake?default-storage-class HTTP/1.1" 200 - 180 - 9 8 "-" "aws-cli/2.40.0" - xyz= SigV4 ECDHE AuthHeader lake.s3.amazonaws.com TLSv1.3 - -"#,
+        ];
+        let (_, s) = import(&log.join("\n"), "prod").unwrap();
+        let kinds: Vec<&str> = s.records.iter().map(|r| r.kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            [
+                "PutBucketDefaultStorageClass",
+                "GetBucketDefaultStorageClass"
+            ]
+        );
+        let ct = r#"{"Records":[
+          {"eventTime":"2026-02-06T00:00:01Z","eventSource":"s3.amazonaws.com","eventName":"PutBucketDefaultStorageClass","requestParameters":{"bucketName":"lake","default-storage-class":""}},
+          {"eventTime":"2026-02-06T00:00:02Z","eventSource":"s3.amazonaws.com","eventName":"GetBucketDefaultStorageClass","requestParameters":{"bucketName":"lake","default-storage-class":""}}]}"#;
+        let (_, s) = import(ct, "trail").unwrap();
+        let named: Vec<(&str, &str)> = s
+            .records
+            .iter()
+            .map(|r| (r.method.as_str(), r.kind.as_str()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("PUT", "PutBucketDefaultStorageClass"),
+                ("GET", "GetBucketDefaultStorageClass")
+            ]
+        );
     }
 
     /// 27.0's review: a HAR's status 0 (aborted, blocked) and an access

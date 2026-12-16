@@ -420,6 +420,46 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
     ),
     (
         "show",
+        "/$defs/runHeader/properties/heldFindings",
+        "timed: a run is held to what its program's run before found of its timing alone; fixloop.rs's hysteresis test holds it",
+    ),
+    (
+        "show-by",
+        "/$defs/runHeader/properties/heldFindings",
+        "timed: a run is held to what its program's run before found of its timing alone; fixloop.rs's hysteresis test holds it",
+    ),
+    (
+        "check",
+        "/properties/check/properties/near",
+        "timed: a loop near its threshold is the run's timing; fixloop.rs's hysteresis test holds it",
+    ),
+    (
+        "check",
+        "/properties/check/properties/near/items/properties/identity",
+        "timed: as `near`",
+    ),
+    (
+        "check",
+        "/properties/check/properties/near/items/properties/text",
+        "timed: as `near`",
+    ),
+    (
+        "check",
+        "/properties/check/properties/near/items/properties/count",
+        "timed: as `near`",
+    ),
+    (
+        "check",
+        "/properties/check/properties/near/items/properties/known",
+        "timed: as `near`",
+    ),
+    (
+        "check",
+        "/$defs/row/properties/unclear",
+        "timed: a waiting row just past its room is one run's timing; program.rs's check tests hold it",
+    ),
+    (
+        "show",
         "/$defs/calibration/properties/noiseMs",
         "no program here has runs enough to know its noise: depth.rs's calibrate tests hold it",
     ),
@@ -663,8 +703,8 @@ async fn store() -> MiniS3 {
     store
 }
 
-/// A store that lists one object and no uploads, and refuses everything
-/// else, its versions too (403, with the ids and the body S3 sends): its URL.
+/// A store that lists one object (small, in Intelligent-Tiering) and no
+/// uploads, and refuses everything else, its versions too (403, with the ids and the body S3 sends): its URL.
 async fn refusing() -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -690,7 +730,7 @@ async fn refusing() -> String {
                 } else if line.starts_with("GET") && line.contains("list-type=2") {
                     (
                         "200 OK",
-                        "<ListBucketResult><Name>b</Name><KeyCount>1</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>logs/a.json</Key><LastModified>2026-03-01T00:00:00.000Z</LastModified><ETag>\"e\"</ETag><Size>2048</Size><StorageClass>STANDARD</StorageClass></Contents></ListBucketResult>",
+                        "<ListBucketResult><Name>b</Name><KeyCount>1</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>logs/a.json</Key><LastModified>2026-03-01T00:00:00.000Z</LastModified><ETag>\"e\"</ETag><Size>2048</Size><StorageClass>INTELLIGENT_TIERING</StorageClass></Contents></ListBucketResult>",
                     )
                 } else {
                     (
@@ -849,6 +889,10 @@ async fn every_json_output_is_as_its_schema_says() {
         now.backoff_ms = Some([10.0, 20.0, 40.0]);
         now.jitter = Some(false);
         now.jitter_too_short = true;
+        now.retry_mode = Some("standard".into());
+        now.retries_stopped = Some(trial::RetriesStopped::Quota);
+        now.retry_after_ms = Some(500);
+        now.retry_after_early = 1;
         now.delayed = 1;
         now.left_uploads = 1;
         now.wrote_twice = 1;
@@ -1044,6 +1088,74 @@ async fn every_json_output_is_as_its_schema_says() {
         assert_eq!(shown["tail"]["newConnections"], 5, "{}", shown["tail"]);
         holds("show", &shown);
     }
+    // queued for the client's pool (38.0): more at once got more done, so a
+    // larger pool, the run's SDK first; or it held, and none
+    for (name, rises) in [("rises.sonde", true), ("flat.sonde", false)] {
+        use reqlog::Sink;
+        let path = b.path(name);
+        let header = sonde_analysis::run::RunHeader::new(
+            "adhoc",
+            "http://127.0.0.1:9",
+            "us-east-1",
+            Some("python3 etl.py".into()),
+        );
+        let t0 = chrono::Utc::now();
+        let w = sonde_analysis::run::RunWriter::create(&path, &header).unwrap();
+        let (mut at, mut id) = (0.0, 0u64);
+        // a few waves of 4 and 8 at once, then most of the run at 16: each
+        // as fast (rises), or slower as more are in flight (flat)
+        for (k, waves) in [(4u64, 20), (8, 20), (16, 60)] {
+            let ms = if rises { 50.0 } else { 12.5 * k as f64 };
+            for _ in 0..waves {
+                for _ in 0..k {
+                    id += 1;
+                    let mut r = reqlog::Record {
+                        id,
+                        time: t0 + chrono::Duration::microseconds((at * 1000.0) as i64),
+                        method: "GET".into(),
+                        kind: "GetObject".into(),
+                        bucket: Some("b".into()),
+                        key: Some(format!("k{id}").into()),
+                        status: Some(200),
+                        latency_ms: ms,
+                        ..Default::default()
+                    };
+                    r.first_byte_ms = Some(ms * 0.9).into();
+                    r.lists_mut().request_headers.push(reqlog::Header::new(
+                        "user-agent",
+                        "Boto3/1.44.2 md/Botocore#1.44.2 Botocore/1.44.2",
+                    ));
+                    w.write(&r);
+                }
+                at += ms;
+            }
+        }
+        w.flush().unwrap();
+        drop(w);
+        let shown = b
+            .json(&["show", path.to_str().unwrap(), "-f", "json"], 0)
+            .await;
+        let limit = &shown["limit"];
+        assert_eq!(limit["kind"], "concurrency", "{limit}");
+        if rises {
+            assert_eq!(limit["atOnce"]["reading"], "rises", "{limit}");
+            assert_eq!(limit["fixes"][0]["sdk"], "python", "{limit}");
+            assert!(
+                limit["fixes"][0]["code"]
+                    .as_str()
+                    .unwrap()
+                    .contains("max_pool_connections=32")
+            );
+        } else {
+            assert_eq!(limit["atOnce"]["reading"], "flat", "{limit}");
+            assert!(
+                limit["atOnce"]["rate"].as_f64().is_some_and(|l| l > 0.0),
+                "{limit}"
+            );
+            assert!(limit.get("fixes").is_none(), "{limit}");
+        }
+        holds("show", &shown);
+    }
     holds(
         "show",
         &b.json(&["show", s, "--requests", "-f", "json"], 0).await,
@@ -1065,6 +1177,14 @@ async fn every_json_output_is_as_its_schema_says() {
         assert!(shown["whatIf"].is_null(), "{}", shown["whatIf"]);
         // a log's time is no program's: no time account
         assert!(shown["time"].is_null(), "{}", shown["time"]);
+        // no command records an import again: said, with what does (38.0)
+        assert!(shown["verify"].is_null(), "{shown}");
+        assert!(
+            shown["verifyMissing"]
+                .as_str()
+                .is_some_and(|w| w.contains("sonde run")),
+            "{shown}"
+        );
         holds("show", &shown);
         holds(
             "show",
@@ -1577,6 +1697,8 @@ async fn every_json_output_is_as_its_schema_says() {
             .json(&["check", s, "--config", config, "--init", "-f", "json"], 0)
             .await;
         holds("check-init", &init);
+        // (38.0: max-errors said as it is written)
+        assert!(init["maxErrors"].is_u64(), "{init}");
         // the store as the run was told it: no placeholder to fill in
         assert_eq!(init["runArgs"], "-e moto", "{init}");
         let known = init["findings"].as_object().unwrap();
@@ -1641,6 +1763,17 @@ async fn every_json_output_is_as_its_schema_says() {
             );
         }
         std::fs::remove_file(b.path("sonde.toml")).unwrap();
+        // no limit, no baseline: nothing to check, a code of its own that
+        // names `--init` (38.0)
+        let e = b
+            .json(&["check", s, "--baseline", "none", "-f", "json"], 64)
+            .await;
+        assert_eq!(e["error"]["code"], "nothing-to-check", "{e}");
+        assert!(
+            e["error"]["hint"].as_str().unwrap().contains("--init"),
+            "{e}"
+        );
+        holds("error", &e);
     }
     holds(
         "show",
@@ -1712,6 +1845,8 @@ async fn every_json_output_is_as_its_schema_says() {
         // the fourth moved by less than the three before it vary
         let change = &last["since"]["change"];
         assert!(change["noiseMs"].is_number(), "{}", last["since"]);
+        // read from the three runs before it (38.0)
+        assert_eq!(change["noiseRuns"], 3, "{change}");
         assert_eq!(change["withinNoise"], true, "{change}");
         // more than half as many objects again: the workload's doing
         let more = job(5, 30, 0, "job", &endpoint);
@@ -2303,6 +2438,8 @@ async fn every_json_output_is_as_its_schema_says() {
         .json(&["bucket", "size", "-e", "x", "-b", "b", "-f", "json"], 0)
         .await;
     assert!(listed["versionsUnknown"].is_string(), "{listed}");
+    // its one object small in Intelligent-Tiering: never tiered, said
+    assert_eq!(listed["tieringSmall"], 1, "{listed}");
     holds("bucket-size", &listed);
     let probed = b
         .json(

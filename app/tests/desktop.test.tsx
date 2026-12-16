@@ -1,7 +1,7 @@
 // The desktop form, headless (`platform: "macos"`, a window-sized viewport).
 
 import { expect, test } from "nsh/test";
-import { openDemo, openExample, desktop, place, open, slow } from "./helpers";
+import { openDemo, openExample, desktop, goneOrBusy, place, open, slow } from "./helpers";
 import type { Signals } from "../src/types";
 // the commands the app's scrubCommand and program.rs's scrub_command are both held to
 import scrubCorpus from "../../tests/scrub-corpus.json";
@@ -15,7 +15,8 @@ test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in th
   expect(app.shows("id:welcome")).toBe(true);
   // (on Windows the real cursor moves on a focus change and can cancel a simulated press: pressed again only while
   // the welcome is still there and its button is not at work)
-  const took = () => !app.shows("id:welcome") || !app.enabled("id:welcome-demo");
+  // (Welcome gone, or its demo button gone or at work: goneOrBusy never throws for a view that unmounts between looks)
+  const took = () => !app.shows("id:welcome") || goneOrBusy(app, "id:welcome-demo");
   for (let n = 0; n < 4 && !took(); n++) {
     await app.press("id:welcome-demo");
     await app.waitUntil(took, { timeout: 4000 }).catch(() => {});
@@ -266,6 +267,26 @@ test("Check for updates in the palette opens Settings on the tab that has it", a
   await app.waitFor("id:updates", { timeout: 5000 });
 });
 
+for (const os of ["macos", "windows", "linux"] as const)
+  test(`Settings' pages on ${os}: a bar along the top on a Mac, a list down the left on Windows and Linux`, async () => {
+    const app = await open("../App.tsx", { ...desktop, platform: os });
+    await place(app, "endpoints");
+    await app.waitFor("id:add-endpoint");
+    const tabs = app.layout("id:settings-tabs")!;
+    if (os === "macos") expect(tabs.width).toBeGreaterThan(tabs.height);
+    else {
+      expect(tabs.height).toBeGreaterThan(tabs.width);
+      // the page beside the list, not under it
+      expect(app.layout("id:add-endpoint")!.x).toBeGreaterThan(tabs.x + tabs.width);
+      // a tab list to a screen reader, as the Mac's bar is: the page shown its selected tab
+      expect(app.accessibility("id:settings-tabs")?.role).toBe("tablist");
+      expect(app.accessibility("id:tab-endpoints")?.role).toBe("tab");
+      expect(app.accessibility("id:tab-endpoints")?.selected).toBe(true);
+    }
+    await app.press("id:tab-settings");
+    await app.waitFor("id:updates");
+  });
+
 test("updates: asking is the user's move; a development run is up to date", async () => {
   const app = await open("../App.tsx", desktop);
   await place(app, "settings");
@@ -508,6 +529,10 @@ test("a trial reads as figures (the faults and retries, the wait, the load), and
   // faults no retry was owed for, writes the store made unheard, requests held back and what that did to the run's time
   expect(trialText({ ...unsaid, standing: "degraded", faults: 3, retried: 1, notRetryable: 2, lostWrites: 1, delayed: 40, wallMs: 4200, cleanWallMs: 900, requests: 64 })).toBe(
     nb("3 faults, 1 retried · 2 no retry was owed for · 40 requests held back · took 4.20 s (clean run: 900 ms)"),
+  );
+  // the SDK's retry mode, and retries sent sooner than the store's x-amz-retry-after asked
+  expect(trialText({ ...unsaid, standing: "survived", faults: 2, retried: 2, retryMode: "standard", retryAfterMs: 500, retryAfterEarly: 1, requests: 64 })).toBe(
+    nb("2 faults, all retried · standard retry mode · 1 sent again sooner than the 500 ms the store asked for"),
   );
 });
 
@@ -1246,6 +1271,16 @@ test("34.8: a 2xx with S3's <Error> is a failure, not an OK", async () => {
   expect(stragglersOf([part(1, 5, 1, 503), part(2, 5, 1, 503), part(3, 400, 1), part(4, 100, 2)]).size).toBe(0);
 });
 
+test("failures mostly in one burst narrower than their spread are named: how many, how long, from when", async () => {
+  const { failuresSaid, burstOf } = await import("../src/ui/plots");
+  expect(burstOf([0, 1, 0, 3, 9, 2, 0, 1], 0, 7)).toEqual({ from: 3, to: 5, n: 14 });
+  const sig = (series: number[]) => ({ binMs: 10, startMs: 0, statuses: [{ status: 503, code: "SlowDown", count: 16, injected: 0, firstMs: 0, lastMs: 0 }], errors: { series, retries: series.map(() => 0), count: 16, counts: { injected: 0 } } }) as unknown as Signals;
+  // 14 of 16 within 30 ms from +30 ms
+  expect(failuresSaid(sig([0, 1, 0, 3, 9, 2, 0, 1]))).toContain(nb("14 of them within 30 ms from +30 ms"));
+  // spread evenly: no burst to name
+  expect(failuresSaid(sig([2, 2, 2, 2, 2, 2, 2, 2]))).not.toContain("of them within");
+});
+
 test("a line is drawn only along slices with a value: a gap breaks it, and a slice alone is a dot of its own", async () => {
   const { runsOf, inRun } = await import("../src/ui/plots");
   const rows = [1, 2, 0, 0, 5, 0, 7, 8, 9].map((v) => ({ v }));
@@ -1281,9 +1316,20 @@ test("where the time went: the run's parts add up to its time, and its slowest r
   expect(splitSaid(rows)).toContain("60");
   // a limit that says why it has no parts draws no run bar
   expect(splitRows({ ...limit, why: "untimed" } as never, null).length).toBe(0);
+  // slowest requests none of whose first bytes were recorded: no bar of theirs (all of it "not recorded" says nothing)
+  expect(splitRows(limit as never, { ...tail, firstByteMs: 100, transferMs: 0, unsplitMs: 100 } as never).length).toBe(1);
   // two runs compared: one scale of ms, before then after
   const c = changeSplitRows([limit.parts, { ...limit.parts, firstByteMs: 100 }]);
   expect(c.map((r) => r.total)).toEqual([1000, 500]);
+});
+
+test("latency's bands leave out a slice of a request or two among slices of more: no lone spike of one request", async () => {
+  const { bandLeast, SLICE_LEAST } = await import("../src/ui/plots");
+  const slice = (n: number) => ({ ok: n, miss: 0, client: 0, server: 0 });
+  // slices of many and one of a single request: that one is not drawn
+  expect(bandLeast({ rate: [slice(9), slice(1), slice(12), slice(2)] } as never)).toBe(SLICE_LEAST);
+  // a run of a request or two a slice: every slice with one is drawn
+  expect(bandLeast({ rate: [slice(1), slice(2), slice(1), slice(4)] } as never)).toBe(1);
 });
 
 test("a fix's saving of time stays within its modelled range, and all of them come last", async () => {
@@ -1326,6 +1372,55 @@ test("more at once: throughput that levels off is flat from its knee, one that k
   // too few slices: no verdict; a run without in flight: no points
   expect(saturationOf(of([[1, 1], [2, 2]]) as never, false).verdict).toBe(null);
   expect(saturationOf(of(xs.map(() => [0, 5])) as never, false).points.length).toBe(0);
+});
+
+test("more at once: where the store throttled is said and ringed, and the axis names whole numbers at once", async () => {
+  const { saturationOf, saturationSaid, saturationLegend, atOnceTicks } = await import("../src/ui/plots");
+  const rate = Array.from({ length: 12 }, (_, i) => ({ tMs: i * 1000, ok: 100, miss: 0, client: 0, server: i >= 8 ? 5 : 0, throttled: i >= 8 ? 5 : 0, meanInFlight: i + 1 }));
+  const s = saturationOf({ binMs: 1000, startMs: 0, wallMs: 12000, rate } as never, false);
+  expect(s.points.filter((q) => q.throttled > 0).length).toBe(4);
+  // the store pushed back from 9 at once: 20 throttled
+  expect(saturationSaid(s)).toContain("throttled 20 from about 9 at once");
+  expect(saturationLegend(s).length).toBe(3);
+  expect(saturationLegend(saturationOf({ binMs: 1000, startMs: 0, wallMs: 12000, rate: rate.map((b) => ({ ...b, throttled: 0 })) } as never, false)).length).toBe(2);
+  // every whole number up to five, then fewer: 0 and a top no more
+  expect(atOnceTicks(3.2)).toEqual([0, 1, 2, 3]);
+  expect(atOnceTicks(12.4)).toEqual([0, 5, 10]);
+  expect(atOnceTicks(8)).toEqual([0, 2, 4, 6, 8]);
+});
+
+test("which prefixes were slow or failed: the slowest cell, then the failures and throttles by the prefix most had", async () => {
+  const { prefixLatencySaid, prefixLatencyLegend, prefixLatencyScale } = await import("../src/ui/plots");
+  const p = {
+    binMs: 100,
+    startMs: 0,
+    rate: [0, 1, 2].map((i) => ({ tMs: i * 100 })),
+    prefixes: [{ prefix: "db/wal/" }, { prefix: "db/sst/" }],
+    heat: [
+      { prefix: 0, bin: 0, n: 5, p95Ms: 12, failed: 0, throttled: 0 },
+      { prefix: 0, bin: 1, n: 9, p95Ms: 340, failed: 6, throttled: 6 },
+      { prefix: 1, bin: 1, n: 4, p95Ms: 20, failed: 2, throttled: 0 },
+      // a cell of one request, slower still: not the one named while cells of three or more are there
+      { prefix: 1, bin: 2, n: 1, p95Ms: 900, failed: 0, throttled: 0 },
+    ],
+  } as never;
+  const said = prefixLatencySaid(p);
+  expect(said).toContain(nb("Slowest under db/wal/ at +100 ms (p95 340 ms)"));
+  expect(said).toContain("8 failed, 75% of them under db/wal/");
+  expect(said).toContain("the store throttled 6");
+  // its ramp a decade at least, as logs; its legend the ramp's ends and both rings
+  expect(prefixLatencyScale(p)[1] - prefixLatencyScale(p)[0]).toBeGreaterThanOrEqual(1);
+  expect(prefixLatencyLegend(p).length).toBe(4);
+  // a run whose cells say nothing of what they met (a shared page's): nothing said, nothing drawn
+  expect(prefixLatencySaid({ ...(p as object), heat: [{ prefix: 0, bin: 0, n: 5 }] } as never)).toBe("");
+});
+
+test("a chart of size buckets names as many as its width has room for, never two run together", async () => {
+  const { bucketTicks, BUCKET_ROOM } = await import("../src/ui/plots");
+  expect(bucketTicks(9, 9 * BUCKET_ROOM)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  // half the room: every other one
+  expect(bucketTicks(9, 4.5 * BUCKET_ROOM)).toEqual([0, 2, 4, 6, 8]);
+  expect(bucketTicks(9, 3 * BUCKET_ROOM)).toEqual([0, 3, 6]);
 });
 
 test("a sampled scatter rings its slowest; a scatter of every request rings none", async () => {

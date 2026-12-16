@@ -55,6 +55,18 @@ pub enum Effect {
 /// first byte comes in well under a second). A delay under it only slows.
 pub const STALL_MS: u64 = 5000;
 
+/// The wait sonde asks for on each throttling answer it gives (503
+/// SlowDown, 429), in milliseconds: `x-amz-retry-after`, which a throttled
+/// store may send and botocore honours. A trial says the retries sent
+/// sooner than asked.
+pub const RETRY_AFTER_MS: u64 = 500;
+
+/// [`RETRY_AFTER_MS`] for an injected answer that throttles; None for any
+/// other.
+pub fn retry_after(status: u16, code: &str) -> Option<u64> {
+    (status == 429 || (status == 503 && code == "SlowDown")).then_some(RETRY_AFTER_MS)
+}
+
 /// The response header a record names each key a stale listing left out
 /// in, once a key (as the listing writes it).
 pub const HIDDEN_HEADER: &str = "x-sonde-hidden";

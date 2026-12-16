@@ -13,12 +13,28 @@ fn main() {
 fn viewer() {
     println!("cargo:rerun-if-env-changed=SONDE_VIEWER_DIR");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("viewer_files.rs");
-    let dir = std::env::var_os("SONDE_VIEWER_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../viewer/.nsh/out/sonde-viewer")
-        });
-    println!("cargo:rerun-if-changed={}", dir.display());
+    let given = std::env::var_os("SONDE_VIEWER_DIR").map(PathBuf::from);
+    let dir = given.clone().unwrap_or_else(|| {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../viewer/.nsh/out/sonde-viewer")
+    });
+    // A path that is not there is always "changed" to Cargo: with no viewer built (CI's UI jobs, most checkouts) this
+    // crate and all that links it were rebuilt on every build, a minute per `nsh test` there. The folder the viewer is
+    // made in is watched instead (Cargo scans it whole), so the viewer, once made there, is seen: the default's
+    // `viewer/.nsh/out` (made here if missing; gitignored), never `viewer/.nsh` (its `test` is rewritten by every
+    // `nsh test` there) nor anything above. A `SONDE_VIEWER_DIR` that is not there, its parent if that is: else the
+    // path itself, rerun every build as before, never a folder as wide as `/`.
+    let parent = dir.parent().map(PathBuf::from);
+    if let (None, Some(p)) = (&given, &parent) {
+        let _ = std::fs::create_dir_all(p);
+    }
+    let watched = if dir.exists() {
+        dir.clone()
+    } else {
+        parent
+            .filter(|p| p.is_dir() && p.parent().is_some())
+            .unwrap_or_else(|| dir.clone())
+    };
+    println!("cargo:rerun-if-changed={}", watched.display());
     let mut files = Vec::new();
     let mut stack = vec![dir.clone()];
     while let Some(d) = stack.pop() {

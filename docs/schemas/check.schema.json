@@ -99,6 +99,33 @@
             ]
           }
         },
+        "near": {
+          "type": "array",
+          "description": "Findings of the run's timing alone (`obs.serial`, `obs.pool`) near the threshold they are found at (`nearThreshold` in `show --all -f json`) that `[check.findings]` does not know, or knows with less: not failed, as a run of the same code may not have them (38.0). Each as in `findings`. A known one of them gone is not `loose` either.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "identity": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string",
+                "description": "Display text, not stable."
+              },
+              "count": {
+                "type": "integer"
+              },
+              "known": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "identity",
+              "text",
+              "count"
+            ]
+          }
+        },
         "expected": {
           "type": "array",
           "description": "The run's findings the project keeps on purpose (`[check] expect`), each with why: leave them.",
@@ -157,7 +184,7 @@
     },
     "verifyMissing": {
       "type": "string",
-      "description": "Why `verify` is absent for a program's run (36.0), as `show -f json`'s `verifyMissing`: its command was recorded on another machine with a value hidden. Display text, not stable."
+      "description": "Why `verify` is absent, as `show -f json`'s `verifyMissing` (36.0; of every run, 38.0): a program's run whose command was recorded on another machine with a value hidden, an import, a replay, a run of no command. Display text, not stable."
     },
     "noBaseline": {
       "type": "string",
@@ -431,6 +458,22 @@
           "type": "boolean",
           "description": "Present (true) when the waits are too short to say whether they are jittered."
         },
+        "retryMode": {
+          "type": "string",
+          "description": "The retry mode the program's SDK says in its user agent (`cfg/retry-mode#standard`), lower case: `standard`, `adaptive`, `legacy`. Absent when it does not say (38.0)."
+        },
+        "retriesStopped": {
+          "enum": ["off", "quota", "attempts"],
+          "description": "Why failed requests stopped being sent again, where the requests tell it: `off` (none was), `quota` (the first were and, partway through, nearly none after: an SDK's retry quota ran out), `attempts` (each given up after the same number of attempts). Absent otherwise (38.0)."
+        },
+        "retryAfterMs": {
+          "type": "integer",
+          "description": "The longest wait a failure's answer asked for in `x-amz-retry-after`, in milliseconds: sonde asks for 500 on each 503 SlowDown and 429 it answers (38.0)."
+        },
+        "retryAfterEarly": {
+          "type": "integer",
+          "description": "Retries sent sooner than their answer's `x-amz-retry-after` asked, within one sender, by an SDK that waits as asked (botocore's standard and adaptive modes). Absent when none (38.0)."
+        },
         "requests": {
           "type": "integer",
           "description": "Requests under the scenario."
@@ -542,6 +585,10 @@
         },
         "ok": {
           "type": "boolean"
+        },
+        "unclear": {
+          "type": "boolean",
+          "description": "Present (true) on a `waiting` row held to the baseline that is past `limit` but not clearly: within half its room again (the baseline's figure + 1.5 × (`tolerance` of it + 50 ms)). It passes (`ok`): one run's timing is told from noise only clearly past its room; run it again (38.0)."
         }
       },
       "required": [

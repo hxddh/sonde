@@ -87,9 +87,12 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
             replace,
         } => {
             if !replace && s.endpoint_config(id).is_some() {
-                return Err(super::usage(format!(
-                    "there is an endpoint {id:?} already: --replace replaces it (`sonde endpoints list` shows it)"
-                )));
+                return Err(super::usage_hint(
+                    format!(
+                        "there is an endpoint {id:?} already: --replace replaces it (`sonde endpoints list` shows it)"
+                    ),
+                    "--replace replaces it; `sonde endpoints list` shows it",
+                ));
             }
             // a profile alone: its endpoint and region, as an SDK reads them
             let mut e = match (endpoint_url, profile) {
@@ -131,9 +134,10 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
         }
         EndpointAction::Remove { id } => {
             if s.endpoint_config(id).is_none() {
-                return Err(super::usage(format!(
-                    "no endpoint {id:?}: `sonde endpoints list` shows the configured ones"
-                )));
+                return Err(super::usage_hint(
+                    format!("no endpoint {id:?}: `sonde endpoints list` shows the configured ones"),
+                    "`sonde endpoints list` shows the configured ones",
+                ));
             }
             match s.remove_endpoint(id) {
                 Ok(()) => {
@@ -322,13 +326,17 @@ async fn to_test(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
             Some(format!("name one of {}", ids())),
         )),
         None if all.len() == 1 => Ok(all[0].id.clone()),
-        None if all.is_empty() => Err(super::usage(
+        None if all.is_empty() => Err(super::usage_hint(
             "no endpoint configured: add one with `sonde endpoints add ID URL`",
+            "`sonde endpoints add ID URL` adds one",
         )),
-        None => Err(super::usage(format!(
-            "several endpoints configured: name one, `sonde endpoints test ID` ({})",
-            ids()
-        ))),
+        None => Err(super::usage_hint(
+            format!(
+                "several endpoints configured: name one, `sonde endpoints test ID` ({})",
+                ids()
+            ),
+            format!("`sonde endpoints test ID` ({})", ids()),
+        )),
     }
 }
 

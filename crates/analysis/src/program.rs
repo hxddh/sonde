@@ -1251,10 +1251,19 @@ pub fn rows_said(verdicts: &[Verdict]) -> Vec<Verdict> {
 }
 
 /// A finding made of a run's times alone: requests one after another that
-/// at once would have taken less (`obs.serial`). Not held of a run whose
+/// at once would have taken less (`obs.serial`), a client's pool too small
+/// (`obs.pool`, 38.0). Not held of a run whose
 /// times are not meaningful ([`Budget::demo_run`]).
 pub fn by_time_alone(o: &Observation) -> bool {
-    o.kind == "obs.serial"
+    kind_of_time_alone(&o.kind)
+}
+
+/// [`by_time_alone`] of an identity (or a kind) as `[check.findings]`
+/// names it.
+pub fn kind_of_time_alone(identity: &str) -> bool {
+    // a pool too small (38.0): the client at its most comes and goes with
+    // the store's answers
+    matches!(crate::profile::kind_of(identity), "obs.serial" | "obs.pool")
 }
 
 /// One line of a check.
@@ -1273,6 +1282,11 @@ pub struct Verdict {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<f64>,
     pub ok: bool,
+    /// A timing past its limit, but not clearly ([`clear_timing_limit`]):
+    /// not failed, said so (38.0: one run's timing failed a check of the
+    /// same code).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unclear: bool,
 }
 
 impl Verdict {
@@ -1327,6 +1341,11 @@ pub struct Check {
     /// tightened to, each with its count in the run (0: gone).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loose: Vec<Gated>,
+    /// Findings of the run's timing alone near their threshold
+    /// ([`near_gated`]) the project does not know, or knows with less: a
+    /// run of the same code may not have them. Said, not failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub near: Vec<Gated>,
     /// Findings of the run the project keeps on purpose (`expect`), each
     /// with why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1373,7 +1392,7 @@ pub fn gated(
 ) -> Vec<Gated> {
     findings
         .iter()
-        .filter(|o| o.expected.is_none())
+        .filter(|o| o.expected.is_none() && !near(o))
         .filter_map(|o| {
             let identity = crate::profile::finding_identity(o);
             let count = crate::fixloop::count_of(o);
@@ -1398,6 +1417,32 @@ pub fn gated(
         .collect()
 }
 
+/// A finding of the run's timing alone near the threshold it is found at
+/// ([`Observation::near_threshold`]): one run has it and the next of the
+/// same code may not. `check` fails no run for it, nor says it loose
+/// (38.0: a check of the same code failed one run in two).
+pub fn near(o: &Observation) -> bool {
+    o.near_threshold && by_time_alone(o)
+}
+
+/// The run's findings near their threshold (of its timing alone: [`near`])
+/// `known` does not name, or names with less: what [`gated`] would hold
+/// were they past it. Said, not failed.
+pub fn near_gated(
+    findings: &[Observation],
+    known: &std::collections::BTreeMap<String, usize>,
+) -> Vec<Gated> {
+    let near_ones: Vec<Observation> = findings
+        .iter()
+        .filter(|o| near(o))
+        .map(|o| Observation {
+            near_threshold: false,
+            ..o.clone()
+        })
+        .collect();
+    gated(&near_ones, known)
+}
+
 /// The findings `known` names that the run has none of now, or less of
 /// (one whose count varies run to run, a fifth less: [`gated`]): each with
 /// its count in the run, 0 for one gone. `[check.findings]` may be
@@ -1413,6 +1458,11 @@ pub fn loose(
             let o = findings
                 .iter()
                 .find(|o| entry_names(k, &crate::profile::finding_identity(o)));
+            // one of the run's timing alone is there or not by its timing:
+            // gone from one run is not gone (38.0)
+            if kind_of_time_alone(k) {
+                return None;
+            }
             let count = o.map_or(0, crate::fixloop::count_of);
             let fewer = match o.and_then(crate::fixloop::varying_count) {
                 Some(_) => count * 5 < n * 4,
@@ -1473,6 +1523,23 @@ pub fn loose_line(loose: &[Gated]) -> Option<String> {
     ))
 }
 
+/// The findings near their threshold `[check.findings]` does not know
+/// ([`Check::near`]), said once: not failed, and why.
+pub fn near_line(near: &[Gated]) -> Option<String> {
+    if near.is_empty() {
+        return None;
+    }
+    let ids: Vec<String> = near.iter().map(|g| format!("{:?}", g.identity)).collect();
+    Some(format!(
+        "{} finding{} of the run's timing alone near {} threshold, not failed: a run of the same code may not have {} ({})",
+        near.len(),
+        if near.len() == 1 { "" } else { "s" },
+        if near.len() == 1 { "its" } else { "their" },
+        if near.len() == 1 { "it" } else { "them" },
+        ids.join(", ")
+    ))
+}
+
 /// The kinds of finding that are a fault in what the program does, not
 /// in what it costs (a read written back loses a write made between):
 /// never known to `[check.findings]` by `check --init`, so the check
@@ -1518,6 +1585,8 @@ pub fn known_of(
 pub struct InitFile {
     pub text: String,
     pub max_requests: u64,
+    /// The `max-errors` it writes (38.0: in `check --init -f json`).
+    pub max_errors: usize,
     pub known: std::collections::BTreeMap<String, usize>,
     pub wrong: Vec<(String, String)>,
 }
@@ -1550,12 +1619,17 @@ pub fn init_file(
     held_to: Held,
 ) -> InitFile {
     let grow = 1.0 + tolerance / 100.0;
-    // the most a later run may send: as its baseline holds it, or a budget
-    let max_requests = match held_to {
-        Held::Budget => (run.requests as f64 * grow).ceil() as u64,
-        Held::Set => baseline_limits(run, tolerance / 100.0).requests as u64,
-        Held::Baseline => baseline_limits(base.unwrap_or(run), tolerance / 100.0).requests as u64,
+    // the most a later run may send: the tolerance over the run it is made
+    // of (its baseline's, when it has one), rounded up: at least one
+    // request of room (37.0 rounded a baseline's down, and a run of 4 had
+    // none: the next legitimate request failed CI)
+    let of = match held_to {
+        Held::Baseline => base.unwrap_or(run),
+        Held::Budget | Held::Set => run,
     };
+    let max_requests = (of.requests as f64 * grow - 1e-9)
+        .ceil()
+        .max(of.requests as f64) as u64;
     // whole figures a person reads and edits
     let waiting = timing_limit(run.waiting_ms, tolerance / 100.0).ceil();
     let held: Vec<_> = findings
@@ -1641,6 +1715,7 @@ pub fn init_file(
     InitFile {
         text: text.join("\n"),
         max_requests,
+        max_errors: errors,
         known,
         wrong,
     }
@@ -1862,6 +1937,14 @@ pub fn timing_room(base_ms: f64, tolerance: f64) -> f64 {
     base_ms * tolerance + WAITING_SLACK_MS
 }
 
+/// The most a timing of `base_ms` may be before `check` fails it against
+/// its baseline: past [`timing_limit`] by half its room again
+/// ([`crate::fixloop::CLEAR_PAST_BAND`]). Between the two the row passes,
+/// `unclear`: a timing of one run is told from noise only clearly past it.
+pub fn clear_timing_limit(base_ms: f64, tolerance: f64) -> f64 {
+    base_ms + timing_room(base_ms, tolerance) * crate::fixloop::CLEAR_PAST_BAND
+}
+
 pub fn baseline_limits(base: &RunPoint, tolerance: f64) -> BaselineLimits {
     let grow = 1.0 + tolerance;
     BaselineLimits {
@@ -1887,7 +1970,7 @@ pub fn baseline_limits(base: &RunPoint, tolerance: f64) -> BaselineLimits {
 pub fn past_baseline(run: &RunPoint, base: &RunPoint, tolerance: f64) -> bool {
     let l = baseline_limits(base, tolerance);
     run.requests as f64 > l.requests
-        || run.waiting_ms > l.waiting_ms
+        || run.waiting_ms > clear_timing_limit(base.waiting_ms, tolerance)
         || run.cost > l.cost
         || run.errors as f64 > l.errors
 }
@@ -1950,6 +2033,7 @@ pub fn check(
             against,
             base: None,
             ok: value <= limit + 1e-12,
+            unclear: false,
         })
     };
     if let Some(n) = budget.max_requests {
@@ -1980,8 +2064,10 @@ pub fn check(
     } else {
         run.3
     };
+    let mut near_ones = Vec::new();
     if let Some(known) = &budget.known {
         findings = gated(held_findings, known);
+        near_ones = near_gated(held_findings, known);
         // what is gone is read of every finding: one not held (a demo run's
         // by its times) is still there, and not to be taken out
         loose_ones = loose(run.3, known);
@@ -1998,13 +2084,19 @@ pub fn check(
         if let Some(t) = budget.tolerance {
             let l = baseline_limits(base, t);
             let mut held = |what, value: f64, limit: f64, base: f64| {
+                // a timing fails only clearly past its limit
+                let fails_past = match what {
+                    "waiting" => clear_timing_limit(base, t),
+                    _ => limit,
+                };
                 v.push(Verdict {
                     what,
                     value,
                     limit,
                     against: "baseline",
                     base: Some(base),
-                    ok: value <= limit + 1e-12,
+                    ok: value <= fails_past + 1e-12,
+                    unclear: value > limit + 1e-12 && value <= fails_past + 1e-12,
                 })
             };
             held(
@@ -2041,6 +2133,9 @@ pub fn check(
                     o.level == "warn"
                         && !was_warning(&crate::profile::finding_identity(o))
                         && o.expected.is_none()
+                        // (one near its threshold of the run's timing: not
+                        // told from the baseline's lacking it by chance)
+                        && !near(o)
                 })
                 .map(|o| o.text.clone())
                 .collect();
@@ -2051,6 +2146,7 @@ pub fn check(
                 against: "baseline",
                 base: None,
                 ok: new_warnings.is_empty(),
+                unclear: false,
             });
         }
     }
@@ -2062,6 +2158,7 @@ pub fn check(
         new_warnings,
         findings,
         loose: loose_ones,
+        near: near_ones,
         expected: run
             .3
             .iter()
@@ -2882,6 +2979,7 @@ mod tests {
         let init = InitFile {
             text: "# head\n[program]\nname = \"etl\"\n\n[check]\nmax-requests = 11\n\n[check.findings]\n\"obs.hot|b/k\" = 3\n".into(),
             max_requests: 11,
+            max_errors: 0,
             known: Default::default(),
             wrong: vec![],
         };
@@ -3621,6 +3719,44 @@ mod tests {
         );
     }
 
+    /// 38.0: one run's timing past its room failed a check of the same
+    /// code. A waiting row held to the baseline fails only past half its
+    /// room again; between the two it passes, said unclear.
+    #[test]
+    fn a_waiting_just_past_its_room_is_unclear_not_failed() {
+        let base: Vec<Record> = (0..10).map(|i| rec(i + 1, &format!("k{i}"))).collect();
+        let (mut pb, prb, ob) = point(&base);
+        pb.waiting_ms = 500.0;
+        let held = |waiting: f64| {
+            let mut run = pb.clone();
+            run.waiting_ms = waiting;
+            let c = check(
+                (&run, &base, &prb, &ob),
+                Some((&pb, &base, &prb, &ob)),
+                &Budget {
+                    tolerance: Some(0.1),
+                    ..Default::default()
+                },
+            );
+            let v = c
+                .verdicts
+                .iter()
+                .find(|v| v.what == "waiting")
+                .unwrap()
+                .clone();
+            (v.ok, v.unclear, c.passed)
+        };
+        // room: 50 ms + 50 ms; 600 ms its limit, 650 ms where it fails
+        assert_eq!(held(590.0), (true, false, true));
+        assert_eq!(held(640.0), (true, true, true));
+        assert_eq!(held(660.0), (false, false, false));
+        let mut run = pb.clone();
+        run.waiting_ms = 640.0;
+        assert!(!past_baseline(&run, &pb, 0.1), "not clearly past");
+        run.waiting_ms = 660.0;
+        assert!(past_baseline(&run, &pb, 0.1));
+    }
+
     #[test]
     fn a_small_cost_is_held_to_its_percent_and_a_failed_row_says_by_how_much() {
         let base: Vec<Record> = (0..10).map(|i| rec(i + 1, &format!("k{i}"))).collect();
@@ -3778,6 +3914,7 @@ mod tests {
             against: "budget",
             base: None,
             ok,
+            unclear: false,
         };
         let both = [
             row("findings", 0.0, true),

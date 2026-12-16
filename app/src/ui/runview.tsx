@@ -5,7 +5,7 @@
 // (sonde share) both draw with these.
 
 import { Clipboard, computed, effect, type JSX, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
-import { DataTable, type DataTableRef, type DataTableSort, TextView } from "nsh/base";
+import { DataTable, type DataTableRef, type DataTableSort, TextView, type TextViewDocument } from "nsh/base";
 import { change, clock, count, date, duration, factor, middle, percent, shortKeys, transfer } from "../format";
 import { lang, t } from "../i18n";
 import { episodeNotes, episodeTitle, observationSaving, observationText, observationWhy, said as saidArg, say } from "../phrases";
@@ -247,7 +247,7 @@ const HEAD_KINDS = ["program", "firstByte", "store", "roundTrips", "concurrency"
  * History) — what marks it, and its figures in one line — requests, errors, median, bytes, at once — each opening
  * its chart, its detail (p95 and p99, each way's bytes) in its tooltip. The sentences the headline folds (what
  * limits it, where its time went, what changed) are its tooltips. */
-export function RunHeader(props: { view: RunView; /** its commands, at the title's end */ actions?: () => JSX.Element; /** a press on a figure: its chart, on the Time pane */ onSignal?: (id: SignalId) => void; /** the run against its program's run before (the app's: none on a shared page) */ since?: SinceLast | null; /** the since pressed: the run's History */ onHistory?: () => void; /** what marks the run (a trial of another run), under its headline */ children?: JSX.Element }) {
+export function RunHeader(props: { view: RunView; /** its commands, at the title's end */ actions?: () => JSX.Element; /** a press on a figure: its chart, on the Time pane */ onSignal?: (id: SignalId) => void; /** the run against its program's run before (the app's: none on a shared page) */ since?: SinceLast | null; /** the since pressed: the run's History */ onHistory?: () => void; /** what marks the run (a trial of another run), under its headline */ children?: JSX.Element; /** folded to its command and commands (a short pane scrolled away from its top): the headline and the figures wait for its return */ folded?: boolean }) {
   const s = () => props.view.summary;
   const line = () => {
     const parts = [t("timeline.operations", { n: count(s().requests), ops: t("figure.operationsN", { n: count(props.view.operationsTotal) }), secs: runTime(props.view) })];
@@ -314,7 +314,7 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
         {props.actions?.()}
       </View>
       {/* one headline: the verdict, and since the run before (a press: History); the sentences they fold in their tooltips */}
-      <If when={verdict() || since()}>
+      <If when={!props.folded && (verdict() || since())}>
         <View testID="run-headline" class="flex-row flex-wrap items-center gap-x-2">
           <If when={verdict()}>
             {(x) => (
@@ -352,27 +352,29 @@ export function RunHeader(props: { view: RunView; /** its commands, at the title
       {props.children}
       {/* its figures in one line, quiet words, each opening its chart; what is not said is in its tooltip (the line
           stands out by its figures' own padding, so their words start where the command's and the headline's do) */}
-      <View testID="run-summary" class={`flex-row flex-wrap items-center ${tiles().length > 0 ? "-mx-1" : ""}`} accessibilityLabel={line()}>
-        <If when={tiles().length > 0} else={<Text class={`tabular-nums ${TEXT.note}`}>{line()}</Text>}>
-          <Each of={tiles()}>
-            {(x, i) => (
-              <>
-                <If when={i() > 0}>
-                  <Text class={TEXT.note}>·</Text>
-                </If>
-                <Pressable label={[`${x().label}: ${x().value}`, x().detail].filter(Boolean).join(", ")} tip={x().detail || undefined} onPress={() => props.onSignal?.(x().id)} testID={`signal-${x().id}`}>
-                  <View class="flex-row items-center gap-1">
-                    <If when={x().tone !== "plain" && x().tone !== "quiet"}>
-                      <Dot tone={x().tone as Tone} />
-                    </If>
-                    <Text class={`tabular-nums ${TEXT.note}`}>{said(x())}</Text>
-                  </View>
-                </Pressable>
-              </>
-            )}
-          </Each>
-        </If>
-      </View>
+      <If when={!props.folded}>
+        <View testID="run-summary" class={`flex-row flex-wrap items-center ${tiles().length > 0 ? "-mx-1" : ""}`} accessibilityLabel={line()}>
+          <If when={tiles().length > 0} else={<Text class={`tabular-nums ${TEXT.note}`}>{line()}</Text>}>
+            <Each of={tiles()}>
+              {(x, i) => (
+                <>
+                  <If when={i() > 0}>
+                    <Text class={TEXT.note}>·</Text>
+                  </If>
+                  <Pressable label={[`${x().label}: ${x().value}`, x().detail].filter(Boolean).join(", ")} tip={x().detail || undefined} onPress={() => props.onSignal?.(x().id)} testID={`signal-${x().id}`}>
+                    <View class="flex-row items-center gap-1">
+                      <If when={x().tone !== "plain" && x().tone !== "quiet"}>
+                        <Dot tone={x().tone as Tone} />
+                      </If>
+                      <Text class={`tabular-nums ${TEXT.note}`}>{said(x())}</Text>
+                    </View>
+                  </Pressable>
+                </>
+              )}
+            </Each>
+          </If>
+        </View>
+      </If>
     </View>
   );
 }
@@ -562,10 +564,11 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
               </If>
               <Button small variant="ghost" icon="copy" label={t("fix.copy")} onPress={() => void Clipboard.writeText(sample(f().code)).catch(() => {})} testID="fix-copy" />
             </View>
-            {/* highlighted; a line too long scrolls sideways under its own indicator (Native Shell's TextView) */}
+            {/* highlighted; a line too long wraps, so nothing of it is cut at the inspector's edge (a sideways scroll
+                had no indicator where the system hides them: Windows, GNOME) */}
             <TextView
               testID="fix-code"
-              markdown={`\`\`\`${langOf(f())}\n${sample(f().code)}\n\`\`\``}
+              document={codeWell(langOf(f()), sample(f().code))}
               // (a well: a muted fill, no border; the code's own padding only, its first line at the top)
               classes={{ codeBlock: "rounded-(--radius) border-0 bg-muted/60 font-mono text-small", codeBlockCode: "px-3 py-2" }}
             />
@@ -593,6 +596,10 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
   );
 }
 
+/** A fix's code as the inspector shows it: highlighted in its language, its long lines wrapped to the inspector's
+ * width rather than scrolled sideways past its edge. */
+const codeWell = (language: string, code: string): TextViewDocument => ({ blocks: [{ type: "codeBlock", language, code, wrap: true }] });
+
 /** A diagnosis's findings past its headline that have a change of their own (not its requests one after another,
  * said as the rest of its change). */
 export function membersOf(v: Pick<RunView, "observations">, d: Diagnosis): Observation[] {
@@ -616,7 +623,7 @@ function MemberFix(props: { view: RunView; o: Observation; onOpenCode?: (place: 
       </Each>
       <If when={shown()?.setting}>{(st) => <SettingPanel s={st()} onOpenCode={props.onOpenCode} />}</If>
       <If when={shown()}>
-        {(f) => <TextView testID="fix-member-code" markdown={`\`\`\`${langOf(f())}\n${sample(f().code)}\n\`\`\``} classes={{ codeBlock: "rounded-(--radius) border-0 bg-muted/60 font-mono text-small", codeBlockCode: "px-3 py-2" }} />}
+        {(f) => <TextView testID="fix-member-code" document={codeWell(langOf(f()), sample(f().code))} classes={{ codeBlock: "rounded-(--radius) border-0 bg-muted/60 font-mono text-small", codeBlockCode: "px-3 py-2" }} />}
       </If>
     </View>
   );

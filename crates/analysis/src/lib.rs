@@ -25,6 +25,7 @@ pub mod logs;
 pub mod month;
 pub mod phrase;
 pub mod pointed;
+pub mod pool;
 pub mod profile;
 pub mod program;
 pub mod project;

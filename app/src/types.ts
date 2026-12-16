@@ -814,7 +814,9 @@ export interface Profile {
   cost: RunCost;
   prices: { per1000Writes: number; per1000Reads: number; currency: string; perGibOut?: number; egress?: boolean; perGibMonth?: number };
   prefixes: { prefix: string; /** Folders under it shown with it (absent: this folder alone). */ folders?: number; requests: number; reads: number; writes: number; errors: number; peakPerSecond: number; peakReads: number; peakWrites: number; cost?: number }[];
-  heat: { prefix: number; bin: number; n: number }[];
+  /** Requests by prefix and slice; with what they met where the app's bridge reckoned it (38.0): their p95, how many
+   * failed (not a miss) and how many the store throttled. */
+  heat: { prefix: number; bin: number; n: number; p95Ms?: number; failed?: number; throttled?: number }[];
   flows: { source: string; target: string; value: number }[];
   /** Requests that each waited for the one before, longest first. */
   chains?: { startMs: number; endMs: number; requests: number; ids: number[]; atOnceMs: number }[];
@@ -944,6 +946,13 @@ export interface Trial {
   backoffMs?: [number, number, number];
   /** Whether the waits differ within one attempt; absent: not said (too few retries to tell). */
   jitter?: boolean;
+  /** The retry mode the SDK's user agent says (`standard`, `adaptive`, `legacy`). */
+  retryMode?: string;
+  /** Why failed requests stopped being sent again, where the requests tell it. */
+  retriesStopped?: "off" | "quota" | "attempts";
+  /** The longest wait an answer asked for (`x-amz-retry-after`, ms), and the retries sent sooner. */
+  retryAfterMs?: number;
+  retryAfterEarly?: number;
   requests: number;
   cleanRequests: number;
   wallMs?: number;
@@ -1173,6 +1182,8 @@ export interface RunView {
    * elsewhere): its command is someone else's, shown whole and confirmed before Run again or a trial runs it.
    * Decided in Rust from where the file is, never from what it says. */
   external?: boolean;
+  /** It has output (a line not blank): its Output tab is there before its lines are read. A shared page has none. */
+  output?: boolean;
   /** The version of its file the view was read from (its length and when it was written): given back with every
    * page asked of it, which is refused (`kind: "changed"`) once the file is another. A shared page has none. */
   stamp?: string;

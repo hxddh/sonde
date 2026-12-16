@@ -1,6 +1,6 @@
 # cargo-deny: what sonde may be built from. CI's `supply` job runs
-# `cargo deny --locked check` (cargo-deny 0.22.1, as ci.yml pins it); locally
-# the same, once `cargo install --locked cargo-deny@0.22.1`.
+# `cargo deny --locked check` (cargo-deny 0.22.3, as ci.yml pins it); locally
+# the same, once `cargo install --locked cargo-deny@0.22.3`.
 
 [graph]
 all-features = true

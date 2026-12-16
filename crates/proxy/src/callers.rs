@@ -169,6 +169,26 @@ pub fn sdk(r: &Record) -> Option<String> {
     Some(format!("{} {version}", name.to_ascii_lowercase()))
 }
 
+/// The retry mode an AWS SDK says in its user agent: `cfg/retry-mode#standard`
+/// (botocore, the AWS CLI v2, Java v2, JS v3, Rust; `cfg/retry-mode/legacy` in
+/// older Java), lower case: `standard`, `adaptive`, `legacy`. None when the
+/// agent does not say (Go v2, another client). botocore's default is
+/// `standard` from 1.44.0 (`legacy` before): 3 attempts, and a retry quota of
+/// 500 tokens the client's calls share.
+pub fn retry_mode(ua: &str) -> Option<String> {
+    ua.split_whitespace().find_map(|w| {
+        let rest = w.strip_prefix("cfg/retry-mode")?;
+        let mode = rest.strip_prefix(['#', '/'])?.trim();
+        (!mode.is_empty() && mode.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+            .then(|| mode.to_ascii_lowercase())
+    })
+}
+
+/// [`retry_mode`] of the request's user agent.
+pub fn retry_mode_of(r: &Record) -> Option<String> {
+    retry_mode(header(r, "user-agent")?)
+}
+
 /// The applications [`client`] names, by their user agent's product.
 const APPS: &[(&str, &str)] = &[
     ("pylance", "Lance"),
@@ -472,6 +492,36 @@ pub fn code_place(place: &str) -> Option<(String, u32)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_retry_mode_is_the_agents_cfg_word() {
+        for (ua, mode) in [
+            (
+                "Boto3/1.44.2 md/Botocore#1.44.2 ua/2.1 os/linux#6.8.0 m/b,N,Z cfg/retry-mode#standard Botocore/1.44.2",
+                Some("standard"),
+            ),
+            (
+                "aws-cli/2.40.1 md/awscrt#0.27 ua/2.1 os/linux cfg/retry-mode#adaptive md/command#s3.cp",
+                Some("adaptive"),
+            ),
+            (
+                "aws-sdk-java/2.21.0 Linux/6.1.0 Java/17.0.9 io/sync http/Apache cfg/retry-mode/legacy",
+                Some("legacy"),
+            ),
+            (
+                "aws-sdk-java/2.58.1 ua/2.1 os/Linux#6.8 lang/java#21 m/D,N cfg/retry-mode#STANDARD",
+                Some("standard"),
+            ),
+            (
+                "aws-sdk-go-v2/1.48.0 ua/2.1 os/linux lang/go#1.25 m/E",
+                None,
+            ),
+            ("Boto3/1.44.2 cfg/retry-mode#", None),
+            ("object_store/0.14.3", None),
+        ] {
+            assert_eq!(super::retry_mode(ua).as_deref(), mode, "{ua}");
+        }
+    }
+
     /// 35.1's eval: a read made through a wrapper (`lib/store.py:4 get`)
     /// from three places named the wrapper first, the one line no fix is
     /// made on. A header of two frames (` < `) says the caller of a wrapper

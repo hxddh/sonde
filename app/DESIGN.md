@@ -58,8 +58,8 @@ frame, and the runs once per change of the list, shared by every reader (`runLis
 | Target | Form |
 |---|---|
 | macOS | Hidden title bar; the sidebar the window's height, its top strip holding the window's buttons and the sidebar's toggle (as Mail's), and the app's toolbar over the place only; the window's sidebar material behind the sidebar (`window.backdrop: "sidebar"`); glass on floating surfaces; Settings' tabs centred, the Settings window named by its pane; no row lit under the pointer (`HOVER_ROW`), no tray item (the Dock says what is at work) |
-| Linux | macOS's shape (libadwaita's split view) with opaque fills: the sidebar the window's height, its toggle in its top strip, the toolbar over the place; the menus behind the toolbar's menu button (☰) |
-| Windows | The toolbar across the window, the sidebar's toggle at its start; opaque fills, and no system backdrop asked (Mica would never show through them); the menus behind the toolbar's `⋯` |
+| Linux | macOS's shape (libadwaita's split view) with opaque fills: the sidebar the window's height, its toggle in its top strip, the toolbar over the place; the menus behind the toolbar's menu button (☰); Settings' pages in a list down the left (as GNOME Settings') |
+| Windows | The toolbar across the window, the sidebar's toggle at its start; opaque fills, and no system backdrop asked (Mica would never show through them); the menus behind the toolbar's `⋯`; Settings' pages in a list down the left (as Windows Settings') |
 | Web (`sonde share`) | The app's run page, read-only: its header, its tabs, the pane — the shape strip and the findings over the operations |
 
 ## Type
@@ -221,8 +221,10 @@ Sizes (`CONTROL`, `ROW`, `FORM`):
   - a chart's sentence wraps to two lines, the whole of it in its title's popover; a row's name that does not fit its gutter is cut in its middle
     (`axisName`), a path at its start (`tail`); an operation's name in a table is cut in its middle by the text
     itself (`ellipsis-middle`), never at its end.
-- **Nothing appears and goes.** What a place may show has its room from the start: a run's four tabs (Output is
-  dimmed for a run with none, History for a run that has none; neither goes). **History asks "did it work?"**: what
+- **Nothing appears and goes.** What a place may show has its room from the start: a run's tabs (History is
+  dimmed for a run that has none, and does not go; Output is there while the program runs and for a run that has
+  output, and a run that ended with none, which never will, has no Output tab, as macOS and Fluent hide a view that
+  cannot apply). **History asks "did it work?"**: what
   holds the program and whether this run passed (CI), what changed against the run before — or the baseline, or a
   run a link asked for (a replay) — its charts inline, how it stood under faults, then the program's trends where
   there are three runs or more (of two, the comparison says it). There is no page of its own for two runs. The

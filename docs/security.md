@@ -155,6 +155,6 @@ bucket and key names as tokens (same name, same token; layout names and extensio
 numbers of up to 8 digits, dates and zero-padded counters are the layout's and stay); of the headers, only those analysis
 reads, what names a thing in them a token and a user agent its SDK or engine alone (no signature, no SSE-C key); bodies,
 URLs, output and arguments dropped; the run it is compared with named by its time, not its file). It fetches nothing and runs no
-server.
+server. The document is gzipped in the page (38.0): packed, not hidden; anyone with the file reads it.
 The command it shows hides variables set before the program, options that name a secret (`--token …`,
 `--password=…`) and URL passwords (`https://me:…@host`).

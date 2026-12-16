@@ -41,6 +41,12 @@ pub fn usage(msg: impl Into<String>) -> anyhow::Error {
     usage_as("usage", msg, None::<String>)
 }
 
+/// A usage error (64) with the next step (`hint`, as `-f json` writes
+/// it): 38.0, where `sonde help <command>` was said of every one.
+pub fn usage_hint(msg: impl Into<String>, hint: impl Into<String>) -> anyhow::Error {
+    usage_as("usage", msg, Some(hint))
+}
+
 /// A usage error (64) of its own kind: `code`, a stable slug, and what to
 /// do instead (`hint`), as `-f json` writes them.
 pub fn usage_as(
@@ -291,13 +297,16 @@ pub fn endpoint(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
             ),
             Some(NAME_A_STORE),
         )),
-        _ => Err(usage(format!(
-            "several endpoints configured: pass --endpoint ({})",
-            all.iter()
-                .map(|e| e.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))),
+        _ => Err(usage_hint(
+            format!(
+                "several endpoints configured: pass --endpoint ({})",
+                all.iter()
+                    .map(|e| e.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            "`-e ID` names one; `sonde endpoints list` shows them",
+        )),
     }
 }
 

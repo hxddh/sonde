@@ -8,9 +8,9 @@ import { cost, count, duration, percent, costParts } from "../../format";
 import { t } from "../../i18n";
 import { nearestLimit } from "../../signals";
 import type { Profile, Signals } from "../../types";
-import { pressedRow, AXIS_LABEL, CROSS_BAND, ChartNote, ChartTip, FLOWS, GUTTER, GUTTER_BOTH, GUTTER_CHARS, HOVER, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, TICK_ROOM, axisName, pct, rowsHeight, tipValue, tail, TimeAxis, BARS, CELLS, TIP, HEAT_RAMP, slotMs, type Focus, type LegendItem, FOCUS_RULE, GRID, HEADROOM, PLOT, ValueAxis, nearest, stretch } from "./system";
+import { pressedRow, AXIS_LABEL, CROSS_BAND, ChartNote, ChartTip, FLOWS, GUTTER, GUTTER_BOTH, GUTTER_CHARS, HOVER, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, TICK_ROOM, axisName, pct, rowsHeight, tipValue, tail, TimeAxis, BARS, CELLS, TIP, HEAT_RAMP, log10, STROKE, slotMs, type Focus, type LegendItem, FOCUS_RULE, GRID, HEADROOM, PLOT, ValueAxis, nearest, stretch } from "./system";
 import { Options, textual, SimpleTable, TONE } from "../kit";
-import { costTimeRows, costTimeSaid, prefixSaid } from "./answers";
+import { costTimeRows, costTimeSaid, prefixLatencySaid, prefixSaid } from "./answers";
 
 // --- prefixes, named ---------------------------------------------------------------
 
@@ -96,6 +96,8 @@ export function Flows(props: { profile: Profile }) {
     const sum = (side: "source" | "target") => props.profile.flows.reduce((s, f) => (f[side] === n.name ? s + f.value : s), 0);
     return Math.max(sum("source"), sum("target"));
   };
+  // the middle column's nodes (the prefixes), most requests first, each with its count: what their labels would say
+  const middle = () => nodes().filter((n) => n.stage === 1).sort((a, b) => through(b) - through(a)).map((n) => `${name(n)} ${count(through(n))}`);
   const hovered = signal<number | null>(null);
   // the node under the pointer: its name whole, what went through it and its share
   const tip = () => {
@@ -138,13 +140,16 @@ export function Flows(props: { profile: Profile }) {
           nodeClass={(n) => fill(n)}
           linkBackgroundClass={(l) => `bg-linear-to-r from-bar/25 ${to(nodes()[l.target])}`}
           hoverDim={1 - INACTIVE}
-          // one line, name then count: two lines over a middle node reached the bar of the node above it
-          nodeLabel={(n) => `${axisName(name(n))} · ${count(through(n))}`}
-          // beside the first and last columns' nodes, in the gutters; over a middle node, in the gap
-          // above it, on the card's colour (the margin, not the padding, is the gap to its node)
+          // one line, name then count, beside the first and last columns' nodes, in the gutters; a middle node's
+          // (a prefix) would stand over the ribbons that cross its column (Native Shell places it above its node:
+          // docs/dev/nsh-issues.md), so its name is its tooltip's and the note's under the chart
+          nodeLabel={(n) => (n.stage === 1 ? "" : `${axisName(name(n))} · ${count(through(n))}`)}
           nodeLabelClass={LABEL.node}
         />
       </Plot>
+      <If when={middle().length > 0}>
+        <ChartNote gutter testID="flows-prefixes">{t("flows.middle", { list: middle().join(" · ") })}</ChartNote>
+      </If>
       <PrefixNote prefixes={props.profile.prefixes} common={named().common} gutter />
       </View>
     </If>
@@ -214,6 +219,96 @@ export function Heat(props: { profile: Profile; range?: [number, number] | null 
       </View>
     </If>
   );
+}
+
+/** Which prefixes were slow or failed, and when: the heat map's grid (a prefix a row, a slice a column), each cell's
+ * tone its requests' p95 on a log ramp (of the whole run, so a stretch keeps its tones), and a cell where a request
+ * failed ringed in the failure's tone, in the throttle's where the store asked to slow down. Where a prefix went hot
+ * and slow, or the store pushed back on one part of the key space, it shows in one row. */
+export function PrefixLatency(props: { profile: Profile; range?: [number, number] | null }) {
+  const p = () => props.profile;
+  const from = () => props.range?.[0] ?? 0;
+  const to = () => props.range?.[1] ?? p().rate.length - 1;
+  const bins = () => p().rate.map((_, i) => `${i}`).slice(from(), to() + 1);
+  // (once a change, not once a cell: the cells' value functions read them)
+  const named = computed(() => prefixNames(p().prefixes, GUTTER_CHARS));
+  const names = computed(() => p().prefixes.map((x) => (x.prefix === "other" ? t("flows.otherPrefixes") : named().name(x.prefix))));
+  const whole = (i: number) => {
+    const x = p().prefixes[i];
+    return !x ? "" : x.prefix === "other" ? t("flows.otherPrefixes") : prefixTitle(x);
+  };
+  const rows = computed(() =>
+    p()
+      .heat.filter((c) => c.p95Ms != null && c.bin >= from() && c.bin <= to())
+      .map((c) => ({ x: `${c.bin}`, y: names()[c.prefix] ?? "", n: c.n, p95: c.p95Ms!, failed: c.failed ?? 0, throttled: c.throttled ?? 0, bin: c.bin, prefix: c.prefix })),
+  );
+  const hovered = signal<number | null>(null);
+  // of the profile drawn (a stretch's own once reckoned: its tones and legend are its own), on a log scale: a
+  // tenfold slower cell is a step, not the whole ramp
+  const scale = () => prefixLatencyScale(p());
+  const tip = () => {
+    const r = hovered() === null ? null : rows()[hovered()!];
+    return r
+      ? {
+          title: whole(r.prefix),
+          lines: [`+${duration(slotMs(p(), r.bin))} – +${duration(slotMs(p(), r.bin + 1))} · ${t("runs.requestsN", { n: r.n })}`, [`p95 ${duration(r.p95)}`, r.failed > 0 ? t("prefixLatency.failedN", { n: r.failed }) : "", r.throttled > 0 ? t("saturation.throttledN", { n: r.throttled }) : ""].filter(Boolean).join(" · ")],
+        }
+      : null;
+  };
+  return (
+    <View class="gap-1">
+      <If when={rows().length > 0} else={<NoneInStretch />}>
+        <Plot
+          testID="prefix-latency"
+          data={rows()}
+          xScale={{ type: "band", domain: bins(), paddingInner: CELLS.heat }}
+          yScale={{ type: "band", domain: names(), paddingInner: CELLS.heat }}
+          colorScale={{ type: "sequential", domain: scale(), range: HEAT_RAMP() }}
+          accessibilityLabel={prefixLatencySaid(p(), props.range)}
+          accessibilityValue={tipValue(tip())}
+          appearGeneration={1}
+          motion={MOTION}
+          tooltipPlacement="pointer"
+          tooltipOffset={10}
+          tooltipContent={<ChartTip tip={tip()} />}
+          onHoverChange={({ index }) => hovered.set(index)}
+          class={`${TICK_ROOM} ${GUTTER}`}
+          style={{ height: rowsHeight(names().length) }}
+        >
+          <Cell x="x" y="y" value={(_, i) => log10(Math.max(rows()[i]?.p95 ?? 0, LEAST_MS))} cornerRadii={TIP.cell} inactiveOpacity={INACTIVE} stagger={0.2} hoverCellClass={HOVER} />
+          {/* a cell where a request failed: ringed, in the throttle's tone where the store asked to slow down */}
+          <Cell x="x" y="y" value={(_, i) => ((rows()[i]?.failed ?? 0) > 0 && !rows()[i]?.throttled ? 1 : (undefined as unknown as number))} cornerRadii={TIP.cell} class={`fill-transparent stroke-status-server ${STROKE.link}`} />
+          <Cell x="x" y="y" value={(_, i) => ((rows()[i]?.throttled ?? 0) > 0 ? 1 : (undefined as unknown as number))} cornerRadii={TIP.cell} class={`fill-transparent stroke-status-throttled ${STROKE.link}`} />
+          <PlotAxis placement="left" labelClass={AXIS_LABEL} />
+          <TimeAxis domain={[slotMs(p(), from()), slotMs(p(), to() + 1)]} slices={bins().length} />
+        </Plot>
+      </If>
+      <PrefixNote prefixes={p().prefixes} common={named().common} gutter />
+    </View>
+  );
+}
+
+/** The fastest p95 a cell's tone tells apart: under it, one tone. */
+const LEAST_MS = 0.1;
+/** The ramp of the prefixes' p95s, as logs: from the fastest cell's to the slowest's, a decade at least. */
+export function prefixLatencyScale(p: Pick<Profile, "heat">): [number, number] {
+  const ms = p.heat.flatMap((c) => (c.p95Ms != null ? [log10(Math.max(c.p95Ms, LEAST_MS))] : []));
+  if (!ms.length) return [0, 1];
+  const lo = Math.min(...ms);
+  return [lo, Math.max(lo + 1, Math.max(...ms))];
+}
+
+/** The prefixes' p95s' legend: the ramp's two ends as times, and the rings where a request failed or was throttled. */
+export function prefixLatencyLegend(p: Pick<Profile, "heat">, range?: [number, number] | null): LegendItem[] {
+  const cells = p.heat.filter((c) => c.p95Ms != null && (!range || (c.bin >= range[0] && c.bin <= range[1])));
+  if (!cells.length) return [];
+  const [lo, hi] = prefixLatencyScale(p);
+  return [
+    { label: t("prefixLatency.fast", { t: duration(10 ** lo) }), swatch: "bg-heat-low" },
+    { label: t("prefixLatency.slow", { t: duration(10 ** hi) }), swatch: "bg-heat-high" },
+    ...(cells.some((c) => (c.failed ?? 0) > 0 && !c.throttled) ? [{ label: t("prefixLatency.failed"), swatch: "border-status-server", line: "solid" as const }] : []),
+    ...(cells.some((c) => (c.throttled ?? 0) > 0) ? [{ label: t("saturation.throttled"), swatch: "border-status-throttled", line: "solid" as const }] : []),
+  ];
 }
 
 /** S3's documented rates per prefix: reads and writes a second. */

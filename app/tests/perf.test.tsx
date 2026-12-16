@@ -1,4 +1,5 @@
-// Performance: 100 000 rows in the object table, scrolled end to end; a run of 100 000 operations, opened and scrolled.
+// Performance: 100 000 rows in the object table, scrolled end to end; a run of 100 000 operations, opened and scrolled;
+// startup to the first screen, and a still Time pane's work over ten seconds.
 // Not part of the regular suites: `bash scripts/ui-tests.sh perf` (it writes the large run, tests/fixtures/big.py,
 // into the test's runs folder). The numbers are recorded in docs/dev/performance.md; the work each scroll does is
 // held to them.
@@ -79,4 +80,30 @@ test("a run of 100 000 operations: its first rows, then scrolled through its pag
   expect(work.mountItems).toBeLessThanOrEqual(84_830);
   expect(work.layouts).toBeLessThanOrEqual(51_100);
   expect(work.textMeasures).toBeLessThanOrEqual(670);
+}, 600_000);
+
+test("startup to the first screen, and idle on a run's Time pane", async () => {
+  // from asking for the app to its first screen drawn (the runtime started, the app's code run, the first frame)
+  const start = Date.now();
+  const app = await open("../App.tsx", desktop);
+  await app.waitFor("id:sidebar", { timeout: 60000 });
+  const startupMs = Date.now() - start;
+  await place(app, "endpoints");
+  await openDemo(app);
+  await app.waitFor("text:Demo (built-in)", { timeout: 10000 });
+  await place(app, "runs");
+  await app.waitFor("id:run-0", { timeout: 10000 });
+  await app.press("id:run-0");
+  await app.waitFor("id:run-pane-mode-time", { timeout: 240000 });
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:board-groups", { timeout: 60000 });
+  // its charts drawn and the pointer still: then ten seconds of nothing asked
+  await app.wait(2000);
+  const before = app.workCounts();
+  await app.wait(10000);
+  const after = app.workCounts();
+  const idle = { ops: after.ops - before.ops, commits: after.commits - before.commits, layouts: after.layouts - before.layouts, textMeasures: after.textMeasures - before.textMeasures };
+  console.log(`PERF startup_ms=${startupMs} idle10s_ops=${idle.ops} idle10s_commits=${idle.commits} idle10s_layouts=${idle.layouts} idle10s_text_measures=${idle.textMeasures}`);
+  // a still window does no work: nothing ticks, polls or animates while nobody looks (38.0: none of any kind)
+  expect(idle).toEqual({ ops: 0, commits: 0, layouts: 0, textMeasures: 0 });
 }, 600_000);

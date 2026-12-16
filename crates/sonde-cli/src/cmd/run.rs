@@ -103,9 +103,12 @@ async fn listen(
     allow_remote: bool,
 ) -> anyhow::Result<i32> {
     if !addr.ip().is_loopback() && !allow_remote {
-        return Err(super::usage(format!(
-            "{addr} is reachable from other machines: add --allow-remote if that is what you want (anyone with the keys sonde prints can then use the endpoint's credentials)"
-        )));
+        return Err(super::usage_hint(
+            format!(
+                "{addr} is reachable from other machines: add --allow-remote if that is what you want (anyone with the keys sonde prints can then use the endpoint's credentials)"
+            ),
+            "--listen 127.0.0.1:PORT; or --allow-remote",
+        ));
     }
     if allow_remote {
         eprintln!("warning: sonde takes requests from other machines on {addr}");
@@ -392,8 +395,9 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     // `--demo` is `-e demo`: the built-in store, started for this command
     let demo = a.demo || super::names_builtin(s, a.rec.endpoint.as_deref());
     if demo && cli.url.is_some() {
-        return Err(super::usage(
+        return Err(super::usage_hint(
             "the demo store and --url name two stores: give one",
+            "--demo, or --url URL: not both",
         ));
     }
     let mut rec = a.rec.clone();
@@ -431,8 +435,9 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         return listen(s, &rec, addr, a.allow_remote).await;
     }
     if (a.verdict || a.since.is_some()) && a.command.is_empty() {
-        return Err(super::usage(
+        return Err(super::usage_hint(
             "--verdict and --since are said of a run of your program against its run before: give the command after --",
+            "`sonde run --verdict -- <command>`",
         ));
     }
     // the run named to compare with is there before the program runs
@@ -444,8 +449,9 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     // `--demo` alone: the tour
     if a.demo && a.command.is_empty() {
         if a.trial || !a.faults.is_empty() || a.name.is_some() {
-            return Err(super::usage(
+            return Err(super::usage_hint(
                 "the tour is not tried or named: give a command after -- (`sonde run --demo --trial -- python etl.py`)",
+                "`sonde run --demo --trial -- <command>`",
             ));
         }
         return super::demo::tour(s, a.rec.out.clone(), a.force).await;
@@ -744,10 +750,13 @@ fn named_scenario(
             .chain(project)
             .map(|s| format!("  {:<14} {}", s.name, s.about))
             .collect();
-        super::usage(format!(
-            "--fault {name}: no such scenario. The scenarios:\n{}",
-            known.join("\n")
-        ))
+        super::usage_hint(
+            format!(
+                "--fault {name}: no such scenario. The scenarios:\n{}",
+                known.join("\n")
+            ),
+            "--fault NAME, a scenario the message lists (`sonde run --trial` tries them all)",
+        )
     })
 }
 

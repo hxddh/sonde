@@ -111,7 +111,10 @@ pub(super) async fn import_logs(
         .map(|r| r.split_once('/').unwrap_or((r, "")))
         .filter(|(b, _)| !b.is_empty())
     else {
-        return Err(super::usage("logs are read from s3://bucket/prefix"));
+        return Err(super::usage_hint(
+            "logs are read from s3://bucket/prefix",
+            "`sonde import s3://BUCKET/PREFIX -e E`",
+        ));
     };
     let ep = super::endpoint(s, endpoint)?;
     let client = s.client(&ep)?;

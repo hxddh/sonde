@@ -72,7 +72,7 @@ RULES = [
 # in the pages and the shared pieces only: what the reader sees of a number
 # the look of an nsh/base control is the kit's: a page imports what has structure and no look of
 # its own (a table, a split, a tree, a terminal, an editor, a diff), nothing else
-BASE_ALLOWED = {"DataTable", "DataTableRef", "DataTableSort", "DiffView", "TextView", "Terminal", "TerminalRef", "ResizablePanel", "ResizablePanelGroup", "NavStack", "NavPage", "createNavStack", "Tree", "TreeItem", "TreeRef", "Editor", "EditorDiagnostic"}
+BASE_ALLOWED = {"DataTable", "DataTableRef", "DataTableSort", "DiffView", "TextView", "TextViewDocument", "Terminal", "TerminalRef", "ResizablePanel", "ResizablePanelGroup", "NavStack", "NavPage", "createNavStack", "Tree", "TreeItem", "TreeRef", "Editor", "EditorDiagnostic"}
 # the shared pieces that draw a control of their own, each for the reason beside it
 BASE_OWN = {
     # the title bar's own controls: the endpoint switcher (a combobox), the toolbar's group, the places
@@ -84,7 +84,7 @@ BASE_OWN = {
     # the range of days over a program's runs
     "ui/history.tsx": {"DatePicker"},
     # a plot takes no presses itself: it sits in a pressable view (the chart system's)
-    "ui/plots/traffic.tsx": {"Button"}, "ui/plots/latency.tsx": {"Button"}, "ui/plots/runs.tsx": {"Button"}, "ui/plots/operation.tsx": {"Button"}, "ui/plots/errors.tsx": {"Button"}, "ui/plots/where.tsx": {"Button"},
+    "ui/plots/traffic.tsx": {"Button"}, "ui/plots/latency.tsx": {"Button"}, "ui/plots/runs.tsx": {"Button"}, "ui/plots/operation.tsx": {"Button"}, "ui/plots/errors.tsx": {"Button"}, "ui/plots/where.tsx": {"Button"}, "ui/plots/spent.tsx": {"Button"},
 }
 UI_RULES = [
     ("number", r"(?<![\w.])String\(", "a number as text by hand: count(), percent(), duration() (an id: a template)"),

@@ -460,15 +460,17 @@ pub async fn import(s: &Arc<Sonde>, a: &ImportArgs) -> anyhow::Result<i32> {
     let given = a.file.to_string_lossy();
     if given.starts_with("s3://") {
         if a.out.is_some() {
-            return Err(super::usage(
+            return Err(super::usage_hint(
                 "-o is for a file or folder: logs read from s3:// are kept in the runs folder",
+                "leave out -o: `sonde runs` lists the import",
             ));
         }
         return super::logs::import_logs(s, a.endpoint.as_deref(), &given).await;
     }
     if a.endpoint.is_some() {
-        return Err(super::usage(
+        return Err(super::usage_hint(
             "--endpoint is for logs read from s3://bucket/prefix",
+            "leave out --endpoint for a local file; `sonde import s3://BUCKET/PREFIX -e E` reads a bucket's",
         ));
     }
     if let Some(out) = &a.out {
