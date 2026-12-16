@@ -4,7 +4,7 @@
 // time; then where it went and its requests, and a mark of its requests over
 // its time.
 
-import { computed, type ContextMenuEvent, effect, type JSX, List, type ListRef, Text, untracked, View } from "nsh";
+import { type AuxClickEvent, computed, type ContextMenuEvent, effect, type JSX, List, type ListRef, Text, untracked, View } from "nsh";
 import { isAvailable } from "nsh/desktop";
 import { DEMO_COMMAND, programOf, scrubCommand } from "../command";
 import { now } from "../clock";
@@ -191,6 +191,8 @@ export function RunList(props: {
       onContextMenu={props.onContextMenu ? (e: ContextMenuEvent) => props.onContextMenu!(x().s, e.pagePosition) : undefined}
       accessibilityActions={props.actions?.(x().s).map(({ name, label }) => ({ name, label }))}
       onAccessibilityAction={props.actions ? ({ actionName }) => props.actions!(x().s).find((a) => a.name === actionName)?.run() : undefined}
+      // a middle press opens it in a window of its own, as a browser's opens a link in a tab
+      onAuxClick={props.actions ? (e: AuxClickEvent) => e.button === "middle" && props.actions!(x().s).find((a) => a.name === "window")?.run() : undefined}
     >
     <ListRow
       lines={2}
@@ -244,6 +246,8 @@ export function RunList(props: {
       keyExtractor={(r) => ("day" in r ? `day:${r.day}` : r.s.path)}
       // (the platform's scroll indicator, over the rows as the mouse moves: a drag target on Windows and Linux)
       viewabilityConfig={{ itemVisibleThreshold: 1 }}
+      // rows fade out at the sidebar's foot, where no line parts them from the window's edge (the day stays at its top)
+      fadingEdgeLength={{ end: 16 }}
       onViewableItemsChange={({ viewableItems }) => (whole = new Set(viewableItems.map((v) => v.index)))}
     >
       {(r) => {

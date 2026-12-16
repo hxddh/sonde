@@ -54,7 +54,16 @@ export const area = () => areaOf(section());
 /** The run the Runs place shows (set by the palette, a notification, a link, …). */
 export const openRun = signal<string | null>(null);
 /** The run the main window's Runs place has on screen, while it is there: one that ends there needs no toast. */
-export const shownRun = signal<string | null>(null);
+const shownBy = signal<{ path: () => string | null } | null>(null);
+export const shownRun = () => shownBy()?.path() ?? null;
+/** Runs says which run it shows, while it is on screen; returns what takes that back. */
+export function showingRun(path: () => string | null): () => void {
+  const mine = { path };
+  shownBy.set(mine);
+  return () => {
+    if (shownBy() === mine) shownBy.set(null);
+  };
+}
 /** A command of what is on screen (a run's Try under faults…, a Buckets section's Scan again): its place shows
  * it (a button, or behind ⋯), the palette lists it while it is shown, and its shortcut runs it. `run` is given
  * the button a menu would open under, where there is one. */

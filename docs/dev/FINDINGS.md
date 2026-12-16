@@ -1,6 +1,6 @@
 # Findings from building sonde
 
-sonde was written against Native Shell as it is (pinned at its tag `v0.9.0`, commit `24aaed6`, see
+sonde was written against Native Shell as it is (pinned at its tag `v0.10.0`, commit `138a434`, see
 `Cargo.toml`), without changing it. These are the gaps it met, each with what sonde does instead. Those Native Shell
 has since fixed, and what sonde took from 0.5.0 and 0.7.0: [history](../history/findings-resolved.md).
 Rechecked at `v0.7.0`: 10 is fixed, 7 and 24 eased; 22 and 26 still met (the Linux tour without `FocusRest`, a
@@ -9,7 +9,7 @@ headless Escape); 12 and 19 need macOS (CI's pictures), 15 the tour without its 
 wheel in a multiline input) touch none of these; the tour on every platform is their check.
 `v0.9.0` (35.1.0) changes 22 (GTK's own first focus refused, a removed subtree's focus blurred: under
 `--target linux` its triggers focus no field, so `FocusRest` went, the main window's and Settings') and Escape (26: a field left
-first, then its dialog), headlessly unseen: 26's inspector is its check.
+first, then its dialog), headlessly unseen: 26's inspector is its check. `v0.10.0` (40.0): 18 and 23 still stand there, 19 may be fixed (the application's appearance is set too, #5270: CI's macOS pictures are its check); the rest not rechecked one by one.
 
 ## Open
 

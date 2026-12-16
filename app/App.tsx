@@ -2,7 +2,7 @@
 // own, Activity from the edge, and a command palette over everything. The
 // window has a sidebar and the place beside it.
 
-import { appInfo, batch, effect, keymap, mount, platform, setColorScheme, signal, Text, UrlScheme, View } from "nsh";
+import { appInfo, batch, computed, effect, keymap, mount, platform, setColorScheme, signal, Text, UrlScheme, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, currentWindow, Menu, type MenuItem } from "nsh/desktop";
 import { Welcome } from "./src/screens/Welcome";
@@ -16,7 +16,7 @@ import { Activity, activityAnchor, activityOpen, atWork, runningJobs, watchJobs 
 import { BREAK, confirmAlert, oneAtATime, PANE, Recoverable, SidePanel, SPLIT_HANDLE, TEXT, Title, windowFace } from "./src/ui/kit";
 import { rememberedSize, restoreSizes } from "./src/ui/sizes";
 import { Palette, paletteOpen } from "./src/ui/palette";
-import { appMenus, find, FIND, onCloseMain, recentPaths, restoreSidebar, Sidebar, sidebarOpen, tallSidebar, Toolbar, windowMaterial } from "./src/ui/shell";
+import { appMenus, find, FIND, followAccent, onCloseMain, recentPaths, restoreSidebar, Sidebar, sidebarOpen, tallSidebar, Toolbar, windowMaterial } from "./src/ui/shell";
 import { Toaster } from "./src/ui/toast";
 import { runName } from "./src/ui/manage";
 
@@ -24,10 +24,8 @@ import { runName } from "./src/ui/manage";
 const APP = appInfo().name ?? "";
 
 /** A run opened while there is no endpoint yet (a file, the example): Runs shows it rather than the welcome. */
-const runOpened = signal(false);
-effect(() => {
-  if (openRun()) runOpened.set(true);
-});
+let opened = false;
+const runOpened = computed(() => (opened ||= !!openRun()));
 
 /** What the window shows: the area, and whether it welcomes instead (no endpoint yet, and no run opened). A
  * place is drawn afresh when it changes, inside a boundary of its own. */
@@ -98,7 +96,7 @@ function Shell() {
     return false;
   });
   return (
-    // on macOS the window's own sidebar material shows through the sidebar
+    // the window's own material (macOS's sidebar backdrop, Windows' Mica) shows through the sidebar
     <View
       testID="shell"
       class={`flex-1 ${windowMaterial() ? "" : "bg-background"} ${windowFace()}`}
@@ -165,10 +163,11 @@ function installMenus() {
   });
   // closing the main window from the menu (⌘W) is closing it as its own button does
   onCloseMain(() => void quitAsked().then((yes) => yes && quitNow()));
-  // (the places, ⌘K, ⌘B, ⌘O, ⌘N, ⌘W, ⌘F are the menus' own shortcuts: bound there, once; on Windows and Linux the
-  // menu is the hidden app host's and its keys reach no window (Native Shell 0.7.0), so they are bound here, in every
-  // window. The place menu's are its commands' own, bound by offerCommands as they show)
-  if (platform.os !== "macos") keymap.bind(Object.fromEntries([...menuKeys(appMenus(open, false)), [FIND, find] as [string, () => void]]), { scope: "app" });
+  // (the places, ⌘K, ⌘B, ⌘O, ⌘N, ⌘W, ⌘F are the menus' own shortcuts: bound there, once, and they reach every window
+  // on macOS and, from Native Shell 0.10, Linux. Windows keeps them bound here too, heard before the menu's so nothing
+  // runs twice, until a Windows run shows the menu's own reach a window whose title bar is the app's (D-556). The
+  // place menu's are its commands' own, bound by offerCommands)
+  if (platform.os === "windows") keymap.bind(Object.fromEntries([...menuKeys(appMenus(open, false)), [FIND, find] as [string, () => void]]), { scope: "app" });
   // the palette's key, the toolbar's field its other way (no menu item: 38.0 had File › Search, a third)
   keymap.bind({ "mod+k": () => paletteOpen.set(!paletteOpen()) }, { scope: "app" });
   // Buckets' sections, in their row's order; not while typing, where Windows reports AltGr
@@ -231,6 +230,7 @@ function App() {
     const theme = settings()?.theme ?? "system";
     setColorScheme(theme === "light" || theme === "dark" ? theme : "system");
   });
+  followAccent();
   installMenus();
   return <Shell />;
 }
