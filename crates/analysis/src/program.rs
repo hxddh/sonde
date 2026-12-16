@@ -141,21 +141,32 @@ fn is_assignment(word: &str) -> bool {
 /// A command's shell words as typed, quotes kept (`TOKEN="ab cd"` is one
 /// word), and `;`, `&&`, `||`, `|`, `&` as words of their own.
 fn shell_words(command: &str) -> Vec<String> {
+    shell_spans(command).into_iter().map(|(_, w)| w).collect()
+}
+
+/// [`shell_words`], each with where it is in `command` (its bytes): what
+/// [`scrub_command`] puts a hidden word back in, the rest as typed.
+fn shell_spans(command: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut quote: Option<char> = None;
-    let mut chars = command.chars().peekable();
-    let flush = |word: &mut String, words: &mut Vec<String>| {
+    let mut chars = command.char_indices().peekable();
+    // where the word being read starts
+    let mut from = 0;
+    let flush = |word: &mut String, words: &mut Vec<(std::ops::Range<usize>, String)>, from: usize, to: usize| {
         if !word.is_empty() {
-            words.push(std::mem::take(word));
+            words.push((from..to, std::mem::take(word)));
         }
     };
-    while let Some(c) = chars.next() {
+    while let Some((at, c)) = chars.next() {
+        if word.is_empty() {
+            from = at;
+        }
         match quote {
             Some(q) => {
                 word.push(c);
                 if c == '\\' && q == '"' {
-                    if let Some(n) = chars.next() {
+                    if let Some((_, n)) = chars.next() {
                         word.push(n);
                     }
                 } else if c == q {
@@ -171,27 +182,27 @@ fn shell_words(command: &str) -> Vec<String> {
                 // is a Windows path, not escapes
                 '\\' if chars
                     .peek()
-                    .is_some_and(|n| n.is_whitespace() || "\\'\";|&$`".contains(*n)) =>
+                    .is_some_and(|(_, n)| n.is_whitespace() || "\\'\";|&$`".contains(*n)) =>
                 {
                     word.push(c);
-                    if let Some(n) = chars.next() {
+                    if let Some((_, n)) = chars.next() {
                         word.push(n);
                     }
                 }
                 ';' | '|' | '&' => {
-                    flush(&mut word, &mut words);
+                    flush(&mut word, &mut words, from, at);
                     let mut op = c.to_string();
-                    if chars.peek() == Some(&c) && c != ';' {
-                        op.push(chars.next().unwrap());
+                    if chars.peek().map(|(_, n)| *n) == Some(c) && c != ';' {
+                        op.push(chars.next().unwrap().1);
                     }
-                    words.push(op);
+                    words.push((at..at + op.len(), op));
                 }
-                c if c.is_whitespace() => flush(&mut word, &mut words),
+                c if c.is_whitespace() => flush(&mut word, &mut words, from, at),
                 c => word.push(c),
             },
         }
     }
-    flush(&mut word, &mut words);
+    flush(&mut word, &mut words, from, command.len());
     words
 }
 
@@ -379,7 +390,7 @@ pub fn file_stem(name: Option<&str>, command: Option<&str>) -> Option<String> {
 /// The command with the value of every variable it sets hidden
 /// (`AWS_SECRET_ACCESS_KEY=…`), quoted values whole: what may leave the machine.
 pub fn scrub_command(command: &str) -> String {
-    scrub_at(command, 0)
+    scrub_at(command.trim(), 0)
 }
 
 /// How deep a quoted command in a quoted command is read as one: past it,
@@ -388,7 +399,23 @@ pub fn scrub_command(command: &str) -> String {
 const NESTED_MOST: u8 = 3;
 
 fn scrub_at(command: &str, depth: u8) -> String {
-    scrub_words(shell_words(command), depth).join(" ")
+    let spans = shell_spans(command);
+    let words: Vec<String> = spans.iter().map(|(_, w)| w.clone()).collect();
+    let said = scrub_words(words, depth);
+    // what it hides put in place of its words, the rest as typed (38.0 joined
+    // the words with spaces: `echo x >&2` was stored as `echo x > & 2`, which
+    // no shell runs)
+    let mut out = String::new();
+    let mut at = 0;
+    for ((span, word), said) in spans.iter().zip(&said) {
+        if said != word {
+            out.push_str(&command[at..span.start]);
+            out.push_str(said);
+            at = span.end;
+        }
+    }
+    out.push_str(&command[at..]);
+    out
 }
 
 /// Words with any secret in them hidden ([`scrub_word`]), and the word after
@@ -489,7 +516,7 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
             {
                 let inner = unquoted(&w);
                 let scrubbed = scrub_at(&inner, depth + 1);
-                if scrubbed != shell_words(&inner).join(" ") {
+                if scrubbed != inner {
                     return quoted_as(&w, &scrubbed);
                 }
             }
@@ -680,7 +707,7 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
                 inner.to_string()
             };
             let scrubbed = scrub_at(&inner, depth + 1);
-            if scrubbed != shell_words(&inner).join(" ") {
+            if scrubbed != inner {
                 let scrubbed = if q == '"' {
                     scrubbed.replace('\\', "\\\\").replace('"', "\\\"")
                 } else {
@@ -807,7 +834,7 @@ fn ci_words(command: &str, hidden_marks: bool) -> CiCommand {
     let scrubbed = scrub_command(rest);
     // (a run recorded since 36.0 keeps its command scrubbed: what it hid
     // is `…` already)
-    let hidden = scrubbed != shell_words(rest).join(" ")
+    let hidden = scrubbed != rest
         || (hidden_marks && shell_words(rest).iter().any(|w| w.contains('…')));
     let mut run = kept.join(" ");
     if !run.is_empty() && !rest.is_empty() {
