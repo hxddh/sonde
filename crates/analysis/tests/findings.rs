@@ -741,10 +741,11 @@ fn diagnoses_are_ranked_by_the_time_they_save() {
 }
 
 /// On the demo store, whose times say little, requests one after another
-/// are no warning and do not come first: the plan is ranked by what it
-/// saves in requests and money (35.0 warned of them, first).
+/// are no warning (35.0 warned of them). The plan is ranked by time there
+/// too, its times said indicative: 38.0 ranked it by money, and sent an
+/// agent to test fixtures' writes before a loop saving twice their time.
 #[test]
-fn on_the_demo_store_a_finding_of_time_alone_is_no_warning_nor_first() {
+fn on_the_demo_store_a_finding_of_time_alone_is_no_warning_and_ranks_by_time() {
     use sonde_analysis::run::RunHeader;
     use sonde_analysis::view::Analysis;
     let mut recs: Vec<Record> = (0..60u64)
@@ -767,8 +768,8 @@ fn on_the_demo_store_a_finding_of_time_alone_is_no_warning_nor_first() {
     let a = Analysis::of_records(&header, &recs, &Default::default());
     let head = |d: &sonde_analysis::fixes::Diagnosis| a.observations[d.findings[0]].kind.as_str();
     let order: Vec<&str> = a.diagnoses.iter().map(head).collect();
-    assert_eq!(order, ["obs.small", "obs.serial"], "{order:?}");
-    let serial = &a.diagnoses[1];
+    assert_eq!(order, ["obs.serial", "obs.small"], "{order:?}");
+    let serial = &a.diagnoses[0];
     assert_eq!(serial.level, "info");
     assert!(a.observations.iter().all(|o| o.level == "info"));
 }

@@ -1260,9 +1260,6 @@ pub struct Reckoning<'a> {
     pub profile: &'a Profile,
     /// Whether the run's times are known: an imported log's are to the second.
     pub timed: bool,
-    /// Whether its times say little ([`crate::summary::indicative`]): its
-    /// findings are ranked by money and requests, not time.
-    pub indicative: bool,
     /// The run's time, every share of it said against it
     /// ([`crate::profile::run_ms`]): its program's where sonde ran it, else
     /// its requests' span ([`Reckoning::program`]).
@@ -1282,7 +1279,6 @@ impl<'a> Reckoning<'a> {
             records,
             profile,
             timed,
-            indicative: false,
             wall_ms: crate::profile::run_ms(None, profile),
             by_id: crate::episode::RecordsById::of(records),
             waits: match timed {
@@ -1302,12 +1298,10 @@ impl<'a> Reckoning<'a> {
     }
 
     /// The reckoning of `header`'s run: its program's time
-    /// ([`Reckoning::program`]), and whether its times say little
-    /// ([`crate::summary::indicative`]).
+    /// ([`Reckoning::program`]). The demo store's times rank its findings
+    /// as any store's, said indicative where they are said (39.0).
     pub fn on(self, header: &crate::run::RunHeader) -> Self {
-        let mut r = self.program(header.program_ms);
-        r.indicative = crate::summary::indicative(header);
-        r
+        self.program(header.program_ms)
     }
 
     /// Of request `i`'s time, the part that goes with it: all of it, or of
@@ -1376,8 +1370,9 @@ impl<'a> Reckoning<'a> {
 /// fewer requests, their round trips alone: [`Reckoning::round_trip`]) and orders the findings by it: those that
 /// save time first, the most first, then money, then requests; the rest as
 /// they were (warnings first, by the requests they bear on). A run whose
-/// times are not known (`timed` false) or say little (`indicative`: the
-/// demo store's) is ordered by money, then requests.
+/// times are not known (`timed` false) is ordered by money, then requests;
+/// one whose times say little (`indicative`: the demo store's) by them
+/// still, said so (39.0).
 pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
     let prices = &r.profile.prices;
     for o in findings.iter_mut() {
@@ -1432,11 +1427,10 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
             }
         }
     }
-    let ms = |o: &Observation| if r.indicative { 0.0 } else { o.saves_ms };
     findings.sort_by(|a, b| {
         saves(b)
             .cmp(&saves(a))
-            .then(ms(b).total_cmp(&ms(a)))
+            .then(b.saves_ms.total_cmp(&a.saves_ms))
             .then(b.saves_cost.total_cmp(&a.saves_cost))
             .then(b.saves_requests.cmp(&a.saves_requests))
     });
@@ -1789,17 +1783,24 @@ pub fn diagnose(
             (d, g)
         })
         .collect();
-    // what is wrong first; then the most time saved, money, requests; the
-    // rest after. Greedy, by what each adds to those above it: the best is
-    // taken, its requests out of the others' saving (as its fix would take
-    // them away), and the rest ranked again
+    // what is wrong first; then one with a fix or a place in the code to
+    // change; then the most time saved, money, requests; the rest after.
+    // Greedy, by what each adds to those above it: the best is taken, its
+    // requests out of the others' saving (as its fix would take them away),
+    // and the rest ranked again. Time ranks on the demo store too, its
+    // figures said indicative (38.0 ranked there by money alone: test
+    // fixtures' writes before a loop saving twice their time)
     let some = |d: &Diagnosis| d.saves_ms > 0.0 || d.saves_cost > 0.0 || d.saves_requests > 0;
-    let ms = |d: &Diagnosis| if r.indicative { 0.0 } else { d.saves_ms };
+    let actionable = |g: &[usize]| {
+        g.iter()
+            .any(|&i| !findings[i].fixes.is_empty() || !findings[i].callers.is_empty())
+    };
     let better = |(a, ga): &(Diagnosis, Vec<usize>), (b, gb): &(Diagnosis, Vec<usize>)| {
         wrong(&findings[gb[0]])
             .cmp(&wrong(&findings[ga[0]]))
+            .then(actionable(gb).cmp(&actionable(ga)))
             .then(some(b).cmp(&some(a)))
-            .then(ms(b).total_cmp(&ms(a)))
+            .then(b.saves_ms.total_cmp(&a.saves_ms))
             .then(b.saves_cost.total_cmp(&a.saves_cost))
             .then(b.saves_requests.cmp(&a.saves_requests))
             .then(ga[0].cmp(&gb[0]))
@@ -2571,6 +2572,65 @@ mod tests {
         let d = diagnose(&mut findings, &eps, &Reckoning::of(&rs, &p, true), None);
         let ids: Vec<Vec<String>> = d.iter().map(|d| d.identities.clone()).collect();
         assert_eq!(ids, [vec!["a", "b"], vec!["c"]]);
+    }
+
+    /// A finding with no fix and no place in the code to change (38.0:
+    /// `obs.listed` of DuckDB's requests, `at: null`) is never the plan's
+    /// first step: one an agent can act on is, though it saves less.
+    #[test]
+    fn a_finding_with_no_fix_and_no_place_ranks_below_one_with_a_fix() {
+        let rs: Vec<Record> = (0..24u64)
+            .map(|i| Record {
+                id: i + 1,
+                time: DateTime::from_timestamp_millis(1_700_000_000_000 + i as i64 * 5_000)
+                    .unwrap(),
+                method: "GET".into(),
+                kind: "GetObject".into(),
+                bucket: Some("b".into()),
+                key: Some(match i {
+                    0..4 => format!("k{i}").into(),
+                    _ => "conf.json".into(),
+                }),
+                status: Some(200),
+                latency_ms: 10.0,
+                ..Default::default()
+            })
+            .collect();
+        let eps = episodes(&rs);
+        let p = profile(&rs, &RequestPrices::default());
+        let hot = observations(&rs, &eps)
+            .into_iter()
+            .find(|o| o.phrases[0].key == "obs.hot")
+            .expect("a hot key");
+        assert!(!hot.fixes.is_empty());
+        let of = |key: &str| {
+            eps.iter()
+                .position(|e| {
+                    e.records
+                        .iter()
+                        .any(|id| rs[*id as usize - 1].key.as_deref() == Some(key))
+                })
+                .unwrap()
+        };
+        let finding = |name: &str, key: &str, saves: usize, fixed: bool| {
+            let mut o = hot.clone();
+            o.episodes = vec![of(key)];
+            o.identity = name.into();
+            o.saves_requests = saves;
+            o.saves_ms = saves as f64;
+            o.callers.clear();
+            if !fixed {
+                o.fixes.clear();
+            }
+            o
+        };
+        let mut findings = vec![
+            finding("none", "k0", 9, false),
+            finding("fix", "k2", 1, true),
+        ];
+        let d = diagnose(&mut findings, &eps, &Reckoning::of(&rs, &p, true), None);
+        let ids: Vec<&str> = d.iter().map(|d| d.identities[0].as_str()).collect();
+        assert_eq!(ids, ["fix", "none"]);
     }
 
     #[test]

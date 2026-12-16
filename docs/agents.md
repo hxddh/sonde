@@ -44,7 +44,7 @@ From `show -f json` ([schema](schemas/show.schema.json)):
 
 | Field | What |
 |---|---|
-| `diagnoses[]` | The plan: findings that share a root cause as one change; what is wrong first (`obs.rmw`, a `trial` that broke), then the one that saves the most time. Empty: nothing found. `diagnoses[0]` is the next step, all in it: |
+| `diagnoses[]` | The plan: findings that share a root cause as one change; what is wrong first (`obs.rmw`, a `trial` that broke), then one with a `fix` or an `at` before one with neither, then the one that saves the most time (on the demo store too, its times indicative). Empty: nothing found. `diagnoses[0]` is the next step, all in it: |
 | `diagnoses[].kind` | What it is (its headline's; what to change is each member's `text`, display, in English). `kind` is one of the [kinds](cli.md#findings): `obs.hot` (a key read again and again), `obs.small` (small objects one PUT each), `obs.deletes` (deletes one at a time), `obs.rmw` (written back with no `If-Match`), `obs.polled` (a missing key polled), `obs.throttled`, … `trial` (a fault scenario it did not survive: `sonde run --trial`). `obs.rmw` and `trial` save nothing: a lost update to prevent, a fault to survive. |
 | `diagnoses[].level` | `warn` when one of its findings is a warning (not kept on purpose): what `sonde check` fails on when its baseline did not have it; else `info`. `--all`'s `findings[].level` likewise. |
 | `diagnoses[].members[]` | Each of its findings, the headline first: `identity`, `kind`, `text`, `at` and `fix`. Make every member's fix: a diagnosis of small files written one PUT each and deleted one by one is a JSONL batch *and* a DeleteObjects. Requests one after another that the other members' fix leaves fewer than 2 of are no member (38.0). |
