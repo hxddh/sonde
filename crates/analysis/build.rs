@@ -24,10 +24,8 @@ fn viewer() {
     // `nsh test` there) nor anything above. A `SONDE_VIEWER_DIR` that is not there, its parent if that is: else the
     // path itself, rerun every build as before, never a folder as wide as `/`.
     let parent = dir.parent().map(PathBuf::from);
-    if given.is_none() {
-        if let Some(p) = &parent {
-            let _ = std::fs::create_dir_all(p);
-        }
+    if let (None, Some(p)) = (&given, &parent) {
+        let _ = std::fs::create_dir_all(p);
     }
     let watched = if dir.exists() {
         dir.clone()
