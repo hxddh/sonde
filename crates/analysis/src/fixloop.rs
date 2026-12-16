@@ -1002,6 +1002,11 @@ pub struct Recent {
     /// this one's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// Limited by its client's concurrency, what it was offered
+    /// ([`crate::pool::Tried`]): what the program's next run is judged
+    /// against (39.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<crate::pool::Tried>,
 }
 
 /// What a run's [`Recent::findings`] are: its command and each finding's
@@ -1670,7 +1675,16 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
         return Verdict::Unclear;
     }
     use std::cmp::Ordering::{Greater, Less};
-    let any = |states: &[State]| s.findings.iter().any(|f| states.contains(&f.state));
+    // a client's pool too small is the run's timing near its threshold
+    // always, its fix a larger pool: the time says whether it worked, not
+    // the finding coming or going (39.0: identical runs said worse, then
+    // better)
+    let any = |states: &[State]| {
+        s.findings.iter().any(|f| {
+            states.contains(&f.state)
+                && crate::profile::kind_of(&f.identity) != crate::pool::IDENTITY
+        })
+    };
     let (moved, clearly) = (time_moved(c), time_clearly(c));
     let (before, after) = c.requests;
     let fixed = any(&[State::Fixed]) || (any(&[State::Less]) && after < before);
@@ -1977,6 +1991,10 @@ pub fn since_last(
         wall_ms: run.program_ms.unwrap_or(run.profile.wall_ms),
         findings: findings_of(command, &run.observations),
         cwd: header.cwd.clone(),
+        pool: run.pool.clone().map(|t| crate::pool::Tried {
+            ms: run.program_ms.unwrap_or(run.profile.wall_ms),
+            ..t
+        }),
     };
     let (unsaved, noise) = if dir.is_dir() {
         match crate::index::update(dir, |ix| {

@@ -106,6 +106,90 @@ pub fn at_once(p: &Profile) -> Option<AtOnce> {
     })
 }
 
+/// What a run limited by its client's concurrency was offered
+/// ([`Limit::fixes`](crate::depth::Limit)), kept with its program
+/// ([`crate::fixloop::Recent::pool`]) and written in its next run's header
+/// ([`crate::run::RunHeader::pool_before`]) as `sonde run` read it when it
+/// began, so that run says the same whenever it is read (39.0).
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tried {
+    /// Its most at once.
+    pub at_once: usize,
+    /// Its time as runs are compared by it ([`crate::run::compared_ms`]).
+    pub ms: f64,
+    /// A larger pool was offered (`obs.pool`); false: more at once was said
+    /// not to help (`flat`, or the store the limit).
+    pub offered: bool,
+}
+
+/// [`Tried`] of a run analysed: none unless its limit is `concurrency`.
+/// `ms` is filled where the run's compared time is known.
+pub fn tried(
+    limit: Option<&crate::depth::Limit>,
+    found: &[crate::episode::Observation],
+) -> Option<Tried> {
+    let l = limit.filter(|l| l.kind == "concurrency")?;
+    let at_once = l
+        .phrases
+        .first()
+        .and_then(|ph| ph.args.get("k"))
+        .and_then(|k| k.to_string().parse().ok())?;
+    Some(Tried {
+        at_once,
+        ms: 0.0,
+        offered: found.iter().any(|o| o.identity == IDENTITY),
+    })
+}
+
+/// How a run queued for its client's pool is judged against the run
+/// before's ([`Tried`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Judged {
+    /// Offer a larger pool.
+    Offer,
+    /// Not: more at once was read not to help (`flat`), or was said not to
+    /// in the run before and this run cannot tell (`narrow`): held, so
+    /// identical runs do not come and go between the two.
+    Not,
+    /// The run before was offered a larger pool, this run had one
+    /// (`at_once` was the run before's) and was no faster (`ms` was its
+    /// time): the store is the limit, not the pool.
+    Store { at_once: usize, ms: f64 },
+}
+
+/// A run's pool judged: no faster by a tenth with a quarter more at once
+/// than the run before that was offered a larger pool is the store's limit
+/// (38.0 offered twice the pool each run, 4 → 128, and the time never
+/// moved); a reading that more at once did not help holds until one says
+/// it did (38.0: identical runs read `flat` and `narrow` by turns, and the
+/// finding came and went with them).
+pub(crate) fn judged(
+    at_once: Option<&AtOnce>,
+    peak: usize,
+    now_ms: f64,
+    before: Option<&Tried>,
+) -> Judged {
+    let reading = at_once.map(|a| a.reading);
+    if let Some(b) = before.filter(|b| b.offered)
+        && peak > b.at_once
+        && peak * 4 >= b.at_once * 5
+        && b.ms > 0.0
+        && now_ms > 0.9 * b.ms
+    {
+        return Judged::Store {
+            at_once: b.at_once,
+            ms: b.ms,
+        };
+    }
+    match reading {
+        Some("flat") => Judged::Not,
+        Some("rises") => Judged::Offer,
+        _ if before.is_some_and(|b| !b.offered) => Judged::Not,
+        _ => Judged::Offer,
+    }
+}
+
 /// The pool to give a client whose most at once was `peak`: twice it,
 /// DuckDB's most (256) at most.
 fn larger(peak: usize) -> usize {
@@ -122,9 +206,9 @@ fn code(sdk: &'static str, code: String, setting: Option<Setting>) -> Fix {
 
 /// DuckDB's settings for more at once: 2.0's async I/O
 /// ([configuration](https://duckdb.org/docs/2.0/configuration/overview.html):
-/// `http_client_pool_capacity`, `async_threads`, both 256 at most;
-/// `read_ahead_depth` -1, as far as memory allows, by default), or, before
-/// 2.0, its threads (a request each).
+/// `http_client_pool_capacity`, `async_threads`, both 256 at most,
+/// `async_threads` 4 × cores by default; `read_ahead_depth` is as far as
+/// memory allows already), or, before 2.0, its threads (a request each).
 fn duckdb(version: Option<&str>, peak: usize) -> Fix {
     let n = larger(peak);
     let major = version.and_then(|v| {
@@ -143,10 +227,13 @@ fn duckdb(version: Option<&str>, peak: usize) -> Fix {
             Some(setting("threads", n)),
         );
     }
+    // async_threads is 4 × cores by default (256 at most): never set
+    // lower than that (38.0 set 20 on 8 cores, where it was 32)
     code(
         "config",
         format!(
-            "-- DuckDB's requests queued for its HTTP pool ({peak} at once): let it keep more in flight (DuckDB 2.0)\nSET http_client_pool_capacity = {n};\nSET async_threads = {n};\n-- and read ahead as far as memory allows (the default; 0 turns it off)\nSET read_ahead_depth = -1;"
+            "-- DuckDB's requests queued at {peak} at once: let it keep more in flight (DuckDB 2.0)\nSET http_client_pool_capacity = {n};\n-- async_threads is 4 × cores by default: only on fewer than {cores} cores, raise it to {n}\n-- SET async_threads = {n};",
+            cores = n.div_ceil(4)
         ),
         Some(setting("http_client_pool_capacity", n)),
     )
@@ -513,7 +600,22 @@ mod tests {
             "{}",
             ddb[0].code
         );
-        assert!(ddb[0].code.contains("SET async_threads = 32;"));
+        // async_threads (4 × cores by default) is never set lower than
+        // that, and read_ahead_depth is the default already (39.0)
+        assert!(
+            ddb[0]
+                .code
+                .contains("only on fewer than 8 cores, raise it to 32\n-- SET async_threads = 32;"),
+            "{}",
+            ddb[0].code
+        );
+        assert!(!ddb[0].code.contains("read_ahead_depth"));
+        assert!(
+            !ddb[0]
+                .code
+                .lines()
+                .any(|l| l.starts_with("SET async_threads"))
+        );
         assert_eq!(
             ddb[0].setting.as_ref().unwrap().key,
             "http_client_pool_capacity"
@@ -532,6 +634,51 @@ mod tests {
             slices: 9,
         };
         assert!(fixes(&sent_by("Boto3/1.44.2"), Some(&flat), 10).is_empty());
+    }
+
+    #[test]
+    fn a_pool_said_not_to_help_is_held_and_a_larger_one_no_faster_is_the_stores_limit() {
+        let at = |reading| AtOnce {
+            reading,
+            from: Some(31.0),
+            rate: None,
+            slices: 40,
+        };
+        let tried = |at_once, ms, offered| Tried {
+            at_once,
+            ms,
+            offered,
+        };
+        use Judged::*;
+        // the first run: narrow is tried, flat is not
+        assert_eq!(judged(Some(&at("narrow")), 32, 900.0, None), Offer);
+        assert_eq!(judged(None, 32, 900.0, None), Offer);
+        assert_eq!(judged(Some(&at("flat")), 32, 900.0, None), Not);
+        // identical runs reading flat and narrow by turns: held at none
+        let flat = tried(32, 900.0, false);
+        assert_eq!(judged(Some(&at("narrow")), 32, 905.0, Some(&flat)), Not);
+        assert_eq!(judged(Some(&at("flat")), 32, 905.0, Some(&flat)), Not);
+        // until more at once is read to get more done
+        assert_eq!(judged(Some(&at("rises")), 32, 905.0, Some(&flat)), Offer);
+        // offered 16 → 32, and the run as slow: the store
+        let offered = tried(16, 1500.0, true);
+        assert_eq!(
+            judged(Some(&at("narrow")), 32, 1480.0, Some(&offered)),
+            Store {
+                at_once: 16,
+                ms: 1500.0
+            }
+        );
+        // a larger pool that made it faster: offered again
+        assert_eq!(
+            judged(Some(&at("narrow")), 32, 900.0, Some(&offered)),
+            Offer
+        );
+        // the same pool again (the fix not made): offered again
+        assert_eq!(
+            judged(Some(&at("narrow")), 16, 1500.0, Some(&offered)),
+            Offer
+        );
     }
 
     fn limit(reading: Option<&'static str>, fixes: Vec<Fix>) -> crate::depth::Limit {

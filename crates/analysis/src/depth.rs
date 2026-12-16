@@ -486,10 +486,13 @@ pub(crate) fn limit(
             let median = time(profile.p50_ms);
             let peak = profile.peak_in_flight as i64;
             let full = (peak - peak / 10).max(4);
+            // a run before offered a larger pool: held down to half (39.0)
+            let held = header.pool_before.as_ref().is_some_and(|b| b.offered);
+            let queued_at = if held { QUEUED / 2.0 } else { QUEUED };
             let mut queued = || {
                 peak >= 4 && profile.waiting_ms > 0.0 && {
                     queued_ms = at_least_ms(records, orders, full);
-                    queued_ms >= QUEUED * profile.waiting_ms
+                    queued_ms >= queued_at * profile.waiting_ms
                 }
             };
             if n >= crate::signals::FEW && profile.mean_in_flight < ONE_AT_A_TIME {
@@ -526,12 +529,33 @@ pub(crate) fn limit(
         phrase = p("limit.nothing", &[]);
     }
     let mut phrases = vec![phrase];
-    // queued for the client's pool: whether more at once got more done
-    let fixes = match (&at_once, kind) {
-        (_, k) if k != "concurrency" => Vec::new(),
-        (a, _) => crate::pool::fixes(records, a.as_ref(), profile.peak_in_flight),
+    // queued for the client's pool: whether more at once got more done,
+    // and a larger pool than the run before's did
+    let judged = (kind == "concurrency").then(|| {
+        let now_ms = crate::run::compared_ms(header, records).unwrap_or(profile.wall_ms);
+        crate::pool::judged(
+            at_once.as_ref(),
+            profile.peak_in_flight,
+            now_ms,
+            header.pool_before.as_ref(),
+        )
+    });
+    let fixes = match judged {
+        Some(crate::pool::Judged::Offer) => {
+            crate::pool::fixes(records, at_once.as_ref(), profile.peak_in_flight)
+        }
+        _ => Vec::new(),
     };
-    if let Some(a) = at_once.as_ref().filter(|_| kind == "concurrency") {
+    if let Some(crate::pool::Judged::Store { at_once: was, ms }) = judged {
+        phrases.push(p(
+            "limit.atOnce.store",
+            &[
+                ("was", was.to_string()),
+                ("n", profile.peak_in_flight.to_string()),
+                ("before", time(ms)),
+            ],
+        ));
+    } else if let Some(a) = at_once.as_ref().filter(|_| kind == "concurrency") {
         // 16, 4.5: a tenth only under ten
         let at = |v: Option<f64>| match v.unwrap_or(0.0) {
             v if v >= 10.0 => sonde_fmt::count(v.round() as u64),

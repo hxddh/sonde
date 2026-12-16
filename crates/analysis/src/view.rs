@@ -283,6 +283,8 @@ impl Analysis {
         );
         // its time the program's, as the run before's and its head line's
         run.of_header(header, records);
+        // what its pool was offered: its program's next run is judged by it
+        run.pool = crate::pool::tried(self.limit.as_ref(), &self.observations);
         crate::fixloop::since_last(dir, path, header, records, run, prices, named)
     }
 

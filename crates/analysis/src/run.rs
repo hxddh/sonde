@@ -93,6 +93,12 @@ pub struct RunHeader {
     /// says the same whenever it is read (38.0).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held_findings: Vec<String>,
+    /// What its program's newest run limited by its client's concurrency
+    /// was offered ([`crate::pool::Tried`]), as `sonde run` read it when it
+    /// began: a larger pool that made the run no faster is the store's
+    /// limit, and a pool said not to help is held so (39.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_before: Option<crate::pool::Tried>,
     /// The run did not end whole: a recording is written so as it begins
     /// and [`finish`]ed without it, so one sonde was stopped in (killed, its
     /// machine down) keeps it, as does one that lost requests (a full
@@ -190,6 +196,7 @@ impl RunHeader {
             program_start: None,
             program_ms: None,
             held_findings: Vec::new(),
+            pool_before: None,
             incomplete: false,
         }
     }

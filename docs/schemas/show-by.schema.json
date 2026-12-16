@@ -255,6 +255,26 @@
             "type": "string"
           }
         },
+        "poolBefore": {
+          "type": "object",
+          "description": "What its program's newest run limited by its client's concurrency was offered, as `sonde run` read it when it began (39.0): `atOnce` (its most at once), `ms` (its time as runs are compared) and `offered` (true: a larger pool, `obs.pool`; false: more at once said not to help). A larger pool than that made no faster is the store's limit (`limit.fixes` absent); one said not to help is held so. Absent when none.",
+          "properties": {
+            "atOnce": {
+              "type": "integer"
+            },
+            "ms": {
+              "type": "number"
+            },
+            "offered": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "atOnce",
+            "ms",
+            "offered"
+          ]
+        },
         "incomplete": {
           "type": "boolean",
           "description": "True: the run did not end whole: sonde was stopped as it recorded it (killed; `show` or `runs` finds and finishes such a run) or requests were not written (a full disk). It is never the run another is compared with, nor a baseline (39.0). Absent otherwise."

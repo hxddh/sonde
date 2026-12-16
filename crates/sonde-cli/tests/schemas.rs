@@ -429,6 +429,26 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
         "timed: a run is held to what its program's run before found of its timing alone; fixloop.rs's hysteresis test holds it",
     ),
     (
+        "show-by",
+        "/$defs/runHeader/properties/poolBefore",
+        "timed: a run queued for its client's pool is judged by the run before's; `show`'s holds it, and fixloop.rs's store-limit test",
+    ),
+    (
+        "show-by",
+        "/$defs/runHeader/properties/poolBefore/properties/atOnce",
+        "timed: as `poolBefore`",
+    ),
+    (
+        "show-by",
+        "/$defs/runHeader/properties/poolBefore/properties/ms",
+        "timed: as `poolBefore`",
+    ),
+    (
+        "show-by",
+        "/$defs/runHeader/properties/poolBefore/properties/offered",
+        "timed: as `poolBefore`",
+    ),
+    (
         "check",
         "/properties/check/properties/near",
         "timed: a loop near its threshold is the run's timing; fixloop.rs's hysteresis test holds it",
@@ -1093,12 +1113,20 @@ async fn every_json_output_is_as_its_schema_says() {
     for (name, rises) in [("rises.sonde", true), ("flat.sonde", false)] {
         use reqlog::Sink;
         let path = b.path(name);
-        let header = sonde_analysis::run::RunHeader::new(
+        let mut header = sonde_analysis::run::RunHeader::new(
             "adhoc",
             "http://127.0.0.1:9",
             "us-east-1",
             Some("python3 etl.py".into()),
         );
+        // the run before's, said not to help (39.0): held so
+        if !rises {
+            header.pool_before = Some(sonde_analysis::pool::Tried {
+                at_once: 16,
+                ms: 4000.0,
+                offered: false,
+            });
+        }
         let t0 = chrono::Utc::now();
         let w = sonde_analysis::run::RunWriter::create(&path, &header).unwrap();
         let (mut at, mut id) = (0.0, 0u64);
@@ -1133,10 +1161,16 @@ async fn every_json_output_is_as_its_schema_says() {
         w.flush().unwrap();
         drop(w);
         let shown = b
-            .json(&["show", path.to_str().unwrap(), "-f", "json"], 0)
+            .json(&["show", path.to_str().unwrap(), "--all", "-f", "json"], 0)
             .await;
         let limit = &shown["limit"];
         assert_eq!(limit["kind"], "concurrency", "{limit}");
+        assert_eq!(
+            shown["run"]["poolBefore"].is_object(),
+            !rises,
+            "{}",
+            shown["run"]
+        );
         if rises {
             assert_eq!(limit["atOnce"]["reading"], "rises", "{limit}");
             assert_eq!(limit["fixes"][0]["sdk"], "python", "{limit}");

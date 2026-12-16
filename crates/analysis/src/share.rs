@@ -732,6 +732,7 @@ mod tests {
                 program_start: None,
                 program_ms: None,
                 held_findings: Vec::new(),
+                pool_before: None,
                 incomplete: false,
             },
             records: vec![],

@@ -836,9 +836,15 @@ pub(super) fn since_named(
 /// recorded (`header`, written to `out` when named) had in its newest run
 /// ([`sonde_analysis::fixloop::Program::timed`]): kept where its runs are
 /// compared, the data directory's runs folder, else `out`'s.
-pub(super) fn held_of(s: &Sonde, header: &RunHeader, out: Option<&Path>) -> Vec<String> {
+/// What the program's run before found of its timing alone, and what its
+/// pool was offered ([`RunHeader::held_findings`], [`RunHeader::pool_before`]).
+pub(super) fn held_of(
+    s: &Sonde,
+    header: &RunHeader,
+    out: Option<&Path>,
+) -> (Vec<String>, Option<sonde_analysis::pool::Tried>) {
     let Some(key) = sonde_analysis::program::key_of(header) else {
-        return Vec::new();
+        return Default::default();
     };
     let folders = [
         Some(s.paths().runs()),
@@ -848,7 +854,12 @@ pub(super) fn held_of(s: &Sonde, header: &RunHeader, out: Option<&Path>) -> Vec<
         .into_iter()
         .flatten()
         .find_map(|d| sonde_analysis::fixloop::read(&d).remove(&key))
-        .map(|p| p.timed)
+        .map(|p| {
+            // the newest of its runs that queued for its pool: one between
+            // that read otherwise lets go of nothing
+            let pool = p.recent.iter().rev().find_map(|r| r.pool.clone());
+            (p.timed, pool)
+        })
         .unwrap_or_default()
 }
 

@@ -96,7 +96,7 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 |---|---|---|
 | 0 | `better` | a finding fixed, or less with fewer requests, or the time down clearly past the noise; nothing worse |
 | 1 | `worse` | a finding (or kind of failure) new, or more with more requests, or the time up clearly past the noise |
-| 3 | `same` | neither |
+| 3 | `same` | neither (`obs.pool` new or fixed is neither: the time says whether a larger pool worked) |
 | 5 | `unclear` | a first run; another program's run named; the command or workload changed; nothing recorded; the time past the noise but not clearly ([how](#time-and-noise)). The next line says why. |
 | 6 | | the command failed: `verdict: none, the program failed (exit N); sonde exits 6`; its status is `run.exitCode` |
 
@@ -479,7 +479,10 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 - `obs.connections`: not after 30 s idle (it may have closed); not of a run recorded before 34.6.0, nor an import.
 - `obs.pool` (38.0): of the run's timing alone, `nearThreshold` always: `check` fails no run for it. Its saving,
   `modelled`, is half the time the pool was full when more at once got more done (were the store to keep up with
-  twice as many); otherwise not known (0, said so). Its fix is `limit.fixes`'.
+  twice as many); otherwise not known (0, said so). Its fix is `limit.fixes`'. Judged against the program's run
+  before (`run.poolBefore`, 39.0): a larger pool than its that made the run no faster by a tenth is the store's limit,
+  said so, with no larger pool; a run before that read more at once not to help is held so until a run reads that it
+  does.
 - `obs.checksum`: uploads only (`PutObject`, `UploadPart`, `CompleteMultipartUpload`, a POST); refused is a 501, or a 400 about the checksum; the SDK adds one unasked from boto3 1.36, Java 2.30,
   Go v2 and JS v3 of 2025 (by its user agent).
 
@@ -519,9 +522,10 @@ bytes, transfer, throttled, other failures.
 - `concurrency` (38.0) says whether more at once got more done (`limit.atOnce`, the app's *More at once, more
   done?* read over 6+ slices): `rises` (a larger pool should finish sooner), `flat` (from about `from` at once
   requests held near `rate` a second: the store or the network, no fix), `narrow` (about as many throughout: too
-  little change to tell). Unless `flat`, `limit.fixes` give a pool twice the most at once, a diagnosis of its own too
-  (`obs.pool`): DuckDB's
-  `http_client_pool_capacity` and `async_threads` (`threads` before 2.0) for DuckDB's requests, else boto3's
+  little change to tell). Unless `flat` (or the run before says otherwise: `obs.pool`), `limit.fixes` give a pool
+  twice the most at once, a diagnosis of its own too (`obs.pool`): DuckDB's
+  `http_client_pool_capacity` (and `async_threads` only where its default, 4 × cores, is lower; `threads` before 2.0)
+  for DuckDB's requests, else boto3's
   `max_pool_connections`, Java's `maxConcurrency`, JS's `maxSockets`, Go's `MaxIdleConnsPerHost`, the run's SDK first.
 - Under half the time with another within a tenth: both, `no one limit`.
 - Timed to the second (an import) or no time accounted for: it cannot tell.

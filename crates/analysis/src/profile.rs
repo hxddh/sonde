@@ -2998,6 +2998,10 @@ pub struct Run {
     /// header: of [`Run::program_ms`], none without one, or when its times
     /// are not known.
     pub parts: Option<crate::depth::Parts>,
+    /// Limited by its client's concurrency, what it was offered
+    /// ([`crate::pool::tried`]): kept with its program for its next run.
+    /// Set by [`crate::view::Analysis::since`] alone.
+    pub pool: Option<crate::pool::Tried>,
 }
 
 impl Run {
@@ -3139,6 +3143,7 @@ impl Run {
             checksums: checksums_sent(records),
             aws: None,
             parts: None,
+            pool: None,
         }
     }
 
