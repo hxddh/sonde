@@ -29,7 +29,7 @@ pub struct RunArgs {
     /// program started elsewhere, print each request, and stop at Ctrl-C.
     #[arg(long, value_name = "ADDR", num_args = 0..=1,
           default_missing_value = "127.0.0.1:9000",
-          conflicts_with_all = ["trial", "faults", "name", "no_callers"])]
+          conflicts_with_all = ["trial", "name", "no_callers"])]
     listen: Option<SocketAddr>,
     /// With --listen: take requests from other machines too (any Host).
     /// Anyone who has the keys sonde prints can then use the endpoint's
@@ -43,25 +43,25 @@ pub struct RunArgs {
     /// says its line. Also `[record] name-callers = false` in sonde.toml.
     #[arg(long)]
     no_callers: bool,
-    /// Then run the command again under faults chosen from what it did (a
-    /// 503 on each request's first attempt, a skewed clock if it signs, a
-    /// lost answer on each write, a failed completion if it uploads in
-    /// parts, a body cut short or a late first byte if it downloads, a lost
-    /// race if it commits on a condition, a stale listing if it lists what it
-    /// wrote), and say whether it survived each. The command runs several times, so give each run a place of
-    /// its own: `{trial}` in the command is replaced by `clean`, then by
-    /// each scenario's name, and the variable SONDE_TRIAL is set to the same
-    /// (`-- python etl.py s3://scratch/etl-{trial}/`). A program that writes
-    /// with neither is warned: every run writes where the first run wrote.
-    #[arg(long)]
-    trial: bool,
-    /// A fault scenario to try by name (repeatable): slowdown, error, skew,
-    /// lost-answer, fail-complete, complete-500, cut-body, slow-first-byte,
-    /// lost-race, stale-list, slow, s3-limits, or one of sonde.toml's. `slowdown:3` and `error:3` fail each request's
-    /// first three attempts rather than its first (1 to 5).
-    /// `{trial}` and SONDE_TRIAL are as with --trial.
-    #[arg(long = "fault", value_name = "SCENARIO")]
-    faults: Vec<String>,
+    /// Then run the command again under faults, and say whether it survived
+    /// each. `--trial` alone: the faults chosen from what it did (a 503 on
+    /// each request's first attempt, a skewed clock if it signs, a lost
+    /// answer on each write, a failed completion if it uploads in parts, a
+    /// body cut short or a late first byte if it downloads, a lost race if
+    /// it commits on a condition, a stale listing if it lists what it
+    /// wrote), or sonde.toml's scenarios. `--trial=S,…` tries those by name:
+    /// slowdown, error, skew, lost-answer, fail-complete, complete-500,
+    /// cut-body, slow-first-byte, lost-race, stale-list, slow, s3-limits, or
+    /// one of sonde.toml's; `slowdown:3` and `error:3` fail each request's
+    /// first three attempts rather than its first (1 to 5). The command runs
+    /// several times, so give each run a place of its own: `{trial}` in the
+    /// command is replaced by `clean`, then by each scenario's name, and the
+    /// variable SONDE_TRIAL is set to the same (`-- python etl.py
+    /// s3://scratch/etl-{trial}/`). A program that writes with neither is
+    /// warned: every run writes where the first run wrote.
+    #[arg(long, value_name = "SCENARIO,…", num_args = 0..=1, require_equals = true,
+          value_delimiter = ',', default_missing_value = "")]
+    trial: Option<Vec<String>>,
     /// The program's name: its runs, baseline and trial verdicts go by it
     /// (default: sonde.toml's `[program] name` for the program it `runs`,
     /// else what the command runs: `etl` for `python3 etl.py 5`).
@@ -71,17 +71,17 @@ pub struct RunArgs {
     #[arg(long, requires = "out")]
     force: bool,
     /// Exit with the verdict against the program's run before, not the
-    /// command's status: 0 better, 1 worse, 3 the same, 5 not told (a first
+    /// command's status: 0 better, 1 worse, 3 the same, 5 unclear (a first
     /// run; the command or workload changed; nothing recorded; a finding
     /// fixed but the time up past the noise: the next line says why), 6 the
-    /// command failed.
-    #[arg(long, conflicts_with_all = ["trial", "faults", "listen"])]
+    /// program failed.
+    #[arg(long, conflicts_with_all = ["trial", "listen"])]
     verdict: bool,
     /// The run this one is compared with (its verdict, `since`): a run's
     /// file, or a name in the runs folder. Default: the program's newest run
     /// before it, recorded in the same folder. `show`'s `verify` names the
     /// run it is of.
-    #[arg(long, value_name = "RUN", conflicts_with_all = ["trial", "faults", "listen"])]
+    #[arg(long, value_name = "RUN", conflicts_with_all = ["trial", "listen"])]
     since: Option<PathBuf>,
     /// The command, after `--` (none with --demo: the tour; none with --listen).
     #[arg(
@@ -452,7 +452,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     }
     // `--demo` alone: the tour
     if a.demo && a.command.is_empty() {
-        if a.trial || !a.faults.is_empty() || a.name.is_some() {
+        if a.trial.is_some() || a.name.is_some() {
             return Err(super::usage_hint(
                 "the tour is not tried or named: give a command after -- (`sonde run --demo --trial -- python etl.py`)",
                 "`sonde run --demo --trial -- <command>`",
@@ -468,7 +468,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     let same = |a: &sonde_proxy::fault::Scenario, b: &sonde_proxy::fault::Scenario| {
         a.name == b.name && sonde_proxy::fault::pressed(a) == sonde_proxy::fault::pressed(b)
     };
-    for name in &a.faults {
+    for name in a.trial.iter().flatten().filter(|n| !n.is_empty()) {
         let scenario = named_scenario(name, &project.scenarios)?;
         // named twice, run once: the second run would write over the first
         if !asked.iter().any(|s| same(s, &scenario)) {
@@ -483,7 +483,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         .map(|n| n.trim().to_string())
         .filter(|n| !n.is_empty())
         .or_else(|| project.file.program.name_for(&command));
-    let trying = a.trial || !asked.is_empty();
+    let trying = a.trial.is_some();
     let ctx = RunCtx {
         trying,
         name,
@@ -661,12 +661,9 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     let again: Vec<String> = trials
         .iter()
         .filter(|t| matches!(t.standing, Standing::Broke | Standing::Degraded))
-        .map(|t| {
-            let name = match t.times {
-                Some(n) => format!("{}:{n}", t.scenario),
-                None => t.scenario.clone(),
-            };
-            format!("--fault {}", sonde_analysis::program::shell_join(&[name]))
+        .map(|t| match t.times {
+            Some(n) => format!("{}:{n}", t.scenario),
+            None => t.scenario.clone(),
         })
         .collect();
     if !again.is_empty() {
@@ -690,7 +687,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         // as every command says its next step (`next: …`)
         let command = format!(
             "sonde run {store}{name}{} -- {}",
-            again.join(" "),
+            trial_arg(&again),
             sonde_analysis::program::shell_join(&a.command)
         );
         eprintln!(
@@ -759,6 +756,14 @@ pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool, width: usize) -
     )
 }
 
+/// The scenarios named, as `run` takes them: `--trial=slowdown:3,cut-body`.
+pub(super) fn trial_arg(scenarios: &[String]) -> String {
+    format!(
+        "--trial={}",
+        sonde_analysis::program::shell_join(&[scenarios.join(",")])
+    )
+}
+
 fn named_scenario(
     name: &str,
     project: &[sonde_proxy::fault::Scenario],
@@ -767,7 +772,7 @@ fn named_scenario(
         return Ok(s.clone());
     }
     let asked = sonde_proxy::fault::scenario_asked(name)
-        .map_err(|e| super::usage(format!("--fault {e}")))?;
+        .map_err(|e| super::usage(format!("--trial={e}")))?;
     asked.ok_or_else(|| {
         let known: Vec<String> = sonde_proxy::fault::scenarios()
             .iter()
@@ -776,10 +781,10 @@ fn named_scenario(
             .collect();
         super::usage_hint(
             format!(
-                "--fault {name}: no such scenario. The scenarios:\n{}",
+                "--trial={name}: no such scenario. The scenarios:\n{}",
                 known.join("\n")
             ),
-            "--fault NAME, a scenario the message lists (`sonde run --trial` tries them all)",
+            "--trial=NAME, a scenario the message lists (`--trial` alone tries those chosen from what the program did)",
         )
     })
 }

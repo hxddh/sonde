@@ -11,14 +11,11 @@ use sonde_core::Sonde;
 
 #[derive(Args)]
 pub struct ShareArgs {
-    /// The run (default: the newest). Two: the run before and the run
-    /// after, compared.
-    #[arg(num_args = 0..=2)]
+    /// The run (default: as `show` takes it). Two: the run before and the run
+    /// after, compared; the run before as `sonde check --baseline` takes
+    /// one (a run, `auto` for the program's baseline, or an https URL).
+    #[arg(num_args = 0..=2, value_name = "[BEFORE] RUN")]
     files: Vec<PathBuf>,
-    /// The run to compare it with, as `sonde check` takes one (a run,
-    /// `auto` for its program's baseline, or an https URL).
-    #[arg(long, value_name = "FILE|auto|URL")]
-    baseline: Option<String>,
     /// The file to write (default: `<run>.html` here).
     #[arg(long, short = 'o')]
     out: Option<PathBuf>,
@@ -31,23 +28,23 @@ pub struct ShareArgs {
     redact: bool,
 }
 
-/// The run a page is compared with: the first of two, or --baseline.
+/// The run a page is compared with: the first of two (a run, `auto` or
+/// a URL).
 async fn baseline_of(
     s: &Arc<Sonde>,
     a: &ShareArgs,
     file: &std::path::Path,
 ) -> anyhow::Result<Option<(PathBuf, Option<tempfile::TempPath>)>> {
-    let asked = match (a.files.as_slice(), &a.baseline) {
-        ([before, _], _) => return Ok(Some((super::runs::resolve(s, before), None))),
-        (_, Some(b)) => b.as_str(),
+    let asked = match a.files.as_slice() {
+        [before, _] => before.to_string_lossy(),
         _ => return Ok(None),
     };
     if asked.starts_with("https://") || asked.starts_with("http://") {
-        let t = super::check::fetch_baseline(asked).await?;
+        let t = super::check::fetch_baseline(&asked).await?;
         return Ok(Some((t.to_path_buf(), Some(t))));
     }
     if asked != "auto" {
-        return Ok(Some((super::runs::resolve(s, &PathBuf::from(asked)), None)));
+        return Ok(Some((super::runs::resolve(s, &a.files[0]), None)));
     }
     let dir = s.paths().runs();
     let key = sonde_analysis::run::read_header(file)
@@ -112,12 +109,6 @@ fn scrub_url(header: &mut sonde_analysis::run::RunHeader) {
 }
 
 pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
-    if a.files.len() == 2 && a.baseline.is_some() {
-        return Err(super::usage_hint(
-            "two runs, or --baseline: not both",
-            "`sonde share BEFORE AFTER`, or `sonde share RUN --baseline BEFORE`",
-        ));
-    }
     let file = match a.files.last() {
         Some(f) => super::runs::resolve(s, f),
         None => super::record::which_run(s, super::record::project_name().as_deref())?.0,

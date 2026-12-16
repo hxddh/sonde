@@ -148,7 +148,7 @@ fn diagnosis_full(
     // (marked as the diagnosis is: a warning among its findings)
     out[0] = format!("{} {}", marked(d.level == "warn", color), head.text);
     // the run replayed without its requests, under its saving
-    if let Some(line) = replayed(d.simulated.as_ref(), a) {
+    if let Some(line) = replayed(d.simulated.as_ref(), Some(d.saves_ms), a) {
         let at = out
             .iter()
             .position(|l| l.contains("saving: "))
@@ -161,8 +161,13 @@ fn diagnosis_full(
 /// The run replayed without some requests ([`sonde_analysis::depth::Range`]
 /// of the time it saves), as the run's time it would take: `replayed
 /// without them: the run in 4.2 s–4.9 s, not 6.1 s (modelled)`. None when
-/// it is not known, or under a millisecond.
-pub(super) fn replayed(r: Option<&sonde_analysis::depth::Range>, a: &Analysis) -> Option<String> {
+/// it is not known, under a millisecond, or the run's time less the saving
+/// said above it (`saved`) as it would be written: no line says it twice.
+pub(super) fn replayed(
+    r: Option<&sonde_analysis::depth::Range>,
+    saved: Option<f64>,
+    a: &Analysis,
+) -> Option<String> {
     let r = r.filter(|r| r.high >= 1.0)?;
     let wall = a
         .time
@@ -170,6 +175,12 @@ pub(super) fn replayed(r: Option<&sonde_analysis::depth::Range>, a: &Analysis) -
         .map_or(a.summary.wall_ms(), |t| t.wall_ms)
         .max(a.profile.waiting_ms);
     let after = |saved: f64| ms_text((wall - saved).max(0.0));
+    if let Some(saved) = saved
+        && after(r.high) == after(saved)
+        && after(r.low) == after(saved)
+    {
+        return None;
+    }
     Some(
         sonde_analysis::phrase::p(
             "sim.run",
@@ -588,8 +599,14 @@ pub(super) fn since_lines(
         out.push(paint(&format!("  {}", sdk_line(d)), "33", color));
     }
     out.push(format!("  {}", figures_line(c)));
-    // what the fixes were predicted to save, against what was measured
-    if let Some(k) = c.calibration.as_ref().filter(|k| !k.text.is_empty()) {
+    // what the fixes were predicted to save, against what was measured;
+    // not on one run before, whose noise is not known yet (`provisional`:
+    // JSON keeps it), where it read as the model being off
+    if let Some(k) = c
+        .calibration
+        .as_ref()
+        .filter(|k| !k.text.is_empty() && !k.provisional)
+    {
         out.push(paint(&format!("  {}", k.text), "2", color));
     }
     if let Some(l) = &c.left {

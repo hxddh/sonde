@@ -1,20 +1,7 @@
 //! `sonde`: headless diagnosis for scripts and CI.
 //!
-//! Exit codes (also in docs/cli.md):
-//!
-//! | code | meaning |
-//! |---|---|
-//! | 0 | done, nothing to report |
-//! | 1 | a probe failed (a guarantee broke), or the check found a problem |
-//! | 2 | probes behaved differently from AWS (no failure), a replay answered differently |
-//! | 3 | `run --verdict`: the same as the program's run before (0 better, 1 worse) |
-//! | 4 | findings worth attention (stale uploads, a missing lifecycle rule) |
-//! | 5 | `run --verdict`: not told against the program's run before |
-//! | 6 | `run --verdict`: no verdict, the program failed (its status is `run.exitCode`) |
-//! | 64 | usage error |
-//! | 65 | a run (or another file given to read) is not what it should be |
-//! | 70 | the operation failed (connection, credentials, permissions) |
-//! | 77 | refused by sonde before anything was changed (an endpoint it protects, a `--yes` with no dry run to confirm or whose bucket changed since) |
+//! Exit codes: docs/cli.md#exit-codes, the one place they are written out
+//! (agents.md and SKILL.md quote its rows for `run`, `show` and `check`).
 
 // std's, but a closed pipe ends the output, not the command: `sonde check |
 // head` keeps check's exit code ([`output::Stdout`]); and a key's control
@@ -207,7 +194,7 @@ fn grouped(cmd: clap::Command) -> clap::Command {
         }
     }
     help.push_str(
-        "\nFor coding agents: sonde run --demo -o r.sonde -- <command>, then sonde show r.sonde -f json;\nmake every member's fix of diagnoses[0] at its at[], then run its verify\n(the fields and exit codes: https://github.com/hxddh/sonde/blob/main/docs/agents.md)\n",
+        "\nFor coding agents: sonde run -e demo -o r.sonde -- <command>, then sonde show r.sonde -f json;\nmake every member's fix of diagnoses[0] at its at[], then run its verify\n(the fields and exit codes: https://github.com/hxddh/sonde/blob/main/docs/agents.md)\n",
     );
     help.push_str("\nOptions:\n{options}");
     scoped(cmd.help_template(help))

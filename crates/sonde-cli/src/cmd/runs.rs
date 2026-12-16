@@ -281,7 +281,7 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
             }
             if all.is_empty() {
                 eprintln!(
-                    "no runs yet: `sonde run --demo` for a tour, `sonde run --demo -- <command>` for your program (`-e NAME` or `--url URL` on your store)"
+                    "no runs yet: `sonde run --demo` for a tour, `sonde run -e demo -- <command>` for your program (`-e NAME` or `--url URL` on your store)"
                 );
                 return Ok(0);
             }

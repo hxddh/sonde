@@ -631,6 +631,10 @@ pub(super) fn print_summary_of(
     };
     let s = &a.summary;
     let p = &a.profile;
+    // where its time went, unless what limits the run is the program's own
+    // work: its line says that share and time already (38.0 said it twice)
+    let limit_is_program = a.limit.as_ref().is_some_and(|l| l.kind == "program");
+    let time = a.time.as_ref().filter(|_| !limit_is_program);
     // operations said when they are not the requests again (nor nearly)
     let mut head = output::count(s.requests as usize, "request");
     if a.episodes.len() * 100 < s.requests as usize * 99 {
@@ -653,12 +657,12 @@ pub(super) fn print_summary_of(
     // no program's time (an import, a replay): the requests' span, named
     // once, here; every share of the run is said of it (the time account
     // names it itself)
-    if s.program_ms.is_none() && a.time.is_none() {
+    if s.program_ms.is_none() && time.is_none() {
         head.push_str(" (first request to last)");
     }
     // (spread over whole seconds by sonde, waiting would be sonde's guess)
     // (the time account below says it, when there is one)
-    if p.waiting_ms > 0.0 && !header.whole_seconds && a.time.is_none() {
+    if p.waiting_ms > 0.0 && !header.whole_seconds && time.is_none() {
         head.push_str(&format!(", waiting {}", output::duration(p.waiting_ms)));
     }
     // (under a cent the table's shares say it)
@@ -721,7 +725,14 @@ pub(super) fn print_summary_of(
     // what limits it, first: the one thing most of its time went to (a run
     // timed to the second says why it cannot tell on its time line, below)
     if let Some(l) = a.limit.as_ref().filter(|l| l.why != Some("untimed")) {
-        say(format!("  {}", paint(&l.text, "1", color)));
+        // (the demo store's caveat goes with the time line, or here without it)
+        let caveat = match (&a.time, time) {
+            (Some(t), None) if t.indicative => {
+                sonde_analysis::phrase::p("time.indicative", &[]).en()
+            }
+            _ => String::new(),
+        };
+        say(format!("  {}{caveat}", paint(&l.text, "1", color)));
     }
     // a run again, against the program's run before: what changed
     let changes = (says == Says::Changes)
@@ -732,7 +743,7 @@ pub(super) fn print_summary_of(
         say(format!("  {line}"));
     }
     // where its time went: the program's own, the round trips, the bytes
-    if let Some(t) = &a.time {
+    if let Some(t) = time {
         say(format!("  {}", t.text));
     }
     if says == Says::Plan {
@@ -781,7 +792,7 @@ pub(super) fn print_summary_of(
         .count();
     if let Some(w) = a.what_if.as_ref().filter(|_| saving > 1) {
         say(paint(&w.line(a.month.as_ref()), "32", color));
-        if let Some(line) = super::fixloop::replayed(w.simulated.as_ref(), a) {
+        if let Some(line) = super::fixloop::replayed(w.simulated.as_ref(), w.waiting_ms.map(|(was, now)| was - now), a) {
             say(paint(&format!("  {line}"), "2", color));
         }
     }
@@ -1150,11 +1161,11 @@ pub fn which_run_of(
         (Some(n), None, ..) => Err(super::usage_as(
             "no-run",
             format!(
-                "no run of program `{n}` ([program] name in sonde.toml) in {}: record one with `sonde run -e NAME -- <command>` (`--demo` for the built-in store), or name the run",
+                "no run of program `{n}` ([program] name in sonde.toml) in {}: record one with `sonde run -e NAME -- <command>` (`-e demo` for the built-in store), or name the run",
                 dir.display()
             ),
             Some(
-                "record one with `sonde run --demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours), or name a run (`sonde runs` lists them)",
+                "record one with `sonde run -e demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours), or name a run (`sonde runs` lists them)",
             ),
         )),
         (None, _, Some((_, p, key)), _) => Ok((
@@ -1172,20 +1183,20 @@ pub fn which_run_of(
         (None, _, None, Some((_, _, key))) => Err(super::usage_as(
             "no-run",
             format!(
-                "no run recorded in this folder (the newest, of program `{key}`, was recorded in another): name the run (`sonde runs` lists them), or record one here with `sonde run -e NAME -- <command>` (`--demo` for the built-in store)"
+                "no run recorded in this folder (the newest, of program `{key}`, was recorded in another): name the run (`sonde runs` lists them), or record one here with `sonde run -e NAME -- <command>` (`-e demo` for the built-in store)"
             ),
             Some(
-                "record one with `sonde run --demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours), or name a run (`sonde runs` lists them)",
+                "record one with `sonde run -e demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours), or name a run (`sonde runs` lists them)",
             ),
         )),
         (None, _, None, None) => Err(super::usage_as(
             "no-run",
             format!(
-                "no recorded runs in {} yet: record one with `sonde run -e NAME -- <command>` (`--demo` for the built-in store)",
+                "no recorded runs in {} yet: record one with `sonde run -e NAME -- <command>` (`-e demo` for the built-in store)",
                 dir.display()
             ),
             Some(
-                "record one with `sonde run --demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours), or name a run (`sonde runs` lists them)",
+                "record one with `sonde run -e demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours), or name a run (`sonde runs` lists them)",
             ),
         )),
     }

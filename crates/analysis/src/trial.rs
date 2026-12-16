@@ -2757,7 +2757,7 @@ pub fn retries_skew(sdk: &str) -> bool {
 /// the lost race if it commits on a condition; the stale listing if it
 /// lists what it wrote on a store that may answer so (`url` not AWS's:
 /// AWS S3 lists what was written since 2020, so no program there meets a
-/// stale listing; `--fault stale-list` still tries one).
+/// stale listing; `--trial=stale-list` still tries one).
 pub fn choose(clean: &[Record], url: &str) -> Vec<sonde_proxy::fault::Scenario> {
     let has = |f: &dyn Fn(&Record) -> bool| clean.iter().any(f);
     let mut names = vec!["slowdown", "error"];

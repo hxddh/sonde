@@ -217,7 +217,7 @@ fn the_demo_records_a_run_that_every_command_reads() {
         out.lines()
             .last()
             .unwrap()
-            .starts_with("next: `sonde run --demo -- <command>`"),
+            .starts_with("next: `sonde run -e demo -- <command>`"),
         "{out}"
     );
     let last = out.lines().rev().nth(1).unwrap();
@@ -679,16 +679,19 @@ fn a_shared_page_of_two_runs_is_their_comparison() {
         assert!(doc.starts_with(b"{\"compare\":{\"change\":"));
         assert!(!html.contains("<\\/script") && html.matches("</script>").count() >= 3);
     }
-    // two runs or a baseline, not both
+    // 39.0: the run before is share's first of two (a run, `auto`, a URL);
+    // `--baseline` is gone
     assert_eq!(
-        sonde(
-            t.path(),
-            &["share", &names[0], &names[1], "--baseline", "auto"]
-        )
-        .status
-        .code(),
+        sonde(t.path(), &["share", &names[1], "--baseline", &names[0]])
+            .status
+            .code(),
         Some(64)
     );
+    let o = sonde(
+        t.path(),
+        &["share", "auto", &names[1], "-o", page.to_str().unwrap(), "--force"],
+    );
+    assert!(stderr(&o).contains("no baseline yet"), "{}", stderr(&o));
     // the link a comment ends with is CI's: SONDE_REPORT_URL, which the
     // Action sets (no flag carries it)
     assert_eq!(
@@ -1854,7 +1857,7 @@ fn what_a_command_cannot_do_is_said_with_what_does_it() {
     let o = sonde(t.path(), &["run", "--", "true"]);
     let e = stderr(&o);
     assert!(
-        e.contains("sonde endpoints add") && e.contains("--url URL") && e.contains("--demo"),
+        e.contains("sonde endpoints add") && e.contains("--url URL") && e.contains("-e demo"),
         "{e}"
     );
     // a time on the command line reads as sonde.toml's does (of a run on a
@@ -2077,7 +2080,7 @@ fn with_no_endpoint_a_run_from_a_script_is_refused_and_names_the_stores() {
         .unwrap();
     assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
     let e = stderr(&o);
-    for named in ["--demo", "-e NAME", "--url URL"] {
+    for named in ["-e demo", "-e NAME", "--url URL"] {
         assert!(e.contains(named), "{named}: {e}");
     }
     // a store named: recorded as before
@@ -4715,7 +4718,7 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
             j["verify"],
             // (recorded under allow: a run with a fault takes no-delete by itself)
             format!(
-                "sonde run --url http://127.0.0.1:9/ --policy allow --fault {fault} --data-dir {} -- true",
+                "sonde run --url http://127.0.0.1:9/ --policy allow --trial={fault} --data-dir {} -- true",
                 dir.join("data").display()
             ),
             "{}",
@@ -4733,7 +4736,7 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
     let o = sonde(&dir, &["show", stray.to_str().unwrap(), "-f", "json"]);
     let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
     assert!(
-        !j["verify"].as_str().unwrap_or_default().contains("--fault"),
+        !j["verify"].as_str().unwrap_or_default().contains("--trial"),
         "{}",
         j["verify"]
     );

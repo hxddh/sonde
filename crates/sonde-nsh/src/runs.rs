@@ -527,14 +527,15 @@ fn changed(path: &str) -> String {
 }
 
 /// A run past this size on disk is kept lean: about two hundred
-/// thousand requests (compressed, a file is a tenth of its text).
+/// thousand requests (compressed, a file is about a twentieth of its
+/// text: ~1.9 KB a request live, ~90 B gzipped).
 const LEAN_FROM: u64 = 24 << 20;
 
 fn kept_lean(len: u64, compressed: bool) -> bool {
     len > if compressed {
         LEAN_FROM
     } else {
-        LEAN_FROM * 10
+        LEAN_FROM * 20
     }
 }
 
@@ -4711,7 +4712,7 @@ mod tests {
         assert!(kept_lean(LEAN_FROM + 1, true) && !kept_lean(LEAN_FROM, true));
         assert!(
             !kept_lean(LEAN_FROM * 5, false),
-            "a live file is ten times its compressed size"
+            "a live file is some twenty times its compressed size"
         );
         let lean = RunFile::open_lean(&path).unwrap();
         assert!(lean.records[41].rare().url.is_empty());

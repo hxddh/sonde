@@ -17,8 +17,9 @@ use super::record::*;
 
 #[derive(Args)]
 pub struct ShowArgs {
-    /// A run's file or name (default: the newest run of this folder's
-    /// program, else the newest recorded in this folder).
+    /// A run's file or name (default: the newest run of
+    /// sonde.toml's program, else the newest recorded in this folder; said
+    /// on stderr).
     pub(super) file: Option<PathBuf>,
     /// Only the operations that failed (with --requests, the requests).
     #[arg(long)]
@@ -241,7 +242,13 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             super::runs::recover(s, f);
             super::runs::resolve(s, f)
         }
-        None => which_run(s, project_name().as_deref())?.0,
+        None => {
+            // which run, said as `check` says it (38.0: another program's
+            // run, shown without a word)
+            let (file, why) = which_run(s, project_name().as_deref())?;
+            eprintln!("showing {why}");
+            file
+        }
     };
     // one sonde was stopped in is finished as such ([`sonde_analysis::run::settle`])
     sonde_analysis::run::settle(&file);
@@ -1010,7 +1017,7 @@ pub(super) fn since_missing(
 /// again under the next name (`footer1.sonde`, then `footer2.sonde`). None
 /// for a run that is no program's (an import, a replay).
 /// A trial's run (in the `trials` folder beside its clean run): the clean
-/// run, and the fault as `--fault` names it (`slowdown:3` for one pressed
+/// run, and the fault as `--trial=` names it (`slowdown:3` for one pressed
 /// harder, as its file's name says). Recorded again, it is the clean run's
 /// command under that fault, never a run written into `trials`.
 fn trial_source(file: &Path, header: &sonde_analysis::run::RunHeader) -> Option<(PathBuf, String)> {
@@ -1043,7 +1050,7 @@ fn trial_source(file: &Path, header: &sonde_analysis::run::RunHeader) -> Option<
     clean.is_file().then_some((clean, fault))
 }
 
-/// The scenarios of the run's last trial it did not survive, as `--fault`
+/// The scenarios of the run's last trial it did not survive, as `--trial=`
 /// names them (`slowdown:3` for one asked to press harder): what `verify`
 /// tries again, so a fix of what broke is seen to hold.
 fn faults_to_retry(trials: &[sonde_analysis::trial::Trial]) -> Vec<String> {
@@ -1178,11 +1185,8 @@ pub(super) fn verify_command(
         ));
     }
     // what its trial did not survive, tried again with the run
-    for f in faults {
-        args.push(format!(
-            "--fault {}",
-            sonde_analysis::program::shell_join(std::slice::from_ref(f))
-        ));
+    if !faults.is_empty() {
+        args.push(super::run::trial_arg(faults));
     }
     // the verdict against this run, its exit code the answer (36.0); a
     // trial's runs say theirs as verdicts of their own. Against this run by
