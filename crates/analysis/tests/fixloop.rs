@@ -2622,7 +2622,10 @@ fn a_findings_count_alone_moves_no_verdict() {
     grew.change.as_mut().unwrap().workload_changed = Some("objects 120 → 402, 3.4×".into());
     grew.change.as_mut().unwrap().objects = (120, 402);
     let why = fixloop::unclear_why(&grew).expect("said why");
-    assert!(why.starts_with("the workload grew (objects 120 → 402, 3.4×)"), "{why}");
+    assert!(
+        why.starts_with("the workload grew (objects 120 → 402, 3.4×)"),
+        "{why}"
+    );
 }
 
 /// 37.0: "the run before" was the newest run of the program's name in any

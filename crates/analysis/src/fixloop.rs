@@ -1674,7 +1674,9 @@ pub fn unclear_why(s: &SinceLast) -> Option<String> {
         return None;
     }
     if !c.same_program {
-        return Some("the run before is another program's: two programs' runs are not judged".into());
+        return Some(
+            "the run before is another program's: two programs' runs are not judged".into(),
+        );
     }
     if let Some(why) = c.uncounted(true) {
         return Some(format!(

@@ -314,12 +314,40 @@ pub enum RetriesStopped {
     Attempts,
 }
 
-/// Why the owed failures stopped being sent again, from what became of
-/// each in the order sent (None: sent again; `Some(n)`: given up after `n`
-/// attempts in a row), with the figures its advice says: for a quota, the
-/// failures sent again before it and those not sent after it; for the
-/// attempts, how many.
-fn stopped(outcomes: &mut [(&Record, Option<u32>)]) -> Option<(RetriesStopped, [usize; 2])> {
+/// Why the owed failures stopped being sent again ([`stopped_of_one`]),
+/// read of each client apart (its SDK and retry mode, by its user agent):
+/// that of the client most of the failures given up are of. A program
+/// whose first client retries and whose second does not is no quota run
+/// out (38.0's review), and its advice is the second's: turn retries on.
+fn stopped(outcomes: &[(&Record, Option<u32>)]) -> Option<(RetriesStopped, [usize; 2])> {
+    let mut by_client: BTreeMap<(Option<String>, Option<String>), Vec<(&Record, Option<u32>)>> =
+        BTreeMap::new();
+    for &(r, d) in outcomes {
+        let client = (
+            sonde_proxy::callers::sdk(r),
+            sonde_proxy::callers::retry_mode_of(r),
+        );
+        by_client.entry(client).or_default().push((r, d));
+    }
+    let drops = |o: &[(&Record, Option<u32>)]| o.iter().filter(|(_, d)| d.is_some()).count();
+    // (most given up; of as many, the one whose first is sent first)
+    let mut groups: Vec<_> = by_client.into_values().collect();
+    for g in &mut groups {
+        g.sort_by_key(|(r, _)| (r.time, r.id));
+    }
+    groups
+        .iter_mut()
+        .filter(|g| drops(g) > 0)
+        .min_by_key(|g| (std::cmp::Reverse(drops(g)), (g[0].0.time, g[0].0.id)))
+        .and_then(|g| stopped_of_one(g))
+}
+
+/// Why one client's owed failures stopped being sent again, from what
+/// became of each in the order sent (None: sent again, a failure's first
+/// attempt only; `Some(n)`: given up after `n` attempts in a row), with the
+/// figures its advice says: for a quota, the failures sent again before it
+/// and those not sent after it; for the attempts, how many.
+fn stopped_of_one(outcomes: &mut [(&Record, Option<u32>)]) -> Option<(RetriesStopped, [usize; 2])> {
     outcomes.sort_by_key(|(r, _)| (r.time, r.id));
     let drops: Vec<u32> = outcomes.iter().filter_map(|(_, d)| *d).collect();
     let first = *drops.first()?;
@@ -1088,7 +1116,10 @@ pub fn judge(
                 continue;
             }
             retried += 1;
-            outcomes.push((r, None));
+            // (a failure sent again counts once, not once an attempt)
+            if streak == 1 {
+                outcomes.push((r, None));
+            }
             wait(streak, r, next);
             if lost_answer(r) && is_write(r) && answered(next) {
                 if next.is_error() {
@@ -1313,7 +1344,7 @@ pub fn judge(
     let jitter = (!told.is_empty()).then(|| told.iter().any(|j| *j));
     let jitter_too_short = jitter_too_short && jitter.is_none();
     let retry_mode = retry_mode_in(run);
-    let stopped = stopped(&mut outcomes);
+    let stopped = stopped(&outcomes);
     let retry_after_ms = asked_waits.iter().map(|(a, _)| *a).max();
     // sooner than asked by more than the machine's timing
     let retry_after_early = asked_waits
@@ -3226,6 +3257,57 @@ mod tests {
         assert_eq!(advice.key, "trial.advice.attempts");
         assert_eq!(advice.args["n"].as_ref() as &str, "3");
         assert!(advice.args["setting"].contains("\"max_attempts\": 5"));
+    }
+
+    /// 38.0's review: a quota's advice counted each attempt sent again, not
+    /// each failure; and a program whose first client retries and whose
+    /// second does not read as a quota run out.
+    #[test]
+    fn retries_stopped_count_failures_and_are_read_of_each_client() {
+        let clean: Vec<Record> = (0..10).map(|k| put(k, 0, &format!("k{k}"), 200)).collect();
+        // five writes failed twice each, then made; five after them never
+        // sent again: 5 failures sent again, not 10 attempts
+        let mut run = Vec::new();
+        for k in 0..10u64 {
+            let key = format!("k{k}");
+            let base = 100 + k as i64 * 10;
+            run.push(boto(
+                fault(put(100 + k * 3, base, &key, 503), "slowdown"),
+                "standard",
+            ));
+            if k < 5 {
+                run.push(boto(
+                    fault(put(101 + k * 3, base + 3, &key, 503), "slowdown"),
+                    "standard",
+                ));
+                run.push(boto(put(102 + k * 3, base + 8, &key, 200), "standard"));
+            }
+        }
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(t.retries_stopped, Some(RetriesStopped::Quota));
+        let advice = t.finding.as_ref().and_then(|f| f.advice.clone()).unwrap();
+        assert_eq!(advice.key, "trial.advice.quota");
+        assert_eq!(advice.args["n"].as_ref() as &str, "5");
+        assert_eq!(advice.args["m"].as_ref() as &str, "5");
+
+        // the first five by boto3, sent again; the five after by a client
+        // with no retries (a raw HTTP client on presigned URLs): retries off
+        let mut run = Vec::new();
+        for k in 0..10u64 {
+            let key = format!("k{k}");
+            let base = 100 + k as i64 * 10;
+            let failed = fault(put(100 + k * 2, base, &key, 503), "slowdown");
+            if k < 5 {
+                run.push(boto(failed, "standard"));
+                run.push(boto(put(101 + k * 2, base + 8, &key, 200), "standard"));
+            } else {
+                run.push(failed);
+            }
+        }
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(t.retries_stopped, Some(RetriesStopped::Off));
+        let advice = t.finding.as_ref().and_then(|f| f.advice.clone()).unwrap();
+        assert_ne!(advice.key, "trial.advice.quota");
     }
 
     #[test]
