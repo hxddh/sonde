@@ -35,6 +35,16 @@ export function goneOrBusy(app: App, selector: string): boolean {
   }
 }
 
+/** Whether `selector` is on screen and can be pressed: false, not a throw, while a list is made again and the view
+ * is gone for a frame (a trial's row as its run's History reads the verdicts kept). */
+export function pressable(app: App, selector: string): boolean {
+  try {
+    return app.shows(selector) && app.enabled(selector);
+  } catch {
+    return false;
+  }
+}
+
 const STORE = ["browse", "capacity", "multipart"];
 const SETTINGS = ["settings", "endpoints"];
 const ACTIVITY = ["jobs", "audit"];

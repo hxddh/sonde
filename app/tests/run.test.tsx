@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow } from "./helpers";
+import { elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -656,7 +656,7 @@ test("a run tried under faults: said before it runs, followed on its History as 
   expect(app.shows("text:Waiting")).toBe(false);
   // a finished scenario, pressed: its own run (it is in no list), in Runs, marked as a trial (a row opens once the
   // whole trial has ended and its verdicts are kept)
-  await app.waitUntil(() => app.enabled("id:trial-slowdown"), { timeout: 10000 });
+  await app.waitUntil(() => pressable(app, "id:trial-slowdown"), { timeout: 10000 });
   await app.press("id:trial-slowdown");
   await app.waitFor("id:trial-note", { timeout: 10000 });
   expect(app.shows("text:/^A trial of curl under “The store asks to slow down”/")).toBe(true);
