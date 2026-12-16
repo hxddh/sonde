@@ -25,3 +25,155 @@ pub fn end_tree(pid: u32) -> bool {
         .status()
         .is_ok_and(|s| s.success())
 }
+
+/// A process of its own that ends a program when the process that started
+/// it ends first, whatever ended that (SIGKILL has no handler): it waits on
+/// a pipe from its starter, and the pipe's end with no word on it first is
+/// the starter's end. Told the program ended ([`ProgramGuard::release`]),
+/// it ends with nothing done. `sonde run`'s and the app's Run alike (40.0).
+/// Holds nothing when it could not be started (said nowhere: the run goes
+/// on).
+pub struct ProgramGuard(Option<std::process::Child>);
+
+impl ProgramGuard {
+    /// Made before the program starts, so that a starter killed as soon as
+    /// it did leaves no program unwatched; told which ([`ProgramGuard::watch`]).
+    /// POSIX: a shell's `read` waits, and a `kill` ends it. Windows: started
+    /// by `watch`.
+    pub fn ready() -> Self {
+        #[cfg(unix)]
+        {
+            // (`kill -9 -PGID`: dash's kill takes no `--`)
+            let mut c = std::process::Command::new("/bin/sh");
+            c.arg("-c")
+                .arg("read -r t || exit 0; read -r _ || kill -9 $t 2>/dev/null");
+            Self::spawn(c)
+        }
+        #[cfg(not(unix))]
+        ProgramGuard(None)
+    }
+
+    /// Watches the program `pid` (the process group it leads, `group`).
+    /// Windows: the program `windows` names, run as `<it> guard PID` (the
+    /// CLI's own, `sonde guard`, which ends the program's tree); none with
+    /// none (the app's program ends with its pseudo-console).
+    pub fn watch(&mut self, pid: Option<u32>, group: bool, windows: Option<std::path::PathBuf>) {
+        let Some(pid) = pid else {
+            // nothing to watch: told nothing, it ends
+            if let Some(mut c) = self.0.take() {
+                drop(c.stdin.take());
+                let _ = c.wait();
+            }
+            return;
+        };
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            let _ = windows;
+            let target = if group {
+                format!("-{pid}")
+            } else {
+                pid.to_string()
+            };
+            if let Some(to) = self.0.as_mut().and_then(|c| c.stdin.as_mut()) {
+                let _ = writeln!(to, "{target}");
+            }
+        }
+        #[cfg(windows)]
+        if let Some(via) = windows {
+            let mut c = std::process::Command::new(via);
+            c.arg("guard").arg(pid.to_string());
+            if group {
+                c.arg("--group");
+            }
+            *self = Self::spawn(c);
+        }
+        #[cfg(not(any(unix, windows)))]
+        let _ = (pid, group, windows);
+    }
+
+    fn spawn(mut cmd: std::process::Command) -> Self {
+        cmd.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        // not in the program's group: it outlives what it ends; nor in its
+        // starter's: Ctrl-C at the terminal ended it, and a program that
+        // ignores Ctrl-C then outlived a sonde killed after (39.0)
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(
+            &mut cmd,
+            0x0000_0200 | 0x0800_0000, // CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW
+        );
+        ProgramGuard(cmd.spawn().ok())
+    }
+
+    /// The program ended: the guard is told, and ends with nothing done
+    /// (waited for: a few milliseconds).
+    pub fn release(mut self) {
+        use std::io::Write;
+        if let Some(mut c) = self.0.take() {
+            if let Some(mut to) = c.stdin.take() {
+                let _ = to.write_all(b"x\n");
+            }
+            let _ = c.wait();
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::ProgramGuard;
+
+    fn alive(pid: u32) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    fn gone(pid: u32) -> bool {
+        (0..200).any(|_| {
+            let zombie = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|s| s.contains(") Z "));
+            if !alive(pid) || zombie {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            false
+        })
+    }
+
+    #[test]
+    fn a_guard_told_no_program_ends_nothing() {
+        // its starter gone before the program was named
+        drop(ProgramGuard::ready());
+        let mut guard = ProgramGuard::ready();
+        guard.watch(None, true, None);
+        guard.release();
+    }
+
+    #[test]
+    fn a_released_guard_ends_nothing_and_a_dropped_one_ends_the_program() {
+        use std::os::unix::process::CommandExt;
+        let mut kept = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut guard = ProgramGuard::ready();
+        guard.watch(Some(kept.id()), true, None);
+        guard.release();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(alive(kept.id()), "released: left alone");
+        // its starter gone (the pipe closed with no word on it): ended,
+        // the whole group
+        let mut guard = ProgramGuard::ready();
+        guard.watch(Some(kept.id()), true, None);
+        drop(guard);
+        assert!(gone(kept.id()), "the program outlived its starter");
+        let _ = kept.wait();
+    }
+}

@@ -125,12 +125,17 @@ pub fn spawn(
     cmd.env("TERM", "xterm-256color");
     // line-buffered output, so lines arrive when they are printed
     cmd.env("PYTHONUNBUFFERED", "1");
+    // the app ended, killed even, ends its program too, as `sonde run`'s
+    // (40.0: left running): its terminal's group, which it leads. Windows:
+    // its pseudo-console closes with the app, and with it its programs
+    let mut guard = sonde_core::process::ProgramGuard::ready();
     let mut child = pair.slave.spawn_command(cmd)?;
+    let pid = child.process_id();
+    guard.watch(pid, true, None);
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader()?;
     let writer = pair.master.take_writer()?;
     let killer = child.clone_killer();
-    let pid = child.process_id();
     let (out_tx, out_rx) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
@@ -148,6 +153,7 @@ pub fn spawn(
     let (exit_tx, exit_rx) = oneshot::channel();
     std::thread::spawn(move || {
         let code = child.wait().ok().map(|s| s.exit_code() as i32);
+        guard.release();
         let _ = exit_tx.send(code);
     });
     Ok((
@@ -273,5 +279,62 @@ mod group {
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
         assert!(!alive(), "the program's own process went with it");
+    }
+}
+
+/// The app killed (SIGKILL: no handler, no quit) ends the program its Run
+/// started, as `sonde run`'s guard does (40.0: left running). The program
+/// ignores the hangup its terminal's end sends: the guard ends it.
+#[cfg(all(test, target_os = "linux"))]
+mod guarded {
+    const RECORDER: &str = "SONDE_TEST_RECORDER";
+
+    #[tokio::test]
+    async fn a_program_ends_with_the_app_killed() {
+        // the app: starts the program, then waits to be killed
+        if let Ok(pidfile) = std::env::var(RECORDER) {
+            let command = format!("trap '' HUP INT; sleep 300 & echo $! > {pidfile}; wait");
+            let _running = super::spawn(&command, None, &[], &[], 80, 24).unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("pid");
+        let mut app = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "run::guarded::a_program_ends_with_the_app_killed",
+                "--nocapture",
+            ])
+            .env(RECORDER, &pidfile)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let waited = std::time::Instant::now();
+        let pid = loop {
+            if let Some(p) = std::fs::read_to_string(&pidfile)
+                .ok()
+                .and_then(|p| p.trim().parse::<i32>().ok())
+            {
+                break p;
+            }
+            assert!(waited.elapsed().as_secs() < 30, "the program never started");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        app.kill().unwrap();
+        app.wait().unwrap();
+        let waited = std::time::Instant::now();
+        while std::path::Path::new(&format!("/proc/{pid}")).exists()
+            && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|s| s.contains(") Z "))
+        {
+            assert!(
+                waited.elapsed().as_secs() < 10,
+                "the program outlived the app"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 }
