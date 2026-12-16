@@ -282,19 +282,45 @@ mod group {
     }
 }
 
-/// The app killed (SIGKILL: no handler, no quit) ends the program its Run
-/// started, as `sonde run`'s guard does (40.0: left running). The program
-/// ignores the hangup its terminal's end sends: the guard ends it.
-#[cfg(all(test, target_os = "linux"))]
+/// The app killed (no handler, no quit) ends the program its Run started
+/// (40.0: left running). Linux: the program ignores the hangup its
+/// terminal's end sends, and the guard ends it, as `sonde run`'s does.
+/// Windows: no guard; its pseudo-console closes with the app and ends what
+/// is attached to it (D-677: no Job Object, the workspace has no `unsafe`).
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod guarded {
     const RECORDER: &str = "SONDE_TEST_RECORDER";
 
+    /// A program that would outlive its terminal but for its end: it
+    /// writes its process id to `pid` in its folder.
+    #[cfg(target_os = "linux")]
+    const PROGRAM: &str = "trap '' HUP INT; sleep 300 & echo $! > pid; wait";
+    #[cfg(windows)]
+    const PROGRAM: &str = "powershell -NoProfile -NonInteractive -Command Set-Content -Path pid -Value $PID; Start-Sleep -Seconds 300";
+
+    /// The process `pid` is gone (Linux: a zombie of a dead parent is).
+    #[cfg(target_os = "linux")]
+    fn gone(pid: u32) -> bool {
+        !std::path::Path::new(&format!("/proc/{pid}")).exists()
+            || std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|s| s.contains(") Z "))
+    }
+
+    #[cfg(windows)]
+    fn gone(pid: u32) -> bool {
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .expect("tasklist");
+        !String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+    }
+
     #[tokio::test]
     async fn a_program_ends_with_the_app_killed() {
-        // the app: starts the program, then waits to be killed
-        if let Ok(pidfile) = std::env::var(RECORDER) {
-            let command = format!("trap '' HUP INT; sleep 300 & echo $! > {pidfile}; wait");
-            let _running = super::spawn(&command, None, &[], &[], 80, 24).unwrap();
+        // the app: starts the program in the folder given, then waits to
+        // be killed
+        if let Ok(dir) = std::env::var(RECORDER) {
+            let _running = super::spawn(PROGRAM, Some(dir.as_str()), &[], &[], 80, 24).unwrap();
             tokio::time::sleep(std::time::Duration::from_secs(300)).await;
             return;
         }
@@ -306,7 +332,7 @@ mod guarded {
                 "run::guarded::a_program_ends_with_the_app_killed",
                 "--nocapture",
             ])
-            .env(RECORDER, &pidfile)
+            .env(RECORDER, dir.path())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -314,27 +340,27 @@ mod guarded {
             .unwrap();
         let waited = std::time::Instant::now();
         let pid = loop {
-            if let Some(p) = std::fs::read_to_string(&pidfile)
-                .ok()
-                .and_then(|p| p.trim().parse::<i32>().ok())
-            {
+            // (PowerShell's Set-Content may write a byte-order mark)
+            if let Some(p) = std::fs::read_to_string(&pidfile).ok().and_then(|p| {
+                p.trim_matches(|c: char| !c.is_ascii_digit())
+                    .parse::<u32>()
+                    .ok()
+            }) {
                 break p;
             }
-            assert!(waited.elapsed().as_secs() < 30, "the program never started");
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(waited.elapsed().as_secs() < 60, "the program never started");
+            std::thread::sleep(std::time::Duration::from_millis(100));
         };
+        assert!(!gone(pid), "the program runs");
         app.kill().unwrap();
         app.wait().unwrap();
         let waited = std::time::Instant::now();
-        while std::path::Path::new(&format!("/proc/{pid}")).exists()
-            && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .is_ok_and(|s| s.contains(") Z "))
-        {
+        while !gone(pid) {
             assert!(
-                waited.elapsed().as_secs() < 10,
+                waited.elapsed().as_secs() < 15,
                 "the program outlived the app"
             );
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
 }
