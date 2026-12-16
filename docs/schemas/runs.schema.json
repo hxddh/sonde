@@ -64,6 +64,10 @@
         "type": "integer",
         "description": "How its program exited (128 + a signal; 143 when sonde was sent SIGTERM); absent when not known (a proxy's, a replay's, an import's)."
       },
+      "incomplete": {
+        "type": "boolean",
+        "description": "True: the run did not end whole: sonde was stopped as it recorded it (killed; `show` or `runs` finds and finishes such a run) or requests were not written (a full disk). It is never the run another is compared with, nor a baseline (39.0). Absent otherwise."
+      },
       "unreadable": {
         "type": "string",
         "description": "Display text, not stable: why the file does not read as a run (its first line in the middle that is no record, `line 2: …`); `show` refuses it (exit 65). Absent for a run that reads."

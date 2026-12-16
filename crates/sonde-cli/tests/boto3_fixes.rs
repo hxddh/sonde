@@ -96,10 +96,10 @@ fn a_body_cut_short_is_read_to_its_end_by_the_fix() {
     let bad = format!(
         "{PRELUDE}{put}body = s3.get_object(Bucket=b, Key=k)[\"Body\"].read()\nassert body == data\n"
     );
-    let j = run(t.path(), "cut", &bad, &["--fault", "cut-body"]);
+    let j = run(t.path(), "cut", &bad, &["--trial=cut-body"]);
     assert_eq!(standing(&j), "broke", "{j}");
     let fixed = format!("{PRELUDE}{put}{}\nassert body == data\n", fix(&j, "trial"));
-    let j = run(t.path(), "cut", &fixed, &["--fault", "cut-body"]);
+    let j = run(t.path(), "cut", &fixed, &["--trial=cut-body"]);
     assert_eq!(standing(&j), "survived", "{fixed}\n{j}");
 }
 
@@ -116,11 +116,11 @@ fn a_stalled_first_byte_is_sent_again_by_the_fixs_timeout() {
         t.path(),
         "stall",
         &format!("{PRELUDE}{rest}"),
-        &["--fault", "slow-first-byte"],
+        &["--trial=slow-first-byte"],
     );
     assert_eq!(standing(&j), "degraded", "{j}");
     let fixed = format!("{PRELUDE}{}\n{rest}", fix(&j, "trial"));
-    let j = run(t.path(), "stall", &fixed, &["--fault", "slow-first-byte"]);
+    let j = run(t.path(), "stall", &fixed, &["--trial=slow-first-byte"]);
     assert_eq!(standing(&j), "survived", "{fixed}\n{j}");
     let wall = j["trials"][0]["wallMs"].as_f64().unwrap();
     assert!(wall < 8000.0, "the stall was waited out: {wall} ms");
@@ -140,11 +140,11 @@ fn retries_turned_on_as_the_fix_says_survive_a_slowdown() {
         t.path(),
         "retry",
         &format!("{never}{rest}"),
-        &["--fault", "slowdown"],
+        &["--trial=slowdown"],
     );
     assert_eq!(standing(&j), "broke", "{j}");
     let fixed = format!("import boto3\n{}\nb = \"demo\"\n{rest}", fix(&j, "trial"));
-    let j = run(t.path(), "retry", &fixed, &["--fault", "slowdown"]);
+    let j = run(t.path(), "retry", &fixed, &["--trial=slowdown"]);
     assert_eq!(standing(&j), "survived", "{fixed}\n{j}");
 }
 
@@ -203,7 +203,11 @@ fn a_poll_backs_off_as_the_fix_says_and_is_not_much_later() {
     );
     let j = run(t.path(), "poll", &bad, &[]);
     let before = j["run"]["programMs"].as_f64().unwrap();
-    let fixed = format!("{PRELUDE}{writer}{}\n", fix(&j, "obs.polled"));
+    // (the program's own deadline, which the fix keeps: 39.0)
+    let fixed = format!(
+        "{PRELUDE}{writer}deadline = 30\n{}\n",
+        fix(&j, "obs.polled")
+    );
     let j = run(t.path(), "poll", &fixed, &[]);
     assert!(
         !kinds(&j).contains(&"\"obs.polled\"".into()),

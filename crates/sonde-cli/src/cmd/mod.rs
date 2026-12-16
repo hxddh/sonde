@@ -109,7 +109,7 @@ impl Coded {
         let hint = hint.unwrap_or_else(|| {
             match code {
                 "bad-flag" | "usage" => "`sonde help <command>` lists its flags",
-                "no-such-run" | "no-run" => "`sonde runs` lists the runs; record one with `sonde run --demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours)",
+                "no-such-run" | "no-run" => "`sonde runs` lists the runs; record one with `sonde run -e demo -o r.sonde -- <command>` (the built-in store; `-e NAME` or `--url URL` for yours)",
                 "not-a-run" | "bad-data" => "give a file `sonde run` or `sonde import` wrote",
                 "refused" => "sonde refused before anything was changed: read the message",
                 _ => "read the message: the operation failed (connection, credentials, permissions)",
@@ -277,7 +277,7 @@ pub fn endpoint(s: &Sonde, given: Option<&str>) -> anyhow::Result<String> {
                     "no endpoint {e:?}: `sonde endpoints list` shows the configured ones, --url adds one for this run, `-e demo` is the built-in store"
                 ),
                 Some(
-                    "`sonde endpoints list` shows the configured ones; `--demo` is the built-in store",
+                    "`sonde endpoints list` shows the configured ones; `-e demo` is the built-in store",
                 ),
             ));
         }
@@ -353,7 +353,7 @@ pub async fn endpoint_to_record(s: &Sonde, given: Option<&str>) -> anyhow::Resul
         Err(why) => Err(usage_as(
             "no-endpoint",
             format!(
-                "no endpoint configured, and the AWS default chain: {why}. Add an endpoint with `sonde endpoints add ID URL` (kept in {}), or name one for this run with `--url URL --path-style`; or try sonde with no account on its built-in store: `sonde run --demo`, `-e demo`",
+                "no endpoint configured, and the AWS default chain: {why}. Add an endpoint with `sonde endpoints add ID URL` (kept in {}), or name one for this run with `--url URL --path-style`; or try sonde with no account on its built-in store: `-e demo`",
                 s.paths().config_file().display()
             ),
             Some(NAME_A_STORE),
@@ -363,7 +363,7 @@ pub async fn endpoint_to_record(s: &Sonde, given: Option<&str>) -> anyhow::Resul
 
 /// What a command with no store to talk to is told to give: the ways to
 /// name one.
-pub const NAME_A_STORE: &str = "name the store: `--demo` (the built-in store, no account), `-e NAME` (a configured endpoint: `sonde endpoints add`), or `--url URL` (`--url https://s3.us-east-1.amazonaws.com` for AWS, credentials from its default chain)";
+pub const NAME_A_STORE: &str = "name the store: `-e demo` (the built-in store, no account), `-e NAME` (a configured endpoint: `sonde endpoints add`), or `--url URL` (`--url https://s3.us-east-1.amazonaws.com` for AWS, credentials from its default chain)";
 
 /// The endpoint id a recording with nothing configured goes to
 /// ([`endpoint_to_record`]).

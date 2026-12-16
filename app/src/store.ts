@@ -381,16 +381,14 @@ export function launchFiles(args: string[], cwd: string): string[] {
     .flatMap((a) => (/^file:/i.test(a) ? [pathOf(a)] : /^[a-z][a-z0-9+.-]*:\/\//i.test(a) ? [] : [absolute(a) || !cwd ? a : `${cwd.replace(/[\\/]+$/, "")}${sep}${a}`]));
 }
 
-/** Opens run files dropped on the window; anything else is said to be no run. */
+/** Opens the run files dropped on the window, as the hint over it said (`wouldOpen`): what it said stays closed does,
+ * said once (not each file tried, and each failure a notice of its own). */
 export function openDropped(uris: string[]) {
-  void openPaths(
-    uris.flatMap((uri) => {
-      const path = pathOf(uri);
-      if (/^file:/i.test(uri)) return [path];
-      notify(t("runs.notRun", { name: uri }), { kind: "warning" });
-      return [];
-    }),
-  );
+  const files = uris.filter((u) => /^file:/i.test(u) && OPENS.test(pathOf(u)));
+  const others = uris.length - files.length;
+  if (others > 0 && files.length > 0) notify(t("app.dropSkips", { n: others }), { kind: "warning" });
+  else if (others > 0) notify(t("app.dropNothing"), { kind: "warning" });
+  void openPaths(files.map(pathOf));
 }
 
 /** What opens as a run: a recording, or traffic sonde reads as one (an
@@ -403,22 +401,24 @@ export function wouldOpen(uris: string[]): { opens: number; others: number } {
   return { opens, others: uris.length - opens };
 }
 
-/** Opens run files by path, each read off the interface's thread; anything else is said to be no run. */
+/** Opens run files by path, each read off the interface's thread; those that do not open are said in one notice. */
 export async function openPaths(paths: string[]) {
   let last: string | null = null;
+  const failed: [string, unknown][] = [];
   for (const path of paths) {
-    const name = path.split(/[\\/]/).pop() ?? path;
-    if (!OPENS.test(name)) {
-      notify(t("runs.notRun", { name }), { kind: "warning" });
-      continue;
-    }
+    // read by sonde as File › Open reads it, whatever its name: one way in, and why one does not open said as Open
+    // says it (38.0: "is not a run file" for anything not named .sonde, the reason dropped)
     try {
       last = await api.runs.importPath(path);
     } catch (e) {
-      // a log or JSON that is no traffic sonde reads: said as plainly as any other file
-      if (name.toLowerCase().endsWith(".sonde")) report(e);
-      else notify(t("runs.notRun", { name }), { kind: "warning" });
+      failed.push([path, e]);
     }
+  }
+  // one that did not open: why, as Open says it; several: how many and which, the first one's why with them
+  if (failed.length === 1) report(failed[0][1]);
+  else if (failed.length > 1) {
+    const names = failed.map(([p]) => p.split(/[\\/]/).pop() ?? p);
+    toast({ id: "error", kind: "error", title: t("runs.notOpened", { n: failed.length }), description: `${names.slice(0, 3).join(", ")}${names.length > 3 ? ", …" : ""}\n${asError(failed[0][1]).message}` });
   }
   if (!last) return;
   const opened = last;

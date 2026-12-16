@@ -403,6 +403,9 @@ pub(crate) fn limit(
     let wall_ms = summary.wall_ms().max(profile.waiting_ms);
     let (Some(orders), false, true) = (orders, header.whole_seconds, profile.timed) else {
         let t = p("limit.untimed", &[]);
+        let phrases: Vec<Phrase> = std::iter::once(t)
+            .chain(crate::episode::expired_note(records, header))
+            .collect();
         return Some(Limit {
             kind: "unknown",
             share: 0.0,
@@ -412,8 +415,8 @@ pub(crate) fn limit(
             why: Some("untimed"),
             parts: Parts::default(),
             basis: DERIVED,
-            text: t.en(),
-            phrases: vec![t],
+            text: crate::phrase::en(&phrases),
+            phrases,
             at_once: None,
             fixes: Vec::new(),
             queued_ms: 0.0,
@@ -483,10 +486,13 @@ pub(crate) fn limit(
             let median = time(profile.p50_ms);
             let peak = profile.peak_in_flight as i64;
             let full = (peak - peak / 10).max(4);
+            // a run before offered a larger pool: held down to half (39.0)
+            let held = header.pool_before.as_ref().is_some_and(|b| b.offered);
+            let queued_at = if held { QUEUED / 2.0 } else { QUEUED };
             let mut queued = || {
                 peak >= 4 && profile.waiting_ms > 0.0 && {
                     queued_ms = at_least_ms(records, orders, full);
-                    queued_ms >= QUEUED * profile.waiting_ms
+                    queued_ms >= queued_at * profile.waiting_ms
                 }
             };
             if n >= crate::signals::FEW && profile.mean_in_flight < ONE_AT_A_TIME {
@@ -523,12 +529,33 @@ pub(crate) fn limit(
         phrase = p("limit.nothing", &[]);
     }
     let mut phrases = vec![phrase];
-    // queued for the client's pool: whether more at once got more done
-    let fixes = match (&at_once, kind) {
-        (_, k) if k != "concurrency" => Vec::new(),
-        (a, _) => crate::pool::fixes(records, a.as_ref(), profile.peak_in_flight),
+    // queued for the client's pool: whether more at once got more done,
+    // and a larger pool than the run before's did
+    let judged = (kind == "concurrency").then(|| {
+        let now_ms = crate::run::compared_ms(header, records).unwrap_or(profile.wall_ms);
+        crate::pool::judged(
+            at_once.as_ref(),
+            profile.peak_in_flight,
+            now_ms,
+            header.pool_before.as_ref(),
+        )
+    });
+    let fixes = match judged {
+        Some(crate::pool::Judged::Offer) => {
+            crate::pool::fixes(records, at_once.as_ref(), profile.peak_in_flight)
+        }
+        _ => Vec::new(),
     };
-    if let Some(a) = at_once.as_ref().filter(|_| kind == "concurrency") {
+    if let Some(crate::pool::Judged::Store { at_once: was, ms }) = judged {
+        phrases.push(p(
+            "limit.atOnce.store",
+            &[
+                ("was", was.to_string()),
+                ("n", profile.peak_in_flight.to_string()),
+                ("before", time(ms)),
+            ],
+        ));
+    } else if let Some(a) = at_once.as_ref().filter(|_| kind == "concurrency") {
         // 16, 4.5: a tenth only under ten
         let at = |v: Option<f64>| match v.unwrap_or(0.0) {
             v if v >= 10.0 => sonde_fmt::count(v.round() as u64),
@@ -561,6 +588,7 @@ pub(crate) fn limit(
         phrases.push(p(key, &[("pct", pct(next_ms))]));
     }
     phrases.extend(all_failed(records, header));
+    phrases.extend(crate::episode::expired_note(records, header));
     // (the demo store's times are said indicative once, on the time line)
     let round = |v: f64| (v * 10.0).round() / 10.0;
     Some(Limit {
@@ -629,10 +657,19 @@ pub fn compared_parts(
     parts(records, profile, &compared)
 }
 
+/// The store's codes for keys it does not take: sonde's, as it signs each
+/// request again with the endpoint's.
+pub const KEYS_REFUSED: [&str; 4] = [
+    "InvalidAccessKeyId",
+    "SignatureDoesNotMatch",
+    "ExpiredToken",
+    "InvalidToken",
+];
+
 /// Every request of the run failed: what for, as the store said it (37.0:
 /// nothing said, a program that only met NoSuchBucket had no finding and
 /// no word of why). A bucket not there is named, and on the demo store the
-/// buckets it has.
+/// buckets it has. None said when no request has a code of the store's.
 fn all_failed(records: &[Record], header: &crate::run::RunHeader) -> Vec<Phrase> {
     if records.is_empty() || !records.iter().all(|r| r.is_error()) {
         return Vec::new();
@@ -643,22 +680,63 @@ fn all_failed(records: &[Record], header: &crate::run::RunHeader) -> Vec<Phrase>
         .filter(|r| code(r).as_deref() == Some("NoSuchBucket"))
         .filter_map(|r| r.bucket.as_deref())
         .collect();
+    // sonde's own proxy refused them (not signed, a policy): its reason,
+    // which was only in each request's error body (39.0: "1 × refused by sonde")
+    let refused = |r: &Record| {
+        r.response_headers()
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("x-sonde-proxy"))
+    };
+    if records.iter().all(refused) {
+        let why = records[0]
+            .rare()
+            .error_body
+            .as_deref()
+            .map(|b| {
+                b.trim_start_matches("sonde refused the request: ")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        return vec![p("limit.refused", &[("why", why)])];
+    }
+    // the store refused the keys sonde signed with: not the program's (sonde
+    // signs each request again), where the program says only "the key you
+    // provided" (39.0: said by `sonde run` alone, the app said nothing)
     let mut out = Vec::new();
-    if !missing.is_empty() {
+    let codes: std::collections::BTreeSet<String> = records.iter().filter_map(code).collect();
+    if header.endpoint != "demo"
+        && !codes.is_empty()
+        && codes.iter().all(|c| KEYS_REFUSED.contains(&c.as_str()))
+    {
+        let code: Vec<&str> = codes.iter().map(String::as_str).take(3).collect();
+        out.push(p(
+            "limit.keysRefused",
+            &[
+                ("code", code.join(", ")),
+                ("endpoint", header.endpoint.clone()),
+            ],
+        ));
+    } else if !missing.is_empty() {
         let names: Vec<&str> = missing.into_iter().collect();
         out.push(p("limit.noBucket", &[("bucket", names.join(", "))]));
         if header.endpoint == "demo" {
             out.push(p("limit.demoBuckets", &[]));
         }
     } else {
+        // (an answer that never came, or a 200 whose body was cut, has no
+        // code: 38.0 said "(0)" and "(200)"; why is said elsewhere)
         let mut codes: Vec<String> = records
             .iter()
-            .map(|r| code(r).unwrap_or_else(|| r.status.unwrap_or_default().to_string()))
+            .filter_map(|r| {
+                code(r).or_else(|| r.status.filter(|&s| s >= 300).map(|s| s.to_string()))
+            })
             .collect();
         codes.sort();
         codes.dedup();
         codes.truncate(3);
-        out.push(p("limit.allFailed", &[("code", codes.join(", "))]));
+        if !codes.is_empty() {
+            out.push(p("limit.allFailed", &[("code", codes.join(", "))]));
+        }
     }
     out
 }

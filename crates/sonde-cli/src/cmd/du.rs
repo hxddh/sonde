@@ -57,7 +57,7 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &DuArgs) -> anyhow::Result<i32> 
                     &[
                         vec![
                             "current".into(),
-                            r.current.objects.to_string(),
+                            output::grouped(r.current.objects as u64),
                             h(r.current.bytes)
                         ],
                         vec![
@@ -66,7 +66,7 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &DuArgs) -> anyhow::Result<i32> 
                             if r.versions_unknown.is_some() {
                                 "unknown".into()
                             } else {
-                                r.noncurrent.objects.to_string()
+                                output::grouped(r.noncurrent.objects as u64)
                             },
                             if r.versions_unknown.is_some() {
                                 "not counted".into()
@@ -79,13 +79,13 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &DuArgs) -> anyhow::Result<i32> 
                             if r.versions_unknown.is_some() {
                                 "unknown".into()
                             } else {
-                                r.delete_markers.to_string()
+                                output::grouped(r.delete_markers as u64)
                             },
                             "—".into()
                         ],
                         vec![
                             "incomplete uploads".into(),
-                            r.multipart.objects.to_string(),
+                            output::grouped(r.multipart.objects as u64),
                             h(r.multipart.bytes)
                         ],
                     ]
@@ -110,10 +110,10 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &DuArgs) -> anyhow::Result<i32> 
                         .take(20)
                         .map(|c| vec![
                             c.name.clone(),
-                            (c.current.objects + c.noncurrent.objects).to_string(),
+                            output::grouped(c.current.objects + c.noncurrent.objects),
                             h(c.current.bytes),
                             h(c.noncurrent.bytes),
-                            c.delete_markers.to_string()
+                            output::grouped(c.delete_markers)
                         ])
                         .collect::<Vec<_>>()
                 )
@@ -124,13 +124,14 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &DuArgs) -> anyhow::Result<i32> 
                     &["size", "objects", "bytes"],
                     &r.by_size
                         .iter()
-                        .map(|b| vec![b.label.clone(), b.objects.to_string(), h(b.bytes)])
+                        .map(|b| vec![b.label.clone(), output::grouped(b.objects), h(b.bytes)])
                         .collect::<Vec<_>>()
                 )
             );
-            println!("\nWhy so big:");
+            // in run's and show's way: lowercase, a `·` a line
+            println!("\nwhy so big:");
             for f in &r.findings {
-                println!("  • {}", super::said(f));
+                println!("  · {}", super::said(f));
             }
         }
     }

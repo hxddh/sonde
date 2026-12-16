@@ -165,7 +165,7 @@ false`):
 
 A record holds the program's headers (signatures redacted), the URL sonde sent to, status, bytes each way, request
 ids, the error body, **latency** (the whole exchange, until the body is through or the program stops reading) and
-**first byte** (until response headers). Overhead: +0.2 ms at p50 for a 1 KiB GET ([performance](dev/performance.md)).
+**first byte** (until response headers). Overhead: +0.2 ms at p50 for a 1 KiB GET over a kept-alive connection ([performance](dev/performance.md)); 1–4 ms against a store that closes each connection (sonde opens, and looks up, a new one each request).
 
 ## What a recorded program may do
 
@@ -213,7 +213,7 @@ place, or `--policy allow`. A store that ignores `If-None-Match` answers 2xx to 
 
 Which applies, first match: the flag (`--policy allow|no-delete|read-only`); `[record] policy` in `sonde.toml`;
 `allow`, or `no-delete` for `--trial` (sonde's own faults could push a program down a path it would
-not take). The app's Run and Run again take the same (`allow`, or the project's); a trial and Record… (no program) ask.
+not take). The app's Run, Run again and Record… (no program) take the same: the project's of the command bar's folder, else `allow`; a trial asks.
 
 A request sonde refuses is said with its reason, a line each: a policy's names the flag that lifts it; S3 Express
 and a path that names no bucket are no policy's.
@@ -222,7 +222,9 @@ and a path that names no bucket are no policy's.
 
 - JSON lines: a header, then a record per completed request ([format](dev/run-format.md)), redacted, written in
   batches at most 50 ms apart. A crash loses at most the last 50 ms and a torn last line, which is skipped; a full
-  disk, a torn last line.
+  disk, a torn last line. Either way the run is said `incomplete` (`show`, `runs`): sonde killed before `-o FILE`
+  was put in place leaves `.FILE.<pid>.<n>.recording`, which the next `show FILE` or `runs` puts there. Such a run is
+  never the run another is compared with; a full disk makes `run` exit 70. The program sonde started ends with it.
 - In `<data>/runs/` ([`sonde runs prune`](cli.md#read-a-run)), or `-o FILE`. Gzipped in place when finished (about
   a tenth; still `.sonde`); a live one stays plain (the app reads only what was appended).
 
@@ -277,6 +279,10 @@ baseline across imports; a file is a run of its own.
 | CloudTrail | none (no latency charts, nor findings of requests one after another) | IAM identity | yes |
 | HAR | total | — | yes |
 | OpenTelemetry trace | total | the code (`code.*`), else `service.name` | when the span says (`user_agent.original`) |
+
+A log's own requests were signed by the program: one it gave up on `ExpiredToken` says to upgrade an SDK older than
+the one that refreshes its credentials and sends the request again itself (boto3 1.45, CLI 2.44, Java 2.61, Go v2
+1.50, JS 3.1190), else that the credentials came expired from their source.
 
 ## Operations, not requests
 

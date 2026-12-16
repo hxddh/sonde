@@ -548,6 +548,133 @@ fn an_import_of_three_hundred_thousand_events_is_written_within_its_memory() {
 /// below its 544 MiB of text.
 const IMPORT_MIB: u64 = 32;
 
+/// An S3 server access log of `n` requests as a bucket's logging writes one
+/// (a line each, times to the second): a lake's reads, writes, listings and
+/// a few throttles, by three user agents and four requesters, the same few
+/// on every line as a production log's are.
+fn access_log(path: &Path, n: usize) {
+    use std::io::Write;
+    let mut rng = support::Rng::new(11);
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path).expect("the log"));
+    let agents = [
+        "aws-sdk-java/2.21.0 Linux/6.1.0 OpenJDK_64-Bit_Server_VM/17.0.9+9 Java/17.0.9 vendor/Eclipse_Adoptium io/sync http/Apache cfg/retry-mode/legacy",
+        "Boto3/1.40.0 md/Botocore#1.40.0 ua/2.1 os/linux#6.8 md/arch#x86_64 lang/python#3.12.3 md/pyimpl#CPython cfg/retry-mode#standard Botocore/1.40.0",
+        "aws-cli/2.17.0 md/awscrt#0.20.11 ua/2.0 os/linux#6.8 md/arch#x86_64 lang/python#3.11.8 md/pyimpl#CPython cfg/retry-mode#standard md/installer#exe",
+    ];
+    let t0 = chrono::DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z").expect("a time");
+    for i in 0..n {
+        let at =
+            (t0 + chrono::Duration::milliseconds(i as i64 * 20)).format("%d/%b/%Y:%H:%M:%S +0000");
+        let key = format!(
+            "data/p{:03}/part-{:05}.parquet",
+            rng.below(200),
+            rng.below(20_000)
+        );
+        let (op, line, status, err, sent, size) = match rng.below(50) {
+            0..=34 => (
+                "REST.GET.OBJECT",
+                format!("GET /lake/{key}"),
+                200,
+                "-",
+                "4096",
+                "-",
+            ),
+            35..=39 => (
+                "REST.HEAD.OBJECT",
+                format!("HEAD /lake/{key}"),
+                404,
+                "NoSuchKey",
+                "-",
+                "-",
+            ),
+            40..=44 => (
+                "REST.PUT.OBJECT",
+                format!("PUT /lake/{key}"),
+                200,
+                "-",
+                "-",
+                "8192",
+            ),
+            45..=48 => (
+                "REST.GET.BUCKET",
+                "GET /lake?list-type=2&prefix=data%2F".into(),
+                200,
+                "-",
+                "812",
+                "-",
+            ),
+            _ => (
+                "REST.GET.OBJECT",
+                format!("GET /lake/{key}"),
+                503,
+                "SlowDown",
+                "300",
+                "-",
+            ),
+        };
+        let key = if op == "REST.GET.BUCKET" {
+            "-".to_string()
+        } else {
+            key
+        };
+        writeln!(
+            out,
+            "79a5 lake [{at}] 192.0.2.{} arn:aws:iam::123456789012:user/etl-{} R{i:015X} {op} {key} \"{line} HTTP/1.1\" {status} {err} {sent} {size} {} {} \"-\" \"{}\" - xyz= SigV4 ECDHE AuthHeader lake.s3.amazonaws.com TLSv1.3 - -",
+            i % 7,
+            rng.below(4),
+            5 + rng.below(55),
+            2 + rng.below(38),
+            agents[rng.below(3)],
+        )
+        .expect("written");
+    }
+    out.flush().expect("flushed");
+}
+
+/// An imported access log read as `show` reads it: 38.0 held about 700
+/// bytes a request, a rare part of each for its requester alone (39.0's
+/// scale review: a million lines peaked at 677 MiB). The requester is
+/// held with the user agent, once for the records that share them.
+#[test]
+#[ignore = "an access log of 300 thousand requests: run in release, as CI does"]
+fn an_access_log_of_three_hundred_thousand_requests_is_read_within_its_memory() {
+    use sonde_analysis::import::Spool;
+    let _alone = alone(false);
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = run(dir.path(), "access-300000.sonde", |p| {
+        let source = p.with_extension("log");
+        access_log(&source, 300_000);
+        let mut spool = Spool::create(p.parent().expect("a folder")).expect("a place for it");
+        spool.add_file(&source).expect("the log reads");
+        let saved = spool
+            .seal("lake")
+            .expect("requests in it")
+            .save(p)
+            .expect("written");
+        let _ = std::fs::remove_file(&source);
+        saved.requests as u64
+    });
+    peak_from_now();
+    // as `show` reads it (an import has no program's run before it)
+    let started = Instant::now();
+    let s = RunFile::open_lean(&path).expect("the run opens");
+    let a = Analysis::of(&s, &RequestPrices::default());
+    let took = started.elapsed();
+    assert_eq!(a.summary.requests, 300_000);
+    assert!(s.header.whole_seconds);
+    assert_eq!(a.profile.callers.len(), 4, "its requesters");
+    held(
+        "an access log of 300 thousand imported, read as show",
+        took,
+        Duration::from_secs(30),
+        ACCESS_LOG_MIB,
+    );
+}
+
+/// What 300 thousand requests of an access log may hold at once: what was
+/// measured (docs/dev/performance.md) and about an eighth more.
+const ACCESS_LOG_MIB: u64 = 165;
+
 /// A lean reading of a talkative program's run: the output sonde recorded
 /// (here 200 MiB of it, four chunks a request) is read past, not kept.
 /// `show` and `check` never read it; before 33.0 they held it all.

@@ -88,6 +88,16 @@
         "null"
       ],
       "description": "The `Server` header."
+    },
+    "failure": {
+      "type": "string",
+      "enum": [
+        "credentials",
+        "unreachable",
+        "keysRefused",
+        "other"
+      ],
+      "description": "39.0. What failed, when the test did (absent when it did not): `credentials` (none found on this machine), `unreachable` (nothing answered), `keysRefused` (the store refused the keys), `other`. `identityNote` is null then."
     }
   },
   "required": [

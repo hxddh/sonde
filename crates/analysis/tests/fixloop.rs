@@ -1179,6 +1179,7 @@ fn the_noise_band_is_not_read_across_times_kept_otherwise() {
         wall_ms,
         findings: "same".into(),
         cwd: cwd.map(str::to_string),
+        pool: None,
     };
     let p = Program {
         recent: vec![
@@ -1525,6 +1526,46 @@ fn runs_alike_but_for_their_timing_have_a_noise_band() {
     assert_ne!(
         fixloop::findings_of(Some("x"), &run_of(&hot(12)).observations),
         fixloop::findings_of(Some("x"), &run_of(&hot(13)).observations)
+    );
+}
+
+/// 39.0's eval: 200 small files written, then each read three times, all
+/// written as one JSONL file read three times. The writes' fix (obs.small)
+/// does away with the reads of the files too: no smaller workload, a
+/// verdict (38.0: unclear, exit 5, every time).
+#[test]
+fn small_files_written_as_one_take_their_reads_with_them() {
+    let put = |id: u64, key: &str| {
+        let mut r = get(id, key);
+        r.method = "PUT".into();
+        r.kind = "PutObject".into();
+        r.request_bytes = Some(10).into();
+        r
+    };
+    let mut before = Vec::new();
+    for i in 0..200u64 {
+        before.push(put(i + 1, &format!("in/part-{i:04}.json")));
+    }
+    for round in 0..3u64 {
+        for i in 0..200u64 {
+            before.push(get(1000 + round * 200 + i, &format!("in/part-{i:04}.json")));
+        }
+    }
+    let mut after = vec![put(1, "in/part-0.jsonl")];
+    for round in 0..3u64 {
+        after.push(get(2 + round, "in/part-0.jsonl"));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    ran(dir.path(), 1, &before, Some(0));
+    let packed = ran(dir.path(), 2, &after, Some(0));
+    let c = packed.change.as_ref().unwrap();
+    assert!(c.workload_changed.is_none(), "{c:#?}");
+    assert!(
+        packed
+            .findings
+            .iter()
+            .any(|f| f.identity.starts_with("obs.small|") && f.state == fixloop::State::Fixed),
+        "{packed:#?}"
     );
 }
 
@@ -2144,6 +2185,7 @@ fn one_retried_500_makes_the_verdict_no_worse() {
             program: "etl".into(),
             failed: None,
             empty: false,
+            incomplete: false,
             previous: Some("a".into()),
             findings: c.findings.clone(),
             change: Some(c),
@@ -2553,6 +2595,7 @@ fn a_findings_count_alone_moves_no_verdict() {
             program: "etl".into(),
             failed: None,
             empty: false,
+            incomplete: false,
             previous: Some("a".into()),
             findings: vec![f],
             change: Some(c),
@@ -2567,6 +2610,14 @@ fn a_findings_count_alone_moves_no_verdict() {
     // new and fixed say it whatever the requests
     assert_eq!(v(&since(State::New, (50, 50))), fixloop::Verdict::Worse);
     assert_eq!(v(&since(State::Fixed, (50, 50))), fixloop::Verdict::Better);
+    // but not a client's pool too small: of the timing near its threshold
+    // always, the time says whether its fix worked (39.0: identical runs
+    // said worse, then better)
+    for state in [State::New, State::Fixed] {
+        let mut pool = since(state, (50, 50));
+        pool.findings[0].identity = "obs.pool".into();
+        assert_eq!(v(&pool), fixloop::Verdict::Same, "{state:?}");
+    }
     // 18% slower: past 10% + 50 ms of one run before, not three times
     // it (38.0: the time alone said worse of the same code); 50% slower is
     // past that; within a project's 25%, the same
@@ -2863,6 +2914,11 @@ fn a_loop_near_its_threshold_is_held_and_never_fails_a_check() {
 /// A run limited by its client's pool of 16 (`obs.pool`): `waves` of each
 /// many at once, each as fast (as `a_pool_too_small_is_in_the_plan_with_its_setting`).
 fn pooled(waves: &[(u64, usize)]) -> Vec<Record> {
+    pooled_at(waves, 50.0)
+}
+
+/// [`pooled`], each request taking `ms`.
+fn pooled_at(waves: &[(u64, usize)], ms: f64) -> Vec<Record> {
     let t0 = DateTime::from_timestamp_millis(1_700_000_000_000).unwrap();
     let (mut at, mut id, mut out) = (0.0f64, 0u64, Vec::new());
     for &(k, waves) in waves {
@@ -2877,17 +2933,17 @@ fn pooled(waves: &[(u64, usize)]) -> Vec<Record> {
                     bucket: Some("b".into()),
                     key: Some(format!("k{id}").into()),
                     status: Some(200),
-                    latency_ms: 50.0,
+                    latency_ms: ms,
                     ..Default::default()
                 };
-                r.first_byte_ms = Some(45.0).into();
+                r.first_byte_ms = Some(ms - 5.0).into();
                 r.lists_mut().request_headers.push(reqlog::Header::new(
                     "user-agent",
                     "Boto3/1.44.2 md/Botocore#1.44.2 Botocore/1.44.2",
                 ));
                 out.push(r);
             }
-            at += 50.0;
+            at += ms;
         }
     }
     out
@@ -2933,4 +2989,55 @@ fn pool_in_two_runs_alike(waves: &[(u64, usize)]) {
         fixloop::Verdict::Worse,
         "{waves:?}"
     );
+}
+
+/// 38.0's DuckDB chase: each run offered twice the pool, 4 → 128, and the
+/// time never moved. A pool larger than the run before's that made the run
+/// no faster is the store's limit: no larger pool offered, and the next
+/// run, as slow and unable to tell, holds that (39.0).
+#[test]
+fn a_larger_pool_no_faster_is_the_stores_limit_and_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let prices = |_: &str| RequestPrices::default();
+    // as `sonde run` reads the run before's when it begins
+    let before = |header: &sonde_analysis::run::RunHeader| {
+        let key = sonde_analysis::program::key_of(header).unwrap();
+        fixloop::read(dir.path())
+            .remove(&key)
+            .and_then(|p| p.recent.iter().rev().find_map(|r| r.pool.clone()))
+    };
+    let mut said = Vec::new();
+    // 16 at once; then 32, each request twice as slow: as long
+    for (minute, rs) in [
+        (1, pooled_at(&[(16, 60)], 50.0)),
+        (2, pooled_at(&[(32, 30)], 100.0)),
+        (3, pooled_at(&[(32, 30)], 100.0)),
+    ] {
+        let (path, mut header) = job(dir.path(), minute);
+        header.pool_before = before(&header);
+        write_run(&path, &header, &rs);
+        sonde_analysis::index::set(&path, sonde_analysis::index::Change::Exit(0));
+        let a = sonde_analysis::view::Analysis::of_records(&header, &rs, &RequestPrices::default());
+        let l = a.limit.clone().expect("a limit");
+        assert_eq!(l.kind, "concurrency", "{minute}: {}", l.text);
+        let pool = a.observations.iter().any(|o| o.kind == "obs.pool");
+        said.push((pool, l.fixes.is_empty(), l.text.clone()));
+        a.since_last(dir.path(), &path, &header, &rs, &prices);
+    }
+    assert!(said[0].0 && !said[0].1, "{said:#?}");
+    assert!(!said[1].0 && said[1].1, "{said:#?}");
+    assert!(
+        said[1]
+            .2
+            .contains("16 → 32 at once, and no faster than the run before's"),
+        "{}",
+        said[1].2
+    );
+    assert!(
+        said[1].2.contains("the store is the limit"),
+        "{}",
+        said[1].2
+    );
+    // held: not offered again, nor said again
+    assert!(!said[2].0 && said[2].1, "{said:#?}");
 }

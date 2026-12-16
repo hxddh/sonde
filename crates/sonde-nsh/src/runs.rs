@@ -64,10 +64,12 @@ impl Recording {
         self.proxy.shutdown(grace).await;
         let _ = self.writer.flush();
         let lost = self.writer.not_written();
+        let (held, whole) = (self.writer.hold(), self.writer.lost() == 0);
         let file = self.path.clone();
         drop(self);
         // finished: a tenth of its size; still a .sonde file every reader opens
-        let _ = sonde_analysis::run::finish(&file, program);
+        let _ = sonde_analysis::run::finish_as(&file, program, !whole);
+        drop(held);
         (file.to_string_lossy().into_owned(), lost)
     }
 }
@@ -433,6 +435,8 @@ async fn begin(
     {
         eprintln!("sonde: the command as typed is not kept: {e}");
     }
+    // not whole until it ends whole ([`sonde_analysis::run::finish`])
+    header.incomplete = true;
     let writer = Arc::new(RunWriter::create(&path, &header).map_err(err_msg)?);
     let log = RequestLog::new(4096);
     log.set_sink(Some(writer.clone()));
@@ -523,14 +527,15 @@ fn changed(path: &str) -> String {
 }
 
 /// A run past this size on disk is kept lean: about two hundred
-/// thousand requests (compressed, a file is a tenth of its text).
+/// thousand requests (compressed, a file is about a twentieth of its
+/// text: ~1.9 KB a request live, ~90 B gzipped).
 const LEAN_FROM: u64 = 24 << 20;
 
 fn kept_lean(len: u64, compressed: bool) -> bool {
     len > if compressed {
         LEAN_FROM
     } else {
-        LEAN_FROM * 10
+        LEAN_FROM * 20
     }
 }
 
@@ -1184,10 +1189,21 @@ fn import_in(dir: &Path, name: &str, text: &str) -> Result<String, String> {
                 .and_then(|()| {
                     RunFile::open(path)
                         .map(|_| ())
-                        .map_err(|e| format!("{name}: {e}"))
+                        .map_err(|e| not_a_run(name, &e))
                 })
         }
     })
+}
+
+/// Why the file `name` (no traffic sonde reads) did not open as a run: one
+/// not named a run is said to be none of what sonde reads, as `sonde
+/// import` says it (39.0: the app said "is not a run file"); a run, why.
+fn not_a_run(name: &str, e: &str) -> String {
+    if name.to_ascii_lowercase().ends_with(".sonde") {
+        format!("{name}: {e}")
+    } else {
+        format!("{name}: {}", sonde_analysis::import::NOT_A_SOURCE)
+    }
 }
 
 /// Adds the file at `from` to the runs directory `dir` as [`import_in`]
@@ -1238,7 +1254,7 @@ fn import_file_in(dir: &Path, from: &Path) -> Result<String, String> {
             drop(out);
             RunFile::open(path)
                 .map(|_| ())
-                .map_err(|e| format!("{name}: {e}"))
+                .map_err(|e| not_a_run(name.as_str(), &e))
         }
     })
 }
@@ -2652,10 +2668,13 @@ impl Runs {
     }
 
     /// Starts recording: a local endpoint forwarding to `endpoint`, refusing
-    /// what `policy` (`allow`, `no-delete`, `read-only`; empty:
-    /// allow) forbids. What to point an application at, and the run file.
-    pub async fn start(endpoint: String, policy: String) -> Result<JsonValue, String> {
-        begin(endpoint, policy, None, None, None).await
+    /// what the `[record] policy` of the project in `cwd` (the command
+    /// bar's folder) forbids, as a program run there is; none, allow
+    /// (39.0: a choice of the Record form's own, a second way to say it).
+    /// What to point an application at, and the run file.
+    pub async fn start(endpoint: String, cwd: Option<String>) -> Result<JsonValue, String> {
+        let cwd = cwd.filter(|c| !c.is_empty()).map(std::path::PathBuf::from);
+        begin(endpoint, String::new(), None, cwd, None).await
     }
 
     /// Runs `command` in a pseudo-terminal with its S3 requests recorded:
@@ -3225,8 +3244,12 @@ impl Runs {
                     &budget,
                 );
                 // a run that failed or sent nothing has its findings gone
-                // for that reason: no tightening is made of it (as `check`)
-                if c.empty || sonde_analysis::fixloop::failed(Path::new(&path)).is_some() {
+                // for that reason: no tightening is made of it, nor of one
+                // cut short (as `check`)
+                if c.empty
+                    || rs.header.incomplete
+                    || sonde_analysis::fixloop::failed(Path::new(&path)).is_some()
+                {
                     c.loose.clear();
                 }
                 // the same check as a pull request's comment, with what the run
@@ -3238,6 +3261,7 @@ impl Runs {
                         findings: &rob,
                         points: Some((&rp, baseline.as_ref().map(|b| &b.0))),
                         verify: None,
+                        incomplete: rs.header.incomplete,
                         ..Default::default()
                     },
                 );
@@ -3638,8 +3662,9 @@ impl Runs {
             }
             std::fs::remove_file(&p).map_err(err_msg)?;
         }
-        // its trials go with it, and all its index kept of it
+        // its trials go with it, its page, and all its index kept of it
         sonde_analysis::trial::remove(&p);
+        let _ = std::fs::remove_file(sonde().paths().shared_page(&path));
         forget(&p);
         sonde_analysis::index::set(&p, sonde_analysis::index::Change::Gone);
         // and the command it was typed as, a secret perhaps
@@ -3702,19 +3727,7 @@ impl Runs {
                 "this build has no web viewer: `sonde share` makes the page",
             ));
         }
-        let stem = Path::new(&path)
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "run".into());
-        // the stem and where the file is: two runs of one name never share a page
-        // FNV-1a of the path: the same file from one version of sonde to the next
-        let hash = path.bytes().fold(0x811c_9dc5u32, |h, b| {
-            (h ^ b as u32).wrapping_mul(0x0100_0193)
-        });
-        let file = sonde()
-            .paths()
-            .shared()
-            .join(format!("{stem}-{hash:08x}.html"));
+        let file = sonde().paths().shared_page(&path);
         let page = file.clone();
         tokio::task::spawn_blocking(move || {
             let run = full_run(&path).map_err(std::io::Error::other)?;
@@ -3856,7 +3869,7 @@ mod tests {
             None,
         )
         .await;
-        let recorded = Runs::start("nowhere".into(), String::new()).await;
+        let recorded = Runs::start("nowhere".into(), None).await;
         TRYING.store(false, SeqCst);
         for refused in [ran.err(), recorded.err()] {
             let e: JsonValue = serde_json::from_str(&refused.expect("refused")).unwrap();
@@ -4295,7 +4308,18 @@ mod tests {
         // a file that is neither is not kept, nor marked
         let junk = other.path().join("junk.txt");
         std::fs::write(&junk, "hello").unwrap();
-        assert!(import_file_in(&dir, &junk).is_err());
+        // said as what it is not, as `sonde import` says it; a run damaged,
+        // as damaged (39.0: the parser's words and place)
+        assert_eq!(
+            import_file_in(&dir, &junk).unwrap_err(),
+            format!("junk.txt: {}", sonde_analysis::import::NOT_A_SOURCE)
+        );
+        let bad = other.path().join("bad.sonde");
+        std::fs::write(&bad, "{not json\n").unwrap();
+        assert_eq!(
+            import_file_in(&dir, &bad).unwrap_err(),
+            "bad.sonde: not a sonde run (the file is damaged)"
+        );
         assert_eq!(sonde_analysis::index::of(&dir).folder.imports.len(), 2);
     }
 
@@ -4718,7 +4742,7 @@ mod tests {
         assert!(kept_lean(LEAN_FROM + 1, true) && !kept_lean(LEAN_FROM, true));
         assert!(
             !kept_lean(LEAN_FROM * 5, false),
-            "a live file is ten times its compressed size"
+            "a live file is some twenty times its compressed size"
         );
         let lean = RunFile::open_lean(&path).unwrap();
         assert!(lean.records[41].rare().url.is_empty());

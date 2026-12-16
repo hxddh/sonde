@@ -232,6 +232,26 @@ impl S3Request {
     }
 }
 
+/// The wait before the next attempt, as a failure's answer asks:
+/// `x-amz-retry-after` (milliseconds; AWS's) as the SDKs take it, no shorter
+/// than the backoff's own and at most 5 s longer; else `Retry-After`
+/// (seconds; Ceph's rate limits), up to 30 s.
+fn asked_delay(r: &S3Response, backoff: Duration) -> Duration {
+    if let Some(ms) = r
+        .header("x-amz-retry-after")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        return Duration::from_millis(ms).clamp(backoff, backoff + Duration::from_secs(5));
+    }
+    match r
+        .header("retry-after")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        Some(secs) => backoff.max(Duration::from_secs(secs.min(30))),
+        None => backoff,
+    }
+}
+
 /// A response, whatever its status.
 #[derive(Debug, Clone)]
 pub struct S3Response {
@@ -677,10 +697,8 @@ impl S3Client {
                 return result;
             }
             let mut delay = self.cfg.retry.delay(attempt);
-            if let Ok(r) = &result
-                && let Some(secs) = r.header("retry-after").and_then(|v| v.parse::<u64>().ok())
-            {
-                delay = delay.max(Duration::from_secs(secs.min(30)));
+            if let Ok(r) = &result {
+                delay = asked_delay(r, delay);
             }
             tracing::debug!(op = %req.operation, attempt, ?delay, "retrying");
             tokio::time::sleep(delay).await;
@@ -1153,6 +1171,48 @@ mod tests {
         assert!(is_retryable_status(&answer(403, "RequestTimeTooSkewed")));
         assert!(!is_retryable_status(&answer(403, "AccessDenied")));
         assert!(!is_retryable_status(&answer(400, "InvalidRequest")));
+    }
+
+    #[test]
+    fn a_retry_waits_as_the_answer_asks() {
+        let with = |h: &[(&str, &str)]| S3Response {
+            status: 503,
+            headers: h
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            body: Bytes::new(),
+            record_id: 0,
+            request_id: None,
+            host_id: None,
+            latency: Duration::ZERO,
+            retries: 0,
+        };
+        let ms = Duration::from_millis;
+        let backoff = ms(80);
+        assert_eq!(asked_delay(&with(&[]), backoff), backoff);
+        // AWS's, in ms: as asked, never under the backoff, at most 5 s over it
+        assert_eq!(
+            asked_delay(&with(&[("x-amz-retry-after", "500")]), backoff),
+            ms(500)
+        );
+        assert_eq!(
+            asked_delay(&with(&[("x-amz-retry-after", "10")]), backoff),
+            backoff
+        );
+        assert_eq!(
+            asked_delay(&with(&[("x-amz-retry-after", "60000")]), backoff),
+            ms(5080)
+        );
+        // the standard one, in seconds (Ceph 21.2's rate limits)
+        assert_eq!(
+            asked_delay(&with(&[("Retry-After", "2")]), backoff),
+            ms(2000)
+        );
+        assert_eq!(
+            asked_delay(&with(&[("Retry-After", "600")]), backoff),
+            ms(30_000)
+        );
     }
 
     fn client(endpoint: &str, addressing: Addressing) -> S3Client {

@@ -329,7 +329,7 @@ pub(super) fn span_of(
             place,
         ));
     } else {
-        r.rare_mut().requester = resource.service.clone();
+        r.lists_mut().requester = resource.service.as_deref().map(Into::into);
     }
     if let Some(ua) = get(&["user_agent.original", "http.user_agent"]) {
         headers.push(reqlog::Header::new("user-agent", ua));

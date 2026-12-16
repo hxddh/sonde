@@ -2,17 +2,21 @@
 # UI tests, headless (nsh test). Each run uses fresh config and data
 # directories. With no part named, every part, one after another; with parts
 # named, those alone, in that order (CI's ui (linux) runs them on three
-# runners side by side: `desktop`, `screens run`, `layout viewer`):
+# runners side by side: `desktop layout:min`, `screens run`, `layout:wide viewer`):
 #   desktop   tests/desktop.test.tsx
 #   screens   tests/screens.test.tsx
 #   run       tests/run.test.tsx
 #   layout    tests/layout.test.tsx: the tour's every stop held to fit
+#             (`layout:min`, `layout:wide`: the variants whose name starts so)
 #   viewer    the web viewer's (viewer/tests/viewer.test.tsx)
 # `ui-tests.sh perf` runs the performance tests alone (100,000 rows loaded and
 # scrolled; a run of 100,000 operations opened and scrolled; startup, and a still
 # Time pane's work; CI's nightly run).
 set -eu
 cd "$(dirname "$0")/../app"
+# (the folder crates/analysis/build.rs watches, made before the first build: made by that build, it is newer than
+# the build, and the next `nsh test` built the crates again, 40 s to a minute)
+mkdir -p ../viewer/.nsh/out
 tmp="$(mktemp -d)"
 # (the file the tests are told this machine by goes back to its committed form)
 trap 'rm -rf "$tmp"; printf '"'"'{ "os": "" }\n'"'"' > tests/host.env.json' EXIT
@@ -43,8 +47,9 @@ fi
 # The layout tests walk the tour (tests/tour.ts), a variant at a time, each from a first launch (fresh config and
 # data) with the committed runs in its data folder and the tour's fixed now, as scripts/shots.sh gives the
 # screenshots' tour. (Their variants are the test file's: `name: "…"`.)
+# ($1: the variants whose name starts with it; every variant when empty)
 layout() {
-  for v in $(sed -n 's/^  { name: "\([a-z-]*\)".*/\1/p' tests/layout.test.tsx); do
+  for v in $(sed -n 's/^  { name: "\('"${1:-}"'[a-z-]*\)".*/\1/p' tests/layout.test.tsx); do
     rm -rf "$tmp/layout"
     mkdir -p "$tmp/layout/data/runs"
     cp -R tests/fixtures/runs/. "$tmp/layout/data/runs/"
@@ -57,8 +62,15 @@ layout() {
 for p in "$@"; do
   case "$p" in
     desktop | screens | run | layout | viewer) ;;
+    layout:*)
+      # (a prefix no variant has would run none and pass)
+      grep -q "^  { name: \"${p#layout:}[a-z-]*\"" tests/layout.test.tsx || {
+        echo "ui-tests.sh: no layout variant starts \"${p#layout:}\" (tests/layout.test.tsx)" >&2
+        exit 64
+      }
+      ;;
     *)
-      echo "ui-tests.sh: no part \"$p\" (desktop, screens, run, layout, viewer; or perf alone)" >&2
+      echo "ui-tests.sh: no part \"$p\" (desktop, screens, run, layout or layout:<variant>, viewer; or perf alone)" >&2
       exit 64
       ;;
   esac
@@ -66,6 +78,7 @@ done
 for p in "$@"; do
   case "$p" in
     layout) layout ;;
+    layout:*) layout "${p#layout:}" ;;
     viewer) (cd ../viewer && nsh test tests/viewer.test.tsx) ;;
     *) nsh test "tests/$p.test.tsx" ;;
   esac

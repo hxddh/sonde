@@ -316,7 +316,9 @@ fn a_streamed_import_refuses_what_the_import_in_memory_refuses_in_its_words() {
                     | "more after its end"
                     | "no S3 events"
                     | "no records"
+                    | "a HAR cut short"
                     | "a HAR of nothing"
+                    | "gzip cut short"
                     | "a trace cut short"
             ),
             "{what}: {why}"

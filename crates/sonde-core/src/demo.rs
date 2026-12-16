@@ -112,6 +112,8 @@ struct Bucket {
     /// CompleteMultipartUpload gets it again, as S3 and moto answer.
     completed: BTreeMap<(String, String), String>,
     lifecycle: Option<String>,
+    /// Its default storage class (`?default-storage-class`), once set.
+    default_class: Option<String>,
     synthetic: usize,
     created: Option<DateTime<Utc>>,
 }
@@ -121,6 +123,20 @@ struct State {
     buckets: BTreeMap<String, Bucket>,
     seq: u64,
 }
+
+/// What a bucket's listing (ListObjects, V2) is asked with.
+const LISTING: &[&str] = &[
+    "list-type",
+    "prefix",
+    "delimiter",
+    "max-keys",
+    "marker",
+    "continuation-token",
+    "start-after",
+    "encoding-type",
+    "fetch-owner",
+    "x-id",
+];
 
 fn synthetic_key(i: usize) -> String {
     format!(
@@ -521,6 +537,16 @@ fn err(status: u16, code: &str, msg: &str) -> Resp {
     (status, vec![("content-type".into(), "application/xml".into())], format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{code}</Code><Message>{msg}</Message></Error>").into_bytes())
 }
 
+/// NoSuchBucket's message on the demo store: which buckets it has (an
+/// agent guessing a name is told them, 39.0).
+fn no_bucket(st: &State) -> String {
+    let names: Vec<String> = st.buckets.keys().map(|n| esc(n)).collect();
+    format!(
+        "The specified bucket does not exist. The demo store's buckets: {}",
+        names.join(", ")
+    )
+}
+
 fn invalid(msg: &str) -> Resp {
     err(400, "InvalidRequest", msg)
 }
@@ -834,7 +860,7 @@ fn handle(state: &Mutex<State>, line: &str, headers: &[(String, String)], body: 
         return (200, vec![("location".into(), format!("/{bucket}"))], vec![]);
     }
     let Some(b) = st.buckets.get(&bucket) else {
-        return err(404, "NoSuchBucket", "The specified bucket does not exist");
+        return err(404, "NoSuchBucket", &no_bucket(&st));
     };
     if method == "DELETE" && key.is_empty() && q.is_empty() {
         if !b.objects.is_empty() || !b.uploads.is_empty() || b.synthetic > 0 {
@@ -1559,11 +1585,7 @@ fn copy_source(
         return Err(invalid("The copy source must specify a bucket and a key"));
     };
     let Some(b) = st.buckets.get(bucket) else {
-        return Err(err(
-            404,
-            "NoSuchBucket",
-            "The specified bucket does not exist",
-        ));
+        return Err(err(404, "NoSuchBucket", &no_bucket(st)));
     };
     let (data, v) = find(b, key, version.as_ref())?;
     let refuse = || refused("x-amz-copy-source-If-Match");
@@ -1814,7 +1836,27 @@ fn bucket_op(
             }
             delete_objects(b, &String::from_utf8_lossy(body), seq_id, now)
         }
-        "GET" => list(bucket, b, q),
+        "GET" if q.contains_key("default-storage-class") => xml(format!(
+            "<DefaultStorageClassConfiguration><StorageClass>{}</StorageClass></DefaultStorageClassConfiguration>",
+            esc(b.default_class.as_deref().unwrap_or("STANDARD"))
+        )),
+        "PUT" if q.contains_key("default-storage-class") => {
+            let doc = String::from_utf8_lossy(body);
+            match tags(&doc, "StorageClass").first().map(|c| c.trim()) {
+                Some(c) if !c.is_empty() => {
+                    b.default_class = Some(c.to_string());
+                    (200, vec![], vec![])
+                }
+                _ => err(
+                    400,
+                    "MalformedXML",
+                    "The XML you provided was not well-formed or did not validate against our published schema",
+                ),
+            }
+        }
+        // a listing's own parameters only: a bucket's other settings asked
+        // for are not answered with a listing (39.0: ?default-storage-class was)
+        "GET" if q.keys().all(|k| LISTING.contains(&k.as_str())) => list(bucket, b, q),
         "HEAD" => (200, vec![], vec![]),
         _ => err(501, "NotImplemented", "not in the demo server"),
     }
@@ -2241,6 +2283,53 @@ pub fn builtin(s: &crate::Sonde) -> Result<crate::EndpointView, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 38.0 answered `GET ?default-storage-class` with a listing, and a
+    /// bucket not there with no word of those that are (39.0).
+    #[test]
+    fn a_buckets_settings_are_not_a_listing_and_a_missing_bucket_names_those_there() {
+        let st = Mutex::new(State::seeded());
+        let get = |line: &str| {
+            let (status, _, body) = handle(&st, line, &[], Vec::new());
+            (status, String::from_utf8(body).unwrap())
+        };
+        let (status, body) = get("GET /demo?default-storage-class HTTP/1.1");
+        assert_eq!(status, 200);
+        assert!(
+            body.contains(
+                "<DefaultStorageClassConfiguration><StorageClass>STANDARD</StorageClass>"
+            ),
+            "{body}"
+        );
+        let put = "<DefaultStorageClassConfiguration><StorageClass>INTELLIGENT_TIERING</StorageClass></DefaultStorageClassConfiguration>";
+        let (status, _, _) = handle(
+            &st,
+            "PUT /demo?default-storage-class HTTP/1.1",
+            &[],
+            put.as_bytes().to_vec(),
+        );
+        assert_eq!(status, 200);
+        assert!(
+            get("GET /demo?default-storage-class HTTP/1.1")
+                .1
+                .contains("INTELLIGENT_TIERING")
+        );
+        // a setting the demo does not keep is no listing either
+        let (status, body) = get("GET /demo?cors HTTP/1.1");
+        assert_eq!(status, 501, "{body}");
+        // a listing still lists
+        assert!(
+            get("GET /demo?list-type=2&prefix=reports/ HTTP/1.1")
+                .1
+                .contains("ListBucketResult")
+        );
+        let (status, body) = get("GET /nope?list-type=2 HTTP/1.1");
+        assert_eq!(status, 404);
+        assert!(
+            body.contains("NoSuchBucket") && body.contains("demo, demo-large"),
+            "{body}"
+        );
+    }
 
     #[tokio::test]
     async fn serves_the_demo_buckets() {

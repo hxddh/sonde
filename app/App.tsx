@@ -15,7 +15,7 @@ import { openSettingsWindow, SettingsBody } from "./src/screens/SettingsWindow";
 import { Activity, activityAnchor, activityOpen, atWork, runningJobs, watchJobs } from "./src/ui/activity";
 import { BREAK, confirmAlert, oneAtATime, PANE, Recoverable, SidePanel, SPLIT_HANDLE, TEXT, Title, windowFace } from "./src/ui/kit";
 import { rememberedSize, restoreSizes } from "./src/ui/sizes";
-import { Palette } from "./src/ui/palette";
+import { Palette, paletteOpen } from "./src/ui/palette";
 import { appMenus, find, FIND, onCloseMain, recentPaths, restoreSidebar, Sidebar, sidebarOpen, tallSidebar, Toolbar, windowMaterial } from "./src/ui/shell";
 import { Toaster } from "./src/ui/toast";
 import { runName } from "./src/ui/manage";
@@ -169,6 +169,8 @@ function installMenus() {
   // menu is the hidden app host's and its keys reach no window (Native Shell 0.7.0), so they are bound here, in every
   // window. The place menu's are its commands' own, bound by offerCommands as they show)
   if (platform.os !== "macos") keymap.bind(Object.fromEntries([...menuKeys(appMenus(open, false)), [FIND, find] as [string, () => void]]), { scope: "app" });
+  // the palette's key, the toolbar's field its other way (no menu item: 38.0 had File › Search, a third)
+  keymap.bind({ "mod+k": () => paletteOpen.set(!paletteOpen()) }, { scope: "app" });
   // Buckets' sections, in their row's order; not while typing, where Windows reports AltGr
   // (which types `²`, `{`, `~` on many layouts) as Ctrl+Alt
   keymap.bind(Object.fromEntries(STORE_TABS.map((s, i) => [`mod+alt+${i + 1}`, () => go(s)])), { when: "notEditing" });

@@ -84,7 +84,7 @@ export function trialText(x: Trial): string {
   return parts.join(" · ");
 }
 
-/** A verdict's scenario as it was asked for: its id, and how hard it pressed when that was more than once (`slowdown:3`, what `sonde run --fault` takes). */
+/** A verdict's scenario as it was asked for: its id, and how hard it pressed when that was more than once (`slowdown:3`, what `sonde run --trial=` takes). */
 export const trialAsked = (x: Trial): string => (x.times && x.times > 1 ? `${x.scenario}:${x.times}` : x.scenario);
 
 /** Why a trial is not "survived", a sentence each, in the reader's language.

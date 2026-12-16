@@ -239,8 +239,8 @@ export function failuresSaid(s: Signals, range?: [number, number] | null, of: Si
   const what = all.counts.injected === all.count ? t("failures.bySonde") : whole && failing.length === 1 ? calledOf(failing[0]) : null;
   const said = what ? t(n === 2 ? "failures.textBoth" : "failures.textAll", { n: count(n), what, when }) : t("failures.text", { n: count(n), when });
   // most of them in one burst, narrower than their spread: named, with when and how long it lasted
-  const burst = burstOf(e.series, a, b);
-  const bursted = burst && burst.n >= Math.max(BURST_LEAST, BURST_SHARE * n) && burst.to - burst.from < last - first ? t("failures.burst", { k: count(burst.n), t: duration((burst.to - burst.from + 1) * s.binMs), at: duration(slotMs(s, burst.from)) }) : "";
+  const burst = failureBurst(s, range);
+  const bursted = burst ? t("failures.burst", { k: count(burst.n), t: duration((burst.to - burst.from + 1) * s.binMs), at: duration(slotMs(s, burst.from)) }) : "";
   // of the whole run, where Rust counted them (34.7): the time the failures took, and why requests got no answer
   const took = !range && (all.failedMs ?? 0) > 0 ? t("signal.failedTook", { t: duration(all.failedMs!) }) : "";
   const causes = !range ? transportSaid(of) : "";
@@ -250,6 +250,26 @@ export function failuresSaid(s: Signals, range?: [number, number] | null, of: Si
 /** The fewest failures, and the least share of them, a burst is named of. */
 const BURST_LEAST = 5;
 const BURST_SHARE = 0.6;
+/** The burst the failures sentence names, as slices of `s` (the charts mark it): the run of slices with failures that
+ * holds most of them (`BURST_LEAST` at least, `BURST_SHARE` of them), narrower than their spread; else null. */
+export function failureBurst(s: Signals, range?: [number, number] | null): { from: number; to: number; n: number } | null {
+  const e = s.errors;
+  const [a, b] = within(e.series.length, range);
+  let n = 0;
+  let first = -1;
+  let last = -1;
+  for (let i = a; i <= b; i++) {
+    const k = e.series[i] ?? 0;
+    if (k > 0) {
+      n += k;
+      if (first < 0) first = i;
+      last = i;
+    }
+  }
+  const burst = burstOf(e.series, a, b);
+  return burst && burst.n >= Math.max(BURST_LEAST, BURST_SHARE * n) && burst.to - burst.from < last - first ? burst : null;
+}
+
 /** The run of slices (`from` to `to`, each with a failure) holding the most failures of slices `a` to `b`. */
 export function burstOf(series: number[], a: number, b: number): { from: number; to: number; n: number } | null {
   let best: { from: number; to: number; n: number } | null = null;

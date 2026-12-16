@@ -8,7 +8,7 @@ import { api } from "../native";
 import { copy, endpoint, endpoints, report } from "../store";
 import { record } from "../run";
 import type { EpisodeRow } from "../types";
-import { Button, Card, Dot, Heading, IconTile, Options, Prose, Row, TEXT } from "./kit";
+import { Button, Card, Dot, Heading, IconTile, Prose, Row, TEXT } from "./kit";
 import { OperationView } from "./runview";
 
 export { clock, episodeTone, linesOf, OperationsTable, OutputTable, RunHeader, RunList, statusTone } from "./runview";
@@ -22,14 +22,13 @@ export type Policy = "allow" | "no-delete" | "read-only";
 export const recordOpen = signal(false);
 
 export function RecordPanel() {
-  const policy = signal<Policy>("allow");
   const open = recordOpen;
   cleanup(() => open.set(false));
   const start = async () => {
     const ep = endpoint();
     // a press with no endpoint says why, never a control that does nothing
     if (!ep) return report({ kind: "config", message: t("run.chooseEndpoint") });
-    if (await record(ep, policy())) open.set(false);
+    if (await record(ep)) open.set(false);
   };
   const ep = () => endpoints().find((e) => e.id === endpoint());
   return (
@@ -47,18 +46,8 @@ export function RecordPanel() {
       <If when={open()}>
         <Row stack>
           <Text class={TEXT.note}>{ep() ? t("run.goesTo", { name: ep()!.name }) : t("run.chooseEndpoint")}</Text>
-          <View class="flex-row">
-            <Options
-              testID="record-policy"
-              value={policy()}
-              items={[
-                { value: "allow", title: t("timeline.allow") },
-                { value: "no-delete", title: t("timeline.noDelete") },
-                { value: "read-only", title: t("timeline.readOnly") },
-              ]}
-              onChange={(v) => policy.set(v as Policy)}
-            />
-          </View>
+          {/* what the application may do: the project's, as for a program run (39.0: a choice of its own here) */}
+          <Text testID="record-policy-note" class={TEXT.note}>{t("timeline.policyNote")}</Text>
           <View class="flex-row gap-2">
             {/* the form's commit, its primary (the command bar's Run steps back while the form is open) */}
             <Button small variant="primary" icon="radio" label={t("timeline.start")} onPress={start} testID="record-start" />

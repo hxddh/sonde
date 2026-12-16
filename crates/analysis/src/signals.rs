@@ -346,28 +346,49 @@ pub struct Signals {
 /// The store not reached: every request had no answer, or the first had
 /// none (no answer of the store's: a trial's fault is sonde's). One line,
 /// with why and where: `sonde could not reach URL: connection refused`.
+/// Not the program's own body cut short (it hung up mid-upload), nor an
+/// answer whose body was cut: the store was reached (39.0: both said it
+/// was not).
 pub fn unreachable(records: &[Record], url: &str) -> Option<String> {
+    unreachable_phrase(records, url).map(|p| unreachable_said(&p))
+}
+
+/// [`unreachable_phrase`] as the CLI says it: with its next step.
+pub fn unreachable_said(p: &crate::phrase::Phrase) -> String {
+    format!("{}; `sonde endpoints test` says what is wrong", p.en())
+}
+
+/// [`unreachable`]'s sentence, as a phrase: the app's run says it as its
+/// head (39.0: "Limited by your program's own work"), the CLI with its next
+/// step.
+pub fn unreachable_phrase(records: &[Record], url: &str) -> Option<crate::phrase::Phrase> {
     fn lost(r: &Record) -> Option<&str> {
+        let answered = r.status.is_some() || r.first_byte_ms.get().is_some();
         r.rare()
             .injected
             .is_none()
             .then(|| r.rare().transport_error.as_deref())
             .flatten()
+            .filter(|e| !answered && !e.starts_with(PROGRAMS_BODY))
     }
     // (every one lost has its first lost too)
     let first = records.iter().min_by_key(|r| (r.time, r.id))?;
     let error = lost(first)?;
     let every = records.iter().all(|r| lost(r).is_some());
-    Some(format!(
-        "sonde could not reach {url}: {}{}; `sonde endpoints test` says what is wrong",
-        transport_cause(error),
+    Some(crate::phrase::p(
         if every {
-            String::new()
+            "unreachable"
         } else {
-            " (its first request)".to_string()
-        }
+            "unreachable.first"
+        },
+        &[("url", url.to_string()), ("why", transport_cause(error))],
     ))
 }
+
+/// How sonde's proxy begins the error of a request whose own body failed
+/// (cut short, not the length it said): the program's doing, not the
+/// store's.
+const PROGRAMS_BODY: &str = "sonde could not read the request body";
 
 /// [`Signals::listing`] of `records`.
 pub fn listing(records: &[Record]) -> Option<Listing> {
@@ -786,6 +807,22 @@ fn bands(v: &mut [f64]) -> (f64, f64, f64) {
 
 fn median(v: &mut [f64]) -> f64 {
     quantile(v, 0.5)
+}
+
+/// [`signals`] of a run as its header has it: one whose times are to the
+/// second (an imported log's) says no figure of how many were in flight at
+/// once, where the page and the app would read "up to N at once".
+pub fn of_run(
+    records: &[Record],
+    prices: &RequestPrices,
+    header: &crate::run::RunHeader,
+) -> Signals {
+    let mut s = signals(records, prices);
+    if header.whole_seconds {
+        s.in_flight.value = None;
+        s.in_flight.mean = None;
+    }
+    s
 }
 
 pub fn signals(records: &[Record], prices: &RequestPrices) -> Signals {
@@ -1661,6 +1698,19 @@ mod tests {
         assert_eq!(d.finish(None, &header).errors, 1);
     }
 
+    /// 39.0: an imported log's times are to the second; the page and the
+    /// app read its signals, and said "up to 2 at once" of it.
+    #[test]
+    fn a_run_timed_to_the_second_says_nothing_of_how_many_at_once() {
+        let rs = [get(1, 0, "k", 200), get(2, 0, "j", 200)];
+        let mut header = crate::run::RunHeader::new("aws", "", "", None);
+        let prices = RequestPrices::default();
+        assert_eq!(of_run(&rs, &prices, &header).in_flight.value, Some(2.0));
+        header.whole_seconds = true;
+        let s = of_run(&rs, &prices, &header);
+        assert_eq!((s.in_flight.value, s.in_flight.mean), (None, None));
+    }
+
     /// 34.7.0's figures: what failed attempts cost, why the store was not
     /// reached, what listings returned, the mean in flight.
     #[test]
@@ -1720,6 +1770,19 @@ mod tests {
         );
         // reached first: a later one lost is a failure, not the store away
         assert_eq!(unreachable(&[get(1, 0, "k", 200), lost(2, 10)], "u"), None);
+        // reached, but not whole: the program hung up mid-upload, or the
+        // store's 200 body was cut: no "could not reach" (39.0)
+        let mut hung = lost(1, 0);
+        hung.rare_mut().transport_error = Some(
+            "sonde could not read the request body: error reading a body from connection: end of file before message length reached".into(),
+        );
+        assert_eq!(unreachable(&[hung], "u"), None);
+        let mut cut = get(1, 0, "k", 200);
+        cut.first_byte_ms = Some(48.0).into();
+        cut.rare_mut().transport_error = Some(
+            "the response body was cut after 99433 bytes: error decoding response body".into(),
+        );
+        assert_eq!(unreachable(&[cut], "u"), None);
         assert_eq!(
             transport_cause("TLS handshake failed"),
             "TLS handshake failed"

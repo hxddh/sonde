@@ -8,6 +8,9 @@
 # is tests/tour.ts's, which tests/layout.test.tsx walks too.
 set -eu
 cd "$(dirname "$0")/../app"
+# (the folder crates/analysis/build.rs watches, made before the first build: made by that build, it is newer than
+# the build, and the next `nsh test` built the crates again, 40 s to a minute)
+mkdir -p ../viewer/.nsh/out
 tmp="$(mktemp -d)"
 cleanup() {
   [ -n "${wm:-}" ] && kill "$wm" 2>/dev/null || true

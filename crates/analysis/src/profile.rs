@@ -2361,7 +2361,7 @@ fn about_of<'a>(kind: &str, v: &'a str) -> &'a str {
     }
 }
 
-/// An identity made by older rules (or written in `[check] expect`) made
+/// An identity made by older rules (or written in `[check.findings]` reason) made
 /// again by these ([`IDENTITY_RULES`]): its kind as one word, and what it is
 /// about as [`identity`] makes it.
 pub fn by_rules(id: &str) -> String {
@@ -2694,7 +2694,7 @@ pub fn kind_of_phrase(key: &str) -> &str {
 }
 
 /// The kinds of finding, as an identity begins (`obs.hot` of `obs.hot|b/k`):
-/// what `[check] expect` may name.
+/// what `[check.findings]` reason may name.
 pub const FINDING_KINDS: &[&str] = &[
     "obs.unfinished",
     "obs.orphans",
@@ -2998,6 +2998,10 @@ pub struct Run {
     /// header: of [`Run::program_ms`], none without one, or when its times
     /// are not known.
     pub parts: Option<crate::depth::Parts>,
+    /// Limited by its client's concurrency, what it was offered
+    /// ([`crate::pool::tried`]): kept with its program for its next run.
+    /// Set by [`crate::view::Analysis::since`] alone.
+    pub pool: Option<crate::pool::Tried>,
 }
 
 impl Run {
@@ -3139,6 +3143,7 @@ impl Run {
             checksums: checksums_sent(records),
             aws: None,
             parts: None,
+            pool: None,
         }
     }
 
@@ -3810,7 +3815,7 @@ mod tests {
                 .iter()
                 .all(|k| listed.as_array().unwrap().iter().any(|v| v == k))
         );
-        // every kind is one of those `[check] expect` may name
+        // every kind is one of those `[check.findings]` reason may name
         for k in [
             "obs.small",
             "obs.small.parts",

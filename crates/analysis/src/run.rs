@@ -93,6 +93,19 @@ pub struct RunHeader {
     /// says the same whenever it is read (38.0).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held_findings: Vec<String>,
+    /// What its program's newest run limited by its client's concurrency
+    /// was offered ([`crate::pool::Tried`]), as `sonde run` read it when it
+    /// began: a larger pool that made the run no faster is the store's
+    /// limit, and a pool said not to help is held so (39.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_before: Option<crate::pool::Tried>,
+    /// The run did not end whole: a recording is written so as it begins
+    /// and [`finish`]ed without it, so one sonde was stopped in (killed, its
+    /// machine down) keeps it, as does one that lost requests (a full
+    /// disk). Such a run is said so, and is never the run another is
+    /// compared with (39.0).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
 }
 
 /// The commit a run's code was at.
@@ -183,6 +196,8 @@ impl RunHeader {
             program_start: None,
             program_ms: None,
             held_findings: Vec::new(),
+            pool_before: None,
+            incomplete: false,
         }
     }
 
@@ -265,6 +280,10 @@ pub struct RunWriter {
     thread: Option<std::thread::JoinHandle<()>>,
     /// Requests sent after [`RunWriter::seal`]: not written.
     late: std::sync::atomic::AtomicU64,
+    /// The file held while it is written ([`live`]): a lock no other
+    /// process takes whole while this one lives (none where locks are not
+    /// kept: Windows).
+    lock: Option<File>,
 }
 
 /// How long a record waits at most before it is written: what a live
@@ -511,12 +530,27 @@ fn write_batches(queue: Arc<Queue>, out: Arc<Mutex<Out>>) {
 }
 
 impl RunWriter {
+    /// A run's file made at `path`, its header written: an error names the
+    /// file (39.0: "Read-only file system (os error 30)" said none), and a
+    /// file made with nothing in it is removed.
     pub fn create(path: &Path, header: &RunHeader) -> std::io::Result<RunWriter> {
-        let mut out =
-            BufWriter::new(Box::new(reqlog::private::create(path)?) as Box<dyn Write + Send>);
-        serde_json::to_writer(&mut out, header)?;
-        out.write_all(b"\n")?;
-        out.flush()?;
+        let named =
+            |e: std::io::Error| std::io::Error::new(e.kind(), format!("{}: {e}", path.display()));
+        let file = reqlog::private::create(path).map_err(named)?;
+        // locked before its header says it is incomplete: a `runs` or `show`
+        // meanwhile takes a file with that header and no lock for one sonde
+        // was stopped in, and finishes it ([`settle`])
+        let lock = held(path);
+        let mut out = BufWriter::new(Box::new(file) as Box<dyn Write + Send>);
+        let begun = serde_json::to_writer(&mut out, header)
+            .map_err(std::io::Error::from)
+            .and_then(|()| out.write_all(b"\n"))
+            .and_then(|()| out.flush());
+        if let Err(e) = begun {
+            drop(out);
+            let _ = std::fs::remove_file(path);
+            return Err(named(e));
+        }
         let out = Arc::new(Mutex::new(Out {
             file: out,
             lost: 0,
@@ -538,7 +572,22 @@ impl RunWriter {
             queue,
             thread: Some(thread),
             late: Default::default(),
+            lock,
         })
+    }
+
+    /// The file's lock, held on past the writer: until what ends the
+    /// recording has [`finish`]ed it, no other sonde takes it for one that
+    /// was stopped ([`settle`]).
+    pub fn hold(&self) -> Option<File> {
+        self.lock.as_ref().and_then(|f| f.try_clone().ok())
+    }
+
+    /// The requests that were not written (a full disk): the run is not
+    /// whole ([`RunHeader::incomplete`]).
+    pub fn lost(&self) -> u64 {
+        let _ = self.flush();
+        self.out.lock().lost
     }
 
     /// Ends the recording's requests: one that finishes after (in flight
@@ -874,8 +923,18 @@ pub fn compared_ms(header: &RunHeader, records: &[reqlog::Record]) -> Option<f64
 }
 
 /// [`compress`], its header given the program's time (`run`'s, at its
-/// exit: [`RunHeader::program_ms`]).
+/// exit: [`RunHeader::program_ms`]): the run ended whole.
 pub fn finish(path: &Path, program: Option<(DateTime<Utc>, f64)>) -> std::io::Result<()> {
+    finish_as(path, program, false)
+}
+
+/// [`finish`], the run said whole or not ([`RunHeader::incomplete`]: it
+/// lost requests, or sonde was stopped as it recorded).
+pub fn finish_as(
+    path: &Path,
+    program: Option<(DateTime<Utc>, f64)>,
+    incomplete: bool,
+) -> std::io::Result<()> {
     if is_compressed(path) {
         return Ok(());
     }
@@ -890,24 +949,25 @@ pub fn finish(path: &Path, program: Option<(DateTime<Utc>, f64)>) -> std::io::Re
     reqlog::private::replace_with(path, |out| {
         let mut gz =
             flate2::write::GzEncoder::new(BufWriter::new(out), flate2::Compression::new(6));
-        // the header, with the program's time
-        if let Some((start, ms)) = program {
-            let mut first = Vec::new();
-            src.read_until(b'\n', &mut first)?;
-            let line = match serde_json::from_slice::<RunHeader>(&first) {
-                Ok(mut h) => {
+        // the header, with the program's time, and whether the run is whole
+        let mut first = Vec::new();
+        src.read_until(b'\n', &mut first)?;
+        let line = match serde_json::from_slice::<RunHeader>(&first) {
+            Ok(mut h) if program.is_some() || h.incomplete != incomplete => {
+                if let Some((start, ms)) = program {
                     h.program_start = Some(start);
                     h.program_ms = Some(program_ms(ms));
-                    let mut l = serde_json::to_vec(&h).map_err(std::io::Error::from)?;
-                    l.push(b'\n');
-                    l
                 }
-                Err(_) => first,
-            };
-            gz.write_all(&line)?;
-            if let Some(t) = &mut tally {
-                t.feed(&line);
+                h.incomplete = incomplete;
+                let mut l = serde_json::to_vec(&h).map_err(std::io::Error::from)?;
+                l.push(b'\n');
+                l
             }
+            _ => first,
+        };
+        gz.write_all(&line)?;
+        if let Some(t) = &mut tally {
+            t.feed(&line);
         }
         let mut buf = vec![0u8; 1 << 16];
         loop {
@@ -930,6 +990,139 @@ pub fn finish(path: &Path, program: Option<(DateTime<Utc>, f64)>) -> std::io::Re
         crate::summary::keep(path, &counter.finish(at, &header));
     }
     Ok(())
+}
+
+/// The lock a recording holds on its file ([`RunWriter::hold`]): shared,
+/// so that any number of holders keep it, and none other takes it whole
+/// while one lives. Unix only (`flock`): Windows' locks are mandatory, and
+/// would keep the app from reading a live run.
+fn held(path: &Path) -> Option<File> {
+    if !cfg!(unix) {
+        return None;
+    }
+    let f = File::open(path).ok()?;
+    f.lock_shared().ok()?;
+    Some(f)
+}
+
+/// Whether a sonde is still writing the run at `path`: its lock is held
+/// ([`RunWriter::hold`]). Where locks are not kept (Windows, a file system
+/// without them), a file written to in the last day is taken for one,
+/// unless it is compressed: a run is compressed once it is finished
+/// ([`settle`] included), so none still being written is.
+pub fn live(path: &Path) -> bool {
+    if is_compressed(path) {
+        return false;
+    }
+    let recent = || {
+        std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 24 * 3600))
+    };
+    if !cfg!(unix) {
+        return recent();
+    }
+    let Ok(f) = File::open(path) else {
+        return false;
+    };
+    match f.try_lock() {
+        Ok(()) => false,
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        Err(std::fs::TryLockError::Error(_)) => recent(),
+    }
+}
+
+/// Finishes a run that sonde was stopped in as it recorded it (killed: its
+/// header still says [`RunHeader::incomplete`], and no sonde writes it
+/// now): compressed, as a finished run is, and still said not whole.
+/// Whether it was one.
+pub fn settle(path: &Path) -> bool {
+    if is_compressed(path) || !read_header(path).is_some_and(|h| h.incomplete) || live(path) {
+        return false;
+    }
+    finish_as(path, None, true).is_ok()
+}
+
+/// Where a recording for `target` (`run -o FILE`) is written until it ends
+/// ([`recording_path`]'s name): `.FILE.<pid>.<n>.recording` beside it.
+fn recording_of(target: &Path, name: &str) -> bool {
+    let Some(own) = target.file_name().map(|n| n.to_string_lossy()) else {
+        return false;
+    };
+    name.strip_prefix('.')
+        .and_then(|n| n.strip_prefix(own.as_ref()))
+        .and_then(|n| n.strip_prefix('.'))
+        .and_then(|n| n.strip_suffix(".recording"))
+        .and_then(|n| n.split_once('.'))
+        .is_some_and(|(pid, at)| {
+            !pid.is_empty()
+                && !at.is_empty()
+                && pid.bytes().all(|b| b.is_ascii_digit())
+                && at.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
+/// A name for the recording of `target` that this process writes until the
+/// run ends, beside it: no listing takes it for a run ([`recover`]).
+pub fn recording_path(target: &Path) -> std::path::PathBuf {
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "run.sonde".into());
+    target.with_file_name(format!(
+        ".{name}.{}.{}.recording",
+        std::process::id(),
+        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ))
+}
+
+/// The recordings for `target` (`run -o FILE`) that sonde was stopped in
+/// (killed before it put them at FILE): each finished as not whole
+/// ([`settle`]) and put at FILE (`take`: when no file is there), else
+/// beside it under a fresh name. One that holds nothing (the disk was
+/// full) is removed. Where each is now.
+pub fn recover(target: &Path, take: bool) -> Vec<std::path::PathBuf> {
+    let dir = match target.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .filter(|e| recording_of(target, &e.file_name().to_string_lossy()))
+        .map(|e| e.path())
+        .filter(|p| !live(p))
+        .collect();
+    found.sort();
+    let mut out = Vec::new();
+    for p in found {
+        if std::fs::metadata(&p).is_ok_and(|m| m.len() == 0) || read_header(&p).is_none() {
+            let _ = std::fs::remove_file(&p);
+            continue;
+        }
+        if !is_compressed(&p) && finish_as(&p, None, true).is_err() {
+            continue;
+        }
+        let to = if take && target.symlink_metadata().is_err() {
+            target.to_path_buf()
+        } else {
+            let stem = target
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "run".into());
+            fresh_path(&dir, &stem)
+        };
+        if std::fs::rename(&p, &to).is_ok() {
+            // a new run at that path: nothing the index kept of a file
+            // there before (its exit, its title) is this one's (39.0: one
+            // that failed, deleted, lent its exit to the run recovered)
+            crate::index::forget(&to);
+            out.push(to);
+        }
+    }
+    out
 }
 
 /// A run's bytes going by, cut into lines and counted.
@@ -1154,7 +1347,8 @@ impl RunFile {
             .ok_or(ReadError::Bad("empty run file".into()))?;
         let first = String::from_utf8_lossy(first);
         let header: RunHeader = serde_json::from_str(first.trim_end_matches('\r'))
-            .map_err(|e| ReadError::Bad(format!("not a sonde run: {e}")))?;
+            // (the parser's words and place said nothing a reader could use: 39.0)
+            .map_err(|_| ReadError::Bad("not a sonde run (the file is damaged)".into()))?;
         header.readable().map_err(ReadError::Bad)?;
         let small = std::fs::metadata(path).is_ok_and(|m| m.len() < 256 * 1024);
         let workers = if small {
@@ -1392,6 +1586,7 @@ pub fn read_by_analysis(name: &str) -> bool {
         "x-amz-storage-class",
         // the wait a throttling answer asked for, which a trial holds a retry to
         "x-amz-retry-after",
+        "retry-after",
         // which call and attempt (D-387): what pairs a retry, as the app reads it
         CALL_HEADER,
         "amz-sdk-request",
@@ -1666,6 +1861,115 @@ mod tests {
     fn a_header_keeps_no_password_of_its_url() {
         let h = RunHeader::new("adhoc", "https://me:hunter2@s3.example.com/", "r", None);
         assert_eq!(h.url, "https://me@s3.example.com/");
+    }
+
+    /// A recording is written not whole as it begins and finished whole;
+    /// one whose sonde was stopped stays not whole, and is finished so by
+    /// the next reader once no sonde holds it (39.0).
+    #[test]
+    fn a_run_is_whole_only_once_finished_and_one_stopped_is_settled_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = RunHeader::new("e", "u", "r", Some("python3 etl.py".into()));
+        h.incomplete = true;
+        // ended whole
+        let whole = dir.path().join("whole.sonde");
+        let w = RunWriter::create(&whole, &h).unwrap();
+        let held = w.hold();
+        drop(w);
+        finish(&whole, Some((Utc::now(), 10.0))).unwrap();
+        drop(held);
+        assert!(!read_header(&whole).unwrap().incomplete);
+        // stopped: while its sonde lives it is left alone, then settled
+        let stopped = dir.path().join("stopped.sonde");
+        let w = RunWriter::create(&stopped, &h).unwrap();
+        w.flush().unwrap();
+        if cfg!(unix) {
+            assert!(live(&stopped));
+            assert!(
+                !settle(&stopped),
+                "a live recording is no reader's to finish"
+            );
+        }
+        drop(w);
+        if cfg!(unix) {
+            assert!(!live(&stopped));
+            assert!(settle(&stopped));
+            assert!(is_compressed(&stopped));
+            assert!(read_header(&stopped).unwrap().incomplete);
+            assert!(!settle(&stopped), "once");
+        }
+        // requests lost: finished, and not whole
+        let lost = dir.path().join("lost.sonde");
+        drop(RunWriter::create(&lost, &h).unwrap());
+        finish_as(&lost, Some((Utc::now(), 10.0)), true).unwrap();
+        // finished just now, and so compressed: on every system no
+        // recording, though written this minute (Windows keeps no locks)
+        assert!(is_compressed(&lost));
+        assert!(!live(&lost));
+        let lh = read_header(&lost).unwrap();
+        assert!(lh.incomplete && lh.program_ms.is_some());
+    }
+
+    /// A reader at the moment a recording begins never takes it for one
+    /// stopped: its lock is held before its header says it is incomplete.
+    #[cfg(unix)]
+    #[test]
+    fn a_recording_as_it_begins_is_never_settled() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = RunHeader::new("e", "u", "r", Some("python3 etl.py".into()));
+        h.incomplete = true;
+        for i in 0..100 {
+            let path = dir.path().join(format!("r{i}.sonde"));
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let reader = std::thread::spawn({
+                let (path, done) = (path.clone(), done.clone());
+                move || {
+                    let mut settled = false;
+                    while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                        settled |= settle(&path);
+                    }
+                    settled
+                }
+            });
+            let w = RunWriter::create(&path, &h).unwrap();
+            w.flush().unwrap();
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert!(!reader.join().unwrap(), "a live recording was settled");
+            assert!(!is_compressed(&path));
+            drop(w);
+        }
+    }
+
+    /// `run -o FILE` killed leaves `.FILE.<pid>.<n>.recording`: found, put
+    /// at FILE (or beside it, when FILE is there), not whole; an empty one
+    /// (a full disk) removed; a live one left (39.0).
+    #[cfg(unix)]
+    #[test]
+    fn a_recording_left_by_a_killed_run_is_put_in_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("r.sonde");
+        let mut h = RunHeader::new("e", "u", "r", Some("python3 etl.py".into()));
+        h.incomplete = true;
+        let left = dir.path().join(".r.sonde.123.456.recording");
+        drop(RunWriter::create(&left, &h).unwrap());
+        std::fs::write(dir.path().join(".r.sonde.124.457.recording"), "").unwrap();
+        let going = recording_path(&target);
+        let w = RunWriter::create(&going, &h).unwrap();
+        // (another file's recording is not this one's)
+        let other = dir.path().join(".rr.sonde.1.2.recording");
+        drop(RunWriter::create(&other, &h).unwrap());
+        assert_eq!(recover(&target, true), vec![target.clone()]);
+        assert!(read_header(&target).unwrap().incomplete);
+        assert!(is_compressed(&target));
+        assert!(!left.exists());
+        assert!(!dir.path().join(".r.sonde.124.457.recording").exists());
+        assert!(going.exists() && other.exists());
+        drop(w);
+        // FILE there: beside it
+        let again = recover(&target, true);
+        assert_eq!(again.len(), 1);
+        assert_ne!(again[0], target);
+        assert!(!going.exists());
     }
 
     /// Many runs begun in one second: each its own file, none written

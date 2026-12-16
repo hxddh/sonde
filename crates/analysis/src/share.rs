@@ -315,7 +315,10 @@ pub fn write_run_json(
             .map(|(_, n, _, _)| n)
             .collect::<Vec<_>>(),
     )?;
-    w.field("signals", &crate::signals::signals(&s.records, prices))?;
+    w.field(
+        "signals",
+        &crate::signals::of_run(&s.records, prices, &s.header),
+    )?;
     w.field("summary", &summary)?;
     w.field("time", &time)?;
     w.field("version", &2)?;
@@ -509,9 +512,9 @@ pub fn write_page(
     // 300k-request run's document was 285 MB as it was; a page of an
     // earlier sonde, its own viewer in it, still opens as it did)
     {
-        let mut packed = pack(&mut out);
+        let mut packed = Within::new(pack(&mut out), PAGE_DOCUMENT_MAX, s.records.len());
         write_run_json(s, full, prices, compared, &mut packed)?;
-        packed.finish()?.finish()?;
+        packed.inner.finish()?.finish()?;
     }
     write!(
         out,
@@ -519,6 +522,51 @@ pub fn write_page(
         files_json()
     )?;
     out.flush()
+}
+
+/// The most of a run's document a page holds: a browser opens one of some
+/// 200 MB and no more (39.0's review: 194 MB opened, 218 MB did not, and
+/// a page of a million requests would not start), about 250 thousand
+/// requests of few headers, 100 thousand of a boto3 run's.
+pub const PAGE_DOCUMENT_MAX: u64 = 180_000_000;
+
+/// The run's document as it is written into the page, counted: past
+/// `max` bytes the page is refused with why, never written to fail only
+/// once it is opened (38.0 wrote it and said to send it).
+struct Within<W> {
+    inner: W,
+    written: u64,
+    max: u64,
+    requests: usize,
+}
+
+impl<W> Within<W> {
+    fn new(inner: W, max: u64, requests: usize) -> Self {
+        Within {
+            inner,
+            written: 0,
+            max,
+            requests,
+        }
+    }
+}
+
+impl<W: Write> Write for Within<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.written += buf.len() as u64;
+        if self.written > self.max {
+            return Err(std::io::Error::other(format!(
+                "the run is too large for one page: a browser opens a page of up to {} MB of the run, and this run of {} requests is past it. Send the .sonde file instead (sonde show and the app read it), or share a shorter run",
+                self.max / 1_000_000,
+                sonde_fmt::count(self.requests as u64)
+            )));
+        }
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// The id of the page's element that holds the run's document, gzipped and
@@ -610,6 +658,16 @@ mod tests {
         let back: Value = serde_json::from_slice(&page_document(old.as_bytes()).unwrap()).unwrap();
         assert_eq!(back, doc);
         assert!(page_document(b"<html></html>").is_none());
+    }
+
+    /// 39.0's review: a page past what a browser opens was written, exit 0.
+    #[test]
+    fn a_document_past_what_a_page_holds_is_refused_with_why() {
+        let mut w = Within::new(Vec::new(), 10, 3);
+        w.write_all(b"0123456789").unwrap();
+        let e = w.write_all(b"x").unwrap_err();
+        assert!(e.to_string().contains("too large for one page"), "{e}");
+        assert!(e.to_string().contains("Send the .sonde file"), "{e}");
     }
 
     #[test]
@@ -729,6 +787,8 @@ mod tests {
                 program_start: None,
                 program_ms: None,
                 held_findings: Vec::new(),
+                pool_before: None,
+                incomplete: false,
             },
             records: vec![],
             logs: vec![],

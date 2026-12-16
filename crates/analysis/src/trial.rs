@@ -236,8 +236,9 @@ pub struct Trial {
     pub retries_stopped: Option<RetriesStopped>,
     /// The longest wait a failure's answer asked for (`x-amz-retry-after`,
     /// in milliseconds: sonde asks for [`sonde_proxy::fault::RETRY_AFTER_MS`]
-    /// on each 503 SlowDown and 429 it answers), and the retries sent sooner
-    /// than their answer asked (by a tenth or more; within one sender).
+    /// on each 503 SlowDown and 429 it answers; or `Retry-After`), and the
+    /// retries sent sooner than their answer asked (by a tenth or more;
+    /// within one sender; by an SDK known to wait as asked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -381,17 +382,52 @@ fn retry_mode_in(run: &[Record]) -> Option<String> {
     n.into_iter().rev().max_by_key(|(_, k)| *k).map(|(m, _)| m)
 }
 
-/// Whether the SDK that sent `r` waits as a failure's `x-amz-retry-after`
-/// asks: botocore's (boto3's, the AWS CLI's) standard and adaptive retries
-/// do (`retries/standard.py`); its legacy mode, Go v2, JS v3 and Java v2
-/// do not.
-fn honours_retry_after(r: &Record) -> bool {
-    let botocore = sonde_proxy::callers::sdk(r).is_some_and(|s| {
-        ["boto3 ", "botocore ", "aws-cli "]
-            .iter()
-            .any(|p| s.starts_with(p))
-    });
-    botocore && sonde_proxy::callers::retry_mode_of(r).as_deref() != Some("legacy")
+/// Whether the SDK that sent `r` is known to wait as a failure's
+/// `x-amz-retry-after` asks, by its version in the user agent: each did
+/// from its 2026 retry defaults (D-654; the tracking issues in
+/// `docs/trials.md`): botocore 1.44.0 (boto3; 1.43.3 to 1.44 only when
+/// opted in, which the agent does not say), the AWS CLI 2.40.0, Go v2
+/// 1.48.0, Java v2 2.58.0, JS v3 3.1166.0 and the Python SDK v4, and not in
+/// a legacy mode. Rust's waits from a behaviour version its agent does not
+/// say: unknown, not held to it. A plain `Retry-After` (seconds) only JS
+/// v3 is read to honour (`StandardRetryStrategy`).
+fn honours_retry_after(r: &Record, amz: bool) -> bool {
+    use sonde_proxy::callers::version_of;
+    let from = |product: &str, v: [u32; 3]| version_of(r, product).map(|x| x >= v);
+    let legacy = sonde_proxy::callers::retry_mode_of(r).as_deref() == Some("legacy");
+    let js = from("aws-sdk-js", [3, 1166, 0]);
+    if !amz {
+        return js == Some(true);
+    }
+    let cli = version_of(r, "aws-cli").filter(|v| v[0] >= 2);
+    let known = if cli.is_some() {
+        from("aws-cli", [2, 40, 0])
+    } else {
+        js.or_else(|| from("aws-sdk-go-v2", [1, 48, 0]))
+            .or_else(|| from("aws-sdk-java", [2, 58, 0]))
+            .or_else(|| from("botocore", [1, 44, 0]))
+            .or_else(|| from("boto3", [1, 44, 0]))
+            .or_else(|| version_of(r, "aws-sdk-python").map(|_| true))
+    };
+    known == Some(true) && !legacy
+}
+
+/// The wait a failure's answer asked for, in milliseconds, and whether by
+/// `x-amz-retry-after` (AWS's, in ms) or by the standard `Retry-After`
+/// (seconds or a date: Ceph 21.2's rate limits).
+fn asked_wait(r: &Record) -> Option<(u64, bool)> {
+    if let Some(ms) = response_header(r, "x-amz-retry-after").and_then(|v| v.parse().ok()) {
+        return Some((ms, true));
+    }
+    let v = response_header(r, "retry-after")?;
+    let ms = match v.parse::<u64>() {
+        Ok(secs) => secs.saturating_mul(1000),
+        Err(_) => {
+            let at = chrono::DateTime::parse_from_rfc2822(v).ok()?;
+            ms_between(end_of(r), at.with_timezone(&chrono::Utc)).max(0.0) as u64
+        }
+    };
+    Some((ms, false))
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -491,6 +527,32 @@ fn done(r: &Record) -> bool {
 /// is asked.
 fn retry_owed(r: &Record) -> bool {
     r.status.is_none() || retryable(r)
+}
+
+/// Whether `next` is the SDK's next attempt at `r`'s call, as the SDK
+/// numbered them (`amz-sdk-request: attempt=2`, the same
+/// `amz-sdk-invocation-id`): `Some(false)` for another call (the program's
+/// next one, a list made again), None when either is unnumbered.
+fn next_attempt(r: &Record, next: &Record) -> Option<bool> {
+    fn attempt(x: &Record) -> Option<(Option<&str>, u32)> {
+        let header = |n: &str| {
+            x.request_headers()
+                .iter()
+                .find(|h| h.name.eq_ignore_ascii_case(n))
+                .map(|h| h.value.trim())
+                .filter(|v| !v.is_empty())
+        };
+        let n: u32 = header("amz-sdk-request")?
+            .split(';')
+            .find_map(|p| p.trim().strip_prefix("attempt="))?
+            .trim()
+            .parse()
+            .ok()?;
+        Some((header("amz-sdk-invocation-id"), n))
+    }
+    let ((a, n), (b, m)) = (attempt(r)?, attempt(next)?);
+    // (a lean record keeps no id of a call of one attempt)
+    Some(m > n && (a.is_none() || b.is_none() || a == b))
 }
 
 fn unfinished_uploads(records: &[Record]) -> usize {
@@ -975,10 +1037,11 @@ pub fn judge(
             if !concurrent && same_place {
                 let waited = ms_between(end_of(r), next.time).max(0.0);
                 waits.push((streak, waited));
-                if let Some(ms) =
-                    response_header(r, "x-amz-retry-after").and_then(|v| v.parse().ok())
-                {
-                    asked_waits.push((ms, waited, honours_retry_after(r)));
+                // (the program's next call is no SDK's retry: how soon it
+                // came is not the SDK's wait)
+                if let Some((ms, amz)) = asked_wait(r) {
+                    let retry = next_attempt(r, next) != Some(false);
+                    asked_waits.push((ms, waited, retry && honours_retry_after(r, amz)));
                 }
             }
         };
@@ -1049,6 +1112,14 @@ pub fn judge(
         }
         let read = !is_write(group[owed[0]]);
         let after_last = |i: usize| group[i + 1..].iter().any(|r| answered(r));
+        // a failure followed by the next attempt of its call was sent
+        // again, answered or not; unnumbered, by any attempt after it, of
+        // a read the program means to make once
+        let sent_again = |i: usize| {
+            group
+                .get(i + 1)
+                .is_some_and(|next| next_attempt(group[i], next).unwrap_or(want <= 1))
+        };
         // a failed write is made good by a write the store made after it, or
         // (its own answer lost, the store having made it) by any answer: an
         // error that follows, the policy's refusal or the store's own, makes
@@ -1062,7 +1133,9 @@ pub fn judge(
             // a read is made good by an answer after it, however many the
             // clean run got: a loop that polls for a fixed time gets fewer
             // when backoff uses the time
-            owed.iter().filter(|&&i| !after_last(i)).count()
+            owed.iter()
+                .filter(|&&i| !after_last(i) && !sent_again(i))
+                .count()
         } else {
             // the program is short of this many answers: that many failures
             // were never made good, and a program gives up on the last ones
@@ -1089,15 +1162,27 @@ pub fn judge(
             owed.len().min(short.max(last))
         };
         let made_good = owed.len() - unretried;
+        // a write's last failures are the ones not made good; a read's are
+        // those of a call nothing followed (three lists given up are three
+        // reads, each after its attempts)
+        let gave_up = |n: usize, i: usize| {
+            if read {
+                !after_last(i) && !sent_again(i)
+            } else {
+                n >= made_good
+            }
+        };
         let mut streak = 0u32;
         for (n, &i) in owed.iter().enumerate() {
             let r = group[i];
-            streak = if i > 0 && faulted(group[i - 1]) {
-                streak + 1
-            } else {
-                1
-            };
-            if n >= made_good {
+            // failures in a row, of one call where the SDK numbered them
+            streak =
+                if i > 0 && faulted(group[i - 1]) && next_attempt(group[i - 1], r) != Some(false) {
+                    streak + 1
+                } else {
+                    1
+                };
+            if gave_up(n, i) {
                 attempts = attempts.max(streak);
                 if read {
                     dropped_reads += 1;
@@ -1532,9 +1617,7 @@ pub fn judge(
     }
     if plain > 0 {
         standing.raise(Standing::Degraded);
-        let mut args = n_of(plain);
-        args.push(("was", if plain == 1 { "was" } else { "were" }.to_string()));
-        why.push(vec![Said::new("trial.why.writes", &args)]);
+        why.push(said("trial.why.writes", plain));
     }
     if dropped_writes > 0 && exit == 0 {
         // told of a failed write, it said all was well
@@ -1745,26 +1828,35 @@ pub fn judge(
             } else if code_of(r) == Some("RequestTimeTooSkewed") {
                 Said::new("trial.advice.skew", &[])
             } else {
-                // more attempts, by the SDK's own setting
-                let more = sdk.as_deref().and_then(|s| {
-                    Some((s, crate::fixes::more_attempts(crate::fixes::language(s)?)?))
-                });
-                match (stopped, more) {
-                    (Some((RetriesStopped::Quota, [n, m])), _) => {
+                match stopped {
+                    Some((RetriesStopped::Quota, [n, m])) => {
                         return Said::new(
                             "trial.advice.quota",
                             &[("n", n.to_string()), ("m", m.to_string())],
                         );
                     }
-                    (Some((RetriesStopped::Attempts, [n, _])), Some((sdk, setting))) => {
-                        return Said::new(
-                            "trial.advice.attempts",
-                            &[
-                                ("sdk", sdk.to_string()),
-                                ("n", n.to_string()),
-                                ("setting", setting.to_string()),
-                            ],
-                        );
+                    Some((RetriesStopped::Attempts, [n, _])) => {
+                        // more attempts than it made, by the SDK's own
+                        // setting, in standard mode (in legacy mode 5 are
+                        // botocore's default: 5 is no more)
+                        let more = (2 * n as u32).max(5);
+                        let setting = sdk.as_deref().and_then(|s| {
+                            Some((
+                                s,
+                                crate::fixes::more_attempts(crate::fixes::language(s)?, more)?,
+                            ))
+                        });
+                        if let Some((sdk, setting)) = setting {
+                            return Said::new(
+                                "trial.advice.attempts",
+                                &[
+                                    ("sdk", sdk.to_string()),
+                                    ("n", n.to_string()),
+                                    ("more", more.to_string()),
+                                    ("setting", setting),
+                                ],
+                            );
+                        }
                     }
                     _ => {}
                 }
@@ -2340,7 +2432,7 @@ impl Trial {
         }
         if let (n @ 1.., Some(asked)) = (self.retry_after_early, self.retry_after_ms) {
             parts.push(format!(
-                "{n} retr{} sent sooner than the {} the store asked for (x-amz-retry-after)",
+                "{n} retr{} sent sooner than the {} the store asked for",
                 if n == 1 { "y" } else { "ies" },
                 ms_text(asked as f64)
             ));
@@ -2431,6 +2523,12 @@ fn phrase_of(s: &Said) -> Option<crate::phrase::Phrase> {
 fn fixes_for(advice: &Said) -> Vec<crate::fixes::Fix> {
     let said = advice.en();
     let said = said.trim_end_matches('.');
+    // the attempts to allow (none said: the catalogue's)
+    let more = advice
+        .args
+        .get("more")
+        .and_then(|m| m.parse().ok())
+        .unwrap_or(5);
     let code = |lang: &str| -> Option<std::borrow::Cow<'static, str>> {
         use std::borrow::Cow::{Borrowed, Owned};
         Some(match (advice.key.as_str(), lang) {
@@ -2445,9 +2543,9 @@ fn fixes_for(advice: &Said) -> Vec<crate::fixes::Fix> {
             }
             ("trial.advice.attempts", "python") => Owned(format!(
                 "from botocore.config import Config\ns3 = {}",
-                crate::fixes::more_attempts("python")?
+                crate::fixes::more_attempts("python", more)?
             )),
-            ("trial.advice.attempts", l) => Borrowed(crate::fixes::more_attempts(l)?),
+            ("trial.advice.attempts", l) => Owned(crate::fixes::more_attempts(l, more)?),
             // a quota run out: fewer calls failing at once, which adaptive
             // mode paces, or (where the SDK lets it be) no quota
             ("trial.advice.quota", "python") => Borrowed(
@@ -2659,7 +2757,7 @@ pub fn retries_skew(sdk: &str) -> bool {
 /// the lost race if it commits on a condition; the stale listing if it
 /// lists what it wrote on a store that may answer so (`url` not AWS's:
 /// AWS S3 lists what was written since 2020, so no program there meets a
-/// stale listing; `--fault stale-list` still tries one).
+/// stale listing; `--trial=stale-list` still tries one).
 pub fn choose(clean: &[Record], url: &str) -> Vec<sonde_proxy::fault::Scenario> {
     let has = |f: &dyn Fn(&Record) -> bool| clean.iter().any(f);
     let mut names = vec!["slowdown", "error"];
@@ -3000,17 +3098,14 @@ mod tests {
         assert_eq!(t.standing, Standing::Broke);
         assert_eq!(
             t.reasons()[0],
-            "1 write failed and was never sent again, and the program exited 0"
+            "gave up on 1 failed write, and the program exited 0"
         );
 
         let clean = vec![rec(1, 0, "GET", "GetObject", "a", 200)];
         let run = vec![fault(rec(1, 0, "GET", "GetObject", "a", 503), "slowdown")];
         let t = judge(&slowdown(), &clean, 0, &run, 0);
         assert_eq!(t.standing, Standing::Degraded);
-        assert_eq!(
-            t.reasons()[0],
-            "gave up on 1 failed read without sending it again"
-        );
+        assert_eq!(t.reasons()[0], "gave up on 1 failed read");
     }
 
     /// What the requests cannot say: every request answered, the exit the
@@ -3271,7 +3366,38 @@ mod tests {
         let advice = t.finding.as_ref().and_then(|f| f.advice.clone()).unwrap();
         assert_eq!(advice.key, "trial.advice.attempts");
         assert_eq!(advice.args["n"].as_ref() as &str, "3");
-        assert!(advice.args["setting"].contains("\"max_attempts\": 5"));
+        assert!(advice.args["setting"].contains("\"total_max_attempts\": 6"));
+
+        // 39's review: legacy mode's 5 attempts were advised as
+        // `max_attempts: 5`, the number it had made. More than it made, in
+        // standard mode; and each write was sent, and given up on
+        let mut run = Vec::new();
+        for k in 0..4u64 {
+            let key = format!("k{k}");
+            for a in 0..5u64 {
+                run.push(boto(
+                    fault(
+                        put(100 + k * 5 + a, 100 + (k * 50 + a * 9) as i64, &key, 503),
+                        "slowdown",
+                    ),
+                    "legacy",
+                ));
+            }
+        }
+        let t = judge(&slowdown(), &clean[..4], 1, &run, 1);
+        assert_eq!((t.retried, t.dropped_writes, t.attempts), (16, 4, 5));
+        assert_eq!(t.reasons()[0], "gave up on 4 failed writes");
+        let advice = t.advice().unwrap();
+        assert_eq!(
+            advice.en(),
+            "boto3 1.44 gave up on each failed request after 5 attempts: if the store fails for longer, allow 10, in standard mode (boto3.client(\"s3\", config=Config(retries={\"mode\": \"standard\", \"total_max_attempts\": 10})))"
+        );
+        let fix = fixes_for(&advice);
+        assert!(
+            fix[0].code.contains("\"total_max_attempts\": 10"),
+            "{}",
+            fix[0].code
+        );
     }
 
     /// 38.0's review: a quota's advice counted each attempt sent again, not
@@ -3340,9 +3466,8 @@ mod tests {
             asked(fault(put(3, 1000, "b", 503), "slowdown")),
             put(4, 1600, "b", 200),
         ];
-        // an SDK that does not say it waits as asked (Go v2, JS v3, Java
-        // v2): the wait asked is said, a retry sooner is not its defect
-        // (38.0's review)
+        // an SDK that does not say who it is: the wait asked is said, a
+        // retry sooner is not its defect (38.0's review)
         let t = judge(&slowdown(), &clean, 0, &run, 0);
         assert_eq!((t.retry_after_ms, t.retry_after_early), (Some(500), 0));
         assert!(!t.line().contains("sooner than"), "{}", t.line());
@@ -3355,13 +3480,190 @@ mod tests {
         assert_eq!((t.retry_after_ms, t.retry_after_early), (Some(500), 1));
         assert_eq!(t.standing, Standing::Survived, "said, not held against it");
         assert!(
-            t.line().contains(
-                "1 retry sent sooner than the 500 ms the store asked for (x-amz-retry-after)"
-            ),
+            t.line()
+                .contains("1 retry sent sooner than the 500 ms the store asked for"),
             "{}",
             t.line()
         );
         assert_eq!(t.retries_stopped, None);
+    }
+
+    /// An attempt as the SDK numbers it: its call's id and its number.
+    fn call(mut r: Record, id: &str, n: u32) -> Record {
+        r.lists_mut().request_headers.extend([
+            Header::new("amz-sdk-invocation-id", id),
+            Header::new("amz-sdk-request", format!("attempt={n}; max=3")),
+        ]);
+        r
+    }
+
+    /// 39's review: three GETs, each failed at its 3 attempts and given
+    /// up, read as 9 reads never sent again, and "turn its retries on" said
+    /// to a program in standard mode. Each call's first attempts were sent
+    /// again; each was given up after 3.
+    #[test]
+    fn a_read_given_up_after_its_attempts_was_sent_again_until_then() {
+        let clean: Vec<Record> = (0..3)
+            .map(|k| get(k + 1, k as i64 * 10, &format!("s1/{k}"), 200))
+            .collect();
+        let mut run = Vec::new();
+        for k in 0..3u64 {
+            for n in 1..=3u32 {
+                let r = fault(
+                    get(
+                        k * 3 + n as u64,
+                        (k * 3000 + n as u64 * 900) as i64,
+                        &format!("s1/{k}"),
+                        503,
+                    ),
+                    "slowdown",
+                );
+                run.push(boto(call(r, &format!("c{k}"), n), "standard"));
+            }
+        }
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(
+            (t.faults, t.retried, t.dropped_reads, t.attempts),
+            (9, 6, 3, 3),
+            "{}",
+            t.line()
+        );
+        assert_eq!(t.retries_stopped, Some(RetriesStopped::Attempts));
+        assert_eq!(t.reasons()[0], "gave up on 3 failed reads");
+        let advice = t.advice().unwrap();
+        assert_eq!(advice.key, "trial.advice.attempts");
+        assert_eq!(advice.args["n"], "3");
+
+        // one list among writes that the store refused: the list's three
+        // attempts are one read given up after 3, as the writes are
+        let mut clean: Vec<Record> = (0..4)
+            .map(|k| put(k + 1, k as i64 * 10, &format!("w{k}"), 200))
+            .collect();
+        clean.push(rec(9, 100, "GET", "ListObjectsV2", "", 200));
+        let mut run = Vec::new();
+        for (k, (method, op, key)) in [
+            ("PUT", "PutObject", "w0"),
+            ("PUT", "PutObject", "w1"),
+            ("PUT", "PutObject", "w2"),
+            ("PUT", "PutObject", "w3"),
+            ("GET", "ListObjectsV2", ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for n in 1..=3u32 {
+                let at = (k * 3000) as i64 + n as i64 * 900;
+                let r = fault(
+                    rec(k as u64 * 3 + n as u64, at, method, op, key, 503),
+                    "slowdown",
+                );
+                run.push(boto(call(r, &format!("c{k}"), n), "standard"));
+            }
+        }
+        let t = judge(&slowdown(), &clean, 1, &run, 1);
+        assert_eq!((t.dropped_reads, t.dropped_writes, t.attempts), (1, 4, 3));
+        assert_eq!(t.retries_stopped, Some(RetriesStopped::Attempts));
+        assert_eq!(t.advice().unwrap().key, "trial.advice.attempts");
+    }
+
+    /// 39's review: a list the program makes three times, its first call
+    /// given up: the program's next call, 3 ms after, is no retry sent
+    /// sooner than the store asked.
+    #[test]
+    fn the_programs_next_call_is_no_retry_sent_sooner_than_asked() {
+        let list = |id, at, status| rec(id, at, "GET", "ListObjectsV2", "", status);
+        let clean: Vec<Record> = (0..3).map(|k| list(k + 1, k as i64 * 10, 200)).collect();
+        let asked = |mut r: Record| {
+            r.lists_mut()
+                .response_headers
+                .push(Header::new("x-amz-retry-after", "500"));
+            r
+        };
+        let failed = |id, at| asked(fault(list(id, at, 503), "slowdown"));
+        let run: Vec<Record> = [
+            call(failed(1, 0), "c1", 1),
+            call(failed(2, 600), "c1", 2),
+            call(failed(3, 1300), "c1", 3),
+            call(failed(4, 1308), "c2", 1),
+            call(failed(5, 1900), "c2", 2),
+            call(list(6, 2500, 200), "c2", 3),
+            call(list(7, 2510, 200), "c3", 1),
+        ]
+        .into_iter()
+        .map(|r| boto(r, "standard"))
+        .collect();
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(
+            (t.retry_after_ms, t.retry_after_early),
+            (Some(500), 0),
+            "{}",
+            t.line()
+        );
+    }
+
+    /// 39's review: Go v2, Java v2, JS v3 and the AWS CLI wait as
+    /// `x-amz-retry-after` asks from their 2026 defaults, and botocore
+    /// before 1.44 does not: each judged by its version, Rust's unknown.
+    #[test]
+    fn a_retry_sooner_than_asked_is_held_to_the_sdks_that_wait_by_version() {
+        let clean = vec![put(1, 0, "a", 200), put(2, 0, "b", 200)];
+        let asked = |mut r: Record, name: &str, v: &str| {
+            r.lists_mut().response_headers.push(Header::new(name, v));
+            r
+        };
+        let early = |ua: &str, header: (&str, &str)| {
+            let by = |mut r: Record| {
+                r.lists_mut()
+                    .request_headers
+                    .push(Header::new("user-agent", ua));
+                r
+            };
+            let run: Vec<Record> = vec![
+                asked(fault(put(1, 0, "a", 503), "slowdown"), header.0, header.1),
+                put(2, 105, "a", 200),
+                put(3, 300, "b", 200),
+            ]
+            .into_iter()
+            .map(by)
+            .collect();
+            let t = judge(&slowdown(), &clean, 0, &run, 0);
+            (t.retry_after_ms, t.retry_after_early)
+        };
+        let amz = ("x-amz-retry-after", "500");
+        for (ua, n) in [
+            ("aws-sdk-go-v2/1.48.0 ua/2.1 os/linux lang/go#1.25", 1),
+            ("aws-sdk-go-v2/1.47.3 ua/2.1 os/linux lang/go#1.25", 0),
+            ("aws-sdk-java/2.58.0 ua/2.1 cfg/retry-mode#standard", 1),
+            ("aws-sdk-java/2.58.0 ua/2.1 cfg/retry-mode#legacy", 0),
+            ("aws-sdk-java/2.57.9 ua/2.1 cfg/retry-mode#standard", 0),
+            ("aws-sdk-js/3.1166.0 ua/2.1 cfg/retry-mode#standard", 1),
+            ("aws-sdk-js/3.1100.0 ua/2.1 cfg/retry-mode#standard", 0),
+            (
+                "aws-cli/2.40.0 md/awscrt#0.27 ua/2.1 cfg/retry-mode#standard",
+                1,
+            ),
+            (
+                "aws-cli/2.39.1 md/awscrt#0.27 ua/2.1 cfg/retry-mode#standard",
+                0,
+            ),
+            // botocore before 1.44, its standard mode chosen: no header read
+            (
+                "Boto3/1.43.2 md/Botocore#1.43.2 ua/2.1 cfg/retry-mode#standard Botocore/1.43.2",
+                0,
+            ),
+            ("aws-sdk-python/0.14.0 ua/2.1 lang/python#3.13", 1),
+            ("aws-sdk-rust/1.3.9 ua/2.1 api/s3#1.120.0 os/linux", 0),
+        ] {
+            assert_eq!(early(ua, amz), (Some(500), n), "{ua}");
+        }
+        // the standard Retry-After, in seconds (Ceph 21.2's rate limits):
+        // the wait it asks is said; only JS v3 is known to wait for it
+        let plain = ("Retry-After", "1");
+        assert_eq!(early("aws-sdk-js/3.1166.0 ua/2.1", plain), (Some(1000), 1));
+        assert_eq!(
+            early("aws-sdk-go-v2/1.48.0 ua/2.1 os/linux", plain),
+            (Some(1000), 0)
+        );
     }
 
     #[test]

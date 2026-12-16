@@ -1020,14 +1020,75 @@ fn status_owes_retry(status: u16) -> bool {
 /// sends `RequestTimeout` as a 400, and `RequestTimeTooSkewed` as a 403 to
 /// a request an SDK signs again, its clock set by the answer's `Date`; and
 /// `ExpiredToken` (400 or 403), which an SDK sends again with credentials
-/// it fetches anew (botocore's standard mode does): one retried into an
-/// answer is the credentials' turn coming, no failure of the run's.
+/// it fetches anew (every AWS SDK but Kotlin's, from December 2026's
+/// versions: [`REFRESHES_FROM`]): one retried into an answer is the
+/// credentials' turn coming, no failure of the run's.
 const CODES_OWE_RETRY: &[&str] = &[
     "SlowDown",
     "RequestTimeout",
     "RequestTimeTooSkewed",
     "ExpiredToken",
 ];
+
+/// The SDKs that, answered `ExpiredToken`, fetch credentials anew and send
+/// the request again themselves, by their user agent's product, and from
+/// which version (the AWS SDKs and Tools reference, "credential refresh",
+/// December 2026). Rust's says no version of its own in its agent.
+const REFRESHES_FROM: &[(&str, [u32; 3])] = &[
+    ("aws-cli", [2, 44, 0]),
+    ("botocore", [1, 45, 0]),
+    ("boto3", [1, 45, 0]),
+    ("aws-sdk-java", [2, 61, 0]),
+    ("aws-sdk-go-v2", [1, 50, 0]),
+    ("aws-sdk-js", [3, 1190, 0]),
+    ("aws-sdk-dotnet", [4, 1, 23]),
+    ("aws-sdk-php", [3, 414, 0]),
+    ("aws-sdk-ruby", [3, 276, 0]),
+    ("aws-sdk-cpp", [1, 11, 950]),
+];
+
+/// What to do of requests given up on `ExpiredToken`, of a log the program
+/// signed itself (an import; in a recorded run sonde signs each request
+/// again, and the keys refused are its own): an SDK older than the one
+/// that refreshes them ([`REFRESHES_FROM`]) is to be upgraded; else the
+/// credentials came expired from their source. None when none was given up.
+pub(crate) fn expired_note(records: &[Record], header: &crate::run::RunHeader) -> Option<Phrase> {
+    if !header.url.is_empty() {
+        return None;
+    }
+    let given = crate::signals::gave_up(records);
+    let expired: Vec<&Record> = records
+        .iter()
+        .zip(given)
+        .filter(|(r, g)| *g && code_of(r) == Some("ExpiredToken"))
+        .map(|(r, _)| r)
+        .collect();
+    let first = *expired.first()?;
+    let n = expired.len();
+    let older = REFRESHES_FROM.iter().find_map(|(product, from)| {
+        let v = sonde_proxy::callers::version_of(first, product)?;
+        // (the AWS CLI v1's agent names botocore, which it is)
+        if *product == "aws-cli" && v[0] < 2 {
+            return None;
+        }
+        Some((v < *from).then(|| from.map(|x| x.to_string()).join(".")))
+    });
+    Some(match (older.flatten(), sonde_proxy::callers::sdk(first)) {
+        (Some(min), Some(sdk)) => p(
+            "limit.expired.upgrade",
+            &[
+                ("n", n.to_string()),
+                ("s", plural(n)),
+                ("sdk", sdk),
+                ("min", min),
+            ],
+        ),
+        _ => p(
+            "limit.expired.source",
+            &[("n", n.to_string()), ("s", plural(n))],
+        ),
+    })
+}
 
 /// S3's code of an answer: in its error document, or, for an answer sonde
 /// gave in the store's place, at the head of what the record keeps
@@ -1584,7 +1645,7 @@ pub struct Observation {
     /// The SDK that sent them, from their user agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sdk: Option<String>,
-    /// The same finding across runs (`sonde.toml`'s `expect` names it so).
+    /// The same finding across runs (`sonde.toml`'s `[check.findings]` names it so).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub identity: String,
     /// What kind of finding it is, as its identity begins (`obs.headget`).
@@ -2149,6 +2210,68 @@ fn of_header(header: &crate::run::RunHeader, mut out: Vec<Observation>) -> Vec<O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 39.0: every AWS SDK but Kotlin's refreshes credentials on
+    /// `ExpiredToken` and sends the request again, from December 2026's
+    /// versions; an older one that gave up is told the version, a newer one
+    /// is a note on where the credentials came from. Of an import only: a
+    /// recorded run is signed by sonde.
+    #[test]
+    fn an_expired_token_given_up_says_the_version_that_refreshes_it() {
+        let expired = |ua: &str| {
+            let mut r = Record {
+                id: 1,
+                time: DateTime::from_timestamp_millis(1_700_000_000_000).unwrap(),
+                method: "GET".into(),
+                kind: "GetObject".into(),
+                bucket: Some("b".into()),
+                key: Some("k".into()),
+                status: Some(400),
+                latency_ms: 5.0,
+                ..Default::default()
+            };
+            r.lists_mut().request_headers = vec![reqlog::Header::new("user-agent", ua)];
+            reqlog::Answered {
+                error: Some((
+                    "ExpiredToken".into(),
+                    "<Error><Code>ExpiredToken</Code></Error>".into(),
+                )),
+                not_deleted: None,
+            }
+            .mark(&mut r);
+            vec![r]
+        };
+        let import = crate::run::RunHeader::new("aws", "", "", None);
+        let said =
+            |ua: &str| expired_note(&expired(ua), &import).map(|p| (p.key.to_string(), p.en()));
+        let old = "Boto3/1.44.2 md/Botocore#1.44.2 ua/2.1 cfg/retry-mode#standard Botocore/1.44.2";
+        assert_eq!(
+            said(old),
+            Some((
+                "limit.expired.upgrade".into(),
+                " · 1 request given up on ExpiredToken: upgrade boto3 1.44 to 1.45.0 or later, which fetches new credentials and sends the request again itself".into()
+            ))
+        );
+        assert_eq!(
+            said("aws-sdk-go-v2/1.49.2 ua/2.1").map(|s| s.1),
+            Some(" · 1 request given up on ExpiredToken: upgrade aws-sdk-go-v2 1.49 to 1.50.0 or later, which fetches new credentials and sends the request again itself".into())
+        );
+        for new in [
+            "Boto3/1.45.1 md/Botocore#1.45.1 ua/2.1 Botocore/1.45.1",
+            "aws-sdk-java/2.61.0 ua/2.1",
+            "aws-sdk-kotlin/1.5.0 ua/2.1",
+        ] {
+            assert_eq!(
+                said(new).map(|s| s.0),
+                Some("limit.expired.source".into()),
+                "{new}"
+            );
+        }
+        // a recorded run: sonde signed it, its keys were refused
+        let recorded =
+            crate::run::RunHeader::new("s3", "http://s3", "", Some("python3 a.py".into()));
+        assert_eq!(expired_note(&expired(old), &recorded), None);
+    }
     use reqlog::Header;
 
     #[test]

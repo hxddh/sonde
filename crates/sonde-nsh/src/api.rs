@@ -249,11 +249,11 @@ impl Sonde {
     pub fn paths() -> JsonValue {
         let s = sonde();
         json!({
-            "config": s.paths().config_file(),
-            "data": s.paths().data_dir,
-            "exports": s.paths().default_exports(),
-            "downloads": s.paths().default_downloads(),
-            "audit": s.paths().audit_log(),
+            "config": shown(&s.paths().config_file()),
+            "data": shown(&s.paths().data_dir),
+            "exports": shown(&s.paths().default_exports()),
+            "downloads": shown(&s.paths().default_downloads()),
+            "audit": shown(&s.paths().audit_log()),
         })
     }
 
@@ -625,4 +625,58 @@ fn write_export(name: &str, bytes: &[u8]) -> Result<String, String> {
     let path = dir.join(name);
     std::fs::write(&path, bytes).map_err(|e| err_msg(format!("{}: {e}", path.display())))?;
     Ok(path.display().to_string())
+}
+
+/// A path in the one form its system names it, for showing: on Windows its long form with backslashes (a folder
+/// given as `C:/Users/RUNNER~1/…` by the environment is `C:\Users\runneradmin\…`, as every other path it shows);
+/// elsewhere as it is.
+fn shown(p: &std::path::Path) -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        // the deepest part of it that exists, as the system names it, then the rest as given
+        let mut rest = Vec::new();
+        let mut at = p;
+        loop {
+            if let Ok(full) = std::fs::canonicalize(at) {
+                let text = full.to_string_lossy().into_owned();
+                // `\\?\C:\…` is `C:\…`; a share's `\\?\UNC\…` stays as it is
+                let mut out = std::path::PathBuf::from(match text.strip_prefix(r"\\?\") {
+                    Some(t) if !t.starts_with("UNC") => t,
+                    _ => &text,
+                });
+                out.extend(rest.iter().rev());
+                return out;
+            }
+            match (at.parent(), at.file_name()) {
+                (Some(up), Some(name)) => {
+                    rest.push(name.to_owned());
+                    at = up;
+                }
+                _ => break,
+            }
+        }
+        p.components().collect()
+    }
+    #[cfg(not(windows))]
+    p.to_path_buf()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_path_is_shown_in_its_system_form() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("not-yet").join("audit.jsonl");
+        let s = super::shown(&p);
+        assert!(s.ends_with(std::path::Path::new("not-yet").join("audit.jsonl")));
+        #[cfg(windows)]
+        {
+            // forward slashes from the environment are the system's backslashes, and no `\\?\` is shown
+            let given = std::path::PathBuf::from(p.to_string_lossy().replace('\\', "/"));
+            let t = super::shown(&given).to_string_lossy().into_owned();
+            assert!(!t.contains('/') && !t.starts_with(r"\\?\"), "{t}");
+        }
+        #[cfg(not(windows))]
+        assert_eq!(s, p);
+    }
 }

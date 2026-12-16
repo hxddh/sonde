@@ -69,6 +69,41 @@ pub struct ConnectivityReport {
     pub identity_note: Option<String>,
     pub error: Option<S3Error>,
     pub server: Option<String>,
+    /// What failed, when the test did, each with its own next step (39.0):
+    /// `credentials` (none found on this machine), `unreachable` (nothing
+    /// answered), `keysRefused` (the store refused the keys), `other`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+}
+
+impl ConnectivityReport {
+    /// [`ConnectivityReport::failure`] of a test that failed with `e`:
+    /// `unreachable` only when nothing answered (a CA file with no
+    /// certificate is the endpoint's setting: `other`).
+    pub fn failure_of(e: &S3Error) -> &'static str {
+        match e {
+            e if e.kind == s3raw::ErrorKind::Credentials => "credentials",
+            e if e.kind == s3raw::ErrorKind::Transport => "unreachable",
+            e if refuses_keys(e) => "keysRefused",
+            _ => "other",
+        }
+    }
+}
+
+/// Whether a store's answer refuses the keys a request was signed with:
+/// one of the codes for keys it does not take (as sonde-analysis's
+/// `depth::KEYS_REFUSED`). AccessDenied, or a 403 alone, is keys taken and
+/// refused this request (a user allowed one bucket, not the list).
+pub fn refuses_keys(e: &S3Error) -> bool {
+    e.code.as_deref().is_some_and(|c| {
+        [
+            "InvalidAccessKeyId",
+            "SignatureDoesNotMatch",
+            "ExpiredToken",
+            "InvalidToken",
+        ]
+        .contains(&c)
+    })
 }
 
 struct State {
@@ -473,6 +508,7 @@ impl Sonde {
                     identity_note: None,
                     error: Some(S3Error::config(format!("no endpoint {id:?}"))),
                     server: None,
+                    failure: Some("other".into()),
                 };
             }
         };
@@ -488,10 +524,12 @@ impl Sonde {
             identity_note: None,
             error: None,
             server: None,
+            failure: None,
         };
         let client = match self.client(id) {
             Ok(c) => c,
             Err(err) => {
+                report.failure = Some(ConnectivityReport::failure_of(&err).into());
                 report.error = Some(err);
                 return report;
             }
@@ -502,6 +540,7 @@ impl Sonde {
                     Some(c.map(|c| c.source).unwrap_or_else(|| "anonymous".into()))
             }
             Err(err) => {
+                report.failure = Some(ConnectivityReport::failure_of(&err).into());
                 report.error = Some(err);
                 return report;
             }
@@ -538,6 +577,12 @@ impl Sonde {
             report.server = rec.header("server").map(String::from);
         }
         report.latency_ms = start.elapsed().as_secs_f64() * 1000.0;
+        if let Some(err) = &report.error {
+            // (who the keys are is no question while the store refused them or
+            // never answered: 38.0 said "Other has no STS GetCallerIdentity")
+            report.failure = Some(ConnectivityReport::failure_of(err).into());
+            return report;
+        }
         if e.vendor.has_sts_identity() {
             match e.vendor.sts_endpoint(&e.region) {
                 Some(sts) => match client.caller_identity(&sts).await {
@@ -689,6 +734,36 @@ pub fn profile_endpoint(
 mod tests {
     use super::*;
     use crate::credentials::ini;
+
+    /// What failed, said for what it was (39.0): a CA file with no
+    /// certificate is no store out of reach, and a user allowed one bucket
+    /// is not told its keys were refused.
+    #[test]
+    fn a_test_that_failed_says_what_failed() {
+        use s3raw::ErrorKind;
+        let of = |kind, status: Option<u16>, code: Option<&str>| {
+            let mut e = S3Error::new(kind, "x");
+            e.status = status;
+            e.code = code.map(Into::into);
+            ConnectivityReport::failure_of(&e)
+        };
+        assert_eq!(of(ErrorKind::Transport, None, None), "unreachable");
+        assert_eq!(of(ErrorKind::Config, None, None), "other");
+        assert_eq!(of(ErrorKind::Credentials, None, None), "credentials");
+        assert_eq!(
+            of(ErrorKind::Http, Some(403), Some("AccessDenied")),
+            "other"
+        );
+        assert_eq!(of(ErrorKind::Http, Some(403), None), "other");
+        assert_eq!(
+            of(ErrorKind::Http, Some(403), Some("InvalidAccessKeyId")),
+            "keysRefused"
+        );
+        assert_eq!(
+            of(ErrorKind::Http, Some(403), Some("SignatureDoesNotMatch")),
+            "keysRefused"
+        );
+    }
 
     #[test]
     fn with_nothing_configured_the_aws_default_is_the_sdks() {

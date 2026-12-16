@@ -16,10 +16,7 @@ fn writes_back(r: &Record) -> bool {
 /// agent, so one process's PutObject (with a checksum, `m/U,Z,b`) and
 /// CopyObject (`m/Z,b`) read as two writers.
 fn writer(r: &Record) -> (Option<String>, Option<&str>) {
-    (
-        header(r, "user-agent").map(sdk_of),
-        r.rare().requester.as_deref(),
-    )
+    (header(r, "user-agent").map(sdk_of), r.requester())
 }
 
 /// A user agent's SDK and version: its words but those a request adds of

@@ -69,9 +69,11 @@ pub struct Row {
     /// Failed requests (a lookup that found nothing is no failure).
     pub errors: usize,
     pub error_share: f64,
-    pub p50_ms: f64,
-    pub p95_ms: f64,
-    pub p99_ms: f64,
+    /// Null when the run's requests are not timed (a CloudTrail file's):
+    /// not 0 ms (39.0).
+    pub p50_ms: Option<f64>,
+    pub p95_ms: Option<f64>,
+    pub p99_ms: Option<f64>,
     /// The program's waiting that was theirs ([`crate::profile::Group::waited_ms`]).
     pub waited_ms: f64,
     /// `waited_ms` over the run's waiting (the rows add up to 1).
@@ -208,6 +210,8 @@ pub fn split(records: &[Record], by: Dimension, prices: &RequestPrices) -> Split
     let keys: Vec<String> = records.iter().map(|r| keyer.key(r)).collect();
     let slow_at = slow_ms(records);
     let is_slow = |r: &Record| slow_at > 0.0 && r.latency_ms >= slow_at;
+    // (as the run's profile tells it: no request took any time)
+    let timed = records.iter().any(|r| r.latency_ms > 0.0);
 
     // the groups, the largest (by time taken, then requests) first; past
     // ROWS - 1 of them the rest is one
@@ -252,9 +256,9 @@ pub fn split(records: &[Record], by: Dimension, prices: &RequestPrices) -> Split
                 requests: rs.len(),
                 errors,
                 error_share: errors as f64 / rs.len().max(1) as f64,
-                p50_ms: percentile(&lat, 0.5),
-                p95_ms: percentile(&lat, 0.95),
-                p99_ms: percentile(&lat, 0.99),
+                p50_ms: timed.then(|| percentile(&lat, 0.5)),
+                p95_ms: timed.then(|| percentile(&lat, 0.95)),
+                p99_ms: timed.then(|| percentile(&lat, 0.99)),
                 waited_ms: w / 1000.0,
                 share: if busy_us > 0.0 { w / busy_us } else { 0.0 },
                 cost,

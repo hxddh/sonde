@@ -141,21 +141,35 @@ fn is_assignment(word: &str) -> bool {
 /// A command's shell words as typed, quotes kept (`TOKEN="ab cd"` is one
 /// word), and `;`, `&&`, `||`, `|`, `&` as words of their own.
 fn shell_words(command: &str) -> Vec<String> {
+    shell_spans(command).into_iter().map(|(_, w)| w).collect()
+}
+
+/// [`shell_words`], each with where it is in `command` (its bytes): what
+/// [`scrub_command`] puts a hidden word back in, the rest as typed.
+fn shell_spans(command: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut quote: Option<char> = None;
-    let mut chars = command.chars().peekable();
-    let flush = |word: &mut String, words: &mut Vec<String>| {
+    let mut chars = command.char_indices().peekable();
+    // where the word being read starts
+    let mut from = 0;
+    let flush = |word: &mut String,
+                 words: &mut Vec<(std::ops::Range<usize>, String)>,
+                 from: usize,
+                 to: usize| {
         if !word.is_empty() {
-            words.push(std::mem::take(word));
+            words.push((from..to, std::mem::take(word)));
         }
     };
-    while let Some(c) = chars.next() {
+    while let Some((at, c)) = chars.next() {
+        if word.is_empty() {
+            from = at;
+        }
         match quote {
             Some(q) => {
                 word.push(c);
                 if c == '\\' && q == '"' {
-                    if let Some(n) = chars.next() {
+                    if let Some((_, n)) = chars.next() {
                         word.push(n);
                     }
                 } else if c == q {
@@ -171,27 +185,27 @@ fn shell_words(command: &str) -> Vec<String> {
                 // is a Windows path, not escapes
                 '\\' if chars
                     .peek()
-                    .is_some_and(|n| n.is_whitespace() || "\\'\";|&$`".contains(*n)) =>
+                    .is_some_and(|(_, n)| n.is_whitespace() || "\\'\";|&$`".contains(*n)) =>
                 {
                     word.push(c);
-                    if let Some(n) = chars.next() {
+                    if let Some((_, n)) = chars.next() {
                         word.push(n);
                     }
                 }
                 ';' | '|' | '&' => {
-                    flush(&mut word, &mut words);
+                    flush(&mut word, &mut words, from, at);
                     let mut op = c.to_string();
-                    if chars.peek() == Some(&c) && c != ';' {
-                        op.push(chars.next().unwrap());
+                    if chars.peek().map(|(_, n)| *n) == Some(c) && c != ';' {
+                        op.push(chars.next().unwrap().1);
                     }
-                    words.push(op);
+                    words.push((at..at + op.len(), op));
                 }
-                c if c.is_whitespace() => flush(&mut word, &mut words),
+                c if c.is_whitespace() => flush(&mut word, &mut words, from, at),
                 c => word.push(c),
             },
         }
     }
-    flush(&mut word, &mut words);
+    flush(&mut word, &mut words, from, command.len());
     words
 }
 
@@ -379,7 +393,7 @@ pub fn file_stem(name: Option<&str>, command: Option<&str>) -> Option<String> {
 /// The command with the value of every variable it sets hidden
 /// (`AWS_SECRET_ACCESS_KEY=…`), quoted values whole: what may leave the machine.
 pub fn scrub_command(command: &str) -> String {
-    scrub_at(command, 0)
+    scrub_at(command.trim(), 0)
 }
 
 /// How deep a quoted command in a quoted command is read as one: past it,
@@ -388,7 +402,23 @@ pub fn scrub_command(command: &str) -> String {
 const NESTED_MOST: u8 = 3;
 
 fn scrub_at(command: &str, depth: u8) -> String {
-    scrub_words(shell_words(command), depth).join(" ")
+    let spans = shell_spans(command);
+    let words: Vec<String> = spans.iter().map(|(_, w)| w.clone()).collect();
+    let said = scrub_words(words, depth);
+    // what it hides put in place of its words, the rest as typed (38.0 joined
+    // the words with spaces: `echo x >&2` was stored as `echo x > & 2`, which
+    // no shell runs)
+    let mut out = String::new();
+    let mut at = 0;
+    for ((span, word), said) in spans.iter().zip(&said) {
+        if said != word {
+            out.push_str(&command[at..span.start]);
+            out.push_str(said);
+            at = span.end;
+        }
+    }
+    out.push_str(&command[at..]);
+    out
 }
 
 /// Words with any secret in them hidden ([`scrub_word`]), and the word after
@@ -489,7 +519,7 @@ fn scrub_words(words: Vec<String>, depth: u8) -> Vec<String> {
             {
                 let inner = unquoted(&w);
                 let scrubbed = scrub_at(&inner, depth + 1);
-                if scrubbed != shell_words(&inner).join(" ") {
+                if scrubbed != inner {
                     return quoted_as(&w, &scrubbed);
                 }
             }
@@ -680,7 +710,7 @@ fn scrub_word(w: &str, command: bool, depth: u8) -> String {
                 inner.to_string()
             };
             let scrubbed = scrub_at(&inner, depth + 1);
-            if scrubbed != shell_words(&inner).join(" ") {
+            if scrubbed != inner {
                 let scrubbed = if q == '"' {
                     scrubbed.replace('\\', "\\\\").replace('"', "\\\"")
                 } else {
@@ -807,8 +837,8 @@ fn ci_words(command: &str, hidden_marks: bool) -> CiCommand {
     let scrubbed = scrub_command(rest);
     // (a run recorded since 36.0 keeps its command scrubbed: what it hid
     // is `…` already)
-    let hidden = scrubbed != shell_words(rest).join(" ")
-        || (hidden_marks && shell_words(rest).iter().any(|w| w.contains('…')));
+    let hidden =
+        scrubbed != rest || (hidden_marks && shell_words(rest).iter().any(|w| w.contains('…')));
     let mut run = kept.join(" ");
     if !run.is_empty() && !rest.is_empty() {
         run.push(' ');
@@ -914,6 +944,12 @@ fn yaml_quoted(text: &str) -> String {
             _ => c.to_string(),
         })
         .collect()
+}
+
+/// A command line [`shell_join`] made, as its words again: what runs it
+/// with no shell (`verifyArgv`, 39.0).
+pub fn shell_argv(command: &str) -> Vec<String> {
+    shell_words(command).iter().map(|w| unquote(w)).collect()
 }
 
 /// A command as one line a shell runs as it was given: each argument quoted
@@ -1702,7 +1738,7 @@ pub fn init_file(
         },
         "# baseline = \"https://…/main.sonde\"   # or the main branch's run, kept by CI".into(),
         String::new(),
-        "# The run's findings, each with its count: a run with another, or more of one, fails (none listed: any fails).".into(),
+        "# The run's findings, each with its count: a run with another, or more of one, fails (none listed: any fails). One kept on purpose: its reason in place of the count.".into(),
         "[check.findings]".into(),
     ]);
     // (an identity is written as a TOML string: JSON's escapes are TOML's)
@@ -1789,7 +1825,7 @@ pub fn init_change(existing: &str, init: &InitFile, loose: &[Gated]) -> Option<S
 pub struct Expected {
     pub identity: String,
     pub text: String,
-    /// Why it is kept (`sonde.toml`'s `[check] expect`).
+    /// Why it is kept (`sonde.toml`'s `[check.findings]` reason).
     pub expected: String,
 }
 
@@ -1868,17 +1904,18 @@ fn expected_identity(e: &str) -> String {
     crate::profile::by_rules(e)
 }
 
-/// What is wrong with an entry of `[check] expect`, when something is: its
-/// kind is none sonde finds, or it gives no reason.
+/// What is wrong with an entry of `[check.findings]` kept on purpose (a
+/// reason, not a count), when something is: its kind is none sonde finds,
+/// or the reason is empty.
 pub fn expect_error(e: &str, why: &str) -> Option<String> {
     let kind = e.trim().split('|').next().unwrap_or("");
     if crate::profile::FINDING_KINDS.contains(&kind) {
         return why.trim().is_empty().then(|| {
-            format!("[check] expect: {e:?} needs its reason, what the team keeps it for (\"{e}\" = \"rewritten by the scheduler\")")
+            format!("[check.findings] {e:?} needs its reason, what the team keeps it for (\"{e}\" = \"rewritten by the scheduler\"), or its count")
         });
     }
     Some(format!(
-        "[check] expect = {e:?} is not a finding's identity: give one as `sonde show -f json` writes it (\"obs.hot|bucket/key\"), or a kind for all of it ({})",
+        "[check.findings] {e:?} is not a finding's identity: give one as `sonde show -f json` writes it (\"obs.hot|bucket/key\"), or a kind for all of it ({})",
         crate::profile::FINDING_KINDS.join(", ")
     ))
 }
@@ -2328,6 +2365,16 @@ pub fn run_closing(c: &Check, trials: &[crate::trial::Trial], exit: Option<i32>)
     }
 }
 
+/// The closing of a check of a run that would pass but is not whole
+/// ([`crate::fixloop::incomplete`]): unclear (`check` exits 5), as its
+/// verdict is; what it did not get to would read as within its limits.
+pub fn unclear_closing() -> String {
+    format!(
+        "unclear: the run is {}; record the program again",
+        crate::fixloop::INCOMPLETE
+    )
+}
+
 /// [`check_passed`] of a run whose program may have failed (`exit`, not
 /// 0): a run that failed fails its check.
 pub fn run_passed(c: &Check, trials: &[crate::trial::Trial], exit: Option<i32>) -> bool {
@@ -2433,6 +2480,10 @@ pub struct Comment<'a> {
     /// (`sonde run --verdict … -- CMD`), its secrets hidden: said with the
     /// fixes, folded.
     pub verify: Option<&'a str>,
+    /// The run did not end whole ([`crate::fixloop::incomplete`]): one that
+    /// would pass is unclear ([`unclear_closing`]), and its figures, cut
+    /// short, are not said against its baseline's.
+    pub incomplete: bool,
 }
 
 /// What a run went through to pass, in a line, when it went through any or
@@ -2493,7 +2544,7 @@ fn gated_md(g: &Gated, place: &str) -> String {
         format!("`{entry}`")
     };
     format!(
-        "{what}: {}{place}. Fix it (`sonde show` has the change and the line), or, kept on purpose, give it its count in `[check.findings]` ({entry}) or `expect` it",
+        "{what}: {}{place}. Fix it (`sonde show` has the change and the line), or, kept on purpose, give it its count or its reason in `[check.findings]` ({entry})",
         md_text(&g.text)
     )
 }
@@ -2529,15 +2580,13 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
         "transfer" => crate::episode::human_bytes(v as u64),
         _ => format!("{v:.0}"),
     };
-    let mut md = format!(
-        "### sonde: {} {}\n",
-        run_closing(c, m.trials, m.failed.map(|(x, _)| x)),
-        if run_passed(c, m.trials, m.failed.map(|(x, _)| x)) {
-            "✅"
-        } else {
-            "❌"
-        }
-    );
+    let exit = m.failed.map(|(x, _)| x);
+    let mut md = match run_passed(c, m.trials, exit) {
+        // (as every format closes it: `check` exits 5)
+        true if m.incomplete => format!("### sonde: {} ⚠️\n", unclear_closing()),
+        true => format!("### sonde: {} ✅\n", run_closing(c, m.trials, exit)),
+        false => format!("### sonde: {} ❌\n", run_closing(c, m.trials, exit)),
+    };
     // the whole report, one press from the head
     if let Some(url) = m.report_url {
         // a link as given, its parentheses kept from ending it
@@ -2555,6 +2604,11 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
             None => md.push('\n'),
         }
     }
+    if m.incomplete {
+        md.push_str(
+            "\n> ⚠️ **The run is incomplete**: its figures stop where it was cut short, and are not compared with the baseline's\n",
+        );
+    }
     if let Some(t) = m.since {
         md.push_str(&format!("\n{}\n", md_said(t)));
     }
@@ -2566,7 +2620,7 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
         ));
     }
     // a baseline's rows are said as what changed, below
-    let said_below = |v: &Verdict| m.change.is_some() && v.against == "baseline";
+    let said_below = |v: &Verdict| m.change.is_some() && !m.incomplete && v.against == "baseline";
     let failed: Vec<Vec<String>> = rows_said(&c.verdicts)
         .iter()
         .filter(|v| !v.ok && !said_below(v))
@@ -2626,87 +2680,95 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
     if let Some(line) = m.points.and_then(|(run, base)| retried_line(run, base)) {
         md.push_str(&format!("\n{}\n", md_text(&line)));
     }
-    // what it read, against its baseline: said, not held
-    if let Some(line) = m.points.and_then(|(run, base)| bytes_line(run, base)) {
+    // what it read, against its baseline: said, not held (not of a run cut short)
+    if let Some(line) = m
+        .points
+        .filter(|_| !m.incomplete)
+        .and_then(|(run, base)| bytes_line(run, base))
+    {
         md.push_str(&format!("\n{}\n", md_text(&line)));
     }
     if let Some(ch) = m.change {
-        let row = |what: &str| {
-            c.verdicts
-                .iter()
-                .find(|v| v.what == what && v.against == "baseline")
-        };
-        let mut figures = Vec::new();
-        for (what, a, b) in [
-            ("requests", ch.requests.0 as f64, ch.requests.1 as f64),
-            ("waiting", ch.waiting_ms.0, ch.waiting_ms.1),
-            ("cost", ch.cost.0, ch.cost.1),
-            // the requests given up on, as the row holds them (D-386): not
-            // every failed attempt, which a retried 503 is too
-            match m.points {
-                Some((run, Some(base))) => ("errors", base.errors as f64, run.errors as f64),
-                _ => ("errors", ch.errors.0 as f64, ch.errors.1 as f64),
-            },
-        ] {
-            let past = row(what).is_some_and(|v| !v.ok);
-            let changed = if what == "waiting" {
-                waiting_moved(a, b)
-            } else {
-                shown(what, a) != shown(what, b)
+        // a run cut short: its figures are what it did not get to, no
+        // change (said under the head)
+        if !m.incomplete {
+            let row = |what: &str| {
+                c.verdicts
+                    .iter()
+                    .find(|v| v.what == what && v.against == "baseline")
             };
-            if !past && !changed {
-                continue;
+            let mut figures = Vec::new();
+            for (what, a, b) in [
+                ("requests", ch.requests.0 as f64, ch.requests.1 as f64),
+                ("waiting", ch.waiting_ms.0, ch.waiting_ms.1),
+                ("cost", ch.cost.0, ch.cost.1),
+                // the requests given up on, as the row holds them (D-386): not
+                // every failed attempt, which a retried 503 is too
+                match m.points {
+                    Some((run, Some(base))) => ("errors", base.errors as f64, run.errors as f64),
+                    _ => ("errors", ch.errors.0 as f64, ch.errors.1 as f64),
+                },
+            ] {
+                let past = row(what).is_some_and(|v| !v.ok);
+                let changed = if what == "waiting" {
+                    waiting_moved(a, b)
+                } else {
+                    shown(what, a) != shown(what, b)
+                };
+                if !past && !changed {
+                    continue;
+                }
+                let text = format!("{what} {}", moved(a, b, &|v| shown(what, v)));
+                figures.push(match row(what).filter(|_| past) {
+                    Some(v) => format!("**{text}**, past the {} it may use", shown(what, v.limit)),
+                    None => text,
+                });
             }
-            let text = format!("{what} {}", moved(a, b, &|v| shown(what, v)));
-            figures.push(match row(what).filter(|_| past) {
-                Some(v) => format!("**{text}**, past the {} it may use", shown(what, v.limit)),
-                None => text,
-            });
-        }
-        md.push_str("\n**Against the baseline**");
-        if figures.is_empty() {
-            md.push_str(": the same requests, waiting, cost and errors\n");
-        } else {
-            md.push_str("\n\n");
-            for f in &figures {
-                md.push_str(&format!("- {f}\n"));
+            md.push_str("\n**Against the baseline**");
+            if figures.is_empty() {
+                md.push_str(": the same requests, waiting, cost and errors\n");
+            } else {
+                md.push_str("\n\n");
+                for f in &figures {
+                    md.push_str(&format!("- {f}\n"));
+                }
             }
-        }
-        // a newer SDK, or one that sends another checksum: a store's
-        // refusal waiting, with the setting that sends none unasked
-        if let Some(d) = &ch.sdk_changed {
-            md.push_str(&format!("\n{}", md_text(&d.said)));
-            if let Some(fix) = &d.fix {
-                md.push_str(&format!("; should the store refuse it: `{fix}`"));
+            // a newer SDK, or one that sends another checksum: a store's
+            // refusal waiting, with the setting that sends none unasked
+            if let Some(d) = &ch.sdk_changed {
+                md.push_str(&format!("\n{}", md_text(&d.said)));
+                if let Some(fix) = &d.fix {
+                    md.push_str(&format!("; should the store refuse it: `{fix}`"));
+                }
+                md.push('\n');
             }
-            md.push('\n');
-        }
-        let kinds: Vec<Vec<String>> = ch
-            .groups
-            .iter()
-            .filter(|g| {
-                g.requests.0 != g.requests.1 || waiting_moved(g.waiting_ms.0, g.waiting_ms.1)
-            })
-            .take(8)
-            .map(|g| {
-                vec![
-                    md_text(&if g.missed {
-                        format!("{} (not found)", g.kind)
-                    } else {
-                        g.kind.clone()
-                    }),
-                    format!("{} → {}", g.requests.0, g.requests.1),
-                    format!("{} → {}", ms_text(g.waiting_ms.0), ms_text(g.waiting_ms.1)),
-                ]
-            })
-            .collect();
-        if !kinds.is_empty() {
-            md.push('\n');
-            md.push_str(&md_table(
-                &["kind", "requests", "waiting"],
-                &[false, true, true],
-                &kinds,
-            ));
+            let kinds: Vec<Vec<String>> = ch
+                .groups
+                .iter()
+                .filter(|g| {
+                    g.requests.0 != g.requests.1 || waiting_moved(g.waiting_ms.0, g.waiting_ms.1)
+                })
+                .take(8)
+                .map(|g| {
+                    vec![
+                        md_text(&if g.missed {
+                            format!("{} (not found)", g.kind)
+                        } else {
+                            g.kind.clone()
+                        }),
+                        format!("{} → {}", g.requests.0, g.requests.1),
+                        format!("{} → {}", ms_text(g.waiting_ms.0), ms_text(g.waiting_ms.1)),
+                    ]
+                })
+                .collect();
+            if !kinds.is_empty() {
+                md.push('\n');
+                md.push_str(&md_table(
+                    &["kind", "requests", "waiting"],
+                    &[false, true, true],
+                    &kinds,
+                ));
+            }
         }
         // new first: what this change brought, as `show --since` says it
         // (one kept on purpose is said under Expected, with why)
@@ -2734,7 +2796,8 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
                 md.push_str(&format!("- {}{}\n", md_text(t), place(t)));
             }
         }
-        if !ch.resolved.is_empty() {
+        // (what a run cut short did not get to is not gone)
+        if !ch.resolved.is_empty() && !m.incomplete {
             md.push_str("\n**Gone**\n\n");
             for f in &ch.resolved {
                 md.push_str(&format!("- {}\n", md_text(&f.text)));
@@ -2783,7 +2846,11 @@ pub fn check_comment(c: &Check, m: &Comment) -> String {
         md.push_str(&format!("\n{}\n", md_text(&t)));
     }
     // better than its baseline: its budget, held closer
-    if let Some(line) = m.points.and_then(|(run, base)| ratchet_line(c, run, base?)) {
+    if let Some(line) = m
+        .points
+        .filter(|_| !m.incomplete)
+        .and_then(|(run, base)| ratchet_line(c, run, base?))
+    {
         md.push_str(&format!("\n{line}\n"));
     }
     // what the change brought, each with its fix, and how to see it work
@@ -2877,7 +2944,7 @@ fn fixes_md(acted: &[&str], findings: &[Observation], verify: Option<&str>) -> S
         md.push_str(&format!(
             "Then record it again{}:\n\n{fence}sh\n{}\n{fence}\n",
             if v.contains("--verdict") {
-                " (it exits 0 better than the run before, 3 the same, 1 worse)"
+                " (its exit code says the [verdict](https://github.com/hxddh/sonde/blob/main/docs/cli.md#the-verdict) against the run before)"
             } else {
                 ""
             },

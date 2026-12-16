@@ -12,7 +12,6 @@ import { area, go, notify, openRun, report, runsChanged, shownRun, wasRead } fro
 import type { Confirmed, RunEvent, RunResult } from "./types";
 import { iconSvg } from "./ui/icon";
 import { programOf, scrubCommand } from "./ui/runview";
-import type { Policy } from "./ui/runparts";
 import { toast } from "./ui/toast";
 
 /** What is at work: `program` (the command bar, Run again), `demo` (the demo's job), `trial` (a run tried under
@@ -276,12 +275,13 @@ let stopRecordPending = false;
 
 /** Records with no program (Record…): the recording is the newest run, open there as it goes, saying what to point
  * an application at; Stop ends it. Whether it began. */
-export async function record(endpoint: string, policy: Policy): Promise<boolean> {
+export async function record(endpoint: string): Promise<boolean> {
   if (running()) return (busy(), false);
   stopRecordPending = false;
   running.set({ kind: "record", command: "", path: null });
   try {
-    const v = await api.runs.start(endpoint, policy);
+    // what it may do: the [record] policy of the project in the command bar's folder, as for a program run there
+    const v = await api.runs.start(endpoint, cwd() || null);
     batch(() => {
       running.set({ kind: "record", command: "", path: v.path, url: v.url, exports: v.exports });
       openRun.set(v.path);

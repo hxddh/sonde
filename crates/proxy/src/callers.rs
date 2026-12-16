@@ -59,7 +59,7 @@ pub fn caller(r: &Record) -> Option<String> {
     frames(r)
         .into_iter()
         .next()
-        .or_else(|| r.rare().requester.clone())
+        .or_else(|| r.requester().map(str::to_string))
 }
 
 /// The place that called the one that sent `r`, when that one is a
@@ -134,6 +134,8 @@ pub fn sdk(r: &Record) -> Option<String> {
         "aws-sdk-go",
         "aws-sdk-js",
         "aws-sdk-rust",
+        // the AWS SDK for Python v4 (Developer Preview, `aws_sdk_s3`): not boto3
+        "aws-sdk-python",
         "aws-sdk-cpp",
         "aws-sdk-dotnet",
         "aws-sdk-php",
@@ -167,6 +169,30 @@ pub fn sdk(r: &Record) -> Option<String> {
         .collect::<Vec<_>>()
         .join(".");
     Some(format!("{} {version}", name.to_ascii_lowercase()))
+}
+
+/// The whole version a product of `r`'s user agent says, as numbers
+/// (`Botocore/1.43.3` is `[1, 43, 3]`; a part missing is 0): what an SDK's
+/// behaviour turns on, where [`sdk`] says only `botocore 1.43`. boto3's
+/// agent says botocore's as `md/Botocore#1.43.3` too.
+pub fn version_of(r: &Record, product: &str) -> Option<[u32; 3]> {
+    let ua = header(r, "user-agent")?;
+    let version = ua.split_whitespace().find_map(|w| {
+        let (name, v) = match w.strip_prefix("md/") {
+            Some(md) => md.split_once('#')?,
+            None => w.split_once('/')?,
+        };
+        name.eq_ignore_ascii_case(product).then_some(v)
+    })?;
+    let mut out = [0u32; 3];
+    let mut parts = version.split(['.', '-', '+']);
+    for slot in &mut out {
+        match parts.next() {
+            Some(p) => *slot = p.parse().ok()?,
+            None => break,
+        }
+    }
+    Some(out)
 }
 
 /// The retry mode an AWS SDK says in its user agent: `cfg/retry-mode#standard`
@@ -210,6 +236,7 @@ const SDKS: &[(&str, &str)] = &[
     ("aws-sdk-go", "aws-sdk-go"),
     ("aws-sdk-js", "aws-sdk-js"),
     ("aws-sdk-rust", "aws-sdk-rust"),
+    ("aws-sdk-python", "aws-sdk-python"),
     ("aws-sdk-cpp", "aws-sdk-cpp"),
     ("aws-sdk-dotnet", "aws-sdk-dotnet"),
     ("aws-sdk-php", "aws-sdk-php"),
@@ -520,6 +547,39 @@ mod tests {
         ] {
             assert_eq!(super::retry_mode(ua).as_deref(), mode, "{ua}");
         }
+    }
+
+    #[test]
+    fn an_sdks_whole_version_is_read_from_its_agent() {
+        let of = |ua: &str, p: &str| {
+            let mut r = reqlog::Record::default();
+            r.lists_mut().request_headers = vec![reqlog::Header::new("user-agent", ua)];
+            super::version_of(&r, p)
+        };
+        let boto = "Boto3/1.43.2 md/Botocore#1.43.2 ua/2.1 os/linux cfg/retry-mode#standard";
+        assert_eq!(of(boto, "botocore"), Some([1, 43, 2]));
+        assert_eq!(of(boto, "boto3"), Some([1, 43, 2]));
+        assert_eq!(
+            of("aws-sdk-js/3.1166.0 ua/2.1", "aws-sdk-js"),
+            Some([3, 1166, 0])
+        );
+        assert_eq!(
+            of("aws-sdk-go-v2/1.48 ua/2.1", "aws-sdk-go-v2"),
+            Some([1, 48, 0])
+        );
+        assert_eq!(of("aws-sdk-go-v2/1.48.0", "aws-sdk-go"), None);
+        assert_eq!(of("curl/8.5.0", "aws-sdk-js"), None);
+        // the AWS SDK for Python v4 is an SDK of its own, not boto3
+        let mut r = reqlog::Record::default();
+        r.lists_mut().request_headers = vec![reqlog::Header::new(
+            "user-agent",
+            "aws-sdk-python/0.14.0 ua/2.1 os/linux lang/python#3.13 m/E",
+        )];
+        assert_eq!(super::sdk(&r).as_deref(), Some("aws-sdk-python 0.14"));
+        assert_eq!(
+            super::client("aws-sdk-python/0.14.0 ua/2.1").as_deref(),
+            Some("aws-sdk-python")
+        );
     }
 
     /// 35.1's eval: a read made through a wrapper (`lib/store.py:4 get`)

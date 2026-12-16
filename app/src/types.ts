@@ -70,7 +70,13 @@ export interface ConnectivityReport {
   identityNote: string | null;
   error: SondeError | null;
   server: string | null;
+  /** What failed, when the test did (39.0; derived from `error` where an engine has none): each its next step. */
+  failure?: Failure;
 }
+
+/** What failed when a store was asked something: no credentials on this machine, nothing answered, the keys
+ * refused, or something else (sonde-core's `ConnectivityReport::failure_of`). */
+export type Failure = "credentials" | "unreachable" | "keysRefused" | "other";
 
 export interface BucketEntry {
   name: string;
@@ -439,9 +445,10 @@ export interface SplitRow {
   requests: number;
   errors: number;
   errorShare: number;
-  p50Ms: number;
-  p95Ms: number;
-  p99Ms: number;
+  /** Null when the run's requests are not timed (a CloudTrail file's). */
+  p50Ms: number | null;
+  p95Ms: number | null;
+  p99Ms: number | null;
   waitedMs: number;
   /** Of the run's waiting (the rows add up to 1). */
   share: number;
@@ -1189,6 +1196,8 @@ export interface RunView {
   stamp?: string;
   /** Its callers are an imported log's requesters (no request named a place in code): said "requester". */
   requesters?: boolean;
+  /** Why the store was never reached (`unreachable`: every request; `unreachable.first`: its first), when it was not. */
+  unreachable?: Phrase | null;
   path: string;
   header: { endpoint: string; url: string; region: string; created: string; command?: string | null; cwd?: string | null; git?: GitStamp | null; /** a trial's run: the scenario its requests met */ scenario?: string | null };
   summary: RunSummary;

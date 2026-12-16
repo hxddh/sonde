@@ -80,6 +80,20 @@ impl Paths {
     pub fn shared(&self) -> PathBuf {
         self.data_dir.join("shared")
     }
+    /// The page the app writes of the run at `run` (as its path is given):
+    /// its stem and an FNV-1a of the path, so two runs of one name never
+    /// share a page, and the same file has the same page from one version
+    /// of sonde to the next. Removed with its run (39.0).
+    pub fn shared_page(&self, run: &str) -> PathBuf {
+        let stem = std::path::Path::new(run)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "run".into());
+        let hash = run.bytes().fold(0x811c_9dc5u32, |h, b| {
+            (h ^ b as u32).wrapping_mul(0x0100_0193)
+        });
+        self.shared().join(format!("{stem}-{hash:08x}.html"))
+    }
     pub fn default_exports(&self) -> PathBuf {
         self.data_dir.join("exports")
     }

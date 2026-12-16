@@ -741,10 +741,11 @@ fn diagnoses_are_ranked_by_the_time_they_save() {
 }
 
 /// On the demo store, whose times say little, requests one after another
-/// are no warning and do not come first: the plan is ranked by what it
-/// saves in requests and money (35.0 warned of them, first).
+/// are no warning (35.0 warned of them). The plan is ranked by time there
+/// too, its times said indicative: 38.0 ranked it by money, and sent an
+/// agent to test fixtures' writes before a loop saving twice their time.
 #[test]
-fn on_the_demo_store_a_finding_of_time_alone_is_no_warning_nor_first() {
+fn on_the_demo_store_a_finding_of_time_alone_is_no_warning_and_ranks_by_time() {
     use sonde_analysis::run::RunHeader;
     use sonde_analysis::view::Analysis;
     let mut recs: Vec<Record> = (0..60u64)
@@ -767,8 +768,8 @@ fn on_the_demo_store_a_finding_of_time_alone_is_no_warning_nor_first() {
     let a = Analysis::of_records(&header, &recs, &Default::default());
     let head = |d: &sonde_analysis::fixes::Diagnosis| a.observations[d.findings[0]].kind.as_str();
     let order: Vec<&str> = a.diagnoses.iter().map(head).collect();
-    assert_eq!(order, ["obs.small", "obs.serial"], "{order:?}");
-    let serial = &a.diagnoses[1];
+    assert_eq!(order, ["obs.serial", "obs.small"], "{order:?}");
+    let serial = &a.diagnoses[0];
     assert_eq!(serial.level, "info");
     assert!(a.observations.iter().all(|o| o.level == "info"));
 }
@@ -1258,7 +1259,7 @@ fn a_run_whose_every_request_failed_says_why() {
     let a = Analysis::of_records(&h, &recs, &Default::default());
     let text = &a.limit.as_ref().expect("a limit").text;
     assert!(
-        text.contains("every request failed: no bucket nosuchbucket on the store (NoSuchBucket): the demo store has the buckets demo and demo-large"),
+        text.contains("every request failed: no bucket nosuchbucket on the store (NoSuchBucket): the demo store has the buckets demo and demo-large, and any the program creates (CreateBucket)"),
         "{text}"
     );
     // elsewhere, the bucket alone; another failure, its code
@@ -1282,6 +1283,19 @@ fn a_run_whose_every_request_failed_says_why() {
         "{}",
         a.limit.as_ref().unwrap().text
     );
+    // no answer at all (a TLS failure, a store gone): no code to say, and
+    // never "(0)" (39.0); why is said on its own line
+    let lost: Vec<Record> = (1..=3u64)
+        .map(|i| {
+            let mut r = rec(i, i as i64 * 10, "GetObject", Some("k"), 200, 5.0);
+            r.status = None;
+            r.rare_mut().transport_error = Some("connection refused".into());
+            r
+        })
+        .collect();
+    let a = Analysis::of_records(&h, &lost, &Default::default());
+    let text = a.limit.as_ref().map_or("", |l| l.text.as_str());
+    assert!(!text.contains("every request failed"), "{text}");
 }
 
 /// Small objects stored in Intelligent-Tiering (38.0): under 128 KiB it
@@ -1355,4 +1369,90 @@ fn small_objects_in_intelligent_tiering_are_said_never_to_tier_down() {
     assert_eq!(note(&recs), None);
     assert_eq!(note(&puts(Some("STANDARD"))), None);
     assert_eq!(note(&puts(None)), None);
+}
+
+/// 39.0: a run whose every request failed said "limited by your program's
+/// own work" in the app, and why only in `sonde run`'s own lines: the
+/// store refusing the keys sonde signs with, sonde refusing an unsigned
+/// request, a store never reached are said where the limit is, in the CLI
+/// and the app alike.
+#[test]
+fn every_request_failed_for_keys_sonde_refused_or_a_store_away_is_said_whole() {
+    use reqlog::Header;
+    use sonde_analysis::run::RunHeader;
+    use sonde_analysis::view::Analysis;
+    let h = RunHeader::new(
+        "badkey",
+        "http://127.0.0.1:5000",
+        "r",
+        Some("python etl.py".into()),
+    );
+    let of = |status: u16, body: &str, sonde: bool| -> Vec<Record> {
+        (1..=2u64)
+            .map(|i| {
+                let mut r = rec(i, i as i64 * 10, "GetObject", Some("k"), status, 5.0);
+                r.rare_mut().error_body = Some(body.into());
+                if sonde {
+                    r.lists_mut()
+                        .response_headers
+                        .push(Header::new("x-sonde-proxy", "refused"));
+                }
+                r
+            })
+            .collect()
+    };
+    let keys = of(403, "<Error><Code>InvalidAccessKeyId</Code></Error>", false);
+    let a = Analysis::of_records(&h, &keys, &Default::default());
+    let l = a.limit.as_ref().unwrap();
+    assert!(
+        l.phrases.iter().any(|p| p.key == "limit.keysRefused"),
+        "{}",
+        l.text
+    );
+    assert!(
+        l.text.contains("every request failed (InvalidAccessKeyId): the store refused the keys sonde signed with for badkey"),
+        "{}",
+        l.text
+    );
+    // the demo store's keys are sonde's own: never said of it
+    let demo = RunHeader::new("demo", "http://127.0.0.1:1", "r", None);
+    let a = Analysis::of_records(&demo, &keys, &Default::default());
+    assert!(
+        !a.limit
+            .unwrap()
+            .phrases
+            .iter()
+            .any(|p| p.key == "limit.keysRefused")
+    );
+    // sonde refused them: its reason, not "(403)"
+    let unsigned = of(
+        403,
+        "sonde refused the request: it is not signed: give the program the keys sonde set (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY)",
+        true,
+    );
+    let a = Analysis::of_records(&h, &unsigned, &Default::default());
+    let text = &a.limit.as_ref().unwrap().text;
+    assert!(
+        text.contains("every request failed: sonde refused it: it is not signed: give the program the keys sonde set"),
+        "{text}"
+    );
+    // nothing answered: the store away, as a phrase the app says as the run's head
+    let lost: Vec<Record> = (1..=2u64)
+        .map(|i| {
+            let mut r = rec(i, i as i64 * 10, "GetObject", Some("k"), 200, 5.0);
+            r.status = None;
+            r.rare_mut().transport_error =
+                Some("tcp connect error: Connection refused (os error 111)".into());
+            r
+        })
+        .collect();
+    let a = Analysis::of_records(&h, &lost, &Default::default());
+    let u = a.unreachable.as_ref().expect("unreachable");
+    assert_eq!(u.key, "unreachable");
+    assert_eq!(
+        sonde_analysis::signals::unreachable_said(u),
+        "sonde could not reach http://127.0.0.1:5000: connection refused; `sonde endpoints test` says what is wrong"
+    );
+    let v = a.view("p", &h);
+    assert_eq!(v["unreachable"]["key"], "unreachable");
 }

@@ -423,6 +423,23 @@ pub fn set(run: &Path, change: Change) {
     let _ = update(&dir, |_| (vec![(name, change)], ()));
 }
 
+/// Forgets what the index keeps of a file at `run`'s path ([`Change::Gone`],
+/// written only when it keeps something): a new run put there is not the
+/// file that was (39.0: a run recovered where a failed one was deleted
+/// took its exit code).
+pub fn forget(run: &Path) {
+    let Some((dir, name)) = place(run) else {
+        return;
+    };
+    let _ = update(&dir, |i| {
+        let gone = i.runs.contains_key(&name);
+        (
+            gone.then_some((name, Change::Gone)).into_iter().collect(),
+            (),
+        )
+    });
+}
+
 /// Folders this process only reads runs in ([`leave_alone`]).
 static LEFT_ALONE: std::sync::LazyLock<Mutex<std::collections::HashSet<PathBuf>>> =
     std::sync::LazyLock::new(Default::default);

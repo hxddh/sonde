@@ -1,20 +1,7 @@
 //! `sonde`: headless diagnosis for scripts and CI.
 //!
-//! Exit codes (also in docs/cli.md):
-//!
-//! | code | meaning |
-//! |---|---|
-//! | 0 | done, nothing to report |
-//! | 1 | a probe failed (a guarantee broke), or the check found a problem |
-//! | 2 | probes behaved differently from AWS (no failure), a replay answered differently |
-//! | 3 | `run --verdict`: the same as the program's run before (0 better, 1 worse) |
-//! | 4 | findings worth attention (stale uploads, a missing lifecycle rule) |
-//! | 5 | `run --verdict`: not told against the program's run before |
-//! | 6 | `run --verdict`: no verdict, the program failed (its status is `run.exitCode`) |
-//! | 64 | usage error |
-//! | 65 | a run (or another file given to read) is not what it should be |
-//! | 70 | the operation failed (connection, credentials, permissions) |
-//! | 77 | refused by sonde before anything was changed (an endpoint it protects, a `--yes` with no dry run to confirm or whose bucket changed since) |
+//! Exit codes: docs/cli.md#exit-codes, the one place they are written out
+//! (agents.md and SKILL.md quote its rows for `run`, `show` and `check`).
 
 // std's, but a closed pipe ends the output, not the command: `sonde check |
 // head` keeps check's exit code ([`output::Stdout`]); and a key's control
@@ -98,7 +85,7 @@ enum Command {
     Runs(cmd::runs::RunsArgs),
     /// Print a recorded run: its operations, findings and figures.
     Show(cmd::record::ShowArgs),
-    /// A run against a budget or a baseline run: exit 1 when it is over (for CI).
+    /// A run against a budget or a baseline run: exit 1 when it is over, 5 when the run is incomplete (for CI).
     Check(cmd::record::CheckArgs),
     /// A run as one HTML file anyone opens in a browser.
     Share(cmd::share::ShareArgs),
@@ -113,6 +100,14 @@ enum Command {
     DemoJob {
         /// The job's file (`export.py`, as the tour writes it).
         file: std::path::PathBuf,
+    },
+    /// Ends the program PID when the sonde that ran it ends first (`run`'s own).
+    #[command(hide = true)]
+    Guard {
+        pid: u32,
+        /// PID leads a process group: the whole group is ended.
+        #[arg(long)]
+        group: bool,
     },
 }
 
@@ -199,7 +194,7 @@ fn grouped(cmd: clap::Command) -> clap::Command {
         }
     }
     help.push_str(
-        "\nFor coding agents: sonde run --demo -o r.sonde -- <command>, then sonde show r.sonde -f json;\nmake every member's fix of diagnoses[0] at its at[], then run its verify\n(the fields and exit codes: https://github.com/hxddh/sonde/blob/main/docs/agents.md)\n",
+        "\nFor coding agents: sonde run -e demo -o r.sonde -- <command>, then sonde show r.sonde -f json;\nmake every member's fix of diagnoses[0] at its at[], then run its verify\n(the fields and exit codes: https://github.com/hxddh/sonde/blob/main/docs/agents.md)\n",
     );
     help.push_str("\nOptions:\n{options}");
     scoped(cmd.help_template(help))
@@ -293,6 +288,10 @@ fn main() -> ExitCode {
             return ExitCode::from(64);
         }
     };
+    // (no runtime, no data directory: a pipe waited on)
+    if let Command::Guard { pid, group } = &cli.command {
+        return ExitCode::from(cmd::run::guard(*pid, *group) as u8);
+    }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -319,6 +318,7 @@ fn main() -> ExitCode {
             Command::Bucket(a) => cmd::bucket::run(&sonde, &cli, a).await,
             Command::Endpoints(a) => cmd::endpoints::run(&sonde, &cli, a).await,
             Command::DemoJob { file } => cmd::demo::job(file).await,
+            Command::Guard { .. } => Ok(0),
         };
         let e = match code {
             Ok(c) => return c,

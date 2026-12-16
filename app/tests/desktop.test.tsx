@@ -181,6 +181,34 @@ test("the menus are the command surface: every shortcut the palette shows is a m
   shownCommands.set([]);
   // nothing on screen: the place's menu stays, its one item saying why it is empty
   expect((placeMenu().submenu as Item[]).map((i) => i.disabled)).toEqual([true]);
+  // and Find has nothing to find (no run open): off, not a third way to the palette; File has no Search (39.0: the
+  // toolbar's field and ⌘K are its ways)
+  const none = flat(appMenus(() => {}) as Item[]);
+  expect(none.find((i) => i.shortcut === FIND)?.disabled).toBe(true);
+  expect(none.some((i) => i.shortcut === "mod+k" || i.label === "Search")).toBe(false);
+});
+
+test("39: a run whose every request failed is headed by why, as the CLI says it, not by what limits it", async () => {
+  const { failedSaid, verdictOf } = await import("../src/ui/runview");
+  const limit = (phrases: { key: string; args?: Record<string, string> }[]) => ({ kind: "program", share: 0.98, ms: 66, wallMs: 67, parts: {}, basis: "derived", text: "", phrases }) as never;
+  const view = (l: unknown, unreachable?: unknown) => ({ limit: l, unreachable, summary: { requests: 2, errors: 2, misses: 0, seconds: 0.067, programMs: 67 }, time: null, profile: { meanInFlight: 0.02 } }) as never;
+  const program = { key: "limit.program", args: { pct: "98", time: "66 ms" } };
+  // the store never reached
+  expect(verdictOf(view(limit([program]), { key: "unreachable", args: { url: "http://127.0.0.1:9/", why: "connection refused" } }))).toBe("sonde could not reach http://127.0.0.1:9/: connection refused");
+  // the keys sonde signed with refused
+  expect(verdictOf(view(limit([program, { key: "limit.keysRefused", args: { code: "InvalidAccessKeyId", endpoint: "badkey" } }])))).toMatch(/^Every request failed \(InvalidAccessKeyId\): the store refused the keys sonde signed with for badkey/);
+  // sonde's own refusal, with its reason
+  expect(failedSaid({ limit: limit([program, { key: "limit.refused", args: { why: "it is not signed" } }]) })).toBe("Every request failed: sonde refused it: it is not signed");
+  // a request that went through: what limits it, as before
+  expect(verdictOf(view(limit([program])))).toMatch(/^Limited by your program's own work/);
+  // the first request alone not reached: not the head
+  expect(failedSaid({ limit: limit([program]), unreachable: { key: "unreachable.first", args: { url: "u", why: "w" } } })).toBe(null);
+});
+
+test("39: the last lines a program printed, its terminal's escapes left out", async () => {
+  const { lastLines } = await import("../src/screens/Run");
+  expect(lastLines("starting\r\n\u001b[31moops\u001b[0m\r\n\u001b]0;title\u0007\r\n")).toBe("starting\noops");
+  expect(lastLines(Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n"), 3)).toBe("line 27\nline 28\nline 29");
 });
 
 test("⌘W closes the window with the keyboard (Settings), and a run's commands are the palette's", async () => {
@@ -520,9 +548,9 @@ test("a trial reads as figures (the faults and retries, the wait, the load), and
   const why = { ...base, standing: "broke" as const, faults: 2, retried: 0, droppedWrites: 2 };
   expect(trialReasons(why)).toEqual([]);
   const said = [[{ key: "trial.why.writes", args: { n: "2", s: "s", it: "them", was: "were" } }, { key: "trial.why.exit0" }], []];
-  expect(trialReasons({ ...why, finding: { why: said } })).toEqual(["2 writes failed and were never sent again, and the program exited 0"]);
+  expect(trialReasons({ ...why, finding: { why: said } })).toEqual(["gave up on 2 failed writes, and the program exited 0"]);
   const text = [trialText(why), ...trialReasons({ ...why, finding: { why: said } })].join(" · ");
-  expect(text.match(/never sent again/g)?.length).toBe(1);
+  expect(text.match(/gave up on/g)?.length).toBe(1);
   // too few waits to tell jitter from step: neither is said
   const { jitter: _, ...unsaid } = base;
   expect(trialText({ ...unsaid, standing: "survived", faults: 2, retried: 2, backoffMs: [100, 150, 200], requests: 64 })).toBe(nb("2 faults, all retried · after 100 ms to 200 ms"));
@@ -828,13 +856,13 @@ test("a shared page's next step: run again only for a program's run, and an iden
   const own = sharedNext("python3 etl.py", "obs.hot|b/k");
   expect(own.length).toBe(2);
   expect(own[0].includes("sonde run -- python3 etl.py")).toBe(true);
-  expect(own[1].includes('expect = { "obs.hot|b/k" = ')).toBe(true);
+  expect(own[1].includes('"obs.hot|b/k" = "') && own[1].includes("[check.findings]")).toBe(true);
   // a file imported, a replay: recorded by no command, held to no expect (34.3 said "sonde run -- imported from …")
   for (const c of ["imported from S3 server access log", "replay of x.sonde", null]) expect(sharedNext(c, "obs.hot|b/k").length).toBe(0);
   // a pass of logs: no run again, but its next pass is checked, so a finding may be expected
   const logs = sharedNext("logs of s3://b/logs/", "obs.hot|b/k");
   expect(logs.length).toBe(1);
-  expect(logs[0].includes("expect = {")).toBe(true);
+  expect(logs[0].includes("[check.findings]")).toBe(true);
   // an identity with a quote or a control character stays one TOML string
   expect(sharedNext("etl", 'obs.hot|b/"k\u001b')[1].includes('"obs.hot|b/\\"k\\u001b"')).toBe(true);
 });
@@ -1183,7 +1211,10 @@ test("34.7: chart answers say what the chart can truly tell", async () => {
   const sig = (x: object) => x as unknown as Signals;
   // bodies: the answer is of the bodies with content, the empty ones said apart
   const sizes = (response: { leBytes: number; count: number }[]) => sig({ sizes: { request: [], response: response.map((b) => ({ ...b, bytes: 0 })), throughput: [], mibPerSec: null } });
-  expect(sizesSaid(sizes([{ leBytes: 0, count: 300 }, { leBytes: 128, count: 100 }, { leBytes: 4096, count: 52 }]))).toBe(nb("Most bodies with content: ≤ 128 B (100 of 152); 300 requests had none"));
+  expect(sizesSaid(sizes([{ leBytes: 0, count: 300 }, { leBytes: 128, count: 100 }, { leBytes: 4096, count: 52 }]))).toBe(nb("Most bodies with content: ≤ 128 B (100 of 152); 300 bodies were empty"));
+  // 39: sent and received bodies are counted as bodies, never as requests (a run of 172 said "192 requests had none")
+  const both = sig({ sizes: { request: [{ leBytes: 0, count: 143, bytes: 0 }, { leBytes: 1024, count: 29, bytes: 0 }], response: [{ leBytes: 0, count: 49, bytes: 0 }, { leBytes: 1024, count: 123, bytes: 0 }], throughput: [], mibPerSec: null } });
+  expect(sizesSaid(both)).toBe(nb("Most bodies with content: ≤ 1.0 KiB (152 of 152); 192 bodies were empty"));
   expect(sizesSaid(sizes([{ leBytes: 128, count: 100 }]))).toBe(nb("Most bodies: ≤ 128 B (100)"));
   expect(sizesSaid(sizes([{ leBytes: 0, count: 9 }]))).toBe("Every body empty (9)");
   // a handful: how many of how many, never a share over time
@@ -1215,6 +1246,9 @@ test("34.7: chart answers say what the chart can truly tell", async () => {
   const [lo, hi] = kindsScale([{ rows: [{ p50: 1, p95: 3 }] }, { rows: [{ p50: 2, p95: 100 }] }]);
   expect(lo).toBeLessThan(0);
   expect(hi).toBeGreaterThan(2);
+  // and its note says that reach, not its top decade's line (a p95 of 19 ms is not "to 10 ms")
+  const { kindsReach } = await import("../src/ui/plots");
+  expect(kindsReach([{ rows: [{ p50: 1.2, p95: 3 }] }, { rows: [{ p50: 2, p95: 19 }] }])).toEqual({ a: nb("1.2 ms"), b: nb("19 ms") });
 });
 
 test("34.7: an operation's time to the µs, a request's moment from the run's start, its new connection and its retry's wait", async () => {
@@ -1330,6 +1364,74 @@ test("latency's bands leave out a slice of a request or two among slices of more
   expect(bandLeast({ rate: [slice(9), slice(1), slice(12), slice(2)] } as never)).toBe(SLICE_LEAST);
   // a run of a request or two a slice: every slice with one is drawn
   expect(bandLeast({ rate: [slice(1), slice(2), slice(1), slice(4)] } as never)).toBe(1);
+});
+
+test("39: the median over time is a point every five requests or more, each the median of its own requests", async () => {
+  const { medianPoints, medianRuns, MEDIAN_LEAST } = await import("../src/ui/plots");
+  const slice = (tMs: number, n: number, p50Ms = 1) => ({ tMs, ok: n, miss: 0, client: 0, server: 0, p50Ms, p95Ms: p50Ms, p99Ms: p50Ms, throttled: 0 });
+  // slices of 2, 1, 3, 0, 6 requests (10 ms each), every request a sample: windows of 2+1+3 = 6, then 6
+  const rate = [slice(0, 2), slice(10, 1), slice(20, 3), slice(30, 0), slice(40, 6)];
+  const ms = [1, 9, 2, 3, 4, 5, 1, 1, 1, 1, 1, 1];
+  const at = [0, 1, 10, 20, 21, 22, 40, 41, 42, 43, 44, 45];
+  const samples = ms.map((m, i) => ({ id: i, group: 0, ms: m, tMs: at[i] }));
+  const pts = medianPoints({ rate, samples, binMs: 10 } as never);
+  expect(pts.map((x) => [x.from, x.to, x.n, x.p50Ms])).toEqual([[0, 2, 6, 3], [4, 4, 6, 1]]);
+  expect(pts.every((x) => x.n >= MEDIAN_LEAST)).toBe(true);
+  // the lone 9 ms request is no spike of its own: it is one of its window's six
+  expect(Math.max(...pts.map((x) => x.p50Ms))).toBe(3);
+  // a pause of three empty slices ends a stretch of the line
+  const paused = [slice(0, 5), slice(10, 0), slice(20, 0), slice(30, 0), slice(40, 5)];
+  const s2 = [0, 1, 2, 3, 4, 40, 41, 42, 43, 44].map((tMs, i) => ({ id: i, group: 0, ms: 1, tMs }));
+  expect(medianRuns(medianPoints({ rate: paused, samples: s2, binMs: 10 } as never)).length).toBe(2);
+  // samples not every request (a big run): each slice of enough is its own point, its own median
+  expect(medianPoints({ rate: [slice(0, 9, 4), slice(10, 1, 50), slice(20, 12, 5)], samples: [], binMs: 10 } as never).map((x) => x.p50Ms)).toEqual([4, 5]);
+});
+
+test("39: the run before's median is in the legend only where a line of it is drawn in the time shown", async () => {
+  const { latencyLegend } = await import("../src/ui/plots");
+  const slice = (tMs: number, n: number) => ({ tMs, ok: n, miss: 0, client: 0, server: 0, p50Ms: 1, p95Ms: 1, p99Ms: 1, throttled: 0 });
+  const run = (at: number[]) => ({ rate: at.map((tMs) => slice(tMs, 5)), samples: at.flatMap((tMs) => [0, 1, 2, 3, 4].map((k) => ({ id: tMs + k, group: 0, ms: 1, tMs: tMs + k }))), binMs: 10, startMs: 0, wallMs: 20 }) as never;
+  const said = (before: unknown, d?: [number, number]) => latencyLegend(run([0, 10]), before as never, d).some((x) => x.label === "Median, the run before");
+  // drawn over the whole run, and not over a stretch it has no point in; none at all: nothing said
+  expect(said(run([0, 10]))).toBe(true);
+  expect(said(run([0, 10]), [50, 80])).toBe(false);
+  expect(said(null)).toBe(false);
+});
+
+test("39: keys refused are the codes for keys a store does not take; AccessDenied or a 403 alone is not", async () => {
+  const { failureOf } = await import("../src/screens/Endpoints");
+  const e = (status: number | null, code: string | null, kind = "http") => failureOf({ kind, message: "", status, code });
+  expect(e(403, "InvalidAccessKeyId")).toBe("keysRefused");
+  expect(e(403, "SignatureDoesNotMatch")).toBe("keysRefused");
+  expect(e(403, "AccessDenied")).toBe("other");
+  expect(e(403, null)).toBe("other");
+  expect(e(null, null, "transport")).toBe("unreachable");
+  // a local configuration error (a CA file that cannot be read) is no store unreachable: nothing was tried
+  expect(e(null, null, "config")).toBe("other");
+});
+
+test("39: the failures' burst of a stretch is the stretch's own, as its sentence says it", async () => {
+  const { failureBurst } = await import("../src/ui/plots");
+  const b = { binMs: 10, startMs: 0, rate: { series: [] }, errors: { series: [0, 0, 0, 6, 6, 0, 0, 0, 0, 2, 3, 0, 1], retries: [], counts: {} } } as never;
+  // the whole run's is slices 3–4; zoomed to 7–12, that stretch's own (9–10), never one outside it
+  expect(failureBurst(b)).toEqual({ from: 3, to: 4, n: 12 });
+  expect(failureBurst(b, [7, 12])).toEqual({ from: 9, to: 10, n: 5 });
+});
+
+test("39: retries drawn as their amplification over time, and the failures' burst as marks where the sentence names one", async () => {
+  const { amplification, failureBurst, failureLegend } = await import("../src/ui/plots");
+  // slices of 10 ms: 10 requests each (1,000/s), the second sent 5 again, the third none at all
+  const s = { binMs: 10, startMs: 0, rate: { series: [1000, 1000, 0] }, errors: { series: [0, 6, 0], retries: [0, 5, 0], retriesTotal: 5, counts: { throttled: 6, server: 0, client: 0, transport: 0, injected: 0 } } } as never;
+  // ×1 where none was sent again, 10 ÷ 5 = ×2 where half were, none where nothing was sent
+  expect(amplification(s)).toEqual([1, 2, null]);
+  expect(amplification(s, [1, 2])).toEqual([2, null]);
+  // the legend names the line, not dots
+  expect(failureLegend(s).map((x) => x.line ?? null)).toEqual([null, "solid"]);
+  // a burst: most failures within a stretch narrower than their spread; the same rule as the sentence's
+  const b = { binMs: 10, startMs: 0, rate: { series: [] }, errors: { series: [1, 0, 0, 4, 5, 0, 0, 1], retries: [], counts: {} } } as never;
+  expect(failureBurst(b)).toEqual({ from: 3, to: 4, n: 9 });
+  const spread = { binMs: 10, startMs: 0, rate: { series: [] }, errors: { series: [2, 0, 2, 0, 2], retries: [], counts: {} } } as never;
+  expect(failureBurst(spread)).toBe(null);
 });
 
 test("a fix's saving of time stays within its modelled range, and all of them come last", async () => {

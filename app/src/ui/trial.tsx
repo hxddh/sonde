@@ -112,7 +112,7 @@ export function TrialDialog(props: {
   const off = () => taken() ?? (props.only?.length ? (the()?.scenarios ?? []).map((s) => s.name).filter((n) => !props.only!.includes(n)) : []);
   const chosen = () => (the()?.scenarios ?? []).filter((s) => !off().includes(s.name));
   // how hard the two that fail a request's first attempt press: its first n attempts, 1 to the
-  // most the plan allows (5, as `--fault slowdown:N` takes)
+  // most the plan allows (5, as `--trial=slowdown:N` takes)
   const times = signal(1);
   const most = () => Math.max(1, ...(the()?.scenarios ?? []).map((s) => s.maxTimes ?? 1));
   const pressed = (s: { name: string; maxTimes?: number | null }) => (s.maxTimes && times() > 1 ? Math.min(times(), s.maxTimes) : 1);

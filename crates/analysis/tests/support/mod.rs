@@ -166,6 +166,7 @@ fn record(
             query: query.iter().map(|(k, v)| ((*k).into(), v.into())).collect(),
             request_headers,
             response_headers,
+            requester: None,
         }
         .into(),
     }
@@ -569,6 +570,7 @@ fn plain(
             query: query.iter().map(|(k, v)| ((*k).into(), v.into())).collect(),
             request_headers: vec![Header::new("user-agent", "aws-sdk-java/2.25")],
             response_headers: vec![Header::new("x-amz-request-id", format!("{n:016X}"))],
+            requester: None,
         }
         .into(),
         ..Default::default()

@@ -162,8 +162,7 @@ test("errors are readable: what went wrong, said whole", async () => {
   await app.type("id:ep-url", "http://127.0.0.1:9");
   await app.press("id:ep-save");
   await app.waitFor("id:endpoint-broken");
-  await app.press("id:endpoint-more-broken");
-  await app.chooseMenuItem("Test connection");
+  // (tested as it is saved: 39.0)
   await app.waitFor("id:test-result", { timeout: 15000 });
   expect(app.shows("text:Not reachable")).toBe(true);
   // the error itself, not a way to a list of sonde's own requests
@@ -302,10 +301,10 @@ test("a store that is gone: the buckets say why and come back with it; the endpo
     modules: {
       [NATIVE]: {
         "Sonde.buckets": async () => {
-          if (!up) throw new Error("connection refused: nothing listens at 127.0.0.1:9");
+          if (!up) throw new Error(JSON.stringify({ kind: "transport", message: "connection refused: nothing listens at 127.0.0.1:9" }));
           return [bucketNamed("demo")];
         },
-        "Sonde.testEndpoint": async (id: string) => ({ endpoint: id, ok: false, latencyMs: 0, credentialsSource: null, bucketCount: null, owner: null, identity: null, identityNote: null, error: { kind: "network", message: "connection refused: nothing listens at 127.0.0.1:9", recordId: null }, server: null }),
+        "Sonde.testEndpoint": async (id: string) => ({ endpoint: id, ok: false, latencyMs: 0, credentialsSource: null, bucketCount: null, owner: null, identity: null, identityNote: null, error: { kind: "transport", message: "connection refused: nothing listens at 127.0.0.1:9", recordId: null }, server: null }),
       },
     },
   });
@@ -319,16 +318,177 @@ test("a store that is gone: the buckets say why and come back with it; the endpo
   expect(app.shows("text:Not reachable")).toBe(true);
   expect(app.shows("text:/connection refused/")).toBe(true);
   await app.window("settings").pressClose();
-  // its buckets: why there are none, held open in the sidebar, not an empty list
-  await place(app, "browse");
+  // its buckets: that they could not be listed, in the sidebar; why and what to do next in the place itself, never
+  // "Choose a bucket" beside a transport's words (39.0)
+  if (!app.shows("id:nav-store")) await app.keyboard.press("mod+b");
+  await app.press("id:nav-store");
   await app.waitFor("id:buckets-error", { timeout: 10000 });
-  expect(app.shows("text:/connection refused/")).toBe(true);
+  await app.waitFor("id:buckets-failed", { timeout: 10000 });
+  expect(app.shows("id:buckets-failed >> text:/nothing answered at http/")).toBe(true);
+  expect(app.shows("id:buckets-failed >> text:/connection refused/")).toBe(true);
+  expect(app.shows("id:store-section")).toBe(false);
   expect(app.shows("id:bucket-demo")).toBe(false);
   // the store is back: asked again, the buckets are there
   up = true;
   await app.press("id:buckets-refresh");
   await app.waitFor("id:bucket-demo", { timeout: 10000 });
   await app.waitFor("id:buckets-error", { state: "gone" });
+  await app.waitFor("id:buckets-failed", { state: "gone" });
+  expect(app.shows("id:store-section-browse")).toBe(true);
+});
+
+test("39: keys that may not list buckets: said as such, and a bucket named by a link still opens", async () => {
+  const app = await open("../App.tsx", {
+    ...desktop,
+    modules: {
+      [NATIVE]: {
+        "Sonde.buckets": async () => {
+          throw new Error(JSON.stringify({ kind: "s3", message: "Access Denied", code: "AccessDenied", status: 403 }));
+        },
+      },
+    },
+  });
+  await place(app, "endpoints");
+  await openDemo(app);
+  await app.waitFor("text:Demo (built-in)", { timeout: 10000 });
+  await app.window("settings").pressClose();
+  if (!app.shows("id:nav-store")) await app.keyboard.press("mod+b");
+  await app.press("id:nav-store");
+  // no bucket chosen: the place says why, its own words (not "Refused the credentials", no test to run again)
+  await app.waitFor("id:buckets-failed", { timeout: 10000 });
+  expect(app.shows("id:buckets-failed >> text:/Not allowed to list buckets/")).toBe(true);
+  expect(app.shows("id:buckets-failed >> text:/sonde:\\/\\/bucket\\/demo\\//")).toBe(true);
+  expect(app.shows("text:/Refused the credentials/")).toBe(false);
+  expect(app.shows("text:/test it again/")).toBe(false);
+  // a bucket named by a link: its objects, the listing's failure said in the sidebar only
+  await app.openWithUrl("sonde://bucket/demo/demo/reports");
+  await app.waitFor("id:screen-browse", { timeout: 10000 });
+  await app.waitFor("text:2026-q1.csv", { timeout: 10000 });
+  expect(app.shows("id:buckets-failed")).toBe(false);
+  expect(app.shows("id:buckets-error")).toBe(true);
+  expect(app.shows("text:Couldn't list buckets: Not allowed to list buckets")).toBe(true);
+});
+
+test("39: an endpoint's test says what failed and its own next step: keys refused are not \"Not reachable\"; a new endpoint is tested as it is saved", async () => {
+  const tested: string[] = [];
+  const app = await open("../App.tsx", {
+    ...desktop,
+    modules: {
+      [NATIVE]: {
+        "Sonde.testEndpoint": async (id: string) => {
+          tested.push(id);
+          return { endpoint: id, ok: false, latencyMs: 12, credentialsSource: "profile badkey", bucketCount: null, owner: null, identity: null, identityNote: null, error: { kind: "http", status: 403, code: "InvalidAccessKeyId", message: "The AWS Access Key Id you provided does not exist in our records.", requestId: null, recordId: null }, server: null, failure: "keysRefused" };
+        },
+        // no AWS profile to import: no button for it
+        "Sonde.importableProfiles": [],
+      },
+    },
+  });
+  await place(app, "endpoints");
+  expect(app.shows("id:import-endpoints")).toBe(false);
+  await app.press("id:add-endpoint");
+  await app.waitFor("id:ep-name");
+  await app.type("id:ep-name", "Bad key");
+  await app.type("id:ep-url", "http://127.0.0.1:5999");
+  await app.press("id:ep-save");
+  // saved: tested at once, its result under its row
+  await app.waitFor("id:endpoint-bad-key >> id:test-result", { timeout: 10000 });
+  expect(tested).toContain("bad-key");
+  expect(app.shows("id:endpoint-bad-key >> text:Refused the credentials")).toBe(true);
+  expect(app.shows("id:endpoint-bad-key >> text:Not reachable")).toBe(false);
+  expect(app.shows("id:endpoint-bad-key >> text:/the store refused the keys sonde signed with \\(profile badkey\\)/")).toBe(true);
+  // its ⋯ tests it again
+  await app.press("id:endpoint-more-bad-key");
+  expect((app.menu() ?? []).map((m) => m.label)).toContain("Test again");
+  await app.closeMenu();
+});
+
+test("39: an endpoint saved twice says its newest test: an older test that ends later says nothing", async () => {
+  let n = 0;
+  const app = await open("../App.tsx", {
+    ...desktop,
+    modules: {
+      [NATIVE]: {
+        "Sonde.testEndpoint": async (id: string) => {
+          const mine = ++n;
+          // the first test (as the endpoint was first saved) ends after the second
+          if (mine === 1) await new Promise((r) => setTimeout(r, 2000));
+          return mine === 1
+            ? { endpoint: id, ok: false, latencyMs: 0, credentialsSource: null, bucketCount: null, owner: null, identity: null, identityNote: null, error: { kind: "transport", message: "connection refused", recordId: null }, server: null, failure: "unreachable" }
+            : { endpoint: id, ok: true, latencyMs: 12, credentialsSource: "env", bucketCount: 1, owner: null, identity: null, identityNote: null, error: null, server: null };
+        },
+        "Sonde.importableProfiles": [],
+      },
+    },
+  });
+  await place(app, "endpoints");
+  await app.press("id:add-endpoint");
+  await app.waitFor("id:ep-name");
+  await app.type("id:ep-name", "Twice");
+  await app.type("id:ep-url", "http://127.0.0.1:5998");
+  await app.press("id:ep-save");
+  // saved again, at once (the first test still running): the second's result stays
+  await app.press("id:endpoint-more-twice");
+  await app.chooseMenuItem("Edit");
+  await app.waitFor("id:ep-save");
+  await app.press("id:ep-save");
+  await app.waitFor("id:endpoint-twice >> text:/Reachable in/", { timeout: 10000 });
+  await app.wait(2500);
+  expect(n).toBe(2);
+  expect(app.shows("id:endpoint-twice >> text:/Reachable in/")).toBe(true);
+  expect(app.shows("id:endpoint-twice >> text:Not reachable")).toBe(false);
+});
+
+test("39: a config.toml that does not load says why on the welcome, with Reload: never a first launch's look alone", async () => {
+  const app = await open("../App.tsx", {
+    ...desktop,
+    modules: {
+      [NATIVE]: {
+        "Sonde.endpoints": [],
+        "Sonde.configError": "config.toml: TOML parse error at line 3, column 15\n  |\n3 | credentials = { kind = \"env\" }\n  |               ^^^^^^^^^^^^^^^^\nmissing field `access_key`",
+      },
+    },
+  });
+  await app.waitFor("id:welcome", { timeout: 10000 });
+  await app.waitFor("id:welcome >> id:config-error");
+  expect(app.shows("id:welcome >> text:The configuration could not be read")).toBe(true);
+  expect(app.shows("id:welcome >> id:config-reload")).toBe(true);
+  expect(app.shows("id:welcome >> text:/missing field `access_key`/")).toBe(true);
+});
+
+test("39: the keyboard starts on the welcome's one way in", async () => {
+  let started = 0;
+  const app = await open("../App.tsx", {
+    ...desktop,
+    modules: {
+      [NATIVE]: {
+        "Sonde.endpoints": [],
+        "Sonde.startDemo": () => {
+          started++;
+          return new Promise(() => {});
+        },
+      },
+    },
+  });
+  await app.waitFor("id:welcome-demo", { timeout: 10000 });
+  await app.wait(300);
+  // Return presses what has the focus: the demo's Start, no Tab first
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => started > 0, { timeout: 5000 });
+});
+
+test("39: an operation's outcome has its word for a screen reader: answered, not found, never an empty cell", async () => {
+  const app = await open("../App.tsx", desktop);
+  await openExample(app);
+  await app.waitFor("id:operations", { timeout: 10000 });
+  const labels: string[] = [];
+  const walk = (n: { label?: string; children?: unknown[] } | null) => {
+    if (!n) return;
+    if (n.label) labels.push(n.label);
+    for (const c of n.children ?? []) walk(c as never);
+  };
+  walk(app.accessibility("id:operations") as never);
+  expect(labels).toContain("answered");
 });
 
 test("a run file that cannot be read says so, and why", async () => {

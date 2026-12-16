@@ -266,7 +266,7 @@ mod tests {
             "{:?}",
             names(&plan)
         );
-        // and still tried when asked by name (`--fault stale-list`)
+        // and still tried when asked by name (`--trial=stale-list`)
         let named = plan.named(&["stale-list".into()]).unwrap();
         assert_eq!(named[0].name, "stale-list");
     }

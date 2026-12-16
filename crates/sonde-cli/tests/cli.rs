@@ -217,7 +217,7 @@ fn the_demo_records_a_run_that_every_command_reads() {
         out.lines()
             .last()
             .unwrap()
-            .starts_with("next: `sonde run --demo -- <command>`"),
+            .starts_with("next: `sonde run -e demo -- <command>`"),
         "{out}"
     );
     let last = out.lines().rev().nth(1).unwrap();
@@ -563,6 +563,48 @@ fn check_holds_a_run_to_its_programs_baseline() {
     assert_eq!(runs_json(t.path()).len(), 1);
 }
 
+/// 38.0's `bucket` wrote in a style of its own: `Why so big:`, `•`,
+/// `Lifecycle: The bucket …`, and `100000` in its tables.
+#[test]
+fn bucket_writes_as_run_and_show_do() {
+    let t = tempfile::tempdir().unwrap();
+    let o = sonde(
+        t.path(),
+        &["bucket", "size", "-e", "demo", "-b", "demo-large"],
+    );
+    let said = stdout(&o);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(said.contains("current             100,000"), "{said}");
+    assert!(said.contains("\nwhy so big:\n  · "), "{said}");
+    let o = sonde(t.path(), &["bucket", "uploads", "-e", "demo", "-b", "demo"]);
+    assert!(
+        stdout(&o).contains("\nlifecycle: the bucket has no"),
+        "{}",
+        stdout(&o)
+    );
+}
+
+/// 38.0: a pruned run's command as typed (a secret perhaps) stayed in
+/// `.commands.jsonl` until the next `sonde runs`.
+#[test]
+fn prune_lets_go_of_a_deleted_runs_typed_command() {
+    let t = tempfile::tempdir().unwrap();
+    let o = sonde(
+        t.path(),
+        &["run", "-e", "demo", "--", "true", "--password=hunter2"],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let kept = t.path().join("data/runs/.commands.jsonl");
+    assert!(std::fs::read_to_string(&kept).unwrap().contains("hunter2"));
+    let o = sonde(t.path(), &["runs", "prune", "--keep", "0", "--yes"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(
+        !std::fs::read_to_string(&kept)
+            .unwrap_or_default()
+            .contains("hunter2")
+    );
+}
+
 /// Every fraction in `v` as `show -f json` writes it: a time (`…Ms`, `ms`)
 /// to a tenth of a millisecond, any other figure to 6 significant digits.
 fn rounded_as_show(v: &serde_json::Value, key: &str) {
@@ -651,16 +693,26 @@ fn a_shared_page_of_two_runs_is_their_comparison() {
         assert!(doc.starts_with(b"{\"compare\":{\"change\":"));
         assert!(!html.contains("<\\/script") && html.matches("</script>").count() >= 3);
     }
-    // two runs or a baseline, not both
+    // 39.0: the run before is share's first of two (a run, `auto`, a URL);
+    // `--baseline` is gone
     assert_eq!(
-        sonde(
-            t.path(),
-            &["share", &names[0], &names[1], "--baseline", "auto"]
-        )
-        .status
-        .code(),
+        sonde(t.path(), &["share", &names[1], "--baseline", &names[0]])
+            .status
+            .code(),
         Some(64)
     );
+    let o = sonde(
+        t.path(),
+        &[
+            "share",
+            "auto",
+            &names[1],
+            "-o",
+            page.to_str().unwrap(),
+            "--force",
+        ],
+    );
+    assert!(stderr(&o).contains("no baseline yet"), "{}", stderr(&o));
     // the link a comment ends with is CI's: SONDE_REPORT_URL, which the
     // Action sets (no flag carries it)
     assert_eq!(
@@ -1826,7 +1878,7 @@ fn what_a_command_cannot_do_is_said_with_what_does_it() {
     let o = sonde(t.path(), &["run", "--", "true"]);
     let e = stderr(&o);
     assert!(
-        e.contains("sonde endpoints add") && e.contains("--url URL") && e.contains("--demo"),
+        e.contains("sonde endpoints add") && e.contains("--url URL") && e.contains("-e demo"),
         "{e}"
     );
     // a time on the command line reads as sonde.toml's does (of a run on a
@@ -2049,7 +2101,7 @@ fn with_no_endpoint_a_run_from_a_script_is_refused_and_names_the_stores() {
         .unwrap();
     assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
     let e = stderr(&o);
-    for named in ["--demo", "-e NAME", "--url URL"] {
+    for named in ["-e demo", "-e NAME", "--url URL"] {
         assert!(e.contains(named), "{named}: {e}");
     }
     // a store named: recorded as before
@@ -2904,7 +2956,7 @@ fn an_expected_finding_says_why_in_every_output() {
     std::fs::write(
         t.path().join("sonde.toml"),
         format!(
-            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\nexpect = {{ \"obs.serial|etl-bucket/run/out/small-{{n}}.bin|write|etl.py <module>\" = {why:?} }}\n"
+            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\n[check.findings]\n\"obs.serial|etl-bucket/run/out/small-{{n}}.bin|write|etl.py <module>\" = {why:?}\n"
         ),
     )
     .unwrap();
@@ -2976,7 +3028,7 @@ fn an_expect_that_is_no_findings_identity_is_a_usage_error() {
     ] {
         std::fs::write(
             &cfg,
-            format!("[check]\nmax-requests = 100000\nexpect = {{ {expect:?} = \"kept\" }}\n"),
+            format!("[check]\nmax-requests = 100000\n[check.findings]\n{expect:?} = \"kept\"\n"),
         )
         .unwrap();
         let c = sonde(
@@ -3032,6 +3084,29 @@ fn an_import_says_what_it_left_out_and_no_time_it_does_not_have() {
     let table = stdout(&sonde(t.path(), &["show", run.to_str().unwrap(), "--all"]));
     let row = table.lines().find(|l| l.starts_with("GetObject ")).unwrap();
     assert!(row.contains('—') && !row.contains(" ms"), "{table}");
+    // 39.0: `--by` says it too, and its JSON is null, not 0 ms
+    for by in ["key", "prefix", "caller"] {
+        let split = stdout(&sonde(
+            t.path(),
+            &["show", run.to_str().unwrap(), "--by", by],
+        ));
+        assert!(
+            split.contains('—') && !split.contains(" ms"),
+            "{by}: {split}"
+        );
+        let o = sonde(
+            t.path(),
+            &["show", run.to_str().unwrap(), "--by", by, "-f", "json"],
+        );
+        let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+        let rows = j["split"]["rows"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{j}"));
+        assert!(!rows.is_empty(), "{by}: {j}");
+        for r in rows {
+            assert!(r["p50Ms"].is_null() && r["p99Ms"].is_null(), "{by}: {r}");
+        }
+    }
     // an access log to the second: its waiting would be sonde's spreading
     let log = t.path().join("two.log");
     std::fs::write(&log, A_LOG_LINE.repeat(2)).unwrap();
@@ -4057,6 +4132,57 @@ fn a_cloudtrail_file_cut_short_is_bad_data_said_where() {
     let o = sonde(t.path(), &["import", trail.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(65), "{}", stderr(&o));
     assert!(stderr(&o).contains("at line 1, column"), "{}", stderr(&o));
+    // 39.0: a HAR and a gzip cut short are said so too (65), not 64 and
+    // serde's or gzip's words
+    let har = t.path().join("page.har");
+    std::fs::write(
+        &har,
+        r#"{"log":{"entries":[{"request":{"url":"https://b.s3.amazonaws.com/k","meth"#,
+    )
+    .unwrap();
+    let o = sonde(t.path(), &["import", har.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(65), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("the file breaks at line 1, column"),
+        "{}",
+        stderr(&o)
+    );
+    let gz = t.path().join("trail.json.gz");
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut e, &std::fs::read(&trail).unwrap().repeat(50)).unwrap();
+    let bytes = e.finish().unwrap();
+    std::fs::write(&gz, &bytes[..bytes.len() / 2]).unwrap();
+    let o = sonde(t.path(), &["import", gz.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(65), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("the file breaks: its gzip"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+/// 39.0: a log with a note above it (`# exported …`) was refused for its
+/// first line.
+#[test]
+fn a_log_with_a_note_on_its_first_line_is_read() {
+    let t = tempfile::tempdir().unwrap();
+    let log = t.path().join("noted.log");
+    let line = "79a5 lake [06/Feb/2031:00:00:31 +0000] 192.0.2.3 - G1 REST.GET.OBJECT t/k \"GET /lake/t/k HTTP/1.1\" 200 - 4096 4096 12 10 \"-\" \"boto3/1.34\" - x SigV4 ECDHE AuthHeader lake.s3.amazonaws.com TLSv1.3 - -\n";
+    std::fs::write(
+        &log,
+        format!("# exported for the incident\n\n{}", line.repeat(3)),
+    )
+    .unwrap();
+    let o = sonde(
+        t.path(),
+        &[
+            "import",
+            log.to_str().unwrap(),
+            "-o",
+            t.path().join("n.sonde").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
 }
 
 /// An imported log's what-if says no waiting: the import says it is not known.
@@ -4407,31 +4533,32 @@ fn an_endpoint_added_takes_its_url_s_region_else_the_environment_s() {
 }
 
 /// 27.0's `runs prune --keep 0 --yes` deleted a run still being recorded:
-/// the recording then ended on a file that was not there.
+/// the recording then ended on a file that was not there. (39.0: a run is
+/// being recorded while a sonde holds its file, not while it is recent.)
 #[test]
 fn prune_keeps_a_run_still_being_recorded() {
     let t = tempfile::tempdir().unwrap();
     let finished = t.path().join("data/runs").join(demo_run(t.path()));
-    // not compressed yet, and written to just now: a recording's
+    // not compressed yet, and held as a recording sonde holds it
     let live = run_of(
         t.path(),
         "live.sonde",
         "python etl.py",
         "2030-01-01T00:00:00Z",
     );
+    let held = std::fs::File::open(&live).unwrap();
+    held.lock_shared().unwrap();
     let o = sonde(t.path(), &["runs", "prune", "--keep", "0", "--yes"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(!finished.exists() && live.is_file(), "{}", stdout(&o));
-    // one left so a day ago was a recording that was killed: let go
-    std::fs::File::options()
-        .write(true)
-        .open(&live)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86400))
-        .unwrap();
-    let o = sonde(t.path(), &["runs", "prune", "--keep", "0", "--yes"]);
-    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
-    assert!(!live.exists(), "{}", stdout(&o));
+    // let go (the sonde recording it was killed): no longer kept (on
+    // Windows, a day after it was last written)
+    drop(held);
+    if cfg!(unix) {
+        let o = sonde(t.path(), &["runs", "prune", "--keep", "0", "--yes"]);
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+        assert!(!live.exists(), "{}", stdout(&o));
+    }
 }
 
 /// 33.0: `verify` of a run recorded with `--path-style`, `--ca-file`,
@@ -4647,7 +4774,7 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
             j["verify"],
             // (recorded under allow: a run with a fault takes no-delete by itself)
             format!(
-                "sonde run --url http://127.0.0.1:9/ --policy allow --fault {fault} --data-dir {} -- true",
+                "sonde run --url http://127.0.0.1:9/ --policy allow --trial={fault} --data-dir {} -- true",
                 dir.join("data").display()
             ),
             "{}",
@@ -4665,7 +4792,7 @@ fn verify_says_the_store_and_the_rules_a_run_was_recorded_with() {
     let o = sonde(&dir, &["show", stray.to_str().unwrap(), "-f", "json"]);
     let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
     assert!(
-        !j["verify"].as_str().unwrap_or_default().contains("--fault"),
+        !j["verify"].as_str().unwrap_or_default().contains("--trial"),
         "{}",
         j["verify"]
     );
@@ -4877,8 +5004,7 @@ fn yes_runs_the_plan_its_dry_run_kept_once_and_nothing_without_one() {
     // another command's --yes is not this plan's: its prefix, its option
     for other in [
         &["abort-uploads", "--yes", "-p", "videos/"][..],
-        &["abort-uploads", "--yes", "--older-than-days", "30"],
-        &["abort-uploads", "--yes", "--plan", "0000"],
+        &["abort-uploads", "--yes", "--days", "30"],
         &["lifecycle", "--yes"],
     ] {
         let o = store.bucket(t.path(), other);
@@ -4886,11 +5012,16 @@ fn yes_runs_the_plan_its_dry_run_kept_once_and_nothing_without_one() {
     }
     assert_eq!(store.uploads(t.path()), all);
     assert_eq!(plans(t.path()), kept);
-    // --plan without --yes confirms nothing
-    let o = store.bucket(t.path(), &["abort-uploads", "--plan", id]);
-    assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
+    // 39.0: `--plan ID` and `--older-than-days` are gone (`--days`, as lifecycle has it)
+    for gone in [
+        &["abort-uploads", "--yes", "--plan", id][..],
+        &["abort-uploads", "--older-than-days", "30"],
+    ] {
+        let o = store.bucket(t.path(), gone);
+        assert_eq!(o.status.code(), Some(64), "{gone:?}: {}", stderr(&o));
+    }
     // its own --yes: once
-    let o = store.bucket(t.path(), &["abort-uploads", "--yes", "--plan", id]);
+    let o = store.bucket(t.path(), &["abort-uploads", "--yes"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(stdout(&o).contains("aborted 2, failed 0"), "{}", stdout(&o));
     assert_eq!(store.uploads(t.path()), ["upload-new"]);
@@ -4972,16 +5103,13 @@ fn a_bucket_changed_since_the_dry_run_is_not_touched() {
     assert!(audit(t.path()).is_empty());
     // an upload begun since the dry run was not shown: it is left, said so,
     // and what was shown is aborted
-    dry(&["abort-uploads", "--older-than-days=-1"]);
+    dry(&["abort-uploads", "--days=-1"]);
     let begun = S3Request::new("CreateMultipartUpload", http::Method::POST)
         .bucket("demo")
         .key("since")
         .query("uploads", "");
     store.rt.block_on(store.client.send_raw(begun)).unwrap();
-    let o = store.bucket(
-        t.path(),
-        &["abort-uploads", "--older-than-days=-1", "--yes"],
-    );
+    let o = store.bucket(t.path(), &["abort-uploads", "--days=-1", "--yes"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(stdout(&o).contains("aborted 2, failed 0"), "{}", stdout(&o));
     assert!(
@@ -5566,7 +5694,7 @@ fn a_grown_finding_is_annotated_on_its_line_with_what_to_do() {
         .find(|l| l.starts_with("- grew "))
         .unwrap_or_else(|| panic!("{md}"));
     assert!(
-        item.contains(" — `") && item.contains("`expect` it"),
+        item.contains(" — `") && item.contains("its reason in `[check.findings]`"),
         "{item}"
     );
     assert!(item.contains("in `[check.findings]` (`\""), "{item}");
@@ -5787,7 +5915,7 @@ fn show_says_once_that_the_runs_sonde_toml_does_not_read() {
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     let err = stderr(&o);
     assert_eq!(
-        err.matches("(its [check] expect is not read)").count(),
+        err.matches("(its [check.findings] is not read)").count(),
         1,
         "{err}"
     );
@@ -6100,7 +6228,7 @@ fn a_pool_too_small_is_in_the_plan_with_its_setting() {
     let text = stdout(&o);
     assert!(
         text.contains(
-            "requests queued for the client's pool of 16, and more at once got more done"
+            "requests queued at 16 at once, the client's most, and more at once got more done"
         ),
         "{text}"
     );
@@ -6112,4 +6240,74 @@ fn a_pool_too_small_is_in_the_plan_with_its_setting() {
     assert_eq!(d["kind"], "obs.pool", "{d}");
     assert!(d["savesMs"].as_f64().unwrap() > 0.0, "{d}");
     assert_eq!(d["members"][0]["fix"]["sdk"], "python", "{d}");
+}
+
+/// Each flag 39.0 took away says what is written now (64), rather than
+/// clap's guess or a scenario run as the program.
+#[test]
+fn a_flag_gone_in_39_names_what_replaced_it() {
+    let t = tempfile::tempdir().unwrap();
+    let said = |args: &[&str], want: &str| {
+        let o = sonde(t.path(), args);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(64), "{args:?}: {err}");
+        assert!(err.contains(want), "{args:?}: {err}");
+    };
+    said(
+        &["share", "--baseline", "a.sonde", "b.sonde"],
+        "`sonde share a.sonde RUN`",
+    );
+    said(
+        &[
+            "bucket",
+            "abort-uploads",
+            "-b",
+            "x",
+            "-e",
+            "demo",
+            "--older-than-days",
+            "3",
+        ],
+        "--days 3",
+    );
+    said(
+        &[
+            "bucket",
+            "abort-uploads",
+            "-b",
+            "x",
+            "-e",
+            "demo",
+            "--plan",
+            "p1",
+            "--yes",
+        ],
+        "--yes confirms the latest dry run",
+    );
+    said(
+        &[
+            "bucket",
+            "lifecycle",
+            "-b",
+            "x",
+            "-e",
+            "demo",
+            "--plan",
+            "p1",
+        ],
+        "--yes confirms the latest dry run",
+    );
+    said(
+        &["run", "--fault", "slowdown", "--", "true"],
+        "--trial=slowdown",
+    );
+    // `--trial S` with no `=`: S is the scenario, not the program
+    said(
+        &["run", "--trial", "slowdown", "--", "true"],
+        "--trial=slowdown",
+    );
+    said(
+        &["run", "--trial", "slowdown:3,error", "--", "true"],
+        "--trial=slowdown:3,error",
+    );
 }

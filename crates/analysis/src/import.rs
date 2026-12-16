@@ -47,7 +47,13 @@ impl Source {
 
 /// What a text is, by its first characters: a run needs no import.
 pub fn detect(text: &str) -> Option<Source> {
-    let t = text.trim_start();
+    // a note above the log (`# exported …`) or blank lines are not its
+    // first line (39.0's review: a log of a thousand good lines was refused
+    // for a `# notes` line)
+    let mut t = text.trim_start();
+    while t.starts_with('#') {
+        t = t.split_once('\n').map_or("", |(_, rest)| rest).trim_start();
+    }
     if t.starts_with('{') {
         let head: String = t.chars().take(4096).collect();
         if head.contains("\"format\":\"sonde-run\"") || head.contains("\"format\": \"sonde-run\"") {
@@ -65,12 +71,14 @@ pub fn detect(text: &str) -> Option<Source> {
         }
         return None;
     }
-    // owner bucket [time …
-    let first = t.lines().next().unwrap_or("");
-    let mut parts = first.splitn(4, ' ');
-    let (_, _, time) = (parts.next(), parts.next(), parts.next());
-    time.filter(|s| s.starts_with('['))
-        .map(|_| Source::AccessLog)
+    // owner bucket [time …, in one of its first lines (a file cut mid-line
+    // by `tail -c` starts with half of one)
+    let log_line = |l: &str| {
+        let mut parts = l.splitn(4, ' ');
+        let (_, _, time) = (parts.next(), parts.next(), parts.next());
+        time.is_some_and(|s| s.starts_with('['))
+    };
+    t.lines().take(5).any(log_line).then_some(Source::AccessLog)
 }
 
 /// What a file that is none of the sources is said to be not.
@@ -114,7 +122,8 @@ pub fn text_of(bytes: &[u8]) -> Result<String, String> {
     if !bytes.starts_with(&[0x1f, 0x8b]) {
         return Ok(String::from_utf8_lossy(bytes).into_owned());
     }
-    let out = gunzip(bytes, GUNZIP_LIMIT).map_err(|e| format!("gzip: {e}"))?;
+    let out = gunzip(bytes, GUNZIP_LIMIT)
+        .map_err(|e| format!("{BROKEN}: its gzip does not read to its end ({e})"))?;
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
@@ -584,7 +593,7 @@ fn access_log(
             *hosts.entry(h).or_default() += 1;
         }
         // who sent it, how long S3 took to its first byte, and with what
-        r.rare_mut().requester = f.get(4).filter(|v| *v != "-").cloned();
+        r.lists_mut().requester = f.get(4).filter(|v| *v != "-").map(Into::into);
         r.first_byte_ms = f.get(14).and_then(|v| v.parse::<f64>().ok()).into();
         if let Some(ua) = f.get(16).filter(|v| *v != "-" && !v.is_empty()) {
             r.lists_mut()
@@ -756,10 +765,10 @@ fn trail_events(
         r.kind = name.into();
         r.rare_mut().request_id = e["requestID"].as_str().map(String::from);
         let who = &e["userIdentity"];
-        r.rare_mut().requester = who["arn"]
+        r.lists_mut().requester = who["arn"]
             .as_str()
             .or_else(|| who["principalId"].as_str())
-            .map(String::from);
+            .map(Into::into);
         if let Some(ua) = e["userAgent"].as_str().filter(|v| !v.is_empty()) {
             // CloudTrail writes an SDK's as `[aws-cli/2.15 …]`: the header is within
             let ua = ua
@@ -824,7 +833,13 @@ fn har(
     other_hosts: &mut usize,
     hosts: &mut std::collections::BTreeMap<String, usize>,
 ) -> Result<Vec<Record>, String> {
-    let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(text).map_err(|e| {
+        format!(
+            "{BROKEN} at line {}, column {}: a HAR's JSON does not read to its end ({e})",
+            e.line(),
+            e.column()
+        )
+    })?;
     let entries = v["log"]["entries"]
         .as_array()
         .ok_or("a HAR without log.entries")?;
@@ -1123,10 +1138,7 @@ mod tests {
         assert_eq!(s.records[0].latency_ms, 12.0);
         assert_eq!(s.records[0].response_bytes, Some(4096));
         // who, with what, and S3's own time to its first byte
-        assert_eq!(
-            s.records[0].rare().requester.as_deref(),
-            Some("arn:aws:iam::1:user/etl")
-        );
+        assert_eq!(s.records[0].requester(), Some("arn:aws:iam::1:user/etl"));
         assert_eq!(s.records[0].first_byte_ms, Some(10.0));
         assert_eq!(s.records[1].first_byte_ms, None);
         let ua = s.records[0]
@@ -1153,10 +1165,7 @@ mod tests {
         assert_eq!(s.records.len(), 2);
         assert_eq!(s.records[0].kind, "GetObject");
         assert_eq!(s.records[0].status, Some(404));
-        assert_eq!(
-            s.records[0].rare().requester.as_deref(),
-            Some("arn:aws:iam::1:role/etl")
-        );
+        assert_eq!(s.records[0].requester(), Some("arn:aws:iam::1:role/etl"));
         assert!(
             s.records[0]
                 .request_headers()

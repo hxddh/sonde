@@ -148,7 +148,7 @@ fn diagnosis_full(
     // (marked as the diagnosis is: a warning among its findings)
     out[0] = format!("{} {}", marked(d.level == "warn", color), head.text);
     // the run replayed without its requests, under its saving
-    if let Some(line) = replayed(d.simulated.as_ref(), a) {
+    if let Some(line) = replayed(d.simulated.as_ref(), Some(d.saves_ms), a) {
         let at = out
             .iter()
             .position(|l| l.contains("saving: "))
@@ -161,8 +161,13 @@ fn diagnosis_full(
 /// The run replayed without some requests ([`sonde_analysis::depth::Range`]
 /// of the time it saves), as the run's time it would take: `replayed
 /// without them: the run in 4.2 s–4.9 s, not 6.1 s (modelled)`. None when
-/// it is not known, or under a millisecond.
-pub(super) fn replayed(r: Option<&sonde_analysis::depth::Range>, a: &Analysis) -> Option<String> {
+/// it is not known, under a millisecond, or the run's time less the saving
+/// said above it (`saved`) as it would be written: no line says it twice.
+pub(super) fn replayed(
+    r: Option<&sonde_analysis::depth::Range>,
+    saved: Option<f64>,
+    a: &Analysis,
+) -> Option<String> {
     let r = r.filter(|r| r.high >= 1.0)?;
     let wall = a
         .time
@@ -170,6 +175,12 @@ pub(super) fn replayed(r: Option<&sonde_analysis::depth::Range>, a: &Analysis) -
         .map_or(a.summary.wall_ms(), |t| t.wall_ms)
         .max(a.profile.waiting_ms);
     let after = |saved: f64| ms_text((wall - saved).max(0.0));
+    if let Some(saved) = saved
+        && after(r.high) == after(saved)
+        && after(r.low) == after(saved)
+    {
+        return None;
+    }
     Some(
         sonde_analysis::phrase::p(
             "sim.run",
@@ -536,6 +547,13 @@ pub(super) fn since_lines(
         ));
         return out;
     }
+    // not whole, it or the run asked for (39.0)
+    if since.change.is_none()
+        && let Some(why) = sonde_analysis::fixloop::unclear_why(since)
+    {
+        out.push(paint(&why, "33", color));
+        return out;
+    }
     let (Some(c), Some(previous)) = (&since.change, &since.previous) else {
         return out;
     };
@@ -558,6 +576,11 @@ pub(super) fn since_lines(
         Some(format!(
             "a run compared failed (exit {x}); their findings are not compared"
         ))
+    } else if since.incomplete {
+        Some(format!(
+            "a run compared is {}: no verdict is read",
+            sonde_analysis::fixloop::INCOMPLETE
+        ))
     } else if c.requests.0 == 0 || c.requests.1 == 0 {
         Some(format!(
             "{} in one of them: it recorded no request; their findings are not compared",
@@ -576,8 +599,14 @@ pub(super) fn since_lines(
         out.push(paint(&format!("  {}", sdk_line(d)), "33", color));
     }
     out.push(format!("  {}", figures_line(c)));
-    // what the fixes were predicted to save, against what was measured
-    if let Some(k) = c.calibration.as_ref().filter(|k| !k.text.is_empty()) {
+    // what the fixes were predicted to save, against what was measured;
+    // not on one run before, whose noise is not known yet (`provisional`:
+    // JSON keeps it), where it read as the model being off
+    if let Some(k) = c
+        .calibration
+        .as_ref()
+        .filter(|k| !k.text.is_empty() && !k.provisional)
+    {
         out.push(paint(&format!("  {}", k.text), "2", color));
     }
     if let Some(l) = &c.left {
@@ -772,6 +801,7 @@ pub(super) fn since_other(
         program: ka.unwrap_or_default(),
         failed: None,
         empty: false,
+        incomplete: header.incomplete || hb.incomplete,
         previous: Some(
             std::path::absolute(&other)
                 .unwrap_or(other)
@@ -823,9 +853,15 @@ pub(super) fn since_named(
 /// recorded (`header`, written to `out` when named) had in its newest run
 /// ([`sonde_analysis::fixloop::Program::timed`]): kept where its runs are
 /// compared, the data directory's runs folder, else `out`'s.
-pub(super) fn held_of(s: &Sonde, header: &RunHeader, out: Option<&Path>) -> Vec<String> {
+/// What the program's run before found of its timing alone, and what its
+/// pool was offered ([`RunHeader::held_findings`], [`RunHeader::pool_before`]).
+pub(super) fn held_of(
+    s: &Sonde,
+    header: &RunHeader,
+    out: Option<&Path>,
+) -> (Vec<String>, Option<sonde_analysis::pool::Tried>) {
     let Some(key) = sonde_analysis::program::key_of(header) else {
-        return Vec::new();
+        return Default::default();
     };
     let folders = [
         Some(s.paths().runs()),
@@ -835,7 +871,12 @@ pub(super) fn held_of(s: &Sonde, header: &RunHeader, out: Option<&Path>) -> Vec<
         .into_iter()
         .flatten()
         .find_map(|d| sonde_analysis::fixloop::read(&d).remove(&key))
-        .map(|p| p.timed)
+        .map(|p| {
+            // the newest of its runs that queued for its pool: one between
+            // that read otherwise lets go of nothing
+            let pool = p.recent.iter().rev().find_map(|r| r.pool.clone());
+            (p.timed, pool)
+        })
         .unwrap_or_default()
 }
 

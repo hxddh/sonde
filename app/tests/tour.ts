@@ -118,6 +118,18 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     }
     return false;
   };
+  // the board at rest between steps of a walk: what `probe` reads the same two frames apart (where the headings and
+  // charts stand), not the window's picture (two screenshots a step made each variant's walk minutes long); the
+  // picture's own settle comes once, at the stop (39.0)
+  const still = async (probe: () => unknown) => {
+    let was = JSON.stringify(probe());
+    for (let n = 0; n < 30; n++) {
+      await app.wait(32);
+      const now = JSON.stringify(probe());
+      if (now === was) return;
+      was = now;
+    }
+  };
   // what `query` names put `from` points below the pane's top, whatever the scroll that reached it moved (a wheel
   // is smoothed into steps that end where they end): the same picture each run
   const pin = async (query: string, from: number) => {
@@ -128,7 +140,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
       const off = Math.round(at.y - pane.y - from);
       if (Math.abs(off) < 2) return;
       await paneBy(off, () => app.layout(query)?.y);
-      await stops.settle();
+      await still(() => app.layout(query)?.y);
     }
   };
   const align = async (chart: string) => {
@@ -142,7 +154,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
         if (await app.hover(chart).then(() => true, () => false)) break;
       }
       await scroll(app, "id:time-pane", 200);
-      await stops.settle();
+      await still(() => app.layout(chart)?.y ?? app.texts().length);
     }
     await stops.settle();
   };
@@ -170,7 +182,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     for (let n = 0; n < 40 && !(app.shows(chart) && (!after || below())) && !(until && app.shows(until) && !app.shows(chart)); n++) {
       // (an end of the board reached: what is not there by now is not on it)
       const moved = await paneBy(after ? -200 : 200, where);
-      await stops.settle();
+      await still(where);
       if (!moved) break;
     }
     if (!app.shows(chart)) throw new Error(`${chart} is not on the board`);
@@ -295,7 +307,8 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // (gone between two looks, as Welcome unmounts on the press, is taken: goneOrBusy)
   const took = () => goneOrBusy(app, "id:welcome-demo");
   for (let n = 0; n < 4 && !took(); n++) {
-    await app.press("id:welcome-demo");
+    // (Welcome can unmount between the look and the press: a press that finds it gone is the press taken)
+    await app.press("id:welcome-demo").catch(() => {});
     await app.waitUntil(took, { timeout: 4000 }).catch(() => {});
   }
   await app.waitFor("id:inspector >> id:fix", { timeout: 30000 });
@@ -517,8 +530,8 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // (the shape's middle may be a slice where no request began: then none was chosen)
   if (app.shows("id:clear-filter")) await app.press("id:clear-filter");
   // further down the Time pane, each stop its chart by id, placed under the board's strip: every request (each kind
-  // over time beside it), the distribution, where the time was spent, the prefixes against S3's limit, what the run
-  // cost and when (34.7: a run that cost under a cent has no such chart), and the flows at the board's end
+  // over time beside it), the distribution, where the time was spent, the prefixes against S3's limit, and the flows at
+  // the board's end
   await boardTo("id:chart-scatter", "latency");
   await stops.at("03h-requests", { charts: true });
   await boardTo("id:chart-distribution", "latency");
@@ -527,7 +540,8 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await stops.at("03j-spent", { charts: true });
   await boardTo("id:chart-prefixes", "where");
   await stops.at("03k-prefixes", { charts: true });
-  if (await boardTo("id:cost-time-chart", "where", "id:flows-chart").then(() => true, () => false)) await stops.at("03ka-cost", { charts: true });
+  // (no stop at "What did the run cost, and when?": the tour's run cost under a cent, which that chart does not draw
+  // (34.7), so a walk to it went to the board's end each time, minutes on macOS (39.0))
   await boardTo("id:flows-chart", "where").catch(async (e) => {
     // (what the pane showed instead, for a tour that did not find it)
     await stops.at("03l-flows-missing");

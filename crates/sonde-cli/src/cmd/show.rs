@@ -17,8 +17,9 @@ use super::record::*;
 
 #[derive(Args)]
 pub struct ShowArgs {
-    /// A run's file or name (default: the newest run of this folder's
-    /// program, else the newest recorded in this folder).
+    /// A run's file or name (default: the newest run of
+    /// sonde.toml's program, else the newest recorded in this folder; said
+    /// on stderr).
     pub(super) file: Option<PathBuf>,
     /// Only the operations that failed (with --requests, the requests).
     #[arg(long)]
@@ -88,21 +89,27 @@ fn print_split(
         println!("{}", paint(&format!("$ {c}"), "1", color));
     }
     let from = super::record::from_whom(split.sdk.as_deref(), header, callers.0, callers.1);
+    // a source with no times (CloudTrail's) says none: not 0 ms (39.0)
+    let timed = split.rows.iter().any(|r| r.p50_ms.is_some());
+    let took = if timed {
+        format!(" in {}", output::duration(seconds * 1000.0))
+    } else {
+        String::new()
+    };
     println!(
         "{}",
         paint(
             &format!(
-                "{}{from} to {} in {}",
+                "{}{from} to {}{took}",
                 output::count(requests, "request"),
                 header.endpoint,
-                output::duration(seconds * 1000.0)
             ),
             "1",
             color
         )
     );
     // an imported log's waiting is not known: no column says it
-    let waiting = !header.whole_seconds;
+    let waiting = !header.whole_seconds && timed;
     let rows: Vec<Vec<String>> = split
         .rows
         .iter()
@@ -123,9 +130,10 @@ fn print_split(
                 } else {
                     String::new()
                 },
-                output::duration(r.p50_ms),
-                output::duration(r.p95_ms),
-                output::duration(r.p99_ms),
+                // (an untimed source's, as show says it: no time, not 0 ms)
+                r.p50_ms.map_or("—".into(), output::duration),
+                r.p95_ms.map_or("—".into(), output::duration),
+                r.p99_ms.map_or("—".into(), output::duration),
             ];
             if waiting {
                 row.push(share_text(r.share));
@@ -229,9 +237,21 @@ fn print_lines(n: usize, all: bool, what: &str, line: &dyn Fn(usize) -> String) 
 
 pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
     let file = match &a.file {
-        Some(f) => super::runs::resolve(s, f),
-        None => which_run(s, project_name().as_deref())?.0,
+        Some(f) => {
+            // (one written with -o that sonde was stopped in is put there first)
+            super::runs::recover(s, f);
+            super::runs::resolve(s, f)
+        }
+        None => {
+            // which run, said as `check` says it (38.0: another program's
+            // run, shown without a word)
+            let (file, why) = which_run(s, project_name().as_deref())?;
+            eprintln!("showing {why}");
+            file
+        }
     };
+    // one sonde was stopped in is finished as such ([`sonde_analysis::run::settle`])
+    sonde_analysis::run::settle(&file);
     // a run in a folder sonde keeps no index in (a file sent, fixtures) is
     // only read: no cache or history is left beside it
     // (both folders as they are: a bare `x.sonde` has an empty parent, and a
@@ -450,6 +470,10 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 leveled(&mut w, "findings", findings)?;
             }
             w.field("verify", &verify)?;
+            // the same as words, to run with no shell (39.0)
+            if let Some(v) = &verify {
+                w.field("verifyArgv", &sonde_analysis::program::shell_argv(v))?;
+            }
             if let Some(why) = verify_why.filter(|_| verify.is_none()) {
                 w.field("verifyMissing", &why)?;
             }
@@ -718,7 +742,7 @@ fn run_json(
 
 /// How a run was recorded, which `show -f json`'s `run` says only with
 /// `--all` (36.0).
-const RECORDED_HOW: [&str; 11] = [
+const RECORDED_HOW: [&str; 12] = [
     "format",
     "version",
     "sonde",
@@ -730,6 +754,7 @@ const RECORDED_HOW: [&str; 11] = [
     "policy",
     "programStart",
     "heldFindings",
+    "poolBefore",
 ];
 
 /// `v` without [`LEFT_OUT`], at any depth.
@@ -939,6 +964,7 @@ fn compared(s: &sonde_analysis::fixloop::SinceLast) -> bool {
     s.previous.is_some()
         || s.failed.is_some()
         || s.empty
+        || s.incomplete
         || s.unsaved.is_some()
         || s.findings
             .iter()
@@ -991,7 +1017,7 @@ pub(super) fn since_missing(
 /// again under the next name (`footer1.sonde`, then `footer2.sonde`). None
 /// for a run that is no program's (an import, a replay).
 /// A trial's run (in the `trials` folder beside its clean run): the clean
-/// run, and the fault as `--fault` names it (`slowdown:3` for one pressed
+/// run, and the fault as `--trial=` names it (`slowdown:3` for one pressed
 /// harder, as its file's name says). Recorded again, it is the clean run's
 /// command under that fault, never a run written into `trials`.
 fn trial_source(file: &Path, header: &sonde_analysis::run::RunHeader) -> Option<(PathBuf, String)> {
@@ -1024,7 +1050,7 @@ fn trial_source(file: &Path, header: &sonde_analysis::run::RunHeader) -> Option<
     clean.is_file().then_some((clean, fault))
 }
 
-/// The scenarios of the run's last trial it did not survive, as `--fault`
+/// The scenarios of the run's last trial it did not survive, as `--trial=`
 /// names them (`slowdown:3` for one asked to press harder): what `verify`
 /// tries again, so a fix of what broke is seen to hold.
 fn faults_to_retry(trials: &[sonde_analysis::trial::Trial]) -> Vec<String> {
@@ -1159,11 +1185,8 @@ pub(super) fn verify_command(
         ));
     }
     // what its trial did not survive, tried again with the run
-    for f in faults {
-        args.push(format!(
-            "--fault {}",
-            sonde_analysis::program::shell_join(std::slice::from_ref(f))
-        ));
+    if !faults.is_empty() {
+        args.push(super::run::trial_arg(faults));
     }
     // the verdict against this run, its exit code the answer (36.0); a
     // trial's runs say theirs as verdicts of their own. Against this run by
@@ -1172,8 +1195,25 @@ pub(super) fn verify_command(
     if faults.is_empty() {
         args.push("--verdict".into());
     }
-    if faults.is_empty() && dirs {
-        let this = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    // (one that failed or is not whole is none to compare with: the
+    // program's run before it that ended whole, else the one sonde finds)
+    let against = if header.incomplete || sonde_analysis::fixloop::failed(path).is_some() {
+        sonde_analysis::program::key_of(header).and_then(|k| {
+            sonde_analysis::fixloop::previous_run(
+                &super::fixloop::history_of(s, path),
+                &k,
+                header,
+                path,
+            )
+        })
+    } else {
+        Some(path.to_path_buf())
+    };
+    if faults.is_empty()
+        && dirs
+        && let Some(against) = against
+    {
+        let this = std::path::absolute(&against).unwrap_or(against);
         args.push(format!(
             "--since {}",
             sonde_analysis::program::shell_join(&[this.to_string_lossy().into_owned()])

@@ -429,6 +429,26 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
         "timed: a run is held to what its program's run before found of its timing alone; fixloop.rs's hysteresis test holds it",
     ),
     (
+        "show-by",
+        "/$defs/runHeader/properties/poolBefore",
+        "timed: a run queued for its client's pool is judged by the run before's; `show`'s holds it, and fixloop.rs's store-limit test",
+    ),
+    (
+        "show-by",
+        "/$defs/runHeader/properties/poolBefore/properties/atOnce",
+        "timed: as `poolBefore`",
+    ),
+    (
+        "show-by",
+        "/$defs/runHeader/properties/poolBefore/properties/ms",
+        "timed: as `poolBefore`",
+    ),
+    (
+        "show-by",
+        "/$defs/runHeader/properties/poolBefore/properties/offered",
+        "timed: as `poolBefore`",
+    ),
+    (
         "check",
         "/properties/check/properties/near",
         "timed: a loop near its threshold is the run's timing; fixloop.rs's hysteresis test holds it",
@@ -1093,12 +1113,20 @@ async fn every_json_output_is_as_its_schema_says() {
     for (name, rises) in [("rises.sonde", true), ("flat.sonde", false)] {
         use reqlog::Sink;
         let path = b.path(name);
-        let header = sonde_analysis::run::RunHeader::new(
+        let mut header = sonde_analysis::run::RunHeader::new(
             "adhoc",
             "http://127.0.0.1:9",
             "us-east-1",
             Some("python3 etl.py".into()),
         );
+        // the run before's, said not to help (39.0): held so
+        if !rises {
+            header.pool_before = Some(sonde_analysis::pool::Tried {
+                at_once: 16,
+                ms: 4000.0,
+                offered: false,
+            });
+        }
         let t0 = chrono::Utc::now();
         let w = sonde_analysis::run::RunWriter::create(&path, &header).unwrap();
         let (mut at, mut id) = (0.0, 0u64);
@@ -1133,10 +1161,16 @@ async fn every_json_output_is_as_its_schema_says() {
         w.flush().unwrap();
         drop(w);
         let shown = b
-            .json(&["show", path.to_str().unwrap(), "-f", "json"], 0)
+            .json(&["show", path.to_str().unwrap(), "--all", "-f", "json"], 0)
             .await;
         let limit = &shown["limit"];
         assert_eq!(limit["kind"], "concurrency", "{limit}");
+        assert_eq!(
+            shown["run"]["poolBefore"].is_object(),
+            !rises,
+            "{}",
+            shown["run"]
+        );
         if rises {
             assert_eq!(limit["atOnce"]["reading"], "rises", "{limit}");
             assert_eq!(limit["fixes"][0]["sdk"], "python", "{limit}");
@@ -1610,7 +1644,7 @@ async fn every_json_output_is_as_its_schema_says() {
         .unwrap();
         std::fs::write(
             b.path("sonde.toml"),
-            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\nexpect = { \"obs.serial\" = \"kept\" }\n",
+            "[program]\nname = \"etl\"\nruns = \"etl\"\n[check]\nmax-requests = 100000\n[check.findings]\n\"obs.serial\" = \"kept\"\n",
         )
         .unwrap();
         let k = kept.to_str().unwrap();
@@ -1779,6 +1813,46 @@ async fn every_json_output_is_as_its_schema_says() {
         "show",
         &b.json(&["show", s, "--since", s, "-f", "json"], 0).await,
     );
+    // a run sonde was stopped in as it recorded it: said incomplete in its
+    // record, `show` and `runs`, and compared with none (39.0)
+    {
+        let cut = b.path("data/runs/cut.sonde");
+        let mut header = sonde_analysis::run::RunHeader::new(
+            "adhoc",
+            "http://127.0.0.1:9",
+            "us-east-1",
+            Some("python3 cut.py".into()),
+        );
+        header.incomplete = true;
+        sonde_analysis::run::RunWriter::create(&cut, &header)
+            .unwrap()
+            .flush()
+            .unwrap();
+        // written two days ago: where locks are not kept (Windows) one
+        // written today is taken for a run still being recorded
+        std::fs::File::options()
+            .write(true)
+            .open(&cut)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400))
+            .unwrap();
+        let c = cut.to_str().unwrap();
+        let shown = b.json(&["show", c, "-f", "json"], 0).await;
+        assert_eq!(shown["run"]["incomplete"], true, "{}", shown["run"]);
+        assert_eq!(shown["since"]["incomplete"], true, "{}", shown["since"]);
+        holds("show", &shown);
+        holds(
+            "show-by",
+            &b.json(&["show", c, "--by", "kind", "-f", "json"], 0).await,
+        );
+        // `check` says it as `show` does (39.0)
+        let checked = b
+            .json(&["check", c, "--baseline", s, "-f", "json"], 1)
+            .await;
+        assert_eq!(checked["run"]["incomplete"], true, "{}", checked["run"]);
+        assert_eq!(checked["since"]["incomplete"], true, "{}", checked["since"]);
+        holds("check", &checked);
+    }
     holds("runs", &b.json(&["runs", "-f", "json"], 0).await);
 
     // a program's runs one after another (`job`, each a few reads): steady,
@@ -2424,6 +2498,11 @@ async fn every_json_output_is_as_its_schema_says() {
     // a store that refuses: the error, whole
     let refused = b.json(&["endpoints", "test", "x", "-f", "json"], 70).await;
     assert_eq!(refused["error"]["code"], "AccessDenied", "{refused}");
+    // what failed, for its next step; who the keys are is not asked then
+    // (39.0): AccessDenied is keys taken and this request refused, not keys
+    // refused (a user allowed one bucket)
+    assert_eq!(refused["failure"], "other", "{refused}");
+    assert!(refused["identityNote"].is_null(), "{refused}");
     holds("endpoints-test", &refused);
     let unread = b
         .json(

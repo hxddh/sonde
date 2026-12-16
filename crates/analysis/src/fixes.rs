@@ -117,25 +117,27 @@ pub fn retries_on(sdk: &str) -> Option<&'static str> {
     })
 }
 
-/// The SDK's own setting that allows more attempts than the standard
-/// mode's 3, by language: what a trial advises when each failed request was
-/// given up after the same number of attempts (`slowdown:3` against the
-/// default). The one place the attempts are what to change.
-pub fn more_attempts(sdk: &str) -> Option<&'static str> {
+/// The SDK's own setting that allows `n` attempts in standard mode, by
+/// language: what a trial advises when each failed request was given up
+/// after the same number of attempts (`slowdown:3` against the default),
+/// `n` more than it saw. The one place the attempts are what to change.
+/// botocore's `max_attempts` counts retries alone: `total_max_attempts` is
+/// the attempts.
+pub fn more_attempts(sdk: &str, n: u32) -> Option<String> {
     Some(match sdk {
-        "python" => {
-            "boto3.client(\"s3\", config=Config(retries={\"mode\": \"standard\", \"max_attempts\": 5}))"
-        }
-        "java" => {
-            "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(AwsRetryStrategy.standardRetryStrategy().toBuilder().maxAttempts(5).build())).build()"
-        }
-        "go" => {
-            "config.LoadDefaultConfig(ctx, config.WithRetryMode(aws.RetryModeStandard), config.WithRetryMaxAttempts(5))"
-        }
-        "js" => "new S3Client({ retryMode: \"standard\", maxAttempts: 5 })",
-        RUST_AWS => {
-            "aws_config::defaults(BehaviorVersion::latest()).retry_config(RetryConfig::standard().with_max_attempts(5)).load().await"
-        }
+        "python" => format!(
+            "boto3.client(\"s3\", config=Config(retries={{\"mode\": \"standard\", \"total_max_attempts\": {n}}}))"
+        ),
+        "java" => format!(
+            "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(AwsRetryStrategy.standardRetryStrategy().toBuilder().maxAttempts({n}).build())).build()"
+        ),
+        "go" => format!(
+            "config.LoadDefaultConfig(ctx, config.WithRetryMode(aws.RetryModeStandard), config.WithRetryMaxAttempts({n}))"
+        ),
+        "js" => format!("new S3Client({{ retryMode: \"standard\", maxAttempts: {n} }})"),
+        RUST_AWS => format!(
+            "aws_config::defaults(BehaviorVersion::latest()).retry_config(RetryConfig::standard().with_max_attempts({n})).load().await"
+        ),
         _ => return None,
     })
 }
@@ -385,24 +387,25 @@ s3.put_object().bucket(b).key(k).body(body.into()).set_if_match(etag).send().awa
         "obs.polled" => vec![
             f(
                 "python",
-                "# back off between tries (1 s, doubling, up to a minute) until a deadline:\n# fewer requests, not less time (it may see the key a wait late); better, an event from its writer\nimport time\nfrom botocore.exceptions import ClientError\nwait, deadline = 1, time.monotonic() + 600\nwhile True:\n    try:\n        s3.head_object(Bucket=b, Key=k)\n        break\n    except ClientError as e:\n        if e.response[\"Error\"][\"Code\"] != \"404\" or time.monotonic() > deadline:\n            raise\n        time.sleep(wait)\n        wait = min(wait * 2, 60)",
+                "# back off between tries (1 s, doubling, up to a minute) until your loop's own deadline\n# (`deadline`, in seconds: its tries times its wait): fewer requests, not less time (it may\n# see the key a wait late); better, an event from its writer\nimport time\nfrom botocore.exceptions import ClientError\nwait, until = 1, time.monotonic() + deadline\nwhile True:\n    try:\n        s3.head_object(Bucket=b, Key=k)\n        break\n    except ClientError as e:\n        if e.response[\"Error\"][\"Code\"] != \"404\" or time.monotonic() > until:\n            raise\n        time.sleep(wait)\n        wait = min(wait * 2, 60)",
             ),
             f(
                 "java",
-                "// a waiter asks every 5 s, 20 times at most: fewer requests, not less time (it may see the key 5 s late)\ns3.waiter().waitUntilObjectExists(r -> r.bucket(b).key(k));",
+                "// a waiter backs off between tries until your loop's own deadline (`deadline`, in seconds: its\n// tries times its wait): fewer requests, not less time (it may see the key a wait late)\ns3.waiter().waitUntilObjectExists(r -> r.bucket(b).key(k), c -> c.waitTimeout(Duration.ofSeconds(deadline)));",
             ),
             f(
                 "go",
-                "// a waiter backs off between tries (5 s, growing to 2 min) for 10 min at most: fewer requests, not less time\nerr := s3.NewObjectExistsWaiter(s3c).Wait(ctx, &s3.HeadObjectInput{Bucket: &b, Key: &k}, 10*time.Minute)",
+                "// a waiter backs off between tries until your loop's own deadline (`deadline`, in seconds: its\n// tries times its wait): fewer requests, not less time (it may see the key a wait late)\nerr := s3.NewObjectExistsWaiter(s3c, func(o *s3.ObjectExistsWaiterOptions) { o.MinDelay = time.Second }).Wait(ctx, &s3.HeadObjectInput{Bucket: &b, Key: &k}, time.Duration(deadline)*time.Second)",
             ),
             f(
                 "js",
-                "// a waiter backs off between tries (5 s, growing to 2 min) for 10 min at most: fewer requests, not less time\nawait waitUntilObjectExists({ client: s3, maxWaitTime: 600 }, { Bucket: b, Key: k });",
+                "// a waiter backs off between tries until your loop's own deadline (`deadline`, in seconds: its\n// tries times its wait): fewer requests, not less time (it may see the key a wait late)\nawait waitUntilObjectExists({ client: s3, maxWaitTime: deadline, minDelay: 1 }, { Bucket: b, Key: k });",
             ),
             f(
                 RUST_AWS,
-                r##"// a waiter backs off between tries (5 s, growing to 2 min) for 10 min at most: fewer requests, not less time
-s3.wait_until_object_exists().bucket(b).key(k).wait(Duration::from_secs(600)).await?;"##,
+                r##"// a waiter backs off between tries until your loop's own deadline (`deadline`, in seconds: its
+// tries times its wait): fewer requests, not less time (it may see the key a wait late)
+s3.wait_until_object_exists().bucket(b).key(k).wait(Duration::from_secs(deadline)).await?;"##,
             ),
         ],
         "obs.small.parts" => vec![
@@ -1257,9 +1260,6 @@ pub struct Reckoning<'a> {
     pub profile: &'a Profile,
     /// Whether the run's times are known: an imported log's are to the second.
     pub timed: bool,
-    /// Whether its times say little ([`crate::summary::indicative`]): its
-    /// findings are ranked by money and requests, not time.
-    pub indicative: bool,
     /// The run's time, every share of it said against it
     /// ([`crate::profile::run_ms`]): its program's where sonde ran it, else
     /// its requests' span ([`Reckoning::program`]).
@@ -1279,7 +1279,6 @@ impl<'a> Reckoning<'a> {
             records,
             profile,
             timed,
-            indicative: false,
             wall_ms: crate::profile::run_ms(None, profile),
             by_id: crate::episode::RecordsById::of(records),
             waits: match timed {
@@ -1299,12 +1298,10 @@ impl<'a> Reckoning<'a> {
     }
 
     /// The reckoning of `header`'s run: its program's time
-    /// ([`Reckoning::program`]), and whether its times say little
-    /// ([`crate::summary::indicative`]).
+    /// ([`Reckoning::program`]). The demo store's times rank its findings
+    /// as any store's, said indicative where they are said (39.0).
     pub fn on(self, header: &crate::run::RunHeader) -> Self {
-        let mut r = self.program(header.program_ms);
-        r.indicative = crate::summary::indicative(header);
-        r
+        self.program(header.program_ms)
     }
 
     /// Of request `i`'s time, the part that goes with it: all of it, or of
@@ -1373,8 +1370,9 @@ impl<'a> Reckoning<'a> {
 /// fewer requests, their round trips alone: [`Reckoning::round_trip`]) and orders the findings by it: those that
 /// save time first, the most first, then money, then requests; the rest as
 /// they were (warnings first, by the requests they bear on). A run whose
-/// times are not known (`timed` false) or say little (`indicative`: the
-/// demo store's) is ordered by money, then requests.
+/// times are not known (`timed` false) is ordered by money, then requests;
+/// one whose times say little (`indicative`: the demo store's) by them
+/// still, said so (39.0).
 pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
     let prices = &r.profile.prices;
     for o in findings.iter_mut() {
@@ -1429,11 +1427,10 @@ pub fn rank_by_saving(findings: &mut [Observation], r: &Reckoning) {
             }
         }
     }
-    let ms = |o: &Observation| if r.indicative { 0.0 } else { o.saves_ms };
     findings.sort_by(|a, b| {
         saves(b)
             .cmp(&saves(a))
-            .then(ms(b).total_cmp(&ms(a)))
+            .then(b.saves_ms.total_cmp(&a.saves_ms))
             .then(b.saves_cost.total_cmp(&a.saves_cost))
             .then(b.saves_requests.cmp(&a.saves_requests))
     });
@@ -1786,17 +1783,24 @@ pub fn diagnose(
             (d, g)
         })
         .collect();
-    // what is wrong first; then the most time saved, money, requests; the
-    // rest after. Greedy, by what each adds to those above it: the best is
-    // taken, its requests out of the others' saving (as its fix would take
-    // them away), and the rest ranked again
+    // what is wrong first; then one with a fix or a place in the code to
+    // change; then the most time saved, money, requests; the rest after.
+    // Greedy, by what each adds to those above it: the best is taken, its
+    // requests out of the others' saving (as its fix would take them away),
+    // and the rest ranked again. Time ranks on the demo store too, its
+    // figures said indicative (38.0 ranked there by money alone: test
+    // fixtures' writes before a loop saving twice their time)
     let some = |d: &Diagnosis| d.saves_ms > 0.0 || d.saves_cost > 0.0 || d.saves_requests > 0;
-    let ms = |d: &Diagnosis| if r.indicative { 0.0 } else { d.saves_ms };
+    let actionable = |g: &[usize]| {
+        g.iter()
+            .any(|&i| !findings[i].fixes.is_empty() || !findings[i].callers.is_empty())
+    };
     let better = |(a, ga): &(Diagnosis, Vec<usize>), (b, gb): &(Diagnosis, Vec<usize>)| {
         wrong(&findings[gb[0]])
             .cmp(&wrong(&findings[ga[0]]))
+            .then(actionable(gb).cmp(&actionable(ga)))
             .then(some(b).cmp(&some(a)))
-            .then(ms(b).total_cmp(&ms(a)))
+            .then(b.saves_ms.total_cmp(&a.saves_ms))
             .then(b.saves_cost.total_cmp(&a.saves_cost))
             .then(b.saves_requests.cmp(&a.saves_requests))
             .then(ga[0].cmp(&gb[0]))
@@ -2388,7 +2392,7 @@ mod tests {
             let on = retries_on(lang).unwrap();
             assert!(on.to_ascii_lowercase().contains("standard"), "{on}");
             assert!(!on.contains('5'), "{on}");
-            assert!(more_attempts(lang).unwrap().contains('5'), "{lang}");
+            assert!(more_attempts(lang, 5).unwrap().contains('5'), "{lang}");
         }
         // every finding with code for the four SDKs has it for Rust's too
         for s in catalogue().iter().filter(|s| s.fix.sdk == "go") {
@@ -2406,6 +2410,9 @@ mod tests {
         }
         // an SDK with no fix in its language, or none detected: none shown
         assert_eq!(pick(Some("aws-sdk-cpp 1.11")), None);
+        // the Python SDK v4 is configured unlike boto3: no boto3 code for it
+        assert_eq!(pick(Some("aws-sdk-python 0.14")), None);
+        assert_eq!(language("aws-sdk-python 0.14"), None);
         assert_eq!(pick(None), None);
         // the AWS CLI is botocore underneath, and no Python a user writes:
         // boto3's code is no fix for it (D-258)
@@ -2565,6 +2572,65 @@ mod tests {
         let d = diagnose(&mut findings, &eps, &Reckoning::of(&rs, &p, true), None);
         let ids: Vec<Vec<String>> = d.iter().map(|d| d.identities.clone()).collect();
         assert_eq!(ids, [vec!["a", "b"], vec!["c"]]);
+    }
+
+    /// A finding with no fix and no place in the code to change (38.0:
+    /// `obs.listed` of DuckDB's requests, `at: null`) is never the plan's
+    /// first step: one an agent can act on is, though it saves less.
+    #[test]
+    fn a_finding_with_no_fix_and_no_place_ranks_below_one_with_a_fix() {
+        let rs: Vec<Record> = (0..24u64)
+            .map(|i| Record {
+                id: i + 1,
+                time: DateTime::from_timestamp_millis(1_700_000_000_000 + i as i64 * 5_000)
+                    .unwrap(),
+                method: "GET".into(),
+                kind: "GetObject".into(),
+                bucket: Some("b".into()),
+                key: Some(match i {
+                    0..4 => format!("k{i}").into(),
+                    _ => "conf.json".into(),
+                }),
+                status: Some(200),
+                latency_ms: 10.0,
+                ..Default::default()
+            })
+            .collect();
+        let eps = episodes(&rs);
+        let p = profile(&rs, &RequestPrices::default());
+        let hot = observations(&rs, &eps)
+            .into_iter()
+            .find(|o| o.phrases[0].key == "obs.hot")
+            .expect("a hot key");
+        assert!(!hot.fixes.is_empty());
+        let of = |key: &str| {
+            eps.iter()
+                .position(|e| {
+                    e.records
+                        .iter()
+                        .any(|id| rs[*id as usize - 1].key.as_deref() == Some(key))
+                })
+                .unwrap()
+        };
+        let finding = |name: &str, key: &str, saves: usize, fixed: bool| {
+            let mut o = hot.clone();
+            o.episodes = vec![of(key)];
+            o.identity = name.into();
+            o.saves_requests = saves;
+            o.saves_ms = saves as f64;
+            o.callers.clear();
+            if !fixed {
+                o.fixes.clear();
+            }
+            o
+        };
+        let mut findings = vec![
+            finding("none", "k0", 9, false),
+            finding("fix", "k2", 1, true),
+        ];
+        let d = diagnose(&mut findings, &eps, &Reckoning::of(&rs, &p, true), None);
+        let ids: Vec<&str> = d.iter().map(|d| d.identities[0].as_str()).collect();
+        assert_eq!(ids, ["fix", "none"]);
     }
 
     #[test]

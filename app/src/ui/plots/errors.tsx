@@ -2,12 +2,12 @@
 
 import { signal, Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { Bar, Dot, Plot, Rule } from "nsh/base/plot";
-import { count, duration, percent } from "../../format";
+import { Bar, Line, Plot, PlotAxis, Rule } from "nsh/base/plot";
+import { count, duration, factor, percent } from "../../format";
 import { t } from "../../i18n";
 import type { Signals } from "../../types";
-import { pressedRow, CROSS_BAND, ChartTip, type Focus, FOCUS_RULE, HEADROOM, INACTIVE, type LegendItem, MOTION, NoneInStretch, PLOT, TICK_ROOM, nearest, stretch, tipValue, TimeAxis, ValueAxis, BARS, TIP, sinceTick, Budget, budgetTop, slotMs } from "./system";
-import { errorRateSaid, failuresSaid } from "./answers";
+import { pressedRow, CROSS_BAND, ChartTip, type Focus, FOCUS_RULE, HEADROOM, INACTIVE, type LegendItem, MOTION, NoneInStretch, PLOT, TICK_ROOM, nearest, stretch, tipValue, TimeAxis, ValueAxis, BARS, TIP, sinceTick, Budget, budgetTop, slotMs, DASH, LABEL, STROKE } from "./system";
+import { errorRateSaid, failureBurst, failuresSaid } from "./answers";
 
 /** The classes a failure is of, in the order they stack: the store's own first (a throttle, the store asking the
  * program to slow down, in the warn tone, apart from its other 5xx), a scenario's last. */
@@ -21,7 +21,7 @@ export function failureLegend(s: Signals): LegendItem[] {
   const c = s.errors.counts;
   return [
     ...FAILURES.filter((k) => c[k] > 0).map((k) => ({ label: t(`failures.${k}`, { n: count(c[k]) }), swatch: FAILURE_SWATCH[k] })),
-    ...(s.errors.retriesTotal > 0 ? [{ label: t("failures.retries", { n: count(s.errors.retriesTotal) }), swatch: "bg-info" }] : []),
+    ...(s.errors.retriesTotal > 0 ? [{ label: t("failures.amplifiedLine", { n: count(s.errors.retriesTotal) }), swatch: "border-info", line: "solid" as const }] : []),
   ];
 }
 
@@ -89,6 +89,22 @@ export function ErrorRate(props: { signals: Signals; range?: [number, number] | 
   );
 }
 
+/** "×1.4": an amplification, to a tenth. */
+const times = (x: number) => `×${factor(x)}`;
+
+/** The retries' amplification, slice by slice of the stretch shown: the attempts its requests made for each first
+ * attempt (requests ÷ (requests − sent again)); null in a slice that sent none. */
+export function amplification(s: Signals, range?: [number, number] | null): (number | null)[] {
+  return stretch(
+    s.errors.series.map((_, i) => {
+      const retried = s.errors.retries[i] ?? 0;
+      const n = Math.max(Math.round(((s.rate.series[i] ?? 0) * s.binMs) / 1000), retried);
+      return n === 0 ? null : n / Math.max(1, n - retried);
+    }),
+    range,
+  );
+}
+
 /** Failures over the run by class — the store's throttles and other 5xx,
  * the program's 4xx, no answer, a fault scenario's own — stacked on the
  * timeline's slices, with the times a request was sent again as dots over
@@ -99,14 +115,25 @@ export function ErrorsOverTime(props: { signals: Signals; range?: [number, numbe
   // the run's one selection of time zooms it, as the share's chart beside it
   const rows = () => stretch(e().series.map((_, i) => ({ tMs: slotMs(s(), i), throttled: e().throttled[i] ?? 0, server: e().server[i] ?? 0, client: e().client[i] ?? 0, transport: e().transport[i] ?? 0, injected: e().injected[i] ?? 0, retries: e().retries[i] ?? 0 })), props.range);
   const total = (r: ReturnType<typeof rows>[number]) => r.throttled + r.server + r.client + r.transport + r.injected;
-  const top = () => Math.max(1, ...rows().map((r) => Math.max(total(r), r.retries))) * HEADROOM.plot;
+  const top = () => Math.max(1, ...rows().map(total)) * HEADROOM.plot;
+  // what the retries made of the program's requests, slice by slice: every attempt for each first one (×1: none sent
+  // again), on a scale of its own whose bottom is ×1; drawn where any was sent again
+  const amp = () => amplification(s(), props.range);
+  const ampTop = () => Math.max(1.1, ...amp().map((x) => x ?? 1));
+  // the failures' burst the sentence names: its edges, as slices shown
+  const burst = () => {
+    const b = failureBurst(s(), props.range);
+    const a = props.range?.[0] ?? 0;
+    return b ? { i: b.from - a, j: b.to - a } : null;
+  };
   const hovered = signal<number | null>(null);
   const label = () => failuresSaid(s(), props.range);
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
     if (!r) return null;
     const parts = FAILURES.filter((k) => r[k] > 0).map((k) => t(`failures.${k}`, { n: count(r[k]) }));
-    return { title: `+${duration(r.tMs)}`, lines: [parts.length ? parts.join(" · ") : t("signal.noErrors"), ...(r.retries > 0 ? [t("failures.retries", { n: count(r.retries) })] : []), ...(props.onFailures && total(r) > 0 ? [t("failures.press")] : [])] };
+    const x = amp()[hovered()!];
+    return { title: `+${duration(r.tMs)}`, lines: [parts.length ? parts.join(" · ") : t("signal.noErrors"), ...(r.retries > 0 ? [`${t("failures.retries", { n: count(r.retries) })} · ${t("failures.amplified", { x: times(x ?? 1) })}`] : []), ...(props.onFailures && total(r) > 0 ? [t("failures.press")] : [])] };
   };
   const focused = () => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null);
   return (
@@ -128,6 +155,8 @@ export function ErrorsOverTime(props: { signals: Signals; range?: [number, numbe
         data={rows()}
         xScale={{ type: "band", ...BARS.slices }}
         yScale={{ type: "linear", domain: [0, top()] }}
+        y2Scale={{ type: "linear", domain: [1, 1 + (ampTop() - 1) * HEADROOM.plot] }}
+        alignTicks={false}
         accessibilityLabel={label()}
         accessibilityValue={tipValue(tip())}
         appearGeneration={1}
@@ -147,8 +176,15 @@ export function ErrorsOverTime(props: { signals: Signals; range?: [number, numbe
         <Bar value="client" stack="f" class={FAILURE_FILL.client} inactiveOpacity={INACTIVE} />
         <Bar value="transport" stack="f" class={FAILURE_FILL.transport} inactiveOpacity={INACTIVE} />
         <Bar value="injected" stack="f" class={FAILURE_FILL.injected} cornerRadii={TIP.up} inactiveOpacity={INACTIVE} />
-        {/* a retry is a mark, not a failure of its own: a dot at how many in the slice */}
-        <Dot value={(r) => (r.retries > 0 ? r.retries : (undefined as unknown as number))} r={3} class="fill-info" hoverDotClass="hidden" />
+        {/* the burst the sentence names: its edges */}
+        <If when={burst()}>
+          {(b) => <Rule value={(_, i) => (i === b().i || i === b().j ? top() : (undefined as unknown as number))} class={`stroke-status-server/70 ${STROKE.hair}`} style={{ strokeDasharray: DASH.mark }} />}
+        </If>
+        {/* retries are no failures of their own: their amplification, a line on its own scale (×1 its bottom) */}
+        <If when={e().retriesTotal > 0}>
+          <Line y={(_: unknown, i: number) => amp()[i] ?? (undefined as unknown as number)} scale="y2" curve="stepAfter" class={`stroke-info ${STROKE.line}`} hoverDotClass="hidden" />
+          <PlotAxis placement="right" scale="y2" labelPlacement="inside" tickValues={[ampTop()]} format={(v) => t("failures.amplified", { x: times(v) })} labelClass={LABEL.peakEnd} />
+        </If>
         <Rule value={(_, i) => (i === focused() ? top() : (undefined as unknown as number))} class={FOCUS_RULE} />
         <TimeAxis domain={[rows()[0]?.tMs ?? 0, (rows()[rows().length - 1]?.tMs ?? 0) + s().binMs]} slices={rows().length} />
         <ValueAxis peak={top() / HEADROOM.plot} say={(v) => t("failures.peak", { n: count(v) })} />

@@ -1,5 +1,5 @@
 {
- "about": "Commands with secrets in them (the cases of the reviews that found one shown, then combinations of their parts), and how each way of hiding them shows them: crates/analysis/src/program.rs's scrub_command and the app's scrubCommand (app/src/command.ts) are both tested against these, and each against the other's output (a word one shows, the other may not hide). `out` is both ways' output; `rust` and `app` where they write it differently by design: the app writes out a line break or a tab (⟨U+000A⟩) and keeps a script's own spacing where Rust parts its words with one space.",
+ "about": "Commands with secrets in them (the cases of the reviews that found one shown, then combinations of their parts), and how each way of hiding them shows them: crates/analysis/src/program.rs's scrub_command and the app's scrubCommand (app/src/command.ts) are both tested against these, and each against the other's output (a word one shows, the other may not hide). `out` is both ways' output; `rust` and `app` where they write it differently by design: the app writes out a line break or a tab (⟨U+000A⟩); both keep the command as typed around what they hide.",
  "cases": [
   {
    "in": "curl -s 'https://b.s3.amazonaws.com/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261201%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Security-Token=FQoGZXIvYXdz&X-Amz-Signature=f0e8bdb87c96&x-id=GetObject' -o out",
@@ -43,27 +43,27 @@
   },
   {
    "in": "./x\n--password=hunter2",
-   "rust": "./x --password=…",
+   "rust": "./x\n--password=…",
    "app": "./x⟨U+000A⟩--password=…"
   },
   {
    "in": "TOKEN=a ./x\nPASSWORD=hunter2 ./y",
-   "rust": "TOKEN=… ./x PASSWORD=… ./y",
+   "rust": "TOKEN=… ./x\nPASSWORD=… ./y",
    "app": "TOKEN=… ./x⟨U+000A⟩PASSWORD=… ./y"
   },
   {
    "in": "etl --token\nabc",
-   "rust": "etl --token …",
+   "rust": "etl --token\n…",
    "app": "etl --token⟨U+000A⟩…"
   },
   {
    "in": "/bin/bash -c './x\nTOKEN=abc ./y'",
-   "rust": "/bin/bash -c './x TOKEN=… ./y'",
+   "rust": "/bin/bash -c './x\nTOKEN=… ./y'",
    "app": "/bin/bash -c './x⟨U+000A⟩TOKEN=… ./y'"
   },
   {
    "in": "./x\t--password=hunter2",
-   "rust": "./x --password=…",
+   "rust": "./x\t--password=…",
    "app": "./x⟨U+0009⟩--password=…"
   },
   {
@@ -112,8 +112,7 @@
   },
   {
    "in": "'/bin/bash' -c './x;TOKEN=abc'",
-   "rust": "'/bin/bash' -c './x ; TOKEN=…'",
-   "app": "'/bin/bash' -c './x;TOKEN=…'"
+   "out": "'/bin/bash' -c './x;TOKEN=…'"
   },
   {
    "in": "KEY=SECRET$(whoami) ./x",
@@ -261,13 +260,11 @@
   },
   {
    "in": "bash -c 'AWS_SECRET_ACCESS_KEY=abc&&./etl'",
-   "rust": "bash -c 'AWS_SECRET_ACCESS_KEY=… && ./etl'",
-   "app": "bash -c 'AWS_SECRET_ACCESS_KEY=…&&./etl'"
+   "out": "bash -c 'AWS_SECRET_ACCESS_KEY=…&&./etl'"
   },
   {
    "in": "sh -c 'TOKEN=abc;./etl'",
-   "rust": "sh -c 'TOKEN=… ; ./etl'",
-   "app": "sh -c 'TOKEN=…;./etl'"
+   "out": "sh -c 'TOKEN=…;./etl'"
   },
   {
    "in": "sh -c '--password=hunter2'",
@@ -319,7 +316,7 @@
   },
   {
    "in": "'/bin/sh' -c --url=a://u:S22@h1/,b://u:S23@h2/ \t DB=postgres://u:S18@db/x \t",
-   "rust": "'/bin/sh' -c --url=a://u:…@h1/,b://u:…@h2/ DB=…",
+   "rust": "'/bin/sh' -c --url=a://u:…@h1/,b://u:…@h2/ \t DB=…",
    "app": "'/bin/sh' -c --url=a://u:…@h1/,b://u:…@h2/ ⟨U+0009⟩ DB=…"
   },
   {
@@ -340,7 +337,7 @@
   },
   {
    "in": "bash -lc -u me:S7 ; \n https://me:S11@h/p",
-   "rust": "bash -lc -u me:… ; https://me:…@h/p",
+   "rust": "bash -lc -u me:… ; \n https://me:…@h/p",
    "app": "bash -lc -u me:… ; ⟨U+000A⟩ https://me:…@h/p"
   },
   {
@@ -409,7 +406,7 @@
   },
   {
    "in": "sh -c 'psql \t DB=postgres://u:S18@db/x --user=me:S8 --user=me:S8'",
-   "rust": "sh -c 'psql DB=… --user=me:… --user=me:…'",
+   "rust": "sh -c 'psql \t DB=… --user=me:… --user=me:…'",
    "app": "sh -c 'psql ⟨U+0009⟩ DB=… --user=me:… --user=me:…'"
   },
   {
@@ -443,6 +440,14 @@
   {
    "in": "env 'TOKEN=$(hunter2)' cmd",
    "out": "env 'TOKEN=…' cmd"
+  },
+  {
+   "in": "echo starting; echo oops >&2; exit 3",
+   "out": "echo starting; echo oops >&2; exit 3"
+  },
+  {
+   "in": "TOKEN=abc ./etl 2>&1 | tee log",
+   "out": "TOKEN=… ./etl 2>&1 | tee log"
   }
  ]
 }

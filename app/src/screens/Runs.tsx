@@ -143,6 +143,9 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const live = () => recordingPath() === props.path;
   // a run opens on its operations; a program running now on its Output, its terminal
   const pane = signal<Pane>(untracked(live) ? "output" : "operations");
+  // the program's run before this one, read once the Time pane shows (not a trial's: it has its clean run): its median
+  // under this one's
+  const before = analysis(() => (pane() === "time" && !view()?.trial ? (since()?.previous ?? null) : null));
   // Stop pressed on it: what it did up to then, to diagnose — its operations and findings, not its terminal
   effect(() => {
     if (!live() && stoppedRun() === props.path) untracked(() => batch(() => (pane() === "output" && pane.set("operations"), stoppedRun.set(null))));
@@ -588,7 +591,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       state={fixState(d())}
       onStore={openStoreFix}
       // (a run a sonde.toml can hold: a file imported or a replay is held to no expect)
-      onExpect={heldByCheck(view()!.header.command) ? (o) => copy(`expect = { ${JSON.stringify(o.identity)} = ${JSON.stringify(t("expect.reason"))} }`, t("expect.copied")) : undefined}
+      onExpect={heldByCheck(view()!.header.command) ? (o) => copy(`${JSON.stringify(o.identity)} = ${JSON.stringify(t("expect.reason"))}`, t("expect.copied")) : undefined}
       onOpenCode={(place) => api.runs.openCode(props.path, place).catch(report)}
       // a line of the program (an imported log's requester): the operations it sent
       onCaller={chooseCaller}
@@ -607,7 +610,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     </If>
   );
   const body = (v: () => RunView) => {
-    if (pane() === "time") return <TimePane view={v()} live={live()} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} status={status()} onStatus={(x) => batch(() => (status.set(x), x !== null && pane.set("operations")))} latency={latency()} onLatency={(x) => batch(() => (latency.set(x), x !== null && pane.set("operations")))} prefix={prefix()} onPrefix={(x) => batch(() => (prefix.set(x), x !== null && pane.set("operations")))} onCaller={chooseCaller} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} onAway={(a) => boardAway.set(a)} foldRoom={headerRoom()} onFinding={(i) => {
+    if (pane() === "time") return <TimePane view={v()} live={live()} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} status={status()} onStatus={(x) => batch(() => (status.set(x), x !== null && pane.set("operations")))} latency={latency()} onLatency={(x) => batch(() => (latency.set(x), x !== null && pane.set("operations")))} prefix={prefix()} onPrefix={(x) => batch(() => (prefix.set(x), x !== null && pane.set("operations")))} onCaller={chooseCaller} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} before={before.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} onAway={(a) => boardAway.set(a)} foldRoom={headerRoom()} onFinding={(i) => {
       // a saving's bar: its finding, its fix in the inspector, as the plan's row opens it
       if (!inspecting()) glideLayout();
       batch(() => (filter.set(i), op.set(null), rec.set(null), opHighlight.set([])));

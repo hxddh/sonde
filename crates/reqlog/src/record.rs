@@ -253,9 +253,6 @@ pub struct Rare {
     pub transport_error: Option<String>,
     /// The job this request belongs to, if any.
     pub job: Option<String>,
-    /// Who sent it, as the store's own log names them (an IAM ARN or a
-    /// canonical user id); only an imported log knows.
-    pub requester: Option<String>,
     /// The fault scenario that answered this request in the store's place
     /// (or delayed it, or lost its answer): sonde's doing, not the store's.
     pub injected: Option<String>,
@@ -274,7 +271,6 @@ static NO_RARE: Rare = Rare {
     request_body_truncated: false,
     transport_error: None,
     job: None,
-    requester: None,
     injected: None,
 };
 
@@ -324,7 +320,7 @@ struct Written<'a> {
     #[serde(skip_serializing_if = "is_none")]
     first_byte_ms: Millis,
     #[serde(skip_serializing_if = "Option::is_none")]
-    requester: &'a Option<String>,
+    requester: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     injected: &'a Option<String>,
 }
@@ -372,7 +368,7 @@ struct Read<'a> {
     job: Option<String>,
     #[serde(default)]
     first_byte_ms: Millis,
-    requester: Option<String>,
+    requester: Option<Text>,
     injected: Option<String>,
 }
 
@@ -431,6 +427,7 @@ impl Read<'_> {
                 query: self.query,
                 request_headers: headers(request_headers),
                 response_headers: headers(self.response_headers),
+                requester: self.requester,
             }
             .into(),
             rare: Rare {
@@ -444,7 +441,6 @@ impl Read<'_> {
                 request_body_truncated: self.request_body_truncated,
                 transport_error: self.transport_error,
                 job: self.job,
-                requester: self.requester,
                 injected: self.injected,
             }
             .into(),
@@ -485,7 +481,7 @@ impl Serialize for Record {
             region: &x.region,
             job: &x.job,
             first_byte_ms: self.first_byte_ms,
-            requester: &x.requester,
+            requester: self.requester(),
             injected: &x.injected,
         }
         .serialize(s)
@@ -669,6 +665,11 @@ impl Record {
         self.lists.as_deref().map_or(&[], |l| &l.response_headers)
     }
 
+    /// Who sent it, as an imported log names them ([`Lists::requester`]).
+    pub fn requester(&self) -> Option<&str> {
+        self.lists.as_deref().and_then(|l| l.requester.as_deref())
+    }
+
     /// Its lists held as recent records holding the same hold them
     /// ([`Lists::shared`]): after a change that made them alike again.
     pub fn share_lists(&mut self) {
@@ -828,6 +829,30 @@ mod tests {
             k.feed(&body[cut..]);
             assert_eq!(k.keys, 2, "cut at {cut}");
         }
+    }
+
+    /// 39.0's scale review: an imported access log's requests each had a
+    /// rare part for their requester alone, half their memory. The
+    /// requester is with the lists now, held once by the records that
+    /// share it, and written where it was.
+    #[test]
+    fn a_requester_is_held_once_by_the_records_that_share_it() {
+        let line = |id: u64| {
+            format!(
+                r#"{{"id":{id},"time":"2026-12-01T00:00:00Z","kind":"GetObject","method":"GET","status":200,"latencyMs":5.0,"requestHeaders":[{{"name":"user-agent","value":"aws-cli/2.17"}}],"requester":"arn:aws:iam::1:user/etl"}}"#
+            )
+        };
+        let keep = |_: &str| true;
+        let a = Record::from_line(&line(1), Some(&keep)).unwrap();
+        let b = Record::from_line(&line(2), Some(&keep)).unwrap();
+        assert_eq!(a.requester(), Some("arn:aws:iam::1:user/etl"));
+        assert!(a.rare.is_none(), "no rare part for a requester");
+        assert!(std::sync::Arc::ptr_eq(
+            a.lists.as_ref().unwrap(),
+            b.lists.as_ref().unwrap()
+        ));
+        let v = serde_json::to_value(&a).unwrap();
+        assert_eq!(v["requester"], "arn:aws:iam::1:user/etl");
     }
 
     #[test]

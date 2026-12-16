@@ -128,7 +128,7 @@
         },
         "expected": {
           "type": "array",
-          "description": "The run's findings the project keeps on purpose (`[check] expect`), each with why: leave them.",
+          "description": "The run's findings the project keeps on purpose (`[check.findings]`), each with why: leave them.",
           "items": {
             "type": "object",
             "properties": {
@@ -142,7 +142,7 @@
               },
               "expected": {
                 "type": "string",
-                "description": "Why it is kept: the reason `[check] expect` gives."
+                "description": "Why it is kept: the reason `[check.findings]` gives."
               }
             },
             "required": [
@@ -181,6 +181,13 @@
     "verify": {
       "type": "string",
       "description": "The command that records the program again, as `show -f json`'s `verify` (34.7.0): run it after a change, then `sonde check`. Absent for a run no command can record again (an import, a replay), and for one from elsewhere whose command hides a value (`verifyMissing`)."
+    },
+    "verifyArgv": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "`verify` as its words (39.0): the program and each argument, to run with no shell (PowerShell, an agent's exec)."
     },
     "verifyMissing": {
       "type": "string",
@@ -293,6 +300,10 @@
         },
         "findings": {
           "type": "integer"
+        },
+        "incomplete": {
+          "type": "boolean",
+          "description": "True: the run did not end whole, as `show -f json`'s `run.incomplete`: sonde was stopped as it recorded it, or requests were not written (a full disk). A check that would pass is then unclear (`passed` false, exit 5) and `since.incomplete` is true (39.0). Absent otherwise."
         }
       },
       "required": [
@@ -468,11 +479,11 @@
         },
         "retryAfterMs": {
           "type": "integer",
-          "description": "The longest wait a failure's answer asked for in `x-amz-retry-after`, in milliseconds: sonde asks for 500 on each 503 SlowDown and 429 it answers (38.0)."
+          "description": "The longest wait a failure's answer asked for in `x-amz-retry-after` (or a store's `Retry-After`, 39.0), in milliseconds: sonde asks for 500 on each 503 SlowDown and 429 it answers (38.0)."
         },
         "retryAfterEarly": {
           "type": "integer",
-          "description": "Retries sent sooner than their answer's `x-amz-retry-after` asked, within one sender, by an SDK that waits as asked (botocore's standard and adaptive modes). Absent when none (38.0)."
+          "description": "Retries of one call sent sooner than their answer asked, within one sender, by an SDK version that waits as asked (39.0: botocore 1.44, AWS CLI 2.40, Go v2 1.48, Java v2 2.58, JS v3 3.1166, not in legacy mode; 38.0: botocore's standard and adaptive modes). Absent when none (38.0)."
         },
         "requests": {
           "type": "integer",

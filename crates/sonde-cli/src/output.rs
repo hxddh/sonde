@@ -301,6 +301,16 @@ pub fn bytes(b: u64) -> String {
     sonde_fmt::bytes(b)
 }
 
+/// A sentence after a label's colon, as run and show write it: `lifecycle:
+/// the bucket has …`, not `Lifecycle: The bucket has …`.
+pub fn lowercase_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// 27.0 wrote a key's DEL and U+202E as `\x7f` and `\u{202e}`: no JSON.

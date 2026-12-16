@@ -683,8 +683,7 @@ async fn a_scenario_pressed_harder_fails_more_attempts_in_a_row() {
                     "run",
                     "--policy",
                     "allow",
-                    "--fault",
-                    fault,
+                    format!("--trial={fault}").as_str(),
                     "-o",
                     file.to_str().unwrap(),
                 ],
@@ -739,8 +738,7 @@ async fn a_program_that_never_retries_and_writes_a_key_twice_did_not_survive() {
             Some("never-twice"),
             &[
                 "run",
-                "--fault",
-                "slowdown",
+                "--trial=slowdown",
                 "-o",
                 run.to_str().unwrap(),
                 "--policy",
@@ -751,7 +749,7 @@ async fn a_program_that_never_retries_and_writes_a_key_twice_did_not_survive() {
     assert_eq!(o.code, Some(1), "{}", o.stderr);
     // what broke is a finding: why, and the request it turned on
     assert!(
-        o.stderr.contains("! broke under slowdown: gave up on 1 failed read without sending it again; 1 write failed and was never sent again, and the program exited 0 (at GetObject data/job)"),
+        o.stderr.contains("! broke under slowdown: gave up on 1 failed read; gave up on 1 failed write, and the program exited 0 (at GetObject data/job)"),
         "{}",
         o.stderr
     );
@@ -887,7 +885,7 @@ async fn a_trial_run_again_leaves_no_run_of_the_one_before() {
     let second = b
         .run(
             Some("retrying"),
-            &["run", "--policy", "allow", "--fault", "error", "-o", name],
+            &["run", "--policy", "allow", "--trial=error", "-o", name],
         )
         .await;
     assert_eq!(second.code, Some(0), "{}", second.stderr);
@@ -907,8 +905,7 @@ async fn two_batches_of_deletes_are_each_failed_and_each_judged() {
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                "slowdown",
+                "--trial=slowdown",
                 "-o",
                 run.to_str().unwrap(),
             ],
@@ -943,8 +940,7 @@ async fn two_batches_of_deletes_are_each_failed_and_each_judged() {
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                "slowdown",
+                "--trial=slowdown",
                 "-o",
                 run.to_str().unwrap(),
             ],
@@ -974,7 +970,7 @@ async fn a_completion_whose_answer_was_lost_says_why_the_program_broke() {
     let o = b
         .run(
             Some("multipart"),
-            &["run", "--fault", "lost-answer", "-o", run.to_str().unwrap()],
+            &["run", "--trial=lost-answer", "-o", run.to_str().unwrap()],
         )
         .await;
     assert_eq!(o.code, Some(1), "{}", o.stderr);
@@ -1052,8 +1048,7 @@ async fn a_clean_run_that_fails_is_not_tried_and_a_scenario_that_meets_nothing_i
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                "fail-complete",
+                "--trial=fail-complete",
                 "-o",
                 run.to_str().unwrap(),
             ],
@@ -1094,8 +1089,7 @@ async fn the_place_of_a_run_is_named_only_when_a_trial_runs() {
         "run",
         "--policy",
         "allow",
-        "--fault",
-        "slowdown",
+        "--trial=slowdown",
         "-o",
         "tried.sonde",
     ])
@@ -1108,7 +1102,12 @@ async fn the_place_of_a_run_is_named_only_when_a_trial_runs() {
         .run(
             Some("retrying"),
             &[
-                "run", "--policy", "allow", "--fault", "slowdown", "-o", "w.sonde",
+                "run",
+                "--policy",
+                "allow",
+                "--trial=slowdown",
+                "-o",
+                "w.sonde",
             ],
         )
         .await;
@@ -1133,20 +1132,11 @@ async fn a_program_fed_by_a_pipe_reads_the_same_in_every_run() {
     use tokio::io::AsyncWriteExt;
     let b = Bench::new().await;
     let mut c = b.sonde(Some("stdin"));
-    c.args([
-        "run",
-        "--fault",
-        "slowdown",
-        "--fault",
-        "error",
-        "-o",
-        "run.sonde",
-        "--",
-    ])
-    .args(the_program_command())
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    c.args(["run", "--trial=slowdown,error", "-o", "run.sonde", "--"])
+        .args(the_program_command())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = c.spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     stdin.write_all(b"what it was told").await.unwrap();
@@ -1416,8 +1406,7 @@ async fn a_placed_key_that_holds_the_clean_runs_name_or_the_scenarios_is_still_m
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                fault,
+                format!("--trial={fault}").as_str(),
                 "-o",
                 "never.sonde",
             ],
@@ -1439,8 +1428,7 @@ async fn a_placed_key_that_holds_the_clean_runs_name_or_the_scenarios_is_still_m
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                fault,
+                format!("--trial={fault}").as_str(),
                 "-o",
                 "retries.sonde",
             ],
@@ -1521,8 +1509,7 @@ async fn a_marker_created_if_absent_is_not_offered_a_race_and_survives_one() {
             "run",
             "--policy",
             "allow",
-            "--fault",
-            "lost-race",
+            "--trial=lost-race",
             "-o",
             "marker.sonde",
         ],
@@ -1558,7 +1545,7 @@ async fn a_trial_that_would_write_where_the_clean_run_wrote_is_warned_of() {
         async move { out(c.output().await.unwrap()) }
     };
     // a fixed key: run where it is, and said
-    let o = run("never-placed", &["--fault", "slowdown"], "etl-fixed").await;
+    let o = run("never-placed", &["--trial=slowdown"], "etl-fixed").await;
     assert_eq!(o.code, Some(1), "{}", o.stderr);
     assert!(
         o.stderr.contains("writes to the same place") && o.stderr.contains("{trial}"),
@@ -1567,10 +1554,10 @@ async fn a_trial_that_would_write_where_the_clean_run_wrote_is_warned_of() {
     );
     assert_eq!(trials(&b.path("run.sonde")).len(), 1);
     // `{trial}` in the command: a place for each run
-    let o = run("placed", &["--fault", "slowdown"], "etl-{trial}").await;
+    let o = run("placed", &["--trial=slowdown"], "etl-{trial}").await;
     assert_eq!(o.code, Some(0), "{}", o.stderr);
     // SONDE_TRIAL read by the program: every key it wrote names its run
-    let o = run("placed", &["--fault", "slowdown"], "").await;
+    let o = run("placed", &["--trial=slowdown"], "").await;
     assert_eq!(o.code, Some(0), "{}", o.stderr);
     assert!(!o.stderr.contains("No trial"), "{}", o.stderr);
     assert!(
@@ -1589,7 +1576,7 @@ async fn a_trial_that_would_write_where_the_clean_run_wrote_is_warned_of() {
         .entry("data".into())
         .or_default()
         .insert("big".into(), (vec![b'x'; BIG], "\"big\"".into()));
-    let o = run("downloads", &["--fault", "slowdown"], "").await;
+    let o = run("downloads", &["--trial=slowdown"], "").await;
     assert_eq!(o.code, Some(0), "{}", o.stderr);
 }
 
@@ -1607,8 +1594,7 @@ async fn a_run_under_a_fault_is_never_held_to_the_keys_that_name_it() {
         "run",
         "--policy",
         "allow",
-        "--fault",
-        "slowdown",
+        "--trial=slowdown",
         "-o",
         "held.sonde",
         "--",
@@ -1642,8 +1628,7 @@ async fn a_completion_answered_500_though_made_is_looked_for_or_reported_wrongly
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                "complete-500",
+                "--trial=complete-500",
                 "-o",
                 "strict.sonde",
             ],
@@ -1692,8 +1677,7 @@ async fn a_late_first_byte_waited_out_is_degraded() {
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                "slow-first-byte",
+                "--trial=slow-first-byte",
                 "-o",
                 "patient.sonde",
             ],
@@ -1735,7 +1719,7 @@ async fn a_listing_that_does_not_show_a_write_yet_is_listed_again_or_broke() {
     // the next step is said: the fault tried again once the program changed
     assert!(
         o.stderr.contains("next: after a change, `sonde run")
-            && o.stderr.contains("--fault stale-list"),
+            && o.stderr.contains("--trial=stale-list"),
         "{}",
         o.stderr
     );
@@ -1754,7 +1738,7 @@ async fn a_listing_that_does_not_show_a_write_yet_is_listed_again_or_broke() {
     let doc: serde_json::Value = serde_json::from_str(&v.stdout).unwrap();
     let verify = doc["verify"].as_str().unwrap_or_default();
     assert!(
-        verify.contains(" --fault stale-list --") && !verify.contains("--same-place"),
+        verify.contains(" --trial=stale-list --") && !verify.contains("--same-place"),
         "{verify}"
     );
     // its run says which keys were left out
@@ -1799,8 +1783,7 @@ async fn a_listing_that_does_not_show_a_write_yet_is_listed_again_or_broke() {
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                "stale-list",
+                "--trial=stale-list",
                 "-o",
                 "again.sonde",
             ],
@@ -1824,8 +1807,7 @@ async fn with_the_runs_name_in_its_key_a_program_that_never_retries_still_broke(
             "run",
             "--policy",
             "allow",
-            "--fault",
-            "slowdown",
+            "--trial=slowdown",
             "-o",
             "placed.sonde",
         ],
@@ -1855,8 +1837,7 @@ async fn with_the_runs_name_in_its_key_a_program_that_never_retries_still_broke(
             "run",
             "--policy",
             "allow",
-            "--fault",
-            "slowdown",
+            "--trial=slowdown",
             "-o",
             "fixed.sonde",
         ],
@@ -1875,8 +1856,7 @@ async fn with_the_runs_name_in_its_key_a_program_that_never_retries_still_broke(
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                "error",
+                "--trial=error",
                 "-o",
                 "env.sonde",
             ],
@@ -1902,8 +1882,7 @@ async fn with_the_runs_name_in_its_key_a_program_that_never_retries_still_broke(
             "run",
             "--policy",
             "allow",
-            "--fault",
-            "error",
+            "--trial=error",
             "-o",
             "word.sonde",
         ],
@@ -1941,8 +1920,7 @@ async fn what_the_store_itself_refuses_in_the_clean_run_is_not_held_against_the_
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                "slowdown",
+                "--trial=slowdown",
                 "-o",
                 "run.sonde",
             ],
@@ -1953,7 +1931,7 @@ async fn what_the_store_itself_refuses_in_the_clean_run_is_not_held_against_the_
     let t = trial(&all, "slowdown");
     assert_eq!(t["standing"], "survived", "{t:#}");
     assert_eq!(t["droppedWrites"], 0, "{t:#}");
-    assert!(!o.stderr.contains("never sent again"), "{}", o.stderr);
+    assert!(!o.stderr.contains("gave up on"), "{}", o.stderr);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1968,8 +1946,7 @@ async fn a_poll_is_judged_by_its_answers_and_called_a_retry_only_when_it_is_know
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                "slowdown",
+                "--trial=slowdown",
                 "-o",
                 "timed.sonde",
             ],
@@ -1990,8 +1967,7 @@ async fn a_poll_is_judged_by_its_answers_and_called_a_retry_only_when_it_is_know
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                "slowdown",
+                "--trial=slowdown",
                 "-o",
                 "counted.sonde",
             ],
@@ -2074,8 +2050,7 @@ async fn a_body_cut_short_is_read_again_or_taken_for_the_whole() {
                 "run",
                 "--policy",
                 "allow",
-                "--fault",
-                "cut-body",
+                "--trial=cut-body",
                 "-o",
                 "never.sonde",
             ],
@@ -2138,7 +2113,7 @@ async fn curl_resumes_a_cut_download_rereads_it_or_keeps_the_half() {
             then.replace("AGAIN", &get)
         );
         let mut c = b.sonde(None);
-        c.args(["run", "--fault", "cut-body", "-o"])
+        c.args(["run", "--trial=cut-body", "-o"])
             .arg(format!("{name}.sonde"))
             .args(["--", "sh", "-c", &script]);
         async move { out(c.output().await.unwrap()) }
@@ -2259,8 +2234,7 @@ async fn a_lost_race_is_run_again_given_up_written_over_or_stops_a_fenced_writer
             "run",
             "--policy",
             "allow",
-            "--fault",
-            "lost-race",
+            "--trial=lost-race",
             "-o",
             "never.sonde",
         ],
@@ -2292,8 +2266,7 @@ async fn a_lost_race_is_run_again_given_up_written_over_or_stops_a_fenced_writer
             "run",
             "--policy",
             "allow",
-            "--fault",
-            "lost-race",
+            "--trial=lost-race",
             "-o",
             "over.sonde",
         ],
@@ -2314,8 +2287,7 @@ async fn a_lost_race_is_run_again_given_up_written_over_or_stops_a_fenced_writer
             "run",
             "--policy",
             "allow",
-            "--fault",
-            "lost-race",
+            "--trial=lost-race",
             "-o",
             "fenced.sonde",
         ],
@@ -2340,8 +2312,7 @@ async fn a_lost_race_is_run_again_given_up_written_over_or_stops_a_fenced_writer
             "run",
             "--policy",
             "allow",
-            "--fault",
-            "lost-race",
+            "--trial=lost-race",
             "-o",
             "gaveup.sonde",
         ],
@@ -2362,10 +2333,8 @@ async fn a_scenario_named_twice_runs_once() {
             Some("retrying"),
             &[
                 "run",
-                "--fault",
-                "slowdown",
-                "--fault",
-                "slowdown",
+                "--trial=slowdown",
+                "--trial=slowdown",
                 "-o",
                 "run.sonde",
             ],
@@ -2378,6 +2347,14 @@ async fn a_scenario_named_twice_runs_once() {
         "once, not twice into one file: {}",
         o.stderr
     );
+    // 39.0: `--fault S` is `--trial=S`
+    let o = b
+        .run(
+            Some("retrying"),
+            &["run", "--fault", "slowdown", "-o", "gone.sonde"],
+        )
+        .await;
+    assert_eq!(o.code, Some(64), "{}", o.stderr);
 }
 
 #[cfg(unix)]
@@ -2434,7 +2411,7 @@ async fn an_input_too_large_to_hold_is_fed_to_every_run_all_the_same() {
     use tokio::io::AsyncWriteExt;
     let b = Bench::new().await;
     let mut c = b.sonde(Some("stdin-size"));
-    c.args(["run", "--fault", "slowdown", "-o", "run.sonde", "--"])
+    c.args(["run", "--trial=slowdown", "-o", "run.sonde", "--"])
         .args(the_program_command())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2571,7 +2548,7 @@ async fn a_refusal_by_the_policy_under_a_trial_is_its_own_outcome() {
     let o = b
         .run(
             Some("never-cleans"),
-            &["run", "--fault", "slowdown", "-o", "run.sonde"],
+            &["run", "--trial=slowdown", "-o", "run.sonde"],
         )
         .await;
     assert_eq!(o.code, Some(0), "not broke: {}", o.stderr);
@@ -2769,10 +2746,8 @@ async fn an_upload_under_lost_answers_survives_on_the_demo_store_as_on_s3() {
     let o = out(sonde(&[
         "run",
         "--demo",
-        "--fault",
-        "lost-answer",
-        "--fault",
-        "complete-500",
+        "--trial=lost-answer",
+        "--trial=complete-500",
         "-o",
         "up.sonde",
     ])

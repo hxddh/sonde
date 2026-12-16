@@ -48,12 +48,15 @@ pub(super) enum MpuAction {
         target: Target,
         /// Only uploads older than this many days (default: 7).
         #[arg(long)]
-        older_than_days: Option<f64>,
+        days: Option<f64>,
         /// Abort the uploads this command's dry run listed (in the last 10 minutes), and no other.
         #[arg(long)]
         yes: bool,
-        /// With --yes: only if the dry run to confirm is this one (the id it printed).
-        #[arg(long, value_name = "ID", requires = "yes")]
+        /// Gone in 39.0 (`--days N`).
+        #[arg(long, num_args = 0..=1, default_missing_value = "", hide = true)]
+        older_than_days: Option<String>,
+        /// Gone in 39.0 (`--yes` confirms the latest dry run).
+        #[arg(long, num_args = 0..=1, default_missing_value = "", hide = true)]
         plan: Option<String>,
     },
     /// Adds an AbortIncompleteMultipartUpload rule, the bucket's other rules kept: a dry run, unless --yes.
@@ -66,10 +69,21 @@ pub(super) enum MpuAction {
         /// Write the document this command's dry run showed (in the last 10 minutes), if the bucket's is still the one it read.
         #[arg(long)]
         yes: bool,
-        /// With --yes: only if the dry run to confirm is this one (the id it printed).
-        #[arg(long, value_name = "ID", requires = "yes")]
+        /// Gone in 39.0 (`--yes` confirms the latest dry run).
+        #[arg(long, num_args = 0..=1, default_missing_value = "", hide = true)]
         plan: Option<String>,
     },
+}
+
+/// `--plan ID`, gone in 39.0: said so, with what confirms now.
+fn plan_gone(plan: &Option<String>) -> anyhow::Result<()> {
+    match plan {
+        Some(_) => Err(super::usage_hint(
+            "--plan is gone (39.0): --yes confirms the latest dry run",
+            "run the command without --yes (the dry run), then again with --yes",
+        )),
+        None => Ok(()),
+    }
 }
 
 fn human(b: u64) -> String {
@@ -201,7 +215,10 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
                 Format::Json => output::print_json(&r),
                 _ if r.uploads.is_empty() => {
                     println!("no incomplete uploads in {}/{}", t.bucket, t.prefix);
-                    println!("Lifecycle: {}", r.lifecycle.message);
+                    println!(
+                        "lifecycle: {}",
+                        output::lowercase_first(&r.lifecycle.message)
+                    );
                 }
                 _ => {
                     // a cost too small for cents is said in its digits, not 0.00
@@ -250,7 +267,10 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
                         human(r.stale_bytes),
                         sonde_analysis::program::money_text(r.cost_per_month, &r.currency),
                     );
-                    println!("Lifecycle: {}", r.lifecycle.message);
+                    println!(
+                        "lifecycle: {}",
+                        output::lowercase_first(&r.lifecycle.message)
+                    );
                 }
             }
             // the next step, as commands: each a dry run first (D-343)
@@ -267,7 +287,7 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
                 );
                 if r.stale_uploads > 0 {
                     println!(
-                        "next: `sonde bucket abort-uploads {target} --older-than-days {}` lists what it would abort, then `--yes` aborts it",
+                        "next: `sonde bucket abort-uploads {target} --days {}` lists what it would abort, then `--yes` aborts it",
                         r.threshold_days
                     );
                 }
@@ -288,23 +308,26 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
         }
         MpuAction::Abort {
             target: t,
-            older_than_days,
+            days,
             yes,
-            plan: id,
+            older_than_days,
+            plan,
         } => {
+            if let Some(n) = older_than_days {
+                let n = if n.is_empty() { "N" } else { n };
+                return Err(super::usage_hint(
+                    format!("--older-than-days is gone (39.0): write `--days {n}`"),
+                    format!("`sonde bucket abort-uploads … --days {n}`"),
+                ));
+            }
+            plan_gone(plan)?;
             let ep = super::endpoint(s, t.endpoint.as_deref())?;
-            let min = older_than_days.unwrap_or(STALE_UPLOAD_DAYS as f64);
-            let scope = scope(
-                s,
-                Action::AbortUploads,
-                &ep,
-                t,
-                format!("older-than-days={min}"),
-            );
+            let min = days.unwrap_or(STALE_UPLOAD_DAYS as f64);
+            let scope = scope(s, Action::AbortUploads, &ep, t, format!("days={min}"));
             // what --yes runs is the dry run's plan, taken before anything
             // is sent: never one made from what the bucket holds by now
             let confirmed = match yes {
-                true => Some(s.guard().take_saved(&scope, id.as_deref())?),
+                true => Some(s.guard().take_saved(&scope)?),
                 false => None,
             };
             if confirmed.as_ref().is_some_and(|p| p.items.is_empty()) {
@@ -378,14 +401,15 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
             target: t,
             days,
             yes,
-            plan: id,
+            plan,
         } => {
+            plan_gone(plan)?;
             let ep = super::endpoint(s, t.endpoint.as_deref())?;
             let scope = scope(s, Action::PutLifecycle, &ep, t, format!("days={days}"));
             // --yes writes the document the dry run showed, and only over the
             // one it read (checked as it runs): never one merged anew
             let plan = match yes {
-                true => s.guard().take_saved(&scope, id.as_deref())?,
+                true => s.guard().take_saved(&scope)?,
                 false => mpu::plan_lifecycle_rule(s, &ep, &t.bucket, &t.prefix, *days).await?,
             };
             // the rules, read: what the bucket has, and what it would have

@@ -183,7 +183,8 @@ run_to() {
 }
 
 # The program under `sonde run`, its run kept apart; its exit status is
-# the verdict's, after the report and the comment.
+# the verdict's, after the report and the comment. sonde's own failure
+# (70: requests not written, a full disk) is not the program's: `lost`.
 record() {
   [ -n "${SONDE_RUN:-}" ] || fail "the run input is empty"
   local file="$work/run.sonde" status=0
@@ -198,6 +199,17 @@ record() {
     local json
     json="$(sonde show "$file" -f json 2>/dev/null | tr -d '[:space:]')" || json=""
     [[ "$json" != *'"trials":[{'* ]] || status=0
+  fi
+  # 70 is sonde's when the run it kept is incomplete and its program exited
+  # 0 (`run.exitCode`): requests were not written. The program's own 70
+  # leaves a run whole, or one whose exit code is 70.
+  if [ "$status" = 70 ]; then
+    local json
+    json="$(sonde show "$file" -f json 2>/dev/null | tr -d '[:space:]')" || json=""
+    if [[ "$json" == *'"incomplete":true'* && "$json" =~ \"exitCode\":0[,}] ]]; then
+      status=0
+      out lost true
+    fi
   fi
   out exit "$status"
   out file "$file"
@@ -380,7 +392,9 @@ check_args() {
   ARGS+=(${WORDS[@]+"${WORDS[@]}"})
 }
 
-# Annotations on the run and the diff; whether it passed. A first run, with
+# Annotations on the run and the diff; whether it passed. An incomplete
+# run that would pass is unclear (`sonde check` exits 5): it did not pass
+# (`unclear`), and its comment is still written. A first run, with
 # no baseline kept yet (`auto`, the step's or sonde.toml's, found none) and
 # no limit in sonde.toml, has
 # nothing to hold it to (`sonde check` exits 64, `nothing-to-check`): it
@@ -394,6 +408,10 @@ check() {
   case "$status" in
     0) out passed true ;;
     1) out passed false ;;
+    5)
+      out passed false
+      out unclear true
+      ;;
     *)
       if [ "$status" = 64 ] && baseline_is_auto && nothing_to_check; then
         out passed true
@@ -445,13 +463,14 @@ nothing_md() {
   echo "To hold every run to limits, a pull request's first too: \`sonde check RUN --init\` writes a \`sonde.toml\` from a run (its requests, errors and findings); commit it."
 }
 
-# The HTML report: the run against its baseline when there is one.
+# The HTML report: the run against its baseline when there is one
+# (`sonde share BEFORE RUN`).
 report() {
   local args=("$SONDE_FILE") file="$work/report/sonde-report.html"
   mkdir -p "$(dirname "$file")"
   case "${SONDE_BASELINE:-}" in
     "" | none) ;;
-    *) args+=(--baseline "$SONDE_BASELINE") ;;
+    *) args=("$SONDE_BASELINE" "$SONDE_FILE") ;;
   esac
   [ "${SONDE_REDACT:-false}" != true ] || args+=(--redact)
   if sonde share "${args[@]}" -o "$file" --force; then
@@ -471,7 +490,7 @@ comment() {
   else
     # (sonde check reads SONDE_REPORT_URL, the link the comment ends with)
     sonde check "${ARGS[@]}" -f markdown >"$md" || status=$?
-    if [ "$status" != 0 ] && [ "$status" != 1 ]; then
+    if [ "$status" != 0 ] && [ "$status" != 1 ] && [ "$status" != 5 ]; then
       warn "no comment: sonde check could not check the run (exit $status)"
       return
     fi
@@ -509,11 +528,15 @@ comment() {
   out url "$url"
 }
 
-# The program's own failure first, then the check's.
+# The program's own failure first, then sonde's, then the check's.
 verdict() {
   local status="${SONDE_EXIT:-0}"
   [ "$status" = 0 ] || fail "the program exited $status"
+  [ "${SONDE_LOST:-}" != true ] ||
+    fail "sonde failed as it recorded the run (exit 70): requests were not written (a full disk?), so the run is incomplete; the program exited 0"
   if [ "${SONDE_PASSED:-true}" = false ] && [ "${SONDE_FAIL:-true}" = true ]; then
+    [ "${SONDE_UNCLEAR:-}" != true ] ||
+      fail "the check is unclear: the run is incomplete; record the program again"
     fail "the check failed: see the annotations and the job's summary"
   fi
 }

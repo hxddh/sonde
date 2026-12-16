@@ -124,7 +124,7 @@ pub struct Analysis {
     /// The requests a fault scenario answered, by id.
     pub injected: Vec<u64>,
     /// Why the store was never reached, when it was not ([`crate::signals::unreachable`]).
-    pub unreachable: Option<String>,
+    pub unreachable: Option<crate::phrase::Phrase>,
     /// What limits it ([`crate::depth::limit`]).
     pub limit: Option<crate::depth::Limit>,
     /// Where its slowest requests' time went ([`crate::depth::tail`]).
@@ -283,6 +283,8 @@ impl Analysis {
         );
         // its time the program's, as the run before's and its head line's
         run.of_header(header, records);
+        // what its pool was offered: its program's next run is judged by it
+        run.pool = crate::pool::tried(self.limit.as_ref(), &self.observations);
         crate::fixloop::since_last(dir, path, header, records, run, prices, named)
     }
 
@@ -300,7 +302,7 @@ impl Analysis {
         // (one after another: what each lets go the next uses, where threads
         // would each keep what they let go, a third more memory at a million)
         let summary = crate::summary::summarize_run(records, header);
-        let signals = crate::signals::signals(records, prices);
+        let signals = crate::signals::of_run(records, prices, header);
         let profile = crate::profile::profile(records, prices);
         let episodes = episodes(records);
         let mut observations = observations_of(header, records, &episodes);
@@ -371,7 +373,7 @@ impl Analysis {
                     folder_ids.push(id);
                 }
                 if let Some(c) = sonde_proxy::callers::caller(r) {
-                    match r.rare().requester.as_deref() == Some(c.as_str()) {
+                    match r.requester() == Some(c.as_str()) {
                         true => requested = true,
                         false => placed = true,
                     }
@@ -411,7 +413,7 @@ impl Analysis {
                 .filter(|r| r.rare().injected.is_some())
                 .map(|r| r.id)
                 .collect(),
-            unreachable: crate::signals::unreachable(records, &header.url),
+            unreachable: crate::signals::unreachable_phrase(records, &header.url),
             episodes,
             observations,
             shared_notes,
@@ -721,6 +723,10 @@ impl Analysis {
         v.insert("time".into(), to(&self.time));
         v.insert("month".into(), to(&self.month));
         v.insert("limit".into(), to(&self.limit));
+        // (the app's run says it as its head: 39.0 said "limited by your program's own work")
+        if let Some(u) = &self.unreachable {
+            v.insert("unreachable".into(), to(u));
+        }
         if let Some(t) = &self.tail {
             v.insert("tail".into(), to(t));
         }
@@ -854,7 +860,7 @@ mod tests {
         // an imported log's requester: the same narrowing, said as one
         let mut log = run(20);
         for r in &mut log.records {
-            r.rare_mut().requester = Some(format!("arn:aws:iam::1:user/u{}", r.id % 2));
+            r.lists_mut().requester = Some(format!("arn:aws:iam::1:user/u{}", r.id % 2).into());
         }
         let a = Analysis::of(&log, &RequestPrices::default());
         assert_eq!(

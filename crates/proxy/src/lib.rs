@@ -1785,6 +1785,7 @@ async fn handle(
                 .then(|| Header::new(reqlog::CONN_HEADER, reqlog::CONN_NEW))
                 .into_iter()
                 .collect(),
+            requester: None,
         }
         .into(),
     };
@@ -2122,6 +2123,7 @@ async fn handle(
         record: Some(record.clone()),
         log: shared.clone(),
         received,
+        upload: None,
     };
 
     // headers to forward, and the payload
@@ -2152,6 +2154,7 @@ async fn handle(
             let incoming = body.take().expect("a body not read early is still here");
             payload_len = Some(plan.decoded);
             plan.forward(&mut out);
+            held.upload = Some(upload.clone());
             (
                 plan.payload_hash().to_string(),
                 plan.body(incoming, moved.clone(), upload.clone()),
@@ -2250,6 +2253,7 @@ async fn handle(
                         Framing::Plain
                     };
                     let incoming = body.take().expect("a body not read early is still here");
+                    held.upload = Some(upload.clone());
                     (
                         hash,
                         client_body(incoming, moved.clone(), upload.clone(), framing),
@@ -2446,9 +2450,13 @@ async fn handle(
             if let Some(e) = upload.failed() {
                 let msg = e.message();
                 record.rare_mut().transport_error = Some(msg.clone());
+                // what arrived of it, not the length it said
+                record.request_bytes = Some(upload.so_far()).into();
                 held.push(record);
                 return Ok(xml_error(400, e.code, &msg));
             }
+            // (a body that stopped with no error said yet: what arrived)
+            held.arrived(&mut record);
             record.rare_mut().transport_error = Some(msg.clone());
             held.push(record);
             return Ok(xml_error(502, "SondeUpstreamError", &msg));
@@ -2863,9 +2871,24 @@ struct Unanswered {
     record: Option<Record>,
     log: Arc<Shared>,
     received: Instant,
+    /// The program's body, sent on as it arrives: a request it stopped
+    /// before the body's end is recorded with what arrived, not the length
+    /// it said.
+    upload: Option<Upload>,
 }
 
 impl Unanswered {
+    /// Of a body sent on as it arrived and stopped short: the bytes that
+    /// arrived, not those its headers said.
+    fn arrived(&self, record: &mut Record) {
+        if let Some(u) = &self.upload {
+            let got = u.so_far();
+            if record.request_bytes.get().is_some_and(|n| got < n) {
+                record.request_bytes = Some(got).into();
+            }
+        }
+    }
+
     /// The record as it is now, kept if the program goes.
     fn keep(&mut self, record: &Record) {
         self.record = Some(record.clone());
@@ -2884,6 +2907,7 @@ impl Drop for Unanswered {
             return;
         };
         record.latency_ms = self.received.elapsed().as_secs_f64() * 1000.0;
+        self.arrived(&mut record);
         record.rare_mut().transport_error = Some(STOPPED_WAITING.into());
         self.log.log.push(record);
     }
@@ -3119,7 +3143,9 @@ impl BodyError {
 /// handler reads it when the exchange with the store fails, to tell the
 /// program's mistake from the store's.
 #[derive(Clone, Default)]
-struct Upload(Arc<parking_lot::Mutex<(bool, Option<BodyError>, Option<u64>)>>);
+/// Whether the next piece is waited for, why the body failed, the payload
+/// of a body that ended as it should, and the payload that arrived so far.
+struct Upload(Arc<parking_lot::Mutex<(bool, Option<BodyError>, Option<u64>, u64)>>);
 
 impl Upload {
     fn wait(&self, waiting: bool) {
@@ -3148,6 +3174,17 @@ impl Upload {
     fn payload(&self) -> Option<u64> {
         self.0.lock().2
     }
+
+    /// The payload that has arrived so far is `n` bytes.
+    fn arrived(&self, n: u64) {
+        self.0.lock().3 = n;
+    }
+
+    /// The payload that arrived: of a body cut short, what its record says
+    /// was sent (39.0: the length it declared).
+    fn so_far(&self) -> u64 {
+        self.0.lock().3
+    }
 }
 
 /// How a body sent on as it arrives is read on its way.
@@ -3171,6 +3208,14 @@ enum Framing {
 }
 
 impl Framing {
+    /// The payload read so far, `raw` the bytes that arrived.
+    fn payload(&self, raw: u64) -> u64 {
+        match self {
+            Framing::Plain => raw,
+            Framing::Measured { decoder, .. } | Framing::Decoded { decoder, .. } => decoder.decoded,
+        }
+    }
+
     /// What of `piece` goes on, once it has been read.
     fn take(&mut self, piece: Bytes) -> Result<Bytes, BodyError> {
         match self {
@@ -3261,12 +3306,15 @@ fn client_body(
         /// The last piece read, not sent yet.
         held: Option<Bytes>,
         done: bool,
+        /// The bytes that arrived.
+        raw: u64,
     }
     let at = At {
         from: incoming.into_data_stream(),
         framing,
         held: None,
         done: false,
+        raw: 0,
     };
     let pieces = futures::stream::unfold(at, move |mut at| {
         let (moved, upload) = (moved.clone(), upload.clone());
@@ -3287,7 +3335,10 @@ fn client_body(
                 match next {
                     Some(Ok(piece)) => {
                         moved.touch();
-                        let out = match at.framing.take(piece) {
+                        at.raw += piece.len() as u64;
+                        let out = at.framing.take(piece);
+                        upload.arrived(at.framing.payload(at.raw));
+                        let out = match out {
                             Ok(out) => out,
                             Err(e) => return failed(at, e),
                         };

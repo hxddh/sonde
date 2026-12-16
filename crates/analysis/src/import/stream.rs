@@ -881,7 +881,9 @@ impl Spool {
         // (a file that cannot be read says so as the old reading did)
         let said = |gzip: bool, e: &dyn std::fmt::Display| {
             if gzip {
-                format!("gzip: {e}")
+                // a gzip that does not unpack to its end is cut short or
+                // damaged: bad data (65), as a broken CloudTrail file
+                format!("{BROKEN}: its gzip does not read to its end ({e})")
             } else {
                 e.to_string()
             }
@@ -1108,7 +1110,13 @@ impl Spool {
             Ok(Some(Some(true))) => Ok(()),
             Ok(_) => Err(Refused::Said("a HAR without log.entries".into())),
             Err(e) if e.is_io() => Err(Refused::Read(e.into())),
-            Err(e) => Err(Refused::Said(e.to_string())),
+            // cut short or damaged: bad data (65), said as a CloudTrail
+            // file's is (38.0: serde's words, and 64)
+            Err(e) => Err(Refused::Said(format!(
+                "{BROKEN} at line {}, column {}: a HAR's JSON does not read to its end ({e})",
+                e.line(),
+                e.column()
+            ))),
         }
     }
 

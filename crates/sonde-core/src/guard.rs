@@ -351,11 +351,10 @@ impl Guard {
     }
 
     /// The plan the dry run of `scope`'s command kept, if it may run now:
-    /// there, of that very command, fresh, and (`id` given) the one the dry
-    /// run named. It is taken out of its folder under a claim only one
+    /// there, of that very command, and fresh. It is taken out of its folder under a claim only one
     /// taker can hold (of two `--yes` at once one gets it, the other is
     /// refused), so a plan runs once, and nothing is sent before it is gone.
-    pub fn take_saved(&self, scope: &Scope, id: Option<&str>) -> Result<Plan, S3Error> {
+    pub fn take_saved(&self, scope: &Scope) -> Result<Plan, S3Error> {
         let none = || {
             S3Error::refused(
                 "no dry run of this command to confirm: run it without --yes first (same endpoint, bucket and options), then again with --yes",
@@ -368,15 +367,6 @@ impl Guard {
         let claim = self.plans_dir.join(format!(".{}.taken", scope.file()));
         let _held = Claim::make(&claim).ok_or_else(none)?;
         let saved = read_saved(&path).ok_or_else(none)?;
-        // a plan asked for by id is left intact for its own `--yes` when another is there
-        if let Some(id) = id
-            && saved.plan.id != id
-        {
-            return Err(S3Error::refused(format!(
-                "plan {id} is not this command's latest dry run ({}): nothing was done",
-                saved.plan.id
-            )));
-        }
         // gone before anything is sent, whatever happens next
         if std::fs::remove_file(&path).is_err() {
             return Err(none());
@@ -607,7 +597,7 @@ mod tests {
             Guard::new(dir.path().join("audit.jsonl")),
             Guard::new(dir.path().join("audit.jsonl")),
         );
-        let none = yes.take_saved(&scope("p"), None).unwrap_err();
+        let none = yes.take_saved(&scope("p")).unwrap_err();
         assert_eq!(none.kind, s3raw::ErrorKind::Refused);
         assert!(none.message.contains("without --yes first"), "{none}");
         let p = dry.plan(Action::AbortUploads, "e", "bucket", items(2), None, None);
@@ -625,19 +615,13 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         // another command (its prefix, its option) has no plan
-        assert!(yes.take_saved(&scope("q"), None).is_err());
+        assert!(yes.take_saved(&scope("q")).is_err());
         let mut other = scope("p");
         other.url = "http://another".into();
-        assert!(yes.take_saved(&other, None).is_err());
-        // a plan named that is not the one kept: refused, and the one kept stays
-        let wrong = yes.take_saved(&scope("p"), Some("0000")).unwrap_err();
-        assert!(
-            wrong.message.contains("not this command's latest"),
-            "{wrong}"
-        );
-        let taken = yes.take_saved(&scope("p"), Some(&p.id)).unwrap();
+        assert!(yes.take_saved(&other).is_err());
+        let taken = yes.take_saved(&scope("p")).unwrap();
         assert_eq!(taken, p);
-        let again = yes.take_saved(&scope("p"), None).unwrap_err();
+        let again = yes.take_saved(&scope("p")).unwrap_err();
         assert!(again.message.contains("without --yes first"), "{again}");
         assert_eq!(
             std::fs::read_dir(dir.path().join("plans")).unwrap().count(),
@@ -650,7 +634,7 @@ mod tests {
         );
         dry.save(&scope("p"), &a).unwrap();
         dry.save(&scope("p"), &b).unwrap();
-        assert_eq!(yes.take_saved(&scope("p"), None).unwrap().id, b.id);
+        assert_eq!(yes.take_saved(&scope("p")).unwrap().id, b.id);
     }
 
     #[test]
@@ -669,17 +653,17 @@ mod tests {
         g.save(&scope("fresh"), &p).unwrap();
         // at ten minutes it still runs
         *time.lock() += chrono::Duration::seconds(PLAN_TTL_SECS);
-        assert!(g.take_saved(&scope("fresh"), None).is_ok());
+        assert!(g.take_saved(&scope("fresh")).is_ok());
         *time.lock() += chrono::Duration::seconds(1);
-        let late = g.take_saved(&scope("p"), None).unwrap_err();
+        let late = g.take_saved(&scope("p")).unwrap_err();
         assert_eq!(late.kind, s3raw::ErrorKind::Refused);
         assert!(late.message.contains("older than 10 minutes"), "{late}");
         // and is gone: not there to run when the clock is set back
         *time.lock() -= chrono::Duration::seconds(300);
-        assert!(g.take_saved(&scope("p"), None).is_err());
+        assert!(g.take_saved(&scope("p")).is_err());
         // one from a time yet to come is no fresher
         *time.lock() -= chrono::Duration::seconds(3600);
-        assert!(g.take_saved(&scope("kept"), None).is_err());
+        assert!(g.take_saved(&scope("kept")).is_err());
         // the app's plans, in its process, age by the same clock
         let p = g.plan(Action::DeleteObjects, "e", "bucket", items(2), None, None);
         *time.lock() += chrono::Duration::seconds(PLAN_TTL_SECS + 1);
@@ -712,7 +696,7 @@ mod tests {
                     let (g, start) = (g.clone(), start.clone());
                     std::thread::spawn(move || {
                         start.wait();
-                        g.take_saved(&scope("p"), None).is_ok() as usize
+                        g.take_saved(&scope("p")).is_ok() as usize
                     })
                 })
                 .collect::<Vec<_>>()

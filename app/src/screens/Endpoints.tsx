@@ -1,13 +1,13 @@
 // Endpoints: add, edit, import from AWS profiles, test connectivity. (Whether a program works on one is asked
 // from its run: Compare › On another store…)
 
-import { batch, cleanup, effect, platform, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, platform, signal, Text, untracked, View } from "nsh";
 import { count, duration } from "../format";
 import { t } from "../i18n";
 import { vendorName } from "../labels";
 import { api, asError } from "../native";
 import { endpoint, endpoints, endpointsMode, notify, refreshEndpoints, report } from "../store";
-import type { ConnectivityReport, EndpointView } from "../types";
+import type { ConnectivityReport, EndpointView, Failure, SondeError } from "../types";
 import { Actions, Badge, Button, Card, Check, Choice, Dot, Empty, Field, FORM, Heading, IconButton, IconTile, More, Muted, Notice, Page, PageHeader, Row, SwitchRow, confirmAlert, TEXT } from "../ui/kit";
 import { CELL, ConfigNotice, GRID } from "./Settings";
 
@@ -151,6 +151,29 @@ function Form(props: { initial: Draft; editing: boolean; onDone: () => void; onS
   );
 }
 
+/** The store's codes for keys it does not take (sonde-core's `refuses_keys`). AccessDenied, or a 403 alone, is keys
+ * taken and this request refused (a key allowed one bucket, not the list). */
+const KEYS_REFUSED = ["InvalidAccessKeyId", "SignatureDoesNotMatch", "ExpiredToken", "InvalidToken"];
+
+/** What failed, from the error a store's answer (or none) gave: as sonde-core's `ConnectivityReport::failure_of`. */
+export function failureOf(e: SondeError): Failure {
+  if (e.kind === "credentials") return "credentials";
+  // nothing answered: a transport error alone (a CA file that cannot be read is `config`, no connection tried)
+  if (e.kind === "transport") return "unreachable";
+  if (e.code && KEYS_REFUSED.includes(e.code)) return "keysRefused";
+  return "other";
+}
+
+/** A test's or a listing's failure in its words: what failed, as a title. */
+export const failureTitle = (f: Failure) => t(`endpoints.failed.${f}`);
+
+/** What to do next about a failure of the endpoint `id`, as `sonde endpoints test` says it: where to look, by what
+ * failed (the endpoint's URL and credentials named). */
+function nextStep(f: Failure, id: string, creds?: string | null): string {
+  const e = endpoints().find((x) => x.id === id);
+  return t(`endpoints.next.${f}`, { url: e?.url ?? "", creds: creds || e?.credentials || "" });
+}
+
 /** What a test found, said once: reachable (a note) or not (what went wrong, and its request). */
 function TestResult(props: { report: ConnectivityReport }) {
   const r = () => props.report;
@@ -161,19 +184,26 @@ function TestResult(props: { report: ConnectivityReport }) {
     if (r().owner) out.push([t("endpoints.owner"), r().owner!]);
     if (r().server) out.push([t("endpoints.server"), r().server!]);
     // who the credentials are, or why that is not known: one line
-    const who = [r().identity ? `${r().identity!.arn ?? ""} (${r().identity!.account ?? ""})` : "", r().identityNote ?? ""].filter(Boolean).join(" · ");
+    // (not asked of a test that failed: 38.0 said "Other has no STS GetCallerIdentity" under a refusal)
+    const who = r().ok ? [r().identity ? `${r().identity!.arn ?? ""} (${r().identity!.account ?? ""})` : "", r().identityNote ?? ""].filter(Boolean).join(" · ") : "";
     if (who) out.push([t("endpoints.identity"), who]);
     // what went wrong whole: the store's code and status, and the request id to quote
     const e = r().error;
     const said = e ? [e.message, [e.code, e.status ? `${e.status}` : null].filter(Boolean).join(" "), e.requestId ? `${t("common.requestId")}: ${e.requestId}` : ""].filter(Boolean).join(" · ") : null;
     // and what to do next: what to look at, or what to try the store with
-    const next = r().ok ? t("endpoints.nextOk", { compare: t("compare.another") }) : t("endpoints.nextFailed");
+    const next = r().ok ? t("endpoints.nextOk", { compare: t("compare.another") }) : nextStep(failed(r()), r().endpoint, r().credentialsSource);
     return [...(said ? [said] : []), ...out.map(([k, v]) => `${k}: ${v}`), next].join("\n");
   };
   return (
-    <Notice testID="test-result" tone={r().ok ? "info" : "error"} icon={r().ok ? "circle-check" : undefined} title={r().ok ? t("endpoints.reachable", { ms: duration(r().latencyMs) }) : t("endpoints.unreachable")} text={facts()} />
+    <Notice testID="test-result" tone={r().ok ? "info" : "error"} icon={r().ok ? "circle-check" : undefined} title={testTitle(r())} text={facts()} />
   );
 }
+
+/** What failed in a test that failed. */
+const failed = (r: ConnectivityReport): Failure => r.failure ?? (r.error ? failureOf(r.error) : "other");
+
+/** A test's outcome in a few words: reachable in so long, or what failed (the keys refused are not "Not reachable"). */
+const testTitle = (r: ConnectivityReport) => (r.ok ? t("endpoints.reachable", { ms: duration(r.latencyMs) }) : failureTitle(failed(r)));
 
 function Import(props: { onDone: () => void }) {
   const items = api.importableProfiles();
@@ -218,15 +248,28 @@ export function Endpoints() {
   cleanup(() => {
     alive = false;
   });
+  // whether ~/.aws/config has profiles not configured yet: read again as the endpoints change (an import, a removal)
+  const importable = computed(() => {
+    endpoints();
+    try {
+      return api.importableProfiles().length > 0;
+    } catch {
+      return false;
+    }
+  });
   const tests = signal<Record<string, ConnectivityReport | "running">>({});
+  // each endpoint's newest test: an older one still running (the endpoint since saved, and tested again) says nothing
+  const asked = new Map<string, number>();
   const test = async (id: string) => {
+    const n = (asked.get(id) ?? 0) + 1;
+    asked.set(id, n);
     tests.update((x) => ({ ...x, [id]: "running" }));
     try {
       const r = await api.testEndpoint(id);
-      if (!alive || !endpoints().some((e) => e.id === id)) return;
+      if (!alive || asked.get(id) !== n || !endpoints().some((e) => e.id === id)) return;
       tests.update((x) => ({ ...x, [id]: r }));
     } catch (e) {
-      if (!alive) return;
+      if (!alive || asked.get(id) !== n) return;
       report(e);
       tests.update((x) => {
         const { [id]: _, ...rest } = x;
@@ -234,11 +277,14 @@ export function Endpoints() {
       });
     }
   };
-  const forget = (id: string) =>
+  const forget = (id: string) => {
+    // (a test still running for it says nothing)
+    asked.set(id, (asked.get(id) ?? 0) + 1);
     tests.update((x) => {
       const { [id]: _, ...rest } = x;
       return rest;
     });
+  };
   const remove = async (e: EndpointView) => {
     if (!(await confirmAlert({ title: t("endpoints.removeTitle", { name: e.name }), text: t("endpoints.removeText"), commit: t("common.remove") }))) return;
     try {
@@ -254,8 +300,9 @@ export function Endpoints() {
     const m = mode();
     if (m === "list") return null;
     if (m === "import") return <Import onDone={() => mode.set("list")} />;
-    if (m === "add") return <Form initial={blank()} editing={false} onDone={() => mode.set("list")} onSaved={forget} />;
-    return <Form initial={fromView(m.edit)} editing onDone={() => mode.set("list")} onSaved={forget} />;
+    // saved, it is tested at once: its result under its row (38.0: untested until its ⋯ was found)
+    if (m === "add") return <Form initial={blank()} editing={false} onDone={() => mode.set("list")} onSaved={(id) => void test(id)} />;
+    return <Form initial={fromView(m.edit)} editing onDone={() => mode.set("list")} onSaved={(id) => void test(id)} />;
   };
   const row = (e: EndpointView) => {
     const r = () => tests()[e.id];
@@ -267,7 +314,7 @@ export function Endpoints() {
             <View class="flex-row items-center gap-2">
               {/* how its last test went: a dot, its words in the result under the row */}
               <If when={r()}>
-                {(x) => <Dot tone={x() === "running" ? "live" : (x() as ConnectivityReport).ok ? "ok" : "fail"} label={x() === "running" ? t("endpoints.testing") : (x() as ConnectivityReport).ok ? t("endpoints.reachable", { ms: duration((x() as ConnectivityReport).latencyMs) }) : t("endpoints.unreachable")} />}
+                {(x) => <Dot tone={x() === "running" ? "live" : (x() as ConnectivityReport).ok ? "ok" : "fail"} label={x() === "running" ? t("endpoints.testing") : testTitle(x() as ConnectivityReport)} />}
               </If>
               <Heading class="min-w-0 shrink line-clamp-1">{e.name}</Heading>
               <Badge label={vendorName(e)} />
@@ -281,7 +328,7 @@ export function Endpoints() {
           <More
             testID={`endpoint-more-${e.id}`}
             actions={() => [
-              { label: t("endpoints.test"), icon: "activity", run: () => void test(e.id), disabled: r() === "running" },
+              { label: r() ? t("endpoints.testAgain") : t("endpoints.test"), icon: "activity", run: () => void test(e.id), disabled: r() === "running" },
               { label: t("common.edit"), icon: "pencil", run: () => mode.set({ edit: e }) },
               { label: t("endpoints.removeMenu"), icon: "trash", run: () => void remove(e) },
             ]}
@@ -298,7 +345,10 @@ export function Endpoints() {
         {/* what an endpoint is, in a line under the title: a page of one or two cards says what it is for */}
         <PageHeader title={t("endpoints.title")} subtitle={t("endpoints.about")}>
           {/* one primary at a time: while a form is open its Save is the one, and these wait for it */}
-          <Button variant="outline" label={t("endpoints.import")} onPress={() => mode.set("import")} disabled={mode() !== "list"} tip={mode() !== "list" ? t("endpoints.formOpen") : undefined} testID="import-endpoints" />
+          {/* only while there are profiles to import (as the welcome offers them): none, no button */}
+          <If when={importable()}>
+            <Button variant="outline" label={t("endpoints.import")} onPress={() => mode.set("import")} disabled={mode() !== "list"} tip={mode() !== "list" ? t("endpoints.formOpen") : undefined} testID="import-endpoints" />
+          </If>
           <Button variant={mode() === "list" ? "primary" : "outline"} icon="plus" label={t("endpoints.add")} onPress={() => mode.set("add")} disabled={mode() !== "list"} tip={mode() !== "list" ? t("endpoints.formOpen") : undefined} testID="add-endpoint" />
         </PageHeader>
         {/* the form in place, a card of its own: a sheet in the Settings

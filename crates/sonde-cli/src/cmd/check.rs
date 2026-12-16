@@ -18,7 +18,9 @@ use super::record::*;
 
 #[derive(Args)]
 pub struct CheckArgs {
-    /// The run to check (default: the newest run).
+    /// The run to check (default: the newest run of
+    /// sonde.toml's program, else the newest recorded in this folder; said
+    /// on stderr).
     file: Option<PathBuf>,
     /// A run to hold it to: its requests, waiting, cost and errors with
     /// sonde.toml's `tolerance` of room (10%), and no warning it did not
@@ -80,7 +82,23 @@ type Checked = (
     Option<sonde_analysis::profile::Run>,
 );
 
-/// What the project a run is of keeps on purpose (`[check] expect`, each
+/// The text table's rows, a figure held to the same limit by the budget
+/// and the baseline said once, from both (`budget, baseline`): `check
+/// --init` writes `max-requests` as the baseline's with its room, and 38.0
+/// printed `requests 40 ≤ 44` twice. JSON keeps a row each.
+fn one_row_a_figure(rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = Vec::new();
+    for r in rows {
+        let same = |o: &Vec<String>| o[..4] == r[..4] && o[5] == r[5];
+        match out.iter_mut().find(|o| same(o)) {
+            Some(o) => o[4] = format!("{}, {}", o[4], r[4]),
+            None => out.push(r),
+        }
+    }
+    out
+}
+
+/// What the project a run is of keeps on purpose (`[check.findings]` reasons, each
 /// with why): the sonde.toml of the folder the run ran in (else this one),
 /// when the run is that project's ([`sonde_analysis::project::holds`]). A sonde.toml that
 /// cannot be read keeps nothing here, said once on stderr (`run` and
@@ -100,7 +118,7 @@ pub(super) fn expect_of(h: &RunHeader) -> std::collections::BTreeMap<String, Str
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
             eprintln!(
-                "sonde: {} (its [check] expect is not read)",
+                "sonde: {} (its [check.findings] is not read)",
                 e.lines().next().unwrap_or_default()
             )
         });
@@ -305,6 +323,17 @@ fn over_baseline(run: &Checked, base: Option<&Checked>, text: &str, tolerance: f
 /// run of the folder by its name, one written elsewhere (-o) by its whole
 /// path, listed with the folder's.
 fn make_baseline(dir: &Path, file: &Path, key: &str) -> anyhow::Result<()> {
+    // a run cut short is no baseline: what it did not get to would read as fixed
+    if sonde_analysis::fixloop::incomplete(file) {
+        return Err(super::usage_hint(
+            format!(
+                "{} is {}: it is no baseline",
+                file.display(),
+                sonde_analysis::fixloop::INCOMPLETE
+            ),
+            "record the program again (`sonde run -- <command>`), then set that run",
+        ));
+    }
     // compared whole: `x.sonde` given from inside the directory has an empty parent
     let parent = std::path::absolute(file)
         .ok()
@@ -690,8 +719,8 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         // the tour's job is sonde's own, played in sonde: no step runs it
         if sonde_core::tour::is_tour(header.command.as_deref()) {
             return Err(super::usage_hint(
-                "this run is the tour's (sonde's own job): a sonde.toml made of it would hold your program to it. Record your program first: `sonde run -- <command>` (`--demo` for the built-in store), then `sonde check --init`",
-                "`sonde run --demo -o run.sonde -- <command>`, then `sonde check run.sonde --init`",
+                "this run is the tour's (sonde's own job): a sonde.toml made of it would hold your program to it. Record your program first: `sonde run -- <command>` (`-e demo` for the built-in store), then `sonde check --init`",
+                "`sonde run -e demo -o run.sonde -- <command>`, then `sonde check run.sonde --init`",
             ));
         }
         // the program's baseline, this run when it has none yet
@@ -702,10 +731,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                     .get(k)
                     .map(|n| dir.join(n))
             })
-            .filter(|p| p.is_file());
+            .filter(|p| p.is_file() && !sonde_analysis::fixloop::incomplete(p));
         let held = match (&program, &set) {
             (None, _) => Held::Budget,
             (Some(_), Some(_)) => Held::Baseline,
+            // (a run cut short is set as no baseline)
+            (Some(_), None) if sonde_analysis::fixloop::incomplete(&file) => Held::Budget,
             (Some(_), None) => Held::Set,
         };
         // the baseline's figures: what a later run is held to
@@ -741,9 +772,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         Some(_) if fetched.is_some() => fetched.as_ref().map(|p| p.to_path_buf()),
         Some("auto") => {
             let all = sonde_analysis::program::baselines(&dir);
-            let found = program
-                .as_ref()
-                .and_then(|k| all.get(k).map(|n| dir.join(n)).filter(|p| p.is_file()));
+            // (never one cut short: 39.0)
+            let found = program.as_ref().and_then(|k| {
+                all.get(k)
+                    .map(|n| dir.join(n))
+                    .filter(|p| p.is_file() && !sonde_analysis::fixloop::incomplete(p))
+            });
             if found.is_none() {
                 // no baseline yet is not a mistake: a first run in CI has
                 // none. The budget is checked, and this is said
@@ -759,6 +793,21 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             Some(found)
         }
     };
+    // a run cut short is held to nothing: what it did not get to would read
+    // as fixed (`auto` passes over one; one named is refused)
+    if let Some(p) = base_path
+        .as_deref()
+        .filter(|p| sonde_analysis::fixloop::incomplete(p))
+    {
+        return Err(super::usage_hint(
+            format!(
+                "the baseline {} is {}: no run is compared with it",
+                p.display(),
+                sonde_analysis::fixloop::INCOMPLETE
+            ),
+            "give a run that ended whole (`sonde runs` lists them), or `--baseline auto`",
+        ));
+    }
     // the baseline: its figures and its findings
     let base = base_path.as_ref().map(read).transpose()?;
     let base_program = match &base {
@@ -799,12 +848,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     let untimed = budget.untimed;
     if untimed && budget.max_waiting_ms.is_some() {
         eprintln!(
-            "note: a run on the built-in demo store (--demo): its times are not meaningful, so max-waiting is not checked"
+            "note: a run on the built-in demo store (-e demo): its times are not meaningful, so max-waiting is not checked"
         );
     }
     if budget.demo_run && run.2.iter().any(sonde_analysis::program::by_time_alone) {
         eprintln!(
-            "note: a run on the built-in demo store (--demo): requests one after another are found by their times, so that finding is not held"
+            "note: a run on the built-in demo store (-e demo): requests one after another are found by their times, so that finding is not held"
         );
     }
     // (a run is held by its figures and its findings: `check` reads no
@@ -814,9 +863,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         base.as_ref().map(|b| (&b.0, &[][..], &b.1, &b.2[..])),
         &budget,
     );
+    // a run that did not end whole ([`sonde_analysis::fixloop::incomplete`])
+    let incomplete = sonde_analysis::fixloop::incomplete(&file);
     // a run that failed or sent nothing has its findings gone for that
-    // reason: no tightening is made of it
-    if failed.is_some() || c.empty {
+    // reason: no tightening is made of it, nor of one cut short (what it
+    // did not get to)
+    if failed.is_some() || c.empty || incomplete {
         c.loose.clear();
     }
     // a known finding gone reads as its program kept it: kept where `show`
@@ -844,6 +896,21 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         }
         _ => run_closing(&c, &trials, failed),
     };
+    // a run that did not end whole passes nothing: what it did not get to
+    // would read as within its limits. Unclear (5), as its verdict is (39.0)
+    let unclear = passed && incomplete;
+    let (passed, closing) = if unclear {
+        (false, sonde_analysis::program::unclear_closing())
+    } else {
+        (passed, closing)
+    };
+    let code = if passed {
+        0
+    } else if unclear {
+        5
+    } else {
+        1
+    };
     // nothing reached sonde: said on stderr in every format, the verdict says it too
     if c.empty {
         eprintln!(
@@ -868,6 +935,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         // (its own code, 38.0: CI tells a first run, which has nothing
         // to hold it to yet, from a mistake in the command)
         if !waived {
+            let has_baseline = no_baseline.is_none()
+                && baseline_arg.is_none()
+                && a.baseline.as_deref() != Some("none")
+                && program
+                    .as_ref()
+                    .is_some_and(|k| sonde_analysis::program::baselines(&dir).contains_key(k));
             return Err(super::usage_as(
                 NOTHING_TO_CHECK,
                 match &no_baseline {
@@ -875,12 +948,24 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                         "nothing checked: no baseline yet for program `{}` in this data folder (`auto` is the one set on this machine; a new data folder, as CI's, has none), and sonde.toml has no limit (max-requests, max-errors, [check.findings]): `sonde check --init` writes them, or give a baseline with --baseline FILE|URL",
                         program.as_deref().unwrap_or("no command")
                     ),
+                    // a baseline set (`--set-baseline`) is held to with `auto`
+                    None if has_baseline => format!(
+                        "nothing to check: program `{}` has a baseline, which `sonde check --baseline auto` holds the run to (or `baseline = \"auto\"` in sonde.toml's [check]); or give a budget there",
+                        program.as_deref().unwrap_or_default()
+                    ),
                     None => "nothing to check: give a budget (sonde.toml's [check]: max-requests, max-waiting, max-errors, max-transfer) or a --baseline, or try the program (`sonde run --trial`); `sonde check --init` writes a sonde.toml this run passes".into(),
                 },
-                Some(format!(
-                    "`sonde check {} --init` writes a sonde.toml this run passes; or give a baseline with --baseline FILE|URL",
-                    sonde_analysis::program::shell_join(&[file.to_string_lossy().into_owned()])
-                )),
+                Some(if has_baseline {
+                    format!(
+                        "`sonde check {} --baseline auto` holds it to the baseline set",
+                        sonde_analysis::program::shell_join(&[file.to_string_lossy().into_owned()])
+                    )
+                } else {
+                    format!(
+                        "`sonde check {} --init` writes a sonde.toml this run passes; or give a baseline with --baseline FILE|URL",
+                        sonde_analysis::program::shell_join(&[file.to_string_lossy().into_owned()])
+                    )
+                }),
             ));
         }
     }
@@ -944,6 +1029,8 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 program: program.clone().unwrap_or_default(),
                 failed,
                 empty: c.empty,
+                // (a baseline cut short is refused: this run's)
+                incomplete,
                 previous: Some(match (&fetched, baseline_arg.as_deref()) {
                     (Some(_), Some(u)) => url_shown(u),
                     _ => base_path
@@ -990,14 +1077,19 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         if let Some(code) = failed {
             doc["programExit"] = serde_json::json!(code);
         }
+        // as `show -f json` says it: the run did not end whole (39.0)
+        if incomplete {
+            doc["run"]["incomplete"] = serde_json::json!(true);
+        }
         if let Some(v) = &verify {
             doc["verify"] = serde_json::json!(v);
+            doc["verifyArgv"] = serde_json::json!(sonde_analysis::program::shell_argv(v));
         } else if let Some(why) = super::show::verify_missing(s, &header) {
             doc["verifyMissing"] = serde_json::json!(why);
         }
         output::rounded(&mut doc, "");
         output::print_json(&doc);
-        return Ok(if passed { 0 } else { 1 });
+        return Ok(code);
     }
     let color = std::io::stdout().is_terminal();
     let judged = run_line(&file, Some(&header));
@@ -1021,6 +1113,16 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 gh_escape(&format!(
                     "{}: the run recorded no request. {NOT_THROUGH_SONDE}",
                     sonde_analysis::program::NOTHING_REACHED
+                ))
+            );
+        }
+        // cut short: what it did not get to is not within its limits
+        if incomplete {
+            println!(
+                "::warning title=sonde check::{}",
+                gh_escape(&format!(
+                    "the run is {}: its figures stop where it was cut short; record the program again",
+                    sonde_analysis::fixloop::INCOMPLETE
                 ))
             );
         }
@@ -1108,7 +1210,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 None => "sonde: a finding sonde.toml does not know",
             };
             let text = format!(
-                "{}. Fix it (`sonde show` has the change and the line), or, kept on purpose, give it its count in [check.findings] or `expect` it",
+                "{}. Fix it (`sonde show` has the change and the line), or, kept on purpose, give it its count or a reason in [check.findings]",
                 gated_line(g)
             );
             let place = run
@@ -1166,7 +1268,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             }
         }
         println!("sonde: {closing} · {judged}");
-        return Ok(if passed { 0 } else { 1 });
+        return Ok(code);
     }
     // a pull request's comment: the verdicts, what is new, and the run's
     // findings; it ends with the link to the whole report CI keeps
@@ -1200,11 +1302,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                     failed: failed.map(|code| (code, run.0.refused.as_deref())),
                     points: Some((&run.0, base.as_ref().map(|b| &b.0))),
                     verify: again.as_deref(),
+                    incomplete,
                 }
             )
         );
         println!("\n*{}*", sonde_analysis::program::md_text(&judged));
-        return Ok(if passed { 0 } else { 1 });
+        return Ok(code);
     }
     let rows: Vec<Vec<String>> = sonde_analysis::program::rows_said(&c.verdicts)
         .iter()
@@ -1230,6 +1333,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             ]
         })
         .collect();
+    let rows = one_row_a_figure(rows);
     // which run this is about comes first: "the newest" is not a name
     println!("{judged}");
     println!("{named}");
@@ -1335,7 +1439,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             )
         );
     }
-    Ok(if passed { 0 } else { 1 })
+    Ok(code)
 }
 
 /// What a failed check's text ends with, as its comment and annotations
@@ -1347,7 +1451,7 @@ fn next_line(
     verify: Option<&str>,
 ) -> String {
     let first = if !c.findings.is_empty() {
-        "`sonde show` has each finding's fix and its line (kept on purpose: its count in [check.findings], or `expect` it)"
+        "`sonde show` has each finding's fix and its line (kept on purpose: its count or a reason in [check.findings])"
     } else if failed.is_some() {
         "the program failed: fix what it says"
     } else if tried {
@@ -1419,6 +1523,22 @@ pub(super) fn run_line(file: &Path, header: Option<&sonde_analysis::run::RunHead
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_figure_held_to_one_limit_twice_is_one_row() {
+        let row = |w: &str, v: &str, l: &str, f: &str| -> Vec<String> {
+            ["within", w, v, l, f, ""].map(String::from).to_vec()
+        };
+        let r = vec![
+            row("requests", "20", "≤ 22", "budget"),
+            row("errors", "0", "≤ 0", "budget"),
+            row("requests", "20", "≤ 22", "baseline"),
+            row("cost", "1", "≤ 2", "baseline"),
+        ];
+        let out = one_row_a_figure(r);
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert_eq!(out[0][4], "budget, baseline");
+    }
     use sonde_analysis::program::md_text;
 
     #[test]
