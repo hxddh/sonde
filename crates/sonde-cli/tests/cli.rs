@@ -1529,6 +1529,40 @@ fn a_run_recorded_with_o_has_its_lines_read_while_it_is_the_file_it_wrote() {
     assert_eq!(code(&before), None, "another file at its path");
     std::fs::write(&before, &kept).unwrap();
     assert!(code(&before).is_some(), "the file it wrote, back");
+    // listed from where `sonde runs` is typed (40.0: its whole path, ~200
+    // columns); `-f json` keeps it whole
+    let runs = |here: &Path, json: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_sonde"));
+        c.arg("runs");
+        if json {
+            c.args(["-f", "json"]);
+        }
+        let o = c
+            .current_dir(here)
+            .env("SONDE_CONFIG_DIR", t.path().join("config"))
+            .env("SONDE_DATA_DIR", t.path().join("data"))
+            .no_aws(t.path())
+            .output()
+            .unwrap();
+        stdout(&o)
+    };
+    let whole = before.to_string_lossy().into_owned();
+    let listed = runs(&out, false);
+    assert!(
+        listed.lines().any(|l| l.starts_with("before.sonde ")),
+        "{listed}"
+    );
+    assert!(!listed.contains(&whole), "{listed}");
+    let listed = runs(t.path(), false);
+    let rel = format!("out{}before.sonde ", std::path::MAIN_SEPARATOR);
+    assert!(listed.lines().any(|l| l.starts_with(&rel)), "{listed}");
+    let json: serde_json::Value = serde_json::from_str(&runs(&out, true)).unwrap();
+    assert!(
+        json.as_array().unwrap().iter().any(|r| r["name"]
+            .as_str()
+            .is_some_and(|n| Path::new(n).is_absolute() && n.ends_with("before.sonde"))),
+        "{json}"
+    );
     // no index to say so: no run elsewhere is this machine's
     let index = t.path().join("data/runs/.index.jsonl");
     std::fs::rename(&index, t.path().join("index")).unwrap();

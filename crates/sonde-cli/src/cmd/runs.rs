@@ -298,7 +298,13 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
                 .iter()
                 .map(|r| {
                     vec![
-                        r.name.clone(),
+                        // one written elsewhere from here, or home (40.0:
+                        // its whole path, 200 columns); JSON keeps it whole
+                        if r.elsewhere {
+                            output::path_said(std::path::Path::new(&r.path))
+                        } else {
+                            r.name.clone()
+                        },
                         local(&r.created),
                         // the key its runs go by, as `-f json`'s `program`; a
                         // command with none (an import) as it ran
