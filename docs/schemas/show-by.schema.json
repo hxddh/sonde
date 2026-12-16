@@ -116,13 +116,16 @@
           "type": "number"
         },
         "p50Ms": {
-          "type": "number"
+          "type": ["number", "null"],
+          "description": "Null when the run's requests are not timed (a CloudTrail file's)."
         },
         "p95Ms": {
-          "type": "number"
+          "type": ["number", "null"],
+          "description": "Null when the run's requests are not timed (a CloudTrail file's)."
         },
         "p99Ms": {
-          "type": "number"
+          "type": ["number", "null"],
+          "description": "Null when the run's requests are not timed (a CloudTrail file's)."
         },
         "waitedMs": {
           "type": "number",

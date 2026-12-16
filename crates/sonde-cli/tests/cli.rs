@@ -3060,6 +3060,18 @@ fn an_import_says_what_it_left_out_and_no_time_it_does_not_have() {
     let table = stdout(&sonde(t.path(), &["show", run.to_str().unwrap(), "--all"]));
     let row = table.lines().find(|l| l.starts_with("GetObject ")).unwrap();
     assert!(row.contains('—') && !row.contains(" ms"), "{table}");
+    // 39.0: `--by` says it too, and its JSON is null, not 0 ms
+    for by in ["key", "prefix", "caller"] {
+        let split = stdout(&sonde(t.path(), &["show", run.to_str().unwrap(), "--by", by]));
+        assert!(split.contains('—') && !split.contains(" ms"), "{by}: {split}");
+        let o = sonde(t.path(), &["show", run.to_str().unwrap(), "--by", by, "-f", "json"]);
+        let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+        let rows = j["split"]["rows"].as_array().unwrap_or_else(|| panic!("{j}"));
+        assert!(!rows.is_empty(), "{by}: {j}");
+        for r in rows {
+            assert!(r["p50Ms"].is_null() && r["p99Ms"].is_null(), "{by}: {r}");
+        }
+    }
     // an access log to the second: its waiting would be sonde's spreading
     let log = t.path().join("two.log");
     std::fs::write(&log, A_LOG_LINE.repeat(2)).unwrap();
@@ -4085,6 +4097,33 @@ fn a_cloudtrail_file_cut_short_is_bad_data_said_where() {
     let o = sonde(t.path(), &["import", trail.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(65), "{}", stderr(&o));
     assert!(stderr(&o).contains("at line 1, column"), "{}", stderr(&o));
+    // 39.0: a HAR and a gzip cut short are said so too (65), not 64 and
+    // serde's or gzip's words
+    let har = t.path().join("page.har");
+    std::fs::write(&har, r#"{"log":{"entries":[{"request":{"url":"https://b.s3.amazonaws.com/k","meth"#).unwrap();
+    let o = sonde(t.path(), &["import", har.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(65), "{}", stderr(&o));
+    assert!(stderr(&o).contains("the file breaks at line 1, column"), "{}", stderr(&o));
+    let gz = t.path().join("trail.json.gz");
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut e, &std::fs::read(&trail).unwrap().repeat(50)).unwrap();
+    let bytes = e.finish().unwrap();
+    std::fs::write(&gz, &bytes[..bytes.len() / 2]).unwrap();
+    let o = sonde(t.path(), &["import", gz.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(65), "{}", stderr(&o));
+    assert!(stderr(&o).contains("the file breaks: its gzip"), "{}", stderr(&o));
+}
+
+/// 39.0: a log with a note above it (`# exported …`) was refused for its
+/// first line.
+#[test]
+fn a_log_with_a_note_on_its_first_line_is_read() {
+    let t = tempfile::tempdir().unwrap();
+    let log = t.path().join("noted.log");
+    let line = "79a5 lake [06/Feb/2031:00:00:31 +0000] 192.0.2.3 - G1 REST.GET.OBJECT t/k \"GET /lake/t/k HTTP/1.1\" 200 - 4096 4096 12 10 \"-\" \"boto3/1.34\" - x SigV4 ECDHE AuthHeader lake.s3.amazonaws.com TLSv1.3 - -\n";
+    std::fs::write(&log, format!("# exported for the incident\n\n{}", line.repeat(3))).unwrap();
+    let o = sonde(t.path(), &["import", log.to_str().unwrap(), "-o", t.path().join("n.sonde").to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
 }
 
 /// An imported log's what-if says no waiting: the import says it is not known.

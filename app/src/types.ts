@@ -439,9 +439,10 @@ export interface SplitRow {
   requests: number;
   errors: number;
   errorShare: number;
-  p50Ms: number;
-  p95Ms: number;
-  p99Ms: number;
+  /** Null when the run's requests are not timed (a CloudTrail file's). */
+  p50Ms: number | null;
+  p95Ms: number | null;
+  p99Ms: number | null;
   waitedMs: number;
   /** Of the run's waiting (the rows add up to 1). */
   share: number;

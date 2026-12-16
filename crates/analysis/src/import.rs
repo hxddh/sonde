@@ -47,7 +47,13 @@ impl Source {
 
 /// What a text is, by its first characters: a run needs no import.
 pub fn detect(text: &str) -> Option<Source> {
-    let t = text.trim_start();
+    // a note above the log (`# exported …`) or blank lines are not its
+    // first line (39.0's review: a log of a thousand good lines was refused
+    // for a `# notes` line)
+    let mut t = text.trim_start();
+    while t.starts_with('#') {
+        t = t.split_once('\n').map_or("", |(_, rest)| rest).trim_start();
+    }
     if t.starts_with('{') {
         let head: String = t.chars().take(4096).collect();
         if head.contains("\"format\":\"sonde-run\"") || head.contains("\"format\": \"sonde-run\"") {
@@ -65,12 +71,17 @@ pub fn detect(text: &str) -> Option<Source> {
         }
         return None;
     }
-    // owner bucket [time …
-    let first = t.lines().next().unwrap_or("");
-    let mut parts = first.splitn(4, ' ');
-    let (_, _, time) = (parts.next(), parts.next(), parts.next());
-    time.filter(|s| s.starts_with('['))
-        .map(|_| Source::AccessLog)
+    // owner bucket [time …, in one of its first lines (a file cut mid-line
+    // by `tail -c` starts with half of one)
+    let log_line = |l: &str| {
+        let mut parts = l.splitn(4, ' ');
+        let (_, _, time) = (parts.next(), parts.next(), parts.next());
+        time.is_some_and(|s| s.starts_with('['))
+    };
+    t.lines()
+        .take(5)
+        .any(log_line)
+        .then_some(Source::AccessLog)
 }
 
 /// What a file that is none of the sources is said to be not.
@@ -114,7 +125,7 @@ pub fn text_of(bytes: &[u8]) -> Result<String, String> {
     if !bytes.starts_with(&[0x1f, 0x8b]) {
         return Ok(String::from_utf8_lossy(bytes).into_owned());
     }
-    let out = gunzip(bytes, GUNZIP_LIMIT).map_err(|e| format!("gzip: {e}"))?;
+    let out = gunzip(bytes, GUNZIP_LIMIT).map_err(|e| format!("{BROKEN}: its gzip does not read to its end ({e})"))?;
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
@@ -824,7 +835,13 @@ fn har(
     other_hosts: &mut usize,
     hosts: &mut std::collections::BTreeMap<String, usize>,
 ) -> Result<Vec<Record>, String> {
-    let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(text).map_err(|e| {
+        format!(
+            "{BROKEN} at line {}, column {}: a HAR's JSON does not read to its end ({e})",
+            e.line(),
+            e.column()
+        )
+    })?;
     let entries = v["log"]["entries"]
         .as_array()
         .ok_or("a HAR without log.entries")?;

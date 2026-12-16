@@ -88,21 +88,27 @@ fn print_split(
         println!("{}", paint(&format!("$ {c}"), "1", color));
     }
     let from = super::record::from_whom(split.sdk.as_deref(), header, callers.0, callers.1);
+    // a source with no times (CloudTrail's) says none: not 0 ms (39.0)
+    let timed = split.rows.iter().any(|r| r.p50_ms.is_some());
+    let took = if timed {
+        format!(" in {}", output::duration(seconds * 1000.0))
+    } else {
+        String::new()
+    };
     println!(
         "{}",
         paint(
             &format!(
-                "{}{from} to {} in {}",
+                "{}{from} to {}{took}",
                 output::count(requests, "request"),
                 header.endpoint,
-                output::duration(seconds * 1000.0)
             ),
             "1",
             color
         )
     );
     // an imported log's waiting is not known: no column says it
-    let waiting = !header.whole_seconds;
+    let waiting = !header.whole_seconds && timed;
     let rows: Vec<Vec<String>> = split
         .rows
         .iter()
@@ -123,9 +129,10 @@ fn print_split(
                 } else {
                     String::new()
                 },
-                output::duration(r.p50_ms),
-                output::duration(r.p95_ms),
-                output::duration(r.p99_ms),
+                // (an untimed source's, as show says it: no time, not 0 ms)
+                r.p50_ms.map_or("—".into(), output::duration),
+                r.p95_ms.map_or("—".into(), output::duration),
+                r.p99_ms.map_or("—".into(), output::duration),
             ];
             if waiting {
                 row.push(share_text(r.share));
