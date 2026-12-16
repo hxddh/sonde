@@ -849,6 +849,41 @@ test("the least window keeps what a run is: its command, its headline and its fi
   expect(app.shows("id:run-headline")).toBe(true);
 });
 
+test("a short pane's header folds only for a board that, given its room, still scrolls; the strip's first group brings it back", async () => {
+  const app = await open("../App.tsx", { ...desktop, width: 900, height: 560 });
+  await openExample(app);
+  await app.waitFor("id:run-summary", { timeout: 10000 });
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  // a group's name: a heading holding the button that folds it
+  expect(app.accessibility("id:board-traffic >> role:header >> nth=0")?.level).toBe(2);
+  expect(app.accessibility("id:board-fold-traffic")?.expanded).toBe(true);
+  // scrolled down, the header folds to its command; the strip's first group is the board's top, and the figures are back
+  await app.scroll("id:time-pane", 1200);
+  await app.waitUntil(() => !app.shows("id:run-headline"));
+  await app.press("id:board-groups-traffic");
+  await app.waitFor("id:run-headline");
+  // every group folded: the board its strip and four names
+  for (let pass = 0; pass < 3; pass++)
+    for (const g of ["traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`) === false && app.shows(`id:board-fold-${g}`)) await app.press(`id:board-fold-${g}`);
+  // the window made so that the board overflows its pane by 60 points, less than the header gives back when it folds
+  const last = ["where", "errors", "latency", "traffic"].find((g) => app.shows(`id:board-${g}`))!;
+  const over = () => app.layout(`id:board-${last}`)!.y + app.layout(`id:board-${last}`)!.height + 16 - (app.layout("id:time-pane")!.y + app.layout("id:time-pane")!.height);
+  await app.setViewport(900, 560 + Math.round(over()) - 60);
+  expect(Math.abs(over() - 60)).toBeLessThan(8);
+  // wheel steps down past AWAY (48) and up again: the header stays as it is (it never folds, to be clamped back and
+  // unfold at once)
+  const seen: boolean[] = [];
+  for (const by of [10, 10, 10, 10, 10, -10, -10, -10, -10, -10]) {
+    await app.scroll("id:time-pane", by);
+    await app.wait(50);
+    seen.push(app.shows("id:run-headline"));
+  }
+  expect(seen.every((x) => x)).toBe(true);
+  // (the groups opened again: what is folded is kept)
+  for (const g of ["traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`)) await app.press(`id:board-fold-${g}`);
+});
+
 test("a program's newest run past its baseline says so in the sidebar", async () => {
   const app = await demo();
   // one read, then (the marker there) ten: the second run is past the first, its baseline

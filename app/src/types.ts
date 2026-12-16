@@ -1182,6 +1182,8 @@ export interface RunView {
    * elsewhere): its command is someone else's, shown whole and confirmed before Run again or a trial runs it.
    * Decided in Rust from where the file is, never from what it says. */
   external?: boolean;
+  /** It has output (a line not blank): its Output tab is there before its lines are read. A shared page has none. */
+  output?: boolean;
   /** The version of its file the view was read from (its length and when it was written): given back with every
    * page asked of it, which is refused (`kind: "changed"`) once the file is another. A shared page has none. */
   stamp?: string;

@@ -879,6 +879,16 @@ fn view_of(path: &str) -> Result<JsonValue, String> {
     if origin(path) == Origin::Elsewhere {
         view.insert("external".into(), json!(true));
     }
+    // whether it has output to show (a line not blank once its colours go): its Output tab is there from the
+    // first frame, not once its lines are read
+    view.insert(
+        "output".into(),
+        json!(
+            s.logs
+                .iter()
+                .any(|c| !sonde_analysis::logs::strip_ansi(&c.text).trim().is_empty())
+        ),
+    );
     if let Some(profile) = view.get_mut("profile") {
         heat_met(
             profile,
@@ -4630,6 +4640,8 @@ mod tests {
         // the view's profile has them too
         let v = view_of(&path.to_string_lossy()).unwrap();
         assert!(v["profile"]["heat"][0]["p95Ms"].is_number());
+        // (a run that printed nothing: no Output tab)
+        assert_eq!(v["output"], false);
     }
 
     #[test]
@@ -4926,6 +4938,8 @@ mod tests {
         assert!(Runs::copy(trial.clone(), 1.0, "curl".into(), "fish".into()).is_err());
         let lines = Runs::log_lines(trial.clone()).await.unwrap();
         assert!(lines.to_string().contains("trial output"), "{lines}");
+        // its view says it has output before its lines are read (the Output tab from the first frame)
+        assert_eq!(view_of(&trial).unwrap()["output"], true);
         // a clean run without verdicts says nothing of trials
         let view = view_of(&clean).unwrap();
         assert!(view.get("trial").is_none() && view.get("trials").is_none());

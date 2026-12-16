@@ -10,7 +10,7 @@
 // `stretch`), saying so. A signal pressed in the run's header brings its
 // chart into view.
 
-import { batch, cleanup, computed, effect, type JSX, List, type ListRef, resource, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { batch, cleanup, computed, effect, type JSX, List, type ListRef, resource, Scroll, type ScrollRef, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { t } from "../i18n";
 import { bytes, costColumn, count, duration, percent } from "../format";
 import { FEW, handful, kindStats, type SignalId, signalsOf } from "../signals";
@@ -300,7 +300,7 @@ export const callerOfRow = (s: Split, name: string | null): string | null => {
 export const statusWords = (s: StatusPick) => [s.status === null ? t("statuses.noAnswer") : `${s.status}`, s.code].filter(Boolean).join(" ");
 
 /** The Time pane of a run. */
-export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** a split of the requests by a dimension (the app's bridge): with it, the by-kind table's title chooses what it is by */ splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch>; /** the run is still recorded: a chart once shown keeps its place until it ends, so the board does not jump as the run grows */ live?: boolean; /** Group by caller: a row pressed, that caller's operations */ onCaller?: (place: string) => void; /** a saving's bar pressed: its finding (by its place in the plan), in the inspector */ onFinding?: (index: number) => void; /** the board scrolled away from its top (true) or back to it: what holds the pane may fold its header */ onAway?: (away: boolean) => void }) {
+export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** a split of the requests by a dimension (the app's bridge): with it, the by-kind table's title chooses what it is by */ splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch>; /** the run is still recorded: a chart once shown keeps its place until it ends, so the board does not jump as the run grows */ live?: boolean; /** Group by caller: a row pressed, that caller's operations */ onCaller?: (place: string) => void; /** a saving's bar pressed: its finding (by its place in the plan), in the inspector */ onFinding?: (index: number) => void; /** the board scrolled away from its top (true) or back to it: what holds the pane may fold its header */ onAway?: (away: boolean) => void; /** the room a fold of that header gives the board, at most (its height open) */ foldRoom?: number }) {
   const p = () => props.view.profile;
   // the four signals, as Rust counted them (an older share: what its profile holds of them)
   const sig = () => signalsOf(props.view)!;
@@ -820,8 +820,10 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
   // a signal pressed scrolls its chart's line into view (the list builds it as it comes), its group opened if folded;
   // under the strip, which stays over the board
   let list: ListRef | undefined;
-  // the strip's height: what a line scrolled to stands under
-  const stripHeight = signal(0);
+  let pane: ScrollRef | undefined;
+  // the strip's height: what a line scrolled to stands under (none once it goes: a run left with one group)
+  const stripMeasured = signal(0);
+  const stripHeight = () => (board().length > 1 ? stripMeasured() : 0);
   // the chart asked for before the board was there: shown once it is
   let wanted: string | null = null;
   const show = (id: string) => {
@@ -842,6 +844,9 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
   const jump = (g: Group) => {
     setFolded(foldOf(g), false);
     asked.set(g);
+    // the first group: the board's top, where the header folded away comes back (under the strip, its heading is a
+    // gap's height down, not at the top)
+    if (untracked(board)[0]?.group === g && pane) return pane.scrollTo({ y: 0 });
     const at = untracked(rows).findIndex((r) => r.head && r.group === g);
     if (list && at >= 0) list.scrollToIndex({ index: at, viewPosition: 0, viewOffset: untracked(stripHeight) });
   };
@@ -864,17 +869,21 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       testID="time-pane"
       class="min-h-0 flex-1"
       contentClass="gap-4 pb-4"
-      // away from the top past a few lines, back at it near its top: no flicker at the edge
+      ref={(r) => (pane = r)}
+      // away from the top past a few lines, back at it near its top: no flicker at the edge. Only a board that, with
+      // the header's room given to it, still scrolls past BACK goes away: one that overflows by less would lose its
+      // overflow to the fold, be clamped back near its top, unfold, and fold again at the next wheel step
       onScroll={props.onAway ? (e) => {
         const y = e.offset.y;
-        if (!away && y > AWAY) props.onAway!((away = true));
+        const room = e.contentSize.height - e.size.height - (props.foldRoom ?? 0);
+        if (!away && y > AWAY && room > BACK) props.onAway!((away = true));
         else if (away && y < BACK) props.onAway!((away = false));
       } : undefined}
     >
       {/* the board's groups, over it as it scrolls: a press brings one into view, the one in view lit (a run with one
           group has nothing to jump between) */}
       <If when={board().length > 1}>
-        <View testID="board-strip" class="sticky top-0 z-10 flex-row bg-background pb-2" onLayout={(e) => stripHeight.set(Math.round(e.bounds.size.height))}>
+        <View testID="board-strip" class="sticky top-0 z-10 flex-row bg-background pb-2" onLayout={(e) => stripMeasured.set(Math.round(e.bounds.size.height))}>
           <Segmented testID="board-groups" value={current()} items={board().map((b) => ({ value: b.group, title: t(`board.${b.group}`) }))} onChange={(g) => jump(g as Group)} />
         </View>
       </If>
@@ -936,7 +945,8 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
               </If>
               {/* its name folds it and opens it again (kept as left); folded, how many charts it holds */}
               <View class="flex-row items-center gap-2">
-                <Pressable label={t(`board.${r().group}`)} expanded={!(r() as { folded?: boolean }).folded} onPress={() => fold(r().group)} testID={`board-fold-${r().group}`}>
+                {/* (a heading holding the button that folds it: a screen reader's headings still reach the group) */}
+                <Pressable label={t(`board.${r().group}`)} expanded={!(r() as { folded?: boolean }).folded} onPress={() => fold(r().group)} testID={`board-fold-${r().group}`} heading={2}>
                   <View class="flex-row items-center gap-1">
                     <View class={`${(r() as { folded?: boolean }).folded ? "" : "rotate-90"} ${TRANSITION}`}>
                       <Icon name="chevron-right" size={ICON.small} tint="muted-foreground" />
