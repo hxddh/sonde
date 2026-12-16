@@ -1199,10 +1199,17 @@ pub fn judge(
             owed.iter()
                 .copied()
                 .filter(|&i| {
+                    // numbered, and no later request is the SDK's next
+                    // attempt at its call: calls made at once interleave,
+                    // so the next request may be another's while this
+                    // one's own retry comes after it
                     after_last(i)
                         && group
                             .get(i + 1)
-                            .is_some_and(|next| next_attempt(group[i], next) == Some(false))
+                            .is_some_and(|next| next_attempt(group[i], next).is_some())
+                        && !group[i + 1..]
+                            .iter()
+                            .any(|r| next_attempt(group[i], r) == Some(true))
                 })
                 .collect()
         } else {
@@ -3684,6 +3691,27 @@ mod tests {
         let t = judge(&slowdown(), &clean, 0, &run, 0);
         assert_eq!(t.dropped_reads, 0, "{}", t.line());
         assert_eq!(t.standing, Standing::Survived, "{:?}", t.reasons());
+    }
+
+    /// 40's review (Codex): calls made at once interleave, `A/1:503,
+    /// B/1:200, A/2:200, C/1:503`: A's own retry after B's call made it
+    /// good, and only C (nothing after it) is given up.
+    #[test]
+    fn a_call_whose_own_retry_comes_after_another_call_gave_nothing_up() {
+        let list = |id, at, status| rec(id, at, "GET", "ListObjectsV2", "", status);
+        let clean: Vec<Record> = (0..3).map(|k| list(k + 1, k as i64 * 10, 200)).collect();
+        let failed = |id, at| fault(list(id, at, 503), "slowdown");
+        let run: Vec<Record> = [
+            call(failed(1, 0), "a", 1),
+            call(list(2, 5, 200), "b", 1),
+            call(list(3, 400, 200), "a", 2),
+            call(failed(4, 900), "c", 1),
+        ]
+        .into_iter()
+        .map(|r| boto(r, "standard"))
+        .collect();
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!((t.retried, t.dropped_reads), (1, 1), "{}", t.line());
     }
 
     /// 40's review: a loop that polls a key for a fixed time, its first
