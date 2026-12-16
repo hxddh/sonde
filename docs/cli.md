@@ -293,7 +293,7 @@ row is `unclear` (`unclear` in JSON) and passes: one run's timing.
 
 `check --init` writes a `sonde.toml` (or `--config`'s) this run passes: `[program]`; the waiting, commented out;
 `baseline = "auto"` (this run, when the program has none); `max-requests` and `max-errors` (the run's, or its
-baseline's, plus `tolerance` rounded up: one request of room at least), so a CI without the baseline still holds a limit; `[check.findings]`
+baseline's, plus `tolerance` rounded up: one request of room at least, but none over a baseline of 0 requests), so a CI without the baseline still holds a limit; `[check.findings]`
 (`obs.connections` counted 1). A read written back (`obs.rmw`) is never known: it fails until fixed (`notKnown`). No
 trials.
 

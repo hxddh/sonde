@@ -48,7 +48,8 @@ What breaks, and why this is a major:
 - **`sonde du` prices Intelligent-Tiering's monitoring** (on AWS) and says its objects under 128 KiB, which never tier down
   (`tieringSmall`); `obs.small` says when small objects land in INTELLIGENT_TIERING, asked for or by the bucket's
   default.
-- **`check --init -f json` says `maxErrors`**; `max-requests` is rounded up with one request of room at least.
+- **`check --init -f json` says `maxErrors`**; `max-requests` is rounded up with one request of room at least (a
+  baseline of 0 requests gets 0).
   **`verifyMissing`** says why of every run with no `verify`. **Usage errors name their next step** (`hint`).
 - **The app's Time board** has a strip of its groups (Traffic, Latency, Errors, Where) that stays at the top and jumps
   to each; a group folds by its head and stays folded. A new chart, "Which prefixes were slow or failed, and when?",
@@ -117,7 +118,7 @@ What breaks, and why this is a major:
   `retryAfterEarly`）。
 - 新增：`sonde du` 计入 Intelligent-Tiering 的监控费（AWS 上），并说出其中小于 128 KiB、永远不会降层的对象（`tieringSmall`）；小对象落在
   INTELLIGENT_TIERING（请求指定或存储桶默认）时，`obs.small` 会说出来。
-- 新增：`check --init -f json` 给出 `maxErrors`；`max-requests` 向上取整，至少留一个请求的余量。`verifyMissing` 说明每个没有
+- 新增：`check --init -f json` 给出 `maxErrors`；`max-requests` 向上取整，至少留一个请求的余量（0 个请求的基线为 0）。`verifyMissing` 说明每个没有
   `verify` 的运行的原因。用法错误都给出下一步（`hint`）。
 - 新增：应用的耗时面板顶部有一条分组栏（流量、延迟、错误、位置），始终可见，点击即跳到该组；按组标题可折叠，下次仍保持折叠。
   新图表"哪些前缀何时变慢或出错？"画出每个前缀在运行中的 p95，出错和被限流的片段加圈；饱和度图圈出存储限流之处；错误图说出集中
