@@ -468,11 +468,11 @@
         },
         "retryAfterMs": {
           "type": "integer",
-          "description": "The longest wait a failure's answer asked for in `x-amz-retry-after`, in milliseconds: sonde asks for 500 on each 503 SlowDown and 429 it answers (38.0)."
+          "description": "The longest wait a failure's answer asked for in `x-amz-retry-after` (or a store's `Retry-After`, 39.0), in milliseconds: sonde asks for 500 on each 503 SlowDown and 429 it answers (38.0)."
         },
         "retryAfterEarly": {
           "type": "integer",
-          "description": "Retries sent sooner than their answer's `x-amz-retry-after` asked, within one sender, by an SDK that waits as asked (botocore's standard and adaptive modes). Absent when none (38.0)."
+          "description": "Retries of one call sent sooner than their answer asked, within one sender, by an SDK version that waits as asked (39.0: botocore 1.44, AWS CLI 2.40, Go v2 1.48, Java v2 2.58, JS v3 3.1166, not in legacy mode; 38.0: botocore's standard and adaptive modes). Absent when none (38.0)."
         },
         "requests": {
           "type": "integer",

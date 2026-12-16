@@ -1564,6 +1564,7 @@ impl Gathered {
         for mut r in b.records {
             if let Some(k) = &mut r.key {
                 match self.keys.get(k.as_str()) {
+        "retry-after",
                     Some(same) => *k = same.clone(),
                     None => {
                         self.keys.insert(k.clone());

@@ -520,9 +520,9 @@ test("a trial reads as figures (the faults and retries, the wait, the load), and
   const why = { ...base, standing: "broke" as const, faults: 2, retried: 0, droppedWrites: 2 };
   expect(trialReasons(why)).toEqual([]);
   const said = [[{ key: "trial.why.writes", args: { n: "2", s: "s", it: "them", was: "were" } }, { key: "trial.why.exit0" }], []];
-  expect(trialReasons({ ...why, finding: { why: said } })).toEqual(["2 writes failed and were never sent again, and the program exited 0"]);
+  expect(trialReasons({ ...why, finding: { why: said } })).toEqual(["gave up on 2 failed writes, and the program exited 0"]);
   const text = [trialText(why), ...trialReasons({ ...why, finding: { why: said } })].join(" · ");
-  expect(text.match(/never sent again/g)?.length).toBe(1);
+  expect(text.match(/gave up on/g)?.length).toBe(1);
   // too few waits to tell jitter from step: neither is said
   const { jitter: _, ...unsaid } = base;
   expect(trialText({ ...unsaid, standing: "survived", faults: 2, retried: 2, backoffMs: [100, 150, 200], requests: 64 })).toBe(nb("2 faults, all retried · after 100 ms to 200 ms"));

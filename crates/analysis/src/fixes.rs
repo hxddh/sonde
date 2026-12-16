@@ -117,25 +117,27 @@ pub fn retries_on(sdk: &str) -> Option<&'static str> {
     })
 }
 
-/// The SDK's own setting that allows more attempts than the standard
-/// mode's 3, by language: what a trial advises when each failed request was
-/// given up after the same number of attempts (`slowdown:3` against the
-/// default). The one place the attempts are what to change.
-pub fn more_attempts(sdk: &str) -> Option<&'static str> {
+/// The SDK's own setting that allows `n` attempts in standard mode, by
+/// language: what a trial advises when each failed request was given up
+/// after the same number of attempts (`slowdown:3` against the default),
+/// `n` more than it saw. The one place the attempts are what to change.
+/// botocore's `max_attempts` counts retries alone: `total_max_attempts` is
+/// the attempts.
+pub fn more_attempts(sdk: &str, n: u32) -> Option<String> {
     Some(match sdk {
-        "python" => {
-            "boto3.client(\"s3\", config=Config(retries={\"mode\": \"standard\", \"max_attempts\": 5}))"
-        }
-        "java" => {
-            "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(AwsRetryStrategy.standardRetryStrategy().toBuilder().maxAttempts(5).build())).build()"
-        }
-        "go" => {
-            "config.LoadDefaultConfig(ctx, config.WithRetryMode(aws.RetryModeStandard), config.WithRetryMaxAttempts(5))"
-        }
-        "js" => "new S3Client({ retryMode: \"standard\", maxAttempts: 5 })",
-        RUST_AWS => {
-            "aws_config::defaults(BehaviorVersion::latest()).retry_config(RetryConfig::standard().with_max_attempts(5)).load().await"
-        }
+        "python" => format!(
+            "boto3.client(\"s3\", config=Config(retries={{\"mode\": \"standard\", \"total_max_attempts\": {n}}}))"
+        ),
+        "java" => format!(
+            "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(AwsRetryStrategy.standardRetryStrategy().toBuilder().maxAttempts({n}).build())).build()"
+        ),
+        "go" => format!(
+            "config.LoadDefaultConfig(ctx, config.WithRetryMode(aws.RetryModeStandard), config.WithRetryMaxAttempts({n}))"
+        ),
+        "js" => format!("new S3Client({{ retryMode: \"standard\", maxAttempts: {n} }})"),
+        RUST_AWS => format!(
+            "aws_config::defaults(BehaviorVersion::latest()).retry_config(RetryConfig::standard().with_max_attempts({n})).load().await"
+        ),
         _ => return None,
     })
 }
@@ -2388,7 +2390,7 @@ mod tests {
             let on = retries_on(lang).unwrap();
             assert!(on.to_ascii_lowercase().contains("standard"), "{on}");
             assert!(!on.contains('5'), "{on}");
-            assert!(more_attempts(lang).unwrap().contains('5'), "{lang}");
+            assert!(more_attempts(lang, 5).unwrap().contains('5'), "{lang}");
         }
         // every finding with code for the four SDKs has it for Rust's too
         for s in catalogue().iter().filter(|s| s.fix.sdk == "go") {
@@ -2407,6 +2409,9 @@ mod tests {
         // an SDK with no fix in its language, or none detected: none shown
         assert_eq!(pick(Some("aws-sdk-cpp 1.11")), None);
         assert_eq!(pick(None), None);
+        // the Python SDK v4 is configured unlike boto3: no boto3 code for it
+        assert_eq!(pick(Some("aws-sdk-python 0.14")), None);
+        assert_eq!(language("aws-sdk-python 0.14"), None);
         // the AWS CLI is botocore underneath, and no Python a user writes:
         // boto3's code is no fix for it (D-258)
         assert_eq!(pick(Some("aws-cli 2.15")), None);

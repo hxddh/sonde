@@ -751,7 +751,7 @@ async fn a_program_that_never_retries_and_writes_a_key_twice_did_not_survive() {
     assert_eq!(o.code, Some(1), "{}", o.stderr);
     // what broke is a finding: why, and the request it turned on
     assert!(
-        o.stderr.contains("! broke under slowdown: gave up on 1 failed read without sending it again; 1 write failed and was never sent again, and the program exited 0 (at GetObject data/job)"),
+        o.stderr.contains("! broke under slowdown: gave up on 1 failed read; gave up on 1 failed write, and the program exited 0 (at GetObject data/job)"),
         "{}",
         o.stderr
     );
@@ -1953,7 +1953,7 @@ async fn what_the_store_itself_refuses_in_the_clean_run_is_not_held_against_the_
     let t = trial(&all, "slowdown");
     assert_eq!(t["standing"], "survived", "{t:#}");
     assert_eq!(t["droppedWrites"], 0, "{t:#}");
-    assert!(!o.stderr.contains("never sent again"), "{}", o.stderr);
+    assert!(!o.stderr.contains("gave up on"), "{}", o.stderr);
 }
 
 #[tokio::test(flavor = "multi_thread")]

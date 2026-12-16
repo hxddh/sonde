@@ -138,7 +138,7 @@ repeatable; duplicates run once.
 | **read again later** | failed polled reads answered later |
 | **after … to …** | shortest and longest wait from failure to retry, single sender only. *Jittered* / *in step* compared among waits before the same attempt number (1 s, 2 s, 4 s is in step); needs four waits; under 50 ms: *too short to tell jitter* |
 | **(standard retry mode)** | the mode the SDK's user agent says (`cfg/retry-mode#…`); JSON `retryMode` |
-| **N retries sent sooner than the 500 ms the store asked for** | each 503 SlowDown and 429 sonde answers carries `x-amz-retry-after: 500`; retries within one sender that waited less, of an SDK that waits as asked (botocore's standard and adaptive modes; Go v2, JS v3 and Java v2 do not, and are not said). Said, not held against the program; JSON `retryAfterMs`, `retryAfterEarly` |
+| **N retries sent sooner than the 500 ms the store asked for** | each 503 SlowDown and 429 sonde answers carries `x-amz-retry-after: 500` (a store's own `Retry-After`, in seconds, is read too); retries of one call within one sender that waited less, of an SDK version that waits as asked: botocore 1.44.0, AWS CLI 2.40.0, Go v2 1.48.0, Java v2 2.58.0 and JS v3 3.1166.0 (not in legacy mode), and the Python SDK v4 ([Go](https://github.com/aws/aws-sdk-go-v2/issues/3416), [JS](https://github.com/aws/aws-sdk-js-v3/issues/8037), [Java](https://github.com/aws/aws-sdk-java-v2/discussions/6984), [CLI](https://github.com/aws/aws-cli/discussions/10329), [boto3](https://github.com/boto/boto3/discussions/4789)); of `Retry-After`, JS v3 alone. Rust's agent does not say its behaviour version: not said. Said, not held against the program; JSON `retryAfterMs`, `retryAfterEarly` |
 | **none a retry is owed for** | non-retryable fault, or no clean-run answer; the verdict is the exit's and state's |
 | **N delayed · took … (the clean run …)** | `slow`: wall time against the clean run's |
 | **× the requests** | against the clean run |
@@ -196,7 +196,8 @@ It says:
 - the fix for the SDK that sent it (boto3, AWS SDKs for Java, Go v2, JavaScript v3): its retry setting, standard mode
   named; when the first failures were sent again and nearly none after them, the SDK's retry quota ran out (500
   tokens a client) and the fix is fewer calls failing at once or adaptive mode, not more attempts; when each was given
-  up after the same number of attempts, more attempts (JSON `retriesStopped`: `off`, `quota`, `attempts`); for skew,
+  up after the same number of attempts (each call's own, as the SDK numbers them), twice as many, at least 5, in
+  standard mode (JSON `retriesStopped`: `off`, `quota`, `attempts`); for skew,
   re-sign using the answer's `Date`; for a stall, a per-attempt timeout; for a cut body, read it to its end; for a
   stale listing, keep the written keys or list again; else the rule itself.
 
@@ -206,7 +207,7 @@ No saving: what a fault costs is not a run's figure. The verdict's own line is i
   broke     slowdown       2 faults, 0 retried
 
 The program broke under 1 of 1.
-! broke under slowdown: 1 write failed and was never sent again, and the program exited 0 (at PutObject scratch/etl-slowdown/state)
+! broke under slowdown: gave up on 1 failed write, and the program exited 0 (at PutObject scratch/etl-slowdown/state)
     at etl.py:12 save (1 request)
     fix for boto3:
       # boto3 1.43 did not send it again: turn its retries on, in standard mode (…)
