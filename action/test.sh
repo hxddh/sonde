@@ -299,6 +299,18 @@ SONDE_RUN="python3 etl.py" SONDE_RUN_ARGS="--trial" FAKE_RUN_EXIT=1 FAKE_SHOW_OU
 is "show's JSON as it prints it, a trial in it" "$(output exit)" 0
 SONDE_RUN="python3 etl.py" FAKE_RUN_EXIT=1 FAKE_SHOW_OUT='{"command":"echo \"trials\":[{","trials":null}' step record >/dev/null
 is "a command that spells a trial is none" "$(output exit)" 1
+# 70 of sonde's own (requests not written: the run incomplete, its program's exit 0) is not the program's
+SONDE_RUN="python3 etl.py" FAKE_RUN_EXIT=70 FAKE_SHOW_OUT="$(printf '{\n  "run": {\n    "incomplete": true,\n    "exitCode": 0\n  }\n}')" step record >/dev/null
+is "sonde's 70 is not the program's exit" "$(output exit)" 0
+is "it is said: requests lost" "$(output lost)" true
+SONDE_RUN="python3 etl.py" FAKE_RUN_EXIT=70 FAKE_SHOW_OUT='{"run":{"exitCode":70}}' step record >/dev/null
+is "the program's own 70 is its exit" "$(output exit)" 70
+is "and no request was lost" "$(output lost)" ""
+SONDE_RUN="python3 etl.py" FAKE_RUN_EXIT=70 FAKE_SHOW_OUT='{"run":{"incomplete":true,"exitCode":70}}' step record >/dev/null
+is "the program's 70, its run incomplete: still its exit" "$(output exit)" 70
+SONDE_RUN="python3 etl.py" FAKE_RUN_EXIT=70 FAKE_SHOW_OUT='{"run":{"command":"echo \"incomplete\":true \"exitCode\":0,","exitCode":70}}' step record >/dev/null
+is "a command that spells it is not sonde's 70" "$(output exit)" 70
+is "the Keep step keeps no run sonde lost requests of" "$(grep -c "steps.record.outputs.exit == '0' && steps.record.outputs.lost != 'true'" "$here/../action.yml")" 1
 is "and jq is never called" "$(cat "$t/jq.log" 2>/dev/null)" ""
 # a plain command is run itself, so sonde sets up what it knows (a container's network, a JVM engine's endpoint)
 SONDE_RUN="docker run --rm 'amazon/aws-cli' s3 ls" step record >/dev/null
@@ -383,6 +395,11 @@ SONDE_BASELINE="" step check >/dev/null
 is "no baseline found: none passed, so sonde.toml's applies" "$(grep -c -- --baseline "$t/sonde.check")" 0
 FAKE_CHECK=1 step check >/dev/null
 is "a check that failed" "$(output passed)" false
+is "is not unclear" "$(output unclear)" ""
+# an incomplete run that would pass: unclear (5), not passed, and not the step's failure
+FAKE_CHECK=5 step check >/dev/null
+is "an unclear check (an incomplete run) did not pass" "$(output passed)" false
+is "it is unclear" "$(output unclear)" true
 if FAKE_CHECK=64 step check >/dev/null; then is "a check that could not run fails the step" 0 1; fi
 # a first run: no baseline kept yet (auto) and no limit, nothing to check
 nothing='{"error": {"code": "nothing-to-check", "message": "nothing checked", "hint": "sonde check --init"}}'
@@ -466,6 +483,10 @@ is "check is not asked for markdown" "$([ -f "$t/sonde.check" ] && echo asked ||
 GITHUB_STEP_SUMMARY="$t/summary2" FAKE_CHECK=64 step comment >"$t/said"
 is "a check that could not run: no comment" "$(output url)" ""
 is "said" "$(grep -c '^::warning title=sonde::no comment: sonde check could not check the run (exit 64)' "$t/said")" 1
+# an unclear check (5: the run incomplete) still has its comment, which says so
+FAKE_CHECK=5 step comment >"$t/said"
+is "an unclear check: its comment is written" "$(output url)" "https://github.test/repos/o/r/issues/7/comments"
+is "with no warning" "$(grep -c '^::warning' "$t/said")" 0
 # the fix and the command that sees it work, folded, reach the pull request as
 # sonde wrote them: fences, backticks, `$` and the line breaks kept
 cat >"$t/check.md" <<'MD'
@@ -496,6 +517,15 @@ is "the summary has them too" "$(grep -c '<details><summary>The fix' "$t/summary
 SONDE_EXIT=0 SONDE_PASSED=true step verdict
 if SONDE_EXIT=3 step verdict >/dev/null; then is "a program that failed fails it" 0 1; fi
 if SONDE_EXIT=0 SONDE_PASSED=false step verdict >/dev/null; then is "a check that failed fails it" 0 1; fi
+SONDE_EXIT=0 SONDE_PASSED=false SONDE_UNCLEAR=true step verdict >"$t/said" || true
+is "an unclear check fails it, said unclear" "$(grep -c '^::error title=sonde::the check is unclear: the run is incomplete' "$t/said")" 1
+SONDE_EXIT=0 SONDE_PASSED=false SONDE_UNCLEAR=true SONDE_FAIL=false step verdict >/dev/null
+echo "ok   fail: false lets an unclear check pass, as a failed one"
+SONDE_EXIT=0 SONDE_LOST=true SONDE_PASSED=false SONDE_UNCLEAR=true SONDE_FAIL=false step verdict >"$t/said" || true
+is "sonde's own failure fails it, fail: false or not" "$(grep -c '^::error title=sonde::sonde failed as it recorded the run (exit 70)' "$t/said")" 1
+is "not said as the program's" "$(grep -c 'the program exited 70' "$t/said")" 0
+# shellcheck disable=SC2016 # (the workflow's expressions, as action.yml has them)
+is "the Verdict step is told both" "$(grep -c -F -e 'SONDE_LOST: ${{ steps.record.outputs.lost }}' -e 'SONDE_UNCLEAR: ${{ steps.check.outputs.unclear }}' "$here/../action.yml")" 2
 SONDE_EXIT=0 SONDE_PASSED=false SONDE_FAIL=false step verdict >/dev/null
 echo "ok   fail: false lets a failed check pass"
 
