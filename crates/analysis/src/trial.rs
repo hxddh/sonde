@@ -3631,7 +3631,13 @@ mod tests {
         // got two lists of its three: given up, not survived ("4 retried,
         // 1 read again later"); c2's third attempt is the SDK's retry
         assert_eq!(
-            (t.faults, t.retried, t.read_again, t.dropped_reads, t.attempts),
+            (
+                t.faults,
+                t.retried,
+                t.read_again,
+                t.dropped_reads,
+                t.attempts
+            ),
             (5, 4, 0, 1, 3),
             "{}",
             t.line()
