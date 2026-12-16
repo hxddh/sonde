@@ -798,6 +798,22 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
     let tl = Timeline::from_origin(records, origin_us);
     let start_ms = tl.map_or(0.0, |t| t.start_ms);
     let bins = tl.map_or(0, |t| t.bins);
+/// [`signals`] of a run as its header has it: one whose times are to the
+/// second (an imported log's) says no figure of how many were in flight at
+/// once, where the page and the app would read "up to N at once".
+pub fn of_run(
+    records: &[Record],
+    prices: &RequestPrices,
+    header: &crate::run::RunHeader,
+) -> Signals {
+    let mut s = signals(records, prices);
+    if header.whole_seconds {
+        s.in_flight.value = None;
+        s.in_flight.mean = None;
+    }
+    s
+}
+
     let bin_ms = tl.map_or(1.0, |t| t.bin_ms);
     let bin_s = bin_ms / 1000.0;
     let t0 = tl.map_or(0, |t| t.t0_us);
@@ -1671,6 +1687,19 @@ mod tests {
         assert_eq!((s.errors.failed_ms, s.listing.clone()), (None, None));
         assert!(s.errors.transport_causes.is_empty());
         let v = serde_json::to_value(&s).unwrap();
+    /// 39.0: an imported log's times are to the second; the page and the
+    /// app read its signals, and said "up to 2 at once" of it.
+    #[test]
+    fn a_run_timed_to_the_second_says_nothing_of_how_many_at_once() {
+        let rs = [get(1, 0, "k", 200), get(2, 0, "j", 200)];
+        let mut header = crate::run::RunHeader::new("aws", "", "", None);
+        let prices = RequestPrices::default();
+        assert_eq!(of_run(&rs, &prices, &header).in_flight.value, Some(2.0));
+        header.whole_seconds = true;
+        let s = of_run(&rs, &prices, &header);
+        assert_eq!((s.in_flight.value, s.in_flight.mean), (None, None));
+    }
+
         assert!(v["errors"].get("failedMs").is_none() && v.get("listing").is_none());
         // two at once for 5 ms: one each, on average
         assert_eq!(s.in_flight.mean, Some(1.0));

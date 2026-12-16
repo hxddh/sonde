@@ -300,7 +300,7 @@ impl Analysis {
         // (one after another: what each lets go the next uses, where threads
         // would each keep what they let go, a third more memory at a million)
         let summary = crate::summary::summarize_run(records, header);
-        let signals = crate::signals::signals(records, prices);
+        let signals = crate::signals::of_run(records, prices, header);
         let profile = crate::profile::profile(records, prices);
         let episodes = episodes(records);
         let mut observations = observations_of(header, records, &episodes);

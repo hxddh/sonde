@@ -315,7 +315,10 @@ pub fn write_run_json(
             .map(|(_, n, _, _)| n)
             .collect::<Vec<_>>(),
     )?;
-    w.field("signals", &crate::signals::signals(&s.records, prices))?;
+    w.field(
+        "signals",
+        &crate::signals::of_run(&s.records, prices, &s.header),
+    )?;
     w.field("summary", &summary)?;
     w.field("time", &time)?;
     w.field("version", &2)?;

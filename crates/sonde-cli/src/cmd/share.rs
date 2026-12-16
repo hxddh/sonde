@@ -179,7 +179,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
                     sonde_analysis::program::key_of(&run.header).as_deref(),
                 );
             let signals = |x: &sonde_analysis::run::RunFile| {
-                sonde_analysis::signals::signals(&x.records, &prices)
+                sonde_analysis::signals::of_run(&x.records, &prices, &x.header)
             };
             let profile = |x: &sonde_analysis::run::RunFile| {
                 sonde_analysis::profile::profile(&x.records, &prices)
