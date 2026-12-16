@@ -398,7 +398,14 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
                         .entry(r.program.clone().or_else(|| r.command.clone()))
                         .or_default();
                     let past = *n >= *keep;
-                    *n += usize::from(!r.incomplete && r.exit.unwrap_or(0) == 0 && r.requests > 0);
+                    // (one still being recorded is not whole yet either: where
+                    // locks are not kept, Windows, that is any written today)
+                    *n += usize::from(
+                        !r.incomplete
+                            && r.exit.unwrap_or(0) == 0
+                            && r.requests > 0
+                            && !being_recorded(&r.path),
+                    );
                     past
                 })
                 .filter(|r| !baselines.contains(&r.name) && !being_recorded(&r.path))

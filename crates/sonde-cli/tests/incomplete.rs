@@ -346,7 +346,11 @@ fn prune_keeps_n_of_each_program_by_when_written_and_takes_their_pages() {
     let page = t
         .path()
         .join("data/shared")
-        .join(format!("a1-{:08x}.html", fnv(&runs.join("a1.sonde"))));
+        // (the path as sonde lists it: one separator, as Windows has it)
+        .join(format!(
+            "a1-{:08x}.html",
+            fnv(&t.path().join("data").join("runs").join("a1.sonde"))
+        ));
     std::fs::create_dir_all(page.parent().unwrap()).unwrap();
     std::fs::write(&page, "<html>").unwrap();
     let o = sonde(t.path(), &["runs", "prune", "--keep", "1", "--yes"]);
