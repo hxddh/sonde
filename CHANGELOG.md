@@ -2,6 +2,180 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [39.0.0] - 2026-12-17
+
+What sonde says made true, loops that close, and a simpler CLI. A run that did not end whole is said incomplete and
+never judged or kept as a baseline; one sonde was killed in is recovered, and its program ends with sonde.
+`obs.pool` no longer flips on identical runs and says when the store, not the pool, is the limit; trials count a
+read's attempts by its call and hold early retries only against SDKs that wait. The CLI has fewer flags: one
+`--trial`, one way to name the run before, no plan ids, one `[check.findings]` table. The app says why a run, an
+endpoint test, buckets, a file or the config failed, and what to do next; its charts count what they say. A major:
+[contract](docs/contract.md#breaks).
+
+### Changed
+
+What breaks, and why this is a major:
+
+- **`run --fault S` is `run --trial=S[,…]`**; `--trial` alone tries the scenarios chosen (or `sonde.toml`'s).
+  `verify` and a trial's `next:` write it so.
+- **`share B RUN`** replaces `share --baseline B RUN`: the run before is the first of two (a run, `auto` or an https
+  URL), as `check --baseline` takes it. The Action passes it so.
+- **`[check] expect = { "id" = "why" }` is `[check.findings]`'s `"id" = "why"`**: a count is a finding known, a reason
+  one kept on purpose. The old key is refused (64), naming the new table; a table of reasons alone holds no other
+  finding, as `expect` alone did. The app's "Copy as expected" copies the new line.
+- **`bucket abort-uploads --older-than-days N` is `--days N`**, as `lifecycle` has it; `--plan ID` is gone from both
+  (`--yes` confirms the same command's latest dry run, as before).
+- **An incomplete run** (sonde killed as it recorded, or requests not written) is never a baseline (`--set-baseline`
+  refuses it, 64; `baseline auto` passes over it), never the run another is compared with, and its verdict is
+  `unclear`. **A full disk during `run`** exits 70 (unless the program failed), saying how many requests were lost.
+- **`runs prune --keep N` keeps each program's newest N** by when the file was written (38.0 kept N in all, an import
+  by its log's time, so fresh imports went); an incomplete run counts for none; the app's shared page goes with its run.
+- **`share` refuses a run past what a browser opens** (~180 MB of its document, some 100k boto3 requests): exit 70,
+  nothing written, send the `.sonde` file. 38.0 wrote a page that would not open.
+- **A HAR or gzip cut short is bad data** (65, was 64), as a CloudTrail file is. **`show --by -f json`'s `p50Ms`,
+  `p95Ms`, `p99Ms` are null** (text "—") for an untimed run (CloudTrail), not 0.
+- **`run --verdict`**: `obs.pool` new or fixed is neither worse nor better (the time says whether a larger pool
+  worked). **`endpoints test -f json`** asks STS nothing once the test failed (`identityNote` null).
+- **Exit codes are written once** ([cli.md](docs/cli.md#exit-codes)): 5 is `unclear` and 6 "the program failed" in
+  help, docs, agents.md and SKILL.md alike. No code's meaning changed.
+
+### Added
+
+- **A killed run is recovered**: `show FILE` or `sonde runs` puts a `run -o FILE` killed before its file was in place
+  there, incomplete. The program sonde started ends when sonde does, even on SIGKILL. `show` says `· incomplete`,
+  `runs` says it in the exit column; `run.incomplete`, `since.incomplete`, `runs[].incomplete`.
+- **`obs.pool` is judged against the program's run before** (`run.poolBefore`): once more at once did not help, runs
+  that cannot tell are held there; a larger pool that made the run no faster is said to be the store's limit, and
+  no larger one is offered (38.0 took DuckDB from 4 to 128 at once with the time flat).
+- **`endpoints test -f json` says what failed** (`failure`: `credentials`, `unreachable`, `keysRefused`, `other`); the
+  app says the four with their own next step, and tests a new or edited endpoint as it is saved.
+- **An imported log's requests given up on `ExpiredToken`** say to upgrade an SDK older than the one that refreshes
+  credentials itself (Java 2.61, boto3 1.45, Go v2 1.50, JS 3.1190, CLI 2.44), else that they came expired.
+- **`show`, `share` and `check` with no run named** take the newest import when the folder recorded none (was 64);
+  `show` says which run it took on stderr, as `check` does.
+- **The AWS SDK for Python v4** is a known SDK. sonde's own S3 client waits as `x-amz-retry-after` asks; a store's
+  own `Retry-After` (Ceph 21.2's rate limits) is read. `show`/`check -f json` give `verifyArgv`, `verify` as words to
+  run with no shell. A program using DuckDB that failed or sent nothing through sonde is told DuckDB ignores
+  `AWS_ENDPOINT_URL`.
+- **The app's charts**: requests in flight are a band of their own under the bars, with their own scale; the median
+  over time is a point every 5 requests or more, with the program's run before dashed; retries are drawn as their
+  amplification (×1 up), and the burst the sentence names is marked there and on the timeline; Flows' prefixes are
+  numbered as its note lists them; two runs compared mark each run's failures.
+
+### Removed
+
+- **CLI**: `run --fault`, `share --baseline`, `bucket … --plan`, `abort-uploads --older-than-days`, `[check] expect`
+  (each above); `run`'s own keys-refused line (the limit says it); in text, the provisional prediction line (JSON
+  keeps it) and lines that said a thing twice ("its own work", "replayed without them", `check`'s budget and
+  baseline rows of one figure, now one row).
+- **The app**: File › Search (⌘K and the toolbar's field stay); Find where nothing is open; Endpoints' "Import from
+  AWS profiles…" while there are none; the Record form's own policy (a recording takes the `[record] policy` of the
+  command bar's folder, as a program run there does).
+
+### Fixed
+
+- **What a run says is true**: "sonde could not reach URL" only when the store was not reached (not when the program
+  hung up mid-upload, recorded now with the bytes that arrived); no "every request failed (0)"; `obs.pool` says how
+  many requests were at once, not "a pool of 32"; DuckDB's fix never sets `async_threads` below its default nor
+  `read_ahead_depth = -1`; a run timed to the second says no "up to N at once".
+- **The plan ranks by time on the demo store too**; a finding with no fix and no place in the code ranks after one
+  with either.
+- **Trials count a read's attempts by its call** (`amz-sdk-request`): three GETs given up after 3 attempts are "gave
+  up on 3 failed reads", and the advice is more attempts (twice those seen, at least 5; boto3's
+  `total_max_attempts`), not "turn its retries on" to standard mode. Early retries are held only against SDK
+  versions that wait as `x-amz-retry-after` asks (botocore 1.44, CLI 2.40, Go v2 1.48, Java v2 2.58, JS v3 3.1166,
+  Python v4).
+- **Fixes**: small files written as one JSONL take their reads with them and get a verdict (38.0: "workload changed",
+  exit 5); the polled-key fix waits until the program's own deadline, not 10 minutes.
+- **Imports**: an access log with a note or blank lines above it, or cut mid-line, is read; an imported log's
+  requester is shared with its user agent (an access log of a million requests in about half the memory).
+- **Hints**: every example and hint says `-e demo`; the demo store answers `?default-storage-class` and NoSuchBucket
+  names its buckets; a trial's `next:` keeps `--name`; `check` with nothing to check once a baseline is set points to
+  `--baseline auto`; a run's file that cannot be written names its path; `bucket` writes as `run` and `show` do;
+  `runs prune --yes` drops the deleted runs' typed commands at once.
+- **The app says why, and what next**: a config.toml that does not load (not a first launch: Reveal file, Reload); a
+  run whose every request failed is headed by why, as the CLI says it (38.0: "Limited by your program's own work");
+  a program that exits before its first request shows its exit and last lines; buckets that cannot be listed say why
+  in the place; a dropped file opens as File › Open does, with its reason. A run keeps its command as typed
+  (`>&2`, not `> & 2`). The Sizes chart counts bodies as bodies; a chart's sentence is never cut. Split handles show
+  the keyboard; the Welcome's demo has the focus at launch; status dots read "answered" or "not found"; Settings ›
+  Files shows Windows paths in their own form.
+- **CI**: the app's Linux tests' longest part is shorter (the layout's least sizes beside the desktop tests) and no
+  UI job builds its crates twice; Windows' tour runs on 1920×1080 and the tour settles by layout. Dependabot's #86,
+  #96, #97, #98, #99 and nine Rust patch releases.
+
+### 中文
+
+让 sonde 说的话属实，让闭环走通，让 CLI 更简单。没有完整结束的运行标为不完整，不作判定，也不当基线；录制时 sonde 被杀的运行
+可以找回，它启动的程序随 sonde 一起结束。`obs.pool` 在相同的运行之间不再时有时无，并会指出瓶颈是存储而非连接池；试验按调用
+计算一次读取的尝试，只对会等待的 SDK 追究提前重试。CLI 的参数更少：一个 `--trial`，指明上一次运行只有一种写法，没有计划 id，
+`[check.findings]` 一张表。应用会说明运行、端点测试、桶、文件或配置为何失败及下一步；图表所数即所说。这是一个大版本：
+[契约](docs/contract.md#breaks)。
+
+- 变更（不兼容）：`run --fault S` 改为 `run --trial=S[,…]`；单独的 `--trial` 试验选出的（或 `sonde.toml` 中的）场景。`verify` 与
+  试验的 `next:` 也这样写。
+- 变更（不兼容）：`share B RUN` 取代 `share --baseline B RUN`：上一次运行是两个参数中的第一个（运行、`auto` 或 https URL），与
+  `check --baseline` 相同。Action 随之更新。
+- 变更（不兼容）：`[check] expect = { "id" = "原因" }` 并入 `[check.findings]`，写作 `"id" = "原因"`：数字是已知的发现，原因是有意
+  保留。旧键被拒绝（64）并指出新表；只含原因的表不约束其他发现，与原先只有 `expect` 时相同。应用的"复制为预期"复制新写法。
+- 变更（不兼容）：`bucket abort-uploads --older-than-days N` 改为 `--days N`（与 `lifecycle` 一致）；两者都去掉 `--plan ID`
+  （`--yes` 仍确认同一命令最近一次预演）。
+- 变更（不兼容）：不完整的运行（录制时 sonde 被杀，或请求没写下）永不作基线（`--set-baseline` 拒绝，64；`baseline auto` 跳过），
+  不作别的运行的比较对象，判定为 `unclear`。`run` 时磁盘满：退出码 70（程序自己失败时除外），并说出丢了多少请求。
+- 变更（不兼容）：`runs prune --keep N` 按文件写下的时间为每个程序各留最新 N 个（38.0 总共留 N 个，导入按日志时间排，刚导入的
+  会被删）；不完整的运行不占名额；应用的分享页随运行一起删除。
+- 变更（不兼容）：`share` 拒绝超出浏览器可打开大小的运行（文档约 180 MB，约 10 万个 boto3 请求）：退出码 70，不写文件，提示发送
+  `.sonde` 文件。38.0 会写出打不开的页面。
+- 变更（不兼容）：被截断的 HAR 或 gzip 视为数据损坏（65，原为 64），与 CloudTrail 一致。没有计时的运行（CloudTrail），
+  `show --by -f json` 的 `p50Ms`、`p95Ms`、`p99Ms` 为 null（文本为"—"），而非 0。
+- 变更（不兼容）：`run --verdict` 把 `obs.pool` 的新增或修复视为既不变差也不变好（更大的连接池有没有用由时间说明）。
+  `endpoints test -f json` 测试失败后不再询问 STS（`identityNote` 为 null）。
+- 变更：退出码只在 [cli.md](docs/cli.md#exit-codes) 写一次：帮助、文档、agents.md 和 SKILL.md 中 5 一律是 `unclear`，6 一律是
+  "程序失败"。各码含义不变。
+- 新增：被杀的运行可找回：`run -o FILE` 在文件就位前被杀，下次 `show FILE` 或 `sonde runs` 会把它放到原位，标为不完整。sonde 结束
+  （哪怕 SIGKILL）时，它启动的程序也随之结束。`show` 标 `· incomplete`，`runs` 在退出码一栏标出；JSON 有 `run.incomplete`、
+  `since.incomplete`、`runs[].incomplete`。
+- 新增：`obs.pool` 对照程序的上一次运行来判断（`run.poolBefore`）：一旦同时多发无济于事，之后看不出的运行保持这一结论；更大的
+  连接池没有让运行更快时，说明瓶颈在存储，不再建议更大的连接池（38.0 让 DuckDB 从同时 4 个一路加到 128，时间纹丝不动）。
+- 新增：`endpoints test -f json` 说明失败的是什么（`failure`：`credentials`、`unreachable`、`keysRefused`、`other`）；应用对这四种
+  情况各给下一步，并在保存新建或编辑的端点时测试它。
+- 新增：导入日志中因 `ExpiredToken` 被放弃的请求会说明：SDK 早于能自行刷新凭证的版本（Java 2.61、boto3 1.45、Go v2 1.50、
+  JS 3.1190、CLI 2.44）就升级，否则提示凭证来时已过期。
+- 新增：不指定运行时，`show`、`share`、`check` 在本目录没有录制过运行时取最新的导入（原为 64）；`show` 在 stderr 说明取的是
+  哪个运行，与 `check` 一致。
+- 新增：识别 AWS SDK for Python v4。sonde 自己的 S3 客户端按 `x-amz-retry-after` 等待；也读取存储自己的 `Retry-After`（Ceph 21.2
+  的限流）。`show`/`check -f json` 给出 `verifyArgv`：`verify` 拆成参数，不经 shell 运行。用 DuckDB 的程序失败或没有请求经过
+  sonde 时，提示 DuckDB 不读 `AWS_ENDPOINT_URL`。
+- 新增（应用的图表）：并发中的请求是柱子下方单独的一条带，有自己的刻度；中位数随时间每点至少 5 个请求，并以虚线画出程序上一次
+  运行的；重发画成放大倍数（自 ×1 起），句中所说的失败集中时段在该图和时间线上标出；流向图的前缀按图下说明编号；两次运行对比时
+  标出各自的失败。
+- 删去（CLI）：`run --fault`、`share --baseline`、`bucket … --plan`、`abort-uploads --older-than-days`、`[check] expect`（见上）；
+  `sonde run` 单独的"密钥被拒"一行（由限制说明给出）；文本中临时的预测一行（JSON 保留），以及重复的行（"its own work"、
+  "replayed without them"、`check` 中预算与基线限定同一数值的两行，现合为一行）。
+- 删去（应用）：文件 › 搜索（⌘K 和工具栏的搜索框仍在）；未打开任何内容时的"查找"；没有 AWS 配置文件时端点页的"从 AWS 配置文件
+  导入…"；"录制"表单自己的策略选项（录制采用命令栏所在文件夹的 `[record] policy`，与在那里运行的程序相同）。
+- 修复：运行所说属实："sonde could not reach URL"只在确实没连上存储时才说（程序上传中途挂断时不说，并按实际到达的字节记录）；
+  不再说"every request failed (0)"；`obs.pool` 说同时有多少请求，而不是"32 个连接的连接池"；DuckDB 的修复不再把 `async_threads`
+  设得低于默认，也不再写 `read_ahead_depth = -1`；时间只到秒的运行不再说"最多同时 N 个"。
+- 修复：在 demo 存储上计划同样按时间排序；没有修复也没有代码位置的发现排在有其一的发现之后。
+- 修复：试验按调用（`amz-sdk-request`）计算一次读取的尝试：三个尝试 3 次后放弃的 GET 是"放弃了 3 次失败的读取"，建议增加尝试
+  次数（观察到的两倍，至少 5；boto3 用 `total_max_attempts`），不再对 standard 模式说"打开重试"。提前重试只针对按
+  `x-amz-retry-after` 等待的 SDK 版本（botocore 1.44、CLI 2.40、Go v2 1.48、Java v2 2.58、JS v3 3.1166、Python v4）。
+- 修复（修复建议）：小文件合写成一个 JSONL 时，对它们的读取随修复一起消失，并有判定（38.0："工作量变了"，退出 5）；轮询键的修复
+  等到程序自己的期限，而不是 10 分钟。
+- 修复（导入）：开头有注释或空行、或从行中间截断的访问日志也能读取；导入日志的请求者与用户代理共享存放（一百万请求的访问日志
+  内存约减半）。
+- 修复（提示）：所有示例和提示都用 `-e demo`；演示存储回答 `?default-storage-class`，NoSuchBucket 说出有哪些桶；试验的 `next:`
+  保留 `--name`；设了基线后 `check` 无可检查时指向 `--baseline auto`；运行文件写不下时说出路径；`bucket` 的输出与 `run`、`show`
+  一致；`runs prune --yes` 立即删除已删运行的原始命令。
+- 修复（应用说明原因和下一步）：无法加载的 config.toml（不再像首次启动：显示文件、重新加载）；所有请求都失败的运行以原因为标题，
+  与 CLI 一致（38.0："受限于程序自身的工作"）；程序在第一个请求前就退出时，显示退出码和最后几行输出；列不出桶时在主区域说明
+  原因；拖入的文件与"文件 › 打开"一样打开并给出原因。运行保存输入时的命令（`>&2`，不是 `> & 2`）。大小图把正文按正文计数；
+  图表说明句不再截断。分隔条在键盘聚焦时可见；启动时焦点在欢迎页的演示上；状态点读作"已应答"或"未找到"；设置 › 文件在 Windows
+  上以系统自己的形式显示路径。
+- 修复（CI）：应用 Linux 测试最长的部分变短（布局的最小尺寸与桌面测试并行），UI 任务不再把 crate 构建两次；Windows 的巡览在
+  1920×1080 上运行，巡览按布局稳定后再走。合入 Dependabot 的 #86、#96、#97、#98、#99 和九个 Rust 补丁版本。
+
 ## [38.0.0] - 2026-12-15
 
 Verdicts that don't flip on identical runs, loops that close from the first push, and the 2026 SDK defaults read

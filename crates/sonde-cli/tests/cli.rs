@@ -6227,7 +6227,9 @@ fn a_pool_too_small_is_in_the_plan_with_its_setting() {
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     let text = stdout(&o);
     assert!(
-        text.contains("requests queued at 16 at once, the client's most, and more at once got more done"),
+        text.contains(
+            "requests queued at 16 at once, the client's most, and more at once got more done"
+        ),
         "{text}"
     );
     assert!(text.contains("if the store keeps up"), "{text}");

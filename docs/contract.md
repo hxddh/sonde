@@ -130,6 +130,12 @@ Within a major:
     (CloudTrail).
   - A HAR or a gzip cut short is bad data (65), not a usage error (64), as a CloudTrail file is.
   - `share` refuses a run past what a page holds (about 180 MB of its document): exit 70, nothing written.
+  - An incomplete run (`run.incomplete`: sonde killed as it recorded, or requests not written) is never a baseline
+    (`--set-baseline` refuses it, 64) nor the run another is compared with; its verdict is `unclear` (5). A full disk
+    during `run` exits 70 unless the program failed.
+  - `runs prune --keep N` keeps each program's newest N by when the file was written, not the newest N in all.
+  - `run --verdict` and `since.verdict`: `obs.pool` new or fixed moves no verdict.
+  - `endpoints test -f json`: `identityNote` is null once the test failed (STS is not asked).
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

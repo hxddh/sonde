@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: hxddh/sonde@v38
+      - uses: hxddh/sonde@v39
         with:
           run: python etl.py --day 2
           run-args: --url ${{ vars.S3_URL }}
@@ -75,7 +75,7 @@ secret is written `…`, to replace (the app's Copy CI step alike).
 | `comment` | `true` | Needs `pull-requests: write`. A fork's pull request has a read-only token: no comment (a warning), the summary still has it. |
 | `redact` | `false` | Bucket and key names in the report become tokens. |
 | `fail` | `true` | |
-| `version` | the action's tag; at a branch, its own major; at a commit, its own version | `38.0.0`, `38`, `38.0` (the newest 38.0.x), `latest`, `path` ([below](#versions)). |
+| `version` | the action's tag; at a branch, its own major; at a commit, its own version | `39.0.0`, `39`, `39.0` (the newest 39.0.x), `latest`, `path` ([below](#versions)). |
 | `working-directory` | `.` | |
 | `github-token` | `github.token` | Needs `actions: read` for the baseline. |
 
@@ -83,7 +83,7 @@ Outputs: `passed` (`true`/`false`), `file` (the run's), `report-url`, `comment-u
 
 ### Versions
 
-Tag `@v38` installs the newest 38.x; `@v38.0.0` that release. At a branch (`@main`): the newest release of the major
+Tag `@v39` installs the newest 39.x; `@v39.0.0` that release. At a branch (`@main`): the newest release of the major
 its `Cargo.toml` says (none released yet fails the step). At a commit (`@<40-hex sha>`): the release its `Cargo.toml`
 says. `latest` is refused at a branch or a commit.
 
