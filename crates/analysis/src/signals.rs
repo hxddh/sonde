@@ -346,13 +346,18 @@ pub struct Signals {
 /// The store not reached: every request had no answer, or the first had
 /// none (no answer of the store's: a trial's fault is sonde's). One line,
 /// with why and where: `sonde could not reach URL: connection refused`.
+/// Not the program's own body cut short (it hung up mid-upload), nor an
+/// answer whose body was cut: the store was reached (39.0: both said it
+/// was not).
 pub fn unreachable(records: &[Record], url: &str) -> Option<String> {
     fn lost(r: &Record) -> Option<&str> {
+        let answered = r.status.is_some() || r.first_byte_ms.get().is_some();
         r.rare()
             .injected
             .is_none()
             .then(|| r.rare().transport_error.as_deref())
             .flatten()
+            .filter(|e| !answered && !e.starts_with(PROGRAMS_BODY))
     }
     // (every one lost has its first lost too)
     let first = records.iter().min_by_key(|r| (r.time, r.id))?;
@@ -368,6 +373,11 @@ pub fn unreachable(records: &[Record], url: &str) -> Option<String> {
         }
     ))
 }
+
+/// How sonde's proxy begins the error of a request whose own body failed
+/// (cut short, not the length it said): the program's doing, not the
+/// store's.
+const PROGRAMS_BODY: &str = "sonde could not read the request body";
 
 /// [`Signals::listing`] of `records`.
 pub fn listing(records: &[Record]) -> Option<Listing> {
@@ -1749,6 +1759,19 @@ mod tests {
         );
         // reached first: a later one lost is a failure, not the store away
         assert_eq!(unreachable(&[get(1, 0, "k", 200), lost(2, 10)], "u"), None);
+        // reached, but not whole: the program hung up mid-upload, or the
+        // store's 200 body was cut: no "could not reach" (39.0)
+        let mut hung = lost(1, 0);
+        hung.rare_mut().transport_error = Some(
+            "sonde could not read the request body: error reading a body from connection: end of file before message length reached".into(),
+        );
+        assert_eq!(unreachable(&[hung], "u"), None);
+        let mut cut = get(1, 0, "k", 200);
+        cut.first_byte_ms = Some(48.0).into();
+        cut.rare_mut().transport_error = Some(
+            "the response body was cut after 99433 bytes: error decoding response body".into(),
+        );
+        assert_eq!(unreachable(&[cut], "u"), None);
         assert_eq!(
             transport_cause("TLS handshake failed"),
             "TLS handshake failed"

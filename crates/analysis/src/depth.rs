@@ -636,7 +636,7 @@ pub fn compared_parts(
 /// Every request of the run failed: what for, as the store said it (37.0:
 /// nothing said, a program that only met NoSuchBucket had no finding and
 /// no word of why). A bucket not there is named, and on the demo store the
-/// buckets it has.
+/// buckets it has. None said when no request has a code of the store's.
 fn all_failed(records: &[Record], header: &crate::run::RunHeader) -> Vec<Phrase> {
     if records.is_empty() || !records.iter().all(|r| r.is_error()) {
         return Vec::new();
@@ -655,14 +655,20 @@ fn all_failed(records: &[Record], header: &crate::run::RunHeader) -> Vec<Phrase>
             out.push(p("limit.demoBuckets", &[]));
         }
     } else {
+        // (an answer that never came, or a 200 whose body was cut, has no
+        // code: 38.0 said "(0)" and "(200)"; why is said elsewhere)
         let mut codes: Vec<String> = records
             .iter()
-            .map(|r| code(r).unwrap_or_else(|| r.status.unwrap_or_default().to_string()))
+            .filter_map(|r| {
+                code(r).or_else(|| r.status.filter(|&s| s >= 300).map(|s| s.to_string()))
+            })
             .collect();
         codes.sort();
         codes.dedup();
         codes.truncate(3);
-        out.push(p("limit.allFailed", &[("code", codes.join(", "))]));
+        if !codes.is_empty() {
+            out.push(p("limit.allFailed", &[("code", codes.join(", "))]));
+        }
     }
     out
 }

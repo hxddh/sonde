@@ -1282,6 +1282,19 @@ fn a_run_whose_every_request_failed_says_why() {
         "{}",
         a.limit.as_ref().unwrap().text
     );
+    // no answer at all (a TLS failure, a store gone): no code to say, and
+    // never "(0)" (39.0); why is said on its own line
+    let lost: Vec<Record> = (1..=3u64)
+        .map(|i| {
+            let mut r = rec(i, i as i64 * 10, "GetObject", Some("k"), 200, 5.0);
+            r.status = None;
+            r.rare_mut().transport_error = Some("connection refused".into());
+            r
+        })
+        .collect();
+    let a = Analysis::of_records(&h, &lost, &Default::default());
+    let text = a.limit.as_ref().map_or("", |l| l.text.as_str());
+    assert!(!text.contains("every request failed"), "{text}");
 }
 
 /// Small objects stored in Intelligent-Tiering (38.0): under 128 KiB it
