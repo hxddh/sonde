@@ -11,11 +11,12 @@ import { Icon, type IconName, iconSvg, type Tint } from "./icon";
 export const textual = () => screenReaderEnabled();
 
 /** The look of every split's handle (Native Shell's ResizablePanelGroup):
- * a hairline that thickens under the pointer. */
-export const SPLIT_HANDLE = "bg-border group-hover:w-[3px] group-hover:bg-ring/60 group-active:w-[3px] group-active:bg-ring";
+ * a hairline that thickens under the pointer, and in the ring's tone with the keyboard on it (a Tab stop: 38.0 showed
+ * nothing there). */
+export const SPLIT_HANDLE = "bg-border group-hover:w-[3px] group-hover:bg-ring/60 group-active:w-[3px] group-active:bg-ring group-focus-visible:w-[3px] group-focus-visible:bg-ring";
 /** The same handle between two cards side by side: their gap parts them, so no hairline is drawn until the
- * pointer finds it. */
-export const SPLIT_GAP = "bg-transparent group-hover:w-[3px] group-hover:bg-ring/60 group-active:w-[3px] group-active:bg-ring";
+ * pointer (or the keyboard) finds it. */
+export const SPLIT_GAP = "bg-transparent group-hover:w-[3px] group-hover:bg-ring/60 group-active:w-[3px] group-active:bg-ring group-focus-visible:w-[3px] group-focus-visible:bg-ring";
 /** A shortcut as the platform writes it: "mod+shift+k" → "⇧⌘K" on macOS,
  * "Ctrl+Shift+K" elsewhere (Native Shell's keymap). */
 export function keyLabel(shortcut: string): string {
@@ -532,11 +533,11 @@ const iconTint: Record<Variant, Tint> = {
 /** The app's tooltip: a short hint, and the shortcut when there is one, on
  * the popup surface every menu and popover has (Native Shell's design guide:
  * one treatment for the popup family). It fades in and out. */
-export function Tip(props: { text: string; shortcut?: string }) {
+export function Tip(props: { text: string; shortcut?: string; /** beside its trigger, where below it would cover the next control while the keyboard rests there */ placement?: "bottom" | "right" }) {
   // (a hint of a sentence or two, how to read a chart, wraps rather than crossing the window)
   return (
     <Tooltip
-      placement="bottom"
+      placement={props.placement ?? "bottom"}
       class={`max-w-80 flex-row items-center gap-2 rounded-(--radius-sm) border border-border ${fill("bg-popover/95", "bg-popover")} px-2 py-1 ${SHADOW.popup} ${TRANSITION}`}
       style={glass}
       startingClass="opacity-0"
@@ -635,7 +636,7 @@ export function Button(props: {
 }
 
 /** A button that shows only its icon, named for screen readers, explained by its tooltip. */
-export function IconButton(props: { icon: IconName; label: string; onPress?: () => void; shortcut?: string; /** why it does nothing now, in its tooltip */ tip?: string; disabled?: boolean; selected?: boolean; tint?: Tint; testID?: string; class?: string; /** a small count at its corner (jobs running) */ badge?: string; /** at a field's end, inside it: as high as the field, no height of its own */ inField?: boolean; /** it opens a popup (a menu) */ hasPopup?: boolean; ref?: (r: ViewRef) => void }) {
+export function IconButton(props: { icon: IconName; label: string; onPress?: () => void; shortcut?: string; /** why it does nothing now, in its tooltip */ tip?: string; disabled?: boolean; selected?: boolean; tint?: Tint; testID?: string; class?: string; /** a small count at its corner (jobs running) */ badge?: string; /** at a field's end, inside it: as high as the field, no height of its own */ inField?: boolean; /** it opens a popup (a menu) */ hasPopup?: boolean; ref?: (r: ViewRef) => void; /** its tooltip's side ([`Tip`]) */ tipPlacement?: "bottom" | "right" }) {
   return (
     <BaseButton
       ref={props.ref}
@@ -645,7 +646,7 @@ export function IconButton(props: { icon: IconName; label: string; onPress?: () 
       selected={props.selected}
       hasPopup={props.hasPopup}
       accessibilityLabel={props.label}
-      tooltip={<Tip text={props.tip ?? props.label} shortcut={props.tip ? undefined : props.shortcut} />}
+      tooltip={<Tip text={props.tip ?? props.label} shortcut={props.tip ? undefined : props.shortcut} placement={props.tipPlacement} />}
       class={`${props.inField ? "-mr-2 w-7 shrink-0 self-stretch" : "size-7 rounded-(--radius)"} items-center justify-center hover:bg-muted active:bg-muted selected:${SELECTED} ${DISABLED} ${PRESS.control} ${FOCUS} ${props.class ?? ""}`}
     >
       <Icon name={props.icon} tint={props.tint ?? (props.selected ? "foreground" : "muted-foreground")} />
@@ -856,7 +857,7 @@ export function Path(props: { path: string; max?: number; class?: string; testID
 /** Something the reader should know before going on, in place: a note
  * (info), a caution (warn) or what went wrong (error); its icon, its words,
  * and at its end what can be done about it. The one banner. */
-export function Notice(props: { text: string; title?: string; tone?: "info" | "warn" | "error"; icon?: IconName; children?: JSX.Element; testID?: string; class?: string }) {
+export function Notice(props: { text: string; title?: string; tone?: "info" | "warn" | "error"; icon?: IconName; children?: JSX.Element; testID?: string; class?: string; mono?: boolean }) {
   const tone = () => props.tone ?? "info";
   const look = () => ({ info: "border-border bg-muted/60", warn: "border-warn/30 bg-warn/10", error: "border-status-server/30 bg-status-server/10" })[tone()];
   const icon = (): IconName => props.icon ?? (tone() === "info" ? "info" : "triangle-exclamation-point");
@@ -870,7 +871,8 @@ export function Notice(props: { text: string; title?: string; tone?: "info" | "w
         <If when={props.title}>
           <Text class={`${TEXT.body} font-bold`}>{props.title}</Text>
         </If>
-        <Text class={TEXT.small}>{props.text}</Text>
+        {/* (mono: a parser's marker under its span stays under it) */}
+        <Text class={props.mono ? `font-mono ${TEXT.small}` : TEXT.small}>{props.text}</Text>
       </View>
       {/* what can be done stands on the words' middle, not above them (the icon keeps to their first line) */}
       <If when={props.children}>

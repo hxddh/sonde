@@ -12,6 +12,7 @@ import { runDemo } from "../demo";
 import { endpointsMode, go, notify, openRunFile, refreshEndpoints, report } from "../store";
 import type { EndpointView } from "../types";
 import { Actions, Button, Card, Check, Heading, READING, Title, TEXT } from "../ui/kit";
+import { ConfigNotice } from "./Settings";
 
 export function Welcome() {
   const profiles = (() => {
@@ -45,6 +46,8 @@ export function Welcome() {
   return (
     <View testID="welcome" class="flex-1 items-center justify-center p-6">
       <View class={`${READING} gap-6`}>
+        {/* config.toml did not load: its endpoints are not gone, and a save is refused until it does */}
+        <ConfigNotice />
         <View class="gap-2">
           <Title page>{t("welcome.title")}</Title>
           <Text class="text-body leading-5 text-muted-foreground">{t("welcome.text")}</Text>
@@ -53,7 +56,8 @@ export function Welcome() {
           <Heading>{t("welcome.demo")}</Heading>
           <Text class="text-small leading-5 text-muted-foreground">{t("welcome.demoText")}</Text>
           <View class="flex-row">
-            <Button variant="primary" icon="play" label={t("demo.start")} onPress={demo} loading={busy()} testID="welcome-demo" />
+            {/* the keyboard starts here: the one way in, not five Tabs away (39.0) */}
+            <Button variant="primary" icon="play" label={t("demo.start")} onPress={demo} loading={busy()} testID="welcome-demo" ref={(r) => queueMicrotask(() => r.focus())} />
           </View>
         </Card>
         {/* the other ways in, for those who know what they want */}

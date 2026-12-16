@@ -407,17 +407,12 @@ export function wouldOpen(uris: string[]): { opens: number; others: number } {
 export async function openPaths(paths: string[]) {
   let last: string | null = null;
   for (const path of paths) {
-    const name = path.split(/[\\/]/).pop() ?? path;
-    if (!OPENS.test(name)) {
-      notify(t("runs.notRun", { name }), { kind: "warning" });
-      continue;
-    }
+    // read by sonde as File › Open reads it, whatever its name: one way in, and why one does not open said as Open
+    // says it (38.0: "is not a run file" for anything not named .sonde, the reason dropped)
     try {
       last = await api.runs.importPath(path);
     } catch (e) {
-      // a log or JSON that is no traffic sonde reads: said as plainly as any other file
-      if (name.toLowerCase().endsWith(".sonde")) report(e);
-      else notify(t("runs.notRun", { name }), { kind: "warning" });
+      report(e);
     }
   }
   if (!last) return;

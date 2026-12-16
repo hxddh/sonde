@@ -51,6 +51,8 @@ FAMILIES = {
     "board.": "traffic latency errors where",
     "byGroup.": "prefix size caller key",
     "costBy.": "write list read free",
+    "endpoints.failed.": "credentials unreachable keysRefused other",
+    "endpoints.next.": "credentials unreachable keysRefused other",
     "failures.": "throttled server client transport injected",
     "flows.": "ok notfound clienterror servererror",
     "head.": "program firstByte store roundTrips concurrency transfer throttled failed",
@@ -125,6 +127,9 @@ for k in en:
 GONE: dict[str, str] = {
     # 38.0: a run with no output has no Output tab (it was dimmed, its tip this): nothing is left to explain
     "runs.noOutput": "the dimmed Output tab it explained is gone",
+    # 39.0: an endpoint's test says what failed and its own next step, as `sonde endpoints test` does
+    "endpoints.nextFailed": "one next step for every failure, now one for each (endpoints.next.*)",
+    "endpoints.unreachable": "said as endpoints.failed.unreachable, beside the other failures' words",
 }
 
 

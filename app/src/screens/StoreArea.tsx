@@ -14,7 +14,8 @@ import { sectionLabel } from "../labels";
 import { api, asError } from "../native";
 import { bucket, chooseBucket, copy, endpoint, go, prefix, showInSidebar, STORE_TABS, type StoreTab, storeTab } from "../store";
 import { Icon } from "../ui/icon";
-import { Button, IconButton, Loading, Notice, popupMenu, ROWS, Segmented, SideHeader, TEXT } from "../ui/kit";
+import { Button, IconButton, Loading, Notice, popupMenu, READING, ROWS, Segmented, SideHeader, TEXT } from "../ui/kit";
+import { failureOf, failureTitle, nextStep } from "./Endpoints";
 import { bytes, count } from "../format";
 import { here } from "../ui/overview";
 import { Browse } from "./Browse";
@@ -67,9 +68,10 @@ function useBuckets() {
         <IconButton icon="refresh-cw" label={t("common.refresh")} onPress={refresh} testID="buckets-refresh" />
       </SideHeader>
       {/* on their way, failed (why, and again), none, or the tree: each said truly */}
+      {/* (why, and what to do, in the place itself: never a transport's words beside "Choose a bucket") */}
       <If when={buckets.error()}>
         <View class="gap-2 px-3">
-          <Notice tone="error" text={asError(buckets.error()).message} testID="buckets-error" />
+          <Text testID="buckets-error" class={TEXT.error}>{t("store.bucketsFailed")}</Text>
           <View class="flex-row">
             <Button small variant="outline" icon="refresh-cw" label={t("error.retry")} onPress={refresh} />
           </View>
@@ -100,7 +102,21 @@ function useBuckets() {
       />
     </View>
   );
-  return { list };
+  return { list, error: () => buckets.error() };
+}
+
+/** The buckets could not be listed: what failed and what to do next (as the endpoint's test says it), then the
+ * store's own words. In place of the sections, which have no bucket to be about. */
+function BucketsFailed(props: { error: unknown }) {
+  const e = () => asError(props.error);
+  const f = () => failureOf(e());
+  return (
+    <View testID="buckets-failed" class="flex-1 items-center justify-center p-6">
+      <View class={READING}>
+        <Notice tone="error" title={`${t("store.bucketsFailed")}: ${failureTitle(f())}`} text={`${nextStep(f(), endpoint() ?? "")}\n${e().message}`} />
+      </View>
+    </View>
+  );
 }
 
 /** What is known of the bucket and prefix shown, said in its section's title: "Size · 1.2 GiB",
@@ -134,15 +150,21 @@ function Section() {
 
 export function StoreArea() {
   // the buckets are the sidebar's list while this place shows
-  const { list } = useBuckets();
+  const { list, error } = useBuckets();
   cleanup(showInSidebar("store", list));
   return (
     <View class="flex-1" testID="screen-store">
-      {/* the sections (each says the bucket and prefix it is about itself) */}
-      <View class="flex-row items-center px-4 pt-4">
-        <Segmented testID="store-section" value={storeTab()} items={sections()} onChange={(s) => go(s as StoreTab)} />
-      </View>
-      <Section />
+      <If when={error()} else={
+        <>
+          {/* the sections (each says the bucket and prefix it is about itself) */}
+          <View class="flex-row items-center px-4 pt-4">
+            <Segmented testID="store-section" value={storeTab()} items={sections()} onChange={(s) => go(s as StoreTab)} />
+          </View>
+          <Section />
+        </>
+      }>
+        {(e) => <BucketsFailed error={e()} />}
+      </If>
     </View>
   );
 }

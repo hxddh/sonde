@@ -232,13 +232,31 @@ export function sinceSaid(s: SinceLast): string {
 /** The verdict in a few words, from what limits the run ([depth.rs]): "Limited by first bytes (58% of 576 ms)";
  * round trips say how many were in flight on average (the figures' "at once" is the most). Null where nothing
  * limits it that can be told. */
-export function verdictOf(v: Pick<RunView, "limit" | "summary" | "time" | "profile">): string | null {
+export function verdictOf(v: Pick<RunView, "limit" | "summary" | "time" | "profile"> & Partial<Pick<RunView, "unreachable">>): string | null {
+  // every request failed: why, as the CLI says it (39.0: "Limited by your program's own work" of a store never reached)
+  const failed = failedSaid(v);
+  if (failed) return failed;
   const l = v.limit;
   const key = l?.phrases?.[0]?.key ?? "";
   const which = key.startsWith("limit.") ? key.slice("limit.".length) : "";
   if (!l || l.why || !HEAD_KINDS.includes(which as (typeof HEAD_KINDS)[number])) return null;
   const args = { pct: percent(l.share), t: duration(runMs(v)), mean: factor(v.profile?.meanInFlight ?? 1), k: `${l.phrases[0].args?.k ?? ""}` };
   return t(`head.${which as (typeof HEAD_KINDS)[number]}`, args);
+}
+/** The limit's phrases that say why every request failed ([depth.rs]'s `all_failed`), with what follows them. */
+const FAILED = ["limit.refused", "limit.keysRefused", "limit.noBucket", "limit.allFailed"];
+
+/** Why every request of the run failed, as a sentence: the store never reached, else what the limit says of it (the
+ * keys refused, sonde's refusal, the bucket not there, the store's codes); null when some request went through. */
+export function failedSaid(v: Partial<Pick<RunView, "limit" | "unreachable">>): string | null {
+  // (its first word is sonde's name, never capitalized)
+  if (v.unreachable?.key === "unreachable") return say([v.unreachable], "");
+  const ps = v.limit?.phrases ?? [];
+  const at = ps.findIndex((p) => FAILED.includes(p.key));
+  if (at < 0) return null;
+  // (its demo buckets follow it)
+  const of = [ps[at], ...ps.slice(at + 1).filter((p) => p.key === "limit.demoBuckets")];
+  return capital(say(of, "").replace(/^[\s·]+/, ""));
 }
 const HEAD_KINDS = ["program", "firstByte", "store", "roundTrips", "concurrency", "transfer", "throttled", "failed"] as const;
 

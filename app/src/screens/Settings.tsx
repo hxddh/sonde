@@ -51,7 +51,7 @@ export function ConfigNotice() {
   return (
     <If when={error()}>
       {(e) => (
-        <Notice tone="error" title={t("config.unreadable")} text={e()} testID="config-error">
+        <Notice tone="error" mono title={t("config.unreadable")} text={e()} testID="config-error">
           <Button small variant="outline" label={t("config.reveal")} onPress={reveal} testID="config-reveal" />
           <Button small variant="outline" icon="refresh-cw" label={t("config.reload")} onPress={reload} testID="config-reload" />
         </Notice>
