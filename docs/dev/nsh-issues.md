@@ -164,3 +164,14 @@ three before them. sonde works around the rest in its own code (FINDINGS 18, 19,
   placeholder optional.
 - **sonde today**: the warnings stand; `scripts/check-locales.py` holds a phrase's other language to a subset of
   English's placeholders.
+
+## Debug builds warn of signal writes the app does not make
+
+- **What** (0.10.0, #6257): `nsh test` logs "a signal was written in an effect" / "in a component body" about 970
+  times over sonde's desktop tests (82), 790 over its screens tests (29) and 5,300 over its run tests (42), and none of
+  them follows a `.set` or `.update` of the app's own (each such call logged with its stack, sonde's few moved to
+  `linkedSignal`, `computed` or an untracked step in 40.0). They come from writes inside Native Shell (its components'
+  bodies and effects), and a handler that `Select`'s `onChange` or a toolbar `Button`'s `onPress` calls is now and then
+  reported as in an effect. The message names no signal or place.
+- **Expected**: Native Shell's own writes not reported (or reported once, as its own); the message naming the
+  signal's place (the JS stack of the write) so an app can find its own.

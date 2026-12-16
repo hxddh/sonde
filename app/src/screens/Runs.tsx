@@ -18,7 +18,7 @@ import { analysis } from "../analysis";
 import { pagedOperations } from "../paged";
 import { api, asError } from "../native";
 import { applyDemoFix, isDemoJob } from "../demo";
-import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runList, runsTick, showInSidebar, shownRun, startDemo, useEndpoint } from "../store";
+import { type PlaceCommand, offerCommands, away, chooseBucket, prefix as storePrefix, copy, endpoints, findingOnOpen, go, newRunAsked, openRun, paneOnOpen, openRunFile, reading, report, runsChanged, runList, runsTick, showInSidebar, showingRun, startDemo, useEndpoint } from "../store";
 import type { Diagnosis, FixEdit, LogLine, Observation, RunInfo, RunView, StatusPick } from "../types";
 import { FixEditDialog } from "../ui/fixedit";
 import { ReplayDialog } from "../ui/compare";
@@ -1219,8 +1219,7 @@ export function Runs() {
   // the runs are the sidebar's list while this place shows
   cleanup(showInSidebar("runs", list));
   // the run on screen: one that ends here needs no toast
-  effect(() => shownRun.set(selected()));
-  cleanup(() => shownRun.set(null));
+  cleanup(showingRun(selected));
 
   return (
     <View class="flex-1" testID="screen-runs">

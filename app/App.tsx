@@ -2,7 +2,7 @@
 // own, Activity from the edge, and a command palette over everything. The
 // window has a sidebar and the place beside it.
 
-import { appInfo, batch, effect, keymap, mount, platform, setColorScheme, signal, Text, UrlScheme, View } from "nsh";
+import { appInfo, batch, computed, effect, keymap, mount, platform, setColorScheme, signal, Text, UrlScheme, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, currentWindow, Menu, type MenuItem } from "nsh/desktop";
 import { Welcome } from "./src/screens/Welcome";
@@ -24,10 +24,8 @@ import { runName } from "./src/ui/manage";
 const APP = appInfo().name ?? "";
 
 /** A run opened while there is no endpoint yet (a file, the example): Runs shows it rather than the welcome. */
-const runOpened = signal(false);
-effect(() => {
-  if (openRun()) runOpened.set(true);
-});
+let opened = false;
+const runOpened = computed(() => (opened ||= !!openRun()));
 
 /** What the window shows: the area, and whether it welcomes instead (no endpoint yet, and no run opened). A
  * place is drawn afresh when it changes, inside a boundary of its own. */

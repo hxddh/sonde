@@ -1149,6 +1149,16 @@ test("closing the main window quits, on every platform, and its Settings window 
   }
 });
 
+test("a middle press on a run in the list opens it in a window of its own, the main window's run left as it was", async () => {
+  const app = await open("../App.tsx", desktop);
+  await openExample(app);
+  await app.waitFor("id:run-pane", { timeout: 10000 });
+  expect(app.windowIds()).toEqual(["main"]);
+  await app.press("id:run-0", { button: "middle" });
+  await app.waitUntil(() => app.windowIds().length === 2, { timeout: 3000 });
+  expect(app.shows("id:run-pane")).toBe(true);
+});
+
 test("the Dock's icon (a later launch) brings the main window forward", async () => {
   const app = await open("../App.tsx", desktop);
   await place(app, "settings");
