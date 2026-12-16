@@ -358,13 +358,16 @@ fn a_recovered_run_inherits_nothing_of_a_deleted_one() {
     );
     std::fs::remove_file(&killed).unwrap();
     // recorded again at that path, sonde killed before it put it there
-    write_run(
-        &sonde_analysis::run::recording_path(&killed),
-        "python3 etl.py",
-        5,
-        3,
-        true,
-    );
+    let recording = sonde_analysis::run::recording_path(&killed);
+    write_run(&recording, "python3 etl.py", 5, 3, true);
+    // written two days ago: where locks are not kept (Windows) one written
+    // today is taken for a recording still going, and left to its sonde
+    std::fs::File::options()
+        .write(true)
+        .open(&recording)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400))
+        .unwrap();
     let k = killed.to_str().unwrap();
     let o = sonde(t.path(), &["show", k, "-f", "json"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
