@@ -563,6 +563,13 @@ jobs:
       - uses: ./.github/actions/rust
       # (no Rust cache, as ui-desktops)
       - uses: ./.github/actions/nsh
+      - name: A screen as large as a desktop's
+        # (the Windows runner's is 1024×768, which held the "wide" pictures to the least size's; the macOS runner's
+        # can't be changed: its "wide" pictures are its screen's most, 1024×688)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Screenshots
         # the macOS runner's screen is 1024×768 (a menu bar above): a larger
         # window is cut off, and system_profiler does not say so there
