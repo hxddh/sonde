@@ -15,11 +15,19 @@ pub struct Lists {
     pub query: Vec<(Text, Text)>,
     pub request_headers: Vec<Header>,
     pub response_headers: Vec<Header>,
+    /// Who sent it, as the store's own log names them (an IAM ARN or a
+    /// canonical user id); only an imported log knows. Here, not in the
+    /// record's rare part: a log's requests name a few requesters over and
+    /// over, and a rare part of each was half a request's memory (39.0).
+    pub requester: Option<Text>,
 }
 
 impl Lists {
     pub fn is_empty(&self) -> bool {
-        self.query.is_empty() && self.request_headers.is_empty() && self.response_headers.is_empty()
+        self.query.is_empty()
+            && self.request_headers.is_empty()
+            && self.response_headers.is_empty()
+            && self.requester.is_none()
     }
 }
 

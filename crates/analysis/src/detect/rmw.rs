@@ -18,7 +18,7 @@ fn writes_back(r: &Record) -> bool {
 fn writer(r: &Record) -> (Option<String>, Option<&str>) {
     (
         header(r, "user-agent").map(sdk_of),
-        r.rare().requester.as_deref(),
+        r.requester(),
     )
 }
 

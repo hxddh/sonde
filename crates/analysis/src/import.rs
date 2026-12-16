@@ -584,7 +584,7 @@ fn access_log(
             *hosts.entry(h).or_default() += 1;
         }
         // who sent it, how long S3 took to its first byte, and with what
-        r.rare_mut().requester = f.get(4).filter(|v| *v != "-").cloned();
+        r.lists_mut().requester = f.get(4).filter(|v| *v != "-").map(Into::into);
         r.first_byte_ms = f.get(14).and_then(|v| v.parse::<f64>().ok()).into();
         if let Some(ua) = f.get(16).filter(|v| *v != "-" && !v.is_empty()) {
             r.lists_mut()
@@ -756,10 +756,10 @@ fn trail_events(
         r.kind = name.into();
         r.rare_mut().request_id = e["requestID"].as_str().map(String::from);
         let who = &e["userIdentity"];
-        r.rare_mut().requester = who["arn"]
+        r.lists_mut().requester = who["arn"]
             .as_str()
             .or_else(|| who["principalId"].as_str())
-            .map(String::from);
+            .map(Into::into);
         if let Some(ua) = e["userAgent"].as_str().filter(|v| !v.is_empty()) {
             // CloudTrail writes an SDK's as `[aws-cli/2.15 …]`: the header is within
             let ua = ua
@@ -1124,7 +1124,7 @@ mod tests {
         assert_eq!(s.records[0].response_bytes, Some(4096));
         // who, with what, and S3's own time to its first byte
         assert_eq!(
-            s.records[0].rare().requester.as_deref(),
+            s.records[0].requester(),
             Some("arn:aws:iam::1:user/etl")
         );
         assert_eq!(s.records[0].first_byte_ms, Some(10.0));
@@ -1154,7 +1154,7 @@ mod tests {
         assert_eq!(s.records[0].kind, "GetObject");
         assert_eq!(s.records[0].status, Some(404));
         assert_eq!(
-            s.records[0].rare().requester.as_deref(),
+            s.records[0].requester(),
             Some("arn:aws:iam::1:role/etl")
         );
         assert!(

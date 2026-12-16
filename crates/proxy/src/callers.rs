@@ -59,7 +59,7 @@ pub fn caller(r: &Record) -> Option<String> {
     frames(r)
         .into_iter()
         .next()
-        .or_else(|| r.rare().requester.clone())
+        .or_else(|| r.requester().map(str::to_string))
 }
 
 /// The place that called the one that sent `r`, when that one is a

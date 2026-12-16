@@ -1785,6 +1785,7 @@ async fn handle(
                 .then(|| Header::new(reqlog::CONN_HEADER, reqlog::CONN_NEW))
                 .into_iter()
                 .collect(),
+            requester: None,
         }
         .into(),
     };

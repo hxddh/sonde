@@ -371,7 +371,7 @@ impl Analysis {
                     folder_ids.push(id);
                 }
                 if let Some(c) = sonde_proxy::callers::caller(r) {
-                    match r.rare().requester.as_deref() == Some(c.as_str()) {
+                    match r.requester() == Some(c.as_str()) {
                         true => requested = true,
                         false => placed = true,
                     }
@@ -854,7 +854,7 @@ mod tests {
         // an imported log's requester: the same narrowing, said as one
         let mut log = run(20);
         for r in &mut log.records {
-            r.rare_mut().requester = Some(format!("arn:aws:iam::1:user/u{}", r.id % 2));
+            r.lists_mut().requester = Some(format!("arn:aws:iam::1:user/u{}", r.id % 2).into());
         }
         let a = Analysis::of(&log, &RequestPrices::default());
         assert_eq!(

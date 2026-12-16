@@ -379,6 +379,8 @@ fn redact_with(s: &mut RunFile, r: &Redactor) {
             for h in l.request_headers.iter_mut().chain(&mut l.response_headers) {
                 h.value = r.header(&h.name, &h.value).into();
             }
+            // who asked (an IAM ARN: account and user)
+            l.requester = None;
         }
         let x = rec.rare_mut();
         x.endpoint = "endpoint".into();
@@ -392,8 +394,7 @@ fn redact_with(s: &mut RunFile, r: &Redactor) {
         x.request_body = None;
         x.request_id = None;
         x.host_id = None;
-        // who asked (an IAM ARN: account and user) and from where
-        x.requester = None;
+        // from where
         x.region = None;
         // the S3 error code says what went wrong; the message may name things
         x.error_body = x.error_body.as_deref().and_then(|b| {
@@ -783,7 +784,7 @@ mod tests {
     #[test]
     fn who_sent_a_request_and_from_which_region_do_not_survive_redaction() {
         let mut s = run();
-        s.records[0].rare_mut().requester = Some("arn:aws:iam::123456789012:user/alice".into());
+        s.records[0].lists_mut().requester = Some("arn:aws:iam::123456789012:user/alice".into());
         s.records[0].rare_mut().region = Some("eu-west-3".into());
         s.header.region = "eu-west-3".into();
         redact(&mut s);
