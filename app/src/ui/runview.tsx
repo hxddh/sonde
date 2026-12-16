@@ -1069,6 +1069,9 @@ export function OperationsTable(props: {
         endSeen = range.end;
         props.source.show(range.start, range.end);
       }}
+    {/* the table once its width is known: built at no width, its columns came again a frame later, and a run of
+        100,000 operations went through its rows twice on opening (39.0: 132 ms) */}
+    <If when={width() > 0}>
       fontSize={TYPE.body}
       rowHeight={rowHeight(ROW.table)}
       resizableColumns
@@ -1104,6 +1107,7 @@ export function OutputTable(props: { lines: LogLine[]; onSelect: (i: number) => 
         // as wide as its times, in the language's words ("上午 2:02:03.456")
         { key: "time", title: t("column.time"), width: COLUMN.outputTime, autoFit: true, fitPadding: FIT_PADDING },
         { key: "line", title: t("runs.output"), width: COLUMN.outputLine, minWidth: COLUMN.titleLeast },
+    </If>
       ]}
       renderHeaderCell={titleCells(() => [{}, {}])}
       data={props.lines.map((l) => ({ time: clock(l.time), line: l.text }))}
