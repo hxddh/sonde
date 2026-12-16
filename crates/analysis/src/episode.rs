@@ -1083,7 +1083,10 @@ pub(crate) fn expired_note(records: &[Record], header: &crate::run::RunHeader) -
                 ("min", min),
             ],
         ),
-        _ => p("limit.expired.source", &[("n", n.to_string()), ("s", plural(n))]),
+        _ => p(
+            "limit.expired.source",
+            &[("n", n.to_string()), ("s", plural(n))],
+        ),
     })
 }
 
@@ -2239,9 +2242,8 @@ mod tests {
             vec![r]
         };
         let import = crate::run::RunHeader::new("aws", "", "", None);
-        let said = |ua: &str| {
-            expired_note(&expired(ua), &import).map(|p| (p.key.to_string(), p.en()))
-        };
+        let said =
+            |ua: &str| expired_note(&expired(ua), &import).map(|p| (p.key.to_string(), p.en()));
         let old = "Boto3/1.44.2 md/Botocore#1.44.2 ua/2.1 cfg/retry-mode#standard Botocore/1.44.2";
         assert_eq!(
             said(old),
@@ -2259,10 +2261,15 @@ mod tests {
             "aws-sdk-java/2.61.0 ua/2.1",
             "aws-sdk-kotlin/1.5.0 ua/2.1",
         ] {
-            assert_eq!(said(new).map(|s| s.0), Some("limit.expired.source".into()), "{new}");
+            assert_eq!(
+                said(new).map(|s| s.0),
+                Some("limit.expired.source".into()),
+                "{new}"
+            );
         }
         // a recorded run: sonde signed it, its keys were refused
-        let recorded = crate::run::RunHeader::new("s3", "http://s3", "", Some("python3 a.py".into()));
+        let recorded =
+            crate::run::RunHeader::new("s3", "http://s3", "", Some("python3 a.py".into()));
         assert_eq!(expired_note(&expired(old), &recorded), None);
     }
     use reqlog::Header;

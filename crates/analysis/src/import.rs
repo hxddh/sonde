@@ -1123,10 +1123,7 @@ mod tests {
         assert_eq!(s.records[0].latency_ms, 12.0);
         assert_eq!(s.records[0].response_bytes, Some(4096));
         // who, with what, and S3's own time to its first byte
-        assert_eq!(
-            s.records[0].requester(),
-            Some("arn:aws:iam::1:user/etl")
-        );
+        assert_eq!(s.records[0].requester(), Some("arn:aws:iam::1:user/etl"));
         assert_eq!(s.records[0].first_byte_ms, Some(10.0));
         assert_eq!(s.records[1].first_byte_ms, None);
         let ua = s.records[0]
@@ -1153,10 +1150,7 @@ mod tests {
         assert_eq!(s.records.len(), 2);
         assert_eq!(s.records[0].kind, "GetObject");
         assert_eq!(s.records[0].status, Some(404));
-        assert_eq!(
-            s.records[0].requester(),
-            Some("arn:aws:iam::1:role/etl")
-        );
+        assert_eq!(s.records[0].requester(), Some("arn:aws:iam::1:role/etl"));
         assert!(
             s.records[0]
                 .request_headers()
