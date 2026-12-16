@@ -876,6 +876,8 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       testID="time-pane"
       class="min-h-0 flex-1"
       contentClass="gap-4 pb-4"
+      // the board fades at the window's foot while more of it is below (its top is the groups' strip, kept whole)
+      fadingEdgeLength={{ end: 16 }}
       ref={(r) => (pane = r)}
       // away from the top past a few lines, back at it near its top: no flicker at the edge. Only a board that, with
       // the header's room given to it, still scrolls past BACK goes away: one that overflows by less would lose its

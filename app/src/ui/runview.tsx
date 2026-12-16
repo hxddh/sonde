@@ -820,8 +820,9 @@ export function Diagnoses(props: { view: RunView; selected?: number | null; onSe
           </>
         }
       >
-        {/* a short window keeps room for the operations: the plan scrolls */}
-        <Scroll class={`overflow-hidden ${CARD}`} style={room().height ? { maxHeight: room().height } : undefined} scrollbar={false}>
+        {/* a short window keeps room for the operations: the plan scrolls, its rows fading at the edge they go on past
+            (no scroll bar says so) */}
+        <Scroll class={`overflow-hidden ${CARD}`} style={room().height ? { maxHeight: room().height } : undefined} scrollbar={false} fadingEdgeLength={12}>
           <Each of={list()}>
             {(d: () => Diagnosis, i) => (
               <View ref={(r) => (places[i()] = r)} onLayout={measured(i())}>
