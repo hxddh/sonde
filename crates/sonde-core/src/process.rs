@@ -148,18 +148,6 @@ mod tests {
             .is_ok_and(|s| s.success())
     }
 
-    fn gone(pid: u32) -> bool {
-        (0..200).any(|_| {
-            let zombie = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .is_ok_and(|s| s.contains(") Z "));
-            if !alive(pid) || zombie {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-            false
-        })
-    }
-
     #[test]
     fn a_guard_told_no_program_ends_nothing() {
         // its starter gone before the program was named
@@ -196,7 +184,15 @@ mod tests {
         let mut guard = ProgramGuard::ready();
         guard.watch(Some(kept.id()), true, None);
         drop(guard);
-        assert!(gone(kept.id()), "the program outlived its starter");
-        let _ = kept.wait();
+        // (the test's own child: a zombie until waited for, and `kill -0`
+        // finds a zombie on macOS, which has no /proc to tell it by)
+        let ended = (0..200).any(|_| {
+            if kept.try_wait().is_ok_and(|s| s.is_some()) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            false
+        });
+        assert!(ended, "the program outlived its starter");
     }
 }
