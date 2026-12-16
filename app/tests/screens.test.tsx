@@ -301,10 +301,10 @@ test("a store that is gone: the buckets say why and come back with it; the endpo
     modules: {
       [NATIVE]: {
         "Sonde.buckets": async () => {
-          if (!up) throw new Error("connection refused: nothing listens at 127.0.0.1:9");
+          if (!up) throw new Error(JSON.stringify({ kind: "transport", message: "connection refused: nothing listens at 127.0.0.1:9" }));
           return [bucketNamed("demo")];
         },
-        "Sonde.testEndpoint": async (id: string) => ({ endpoint: id, ok: false, latencyMs: 0, credentialsSource: null, bucketCount: null, owner: null, identity: null, identityNote: null, error: { kind: "network", message: "connection refused: nothing listens at 127.0.0.1:9", recordId: null }, server: null }),
+        "Sonde.testEndpoint": async (id: string) => ({ endpoint: id, ok: false, latencyMs: 0, credentialsSource: null, bucketCount: null, owner: null, identity: null, identityNote: null, error: { kind: "transport", message: "connection refused: nothing listens at 127.0.0.1:9", recordId: null }, server: null }),
       },
     },
   });
@@ -414,7 +414,7 @@ test("39: an endpoint saved twice says its newest test: an older test that ends 
           // the first test (as the endpoint was first saved) ends after the second
           if (mine === 1) await new Promise((r) => setTimeout(r, 2000));
           return mine === 1
-            ? { endpoint: id, ok: false, latencyMs: 0, credentialsSource: null, bucketCount: null, owner: null, identity: null, identityNote: null, error: { kind: "network", message: "connection refused", recordId: null }, server: null, failure: "unreachable" }
+            ? { endpoint: id, ok: false, latencyMs: 0, credentialsSource: null, bucketCount: null, owner: null, identity: null, identityNote: null, error: { kind: "transport", message: "connection refused", recordId: null }, server: null, failure: "unreachable" }
             : { endpoint: id, ok: true, latencyMs: 12, credentialsSource: "env", bucketCount: 1, owner: null, identity: null, identityNote: null, error: null, server: null };
         },
         "Sonde.importableProfiles": [],
