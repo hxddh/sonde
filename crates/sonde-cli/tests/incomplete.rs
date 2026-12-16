@@ -143,6 +143,65 @@ fn a_killed_run_is_found_said_incomplete_and_its_program_ends() {
     assert_eq!(row["incomplete"], true, "{row}");
 }
 
+/// Ctrl-C at the terminal reaches sonde's whole group: the guard is not in
+/// it, so a program that ignores Ctrl-C still ends with a sonde killed
+/// after (39.0: the guard went with Ctrl-C, and the program lived on).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_ignores_ctrl_c_ends_with_a_sonde_killed_after() {
+    use std::os::unix::process::CommandExt;
+    let t = tempfile::tempdir().unwrap();
+    let pid_file = t.path().join("pid");
+    let script = format!(
+        "trap '' INT; echo $$ > {}; exec sleep 60",
+        pid_file.display()
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sonde"))
+        .args(["run", "--demo", "-o", "k.sonde", "--", "sh", "-c", &script])
+        .current_dir(t.path())
+        .env("SONDE_CONFIG_DIR", t.path().join("config"))
+        .env("SONDE_DATA_DIR", t.path().join("data"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let waited = std::time::Instant::now();
+    let pid = loop {
+        if let Some(p) = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|p| p.trim().parse::<i32>().ok())
+        {
+            break p;
+        }
+        assert!(waited.elapsed().as_secs() < 30, "the program never started");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    // Ctrl-C, as a terminal sends it: to sonde's group
+    let group = format!("-{}", child.id());
+    assert!(
+        Command::new("kill")
+            .args(["-INT", "--", &group])
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let waited = std::time::Instant::now();
+    while Path::new(&format!("/proc/{pid}")).exists()
+        && !std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.contains(") Z "))
+    {
+        assert!(
+            waited.elapsed().as_secs() < 10,
+            "the program outlived sonde"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// A run not whole is never the one another is compared with, nor kept as
 /// one of the newest N, nor a baseline; a run against it asked for is told
 /// why it is not compared.
@@ -193,6 +252,49 @@ fn a_run_not_whole_is_compared_with_none() {
     );
     assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
     assert!(stderr(&o).contains("incomplete"), "{}", stderr(&o));
+    // nor one named: refused, with what to give instead
+    let o = sonde(
+        t.path(),
+        &[
+            "check",
+            c.to_str().unwrap(),
+            "--baseline",
+            runs.join("b.sonde").to_str().unwrap(),
+            "-f",
+            "json",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
+    let e = json(&o);
+    assert!(
+        e["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("incomplete"),
+        "{e}"
+    );
+    assert!(e["error"]["hint"].as_str().is_some(), "{e}");
+    // and one checked passes nothing: fewer requests than its baseline is
+    // what it did not get to (unclear, 5)
+    for format in ["json", "text"] {
+        let o = sonde(
+            t.path(),
+            &[
+                "check",
+                runs.join("b.sonde").to_str().unwrap(),
+                "--baseline",
+                runs.join("a.sonde").to_str().unwrap(),
+                "-f",
+                format,
+            ],
+        );
+        assert_eq!(o.status.code(), Some(5), "{}", stderr(&o));
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(out.contains("incomplete"), "{out}");
+        if format == "json" {
+            assert_eq!(json(&o)["passed"], false);
+        }
+    }
     // the newest whole one is kept: b counts for none
     let o = sonde(t.path(), &["runs", "prune", "--keep", "1"]);
     assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
@@ -202,6 +304,28 @@ fn a_run_not_whole_is_compared_with_none() {
         !said.contains("c.sonde") && !said.contains("b.sonde"),
         "{said}"
     );
+}
+
+/// A run that failed or sent nothing is compared with none either: it
+/// counts for none of the newest N `runs prune --keep` keeps.
+#[test]
+fn prune_counts_a_failed_or_empty_run_for_none() {
+    let t = tempfile::tempdir().unwrap();
+    let runs = t.path().join("data/runs");
+    std::fs::create_dir_all(&runs).unwrap();
+    write_run(&runs.join("a.sonde"), "python3 etl.py", 30, 10, false);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_run(&runs.join("f.sonde"), "python3 etl.py", 20, 4, false);
+    sonde_analysis::index::set(
+        &runs.join("f.sonde"),
+        sonde_analysis::index::Change::Exit(6),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_run(&runs.join("e.sonde"), "python3 etl.py", 10, 0, false);
+    let o = sonde(t.path(), &["runs", "prune", "--keep", "1"]);
+    let said = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(o.status.code(), Some(0), "{said}{}", stderr(&o));
+    assert!(said.contains("nothing to remove"), "{said}");
 }
 
 /// `runs prune --keep N` keeps N of each program, the newest by when their

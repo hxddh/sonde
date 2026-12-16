@@ -793,6 +793,21 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             Some(found)
         }
     };
+    // a run cut short is held to nothing: what it did not get to would read
+    // as fixed (`auto` passes over one; one named is refused)
+    if let Some(p) = base_path
+        .as_deref()
+        .filter(|p| sonde_analysis::fixloop::incomplete(p))
+    {
+        return Err(super::usage_hint(
+            format!(
+                "the baseline {} is {}: no run is compared with it",
+                p.display(),
+                sonde_analysis::fixloop::INCOMPLETE
+            ),
+            "give a run that ended whole (`sonde runs` lists them), or `--baseline auto`",
+        ));
+    }
     // the baseline: its figures and its findings
     let base = base_path.as_ref().map(read).transpose()?;
     let base_program = match &base {
@@ -877,6 +892,27 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             format!("{} (no baseline yet)", run_closing(&c, &trials, failed))
         }
         _ => run_closing(&c, &trials, failed),
+    };
+    // a run that did not end whole passes nothing: what it did not get to
+    // would read as within its limits. Unclear (5), as its verdict is (39.0)
+    let unclear = passed && sonde_analysis::fixloop::incomplete(&file);
+    let (passed, closing) = if unclear {
+        (
+            false,
+            format!(
+                "unclear: the run is {}; record the program again",
+                sonde_analysis::fixloop::INCOMPLETE
+            ),
+        )
+    } else {
+        (passed, closing)
+    };
+    let code = if passed {
+        0
+    } else if unclear {
+        5
+    } else {
+        1
     };
     // nothing reached sonde: said on stderr in every format, the verdict says it too
     if c.empty {
@@ -1051,7 +1087,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         }
         output::rounded(&mut doc, "");
         output::print_json(&doc);
-        return Ok(if passed { 0 } else { 1 });
+        return Ok(code);
     }
     let color = std::io::stdout().is_terminal();
     let judged = run_line(&file, Some(&header));
@@ -1162,7 +1198,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 None => "sonde: a finding sonde.toml does not know",
             };
             let text = format!(
-                "{}. Fix it (`sonde show` has the change and the line), or, kept on purpose, give it its count in [check.findings] or `expect` it",
+                "{}. Fix it (`sonde show` has the change and the line), or, kept on purpose, give it its count or a reason in [check.findings]",
                 gated_line(g)
             );
             let place = run
@@ -1220,7 +1256,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             }
         }
         println!("sonde: {closing} · {judged}");
-        return Ok(if passed { 0 } else { 1 });
+        return Ok(code);
     }
     // a pull request's comment: the verdicts, what is new, and the run's
     // findings; it ends with the link to the whole report CI keeps
@@ -1258,7 +1294,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             )
         );
         println!("\n*{}*", sonde_analysis::program::md_text(&judged));
-        return Ok(if passed { 0 } else { 1 });
+        return Ok(code);
     }
     let rows: Vec<Vec<String>> = sonde_analysis::program::rows_said(&c.verdicts)
         .iter()
@@ -1390,7 +1426,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             )
         );
     }
-    Ok(if passed { 0 } else { 1 })
+    Ok(code)
 }
 
 /// What a failed check's text ends with, as its comment and annotations
@@ -1402,7 +1438,7 @@ fn next_line(
     verify: Option<&str>,
 ) -> String {
     let first = if !c.findings.is_empty() {
-        "`sonde show` has each finding's fix and its line (kept on purpose: its count in [check.findings], or `expect` it)"
+        "`sonde show` has each finding's fix and its line (kept on purpose: its count or a reason in [check.findings])"
     } else if failed.is_some() {
         "the program failed: fix what it says"
     } else if tried {

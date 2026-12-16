@@ -26,6 +26,9 @@ pub struct ShareArgs {
     /// the program's output and arguments: safe to send outside.
     #[arg(long)]
     redact: bool,
+    /// Gone in 39.0: the run before is the first of two.
+    #[arg(long, num_args = 0..=1, default_missing_value = "", hide = true)]
+    baseline: Option<String>,
 }
 
 /// The run a page is compared with: the first of two (a run, `auto` or
@@ -109,6 +112,15 @@ fn scrub_url(header: &mut sonde_analysis::run::RunHeader) {
 }
 
 pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
+    if let Some(b) = &a.baseline {
+        let b = if b.is_empty() { "BEFORE" } else { b };
+        return Err(super::usage_hint(
+            format!(
+                "--baseline is gone (39.0): the run before is the first of two, `sonde share {b} RUN`"
+            ),
+            format!("`sonde share {b} RUN`"),
+        ));
+    }
     let file = match a.files.last() {
         Some(f) => super::runs::resolve(s, f),
         None => super::record::which_run(s, super::record::project_name().as_deref())?.0,

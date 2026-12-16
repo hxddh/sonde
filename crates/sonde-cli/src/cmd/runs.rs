@@ -34,7 +34,7 @@ struct ListArgs {
 enum Action {
     /// Delete all but the newest N of each program (baselines are kept): a dry run, unless --yes.
     Prune {
-        /// How many of each program's newest runs to keep (an incomplete one counts for none).
+        /// How many of each program's newest runs to keep (one incomplete, failed or empty counts for none).
         #[arg(long, value_name = "N")]
         keep: usize,
         /// Delete the runs the dry run lists.
@@ -387,8 +387,9 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
             let written = |r: &Row| std::fs::metadata(&r.path).and_then(|m| m.modified()).ok();
             all.sort_by_key(|r| std::cmp::Reverse(written(r)));
             // the newest N of each program that ended whole are kept, and one
-            // not whole among them (39.0: a killed run was kept in a whole
-            // one's place, and one program's runs pushed out another's)
+            // not whole, failed or empty among them: none is ever compared
+            // (39.0: a killed run was kept in a whole one's place, and one
+            // program's runs pushed out another's)
             let mut whole: std::collections::HashMap<Option<String>, usize> = Default::default();
             let gone: Vec<&Row> = all
                 .iter()
@@ -397,7 +398,7 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
                         .entry(r.program.clone().or_else(|| r.command.clone()))
                         .or_default();
                     let past = *n >= *keep;
-                    *n += usize::from(!r.incomplete);
+                    *n += usize::from(!r.incomplete && r.exit.unwrap_or(0) == 0 && r.requests > 0);
                     past
                 })
                 .filter(|r| !baselines.contains(&r.name) && !being_recorded(&r.path))

@@ -170,7 +170,8 @@ errors; exit code (blank when unknown: `run --listen`, a replay, an import; `inc
 whole: [why](recording.md#a-runs-file)); worst trial verdict.
 
 `sonde runs prune --keep N [--yes]` deletes all but each program's newest N (by when the file was written; an
-incomplete run counts for none), each with its trials (`with trials/NAME`) and the app's shared page; baselines are kept.
+incomplete, failed or empty run counts for none), each with its trials (`with trials/NAME`) and the app's shared
+page; baselines are kept.
 Exit 4 when the dry run would delete any.
 
 ### sonde show
@@ -241,8 +242,9 @@ operation. `--errors`: the failed `operations` (the summary stays the run's). `-
 
 ### sonde check
 
-`sonde check [FILE] [options]` holds a run to a budget, a baseline and its trials. Exit 1 when its program failed, nothing reached sonde, it is over
-budget or baseline, or a trial broke.
+`sonde check [FILE] [options]` holds a run to a budget, a baseline and its trials. Exit 1 when its program failed,
+nothing reached sonde, it is over budget or baseline, or a trial broke; 5 when it would pass but is incomplete (an
+incomplete `--baseline` is refused, 64).
 
 | Option | |
 |---|---|
@@ -397,7 +399,7 @@ writes the manual pages (`sonde.1`, one per command). Neither is in `--help`. Th
 | 0 | Done; nothing to report (`--help`, `--version` too). |
 | 1 | Worse than asked: a probe failed; `check` failed; a trial broke; `run --verdict` worse; `replay`: the program won't run on the store. |
 | 2 | Only different: probes differ from AWS (none failed); replayed answers differ. |
-| 3, 5, 6 | `run --verdict`: the same; unclear; the program failed ([the verdict](#the-verdict)). |
+| 3, 5, 6 | `run --verdict`: the same; unclear; the program failed ([the verdict](#the-verdict)). 5 too: `check` of an incomplete run. |
 | 4 | Worth attention: stale uploads or no abort rule; a dry run. |
 | 64 | Usage or configuration: an unknown command or option; a value sonde cannot take (`replay --prefix /`); `run` from a script with no store. |
 | 65 | Bad data: not a run (no header, another format version, a bad line inside); a CloudTrail document cut short (said where); an import of nothing (an empty file or folder, no S3 requests). |

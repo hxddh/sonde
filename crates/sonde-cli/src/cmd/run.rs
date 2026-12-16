@@ -62,6 +62,9 @@ pub struct RunArgs {
     #[arg(long, value_name = "SCENARIO,…", num_args = 0..=1, require_equals = true,
           value_delimiter = ',', default_missing_value = "")]
     trial: Option<Vec<String>>,
+    /// Gone in 39.0 (`--trial=S`): said so, not taken as the program.
+    #[arg(long, num_args = 0..=1, default_missing_value = "", hide = true)]
+    fault: Option<String>,
     /// The program's name: its runs, baseline and trial verdicts go by it
     /// (default: sonde.toml's `[program] name` for the program it `runs`,
     /// else what the command runs: `etl` for `python3 etl.py 5`).
@@ -378,6 +381,28 @@ struct Ran {
 }
 
 pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> {
+    if let Some(f) = &a.fault {
+        let s = if f.is_empty() { "S" } else { f };
+        return Err(super::usage_hint(
+            format!("--fault is gone (39.0): write `--trial={s}`"),
+            format!("`sonde run --trial={s} -- <command>`"),
+        ));
+    }
+    // `--trial slowdown -- prog`: `--trial` takes its scenarios after `=`,
+    // so `slowdown` would run as the program
+    if a.trial
+        .as_ref()
+        .is_some_and(|t| t.iter().all(|n| n.is_empty()))
+        && let Some(first) = a.command.first()
+    {
+        let own = load_project(None).map(|p| p.scenarios).unwrap_or_default();
+        if first.split(',').all(|n| named_scenario(n, &own).is_ok()) {
+            return Err(super::usage_hint(
+                format!("`{first}` is a scenario, not a program: write `--trial={first}`"),
+                format!("`sonde run --trial={first} -- <command>`"),
+            ));
+        }
+    }
     // a word like a flag where the command starts is a flag of run's
     // mistyped, not a program (none is named `--typo`)
     if let Some(first) = a
@@ -1375,7 +1400,13 @@ impl Guard {
         cmd.stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
-        // (not in the program's group: it outlives what it ends)
+        // (not in the program's group: it outlives what it ends; nor in
+        // sonde's: Ctrl-C at the terminal ended it, and a program that
+        // ignores Ctrl-C then outlived a sonde killed after)
+        #[cfg(unix)]
+        cmd.process_group(0);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0000_0200); // CREATE_NEW_PROCESS_GROUP
         Guard(cmd.spawn().ok())
     }
 

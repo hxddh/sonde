@@ -26,10 +26,12 @@ What breaks, and why this is a major:
 - **`bucket abort-uploads --older-than-days N` is `--days N`**, as `lifecycle` has it; `--plan ID` is gone from both
   (`--yes` confirms the same command's latest dry run, as before).
 - **An incomplete run** (sonde killed as it recorded, or requests not written) is never a baseline (`--set-baseline`
-  refuses it, 64; `baseline auto` passes over it), never the run another is compared with, and its verdict is
-  `unclear`. **A full disk during `run`** exits 70 (unless the program failed), saying how many requests were lost.
+  and `check --baseline` refuse it, 64; `baseline auto` passes over it), never the run another is compared with, and
+  its verdict is `unclear`: `check` passes none (5). **A full disk during `run`** exits 70 (unless the program
+  failed), saying how many requests were lost.
 - **`runs prune --keep N` keeps each program's newest N** by when the file was written (38.0 kept N in all, an import
-  by its log's time, so fresh imports went); an incomplete run counts for none; the app's shared page goes with its run.
+  by its log's time, so fresh imports went); an incomplete, failed or empty run counts for none; the app's shared
+  page goes with its run.
 - **`share` refuses a run past what a browser opens** (~180 MB of its document, some 100k boto3 requests): exit 70,
   nothing written, send the `.sonde` file. 38.0 wrote a page that would not open.
 - **A HAR or gzip cut short is bad data** (65, was 64), as a CloudTrail file is. **`show --by -f json`'s `p50Ms`,
@@ -120,10 +122,10 @@ What breaks, and why this is a major:
   保留。旧键被拒绝（64）并指出新表；只含原因的表不约束其他发现，与原先只有 `expect` 时相同。应用的"复制为预期"复制新写法。
 - 变更（不兼容）：`bucket abort-uploads --older-than-days N` 改为 `--days N`（与 `lifecycle` 一致）；两者都去掉 `--plan ID`
   （`--yes` 仍确认同一命令最近一次预演）。
-- 变更（不兼容）：不完整的运行（录制时 sonde 被杀，或请求没写下）永不作基线（`--set-baseline` 拒绝，64；`baseline auto` 跳过），
-  不作别的运行的比较对象，判定为 `unclear`。`run` 时磁盘满：退出码 70（程序自己失败时除外），并说出丢了多少请求。
+- 变更（不兼容）：不完整的运行（录制时 sonde 被杀，或请求没写下）永不作基线（`--set-baseline` 与
+  `check --baseline` 拒绝，64；`baseline auto` 跳过），不作别的运行的比较对象，判定为 `unclear`：`check` 不让它通过（5）。`run` 时磁盘满：退出码 70（程序自己失败时除外），并说出丢了多少请求。
 - 变更（不兼容）：`runs prune --keep N` 按文件写下的时间为每个程序各留最新 N 个（38.0 总共留 N 个，导入按日志时间排，刚导入的
-  会被删）；不完整的运行不占名额；应用的分享页随运行一起删除。
+  会被删）；不完整、失败或没有请求的运行不占名额；应用的分享页随运行一起删除。
 - 变更（不兼容）：`share` 拒绝超出浏览器可打开大小的运行（文档约 180 MB，约 10 万个 boto3 请求）：退出码 70，不写文件，提示发送
   `.sonde` 文件。38.0 会写出打不开的页面。
 - 变更（不兼容）：被截断的 HAR 或 gzip 视为数据损坏（65，原为 64），与 CloudTrail 一致。没有计时的运行（CloudTrail），

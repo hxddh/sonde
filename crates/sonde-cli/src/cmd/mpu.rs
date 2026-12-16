@@ -52,6 +52,12 @@ pub(super) enum MpuAction {
         /// Abort the uploads this command's dry run listed (in the last 10 minutes), and no other.
         #[arg(long)]
         yes: bool,
+        /// Gone in 39.0 (`--days N`).
+        #[arg(long, num_args = 0..=1, default_missing_value = "", hide = true)]
+        older_than_days: Option<String>,
+        /// Gone in 39.0 (`--yes` confirms the latest dry run).
+        #[arg(long, num_args = 0..=1, default_missing_value = "", hide = true)]
+        plan: Option<String>,
     },
     /// Adds an AbortIncompleteMultipartUpload rule, the bucket's other rules kept: a dry run, unless --yes.
     Lifecycle {
@@ -63,7 +69,21 @@ pub(super) enum MpuAction {
         /// Write the document this command's dry run showed (in the last 10 minutes), if the bucket's is still the one it read.
         #[arg(long)]
         yes: bool,
+        /// Gone in 39.0 (`--yes` confirms the latest dry run).
+        #[arg(long, num_args = 0..=1, default_missing_value = "", hide = true)]
+        plan: Option<String>,
     },
+}
+
+/// `--plan ID`, gone in 39.0: said so, with what confirms now.
+fn plan_gone(plan: &Option<String>) -> anyhow::Result<()> {
+    match plan {
+        Some(_) => Err(super::usage_hint(
+            "--plan is gone (39.0): --yes confirms the latest dry run",
+            "run the command without --yes (the dry run), then again with --yes",
+        )),
+        None => Ok(()),
+    }
 }
 
 fn human(b: u64) -> String {
@@ -290,7 +310,17 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
             target: t,
             days,
             yes,
+            older_than_days,
+            plan,
         } => {
+            if let Some(n) = older_than_days {
+                let n = if n.is_empty() { "N" } else { n };
+                return Err(super::usage_hint(
+                    format!("--older-than-days is gone (39.0): write `--days {n}`"),
+                    format!("`sonde bucket abort-uploads … --days {n}`"),
+                ));
+            }
+            plan_gone(plan)?;
             let ep = super::endpoint(s, t.endpoint.as_deref())?;
             let min = days.unwrap_or(STALE_UPLOAD_DAYS as f64);
             let scope = scope(s, Action::AbortUploads, &ep, t, format!("days={min}"));
@@ -371,7 +401,9 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
             target: t,
             days,
             yes,
+            plan,
         } => {
+            plan_gone(plan)?;
             let ep = super::endpoint(s, t.endpoint.as_deref())?;
             let scope = scope(s, Action::PutLifecycle, &ep, t, format!("days={days}"));
             // --yes writes the document the dry run showed, and only over the

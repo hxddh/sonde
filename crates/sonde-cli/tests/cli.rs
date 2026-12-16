@@ -6241,3 +6241,73 @@ fn a_pool_too_small_is_in_the_plan_with_its_setting() {
     assert!(d["savesMs"].as_f64().unwrap() > 0.0, "{d}");
     assert_eq!(d["members"][0]["fix"]["sdk"], "python", "{d}");
 }
+
+/// Each flag 39.0 took away says what is written now (64), rather than
+/// clap's guess or a scenario run as the program.
+#[test]
+fn a_flag_gone_in_39_names_what_replaced_it() {
+    let t = tempfile::tempdir().unwrap();
+    let said = |args: &[&str], want: &str| {
+        let o = sonde(t.path(), args);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(64), "{args:?}: {err}");
+        assert!(err.contains(want), "{args:?}: {err}");
+    };
+    said(
+        &["share", "--baseline", "a.sonde", "b.sonde"],
+        "`sonde share a.sonde RUN`",
+    );
+    said(
+        &[
+            "bucket",
+            "abort-uploads",
+            "-b",
+            "x",
+            "-e",
+            "demo",
+            "--older-than-days",
+            "3",
+        ],
+        "--days 3",
+    );
+    said(
+        &[
+            "bucket",
+            "abort-uploads",
+            "-b",
+            "x",
+            "-e",
+            "demo",
+            "--plan",
+            "p1",
+            "--yes",
+        ],
+        "--yes confirms the latest dry run",
+    );
+    said(
+        &[
+            "bucket",
+            "lifecycle",
+            "-b",
+            "x",
+            "-e",
+            "demo",
+            "--plan",
+            "p1",
+        ],
+        "--yes confirms the latest dry run",
+    );
+    said(
+        &["run", "--fault", "slowdown", "--", "true"],
+        "--trial=slowdown",
+    );
+    // `--trial S` with no `=`: S is the scenario, not the program
+    said(
+        &["run", "--trial", "slowdown", "--", "true"],
+        "--trial=slowdown",
+    );
+    said(
+        &["run", "--trial", "slowdown:3,error", "--", "true"],
+        "--trial=slowdown:3,error",
+    );
+}
