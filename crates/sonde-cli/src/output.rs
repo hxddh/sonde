@@ -345,7 +345,11 @@ fn path_from(
     // (`../wd/r.sonde`, never `../../../tmp/…`)
     if let Some(here) = here.filter(|h| h.is_absolute()) {
         for (ups, base) in here.ancestors().enumerate().take(3).skip(1) {
-            if base.components().count() > 2
+            if base
+                .components()
+                .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                .count()
+                >= 2
                 && let Ok(rest) = path.strip_prefix(base)
             {
                 let up = format!("..{}", std::path::MAIN_SEPARATOR).repeat(ups);
@@ -363,9 +367,18 @@ mod tests {
     #[test]
     fn a_path_is_said_from_here_else_from_home() {
         use std::path::Path;
-        let p = Path::new("/home/u/work/etl/runs/a.sonde");
+        // absolute on both: `C:/…` on Windows, said back with `/`
+        let abs = |s: &str| format!("{}{s}", if cfg!(windows) { "C:" } else { "" });
+        let p = abs("/home/u/work/etl/runs/a.sonde");
         let said = |here: &str, home: &str| {
-            super::path_from(p, Some(Path::new(here)), Some(Path::new(home)))
+            let (here, home) = (abs(here), abs(home));
+            super::path_from(
+                Path::new(&p),
+                Some(Path::new(&here)),
+                Some(Path::new(&home)),
+            )
+            .replace('\\', "/")
+            .replace("C:/", "/")
         };
         assert_eq!(said("/home/u/work/etl", "/home/u"), "runs/a.sonde");
         assert_eq!(said("/tmp", "/home/u"), "~/work/etl/runs/a.sonde");
