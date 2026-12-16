@@ -1323,6 +1323,7 @@
  "phrase.limit.atOnce.rises": " · more at once got more done: a larger client pool should finish sooner",
  "phrase.limit.atOnce.flat": " · from about %{n} at once, requests held near %{rate} a second: a larger pool will not help (the store or the network is the limit)",
  "phrase.limit.atOnce.narrow": " · about %{n} at once throughout: too little change to tell whether more at once would help",
+ "phrase.limit.atOnce.held": " · about %{n} at once, the client's most, and the run before's more at once got no more done: a larger pool will not help (the store or the network is the limit)",
  "phrase.limit.atOnce.store": " · %{was} → %{n} at once, and no faster than the run before's %{before}: the store is the limit, not the client's pool",
  "phrase.tail.split": "the slowest %{n} requests (%{at} or more; the median %{median}): %{fb}% waiting for the first byte, %{tr}% transfer, %{fa}% failed attempts",
  "phrase.tail.unsplit": " · %{pct}% not split (no first byte recorded)",

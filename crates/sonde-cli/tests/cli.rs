@@ -6242,6 +6242,67 @@ fn a_pool_too_small_is_in_the_plan_with_its_setting() {
     assert_eq!(d["members"][0]["fix"]["sdk"], "python", "{d}");
 }
 
+/// eval40 G7: a store never reached was said, then "limited by your
+/// program's own work: 98% of the run's time", where the app says only why
+/// (D-695). Every request failed: the CLI says why, as the app does, and
+/// which endpoint to test; and a run whose requests failed with codes says
+/// them, not the program's work either.
+#[test]
+fn a_run_whose_every_request_failed_says_why_and_not_what_limits_it() {
+    use reqlog::Sink;
+    let t = tempfile::tempdir().unwrap();
+    let write = |name: &str, f: &dyn Fn(&mut reqlog::Record)| {
+        let path = t.path().join(name);
+        let mut h = sonde_analysis::run::RunHeader::new(
+            "dead",
+            "http://127.0.0.1:9",
+            "us-east-1",
+            Some("python3 etl.py".into()),
+        );
+        h.program_ms = Some(2000.0);
+        let w = sonde_analysis::run::RunWriter::create(&path, &h).unwrap();
+        let t0 = chrono::Utc::now();
+        for id in 1..=5u64 {
+            let mut r = reqlog::Record {
+                id,
+                time: t0 + chrono::Duration::milliseconds(id as i64 * 300),
+                method: "GET".into(),
+                kind: "ListObjectsV2".into(),
+                bucket: Some("b1".into()),
+                latency_ms: 2.0,
+                ..Default::default()
+            };
+            f(&mut r);
+            w.write(&r);
+        }
+        w.flush().unwrap();
+        drop(w);
+        path.to_str().unwrap().to_string()
+    };
+    let lost = write("lost.sonde", &|r| {
+        r.rare_mut().transport_error =
+            Some("tcp connect error: Connection refused (os error 111)".into());
+    });
+    let o = sonde(t.path(), &["show", &lost]);
+    let text = stdout(&o);
+    assert!(
+        text.contains("sonde could not reach http://127.0.0.1:9: connection refused; `sonde endpoints test dead` says what is wrong"),
+        "{text}"
+    );
+    assert!(!text.contains("limited by"), "{text}");
+    // the store's own refusals: those, first
+    let refused = write("refused.sonde", &|r| {
+        r.status = Some(403);
+        r.rare_mut().error_body = Some("<Error><Code>AccessDenied</Code></Error>".into());
+    });
+    let text = stdout(&sonde(t.path(), &["show", &refused]));
+    assert!(
+        text.contains("\n  every request failed (AccessDenied)"),
+        "{text}"
+    );
+    assert!(!text.contains("limited by"), "{text}");
+}
+
 /// Each flag 39.0 took away says what is written now (64), rather than
 /// clap's guess or a scenario run as the program.
 #[test]

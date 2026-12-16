@@ -1323,6 +1323,7 @@
  "phrase.limit.atOnce.rises": " · 同时多发做得更多：更大的客户端连接池应能更快完成",
  "phrase.limit.atOnce.flat": " · 从约同时 %{n} 个起，请求停在约每秒 %{rate} 个：更大的连接池无济于事（瓶颈在存储或网络）",
  "phrase.limit.atOnce.narrow": " · 始终约同时 %{n} 个：变化太小，看不出同时多发是否有用",
+ "phrase.limit.atOnce.held": " · 约同时 %{n} 个（客户端的上限），上一次运行同时多发也没做得更多：更大的连接池无济于事（瓶颈在存储或网络）",
  "phrase.limit.atOnce.store": " · 同时 %{was} → %{n} 个，却不比上一次运行的 %{before} 快：瓶颈在存储，不在客户端的连接池",
  "phrase.tail.split": "最慢的 %{n} 个请求（%{at} 及以上；中位数 %{median}）：%{fb}% 在等待首字节，%{tr}% 在传输，%{fa}% 是失败的尝试",
  "phrase.tail.unsplit": " · %{pct}% 无法拆分（未记录首字节）",

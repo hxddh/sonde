@@ -2446,7 +2446,7 @@
             "failed",
             "unknown"
           ],
-          "description": "`program` (no request in flight), `firstByte` (waiting for answers to start), `roundTrips` (that, about one request at a time: their count is the limit), `concurrency` (that, with the client's most in flight nearly all the time: requests queue), `transfer` (moving bodies), `throttled` (503 SlowDown, 429), `failed` (other failed attempts); `unknown` when it cannot be told (`why`)."
+          "description": "`program` (no request in flight), `firstByte` (waiting for answers to start), `roundTrips` (that, about one request at a time: their count is the limit), `concurrency` (that, with the client's most in flight nearly all the time: requests queue, and a larger pool is offered; 40.0: queued, with more at once read not to help or a larger pool no faster, it is `firstByte`, the store's limit, with `atOnce`), `transfer` (moving bodies), `throttled` (503 SlowDown, 429), `failed` (other failed attempts); `unknown` when it cannot be told (`why`)."
         },
         "share": {
           "type": "number",
@@ -2498,7 +2498,7 @@
         },
         "atOnce": {
           "type": "object",
-          "description": "With `concurrency` (38.0): whether more requests at once got more done, the app's \"More at once, more done?\" read over the run's slices. Absent under 6 slices that sent requests, or of a run recorded before 37.0.",
+          "description": "With `concurrency` (38.0), or `firstByte` whose requests queued for the client's pool (40.0: the store's limit, more at once read not to help): whether more requests at once got more done, the app's \"More at once, more done?\" read over the run's slices. Absent under 6 slices that sent requests, or of a run recorded before 37.0.",
           "properties": {
             "reading": {
               "type": "string",
