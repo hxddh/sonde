@@ -28,7 +28,8 @@ Also:
 - **The app's program ends with the app**: an app killed or crashed ends the program its Run started, with its process
   group, by the guard `sonde run` uses (Linux, macOS); on Windows its pseudo-console closes with the app, and the
   program with it (no Job Object: D-677). `sonde run`'s guard is a shell's `read`, ready before the program starts, so
-  a sonde killed the instant its program starts still ends it.
+  only a sonde killed between the program's start and telling the guard its id (no wait between them) leaves it
+  running; a guard never told one is waited for, never left a zombie.
 - **Native Shell 0.10.0** (was 0.9.0). On Windows 11 the sidebar and toolbar show the window's Mica, light and dark
   alike, and buttons, focus rings and selections take the system's accent colour.
 - **CI**: the nightly is rerun once when it is red only because GitHub gave a macOS job no runner; any other red stays
@@ -74,7 +75,8 @@ Also:
   （`fixloop::hold`）为两者读取，应用中录制的相同运行不再在 new 与 fixed 之间来回翻转 `obs.serial` 或 `obs.pool`。
 - 变更：应用的程序随应用结束：应用被杀死或崩溃时，它的「运行」启动的程序连同进程组一并结束，用的是 `sonde run` 的守护
   （Linux、macOS）；在 Windows 上伪控制台随应用关闭，程序随之结束（不用 Job Object：D-677）。`sonde run` 的守护改为程序
-  启动前就绪的 shell `read`，程序刚启动 sonde 就被杀死，程序也会结束。
+  启动前就绪的 shell `read`，只有在程序启动后、告诉守护其进程号之前（两者之间没有等待）被杀死的 sonde 会留下程序；未被告知
+  进程号的守护会被等待结束，不会留下僵尸进程。
 - 变更：Native Shell 升级到 0.10.0（原为 0.9.0）。在 Windows 11 上，侧栏和工具栏透出窗口的 Mica 材质，浅色和深色都一样；
   按钮、焦点框和选中项使用系统的强调色。
 - 变更（CI）：夜间运行仅因 GitHub 未给 macOS 任务分配运行器而失败时，自动重跑一次；其他失败照旧标红。集成测试同时针对
