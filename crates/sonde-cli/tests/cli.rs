@@ -1607,7 +1607,13 @@ fn a_run_again_says_only_what_changed() {
     assert!(again.contains("  · open   "), "{again}");
     assert!(again.contains(" (at job.py:"), "{again}");
     assert!(again.contains("(the whole plan: sonde show)"), "{again}");
-    assert!(again.contains("  your program ran "), "{again}");
+    // where its time went: its own line, or the limit's when the program's own
+    // work is what limits it (said once, 38.0; on the demo store either, by load)
+    assert!(
+        again.contains("  your program ran ")
+            || again.contains("limited by your program's own work"),
+        "{again}"
+    );
     // fixed: what it saved, and nothing of the plan
     let fixed = run("export-fixed.py");
     assert!(fixed.contains("  ✓ fixed  "), "{fixed}");
