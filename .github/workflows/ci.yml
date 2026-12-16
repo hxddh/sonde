@@ -516,7 +516,7 @@ jobs:
         with: { shared-key: app, save-if: false, workspaces: ". -> target\napp/.nsh/rust -> ../../target" }
       # (a mirror that stalls held the job 28 minutes once: its download is cut off and asked again, never dpkg)
       - name: The tour's packages
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: scripts/ci-apt.sh libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev clang xvfb openbox fonts-noto-cjk mesa-utils
       # the machine that draws, beside the tour (the Capacity screen drew a blank on some runners only)
       - name: The machine that draws
