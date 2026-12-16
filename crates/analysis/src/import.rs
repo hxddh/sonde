@@ -78,10 +78,7 @@ pub fn detect(text: &str) -> Option<Source> {
         let (_, _, time) = (parts.next(), parts.next(), parts.next());
         time.is_some_and(|s| s.starts_with('['))
     };
-    t.lines()
-        .take(5)
-        .any(log_line)
-        .then_some(Source::AccessLog)
+    t.lines().take(5).any(log_line).then_some(Source::AccessLog)
 }
 
 /// What a file that is none of the sources is said to be not.
@@ -125,7 +122,8 @@ pub fn text_of(bytes: &[u8]) -> Result<String, String> {
     if !bytes.starts_with(&[0x1f, 0x8b]) {
         return Ok(String::from_utf8_lossy(bytes).into_owned());
     }
-    let out = gunzip(bytes, GUNZIP_LIMIT).map_err(|e| format!("{BROKEN}: its gzip does not read to its end ({e})"))?;
+    let out = gunzip(bytes, GUNZIP_LIMIT)
+        .map_err(|e| format!("{BROKEN}: its gzip does not read to its end ({e})"))?;
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 

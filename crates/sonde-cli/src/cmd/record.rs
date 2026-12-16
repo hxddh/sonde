@@ -792,7 +792,11 @@ pub(super) fn print_summary_of(
         .count();
     if let Some(w) = a.what_if.as_ref().filter(|_| saving > 1) {
         say(paint(&w.line(a.month.as_ref()), "32", color));
-        if let Some(line) = super::fixloop::replayed(w.simulated.as_ref(), w.waiting_ms.map(|(was, now)| was - now), a) {
+        if let Some(line) = super::fixloop::replayed(
+            w.simulated.as_ref(),
+            w.waiting_ms.map(|(was, now)| was - now),
+            a,
+        ) {
             say(paint(&format!("  {line}"), "2", color));
         }
     }

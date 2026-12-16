@@ -124,7 +124,11 @@ pub async fn run(s: &Arc<Sonde>, _cli: &Cli, a: &DuArgs) -> anyhow::Result<i32> 
                     &["size", "objects", "bytes"],
                     &r.by_size
                         .iter()
-                        .map(|b| vec![b.label.clone(), output::grouped(b.objects as u64), h(b.bytes)])
+                        .map(|b| vec![
+                            b.label.clone(),
+                            output::grouped(b.objects as u64),
+                            h(b.bytes)
+                        ])
                         .collect::<Vec<_>>()
                 )
             );

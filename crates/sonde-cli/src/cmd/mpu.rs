@@ -195,7 +195,10 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
                 Format::Json => output::print_json(&r),
                 _ if r.uploads.is_empty() => {
                     println!("no incomplete uploads in {}/{}", t.bucket, t.prefix);
-                    println!("lifecycle: {}", output::lowercase_first(&r.lifecycle.message));
+                    println!(
+                        "lifecycle: {}",
+                        output::lowercase_first(&r.lifecycle.message)
+                    );
                 }
                 _ => {
                     // a cost too small for cents is said in its digits, not 0.00
@@ -244,7 +247,10 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
                         human(r.stale_bytes),
                         sonde_analysis::program::money_text(r.cost_per_month, &r.currency),
                     );
-                    println!("lifecycle: {}", output::lowercase_first(&r.lifecycle.message));
+                    println!(
+                        "lifecycle: {}",
+                        output::lowercase_first(&r.lifecycle.message)
+                    );
                 }
             }
             // the next step, as commands: each a dry run first (D-343)
@@ -287,13 +293,7 @@ pub(super) async fn act(s: &Arc<Sonde>, action: &MpuAction) -> anyhow::Result<i3
         } => {
             let ep = super::endpoint(s, t.endpoint.as_deref())?;
             let min = days.unwrap_or(STALE_UPLOAD_DAYS as f64);
-            let scope = scope(
-                s,
-                Action::AbortUploads,
-                &ep,
-                t,
-                format!("days={min}"),
-            );
+            let scope = scope(s, Action::AbortUploads, &ep, t, format!("days={min}"));
             // what --yes runs is the dry run's plan, taken before anything
             // is sent: never one made from what the bucket holds by now
             let confirmed = match yes {

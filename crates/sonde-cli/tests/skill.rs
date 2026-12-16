@@ -114,11 +114,17 @@ fn the_skills_exit_codes_are_agents_mds_word_for_word() {
         .collect();
     assert!(rows.len() >= 4, "{rows:?}");
     for row in rows {
-        assert!(agents.lines().any(|l| l == row), "not in docs/agents.md: {row}");
+        assert!(
+            agents.lines().any(|l| l == row),
+            "not in docs/agents.md: {row}"
+        );
     }
     let cli = read("docs/cli.md");
     for doc in [&skill, &agents, &cli] {
         assert!(!doc.contains("not told"), "5 is `unclear`");
-        assert!(!doc.contains("the command failed"), "6 is \"the program failed\"");
+        assert!(
+            !doc.contains("the command failed"),
+            "6 is \"the program failed\""
+        );
     }
 }

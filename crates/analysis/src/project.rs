@@ -526,7 +526,10 @@ mod tests {
                 "[check]\nexpect = { \"obs.listed\" = \"kept\" }\n",
                 "[check] expect is now [check.findings]",
             ),
-            ("[check]\nexpect = [\"obs.listed\"]\n", "is now [check.findings]"),
+            (
+                "[check]\nexpect = [\"obs.listed\"]\n",
+                "is now [check.findings]",
+            ),
         ] {
             let e = parse(text).unwrap_err();
             assert!(e.contains(says), "{text}: {e}");

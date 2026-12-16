@@ -1102,7 +1102,12 @@ async fn the_place_of_a_run_is_named_only_when_a_trial_runs() {
         .run(
             Some("retrying"),
             &[
-                "run", "--policy", "allow", "--trial=slowdown", "-o", "w.sonde",
+                "run",
+                "--policy",
+                "allow",
+                "--trial=slowdown",
+                "-o",
+                "w.sonde",
             ],
         )
         .await;
@@ -1127,17 +1132,11 @@ async fn a_program_fed_by_a_pipe_reads_the_same_in_every_run() {
     use tokio::io::AsyncWriteExt;
     let b = Bench::new().await;
     let mut c = b.sonde(Some("stdin"));
-    c.args([
-        "run",
-        "--trial=slowdown,error",
-        "-o",
-        "run.sonde",
-        "--",
-    ])
-    .args(the_program_command())
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    c.args(["run", "--trial=slowdown,error", "-o", "run.sonde", "--"])
+        .args(the_program_command())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = c.spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     stdin.write_all(b"what it was told").await.unwrap();
@@ -2350,7 +2349,10 @@ async fn a_scenario_named_twice_runs_once() {
     );
     // 39.0: `--fault S` is `--trial=S`
     let o = b
-        .run(Some("retrying"), &["run", "--fault", "slowdown", "-o", "gone.sonde"])
+        .run(
+            Some("retrying"),
+            &["run", "--fault", "slowdown", "-o", "gone.sonde"],
+        )
         .await;
     assert_eq!(o.code, Some(64), "{}", o.stderr);
 }
