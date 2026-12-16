@@ -46,7 +46,9 @@ Python's 0.5 s start).
 
 **A million requests take about 350 MiB of memory** to read and analyse, in 9 s; `show --since` of two, about 500 MiB
 (it reads one run at a time). Memory grows with the requests: about 350 bytes each (a record's 96 bytes and what
-it shares, its operation's 88, and the analysis's room), so 8 GB holds about twenty million.
+it shares, its operation's 88, and the analysis's room), so 8 GB holds about twenty million. An imported access log
+took about 700 bytes a request until 39.0 (a million lines peaked at 677 MiB): each record kept its requester in a
+part of its own; it is held with the user agent now, shared, and 300 thousand lines read in 145 MiB.
 
 Measured 2026-11-14 (22.0), release build, `/usr/bin/time` (peak resident memory), the commands once, the budgets
 twice (their ranges below). The runs are the budgets' lake job with real headers (`crates/analysis/tests/support`):
@@ -79,6 +81,7 @@ moves with a shared runner: it is said in the job's summary and fails only past 
 | 20 thousand prefixes listed in turn with a write between each two listings, 400 thousand | 224–234 MiB, 3.7–3.8 s | 260 MiB | 15 s |
 | 200 thousand prefixes each listed twice, reckoned as the run before (its traces) | 306–315 MiB, 4.6–5.0 s | 350 MiB | 30 s |
 | an import of an OpenTelemetry trace of one document, 300 thousand spans (240 MiB of text) | 17 MiB, 6.3 s | 32 MiB | 120 s |
+| an access log of 300 thousand lines, imported, read as `show` (three user agents, four requesters) | 145 MiB (debug build), 21 s | 165 MiB | 30 s |
 
 The CloudTrail import and the lean reading measured 2026-11-26 (33.0), once each, on a 4 vCPU container with other
 builds running beside it. The outage, the first view, the Time pane and the last four measured 2026-12-05 (35.0) on
