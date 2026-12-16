@@ -1115,6 +1115,10 @@ pub fn recover(target: &Path, take: bool) -> Vec<std::path::PathBuf> {
             fresh_path(&dir, &stem)
         };
         if std::fs::rename(&p, &to).is_ok() {
+            // a new run at that path: nothing the index kept of a file
+            // there before (its exit, its title) is this one's (39.0: one
+            // that failed, deleted, lent its exit to the run recovered)
+            crate::index::forget(&to);
             out.push(to);
         }
     }

@@ -306,6 +306,53 @@ fn a_run_not_whole_is_compared_with_none() {
     );
 }
 
+/// A run recovered at a path where a failed run was, deleted since, is
+/// not that run: it has no exit code of its own (sonde was stopped before
+/// the program ended), and its check is unclear, not "the program failed"
+/// (39.0: the index's exit 1 of the file deleted was read as its).
+#[test]
+fn a_recovered_run_inherits_nothing_of_a_deleted_one() {
+    let t = tempfile::tempdir().unwrap();
+    let runs = t.path().join("data/runs");
+    std::fs::create_dir_all(&runs).unwrap();
+    write_run(&runs.join("a.sonde"), "python3 etl.py", 30, 10, false);
+    let killed = runs.join("killed.sonde");
+    write_run(&killed, "python3 etl.py", 20, 10, false);
+    sonde_analysis::index::set(&killed, sonde_analysis::index::Change::Exit(1));
+    sonde_analysis::index::set(
+        &killed,
+        sonde_analysis::index::Change::Title(Some("the old one".into())),
+    );
+    std::fs::remove_file(&killed).unwrap();
+    // recorded again at that path, sonde killed before it put it there
+    write_run(
+        &sonde_analysis::run::recording_path(&killed),
+        "python3 etl.py",
+        5,
+        3,
+        true,
+    );
+    let k = killed.to_str().unwrap();
+    let o = sonde(t.path(), &["show", k, "-f", "json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let shown = json(&o);
+    assert_eq!(shown["run"]["incomplete"], true, "{}", shown["run"]);
+    assert_eq!(shown["run"].get("exitCode"), None, "{}", shown["run"]);
+    assert!(sonde_analysis::index::get(&killed).title.is_none());
+    let o = sonde(
+        t.path(),
+        &[
+            "check",
+            k,
+            "--baseline",
+            runs.join("a.sonde").to_str().unwrap(),
+        ],
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(o.status.code(), Some(5), "{out}{}", stderr(&o));
+    assert!(!out.contains("failed (exit 1)"), "{out}");
+}
+
 /// A run that failed or sent nothing is compared with none either: it
 /// counts for none of the newest N `runs prune --keep` keeps.
 #[test]

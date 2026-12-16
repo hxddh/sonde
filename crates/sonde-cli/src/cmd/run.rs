@@ -1110,6 +1110,9 @@ async fn run_once(
         run.header.incomplete = lost > 0;
         if let Some(t) = &target {
             started.path = place(&started.path, t, a.force)?;
+            // a new run at that path: nothing the index kept of a file
+            // there before (its title, its trials) is this one's
+            sonde_analysis::index::forget(&started.path);
             // listed with the data directory's runs
             sonde_analysis::index::note_elsewhere(&s.paths().runs(), &started.path);
         }
