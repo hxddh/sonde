@@ -111,6 +111,17 @@ test("a program that sends sonde nothing on the demo's store: that alone, as `so
   expect(app.shows("id:run-no-requests")).toBe(true);
 });
 
+test("39: a program that fails before its first request says its exit and its last words, not how SDKs are pointed at sonde", async () => {
+  const app = await demo();
+  await app.type("id:run-command", sh.seq("echo starting", "echo oops-before-any-request 1>&2", "exit 3"));
+  await runCommand(app);
+  await app.waitFor("id:run-exited", { timeout: 20000 });
+  expect(app.shows("text:The program exited with 3")).toBe(true);
+  expect(app.shows("id:run-exited >> text:/starting\noops-before-any-request/")).toBe(true);
+  // (no advice on pointing an SDK at sonde: the program never got that far)
+  expect(app.shows("id:run-no-requests")).toBe(false);
+});
+
 test("record without a program is a run like any other: the newest, live, at work until its Stop, then kept", async () => {
   const app = await demo();
   // the command bar's ⋯ is where it runs, not what it may do (each run's project says that)
@@ -119,6 +130,9 @@ test("record without a program is a run like any other: the newest, live, at wor
   await app.closeMenu();
   await app.press("id:record");
   await app.waitFor("id:record-form");
+  // what it may do is the project's, as for a program run here: said, never a choice of the form's own (39.0)
+  expect(app.shows("id:record-policy")).toBe(false);
+  expect(app.shows("id:record-policy-note")).toBe(true);
   await app.press("id:record-start");
   // the newest run, open as it goes: where a program's terminal would stand, what to point an application at
   await app.waitFor("id:run-pane", { timeout: 10000 });
@@ -421,11 +435,13 @@ test("runs are looked after: renamed, found, deleted, dropped on the window", as
   await app.chooseMenuItem("Delete…");
   await app.waitFor("text:/^Deleted “/");
   expect(asked[0]).toMatch(/^Delete “/);
-  // a file dropped on the window opens; anything else is said not to be a run
+  // a file dropped on the window opens; anything else says why, as File › Open says it (39.0: "is not a run file",
+  // the reason dropped)
   await app.dropFiles("id:shell", [fileUrl(path)]);
   await app.waitFor("id:run-summary");
-  await app.dropFiles("id:shell", ["file:///tmp/notes.txt"]);
-  await app.waitFor("text:notes.txt is not a run file");
+  await app.dropFiles("id:shell", ["file:///tmp/sonde-no-such-notes.txt"]);
+  await app.waitFor("text:/sonde-no-such-notes\\.txt: /");
+  expect(app.shows("text:/is not a run file/")).toBe(false);
 });
 
 test("a run's time: where it went, and two runs before and after", async () => {

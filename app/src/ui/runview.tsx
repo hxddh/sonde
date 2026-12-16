@@ -1017,7 +1017,8 @@ export function OperationsTable(props: {
       case "status":
         return (
           <View class="flex-1 items-center justify-center">
-            <Dot tone={episodeTone(e, hurt())} label={e.outcome.kind === "ok" ? undefined : e.outcome.kind === "refused" ? t("runs.refused") : e.outcome.detail} />
+            {/* its outcome in a word to a screen reader too: 38.0's answered and not found had none, an empty cell */}
+            <Dot tone={episodeTone(e, hurt())} label={e.outcome.kind === "ok" ? (episodeTone(e, hurt()) === "miss" ? t("op.notFound") : t("op.answered")) : e.outcome.kind === "refused" ? t("runs.refused") : e.outcome.detail} />
           </View>
         );
       case "format":

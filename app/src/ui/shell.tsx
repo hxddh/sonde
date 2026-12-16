@@ -78,7 +78,7 @@ function recentMenu(): MenuItem[] {
   }));
 }
 
-/** Edit › Find's key: a place's own find (Buckets' filter) where it offers one, else the palette. */
+/** Edit › Find's key: a place's own find (Buckets' filter) where it offers one. */
 export const FIND = "mod+f";
 /** File › Close Window's key. */
 export const CLOSE = "mod+w";
@@ -101,13 +101,16 @@ export function closeFocused() {
   w.close();
 }
 
-/** Edit › Find: what the place finds with (a field it offers by ⌘F), else the palette, which finds every run. */
-export function find() {
-  const own = shownCommands()
+/** The place's own find (a field it offers by ⌘F), when it offers one. */
+const ownFind = () =>
+  shownCommands()
     .flatMap((g) => g.list())
     .find((c) => c.shortcut === FIND && !c.disabled);
-  if (own) own.run();
-  else paletteOpen.set(true);
+
+/** Edit › Find: what the place finds with (a field it offers by ⌘F); nothing where it offers none (no run open), as
+ * its menu item is off then. The palette is ⌘K's and the toolbar's (39.0: a third way to it). */
+export function find() {
+  ownFind()?.run();
 }
 
 /** A command on screen by its id, as it is now: a menu item runs the newest of it, not the one it was built with. */
@@ -160,7 +163,7 @@ export function appMenus(open: (a: Area) => void, withPlace = true): { label: st
   const places: MenuItem[] = (["runs", "store"] as Area[]).map((a) => ({ label: areaLabel(a), shortcut: AREA_KEY[a], checked: area() === a, onSelect: () => open(a) }));
   // Buckets' sections, by the keys the palette gives them
   const sections: MenuItem[] = STORE_TABS.map((s, i) => ({ label: `${areaLabel("store")} › ${s === "browse" ? t("nav.objects") : sectionLabel(s)}`, shortcut: `mod+alt+${i + 1}`, when: "notEditing", onSelect: () => go(s) }));
-  const findItem: MenuItem = { label: t("menu.find"), shortcut: FIND, onSelect: find };
+  const findItem: MenuItem = { label: t("menu.find"), shortcut: FIND, disabled: !ownFind(), onSelect: find };
   return [
     {
       label: t("menu.file"),
@@ -168,7 +171,6 @@ export function appMenus(open: (a: Area) => void, withPlace = true): { label: st
         { label: t("run.new"), shortcut: "mod+n", onSelect: newRun },
         { label: t("runs.openFile"), shortcut: "mod+o", onSelect: () => void openRunFile() },
         { label: t("runs.openRecent"), submenu: recentMenu() },
-        { label: t("palette.open"), shortcut: "mod+k", onSelect: () => paletteOpen.set(!paletteOpen()) },
         { type: "separator" },
         { label: t("menu.close"), shortcut: CLOSE, onSelect: closeFocused },
         ...(mac ? [] : [{ type: "separator" } as const, { label: t("nav.settings"), shortcut: "mod+,", onSelect: () => open("settings") }, { type: "separator" } as const, { role: "quit", label: platform.os === "windows" ? t("menu.exit") : t("menu.quit") } as const]),
@@ -283,7 +285,8 @@ function SearchButton() {
 /** The sidebar's toggle: it always toggles, and it is a command, not a state (no pressed look while the sidebar
  * shows, as the platforms' own toggles have none). */
 function SidebarToggle() {
-  return <IconButton icon="panel-left" label={t("menu.sidebar")} shortcut="mod+b" onPress={toggleSidebar} testID="toggle-sidebar" />;
+  // (in the sidebar's strip its tip goes beside it: below, it covered Runs while the keyboard rested on it)
+  return <IconButton icon="panel-left" label={t("menu.sidebar")} shortcut="mod+b" onPress={toggleSidebar} testID="toggle-sidebar" tipPlacement={tallSidebar ? "right" : "bottom"} />;
 }
 
 /** The window's title bar, drawn by the app (Native Shell's `TitleBar`): drags the window, and steps aside of the

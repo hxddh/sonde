@@ -127,6 +127,17 @@ Native Shell.
 - **sonde today**: Settings and a run's window are made one point wider and back as they show, Linux only
   (`app/src/ui/windows.ts`, D-560).
 
+## A DataTable's screen reader tree has unnamed parts
+
+- **What**: under a screen reader a table of a few rows (Runs' operations, `app.accessibility()`) shows the rows that
+  only fill its height as `row ""` with empty cells; a column with no title (a status dot) as `columnheader ""`; and
+  each sortable title's sort button as `button ""`, each resizable edge as `adjustable ""`.
+- **Expected**: filler rows hidden from accessibility; a sort button named by its column and the order it asks
+  ("Sort by Took, descending"); a resize edge by its column ("Resize Took"); a column with an `accessibilityLabel` of
+  its own where its title is empty.
+- **Repro**: `<DataTable accessibilityLabel="t" columns={[{ key: "s", title: "" }, { key: "n", sortable: true }]}
+  data={[{ s: "", n: 1 }]} resizableColumns />` in a tall view; `app.accessibility()`.
+
 ## A DataTable keeps a wheel it cannot use
 
 - **What** (desktops, from `v0.8.0`): a `DataTable` listens to the wheel itself (`pan_by_wheel`,

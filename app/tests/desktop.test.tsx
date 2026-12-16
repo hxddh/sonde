@@ -181,6 +181,34 @@ test("the menus are the command surface: every shortcut the palette shows is a m
   shownCommands.set([]);
   // nothing on screen: the place's menu stays, its one item saying why it is empty
   expect((placeMenu().submenu as Item[]).map((i) => i.disabled)).toEqual([true]);
+  // and Find has nothing to find (no run open): off, not a third way to the palette; File has no Search (39.0: the
+  // toolbar's field and ⌘K are its ways)
+  const none = flat(appMenus(() => {}) as Item[]);
+  expect(none.find((i) => i.shortcut === FIND)?.disabled).toBe(true);
+  expect(none.some((i) => i.shortcut === "mod+k" || i.label === "Search")).toBe(false);
+});
+
+test("39: a run whose every request failed is headed by why, as the CLI says it, not by what limits it", async () => {
+  const { failedSaid, verdictOf } = await import("../src/ui/runview");
+  const limit = (phrases: { key: string; args?: Record<string, string> }[]) => ({ kind: "program", share: 0.98, ms: 66, wallMs: 67, parts: {}, basis: "derived", text: "", phrases }) as never;
+  const view = (l: unknown, unreachable?: unknown) => ({ limit: l, unreachable, summary: { requests: 2, errors: 2, misses: 0, seconds: 0.067, programMs: 67 }, time: null, profile: { meanInFlight: 0.02 } }) as never;
+  const program = { key: "limit.program", args: { pct: "98", time: "66 ms" } };
+  // the store never reached
+  expect(verdictOf(view(limit([program]), { key: "unreachable", args: { url: "http://127.0.0.1:9/", why: "connection refused" } }))).toBe("sonde could not reach http://127.0.0.1:9/: connection refused");
+  // the keys sonde signed with refused
+  expect(verdictOf(view(limit([program, { key: "limit.keysRefused", args: { code: "InvalidAccessKeyId", endpoint: "badkey" } }])))).toMatch(/^Every request failed \(InvalidAccessKeyId\): the store refused the keys sonde signed with for badkey/);
+  // sonde's own refusal, with its reason
+  expect(failedSaid({ limit: limit([program, { key: "limit.refused", args: { why: "it is not signed" } }]) })).toBe("Every request failed: sonde refused it: it is not signed");
+  // a request that went through: what limits it, as before
+  expect(verdictOf(view(limit([program])))).toMatch(/^Limited by your program's own work/);
+  // the first request alone not reached: not the head
+  expect(failedSaid({ limit: limit([program]), unreachable: { key: "unreachable.first", args: { url: "u", why: "w" } } })).toBe(null);
+});
+
+test("39: the last lines a program printed, its terminal's escapes left out", async () => {
+  const { lastLines } = await import("../src/screens/Run");
+  expect(lastLines("starting\r\n\u001b[31moops\u001b[0m\r\n\u001b]0;title\u0007\r\n")).toBe("starting\noops");
+  expect(lastLines(Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n"), 3)).toBe("line 27\nline 28\nline 29");
 });
 
 test("⌘W closes the window with the keyboard (Settings), and a run's commands are the palette's", async () => {

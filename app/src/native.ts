@@ -100,7 +100,7 @@ export const api = {
     record: async (path: string, id: number) => (await Runs.record(path, id)) as T.RequestRecord | null,
     /** A request as a command, written for a shell: this platform's unless one is named. */
     copy: (path: string, id: number, kind: "cli" | "curl", shell: "platform" | "sh" | "powershell" | "cmd" = "platform") => Runs.copy(path, id, kind, shell) as string | null,
-    start: async (endpoint: string, policy: "allow" | "no-delete" | "read-only") => (await Runs.start(endpoint, policy)) as T.RecordingView,
+    start: async (endpoint: string, cwd: string | null) => (await Runs.start(endpoint, cwd)) as T.RecordingView,
     current: () => Runs.current() as T.RecordingView | null,
     /** Stops the recording begun with no program: its run's path once the file is whole. */
     stop: async () => (await Runs.stop()) as string | null,
