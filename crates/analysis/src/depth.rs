@@ -657,6 +657,15 @@ pub fn compared_parts(
     parts(records, profile, &compared)
 }
 
+/// The store's codes for keys it does not take: sonde's, as it signs each
+/// request again with the endpoint's.
+pub const KEYS_REFUSED: [&str; 4] = [
+    "InvalidAccessKeyId",
+    "SignatureDoesNotMatch",
+    "ExpiredToken",
+    "InvalidToken",
+];
+
 /// Every request of the run failed: what for, as the store said it (37.0:
 /// nothing said, a program that only met NoSuchBucket had no finding and
 /// no word of why). A bucket not there is named, and on the demo store the
@@ -671,8 +680,37 @@ fn all_failed(records: &[Record], header: &crate::run::RunHeader) -> Vec<Phrase>
         .filter(|r| code(r).as_deref() == Some("NoSuchBucket"))
         .filter_map(|r| r.bucket.as_deref())
         .collect();
+    // sonde's own proxy refused them (not signed, a policy): its reason,
+    // which was only in each request's error body (39.0: "1 × refused by sonde")
+    let refused = |r: &Record| {
+        r.response_headers()
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("x-sonde-proxy"))
+    };
+    if records.iter().all(refused) {
+        let why = records[0]
+            .rare()
+            .error_body
+            .as_deref()
+            .map(|b| b.trim_start_matches("sonde refused the request: ").to_string())
+            .unwrap_or_default();
+        return vec![p("limit.refused", &[("why", why)])];
+    }
+    // the store refused the keys sonde signed with: not the program's (sonde
+    // signs each request again), where the program says only "the key you
+    // provided" (39.0: said by `sonde run` alone, the app said nothing)
     let mut out = Vec::new();
-    if !missing.is_empty() {
+    let codes: std::collections::BTreeSet<String> = records.iter().filter_map(code).collect();
+    if header.endpoint != "demo"
+        && !codes.is_empty()
+        && codes.iter().all(|c| KEYS_REFUSED.contains(&c.as_str()))
+    {
+        let code: Vec<&str> = codes.iter().map(String::as_str).take(3).collect();
+        out.push(p(
+            "limit.keysRefused",
+            &[("code", code.join(", ")), ("endpoint", header.endpoint.clone())],
+        ));
+    } else if !missing.is_empty() {
         let names: Vec<&str> = missing.into_iter().collect();
         out.push(p("limit.noBucket", &[("bucket", names.join(", "))]));
         if header.endpoint == "demo" {

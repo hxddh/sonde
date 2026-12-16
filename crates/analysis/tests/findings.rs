@@ -1370,3 +1370,73 @@ fn small_objects_in_intelligent_tiering_are_said_never_to_tier_down() {
     assert_eq!(note(&puts(Some("STANDARD"))), None);
     assert_eq!(note(&puts(None)), None);
 }
+
+/// 39.0: a run whose every request failed said "limited by your program's
+/// own work" in the app, and why only in `sonde run`'s own lines: the
+/// store refusing the keys sonde signs with, sonde refusing an unsigned
+/// request, a store never reached are said where the limit is, in the CLI
+/// and the app alike.
+#[test]
+fn every_request_failed_for_keys_sonde_refused_or_a_store_away_is_said_whole() {
+    use reqlog::Header;
+    use sonde_analysis::run::RunHeader;
+    use sonde_analysis::view::Analysis;
+    let h = RunHeader::new("badkey", "http://127.0.0.1:5000", "r", Some("python etl.py".into()));
+    let of = |status: u16, body: &str, sonde: bool| -> Vec<Record> {
+        (1..=2u64)
+            .map(|i| {
+                let mut r = rec(i, i as i64 * 10, "GetObject", Some("k"), status, 5.0);
+                r.rare_mut().error_body = Some(body.into());
+                if sonde {
+                    r.lists_mut()
+                        .response_headers
+                        .push(Header::new("x-sonde-proxy", "refused"));
+                }
+                r
+            })
+            .collect()
+    };
+    let keys = of(403, "<Error><Code>InvalidAccessKeyId</Code></Error>", false);
+    let a = Analysis::of_records(&h, &keys, &Default::default());
+    let l = a.limit.as_ref().unwrap();
+    assert!(l.phrases.iter().any(|p| p.key == "limit.keysRefused"), "{}", l.text);
+    assert!(
+        l.text.contains("every request failed (InvalidAccessKeyId): the store refused the keys sonde signed with for badkey"),
+        "{}",
+        l.text
+    );
+    // the demo store's keys are sonde's own: never said of it
+    let demo = RunHeader::new("demo", "http://127.0.0.1:1", "r", None);
+    let a = Analysis::of_records(&demo, &keys, &Default::default());
+    assert!(!a.limit.unwrap().phrases.iter().any(|p| p.key == "limit.keysRefused"));
+    // sonde refused them: its reason, not "(403)"
+    let unsigned = of(
+        403,
+        "sonde refused the request: it is not signed: give the program the keys sonde set (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY)",
+        true,
+    );
+    let a = Analysis::of_records(&h, &unsigned, &Default::default());
+    let text = &a.limit.as_ref().unwrap().text;
+    assert!(
+        text.contains("every request failed: sonde refused it: it is not signed: give the program the keys sonde set"),
+        "{text}"
+    );
+    // nothing answered: the store away, as a phrase the app says as the run's head
+    let lost: Vec<Record> = (1..=2u64)
+        .map(|i| {
+            let mut r = rec(i, i as i64 * 10, "GetObject", Some("k"), 200, 5.0);
+            r.status = None;
+            r.rare_mut().transport_error = Some("tcp connect error: Connection refused (os error 111)".into());
+            r
+        })
+        .collect();
+    let a = Analysis::of_records(&h, &lost, &Default::default());
+    let u = a.unreachable.as_ref().expect("unreachable");
+    assert_eq!(u.key, "unreachable");
+    assert_eq!(
+        sonde_analysis::signals::unreachable_said(u),
+        "sonde could not reach http://127.0.0.1:5000: connection refused; `sonde endpoints test` says what is wrong"
+    );
+    let v = a.view("p", &h);
+    assert_eq!(v["unreachable"]["key"], "unreachable");
+}

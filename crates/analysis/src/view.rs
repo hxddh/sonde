@@ -124,7 +124,7 @@ pub struct Analysis {
     /// The requests a fault scenario answered, by id.
     pub injected: Vec<u64>,
     /// Why the store was never reached, when it was not ([`crate::signals::unreachable`]).
-    pub unreachable: Option<String>,
+    pub unreachable: Option<crate::phrase::Phrase>,
     /// What limits it ([`crate::depth::limit`]).
     pub limit: Option<crate::depth::Limit>,
     /// Where its slowest requests' time went ([`crate::depth::tail`]).
@@ -413,7 +413,7 @@ impl Analysis {
                 .filter(|r| r.rare().injected.is_some())
                 .map(|r| r.id)
                 .collect(),
-            unreachable: crate::signals::unreachable(records, &header.url),
+            unreachable: crate::signals::unreachable_phrase(records, &header.url),
             episodes,
             observations,
             shared_notes,
@@ -723,6 +723,10 @@ impl Analysis {
         v.insert("time".into(), to(&self.time));
         v.insert("month".into(), to(&self.month));
         v.insert("limit".into(), to(&self.limit));
+        // (the app's run says it as its head: 39.0 said "limited by your program's own work")
+        if let Some(u) = &self.unreachable {
+            v.insert("unreachable".into(), to(u));
+        }
         if let Some(t) = &self.tail {
             v.insert("tail".into(), to(t));
         }

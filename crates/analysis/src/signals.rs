@@ -350,6 +350,18 @@ pub struct Signals {
 /// answer whose body was cut: the store was reached (39.0: both said it
 /// was not).
 pub fn unreachable(records: &[Record], url: &str) -> Option<String> {
+    unreachable_phrase(records, url).map(|p| unreachable_said(&p))
+}
+
+/// [`unreachable_phrase`] as the CLI says it: with its next step.
+pub fn unreachable_said(p: &crate::phrase::Phrase) -> String {
+    format!("{}; `sonde endpoints test` says what is wrong", p.en())
+}
+
+/// [`unreachable`]'s sentence, as a phrase: the app's run says it as its
+/// head (39.0: "Limited by your program's own work"), the CLI with its next
+/// step.
+pub fn unreachable_phrase(records: &[Record], url: &str) -> Option<crate::phrase::Phrase> {
     fn lost(r: &Record) -> Option<&str> {
         let answered = r.status.is_some() || r.first_byte_ms.get().is_some();
         r.rare()
@@ -363,14 +375,13 @@ pub fn unreachable(records: &[Record], url: &str) -> Option<String> {
     let first = records.iter().min_by_key(|r| (r.time, r.id))?;
     let error = lost(first)?;
     let every = records.iter().all(|r| lost(r).is_some());
-    Some(format!(
-        "sonde could not reach {url}: {}{}; `sonde endpoints test` says what is wrong",
-        transport_cause(error),
+    Some(crate::phrase::p(
         if every {
-            String::new()
+            "unreachable"
         } else {
-            " (its first request)".to_string()
-        }
+            "unreachable.first"
+        },
+        &[("url", url.to_string()), ("why", transport_cause(error))],
     ))
 }
 

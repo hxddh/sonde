@@ -1155,41 +1155,6 @@ async fn run_once(
                 )
             );
         }
-        // stopped from outside: said as such, not as a program that failed
-        // (nor as one that sent nothing)
-        match stopped_text(signal) {
-            Some(why) => eprintln!("{}", paint(&why, "33", color)),
-            None if run.records.is_empty() => {
-                eprintln!("{}", no_requests(&a.command, run.header.endpoint == "demo"))
-            }
-            None => {}
-        }
-        // the store refused the keys sonde signed with (not the program's:
-        // sonde signs each request again), said where the program says only
-        // "the key you provided"
-        let refused_keys = analysis.summary.error_codes.iter().any(|(c, _)| {
-            [
-                "InvalidAccessKeyId",
-                "SignatureDoesNotMatch",
-                "ExpiredToken",
-                "InvalidToken",
-            ]
-            .iter()
-            .any(|k| c.ends_with(k))
-        });
-        if refused_keys && run.header.endpoint != "demo" {
-            let ep = &run.header.endpoint;
-            eprintln!(
-                "{}",
-                paint(
-                    &format!(
-                        "the store refused the keys sonde signed with for `{ep}` (sonde signs each request again with the endpoint's): `sonde endpoints test {ep}` says whose they are"
-                    ),
-                    "33",
-                    color
-                )
-            );
-        }
         // DuckDB in the program's own process reads no AWS_ENDPOINT_URL: its
         // requests went elsewhere (real AWS refused sonde's keys), unseen
         // here (39.0: nothing said)
@@ -1209,6 +1174,15 @@ async fn run_once(
                     color
                 )
             );
+        }
+        // stopped from outside: said as such, not as a program that failed
+        // (nor as one that sent nothing)
+        match stopped_text(signal) {
+            Some(why) => eprintln!("{}", paint(&why, "33", color)),
+            None if run.records.is_empty() => {
+                eprintln!("{}", no_requests(&a.command, run.header.endpoint == "demo"))
+            }
+            None => {}
         }
     }
     // finished: compressed to a tenth or less, still a .sonde file (held

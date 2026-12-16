@@ -717,7 +717,8 @@ pub(super) fn print_summary_of(
     say(format!("\n{}", paint(&head, "1", color)));
     // a store never reached: why, and where to look, before anything else
     if let Some(why) = &a.unreachable {
-        say(format!("  {}", paint(why, "33", color)));
+        let why = sonde_analysis::signals::unreachable_said(why);
+        say(format!("  {}", paint(&why, "33", color)));
     }
     if says == Says::Head {
         return;
