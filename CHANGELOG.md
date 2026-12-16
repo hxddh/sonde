@@ -82,8 +82,8 @@ What breaks, and why this is a major:
   `build (nightly)`, which informs: GitHub's missing macOS runners (12-13, 12-14) no longer turn it red. The web
   viewer is a job of its own and the action needs only it. The Rust toolchain is asked again after 30 and 90 s; apt
   is cut off only while downloading, and dpkg is finished before a try again. sonde-analysis's build script watched
-  a missing path, so every `nsh test` rebuilt it (~4.5 min of a pull request's longest path); it watches the nearest
-  folder that exists. The macOS and Windows tours build once each on one runner. The welcome demo's test race is
+  a missing path, so every `nsh test` rebuilt it (~4.5 min of a pull request's longest path); it watches the folder
+  the viewer is made in. The macOS and Windows tours build once each on one runner. The welcome demo's test race is
   gone. `scripts/check.sh` says when the build folder passes 20 GB. Dependabot's #89, #90, #92, #93, #94 and thirteen
   Rust patch releases.
 
@@ -141,7 +141,7 @@ What breaks, and why this is a major:
 - 修复（CI）：夜间的决定性构建只构建拉取请求所构建的内容，发布所需的其余部分由仅供参考的 `build (nightly)` 构建：GitHub 分配不
   到 macOS 运行器（12-13、12-14）不再让它变红。网页查看器成为独立作业，action 只依赖它。Rust 工具链在 30 秒和 90 秒后重试；apt
   只在下载阶段设超时，重试前先完成 dpkg。sonde-analysis 的构建脚本监视一个不存在的路径，导致每次 `nsh test` 都重建（拉取请求最长
-  路径中约 4.5 分钟）；现在监视最近的已存在目录。macOS 与 Windows 的截图巡览各在一个运行器上只构建一次。欢迎页演示的测试竞态已
+  路径中约 4.5 分钟）；现在监视查看器生成所在的目录。macOS 与 Windows 的截图巡览各在一个运行器上只构建一次。欢迎页演示的测试竞态已
   修复。`scripts/check.sh` 在构建目录超过 20 GB 时提示。合入 Dependabot 的 #89、#90、#92、#93、#94 和十三个 Rust 补丁版本。
 
 ## [37.0.0] - 2026-12-13
