@@ -2123,6 +2123,7 @@ async fn handle(
         record: Some(record.clone()),
         log: shared.clone(),
         received,
+        upload: None,
     };
 
     // headers to forward, and the payload
@@ -2153,6 +2154,7 @@ async fn handle(
             let incoming = body.take().expect("a body not read early is still here");
             payload_len = Some(plan.decoded);
             plan.forward(&mut out);
+            held.upload = Some(upload.clone());
             (
                 plan.payload_hash().to_string(),
                 plan.body(incoming, moved.clone(), upload.clone()),
@@ -2251,6 +2253,7 @@ async fn handle(
                         Framing::Plain
                     };
                     let incoming = body.take().expect("a body not read early is still here");
+                    held.upload = Some(upload.clone());
                     (
                         hash,
                         client_body(incoming, moved.clone(), upload.clone(), framing),
@@ -2452,6 +2455,8 @@ async fn handle(
                 held.push(record);
                 return Ok(xml_error(400, e.code, &msg));
             }
+            // (a body that stopped with no error said yet: what arrived)
+            held.arrived(&mut record);
             record.rare_mut().transport_error = Some(msg.clone());
             held.push(record);
             return Ok(xml_error(502, "SondeUpstreamError", &msg));
@@ -2866,9 +2871,24 @@ struct Unanswered {
     record: Option<Record>,
     log: Arc<Shared>,
     received: Instant,
+    /// The program's body, sent on as it arrives: a request it stopped
+    /// before the body's end is recorded with what arrived, not the length
+    /// it said.
+    upload: Option<Upload>,
 }
 
 impl Unanswered {
+    /// Of a body sent on as it arrived and stopped short: the bytes that
+    /// arrived, not those its headers said.
+    fn arrived(&self, record: &mut Record) {
+        if let Some(u) = &self.upload {
+            let got = u.so_far();
+            if record.request_bytes.get().is_some_and(|n| got < n) {
+                record.request_bytes = Some(got).into();
+            }
+        }
+    }
+
     /// The record as it is now, kept if the program goes.
     fn keep(&mut self, record: &Record) {
         self.record = Some(record.clone());
@@ -2887,6 +2907,7 @@ impl Drop for Unanswered {
             return;
         };
         record.latency_ms = self.received.elapsed().as_secs_f64() * 1000.0;
+        self.arrived(&mut record);
         record.rare_mut().transport_error = Some(STOPPED_WAITING.into());
         self.log.log.push(record);
     }
