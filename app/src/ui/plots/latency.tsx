@@ -24,10 +24,11 @@ const inSlice = (b: Profile["rate"][number]) => b.ok + b.miss + b.client + b.ser
 const tells = (b: Profile["rate"][number]) => inSlice(b) >= FEW;
 /** Whether any slice has a tail to draw: enough requests, and a p99 past its p95. */
 export const hasTail = (profile: Profile): boolean => profile.rate.some((b) => tells(b) && b.p99Ms > b.p95Ms + 1e-9);
-/** The bands' legend: the tail is named where one is drawn; where no slice has one, that is said in its place. */
-export const latencyLegend = (profile?: Profile, before = false): LegendItem[] => [
+/** The bands' legend: the tail is named where one is drawn; where no slice has one, that is said in its place; the run
+ * before's median where a line of it is drawn in the time shown (`domainMs`, else the whole run). */
+export const latencyLegend = (profile?: Profile, before?: Profile | null, domainMs?: [number, number] | null): LegendItem[] => [
   { label: t("latencyTime.p50"), swatch: "border-foreground", line: "solid" },
-  ...(before ? [{ label: t("latencyTime.before"), swatch: "border-muted-foreground/70", line: "dashed" as const }] : []),
+  ...(profile && before && beforeLinesOf(before, domainMs ?? runSpan(profile, profile.rate.length)).length > 0 ? [{ label: t("latencyTime.before"), swatch: "border-muted-foreground/70", line: "dashed" as const }] : []),
   ...(!profile || profile.rate.some(tells) ? [{ label: t("latencyTime.p95"), swatch: "bg-latency-body" }] : []),
   ...(!profile || hasTail(profile) ? [{ label: t("latencyTime.p99"), swatch: "bg-latency-tail" }] : []),
 ];
@@ -91,6 +92,9 @@ export const medianRuns = (points: MedianPoint[]): MedianPoint[][] =>
     return out;
   }, []);
 
+/** The run before's median lines, as smoothed, within the time `d` shown (its own start is this one's: 0 on one axis). */
+const beforeLinesOf = (before: Pick<Profile, "rate" | "samples" | "binMs">, d: [number, number]) => medianRuns(medianPoints(before).filter((x) => x.tMs >= d[0] && x.tMs <= d[1]));
+
 /** How long requests took over the run, on a log scale (a decade a step, as the scatter's): the median a line,
  * the band from it to p95 and the band on to p99 where a slice has `FEW` requests or more; slices without requests
  * leave a gap. */
@@ -104,11 +108,7 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
   const lg = (ms: number) => log10(Math.max(ms, 0.01));
   const bands = () => runsOf(rows(), tells);
   // the run before's median, as smoothed, within the time shown (its own start is this one's: 0 on one axis)
-  const beforePoints = computed(() => (props.before ? medianPoints(props.before) : []));
-  const beforeLines = () => {
-    const d = domain();
-    return medianRuns(beforePoints().filter((x) => x.tMs >= d[0] && x.tMs <= d[1]));
-  };
+  const beforeLines = () => (props.before ? beforeLinesOf(props.before, domain()) : []);
   // the scale of what is shown: the zoomed stretch's points and tails only
   const inView = <T extends { tMs: number }>(xs: T[]) => {
     const d = props.domainMs;
@@ -148,7 +148,8 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
     return { title: `+${duration(rows()[w.from].tMs)} – +${duration(rows()[w.to].tMs + props.profile.binMs)}`, lines: [t("band.lineFew", { p50: duration(w.p50Ms) }), t("runs.requestsN", { n: w.n })] };
   };
   return (
-    <If when={points().length > 1}>
+    // (one point is drawn too, as its dot: a run of one full window, a zoom of a few requests)
+    <If when={points().length > 0}>
       <Plot
         testID={props.testID ?? "latency-band"}
         data={rows()}

@@ -1387,6 +1387,35 @@ test("39: the median over time is a point every five requests or more, each the 
   expect(medianPoints({ rate: [slice(0, 9, 4), slice(10, 1, 50), slice(20, 12, 5)], samples: [], binMs: 10 } as never).map((x) => x.p50Ms)).toEqual([4, 5]);
 });
 
+test("39: the run before's median is in the legend only where a line of it is drawn in the time shown", async () => {
+  const { latencyLegend } = await import("../src/ui/plots");
+  const slice = (tMs: number, n: number) => ({ tMs, ok: n, miss: 0, client: 0, server: 0, p50Ms: 1, p95Ms: 1, p99Ms: 1, throttled: 0 });
+  const run = (at: number[]) => ({ rate: at.map((tMs) => slice(tMs, 5)), samples: at.flatMap((tMs) => [0, 1, 2, 3, 4].map((k) => ({ id: tMs + k, group: 0, ms: 1, tMs: tMs + k }))), binMs: 10, startMs: 0, wallMs: 20 }) as never;
+  const said = (before: unknown, d?: [number, number]) => latencyLegend(run([0, 10]), before as never, d).some((x) => x.label === "Median, the run before");
+  // drawn over the whole run, and not over a stretch it has no point in; none at all: nothing said
+  expect(said(run([0, 10]))).toBe(true);
+  expect(said(run([0, 10]), [50, 80])).toBe(false);
+  expect(said(null)).toBe(false);
+});
+
+test("39: keys refused are the codes for keys a store does not take; AccessDenied or a 403 alone is not", async () => {
+  const { failureOf } = await import("../src/screens/Endpoints");
+  const e = (status: number | null, code: string | null) => failureOf({ kind: "http", message: "", status, code });
+  expect(e(403, "InvalidAccessKeyId")).toBe("keysRefused");
+  expect(e(403, "SignatureDoesNotMatch")).toBe("keysRefused");
+  expect(e(403, "AccessDenied")).toBe("other");
+  expect(e(403, null)).toBe("other");
+  expect(e(null, null)).toBe("unreachable");
+});
+
+test("39: the failures' burst of a stretch is the stretch's own, as its sentence says it", async () => {
+  const { failureBurst } = await import("../src/ui/plots");
+  const b = { binMs: 10, startMs: 0, rate: { series: [] }, errors: { series: [0, 0, 0, 6, 6, 0, 0, 0, 0, 2, 3, 0, 1], retries: [], counts: {} } } as never;
+  // the whole run's is slices 3–4; zoomed to 7–12, that stretch's own (9–10), never one outside it
+  expect(failureBurst(b)).toEqual({ from: 3, to: 4, n: 12 });
+  expect(failureBurst(b, [7, 12])).toEqual({ from: 9, to: 10, n: 5 });
+});
+
 test("39: retries drawn as their amplification over time, and the failures' burst as marks where the sentence names one", async () => {
   const { amplification, failureBurst, failureLegend } = await import("../src/ui/plots");
   // slices of 10 ms: 10 requests each (1,000/s), the second sent 5 again, the third none at all

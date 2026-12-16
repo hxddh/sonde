@@ -247,14 +247,16 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
     }
     return m;
   };
-  // the failures' burst, as slices shown: its first and its last
+  // the failures' burst, as slices shown: its first and its last, and which of its edges are in what is shown (one
+  // before or after the stretch shown is not drawn at its edge as if the burst began there)
   const bursted = () => {
     const b = props.burst;
     if (!b) return null;
     const last = slices(props.profile).length - 1;
     const i = Math.min(sliceAt(props.profile, b.fromMs), last) - from();
     const j = Math.min(sliceAt(props.profile, b.toMs - 1e-6), last) - from();
-    return j < 0 || i >= rows().length ? null : { i: Math.max(0, i), j: Math.min(rows().length - 1, j), n: b.n };
+    const end = rows().length - 1;
+    return j < 0 || i > end ? null : { i: Math.max(0, i), j: Math.min(end, j), n: b.n, edges: [...(i >= 0 ? [i] : []), ...(j <= end ? [j] : [])] };
   };
   // the stretch shown, in ms: what the one time axis names
   const shownMs = (): [number, number] => [rows()[0]?.tMs ?? 0, (rows()[rows().length - 1]?.tMs ?? 0) + props.profile.binMs];
@@ -356,7 +358,7 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
           <If when={bursted()}>
             {(b) => (
               <>
-                <Rule value={(_, i) => (i === b().i || i === b().j ? ceiling() : (undefined as unknown as number))} class={`stroke-status-server/70 ${STROKE.hair}`} style={{ strokeDasharray: DASH.mark }} />
+                <Rule value={(_, i) => (b().edges.includes(i) ? ceiling() : (undefined as unknown as number))} class={`stroke-status-server/70 ${STROKE.hair}`} style={{ strokeDasharray: DASH.mark }} />
                 <If when={![...marked().keys()].some((k) => Math.abs(k - Math.round((b().i + b().j) / 2)) <= Math.max(2, rows().length / 20))}>
                   <PlotLabel class={LABEL.mark} texts={[{ text: t("failures.peak", { n: count(b().n) }), x: Math.round((b().i + b().j) / 2), y: ceiling(), align: b().i < 2 ? ("left" as const) : b().j > rows().length - 3 ? ("right" as const) : ("center" as const), class: "-translate-y-full pb-1 text-status-server" }]} />
                 </If>

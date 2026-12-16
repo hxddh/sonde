@@ -391,10 +391,10 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
   const faults = () => faultMoments(p(), props.view.injected);
   // the program's run before, over time (a run with no times has no median over time to lay this one's on)
   const before = () => (props.before && props.before.path !== props.view.path && timed(props.before.profile) ? props.before.profile : null);
-  // the failures' burst the Errors sentence names (of the whole run): marked on the timeline too
+  // the failures' burst the Errors sentence names (of the stretch shown, as it does): marked on the timeline too
   const burst = () => {
-    const b = failureBurst(sig());
-    return b ? { fromMs: slotMs(sig(), b.from), toMs: slotMs(sig(), b.to + 1), n: b.n } : null;
+    const b = failureBurst(zs(), zr());
+    return b ? { fromMs: slotMs(zs(), b.from), toMs: slotMs(zs(), b.to + 1), n: b.n } : null;
   };
   // a run of a moment has no shape over time to show
   const shaped = () => hasTimeline(p());
@@ -614,7 +614,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       text: () => latencySaid(zp(), zr()),
       // (no slice with a tail: said, rather than a band named and not drawn)
       how: () => (hasTail(zp()) ? t("latencyTime.hint") : t("latencyTime.hintNoTail")),
-      legend: () => latencyLegend(zp(), !!before()),
+      legend: () => latencyLegend(zp(), before(), zoomMs()),
       rows: () => ({ columns: ["ms", "requests", "p50_ms", "p95_ms", "p99_ms"], rows: zp().rate.map((b) => [b.tMs, b.ok + b.miss + b.client + b.server, b.p50Ms, b.p95Ms, b.p99Ms]) }),
       body: () => <LatencyBand profile={zp()} domainMs={zoomMs()} focus={focus} class={`${TICK_ROOM} ${PLOT}`} testID="latency-over-time" axis before={before()} />,
     },

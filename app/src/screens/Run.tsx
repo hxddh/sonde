@@ -140,13 +140,13 @@ export function NoRequests(props: { command: string; /** the store it ran agains
   const text = computed(() => api.runs.noRequests(props.command, props.endpoint));
   const one = (p: Phrase) => say([p], "");
   // it failed before its first request (a module missing, a bad argument, the wrong folder): its exit and its last
-  // words, not how an SDK is pointed at sonde (38.0 said that, and the output was gone)
+  // words first (38.0 said only how an SDK is pointed at sonde, and the output was gone), the ways still under them:
+  // a program that failed for want of the store's address or keys is one of those
   const failed = () => (props.last && !props.last.killed && props.last.exit !== null && props.last.exit !== 0 && props.last.exit !== 127 ? props.last.exit : null);
   return (
-    <If when={failed() === null} else={<ExitedEarly code={failed()!} />}>
     <If when={!props.last || (!props.last.killed && props.last.exit !== 127)} else={<Empty icon="activity" text={props.last?.killed ? t("run.stoppedEmpty") : t("run.notFound")} />}>
       <View testID="run-no-requests" class="flex-1 items-center justify-center gap-3 p-6">
-        <Title center>{one(text().head)}</Title>
+        <If when={failed()} else={<Title center>{one(text().head)}</Title>}>{(code) => <ExitedEarly code={code()} />}</If>
         <If when={text().intro}>{(intro) => <Text class={`${SURFACE.note} text-center ${TEXT.bodyQuiet}`}>{one(intro())}</Text>}</If>
         <If when={text().ways.length > 0}>
           <Card class={SURFACE.noteCard}>
@@ -156,7 +156,6 @@ export function NoRequests(props: { command: string; /** the store it ran agains
         <If when={text().more}>{(more) => <Text class={`${SURFACE.note} text-center ${TEXT.note}`}>{one(more())}</Text>}</If>
         <If when={text().keys}>{(keys) => <Text class={`${SURFACE.note} text-center ${TEXT.note}`}>{one(keys())}</Text>}</If>
       </View>
-    </If>
     </If>
   );
 }
@@ -172,11 +171,12 @@ export function lastLines(printed: string, n = LAST_LINES): string {
   return plain.split("\n").filter((l) => l.trim()).slice(-n).join("\n");
 }
 
-/** A program that exited with an error before its first request: the code, and what it printed last. */
+/** A program that exited with an error before its first request: the code, and what it printed last (in place of
+ * "Nothing reached sonde"). */
 function ExitedEarly(props: { code: number }) {
   const lines = lastLines(output());
   return (
-    <View testID="run-exited" class="flex-1 items-center justify-center gap-3 p-6">
+    <View testID="run-exited" class="items-center gap-3">
       <Title center>{t("run.exitNote", { code: `${props.code}` })}</Title>
       <Text class={`${SURFACE.note} text-center ${TEXT.bodyQuiet}`}>{t("run.exitedEarly")}</Text>
       <If when={lines}>
