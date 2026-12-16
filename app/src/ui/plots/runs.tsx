@@ -24,15 +24,15 @@ const LABEL_ROOM = 0.25;
  * moment sonde answered in the store's place (one band from the first to the
  * last when it answered every request). What the faults cost shows as the gap
  * between the two lines after a rule. */
-export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: number[]; /** sonde answered every request of the trial: one band, not a rule per request */ every?: boolean; /** the stretch chosen on the timeline (ms from the start): both runs over it */ domainMs?: [number, number] | null; /** what it says of itself (two runs compared: theirs; a trial: how long each took) */ label?: string }) {
+export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: number[]; /** sonde answered every request of the trial: one band, not a rule per request */ every?: boolean; /** the stretch chosen on the timeline (ms from the start): both runs over it */ domainMs?: [number, number] | null; /** what it says of itself (two runs compared: theirs; a trial: how long each took) */ label?: string; /** two runs compared: each run's slices with failed requests marked on its count */ failures?: boolean }) {
   // (inside the stretch, with the slice that starts before it: the line enters the plot at its edge)
   const within = (tMs: number, binMs: number) => !props.domainMs || (tMs + binMs > props.domainMs[0] && tMs < props.domainMs[1]);
   const lineOf = (p: Profile) => {
     let sent = 0;
     // the count so far at each slice's end (counted from the run's start, whatever stretch is shown)
     return p.rate
-      .map((b) => ({ tMs: b.tMs, n: b.ok + b.miss + b.client + b.server, p50: b.p50Ms }))
-      .map((b) => ({ tMs: b.tMs, sent: (sent += b.n), p50: b.p50, has: b.n > 0 }))
+      .map((b) => ({ tMs: b.tMs, n: b.ok + b.miss + b.client + b.server, p50: b.p50Ms, failed: b.client + b.server }))
+      .map((b) => ({ tMs: b.tMs, sent: (sent += b.n), p50: b.p50, has: b.n > 0, failed: b.failed }))
       .filter((b) => within(b.tMs, p.binMs));
   };
   const trial = () => lineOf(props.trial);
@@ -60,6 +60,12 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
   const p50Ticks = () => {
     const [a, b] = p50Scale();
     return decades(Math.ceil(a - 1e-9), b).filter((d) => d >= a && d <= b - (b - a) * LABEL_ROOM);
+  };
+  // a line at each decade, words at the lowest and the highest only: three in a strip's height stood on each other
+  // and over the lines (39.0)
+  const p50Said = () => {
+    const d = p50Ticks();
+    return d.length > 2 ? [d[0], d[d.length - 1]] : d;
   };
   // the plot's own rows are the faults: the pointer rests on one, and the tooltip says when
   const faults = () => [...props.faults].filter((tMs) => within(tMs, 0)).sort((a, b) => a - b).map((tMs) => ({ tMs }));
@@ -108,6 +114,11 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
           <>
             <Line data={clean()} x="tMs" y="sent" curve="stepAfter" class={`stroke-muted-foreground ${STROKE.line}`} style={{ strokeDasharray: DASH.reference }} hoverDotClass="hidden" />
             <Line data={trial()} x="tMs" y="sent" curve="stepAfter" class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="hidden" />
+            {/* two runs compared: where each one's requests failed, a dot on its count (its line joins none) */}
+            <If when={props.failures}>
+              <Line data={clean().filter((r) => r.failed > 0)} x="tMs" y="sent" curve="linear" dot dotClass="size-2 rounded-full border border-status-server bg-card" class="stroke-transparent" hoverDotClass="hidden" />
+              <Line data={trial().filter((r) => r.failed > 0)} x="tMs" y="sent" curve="linear" dot dotClass="size-2 rounded-full bg-status-server" class="stroke-transparent" hoverDotClass="hidden" />
+            </If>
           </>
         }
       >
@@ -115,7 +126,7 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
         <Each of={runsOf(trial(), (r) => r.has)}>{(run) => <Line data={trial()} x="tMs" y={(r: Row, i: number) => inRun(run(), i, log10(r.p50))} curve="linear" dot={run().from === run().to} dotClass="size-1.5 rounded-full bg-chart-1" class={`stroke-chart-1 ${STROKE.line}`} hoverDotClass="hidden" />}</Each>
       </If>
       {/* the count from zero to its peak; the median's decades, each a hairline with its words at the plot's edge */}
-      <If when={key === "sent"} else={<><Grid y={p50Ticks()} class={GRID} /><PlotAxis placement="left" labelPlacement="inside" tickValues={p50Ticks()} format={(v) => t("trialOver.median", { t: duration(10 ** v) })} labelClass={LABEL.peak} /></>}>
+      <If when={key === "sent"} else={<><Grid y={p50Ticks()} class={GRID} /><PlotAxis placement="left" labelPlacement="inside" tickValues={p50Said()} format={(v) => t("trialOver.median", { t: duration(10 ** v) })} labelClass={LABEL.peak} /></>}>
         <ValueAxis peak={sentTop()} say={(v) => t("shape.peak", { n: count(Math.round(v)) })} />
       </If>
       <If when={axis}>
@@ -133,13 +144,14 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
 
 /** What the trial's chart draws: its line, the clean run's dashed under it, and a rule where sonde answered. Two
  * runs compared draw the same, named for what they are (`names`: the earlier, the later). */
-export function trialLegend(faults: boolean, names?: [string, string]): LegendItem[] {
+export function trialLegend(faults: boolean, names?: [string, string], failed = false): LegendItem[] {
   const later = { label: names?.[1] ?? t("trialOver.trial"), swatch: "border-chart-1", line: "solid" } as const;
   const earlier = { label: names?.[0] ?? t("trialOver.clean"), swatch: "border-muted-foreground", line: "dashed" } as const;
   // two runs compared: the earlier first, as every chart of the two names them
   return [
     ...(names ? [earlier, later] : [later, earlier]),
     ...(faults ? [{ label: t("trialOver.faults"), swatch: TONE.injected.fill }] : []),
+    ...(failed ? [{ label: t("compare.failedMark"), swatch: "bg-status-server" }] : []),
   ];
 }
 

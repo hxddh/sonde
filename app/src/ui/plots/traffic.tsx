@@ -198,12 +198,15 @@ export function shapeSentence(p: Profile): string {
  * three slices and three requests at least. */
 export const hasTimeline = (p: Profile) => p.rate.length > 2 && p.samples.length > 2;
 
+/** The share of the run's shape (with its scales) the band of requests in flight takes, under the bars. */
+export const FLIGHT_BAND = 0.3;
+
 /**
  * Requests over a run: a bar per slice of time, stacked by outcome, and
  * a step line of the requests in flight. A press picks the slice under the
  * pointer (again: lets it go), for the operations running then.
  */
-export function RunShape(props: { profile: Profile; slice?: number | null; onSlice?: (i: number | null) => void; class?: string; testID?: string; annotate?: boolean; marks?: { tMs: number; n: number }[]; /** the moments a fault scenario answered a request (a trial's run), in ms */ faults?: number[]; axis?: boolean; range?: [number, number] | null; /** the stretch chosen elsewhere (the Time pane's), as slices: marked, the rest quiet */ picked?: [number, number] | null; focus?: Focus; /** the strip under a run's header: a mark, in no frame */ strip?: boolean; /** the most in flight, as the run's signals count it */ peak?: number; /** the requests a fault scenario answered, by id: their own tone in the stack */ injected?: number[] }) {
+export function RunShape(props: { profile: Profile; slice?: number | null; onSlice?: (i: number | null) => void; class?: string; testID?: string; annotate?: boolean; marks?: { tMs: number; n: number }[]; /** the moments a fault scenario answered a request (a trial's run), in ms */ faults?: number[]; axis?: boolean; range?: [number, number] | null; /** the stretch chosen elsewhere (the Time pane's), as slices: marked, the rest quiet */ picked?: [number, number] | null; focus?: Focus; /** the strip under a run's header: a mark, in no frame */ strip?: boolean; /** the most in flight, as the run's signals count it */ peak?: number; /** the requests a fault scenario answered, by id: their own tone in the stack */ injected?: number[]; /** the failures' burst the Errors sentence names, in ms from the run's start: marked at its edges, its count over it */ burst?: { fromMs: number; toMs: number; n: number } | null }) {
   const hovered = signal<number | null>(null);
   // zoomed: the slices from `range[0]` to `range[1]`, wider each
   const from = () => props.range?.[0] ?? 0;
@@ -218,6 +221,13 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
   // the most in flight: the run's own figure (`peak`, what the In flight tile says) while
   // the whole run shows, the stretch's own when zoomed
   const flightTop = () => (props.range ? Math.max(0, ...rows().map((r) => r.inFlight)) : (props.peak ?? props.profile.peakInFlight));
+  // with its scales written (the board's chart), the requests in flight are a band of their own under the bars, with
+  // their own scale: never the bars' line at the bars' height (15 a slice and 8 in flight are no one gridline)
+  const band = () => !!props.axis && !props.strip;
+  // the bars' scale reaches under zero for the band: the bars stand on zero, over it
+  const floor = () => (band() ? -ceiling() * (FLIGHT_BAND / (1 - FLIGHT_BAND)) : 0);
+  // in flight: zero at the plot's bottom, the most a little under the band's top
+  const flightCeiling = () => (band() ? Math.max(1, flightTop()) / (FLIGHT_BAND * 0.8) : Math.max(1, flightTop()) * room());
   // where the findings happened: their numbers over the slices they start in
   const marked = () => {
     const m = new Map<number, number[]>();
@@ -236,6 +246,15 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
       last = i;
     }
     return m;
+  };
+  // the failures' burst, as slices shown: its first and its last
+  const bursted = () => {
+    const b = props.burst;
+    if (!b) return null;
+    const last = slices(props.profile).length - 1;
+    const i = Math.min(sliceAt(props.profile, b.fromMs), last) - from();
+    const j = Math.min(sliceAt(props.profile, b.toMs - 1e-6), last) - from();
+    return j < 0 || i >= rows().length ? null : { i: Math.max(0, i), j: Math.min(rows().length - 1, j), n: b.n };
   };
   // the stretch shown, in ms: what the one time axis names
   const shownMs = (): [number, number] => [rows()[0]?.tMs ?? 0, (rows()[rows().length - 1]?.tMs ?? 0) + props.profile.binMs];
@@ -282,8 +301,8 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
           data={rows()}
           xScale={{ type: "band", ...BARS.slices }}
           // headroom over the busiest slice where the scale is written: its words stand over the peak's line, clear of the bars
-          yScale={{ type: "linear", domain: [0, ceiling()] }}
-          y2Scale={{ type: "linear", domain: [0, Math.max(1, flightTop()) * room()] }}
+          yScale={{ type: "linear", domain: [floor(), ceiling()] }}
+          y2Scale={{ type: "linear", domain: [0, flightCeiling()] }}
           alignTicks={false}
           colorScale={tones()}
           accessibilityLabel={shapeSentence(props.profile)}
@@ -315,6 +334,9 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
               what is shown (the whole run's is the In flight tile's number) */}
           <If when={props.axis && !props.strip}>
             <ValueAxis peak={top()} say={(v) => slicePeak(v, props.profile.binMs)} />
+            {/* the band's own scale: its top line and its words, in the line's tone */}
+            <Grid y={[0]} class={GRID} />
+            <Grid y={[flightTop()]} scale="y2" class={GRID} style={{ strokeDasharray: DASH.reference }} />
             <PlotAxis placement="right" scale="y2" labelPlacement="inside" tickValues={[flightTop()]} format={(v) => (Math.round(v) > 0 ? t("profile.inFlightN", { n: Math.round(v) }) : "")} labelClass={LABEL.peakEnd} />
           </If>
           {/* the moment another chart rests on */}
@@ -328,6 +350,18 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
             <Rule value={(_, i) => (marked().has(i) ? ceiling() : (undefined as unknown as number))} class={`stroke-warn/70 ${STROKE.hair}`} style={{ strokeDasharray: DASH.mark }} />
             {/* (a mark near the plot's edge is set from that edge, so its numbers are not cut) */}
             <PlotLabel class={LABEL.mark} texts={[...marked()].map(([i, ns]) => ({ text: ns.join(", "), x: i, y: ceiling(), align: i < 2 ? ("left" as const) : i > rows().length - 3 ? ("right" as const) : ("center" as const), class: "-translate-y-full pb-1" }))} />
+          </If>
+          {/* the failures' burst: its edges, and how many failed in it over its middle (a finding's number near
+              that middle keeps its place: the burst's edges still show where it was) */}
+          <If when={bursted()}>
+            {(b) => (
+              <>
+                <Rule value={(_, i) => (i === b().i || i === b().j ? ceiling() : (undefined as unknown as number))} class={`stroke-status-server/70 ${STROKE.hair}`} style={{ strokeDasharray: DASH.mark }} />
+                <If when={![...marked().keys()].some((k) => Math.abs(k - Math.round((b().i + b().j) / 2)) <= Math.max(2, rows().length / 20))}>
+                  <PlotLabel class={LABEL.mark} texts={[{ text: t("failures.peak", { n: count(b().n) }), x: Math.round((b().i + b().j) / 2), y: ceiling(), align: b().i < 2 ? ("left" as const) : b().j > rows().length - 3 ? ("right" as const) : ("center" as const), class: "-translate-y-full pb-1 text-status-server" }]} />
+                </If>
+              </>
+            )}
           </If>
           {/* the busiest moment, named where it happened */}
           {/* (left out where a finding's number stands near it: the two would cross; Time says it too; and where
@@ -348,13 +382,14 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
 /** What the shape's colours and marks stand for: the outcomes the run
  * had, the line of requests in flight, and (with `marks`) the findings'
  * numbers. The whole legend of the timeline. */
-export function shapeLegend(p: Profile, marks: boolean, injected?: number[]): LegendItem[] {
+export function shapeLegend(p: Profile, marks: boolean, injected?: number[], burst = false): LegendItem[] {
   const all = slices(p, injected);
   const had = (o: Exclude<Outcome, "injected">) => all.some((b) => b[FIELD[o]] > 0);
   return [
     ...OUTCOMES.filter((o) => had(o.tone)).map((o) => ({ label: t(o.key), swatch: o.swatch })),
     { label: t("shape.inFlightLine"), swatch: IN_FLIGHT.swatch, line: "solid" as const },
     ...(marks ? [{ label: t("shape.findingMarks"), swatch: TONE.warn.fill }] : []),
+    ...(burst ? [{ label: t("shape.burst"), swatch: "border-status-server/70", line: "dashed" as const }] : []),
   ];
 }
 

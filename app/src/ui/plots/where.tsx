@@ -97,7 +97,10 @@ export function Flows(props: { profile: Profile }) {
     return Math.max(sum("source"), sum("target"));
   };
   // the middle column's nodes (the prefixes), most requests first, each with its count: what their labels would say
-  const middle = () => nodes().filter((n) => n.stage === 1).sort((a, b) => through(b) - through(a)).map((n) => `${name(n)} ${count(through(n))}`);
+  const ranked = () => nodes().filter((n) => n.stage === 1).sort((a, b) => through(b) - through(a));
+  const middle = () => ranked().map((n, i) => `${i + 1}: ${name(n)} ${count(through(n))}`);
+  // a middle node's label: its number in the note (a name there would stand over the ribbons that cross its column)
+  const rank = (n: { name: string }) => ranked().findIndex((x) => x.name === n.name) + 1;
   const hovered = signal<number | null>(null);
   // the node under the pointer: its name whole, what went through it and its share
   const tip = () => {
@@ -142,8 +145,8 @@ export function Flows(props: { profile: Profile }) {
           hoverDim={1 - INACTIVE}
           // one line, name then count, beside the first and last columns' nodes, in the gutters; a middle node's
           // (a prefix) would stand over the ribbons that cross its column (Native Shell places it above its node:
-          // docs/dev/nsh-issues.md), so its name is its tooltip's and the note's under the chart
-          nodeLabel={(n) => (n.stage === 1 ? "" : `${axisName(name(n))} · ${count(through(n))}`)}
+          // docs/dev/nsh-issues.md), so it is labelled with its number, its name and count the note's under the chart
+          nodeLabel={(n) => (n.stage === 1 ? `${rank(n)}` : `${axisName(name(n))} · ${count(through(n))}`)}
           nodeLabelClass={LABEL.node}
         />
       </Plot>

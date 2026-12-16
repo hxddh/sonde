@@ -1183,7 +1183,10 @@ test("34.7: chart answers say what the chart can truly tell", async () => {
   const sig = (x: object) => x as unknown as Signals;
   // bodies: the answer is of the bodies with content, the empty ones said apart
   const sizes = (response: { leBytes: number; count: number }[]) => sig({ sizes: { request: [], response: response.map((b) => ({ ...b, bytes: 0 })), throughput: [], mibPerSec: null } });
-  expect(sizesSaid(sizes([{ leBytes: 0, count: 300 }, { leBytes: 128, count: 100 }, { leBytes: 4096, count: 52 }]))).toBe(nb("Most bodies with content: ≤ 128 B (100 of 152); 300 requests had none"));
+  expect(sizesSaid(sizes([{ leBytes: 0, count: 300 }, { leBytes: 128, count: 100 }, { leBytes: 4096, count: 52 }]))).toBe(nb("Most bodies with content: ≤ 128 B (100 of 152); 300 bodies were empty"));
+  // 39: sent and received bodies are counted as bodies, never as requests (a run of 172 said "192 requests had none")
+  const both = sig({ sizes: { request: [{ leBytes: 0, count: 143, bytes: 0 }, { leBytes: 1024, count: 29, bytes: 0 }], response: [{ leBytes: 0, count: 49, bytes: 0 }, { leBytes: 1024, count: 123, bytes: 0 }], throughput: [], mibPerSec: null } });
+  expect(sizesSaid(both)).toBe(nb("Most bodies with content: ≤ 1.0 KiB (152 of 152); 192 bodies were empty"));
   expect(sizesSaid(sizes([{ leBytes: 128, count: 100 }]))).toBe(nb("Most bodies: ≤ 128 B (100)"));
   expect(sizesSaid(sizes([{ leBytes: 0, count: 9 }]))).toBe("Every body empty (9)");
   // a handful: how many of how many, never a share over time
@@ -1215,6 +1218,9 @@ test("34.7: chart answers say what the chart can truly tell", async () => {
   const [lo, hi] = kindsScale([{ rows: [{ p50: 1, p95: 3 }] }, { rows: [{ p50: 2, p95: 100 }] }]);
   expect(lo).toBeLessThan(0);
   expect(hi).toBeGreaterThan(2);
+  // and its note says that reach, not its top decade's line (a p95 of 19 ms is not "to 10 ms")
+  const { kindsReach } = await import("../src/ui/plots");
+  expect(kindsReach([{ rows: [{ p50: 1.2, p95: 3 }] }, { rows: [{ p50: 2, p95: 19 }] }])).toEqual({ a: nb("1.2 ms"), b: nb("19 ms") });
 });
 
 test("34.7: an operation's time to the µs, a request's moment from the run's start, its new connection and its retry's wait", async () => {
@@ -1330,6 +1336,43 @@ test("latency's bands leave out a slice of a request or two among slices of more
   expect(bandLeast({ rate: [slice(9), slice(1), slice(12), slice(2)] } as never)).toBe(SLICE_LEAST);
   // a run of a request or two a slice: every slice with one is drawn
   expect(bandLeast({ rate: [slice(1), slice(2), slice(1), slice(4)] } as never)).toBe(1);
+});
+
+test("39: the median over time is a point every five requests or more, each the median of its own requests", async () => {
+  const { medianPoints, medianRuns, MEDIAN_LEAST } = await import("../src/ui/plots");
+  const slice = (tMs: number, n: number, p50Ms = 1) => ({ tMs, ok: n, miss: 0, client: 0, server: 0, p50Ms, p95Ms: p50Ms, p99Ms: p50Ms, throttled: 0 });
+  // slices of 2, 1, 3, 0, 6 requests (10 ms each), every request a sample: windows of 2+1+3 = 6, then 6
+  const rate = [slice(0, 2), slice(10, 1), slice(20, 3), slice(30, 0), slice(40, 6)];
+  const ms = [1, 9, 2, 3, 4, 5, 1, 1, 1, 1, 1, 1];
+  const at = [0, 1, 10, 20, 21, 22, 40, 41, 42, 43, 44, 45];
+  const samples = ms.map((m, i) => ({ id: i, group: 0, ms: m, tMs: at[i] }));
+  const pts = medianPoints({ rate, samples, binMs: 10 } as never);
+  expect(pts.map((x) => [x.from, x.to, x.n, x.p50Ms])).toEqual([[0, 2, 6, 3], [4, 4, 6, 1]]);
+  expect(pts.every((x) => x.n >= MEDIAN_LEAST)).toBe(true);
+  // the lone 9 ms request is no spike of its own: it is one of its window's six
+  expect(Math.max(...pts.map((x) => x.p50Ms))).toBe(3);
+  // a pause of three empty slices ends a stretch of the line
+  const paused = [slice(0, 5), slice(10, 0), slice(20, 0), slice(30, 0), slice(40, 5)];
+  const s2 = [0, 1, 2, 3, 4, 40, 41, 42, 43, 44].map((tMs, i) => ({ id: i, group: 0, ms: 1, tMs }));
+  expect(medianRuns(medianPoints({ rate: paused, samples: s2, binMs: 10 } as never)).length).toBe(2);
+  // samples not every request (a big run): each slice of enough is its own point, its own median
+  expect(medianPoints({ rate: [slice(0, 9, 4), slice(10, 1, 50), slice(20, 12, 5)], samples: [], binMs: 10 } as never).map((x) => x.p50Ms)).toEqual([4, 5]);
+});
+
+test("39: retries drawn as their amplification over time, and the failures' burst as marks where the sentence names one", async () => {
+  const { amplification, failureBurst, failureLegend } = await import("../src/ui/plots");
+  // slices of 10 ms: 10 requests each (1,000/s), the second sent 5 again, the third none at all
+  const s = { binMs: 10, startMs: 0, rate: { series: [1000, 1000, 0] }, errors: { series: [0, 6, 0], retries: [0, 5, 0], retriesTotal: 5, counts: { throttled: 6, server: 0, client: 0, transport: 0, injected: 0 } } } as never;
+  // ×1 where none was sent again, 10 ÷ 5 = ×2 where half were, none where nothing was sent
+  expect(amplification(s)).toEqual([1, 2, null]);
+  expect(amplification(s, [1, 2])).toEqual([2, null]);
+  // the legend names the line, not dots
+  expect(failureLegend(s).map((x) => x.line ?? null)).toEqual([null, "solid"]);
+  // a burst: most failures within a stretch narrower than their spread; the same rule as the sentence's
+  const b = { binMs: 10, startMs: 0, rate: { series: [] }, errors: { series: [1, 0, 0, 4, 5, 0, 0, 1], retries: [], counts: {} } } as never;
+  expect(failureBurst(b)).toEqual({ from: 3, to: 4, n: 9 });
+  const spread = { binMs: 10, startMs: 0, rate: { series: [] }, errors: { series: [2, 0, 2, 0, 2], retries: [], counts: {} } } as never;
+  expect(failureBurst(spread)).toBe(null);
 });
 
 test("a fix's saving of time stays within its modelled range, and all of them come last", async () => {

@@ -59,8 +59,8 @@ export function RunChangeView(props: { change: RunChange; inline?: boolean; /** 
             requests and the time each took, then the waiting, errors and cost (no tiles of the same figures) */}
         <If when={overTime()}>
           {(pr) => (
-            <Chart testID="compare-over-time" title={t("compare.overTime")} text={`${figuresSaid(c())} · ${restSaid(c())}`} how={t("compare.overTimeHint")} legend={trialLegend(false, [t("profile.before"), t("profile.after")])}>
-              <TrialOverClean trial={pr()[1]} clean={pr()[0]} faults={[]} label={figuresSaid(c())} />
+            <Chart testID="compare-over-time" title={t("compare.overTime")} text={`${figuresSaid(c())} · ${restSaid(c())}`} how={t("compare.overTimeHint")} legend={trialLegend(false, [t("profile.before"), t("profile.after")], c().errors[0] + c().errors[1] > 0)}>
+              <TrialOverClean trial={pr()[1]} clean={pr()[0]} faults={[]} label={figuresSaid(c())} failures />
             </Chart>
           )}
         </If>

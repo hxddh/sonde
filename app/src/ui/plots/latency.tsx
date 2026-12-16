@@ -25,8 +25,9 @@ const tells = (b: Profile["rate"][number]) => inSlice(b) >= FEW;
 /** Whether any slice has a tail to draw: enough requests, and a p99 past its p95. */
 export const hasTail = (profile: Profile): boolean => profile.rate.some((b) => tells(b) && b.p99Ms > b.p95Ms + 1e-9);
 /** The bands' legend: the tail is named where one is drawn; where no slice has one, that is said in its place. */
-export const latencyLegend = (profile?: Profile): LegendItem[] => [
+export const latencyLegend = (profile?: Profile, before = false): LegendItem[] => [
   { label: t("latencyTime.p50"), swatch: "border-foreground", line: "solid" },
+  ...(before ? [{ label: t("latencyTime.before"), swatch: "border-muted-foreground/70", line: "dashed" as const }] : []),
   ...(!profile || profile.rate.some(tells) ? [{ label: t("latencyTime.p95"), swatch: "bg-latency-body" }] : []),
   ...(!profile || hasTail(profile) ? [{ label: t("latencyTime.p99"), swatch: "bg-latency-tail" }] : []),
 ];
@@ -37,31 +38,88 @@ export const SLICE_LEAST = 3;
  * have that many (a run of a request or two a slice is drawn whole). */
 export const bandLeast = (p: Pick<Profile, "rate">) => (p.rate.filter((b) => inSlice(b) >= SLICE_LEAST).length >= 2 ? SLICE_LEAST : 1);
 
+/** The fewest requests a point of the median line is of: neighbouring slices are joined until they hold as many. */
+export const MEDIAN_LEAST = 5;
+/** Empty slices that end a window of the median line: a pause in the run is a gap, never bridged. */
+const PAUSE = 3;
+/** A point of the median line: the median of the requests of the slices `from`–`to`, at their middle. */
+export type MedianPoint = { tMs: number; p50Ms: number; n: number; from: number; to: number };
+
+/** The median over the run, honestly smoothed: where every request is a sample (a run of 4000 or fewer), slices are
+ * joined in order until they hold `MEDIAN_LEAST` requests, and each window's point is the median of its own requests
+ * (nearest rank, as every figure); a window does not reach over a pause of `PAUSE` empty slices, and one left short
+ * of `MEDIAN_LEAST` is not drawn (its requests stay in the heat map and the scatter). Where the samples are not
+ * every request, each slice of enough (`bandLeast`) is its own point, its own median. */
+export function medianPoints(p: Pick<Profile, "rate" | "samples" | "binMs">): MedianPoint[] {
+  const rows = p.rate;
+  const total = rows.reduce((k, b) => k + inSlice(b), 0);
+  if (p.samples.length < total || total === 0) {
+    const least = bandLeast(p);
+    return rows.flatMap((b, i) => (inSlice(b) >= least ? [{ tMs: b.tMs, p50Ms: b.p50Ms, n: inSlice(b), from: i, to: i }] : []));
+  }
+  const windows: { from: number; to: number; n: number }[] = [];
+  let open: { from: number; to: number; n: number } | null = null;
+  rows.forEach((b, i) => {
+    const n = inSlice(b);
+    if (n === 0) return;
+    if (open && i - open.to - 1 >= PAUSE) open = null;
+    if (!open) windows.push((open = { from: i, to: i, n: 0 }));
+    open.to = i;
+    open.n += n;
+    if (open.n >= MEDIAN_LEAST) open = null;
+  });
+  // a short window at the end of a stretch joins the one before it when no pause is between
+  for (let k = windows.length - 1; k > 0; k--) {
+    const [a, b] = [windows[k - 1], windows[k]];
+    if (b.n < MEDIAN_LEAST && b.from - a.to - 1 < PAUSE) windows.splice(k - 1, 2, { from: a.from, to: b.to, n: a.n + b.n });
+  }
+  // a run too small for any full window: each window as it is (nothing would be drawn otherwise)
+  const full = windows.some((w) => w.n >= MEDIAN_LEAST) ? windows.filter((w) => w.n >= MEDIAN_LEAST) : windows;
+  return full.map((w) => {
+    const [a, b] = [rows[w.from].tMs, rows[w.to].tMs + p.binMs];
+    const ms = p.samples.filter((x) => x.tMs >= a && x.tMs < b).map((x) => x.ms).sort((x, y) => x - y);
+    const p50Ms = ms.length ? ms[Math.max(1, Math.ceil(ms.length / 2)) - 1] : rows[w.from].p50Ms;
+    return { tMs: (rows[w.from].tMs + rows[w.to].tMs) / 2, p50Ms, n: w.n, from: w.from, to: w.to };
+  });
+}
+
+/** The median line's points in stretches: a new one after a pause of `PAUSE` empty slices or more. */
+export const medianRuns = (points: MedianPoint[]): MedianPoint[][] =>
+  points.reduce<MedianPoint[][]>((out, x, i) => {
+    if (i > 0 && x.from - points[i - 1].to - 1 < PAUSE) out[out.length - 1].push(x);
+    else out.push([x]);
+    return out;
+  }, []);
+
 /** How long requests took over the run, on a log scale (a decade a step, as the scatter's): the median a line,
  * the band from it to p95 and the band on to p99 where a slice has `FEW` requests or more; slices without requests
  * leave a gap. */
-export function LatencyBand(props: { profile: Profile; class?: string; testID?: string; domainMs?: [number, number] | null; focus?: Focus; /** on the board: its time axis under it */ axis?: boolean }) {
+export function LatencyBand(props: { profile: Profile; class?: string; testID?: string; domainMs?: [number, number] | null; focus?: Focus; /** on the board: its time axis under it */ axis?: boolean; /** the program's run before this one: its median, dashed, from its own start (before → after on one axis) */ before?: Profile | null }) {
   // every slice, so one without requests leaves a gap rather than a line across it
   const rows = () => props.profile.rate;
-  // a slice of one or two requests among slices of more is a lone spike of one request's luck: a gap, as one of none
-  // (its requests stay in the scatter and the grid); where few slices have more, every slice with a request is drawn
-  const least = computed(() => bandLeast(props.profile));
-  const has = (b: Profile["rate"][number]) => inSlice(b) >= least();
-  const answered = () => rows().filter(has);
+  // the median a point a window of `MEDIAN_LEAST` requests or more (one request's luck is no spike of the line);
+  // each stretch between pauses its own line, each run of slices with a tail its own bands: never joined across a gap
+  const points = computed(() => medianPoints(props.profile));
+  const lines = computed(() => medianRuns(points()));
   const lg = (ms: number) => log10(Math.max(ms, 0.01));
-  // each run of slices with requests its own line, each of slices with a tail its own bands: never joined across a gap
-  const lines = () => runsOf(rows(), has);
   const bands = () => runsOf(rows(), tells);
-  // the scale of what is shown: the zoomed stretch's slices only
-  const inView = () => {
+  // the run before's median, as smoothed, within the time shown (its own start is this one's: 0 on one axis)
+  const beforePoints = computed(() => (props.before ? medianPoints(props.before) : []));
+  const beforeLines = () => {
+    const d = domain();
+    return medianRuns(beforePoints().filter((x) => x.tMs >= d[0] && x.tMs <= d[1]));
+  };
+  // the scale of what is shown: the zoomed stretch's points and tails only
+  const inView = <T extends { tMs: number }>(xs: T[]) => {
     const d = props.domainMs;
-    return d ? answered().filter((b) => b.tMs >= d[0] && b.tMs < d[1]) : answered();
+    return d ? xs.filter((b) => b.tMs >= d[0] && b.tMs < d[1]) : xs;
   };
   // from under the fastest median to over the slowest drawn: a decade at least
   const yRange = (): [number, number] => {
-    const v = inView();
-    const lo = lg(Math.min(...v.map((b) => b.p50Ms), 1e9));
-    const hi = lg(Math.max(...v.map((b) => (tells(b) ? b.p99Ms : b.p50Ms)), 0.01));
+    const v = [...inView(points()), ...beforeLines().flat()];
+    const tails = inView(rows().filter(tells));
+    const lo = lg(Math.min(...v.map((b) => b.p50Ms), ...tails.map((b) => b.p50Ms), 1e9));
+    const hi = lg(Math.max(...v.map((b) => b.p50Ms), ...tails.map((b) => b.p99Ms), 0.01));
     const spare = Math.max(0, 1 - (hi - lo)) / 2;
     return [lo - spare - 0.1, hi + spare + 0.15];
   };
@@ -82,12 +140,15 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
   const tip = () => {
     const b = hovered() === null ? null : rows()[hovered()!];
     if (!b || inSlice(b) === 0) return null;
-    // a slice too few to draw: how many; a slice of a few: its median, and how many (no tail to tell)
-    if (!has(b)) return { title: `+${duration(b.tMs)}`, lines: [t("runs.requestsN", { n: inSlice(b) })] };
-    return { title: `+${duration(b.tMs)}`, lines: [tells(b) ? t("band.line", { p50: duration(b.p50Ms), p95: duration(b.p95Ms), p99: duration(b.p99Ms) }) : t("band.lineFew", { p50: duration(b.p50Ms) }), t("runs.requestsN", { n: inSlice(b) })] };
+    // a slice with a tail: its own figures; else the window its median point is of (its stretch and its requests),
+    // or, in none, how many
+    if (tells(b)) return { title: `+${duration(b.tMs)}`, lines: [t("band.line", { p50: duration(b.p50Ms), p95: duration(b.p95Ms), p99: duration(b.p99Ms) }), t("runs.requestsN", { n: inSlice(b) })] };
+    const w = points().find((x) => hovered()! >= x.from && hovered()! <= x.to);
+    if (!w) return { title: `+${duration(b.tMs)}`, lines: [t("runs.requestsN", { n: inSlice(b) })] };
+    return { title: `+${duration(rows()[w.from].tMs)} – +${duration(rows()[w.to].tMs + props.profile.binMs)}`, lines: [t("band.lineFew", { p50: duration(w.p50Ms) }), t("runs.requestsN", { n: w.n })] };
   };
   return (
-    <If when={answered().length > 1}>
+    <If when={points().length > 1}>
       <Plot
         testID={props.testID ?? "latency-band"}
         data={rows()}
@@ -120,8 +181,10 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
             </>
           )}
         </Each>
+        {/* the run before: under this one's, dashed and quiet */}
+        <Each of={beforeLines()}>{(run) => <Line data={run()} x="tMs" y={(x: MedianPoint) => lg(x.p50Ms)} curve="linear" dot={run().length === 1} dotClass="size-1.5 rounded-full bg-muted-foreground" class={`stroke-muted-foreground/70 ${STROKE.line}`} style={{ strokeDasharray: DASH.reference }} hoverDotClass="hidden" />}</Each>
         {/* a slice alone between gaps: its dot, as a line of one point draws nothing */}
-        <Each of={lines()}>{(run) => <Line y={(b: Profile["rate"][number], i: number) => inRun(run(), i, lg(b.p50Ms))} curve="linear" dot={run().from === run().to} dotClass="size-1.5 rounded-full bg-foreground" class={`stroke-foreground ${STROKE.line}`} hoverDotClass="size-1.5 rounded-full bg-foreground" />}</Each>
+        <Each of={lines()}>{(run) => <Line data={run()} x="tMs" y={(x: MedianPoint) => lg(x.p50Ms)} curve="linear" dot={run().length === 1} dotClass="size-1.5 rounded-full bg-foreground" class={`stroke-foreground ${STROKE.line}`} hoverDotClass="hidden" />}</Each>
         <Rule value={(_, i) => (hovered() === null && i === nearest(rows(), props.focus?.() ?? null) ? yRange()[1] : (undefined as unknown as number))} class={FOCUS_RULE} />
         <PlotAxis placement="left" tickValues={ticks()} format={(v) => duration(10 ** v)} labelClass={LABEL.scale} />
         <If when={props.axis}>
@@ -635,8 +698,9 @@ export function KindsOverTime(props: { profile: Profile; domainMs?: [number, num
             </View>
           )}
         </Each>
-        {/* the one scale, said once: its lowest decade to its highest, every row on it */}
-        <ChartNote gutter testID="kinds-scale">{t("kinds.scale", { a: duration(10 ** (ticks()[0] ?? scale()[0])), b: duration(10 ** topTick()) })}</ChartNote>
+        {/* the one scale, said once: what it reaches, the fastest median drawn to the slowest p95 (its decades'
+            lines are no ends of it: a p95 of 19 ms stands over the line at 10 ms) */}
+        <ChartNote gutter testID="kinds-scale">{t("kinds.scale", { ...kindsReach(kinds()) })}</ChartNote>
       </View>
     </If>
   );
@@ -654,6 +718,12 @@ export function kindsScale(kinds: { rows: KindRow[] }[]): [number, number] {
   const hi = lg(Math.max(...all.map((r) => r.p95)));
   const spare = Math.max(0, 1 - (hi - lo)) / 2;
   return [lo - spare - 0.05, hi + spare + 0.1];
+}
+
+/** What the kinds' one scale reaches, said: the fastest median drawn and the slowest p95. */
+export function kindsReach(kinds: { rows: KindRow[] }[]): { a: string; b: string } {
+  const all = kinds.flatMap((k) => k.rows);
+  return all.length ? { a: duration(Math.min(...all.map((r) => r.p50))), b: duration(Math.max(...all.map((r) => r.p95))) } : { a: "", b: "" };
 }
 
 /** The kinds chart's legend: p95 as a line, the median-to-p95 band. */

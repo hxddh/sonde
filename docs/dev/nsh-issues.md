@@ -65,8 +65,9 @@ Native Shell.
 
 - **What**: `nodeLabel` draws on the node, over the ribbons on middle columns.
 - **Expected**: `nodeLabelPlacement`: `inside`, `outside`, `auto`.
-- **sonde today**: the Flows chart labels its first and last columns only, and names the middle column's prefixes in a
-  note under the chart (`app/src/ui/plots/where.tsx`).
+- **sonde today**: the Flows chart labels its first and last columns by name, the middle column's nodes by a number
+  (short over the ribbons), and names those prefixes by their numbers in a note under the chart
+  (`app/src/ui/plots/where.tsx`).
 
 ## The Terminal component has no find, links or marks
 
