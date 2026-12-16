@@ -45,7 +45,7 @@ What breaks, and why this is a major:
   quota's fix is fewer calls failing at once or adaptive mode, not more attempts. Each injected 503 SlowDown and 429
   carries `x-amz-retry-after: 500`, and the verdict says retries sent sooner by botocore, which waits as asked
   (`retryAfterMs`, `retryAfterEarly`).
-- **`sonde du` prices Intelligent-Tiering's monitoring** and says its objects under 128 KiB, which never tier down
+- **`sonde du` prices Intelligent-Tiering's monitoring** (on AWS) and says its objects under 128 KiB, which never tier down
   (`tieringSmall`); `obs.small` says when small objects land in INTELLIGENT_TIERING, asked for or by the bucket's
   default.
 - **`check --init -f json` says `maxErrors`**; `max-requests` is rounded up with one request of room at least.
@@ -115,7 +115,7 @@ What breaks, and why this is a major:
   中途耗尽了 SDK 的重试配额；`attempts`）：配额用尽的办法是让同时失败的调用少一些或改用 adaptive 模式，而不是加大尝试次数。注入
   的每个 503 SlowDown 和 429 都带 `x-amz-retry-after: 500`，结论会说出 botocore（它会按要求等待）早于此发出的重试（`retryAfterMs`、
   `retryAfterEarly`）。
-- 新增：`sonde du` 计入 Intelligent-Tiering 的监控费，并说出其中小于 128 KiB、永远不会降层的对象（`tieringSmall`）；小对象落在
+- 新增：`sonde du` 计入 Intelligent-Tiering 的监控费（AWS 上），并说出其中小于 128 KiB、永远不会降层的对象（`tieringSmall`）；小对象落在
   INTELLIGENT_TIERING（请求指定或存储桶默认）时，`obs.small` 会说出来。
 - 新增：`check --init -f json` 给出 `maxErrors`；`max-requests` 向上取整，至少留一个请求的余量。`verifyMissing` 说明每个没有
   `verify` 的运行的原因。用法错误都给出下一步（`hint`）。

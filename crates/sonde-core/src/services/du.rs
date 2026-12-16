@@ -277,8 +277,13 @@ impl Accumulator {
             })
             .sum::<f64>()
             + multipart.bytes as f64 / GIB as f64 * s.storage_price_for(endpoint, None)
-            // Intelligent-Tiering's monitoring, where its storage is charged
-            + if s.storage_price_for(endpoint, Some("INTELLIGENT_TIERING")) > 0.0 {
+            // Intelligent-Tiering's monitoring, on AWS (a store that reports
+            // the class string and is priced by hand charges no AWS fee)
+            + if s
+                .endpoint_config(endpoint)
+                .is_some_and(|e| e.vendor == crate::Vendor::Aws)
+                && s.storage_price_for(endpoint, Some("INTELLIGENT_TIERING")) > 0.0
+            {
                 self.tiering_monitored as f64 / 1000.0 * crate::config::IT_MONITORING_PER_1000
             } else {
                 0.0
@@ -827,13 +832,26 @@ mod tests {
     fn intelligent_tiering_is_monitored_from_128_kib_and_small_objects_are_said() {
         let dir = tempfile::tempdir().unwrap();
         let s = Sonde::open(crate::Paths::rooted(dir.path())).unwrap();
-        let cost = |objects: &[(u64, &str)]| {
+        for (id, vendor) in [("e", crate::Vendor::Aws), ("other", crate::Vendor::Other)] {
+            let e = crate::EndpointConfig::new(id, id, "http://127.0.0.1:1", "us-east-1", vendor);
+            s.add_transient_endpoint(e).unwrap();
+        }
+        let cost_on = |endpoint: &str, objects: &[(u64, &str)]| {
             let mut a = Accumulator::new("");
             for (i, (size, class)) in objects.iter().enumerate() {
                 a.object(&format!("k{i}"), *size, Some(class), true, None);
             }
-            a.finish(&s, "e", "b", "ListObjectsV2", Agg::default(), 1)
+            a.finish(&s, endpoint, "b", "ListObjectsV2", Agg::default(), 1)
         };
+        let cost = |objects: &[(u64, &str)]| cost_on("e", objects);
+        // 38.0's review: a store not AWS's that reports the class (priced by
+        // the settings' Standard) was charged AWS's monitoring
+        let elsewhere = cost_on("other", &[(GIB, "INTELLIGENT_TIERING")]);
+        assert!(
+            (elsewhere.cost_per_month - 0.023).abs() < 1e-12,
+            "{}",
+            elsewhere.cost_per_month
+        );
         let standard = cost(&[(GIB, "STANDARD")]);
         let tiered = cost(&[(GIB, "INTELLIGENT_TIERING")]);
         // 0.023 a GiB, and 0.0025 for a thousand objects monitored
