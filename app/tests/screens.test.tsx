@@ -337,6 +337,38 @@ test("a store that is gone: the buckets say why and come back with it; the endpo
   expect(app.shows("id:store-section-browse")).toBe(true);
 });
 
+test("39: keys that may not list buckets: said as such, and a bucket named by a link still opens", async () => {
+  const app = await open("../App.tsx", {
+    ...desktop,
+    modules: {
+      [NATIVE]: {
+        "Sonde.buckets": async () => {
+          throw new Error(JSON.stringify({ kind: "s3", message: "Access Denied", code: "AccessDenied", status: 403 }));
+        },
+      },
+    },
+  });
+  await place(app, "endpoints");
+  await openDemo(app);
+  await app.waitFor("text:Demo (built-in)", { timeout: 10000 });
+  await app.window("settings").pressClose();
+  if (!app.shows("id:nav-store")) await app.keyboard.press("mod+b");
+  await app.press("id:nav-store");
+  // no bucket chosen: the place says why, its own words (not "Refused the credentials", no test to run again)
+  await app.waitFor("id:buckets-failed", { timeout: 10000 });
+  expect(app.shows("id:buckets-failed >> text:/Not allowed to list buckets/")).toBe(true);
+  expect(app.shows("id:buckets-failed >> text:/sonde:\\/\\/bucket\\/demo\\//")).toBe(true);
+  expect(app.shows("text:/Refused the credentials/")).toBe(false);
+  expect(app.shows("text:/test it again/")).toBe(false);
+  // a bucket named by a link: its objects, the listing's failure said in the sidebar only
+  await app.openWithUrl("sonde://bucket/demo/demo/reports");
+  await app.waitFor("id:screen-browse", { timeout: 10000 });
+  await app.waitFor("text:2026-q1.csv", { timeout: 10000 });
+  expect(app.shows("id:buckets-failed")).toBe(false);
+  expect(app.shows("id:buckets-error")).toBe(true);
+  expect(app.shows("text:Couldn't list buckets: Not allowed to list buckets")).toBe(true);
+});
+
 test("39: an endpoint's test says what failed and its own next step: keys refused are not \"Not reachable\"; a new endpoint is tested as it is saved", async () => {
   const tested: string[] = [];
   const app = await open("../App.tsx", {
@@ -369,6 +401,42 @@ test("39: an endpoint's test says what failed and its own next step: keys refuse
   await app.press("id:endpoint-more-bad-key");
   expect((app.menu() ?? []).map((m) => m.label)).toContain("Test again");
   await app.closeMenu();
+});
+
+test("39: an endpoint saved twice says its newest test: an older test that ends later says nothing", async () => {
+  let n = 0;
+  const app = await open("../App.tsx", {
+    ...desktop,
+    modules: {
+      [NATIVE]: {
+        "Sonde.testEndpoint": async (id: string) => {
+          const mine = ++n;
+          // the first test (as the endpoint was first saved) ends after the second
+          if (mine === 1) await new Promise((r) => setTimeout(r, 2000));
+          return mine === 1
+            ? { endpoint: id, ok: false, latencyMs: 0, credentialsSource: null, bucketCount: null, owner: null, identity: null, identityNote: null, error: { kind: "network", message: "connection refused", recordId: null }, server: null, failure: "unreachable" }
+            : { endpoint: id, ok: true, latencyMs: 12, credentialsSource: "env", bucketCount: 1, owner: null, identity: null, identityNote: null, error: null, server: null };
+        },
+        "Sonde.importableProfiles": [],
+      },
+    },
+  });
+  await place(app, "endpoints");
+  await app.press("id:add-endpoint");
+  await app.waitFor("id:ep-name");
+  await app.type("id:ep-name", "Twice");
+  await app.type("id:ep-url", "http://127.0.0.1:5998");
+  await app.press("id:ep-save");
+  // saved again, at once (the first test still running): the second's result stays
+  await app.press("id:endpoint-more-twice");
+  await app.chooseMenuItem("Edit");
+  await app.waitFor("id:ep-save");
+  await app.press("id:ep-save");
+  await app.waitFor("id:endpoint-twice >> text:/Reachable in/", { timeout: 10000 });
+  await app.wait(2500);
+  expect(n).toBe(2);
+  expect(app.shows("id:endpoint-twice >> text:/Reachable in/")).toBe(true);
+  expect(app.shows("id:endpoint-twice >> text:Not reachable")).toBe(false);
 });
 
 test("39: a config.toml that does not load says why on the welcome, with Reload: never a first launch's look alone", async () => {

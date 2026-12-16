@@ -12,10 +12,11 @@ import { isAvailable } from "nsh/desktop";
 import { t } from "../i18n";
 import { sectionLabel } from "../labels";
 import { api, asError } from "../native";
-import { bucket, chooseBucket, copy, endpoint, go, prefix, showInSidebar, STORE_TABS, type StoreTab, storeTab } from "../store";
+import { bucket, chooseBucket, copy, endpoint, endpoints, go, prefix, showInSidebar, STORE_TABS, type StoreTab, storeTab } from "../store";
 import { Icon } from "../ui/icon";
 import { Button, IconButton, Loading, Notice, popupMenu, READING, ROWS, Segmented, SideHeader, TEXT } from "../ui/kit";
-import { failureOf, failureTitle, nextStep } from "./Endpoints";
+import { failureOf, failureTitle } from "./Endpoints";
+import type { SondeError } from "../types";
 import { bytes, count } from "../format";
 import { here } from "../ui/overview";
 import { Browse } from "./Browse";
@@ -71,7 +72,7 @@ function useBuckets() {
       {/* (why, and what to do, in the place itself: never a transport's words beside "Choose a bucket") */}
       <If when={buckets.error()}>
         <View class="gap-2 px-3">
-          <Text testID="buckets-error" class={TEXT.error}>{t("store.bucketsFailed")}</Text>
+          <Text testID="buckets-error" class={TEXT.error}>{`${t("store.bucketsFailed")}: ${listTitle(listFailureOf(asError(buckets.error())))}`}</Text>
           <View class="flex-row">
             <Button small variant="outline" icon="refresh-cw" label={t("error.retry")} onPress={refresh} />
           </View>
@@ -105,15 +106,31 @@ function useBuckets() {
   return { list, error: () => buckets.error() };
 }
 
-/** The buckets could not be listed: what failed and what to do next (as the endpoint's test says it), then the
- * store's own words. In place of the sections, which have no bucket to be about. */
+/** Why a listing of the buckets failed. A test's failures, and one of its own: keys that may read a bucket but not
+ * list them all (AccessDenied on ListBuckets) are not refused keys, and still open a bucket named to them. */
+type ListFailure = ReturnType<typeof failureOf> | "denied";
+function listFailureOf(e: SondeError): ListFailure {
+  const f = failureOf(e);
+  return f === "other" && (e.code === "AccessDenied" || (e.status === 403 && !e.code)) ? "denied" : f;
+}
+const listTitle = (f: ListFailure) => (f === "denied" || f === "other" ? t(`store.listFailed.${f}`) : failureTitle(f));
+/** What to do next about a listing that failed (Buckets has no test: refresh is its "again"). */
+function listNext(f: ListFailure): string {
+  const id = endpoint() ?? "";
+  const e = endpoints().find((x) => x.id === id);
+  return t(`store.listNext.${f}`, { url: e?.url ?? "", creds: e?.credentials ?? "", id });
+}
+
+/** The buckets could not be listed and none is chosen: what failed and what to do next, then the store's own words.
+ * In place of the sections, which have no bucket to be about. (With a bucket chosen, by a link or from a run, its
+ * sections show and the sidebar says the listing failed: keys scoped to one bucket still browse it.) */
 function BucketsFailed(props: { error: unknown }) {
   const e = () => asError(props.error);
-  const f = () => failureOf(e());
+  const f = () => listFailureOf(e());
   return (
     <View testID="buckets-failed" class="flex-1 items-center justify-center p-6">
       <View class={READING}>
-        <Notice tone="error" title={`${t("store.bucketsFailed")}: ${failureTitle(f())}`} text={`${nextStep(f(), endpoint() ?? "")}\n${e().message}`} />
+        <Notice tone="error" title={`${t("store.bucketsFailed")}: ${listTitle(f())}`} text={`${listNext(f())}\n${e().message}`} />
       </View>
     </View>
   );
@@ -154,7 +171,7 @@ export function StoreArea() {
   cleanup(showInSidebar("store", list));
   return (
     <View class="flex-1" testID="screen-store">
-      <If when={error()} else={
+      <If when={!bucket() && error()} else={
         <>
           {/* the sections (each says the bucket and prefix it is about itself) */}
           <View class="flex-row items-center px-4 pt-4">

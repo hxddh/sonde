@@ -57,6 +57,8 @@ FAMILIES = {
     "flows.": "ok notfound clienterror servererror",
     "head.": "program firstByte store roundTrips concurrency transfer throttled failed",
     "jobs.state.": "running finished failed cancelled",
+    "store.listFailed.": "denied other",
+    "store.listNext.": "credentials unreachable keysRefused denied other",
     "mpu.lifecycle.": "covered partial missing unknown",
     "palette.": "light dark system",
     "prefixUse.limit.": "reads writes",
@@ -129,6 +131,8 @@ GONE: dict[str, str] = {
     # 39.0: an endpoint's test says what failed and its own next step, as `sonde endpoints test` does
     "endpoints.nextFailed": "one next step for every failure, now one for each (endpoints.next.*)",
     "endpoints.unreachable": "said as endpoints.failed.unreachable, beside the other failures' words",
+    # 39.0: a drop opens what its hint said would (runs and logs); the rest is said once, in the hint's words
+    "runs.notRun": "said as app.dropSkips / app.dropNothing, the drop hint's own words",
 }
 
 

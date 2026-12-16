@@ -151,14 +151,15 @@ function Form(props: { initial: Draft; editing: boolean; onDone: () => void; onS
   );
 }
 
-/** The store's codes for keys it does not take (sonde-core's `refuses_keys`). */
-const KEYS_REFUSED = ["InvalidAccessKeyId", "SignatureDoesNotMatch", "AccessDenied", "ExpiredToken", "InvalidToken"];
+/** The store's codes for keys it does not take (sonde-core's `refuses_keys`). AccessDenied, or a 403 alone, is keys
+ * taken and this request refused (a key allowed one bucket, not the list). */
+const KEYS_REFUSED = ["InvalidAccessKeyId", "SignatureDoesNotMatch", "ExpiredToken", "InvalidToken"];
 
 /** What failed, from the error a store's answer (or none) gave: as sonde-core's `ConnectivityReport::failure_of`. */
 export function failureOf(e: SondeError): Failure {
   if (e.kind === "credentials") return "credentials";
   if (e.status === null || e.status === undefined) return "unreachable";
-  if (e.status === 401 || e.status === 403 || (e.code && KEYS_REFUSED.includes(e.code))) return "keysRefused";
+  if (e.code && KEYS_REFUSED.includes(e.code)) return "keysRefused";
   return "other";
 }
 
@@ -167,7 +168,7 @@ export const failureTitle = (f: Failure) => t(`endpoints.failed.${f}`);
 
 /** What to do next about a failure of the endpoint `id`, as `sonde endpoints test` says it: where to look, by what
  * failed (the endpoint's URL and credentials named). */
-export function nextStep(f: Failure, id: string, creds?: string | null): string {
+function nextStep(f: Failure, id: string, creds?: string | null): string {
   const e = endpoints().find((x) => x.id === id);
   return t(`endpoints.next.${f}`, { url: e?.url ?? "", creds: creds || e?.credentials || "" });
 }
@@ -256,14 +257,18 @@ export function Endpoints() {
     }
   });
   const tests = signal<Record<string, ConnectivityReport | "running">>({});
+  // each endpoint's newest test: an older one still running (the endpoint since saved, and tested again) says nothing
+  const asked = new Map<string, number>();
   const test = async (id: string) => {
+    const n = (asked.get(id) ?? 0) + 1;
+    asked.set(id, n);
     tests.update((x) => ({ ...x, [id]: "running" }));
     try {
       const r = await api.testEndpoint(id);
-      if (!alive || !endpoints().some((e) => e.id === id)) return;
+      if (!alive || asked.get(id) !== n || !endpoints().some((e) => e.id === id)) return;
       tests.update((x) => ({ ...x, [id]: r }));
     } catch (e) {
-      if (!alive) return;
+      if (!alive || asked.get(id) !== n) return;
       report(e);
       tests.update((x) => {
         const { [id]: _, ...rest } = x;
@@ -271,11 +276,14 @@ export function Endpoints() {
       });
     }
   };
-  const forget = (id: string) =>
+  const forget = (id: string) => {
+    // (a test still running for it says nothing)
+    asked.set(id, (asked.get(id) ?? 0) + 1);
     tests.update((x) => {
       const { [id]: _, ...rest } = x;
       return rest;
     });
+  };
   const remove = async (e: EndpointView) => {
     if (!(await confirmAlert({ title: t("endpoints.removeTitle", { name: e.name }), text: t("endpoints.removeText"), commit: t("common.remove") }))) return;
     try {
