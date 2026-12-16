@@ -278,6 +278,10 @@ for (const os of ["macos", "windows", "linux"] as const)
       expect(tabs.height).toBeGreaterThan(tabs.width);
       // the page beside the list, not under it
       expect(app.layout("id:add-endpoint")!.x).toBeGreaterThan(tabs.x + tabs.width);
+      // a tab list to a screen reader, as the Mac's bar is: the page shown its selected tab
+      expect(app.accessibility("id:settings-tabs")?.role).toBe("tablist");
+      expect(app.accessibility("id:tab-endpoints")?.role).toBe("tab");
+      expect(app.accessibility("id:tab-endpoints")?.selected).toBe(true);
     }
     await app.press("id:tab-settings");
     await app.waitFor("id:updates");

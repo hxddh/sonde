@@ -757,6 +757,25 @@ export function ListRow(props: { children: JSX.Element; onPress?: () => void; se
   );
 }
 
+/** A list of pages down the left (Settings on Windows and Linux, as their own settings list theirs): rows to the
+ * eye, a tab list to a screen reader, Up and Down moving between them. `PageTab`s in it. */
+export function PageTabs(props: { children: JSX.Element; label: string; testID?: string; class?: string }) {
+  return (
+    <Tabs testID={props.testID} orientation="vertical" accessibilityLabel={props.label} class={props.class}>
+      {props.children}
+    </Tabs>
+  );
+}
+
+/** A page of `PageTabs`: a `ListRow`'s look, a tab's role and keys. */
+export function PageTab(props: { children: JSX.Element; selected: boolean; onPress: () => void; label: string; testID?: string }) {
+  return (
+    <Tab testID={props.testID} accessibilityLabel={props.label} selected={props.selected} onPress={props.onPress} class={`group min-h-7 flex-row items-center gap-2 rounded-(--radius-sm) px-2 py-1 ${ROW_STATE} ${PRESS.surface} ${FOCUS}`}>
+      {props.children}
+    </Tab>
+  );
+}
+
 /** The one row that is only read: a line of a card's list under a hairline
  * (`first` has none), its parts on one middle (`top`: at their first line),
  * in one padding (12 by 8) wherever a card lists rows. */
@@ -1918,11 +1937,18 @@ export function ActionRow(props: { room: number; actions: () => { id: string; la
 /** A press area around what is not a button's label (a verdict's badge in a
  * cell): hover, press and focus as every control, the place it stands in
  * decided where it is placed. */
-export function Pressable(props: { label: string; onPress: () => void; children: JSX.Element; testID?: string; /** said where the pointer rests */ tip?: string; /** it opens a popup (a menu) */ hasPopup?: boolean; /** it opens and closes what follows it (a section): whether that is open */ expanded?: boolean; ref?: (r: ViewRef) => void }) {
-  return (
+export function Pressable(props: { label: string; onPress: () => void; children: JSX.Element; testID?: string; /** said where the pointer rests */ tip?: string; /** it opens a popup (a menu) */ hasPopup?: boolean; /** it opens and closes what follows it (a section): whether that is open */ expanded?: boolean; /** the section's name it is: a heading of this level around the button (WAI-ARIA's accordion), so a screen reader's headings still reach it */ heading?: number; ref?: (r: ViewRef) => void }) {
+  const button = () => (
     <BaseButton ref={props.ref} testID={props.testID} accessibilityLabel={props.label} onPress={props.onPress} hasPopup={props.hasPopup} expanded={props.expanded} tooltip={props.tip ? <Tip text={props.tip} /> : undefined} class={`rounded-(--radius-sm) px-1 py-1 hover:bg-muted active:bg-muted ${PRESS.control} ${FOCUS}`}>
       {props.children}
     </BaseButton>
+  );
+  return props.heading ? (
+    <View role="header" accessibilityLevel={props.heading}>
+      {button()}
+    </View>
+  ) : (
+    button()
   );
 }
 
