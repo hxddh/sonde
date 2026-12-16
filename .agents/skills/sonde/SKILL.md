@@ -10,11 +10,12 @@ and, run again, says what the change did. JSON on stdout, no prompts.
 
 ## The loop
 
-1. Record. With no account, `--demo` is a built-in store that answers as S3 does; a real store is `-e NAME`
+1. Record. With no account, `-e demo` is a built-in store that answers as S3 does (buckets `demo` and
+   `demo-large`; a program may create others); a real store is `-e NAME`
    (configured with `sonde endpoints add`) or `--url URL`:
 
    ```sh
-   sonde run --demo -o r.sonde -- python3 etl.py
+   sonde run -e demo -o r.sonde -- python3 etl.py
    ```
 
 2. Read the plan:
@@ -29,7 +30,7 @@ and, run again, says what the change did. JSON on stdout, no prompts.
    another team's service, the store's setting): leave it, say so in your report, and take the next diagnosis.
 
 3. Run the `verify` command `show` gave, as it is written (it carries sonde's path when `sonde` is not on PATH,
-   the store (`-e demo` is `--demo`), `--verdict`, `-o` beside the run, `--since` the run it is of, and
+   the store, `--verdict`, `-o` beside the run, `--since` the run it is of, and
    `--data-dir` when needed):
 
    ```sh
@@ -44,18 +45,18 @@ and, run again, says what the change did. JSON on stdout, no prompts.
 
 | Command | Codes |
 |---|---|
-| `run` | the program's own; 64 usage; 70 the command cannot start |
-| `run --verdict` | 0 better, 1 worse, 3 the same, 5 not told (the next line says why), 6 the program failed |
+| `run` | the program's own exit code; 64 a usage error (and no store named from a script); 70 the command cannot start, or requests were not written (a full disk: the run is `incomplete`) |
+| `run --verdict` | 0 better, 1 worse, 3 the same, 5 unclear (the next line says why), 6 the program failed (its code is `show -f json`'s `run.exitCode`) |
 | `show` | 0; 64 no such run; 65 not a run |
-| `check` | 0 within budget; 1 over budget or baseline; 64 nothing to check (`nothing-to-check`: `sonde check RUN --init`) |
+| `check` | 0 within budget; 1 over budget or baseline, a new warning, a trial broke, nothing reached sonde, or the program failed; 64 nothing to check (`nothing-to-check`: `sonde check RUN --init` writes a sonde.toml) |
 
 With `-f json`, a failed command writes `{"error": {"code", "message", "hint"}}` on stdout with the same code.
 
 ## Safe by default
 
 - From a script with no endpoint configured, `run` refuses (64) rather than use the AWS account its default chain
-  finds: say `--demo`, `-e NAME` or `--url URL`.
-- `--demo` touches no account. A real store is written to as the program writes it.
+  finds: say `-e demo`, `-e NAME` or `--url URL`.
+- `-e demo` touches no account. A real store is written to as the program writes it.
 - `sonde check --init` writes a `sonde.toml` this run passes, with its limits (`max-requests`, `max-errors`) and its
   findings known: `sonde check` then gates CI, in a new data folder too.
 

@@ -6,7 +6,7 @@ answering chosen requests in the store's place. From the requests that follow it
 
 ```sh
 sonde run --trial -- python etl.py 's3://scratch/etl-{trial}/'
-sonde run --fault slowdown:3 --fault cut-body -- python etl.py 's3://scratch/etl-{trial}/'
+sonde run --trial=slowdown:3,cut-body -- python etl.py 's3://scratch/etl-{trial}/'
 ```
 
 ```text
@@ -20,7 +20,7 @@ Trial: the command runs 3 more times, each under one scenario.
 ## What runs
 
 - **The command must be safe to run again.** `{trial}` anywhere in it and `SONDE_TRIAL` are `clean`, then the
-  scenario's name. Without `--trial`/`--fault`, `{trial}` stays as written and `SONDE_TRIAL` is unset.
+  scenario's name. Without `--trial`, `{trial}` stays as written and `SONDE_TRIAL` is unset.
 - **A program that writes is tried only where each run has a place of its own.** After the clean run, before any
   run under a fault:
 
@@ -61,23 +61,23 @@ such requests read as ones the clean run never sent.
 
 ## Scenarios
 
-Without `--fault`: `sonde.toml`'s scenarios if any, else chosen from what the clean run did. `--fault NAME` is
-repeatable; duplicates run once.
+`--trial` alone: `sonde.toml`'s scenarios if any, else chosen from what the clean run did. `--trial=NAME,…` runs
+those named; duplicates run once.
 
 | Scenario | What sonde does | Chosen when |
 |---|---|---|
 | `slowdown` | 503 SlowDown on each request's first attempt | always |
 | `error` | 500 InternalError on each request's first attempt | always |
-| `skew` | 403 RequestTimeTooSkewed on each request's first attempt | every signed request's SDK (user agent) retries it: the AWS SDKs for Java, JavaScript. Never botocore (boto3, AWS CLI): only `--fault skew` |
+| `skew` | 403 RequestTimeTooSkewed on each request's first attempt | every signed request's SDK (user agent) retries it: the AWS SDKs for Java, JavaScript. Never botocore (boto3, AWS CLI): only `--trial=skew` |
 | `lost-answer` | each write reaches the store; its first answer becomes 500 | it writes |
 | `fail-complete` | CompleteMultipartUpload fails once (500) | it uploads in parts |
 | `complete-500` | each CompleteMultipartUpload completes; its first answer is 500 | it uploads in parts |
 | `cut-body` | each download's first answer: status and full `Content-Length`, then the body stops at half and the connection drops | it downloaded a body ≥ 64 bytes |
 | `slow-first-byte` | the first download held 10 s before forwarding (one in all) | it downloaded |
 | `lost-race` | a log's first conditional write (`If-None-Match: *`, `If-Match`) answered 412, never sent to the store | it commits on a condition (a create in a table's log, or `If-Match`), not a create of its own key (`_SUCCESS`, a lock) |
-| `stale-list` | `ListObjects`/`ListObjectsV2` leave out keys this run wrote, each key once | it listed a folder after writing in it, on a store that is not AWS (AWS S3 lists every finished write): on AWS only `--fault stale-list` |
-| `slow` | every request 300 ms slower | only `--fault slow` |
-| `s3-limits` | 503 SlowDown past 11,000 reads or 3,500 writes a second per prefix | only `--fault s3-limits` |
+| `stale-list` | `ListObjects`/`ListObjectsV2` leave out keys this run wrote, each key once | it listed a folder after writing in it, on a store that is not AWS (AWS S3 lists every finished write): on AWS only `--trial=stale-list` |
+| `slow` | every request 300 ms slower | only `--trial=slow` |
+| `s3-limits` | 503 SlowDown past 11,000 reads or 3,500 writes a second per prefix | only `--trial=s3-limits` |
 
 - **`slowdown:N` / `error:N`** (1–5): fail each request's first N attempts. The verdict row reads `slowdown:3`; the
   run is `<run>.slowdown-3x.sonde` and `{trial}` keeps `slowdown`; two strengths are two runs. No other built-in takes a number (project scenarios set `times`); the app offers the
@@ -264,7 +264,7 @@ prefix = "db/wal/"         # keys under it; all when omitted
 times = 2                  # attempts per request that fail (default 1; 0 = every attempt)
 ```
 
-- With scenarios here, `--trial` runs those; `--fault flaky-wal` runs one.
+- With scenarios here, `--trial` runs those; `--trial=flaky-wal` runs one.
 - A status fault: 400–599 with at most one code, letters and digits (`SlowDown`). `delay`: `200ms` or `2s`, up to 3600 s.
 - Checked before anything runs. Configuration errors (64):
   - an `on` name no request can have (`PutObjekt`);

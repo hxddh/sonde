@@ -445,13 +445,14 @@ nothing_md() {
   echo "To hold every run to limits, a pull request's first too: \`sonde check RUN --init\` writes a \`sonde.toml\` from a run (its requests, errors and findings); commit it."
 }
 
-# The HTML report: the run against its baseline when there is one.
+# The HTML report: the run against its baseline when there is one
+# (`sonde share BEFORE RUN`).
 report() {
   local args=("$SONDE_FILE") file="$work/report/sonde-report.html"
   mkdir -p "$(dirname "$file")"
   case "${SONDE_BASELINE:-}" in
     "" | none) ;;
-    *) args+=(--baseline "$SONDE_BASELINE") ;;
+    *) args=("$SONDE_BASELINE" "$SONDE_FILE") ;;
   esac
   [ "${SONDE_REDACT:-false}" != true ] || args+=(--redact)
   if sonde share "${args[@]}" -o "$file" --force; then

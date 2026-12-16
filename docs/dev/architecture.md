@@ -130,7 +130,7 @@ baseline by default (a tenth of their time and 50 ms); with three, never under h
 what it asks and the file and function that send it (not the line, which an edit above moves) (6 said `obs.serial|` of all of them). 6 names each bucket of a finding about several (5 said `obs.small|/`, and named a read
 written back by the bucket of the key written back the most). Findings kept under older rules are made again by these
 when read; two that become one, and a `…|/` that names no bucket, are let go (kept again with the next run). An
-`[check] expect` or `[check.findings]` entry written `"obs.small|/"` names the finding of its kind; one that names a
+`[check.findings]` entry written `"obs.small|/"` names the finding of its kind; one that names a
 bucket, the finding about that bucket. A finding keeps the name its program knows it by while it is there (`t00/`,
 its sibling gone since).
 

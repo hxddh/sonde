@@ -8,8 +8,8 @@ Every command and flag (`sonde help <command>` prints them too). Agents start at
 - **Store options** (not on commands that only read files): `--url` (an unsaved endpoint, `adhoc`), `--region`
   (else an AWS URL's, `AWS_REGION`, `AWS_DEFAULT_REGION`, us-east-1; `endpoints add` too), `--path-style`,
   `--ca-file`.
-- **The demo store**: `-e demo` wherever an endpoint is taken (`run`, `run --listen`, `replay`, `bucket`,
-  `endpoints test`). It lives in sonde's process, fresh each command, no account. Buckets: `demo` (folders, versions,
+- **The demo store**: `-e demo` wherever an endpoint is taken (`run`, `run --listen`, `replay`, `bucket`;
+  `endpoints test demo`). It lives in sonde's process, fresh each command, no account. Buckets: `demo` (folders, versions,
   delete markers, stale uploads) and `demo-large` (100 000 keys). It answers as S3 does
   ([where not](probes.md#the-demo-store)); its times are indicative. An endpoint configured as `demo` wins.
 - **Formats**: `-f text` (default) or `json` (`check` also `markdown`, `github`), where a command has `-f`. JSON is
@@ -40,7 +40,7 @@ another run of it, and the [fix loop](#the-fix-loop) says the command changed.
 
 With none named, `show`, `share` and `check` take the newest run of `[program] name`, else the newest recorded in
 this folder (its `cwd`), else the newest import; none is 64, never another folder's run. A replay or a trial is
-named to be read. `check` says which it took.
+named to be read. `show` and `check` say which they took, on stderr.
 
 A `sonde.toml` applies only to its own program's runs (by name, else recorded in its folder or below). `check` of
 another's says so and leaves its `[check]` out; one given with `--config` applies.
@@ -60,7 +60,7 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 | `--demo` | `-e demo`: no account, no secrets (a first run, a CI check of requests and findings). No command: [the tour](#the-tour). |
 | `-o FILE` | The run's file (default `runs/<time>-<name>.sonde`). A file there is refused (64) unless `--force`. |
 | `--verdict` | Exit with the [verdict](#the-verdict), not the command's status. |
-| `--since RUN` | The run this one is compared with (a run's file, or a name in the runs folder): default the program's newest run before it in the same folder ([counts](#the-fix-loop)). `show`'s `verify` names it. Not with `--trial`, `--fault` or `--listen` (64). |
+| `--since RUN` | The run this one is compared with (a run's file, or a name in the runs folder): default the program's newest run before it in the same folder ([counts](#the-fix-loop)). `show`'s `verify` names it. Not with `--trial` or `--listen` (64). |
 | `--policy allow\|no-delete\|read-only` | What the program may do ([which applies](recording.md#what-a-recorded-program-may-do)). |
 | `--tls` | Also serve TLS, with a certificate the program is told to trust (`[record] tls`). |
 | `--no-callers` | Do not name the [code line](recording.md#which-code-sent-a-request) that sent each request. |
@@ -76,7 +76,7 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
   endpoint and no AWS credentials: 64. A command that cannot start: 70, no run.
 - **No endpoint** configured or given: at a terminal it goes where an AWS SDK would (the default credential chain;
   `AWS_REGION`, else the profile's, else us-east-1; `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` if set), said on
-  stderr. From a script or an agent (stdin and stdout not a terminal) it is refused (64), naming `--demo`, `-e NAME`
+  stderr. From a script or an agent (stdin and stdout not a terminal) it is refused (64), naming `-e demo`, `-e NAME`
   and `--url URL`, unless `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` names the store.
 - The command is kept with its secrets replaced, as `share` does (`--password=…`); as typed only on this machine,
   beside the runs, to run it again (`verify`, Run again, a trial). A run from elsewhere that hides a value is not run
@@ -90,7 +90,7 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 #### The verdict
 
 `run --verdict` exits with the run against the program's run before, says `verdict: …` on stderr, and is
-`since.verdict` in `show -f json`. Not with `--trial`, `--fault` or `--listen` (64).
+`since.verdict` in `show -f json`. Not with `--trial` or `--listen` (64).
 
 | Exit | `since.verdict` | When |
 |---|---|---|
@@ -98,7 +98,7 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 | 1 | `worse` | a finding (or kind of failure) new, or more with more requests, or the time up clearly past the noise |
 | 3 | `same` | neither (`obs.pool` new or fixed is neither: the time says whether a larger pool worked) |
 | 5 | `unclear` | a first run; another program's run named; the command or workload changed; nothing recorded; the time past the noise but not clearly ([how](#time-and-noise)). The next line says why. |
-| 6 | | the command failed: `verdict: none, the program failed (exit N); sonde exits 6`; its status is `run.exitCode` |
+| 6 | | the program failed: `verdict: none, the program failed (exit N); sonde exits 6`; its status is `run.exitCode` |
 
 A finding's count moving while the run's requests do not (more polls in as many requests) moves no verdict. The noise
 is the program's [band](#time-and-noise); on its second run, the room `check` allows one run (`sonde.toml`'s
@@ -117,9 +117,10 @@ the fix into `export.py` and runs it.
 The clean run's head line, a verdict line per scenario ([trials](trials.md)), each scenario not survived as a finding
 in full, and the trial runs' path (`sonde show …/trials/<run>.<scenario>.sonde`).
 
-- `--fault S` (repeatable): `slowdown`, `error`, `skew`, `lost-answer`, `fail-complete`, `complete-500`, `cut-body`,
-  `slow-first-byte`, `lost-race`, `stale-list`, `slow`, `s3-limits`, or a `sonde.toml` scenario. `slowdown:N` and
-  `error:N` (1–5) fail the first N attempts.
+- `--trial` alone: the scenarios chosen from what the clean run did (or `sonde.toml`'s). `--trial=S,…` names them:
+  `slowdown`, `error`, `skew`, `lost-answer`, `fail-complete`, `complete-500`, `cut-body`, `slow-first-byte`,
+  `lost-race`, `stale-list`, `slow`, `s3-limits`, or a `sonde.toml` scenario. `slowdown:N` and `error:N` (1–5) fail
+  the first N attempts.
 - `{trial}` in the command and `SONDE_TRIAL` are `clean`, then the scenario. A program that writes with neither (nor
   `SONDE_TRIAL` in every key it wrote) is tried all the same, warned: every run writes to the same place
   ([what runs](trials.md#what-runs)).
@@ -180,9 +181,10 @@ Exit 4 when the dry run would delete any.
 1. [What limits the run](#what-limits-a-run); a busy prefix near throttling.
 2. The head line: requests (and operations, when far fewer), SDK, endpoint, duration, cost (from a cent;
    [a month](#money-a-month)), errors, not found.
-3. Where the time went (`time 1.13 s: your program's own …`): the program's own, the round trips (count, median),
-   the bytes when moving them took most. A trial's requests sonde held or answered are apart. Not for an import or
-   `--listen`.
+3. Where the time went (`your program ran 960 ms: its own work 250 ms (26%) · waiting on the store …`): the
+   program's own, the round trips (count, median), the bytes when moving them took most. A trial's requests sonde
+   held or answered are apart. Not for an import or `--listen`, nor when the program's own work is what limits the
+   run (1. says it).
 4. The [diagnoses](#diagnoses): the first in full, the others a line each; with two or more, `in all (N findings):
    …`.
 5. A table by kind: requests, errors, p95, waiting and share, cost share. `*`: under 20 requests when others have
@@ -230,8 +232,8 @@ concentrate: `80% of the slow requests (over 120 ms) are under b/wal/, over 8 Mi
 What an agent acts on, not growing with the run ([the fields](agents.md#the-fields),
 [schema](schemas/show.schema.json)): `run`, `summary`, `limit`, `diagnoses`, `since` (null on a first run, with
 `sinceMissing`), `verify` (`-o` under the next name, `--force`: run again, it writes over the run it wrote; null
-with `verifyMissing` for a run from elsewhere whose command hides a value), `trials`. No display phrases; times to
-0.1 ms, other figures to 6 significant digits. A trial's run says first that its faults were sonde's.
+with `verifyMissing` for a run from elsewhere whose command hides a value), `trials`. Display phrases (English, not stable) only in `text`, `savedText` and `since.change.calibration.text`;
+times to 0.1 ms, other figures to 6 significant digits. A trial's run says first that its faults were sonde's.
 
 `--all` adds `operationsTotal`, `waiting`, `cost`, `month`, `time`, `tail`, `headroom`, `ledger`, `whatIf`,
 `signals`, each diagnosis's `text` and saving's readings, how the run was recorded, `findings` (whole) and every
@@ -262,8 +264,7 @@ budget or baseline, or a trial broke.
 | `max-transfer` | Bytes the store sent, a 5xx's aside: `"10GiB"`, `"500MB"` or bytes. |
 | `tolerance` | Growth allowed over the baseline, a percent (10; 0 or more). |
 | `baseline` | As `--baseline`, which wins. |
-| `expect` | Findings kept on purpose, each with why. |
-| `[check.findings]` | Findings the project knows, each with its count. |
+| `[check.findings]` | Findings the project knows, each with its count or why it is kept. |
 
 `[check.findings]` (`"obs.hot|data/conf.json" = 12`; `check --init` writes it) is a budget of counts, held as
 written; the table there but empty knows none (any finding fails). A finding of another identity fails the `findings` row. So does a count up by one under 100, or by a
@@ -272,10 +273,11 @@ timing). The
 baseline's new warnings share the row (JSON keeps both: `check.findings`, each `identity`, `count`, `known` when it
 grew). Known findings now fewer or gone are said (`tighten [check.findings]`; `check.loose`).
 
-`expect` (`{ "obs.hot|data/conf.json" = "rewritten by the scheduler", "obs.listed" = "…" }`) keys a finding's
-`identity` (as `show -f json` and the app's "Copy as expected" give it), or a kind for all of it; one about several
-buckets is named by any of them. It never keeps a new warning. `show`, `run` and `check` give the reason with the
-finding (`expected` in JSON).
+A reason in place of a count (`"obs.hot|data/conf.json" = "rewritten by the scheduler"`, `"obs.listed" = "…"`) keeps
+a finding on purpose: its `identity` (as `show -f json` and the app's "Copy as expected" give it), or a kind for all of
+it; one about several buckets is named by any of them. It never keeps a new warning. `show`, `run` and `check` give
+the reason with the finding (`expected` in JSON). A table of reasons alone holds no other finding. 38.0's `[check]
+expect = { … }` is refused (64), naming this table: move its entries here as they are.
 
 #### The baseline
 
@@ -330,13 +332,15 @@ hxddh/sonde@vN` at this major. JSON: [check-init](schemas/check-init.schema.json
 
 ### sonde share
 
-`sonde share [[BEFORE] FILE] [--baseline FILE|auto|URL] [-o FILE [--force]] [--redact]` writes one HTML file
+`sonde share [[BEFORE] FILE] [-o FILE [--force]] [--redact]` writes one HTML file
 (default `./<run>.html`; refused when there unless `--force`, as every `-o` file is): the app's views,
 read-only (figures, findings, operations, output, every chart, a request in full). Nothing is fetched; it opens from
-a disk. It holds what the run holds, gzipped (a 300k-request run: 30 MB, not 290 MB; the browser unpacks it): share
-it as you would the run. Titled by the program.
+a disk. It holds what the run holds, gzipped (the browser unpacks it): share it as you would the run. Titled by
+the program. A browser opens a page of up to about 180 MB of the run unpacked: some 100k requests of a boto3 run,
+250k of few headers. Past it nothing is written, exit 70: send the `.sonde` file.
 
-- Two runs, or `--baseline` (as `check` takes it): it opens on what changed, as the app's Compare.
+- Two runs: it opens on what changed, as the app's Compare. BEFORE is as `check --baseline` takes it: a run,
+  `auto` (the program's baseline) or an https URL.
 - `--redact`: bucket and key names become tokens; only the headers analysis reads are kept; bodies, URLs, request
   ids, output, arguments and the compared run's file name go ([what stays](security.md#shared-runs)).
 
@@ -346,8 +350,8 @@ it as you would the run. Titled by the program.
 |---|---|
 | `sonde bucket size [-f json]` | What a bucket holds and why: versions, classes, prefixes, sizes, incomplete uploads. |
 | `sonde bucket uploads [-f json]` | Incomplete uploads (bytes, age, cost; stale past 7 days), or none; the lifecycle verdict; a `next:` command. |
-| `sonde bucket abort-uploads [--older-than-days 7] [--yes [--plan ID]]` | Aborts stale uploads: a dry run, then `--yes`. Audited. |
-| `sonde bucket lifecycle [--days 7] [--yes [--plan ID]]` | Adds an AbortIncompleteMultipartUpload rule, other rules kept: a dry run (the rules, a line each), then `--yes`. Audited. |
+| `sonde bucket abort-uploads [--days 7] [--yes]` | Aborts stale uploads: a dry run, then `--yes`. Audited. |
+| `sonde bucket lifecycle [--days 7] [--yes]` | Adds an AbortIncompleteMultipartUpload rule, other rules kept: a dry run (the rules, a line each), then `--yes`. Audited. |
 | `sonde endpoints list [-f json]` | Configured endpoints, never their credentials. |
 | `sonde endpoints add ID [URL] [--profile P] [--replace]` | Adds one. |
 | `sonde endpoints remove ID` | Removes one from `config.toml` (its runs stay). |
@@ -375,8 +379,7 @@ sonde bucket abort-uploads -b B || [ $? -eq 4 ]   # the dry run: 4 when it lists
 sonde bucket abort-uploads -b B --yes             # aborts what it listed; nothing to abort, exit 0
 ```
 
-- The same command: endpoint (and URL), bucket, `-p`, `--older-than-days` or `--days`. Its latest dry run is the
-  plan; `--plan ID` (printed by the dry run) refuses any other.
+- The same command: endpoint (and URL), bucket, `-p`, `--days`. Its latest dry run is the plan.
 - Exit 77, nothing changed: no dry run, one older than 10 minutes or already run, or the bucket changed (an upload
   gone or with other parts, another lifecycle configuration). Run the dry run again.
 - An upload the dry run did not list is left, said on stderr.
@@ -394,7 +397,7 @@ writes the manual pages (`sonde.1`, one per command). Neither is in `--help`. Th
 | 0 | Done; nothing to report (`--help`, `--version` too). |
 | 1 | Worse than asked: a probe failed; `check` failed; a trial broke; `run --verdict` worse; `replay`: the program won't run on the store. |
 | 2 | Only different: probes differ from AWS (none failed); replayed answers differ. |
-| 3, 5, 6 | `run --verdict`: the same; not told; the command failed ([the verdict](#the-verdict)). |
+| 3, 5, 6 | `run --verdict`: the same; unclear; the program failed ([the verdict](#the-verdict)). |
 | 4 | Worth attention: stale uploads or no abort rule; a dry run. |
 | 64 | Usage or configuration: an unknown command or option; a value sonde cannot take (`replay --prefix /`); `run` from a script with no store. |
 | 65 | Bad data: not a run (no header, another format version, a bad line inside); a CloudTrail document cut short (said where); an import of nothing (an empty file or folder, no S3 requests). |
@@ -412,7 +415,7 @@ data directory between jobs.
 
 ## Findings
 
-Each finding has a kind (`kind` in JSON, what `[check] expect` names), what it saves (requests, time, money a
+Each finding has a kind (`kind` in JSON, what `[check.findings]` may name for all of it), what it saves (requests, time, money a
 month), the line that sent it, and the fix.
 
 **Time saved** is its requests' part of the waiting, attributed (`≈273 ms of 739 ms attributed`; `basis: derived`),
@@ -538,7 +541,7 @@ the waiting attributed, a price) or `modelled` (a range, `low`–`high`).
 
 **Replayed** (modelled; `simulated`): the run without a finding's requests, its chains of requests timed again, read
 two ways for `low`–`high` (`replayed without them: the run in 466 ms–590 ms, not 739 ms`). When the two are more
-than half apart, only the attributed saving is said. Requests one after another sent 8 at once: at least the waiting
+than half apart, or the same as the saving said above it, only the attributed saving is said. Requests one after another sent 8 at once: at least the waiting
 less twice the 8-at-once time, at most the attributed saving
 ([the model](dev/architecture.md#how-the-figures-are-reckoned)).
 
@@ -572,7 +575,7 @@ between runs. In a key, a `name=value` folder's value is `{v}`, a UUID `{uuid}`,
   known (`job.py load` of `job.py:10 load`): a line moved by an edit above it is the same loop, and loops of one
   function asking the same of one key shape are one.
 - The rules have a version (7), kept with the findings; older findings are remade by these when read
-  ([versions](dev/architecture.md#how-the-figures-are-reckoned)). `[check] expect` and `[check.findings]` are read
+  ([versions](dev/architecture.md#how-the-figures-are-reckoned)). `[check.findings]` is read
   by today's rules (`"obs.small|/"` names the finding of its kind).
 
 **Counts**: a run is compared with the run named by `run --since`, else the program's last run that did not fail,
@@ -637,7 +640,7 @@ time saved or lost.
 `predicted` (`ms`, `low`–`high`): its share of its diagnosis's `savesMs`, so the predictions add up to what the plan
 said, each request's time once. The time moved is weighed against the predictions added up: within, under, over
 (past the range by the noise; inside the noise it is said `more than predicted, within the runs' noise`), or within noise (`predicted 120 ms–273 ms less for the 1 finding fixed (273 ms attributed); measured 190 ms less:
-within the prediction`; `since.change.calibration`). With no band yet, against `check`'s room, `provisional`. Each
+within the prediction`; `since.change.calibration`). With no band yet, against `check`'s room, `provisional`: in JSON only, not in text. Each
 request gone is credited to one finding.
 
 **Kept**: each program's findings (open, less, fixed with its saving) and recent times are in its runs folder's index

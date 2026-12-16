@@ -41,7 +41,7 @@ reads), the pull request's merge-base is recorded in the same job:
 This repository tests the Action against stand-ins on each pull request, and live (`action-live.yml`) after each
 release and daily, against a real baseline, a merge-base and a real comment.
 
-No store, no secrets: `run-args: --demo` runs the program against the built-in store, so the check holds its
+No store, no secrets: `run-args: -e demo` runs the program against the built-in store, so the check holds its
 requests and findings. Its times are not meaningful: no check holds a demo run's waiting, nor the finding made of its
 times alone (requests one after another).
 
@@ -57,15 +57,15 @@ secret is written `…`, to replace (the app's Copy CI step alike).
 | Record | `sonde run -o FILE RUN-ARGS [--name NAME] -- RUN` in `working-directory`; RUN with shell syntax (`&&`, `|`, `>`, `cd x &&`, `$`) is `bash -c RUN`, all of it recorded; a plain RUN (`docker run …`, `spark-submit …`, a glob expanded) is run itself, so sonde sets it up. The program is named by what runs (`etl` of `python etl.py`). The program's exit status fails the job, after the steps below. |
 | Baseline | `auto`: the newest of the workflow's last 6 successful runs that kept the artifact `artifact` in a format this sonde reads (`gh run list`, `gh run download`). A failed run (program, check or build) is never a baseline. A pull request looks at push runs on its base branch; a push or a schedule at earlier runs of its own event and branch. None kept, on a pull request: its merge-base (above). None at all: a warning with why, and `--baseline auto` (held to sonde.toml's limits; with none, a first run: below), unless sonde.toml's `[check]` names a baseline. |
 | Check | `sonde check -f github`: annotations on the run, findings on the code lines that sent them. Nothing to check (`auto`, the input's or sonde.toml's `baseline`, found no baseline, and sonde.toml has no limit: `nothing-to-check`): passes with a notice, a first run. Nothing to check with `baseline: none` or a run named, or another error: the step fails; the steps below still run. |
-| Report | `sonde share RUN --baseline BASE` in `working-directory` (`--redact` with `redact: true`): one HTML file, the comparison first, then the run. Kept as the artifact `<artifact>-report`. |
+| Report | `sonde share BASE RUN` in `working-directory` (`--redact` with `redact: true`): one HTML file, the comparison first, then the run. Kept as the artifact `<artifact>-report`. |
 | Keep | The run, as the artifact `<artifact>`, when the program exited 0: the next runs' baseline (the repository's artifact retention, 90 days by default; only a workflow run that succeeded is a baseline). |
 | Comment | `sonde check -f markdown` (the report's link from `SONDE_REPORT_URL`): the job's summary, and one pull-request comment found by `<!-- sonde: <artifact> -->` and edited in place: the token's own (the workflow's token: `github-actions[bot]`'s; a personal token: its user's; an app's token: a bot's), never another person's. |
 | Verdict | Fails when the program failed, else when the check failed (`fail: false` keeps the job green). |
 
 | Input | Default | |
 |---|---|---|
-| `run` | (required) | The command, as typed; with shell syntax it is run by bash (`bash -c`). A folder goes in `working-directory`, not `cd x &&`: the annotations' file paths are taken from where the command starts. The run kept as the artifact `artifact` holds the command as typed, the program's output and its folder, as any run does ([security](security.md#run)): a secret goes in `env:`, not in the command. |
-| `run-args` | | `sonde run` flags: `--url`, `--region`, `--path-style`, `--policy no-delete`, `--demo`, `--trial` (the check fails a trial that broke; the program's exit stays its clean run's). Name the store (`--url`, `-e`, `--demo`): with none, and no endpoint configured, the run is refused (64). Words as a shell splits them (`'…'`, `"…"`, `\`), nothing run or expanded (`$VAR`, `$(…)` are text). |
+| `run` | (required) | The command, as typed; with shell syntax it is run by bash (`bash -c`). A folder goes in `working-directory`, not `cd x &&`: the annotations' file paths are taken from where the command starts. The run kept as the artifact `artifact` holds the command with values that may be secrets hidden (`--password=…`) and its folder, not the program's output ([security](security.md#runs-from-elsewhere)): a secret still goes in `env:`, not in the command. |
+| `run-args` | | `sonde run` flags: `--url`, `--region`, `--path-style`, `--policy no-delete`, `-e demo`, `--trial` (the check fails a trial that broke; the program's exit stays its clean run's). Name the store (`--url`, `-e`): with none, and no endpoint configured, the run is refused (64). Words as a shell splits them (`'…'`, `"…"`, `\`), nothing run or expanded (`$VAR`, `$(…)` are text). |
 | `name` | | The program's name (else `[program] name` in `sonde.toml` for the program it `runs`, else what the command runs). |
 | `check-args` | | `sonde check` flags (`--config ci.toml`); the budget is `sonde.toml`'s `[check]` ([cli](cli.md#sonde-check)). Words as `run-args`'. |
 | `config` | found upward | `sonde.toml`. |
@@ -127,7 +127,7 @@ says. `latest` is refused at a branch or a commit.
 | New findings, Gone | Against the baseline, as `sonde show --since` says them (one under its threshold in the baseline is not new, one under it in the run is not gone); new first, with the code line that sent them. Not when either run failed. |
 | Warnings now | A finding the baseline had as a note, a warning in this run (a baseline always holds the run to no new warning). |
 | Trials | Those that broke or degraded; the survived counted. |
-| Expected | Findings `[check] expect` keeps on purpose, each with its reason (said here, not as new). |
+| Expected | Findings `[check.findings]` keeps on purpose, each with its reason (said here, not as new). |
 | Tighten the budget | A run that sent fewer requests (or failed less) than its baseline, within a `max-requests` (`max-errors`) of its budget it is well under: the value it may be held to now, with a tenth of room as `check --init` gives. |
 | The fix, and how to see it work | Each finding the change brought (new, past `[check.findings]`, a warning now; three at most), folded: its line, the fix for the program's SDK (its engine's setting first), then the command that records it again, `sonde run --verdict …` ([exit codes](cli.md#exit-codes)), its secrets hidden. |
 | Findings | Without a baseline: the run's first five findings, folded. |
@@ -139,7 +139,7 @@ Three commands, in any CI:
 ```sh
 sonde run --url "$S3_URL" -o run.sonde -- python etl.py   # name the store: none is 64 from a script, unless AWS_ENDPOINT_URL names it
 SONDE_REPORT_URL="$URL" sonde check run.sonde --baseline main.sonde -f markdown > comment.md
-sonde share run.sonde --baseline main.sonde -o report.html
+sonde share main.sonde run.sonde -o report.html
 ```
 
 Keep `run.sonde` from the main branch (an artifact, a bucket) and give it, or its https URL, as `--baseline`.
@@ -156,7 +156,7 @@ s3:
     - 'curl -fsSL -o main.sonde -H "JOB-TOKEN: $CI_JOB_TOKEN"
         "$CI_API_V4_URL/projects/$CI_PROJECT_ID/jobs/artifacts/$CI_DEFAULT_BRANCH/raw/run.sonde?job=$CI_JOB_NAME"
         || rm -f main.sonde'
-    - sonde share run.sonde $([ -f main.sonde ] && echo --baseline main.sonde) -o report.html
+    - sonde share $([ -f main.sonde ] && echo main.sonde) run.sonde -o report.html
     - sonde check run.sonde $([ -f main.sonde ] && echo --baseline main.sonde) -f markdown > check.md
   after_script:
     - cat check.md

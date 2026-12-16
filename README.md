@@ -18,9 +18,9 @@ out, what it cost, and whether the program survives when the store misbehaves.
 | **Why slow, why costly** | `show --by kind\|prefix\|size\|caller\|key` splits the table and says where the slow and costly requests are. |
 | **Compare and replay** | `show --since` another run, or `replay` a run on another store to see where answers differ. |
 | **Import** | S3 access logs, CloudTrail, HAR files and OpenTelemetry traces read the same way. |
-| **Look at stores** | Browse buckets, find incomplete uploads, run 54 compatibility probes on an endpoint (52 run; two need a bucket of their own) (`endpoints test --probes`). Each on a built-in store too, no account needed: `-e demo`. |
+| **Look at stores** | Browse buckets (in the app), find incomplete uploads, run 54 compatibility probes on an endpoint (`endpoints test --probes`). Each on a built-in store too, no account needed: `-e demo`. |
 
-A desktop app (macOS, Linux, Windows) and a CLI, in English and Chinese.
+A desktop app (macOS, Linux, Windows), in English and Chinese, and a CLI, in English.
 
 | | |
 |---|---|
@@ -72,19 +72,19 @@ One binary, needing only the C library (on Linux glibc 2.35+; on musl or older g
 ```sh
 sonde run --demo                        # the tour: a finding, its line of code, its fix, the fix measured
 sonde run -- python etl.py              # your program's requests, sent on with your AWS credentials (a terminal;
-                                        # from a script, name the store: --url URL, -e NAME)
-sonde run -- python etl.py              # after a change: what is fixed, and what it saved
+                                        # from a script, name the store: --url URL, -e NAME); run it again
+                                        # after a change: what is fixed, and what it saved
 sonde run --trial -- python etl.py 's3://scratch/{trial}/'   # the same under faults
 sonde check --init && sonde check       # a budget for CI
 sonde bucket uploads -e demo -b demo    # a store's incomplete uploads, here the built-in one's
 ```
 
-No account: `--demo`, or `-e demo` on any command, uses a built-in store that answers as S3 does. Another store: `sonde endpoints add ID URL`, or `--url URL` for
+No account: `-e demo` on any command uses a built-in store that answers as S3 does. Another store: `sonde endpoints add ID URL`, or `--url URL` for
 one run.
 
 Every command, its formats and exit codes: [docs/cli.md](docs/cli.md).
 
-For a coding agent: `sonde run --demo -o r.sonde -- <command>`, then `sonde show r.sonde -f json`; make every
+For a coding agent: `sonde run -e demo -o r.sonde -- <command>`, then `sonde show r.sonde -f json`; make every
 member's fix of `diagnoses[0]` at its `at[]`, then run its `verify` ([docs/agents.md](docs/agents.md); a skill file:
 [.agents/skills/sonde/SKILL.md](.agents/skills/sonde/SKILL.md)).
 

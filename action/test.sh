@@ -417,7 +417,9 @@ done
 # the report: against a baseline file, never `none`
 step report >/dev/null
 is "a report" "$(output file)" "$t/runner/sonde/report/sonde-report.html"
-is "none is not passed to share" "$(grep -c baseline "$t/sonde.share")" 0
+is "none is not passed to share" "$(sed -n 2p "$t/sonde.share")" "$SONDE_FILE"
+SONDE_BASELINE=base.sonde step report >/dev/null
+is "a baseline is share's run before" "$(sed -n 2,3p "$t/sonde.share" | tr '\n' ' ')" "base.sonde $SONDE_FILE "
 
 # one comment, found by its marker and edited; else written
 export SONDE_PR=7 SONDE_ARTIFACT=etl SONDE_REPORT_URL=https://github.test/artifact/1
@@ -476,7 +478,7 @@ cat >"$t/check.md" <<'MD'
   obj = s3.get_object(Bucket=b, Key=k)
   ```
 
-Then record it again (it exits 0 better than the run before, 3 the same, 1 worse):
+Then record it again (its exit code says the [verdict](https://github.com/hxddh/sonde/blob/main/docs/cli.md#the-verdict) against the run before):
 
 ```sh
 sonde run --verdict --url "$S3_URL" -- python etl.py

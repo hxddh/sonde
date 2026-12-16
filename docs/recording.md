@@ -165,7 +165,7 @@ false`):
 
 A record holds the program's headers (signatures redacted), the URL sonde sent to, status, bytes each way, request
 ids, the error body, **latency** (the whole exchange, until the body is through or the program stops reading) and
-**first byte** (until response headers). Overhead: +0.2 ms at p50 for a 1 KiB GET ([performance](dev/performance.md)).
+**first byte** (until response headers). Overhead: +0.2 ms at p50 for a 1 KiB GET over a kept-alive connection ([performance](dev/performance.md)); 1–4 ms against a store that closes each connection (sonde opens, and looks up, a new one each request).
 
 ## What a recorded program may do
 

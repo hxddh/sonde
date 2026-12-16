@@ -37,7 +37,8 @@ destructive actions are gated, and a recorded program is limited by a policy.
 - The app declares no `fs` capability: TSX cannot read or write files. Rust writes exports to the exports directory,
   downloads to the downloads directory, and state under the data directory.
 - On Unix, files holding a program's traffic are `0600` regardless of umask: runs, each runs folder's
-  `.index.jsonl` (all that is kept beside them), `bucket size`'s cache, `audit.jsonl`, a dry run's plan
+  `.index.jsonl` and `.commands.jsonl` (all that is kept beside them; the second holds a command as typed when its
+  run's file hides a value, to run it again, and drops it when the run is deleted or pruned), `bucket size`'s cache, `audit.jsonl`, a dry run's plan
   (`plans/`, made so). So is the init file a recorded DuckDB CLI is given (a copy of `~/.duckdbrc`, made new with
   that mode and removed with the run).
 - Files the user asks for elsewhere (`-o`, `sonde share`, exports) get normal permissions.
@@ -66,9 +67,8 @@ never a switch away: each is a plan (`sonde-core::guard`):
 2. It runs only with `--yes` (in the app, its confirmation: the count or bucket name typed for more than 100 items
    or a lifecycle, a plain confirm below), and what runs is that plan, never one made again from what the store
    holds by then. The app keeps it in its process; a terminal's dry run keeps it in `<data>/plans/` for the `--yes`
-   of the same command (endpoint and its URL, bucket, prefix, `--older-than-days` or `--days`), which is refused
+   of the same command (endpoint and its URL, bucket, prefix, `--days`), which is refused
    (exit 77) when there is none: no `--yes` runs without its dry run, and no flag skips it.
-   `--plan ID` holds `--yes` to the dry run that printed that id.
 3. Plans expire after 10 minutes and run once: a terminal's is taken out of its folder by one taker before
    anything is sent, so of two `--yes` at once one runs it.
 4. The store is read again before the first change, and a difference refuses the whole plan (exit 77, nothing
@@ -90,7 +90,7 @@ Probes write too (under `sonde-probe/` in the scratch bucket):
 
 ## Run
 
-The recording policy is a safety net against a program's mistakes, not a sandbox: the program runs with the user's
+What the app's Run does; `sonde run` alike except where said. The recording policy is a safety net against a program's mistakes, not a sandbox: the program runs with the user's
 rights and can reach the store (or anything else) by other means, with other credentials. By default it lets
 everything through: sonde does not change what a program may do with its own data. Run a program you do not trust as
 you would without sonde.
@@ -100,8 +100,10 @@ you would without sonde.
   `AWS_PROFILE` and similar are removed.
 - What it may do is the recording policy, `allow` (default), `no-delete` (a trial's default) or `read-only`
   ([recording](recording.md#what-a-recorded-program-may-do)).
-- The program's output is kept as printed, so printed secrets end up in the run; records stay redacted.
-- Only the app process starts commands: no listening socket; the TSX VM reaches it only through `sonde/native`.
+- The app's Run keeps the program's output as printed, so printed secrets end up in the run; `sonde run` keeps no
+  output. Records stay redacted.
+- The app starts commands only in its own process: no listening socket; the TSX VM reaches it only through
+  `sonde/native`. (`sonde run --listen` is one: [cli](cli.md#sonde-run---listen).)
 - "Name the code" (on by default; `--no-callers`) extends, never replaces, `PYTHONPATH`, `NODE_OPTIONS` and
   `JAVA_TOOL_OPTIONS` with a hook that adds an `x-sonde-caller` header to requests to sonde only. sonde reads it and
   never forwards it; a failing hook leaves the program unchanged. Hook files are replaced whole (renamed into place).

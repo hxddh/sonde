@@ -98,7 +98,7 @@ while the demo runs) is hidden for that run, not replaced.
 
 Read by `run`, `check` and the app's command bar from the folder they run in or the nearest one above it, up to the
 repository's root (`check --config FILE` names another). `show` and `share` read it too: `[program] name`
-to find the program's newest run, and `show` what `[check] expect` keeps. Every key is checked: an unknown key, a
+to find the program's newest run, and `show` what `[check.findings]` keeps on purpose. Every key is checked: an unknown key, a
 policy that is not one of three or a scenario sonde cannot run is an error (exit 64), in the CLI and the app alike.
 
 ```toml
@@ -115,6 +115,7 @@ baseline = "auto"
 
 [check.findings]          # the findings the project knows, by count (`check --init` writes it): more fails
 "obs.hot|data/conf.json" = 12
+"obs.listed" = "the scheduler lists each folder it fills"   # kept on purpose: a reason, not a count
 
 [record]
 policy = "no-delete"      # what the program may do: allow (default; a trial: no-delete), no-delete, read-only

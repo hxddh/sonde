@@ -99,3 +99,26 @@ fn the_skill_file_names_only_flags_sonde_takes_and_fields_agents_md_describes() 
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// The exit codes are written out once, in docs/cli.md; agents.md and the
+/// skill quote the rows of `run`, `show` and `check`, word for word (38.0:
+/// four copies had drifted to three words for one code).
+#[test]
+fn the_skills_exit_codes_are_agents_mds_word_for_word() {
+    let skill = read(".agents/skills/sonde/SKILL.md");
+    let agents = read("docs/agents.md");
+    let rows: Vec<&str> = skill
+        .lines()
+        .skip_while(|l| *l != "## Exit codes")
+        .filter(|l| l.starts_with("| `"))
+        .collect();
+    assert!(rows.len() >= 4, "{rows:?}");
+    for row in rows {
+        assert!(agents.lines().any(|l| l == row), "not in docs/agents.md: {row}");
+    }
+    let cli = read("docs/cli.md");
+    for doc in [&skill, &agents, &cli] {
+        assert!(!doc.contains("not told"), "5 is `unclear`");
+        assert!(!doc.contains("the command failed"), "6 is \"the program failed\"");
+    }
+}

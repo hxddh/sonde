@@ -6,21 +6,20 @@ worked. Two commands, no prompts, JSON on stdout.
 ## The loop
 
 ```sh
-sonde run --demo -o before.sonde -- python3 etl.py   # record (--demo: the built-in store, no account;
+sonde run -e demo -o before.sonde -- python3 etl.py   # record (-e demo: the built-in store, no account;
                                                      #  -e NAME or --url URL for yours)
 sonde show before.sonde -f json                      # read: diagnoses[0] is the change to make
 # make every diagnoses[0].members[].fix (its setting, or its code) at its at[].file:line
 sonde run --verdict -e demo -o before-2.sonde --force --since before.sonde -- python3 etl.py   # `verify`: 0 better,
-                                                     # 1 worse, 3 the same, 5 not told, 6 the program failed
+                                                     # 1 worse, 3 the same, 5 unclear, 6 the program failed
 sonde show before-2.sonde -f json                    # since.verdict, since.findings[].state: what moved
 ```
 
 One rule: make **every member's fix of `diagnoses[0]`**, each at its own `at[]`, then run `verify` as it is written.
-`verify` is the whole next command: sonde (by its path when no `sonde` is on PATH), the store (`-e demo` is
-`--demo`), `--verdict`, `-o` beside the run with `--force` (run again, it writes over the run it wrote), `--since` the
+`verify` is the whole next command: sonde (by its path when no `sonde` is on PATH), the store, `--verdict`, `-o` beside the run with `--force` (run again, it writes over the run it wrote), `--since` the
 run it is of, and `--data-dir` (and `--config-dir` for `-e NAME`) when they are not the platform's. A fix out of your
 reach (the input's layout, another team's service, the store's setting): leave it, say it in your report, and act on
-the next diagnosis; a finding the project keeps on purpose goes in `[check] expect` in `sonde.toml`, with why.
+the next diagnosis; a finding the project keeps on purpose goes in `sonde.toml`'s `[check.findings]`, with why (`"identity" = "the reason"`).
 
 `run` leaves stdout to the program and prints its summary on stderr; read `show -f json`, not text (text may change
 in any release). `-o` keeps a handle on the run (`sonde runs` and the app list it too); without it, `show` takes the
@@ -29,8 +28,11 @@ is the one `--since RUN` names (as `verify` does), else the program's newest run
 data directory or beside the `-o` file; when there is none, `since` is null and `sinceMissing` (and `run --verdict`
 on stderr) says where sonde looked.
 
+The demo store has the buckets `demo` and `demo-large`; a program that uses another creates it first (CreateBucket
+works there). Each command starts it afresh.
+
 From a script (no terminal on stdin or stdout) with no endpoint configured, `run` refuses (64) rather than record
-through the AWS account its default chain finds: give `--demo`, `-e NAME` or `--url URL`.
+through the AWS account its default chain finds: give `-e demo`, `-e NAME` or `--url URL`.
 
 JSON on a pipe is compact (one line), pretty on a terminal. A command asked for `-f json` that fails writes
 `{"error": {"code", "message", "hint"}}` on stdout with its exit code ([schema](schemas/error.schema.json)); `code` is
@@ -53,9 +55,9 @@ From `show -f json` ([schema](schemas/show.schema.json)):
 | `members[].fix` | Otherwise the change for the run's SDK (`sdk`, `code`), with placeholders (`b` the bucket, `k` the key, `deadline` the program's own wait in seconds): adapt it to the code at `at[]`. Absent when an engine sent the requests and none of its settings acts on it. |
 | `limit` | What limits the run (`kind`: `program`, `firstByte`, `roundTrips`, `concurrency`, `transfer`, `throttled`, `failed`, `unknown`) and its `share` of the run's time: where to look first ([how](cli.md#what-limits-a-run)). With `concurrency`: `atOnce` (did more at once get more done: `rises`, `flat`, `narrow`) and, unless `flat` or a larger pool than the run before's made it no faster (the store is the limit), `fixes` that give the client a larger pool, the fix of an `obs.pool` diagnosis too. |
 | `diagnoses[].savesMs`, `savesCost`, `savesRequests` | What acting on it saves after the diagnoses above it, predicted (`savesMs`: time of the run, attributed; all its findings at once; the diagnoses' savings add up to all of them at once). `--all` adds how it was read: `basis`, `simulated` (`low`–`high`, the run replayed without them), `atOnce` (its requests one after another, counted). |
-| `diagnoses[].identities`, `expected`, `id` | Its findings' identities (the same finding across runs); `expected`: those the project keeps on purpose (`[check] expect` in `sonde.toml`), by identity, each with why: leave them alone, do not "fix" them. `id`: the same diagnosis across runs. |
-| `verify` | The command that records the program again, in `run.cwd`, as it was run (its store, with `--path-style` and `--ca-file` for a `--url`; `--policy`, `--tls`; `-o` beside it with `--force`, so run again it writes over its own run; `--verdict`; `--data-dir` and `--config-dir` when not the platform's), with `--fault S` for each scenario of its last trial that did not survive: run it after the change. A secret given as an argument is not kept in the run's file (`…`); `verify` has it as typed only on the machine that recorded the run, and is null elsewhere, said in `verifyMissing`. `verifyArgv`: the same as words, to run with no shell. |
-| `since.findings[].state` | Against the program's run before (or the run `--since RUN` names), by counts: `fixed`, `less`, `more`, `new`, `open` (a `trial` finding: against the program's trial before); joined to a diagnosis by `identity`. A fixed or less one has `savedRequests` (its own requests the run did not send) beside `predicted` (its share of its diagnosis's `savesMs`: the fixed ones add up to the plan's), and `savedText`. The run's time is the run's: `since.change.wallMs`, with `withinNoise` when it moved by no more than the program's runs vary (`noiseMs`, [the band](cli.md#the-fix-loop)): not told from noise, run it again. `since.verdict` says it in a word (`better`, `same`, `worse`, `unclear`), as `run --verdict` exits. `since` is null on a program's first run, and `sinceMissing` says where sonde looked for the run before. |
+| `diagnoses[].identities`, `expected`, `id` | Its findings' identities (the same finding across runs); `expected`: those the project keeps on purpose (`[check.findings]` in `sonde.toml`), by identity, each with why: leave them alone, do not "fix" them. `id`: the same diagnosis across runs. |
+| `verify` | The command that records the program again, in `run.cwd`, as it was run (its store, with `--path-style` and `--ca-file` for a `--url`; `--policy`, `--tls`; `-o` beside it with `--force`, so run again it writes over its own run; `--verdict`; `--data-dir` and `--config-dir` when not the platform's), with `--trial=S,…` naming each scenario of its last trial that did not survive: run it after the change. A secret given as an argument is not kept in the run's file (`…`); `verify` has it as typed only on the machine that recorded the run, and is null elsewhere, said in `verifyMissing`. `verifyArgv`: the same as words, to run with no shell. |
+| `since.findings[].state` | Against the program's run before (or the run `--since RUN` names), by counts: `fixed`, `less`, `more`, `new`, `open` (a `trial` finding: against the program's trial before); joined to a diagnosis by `identity`. A fixed or less one has `savedRequests` (its own requests the run did not send) beside `predicted` (its share of its diagnosis's `savesMs`: the fixed ones add up to the plan's), and `savedText`. The run's time is the run's: `since.change.wallMs`, with `withinNoise` when it moved by no more than the program's runs vary (`noiseMs`, [the band](cli.md#the-fix-loop)): within the noise, run it again. `since.verdict` says it in a word (`better`, `same`, `worse`, `unclear`), as `run --verdict` exits. `since` is null on a program's first run, and `sinceMissing` says where sonde looked for the run before. |
 | `run.incomplete` | The run did not end whole: sonde was killed as it recorded it, or requests were not written. It gets no verdict and is never the run another is compared with; record it again. |
 | `since.change.commandChanged`, `workloadChanged` | The command changed, or the workload grew or shrank ([when](cli.md#the-fix-loop)): what moved is not counted as a fix. Check the job did the same work. |
 | `since.change.sdkChanged` | The SDK, or the checksum headers it sends, changed ([when](cli.md#the-fix-loop)): a store that refuses a new checksum is failing for that, not the program; `fix` is the setting. |
@@ -79,15 +81,15 @@ bytes, time, cost and findings), `whatIf`, `month`, `cost`. It is large on a lar
 
 ## Exit codes
 
-| Code | |
+| Command | Codes |
 |---|---|
-| `run` | the program's own exit code; 64 a usage error (and no store named from a script); 70 when the command cannot start, or requests were not written (a full disk: the run is `incomplete`) |
-| `run --verdict` | against the program's run before: 0 better, 1 worse, 3 the same, 5 not told (a first run; the command or workload changed; nothing recorded; the time past the noise but not clearly: run it again; the next line says why), 6 the program failed (its own code: `show -f json`'s `run.exitCode`) |
+| `run` | the program's own exit code; 64 a usage error (and no store named from a script); 70 the command cannot start, or requests were not written (a full disk: the run is `incomplete`) |
+| `run --verdict` | 0 better, 1 worse, 3 the same, 5 unclear (the next line says why), 6 the program failed (its code is `show -f json`'s `run.exitCode`) |
 | `show` | 0; 64 no such run; 65 not a run |
-| any, with `-f json` | the same code, and `{"error": {"code", "message", "hint"}}` on stdout; not `run`, whose stdout is the program's: its own errors are its exit code and stderr |
 | `check` | 0 within budget; 1 over budget or baseline, a new warning, a trial broke, nothing reached sonde, or the program failed; 64 nothing to check (`nothing-to-check`: `sonde check RUN --init` writes a sonde.toml) |
 | `run --trial` | 1 when a trial broke |
+| any, with `-f json` | the same code, and `{"error": {"code", "message", "hint"}}` on stdout; not `run`, whose stdout is the program's: its own errors are its exit code and stderr |
 
-All of them: [cli.md](cli.md#exit-codes).
+Every code, and the verdict in full: [cli.md](cli.md#exit-codes).
 
 In CI, `sonde check -f github` writes each finding as an annotation at its line ([ci.md](ci.md)).
