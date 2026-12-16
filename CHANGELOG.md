@@ -31,7 +31,8 @@ Also:
   only a sonde killed between the program's start and telling the guard its id (no wait between them) leaves it
   running; a guard never told one is waited for, never left a zombie.
 - **Native Shell 0.10.0** (was 0.9.0). On Windows 11 the sidebar and toolbar show the window's Mica, light and dark
-  alike, and buttons, focus rings and selections take the system's accent colour.
+  alike, and buttons, focus rings and selections take the system's accent colour (the theme's own blue in an
+  appearance where the accent is too faint for text, below 3:1).
 - **CI**: the nightly is rerun once when it is red only because GitHub gave a macOS job no runner; any other red stays
   red. Integration tests run against Ceph 21.2 beside 20.2, each with its own held verdicts (Dependabot #91).
 
@@ -78,7 +79,7 @@ Also:
   启动前就绪的 shell `read`，只有在程序启动后、告诉守护其进程号之前（两者之间没有等待）被杀死的 sonde 会留下程序；未被告知
   进程号的守护会被等待结束，不会留下僵尸进程。
 - 变更：Native Shell 升级到 0.10.0（原为 0.9.0）。在 Windows 11 上，侧栏和工具栏透出窗口的 Mica 材质，浅色和深色都一样；
-  按钮、焦点框和选中项使用系统的强调色。
+  按钮、焦点框和选中项使用系统的强调色（强调色在某一外观下作为文字对比度不足 3:1 时，该外观仍用主题自己的蓝色）。
 - 变更（CI）：夜间运行仅因 GitHub 未给 macOS 任务分配运行器而失败时，自动重跑一次；其他失败照旧标红。集成测试同时针对
   Ceph 21.2 与 20.2，各自保留其判定结果（Dependabot #91）。
 - 新增（应用）：在运行列表里用鼠标中键点一个运行，会在单独的窗口中打开它；运行列表、时间面板和运行的计划在后面还有内容的

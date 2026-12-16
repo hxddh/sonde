@@ -367,19 +367,31 @@ export function followAccent() {
       ours = false;
       return;
     }
-    // (the selection a wash of it over the rows, stronger on dark)
-    const vars = { primary: a, "primary-foreground": readableOn(a), ring: a };
-    setTheme({ cssVars: { ...theme.cssVars, light: { ...theme.cssVars.light, ...vars, selection: `${a}29` }, dark: { ...theme.cssVars.dark, ...vars, selection: `${a}47` } } });
+    // (the selection a wash of it over the rows, stronger on dark); an accent too faint for text on a mode's surfaces
+    // (yellow on light, below 3:1) leaves that mode its own primary: `text-primary` stays readable
+    const vars = (mode: "light" | "dark") =>
+      (["background", "card"] as const).every((s) => contrast(luminance(a), surfaceLuminance(theme.cssVars[mode][s])) >= 3)
+        ? { primary: a, "primary-foreground": readableOn(a), ring: a }
+        : {};
+    setTheme({ cssVars: { ...theme.cssVars, light: { ...theme.cssVars.light, ...vars("light"), selection: `${a}29` }, dark: { ...theme.cssVars.dark, ...vars("dark"), selection: `${a}47` } } });
     ours = true;
   });
 }
 
 /** A `#rrggbb[aa]` colour's channels, 0 to 1. */
 const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+/** A `#rrggbb[aa]` colour's relative luminance (WCAG). */
+function luminance(hex: string) {
+  const lin = rgb(hex).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+}
+/** A theme surface's relative luminance: its `oklch(L …)` is a near-grey, whose luminance is L³. */
+const surfaceLuminance = (oklch: string) => Number(/oklch\(\s*([\d.]+)/.exec(oklch)?.[1] ?? 1) ** 3;
+/** Two luminances' contrast ratio (WCAG). */
+const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 /** The theme's light or dark text, whichever reads better on `hex` (a light accent in dark mode takes dark text). */
 function readableOn(hex: string) {
-  const lin = rgb(hex).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  const lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  const lum = luminance(hex);
   // (white's contrast against the accent's, against near-black's)
   return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.06 ? "#fcfcfc" : "#1c1f24";
 }
