@@ -320,7 +320,18 @@ mod guarded {
         // the app: starts the program in the folder given, then waits to
         // be killed
         if let Ok(dir) = std::env::var(RECORDER) {
-            let _running = super::spawn(PROGRAM, Some(dir.as_str()), &[], &[], 80, 24).unwrap();
+            let (mut out, _exit, mut running) =
+                super::spawn(PROGRAM, Some(dir.as_str()), &[], &[], 80, 24).unwrap();
+            // answers where the cursor is, as the app's Run does: Windows'
+            // pseudo-console asks before its program runs, and waits
+            let mut seen = Vec::new();
+            while let Some(b) = out.recv().await {
+                seen.extend_from_slice(&b);
+                if seen.windows(4).any(|w| w == b"\x1b[6n") {
+                    seen.clear();
+                    running.write(b"\x1b[1;1R");
+                }
+            }
             tokio::time::sleep(std::time::Duration::from_secs(300)).await;
             return;
         }
