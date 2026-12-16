@@ -1189,10 +1189,21 @@ fn import_in(dir: &Path, name: &str, text: &str) -> Result<String, String> {
                 .and_then(|()| {
                     RunFile::open(path)
                         .map(|_| ())
-                        .map_err(|e| format!("{name}: {e}"))
+                        .map_err(|e| not_a_run(name, &e))
                 })
         }
     })
+}
+
+/// Why the file `name` (no traffic sonde reads) did not open as a run: one
+/// not named a run is said to be none of what sonde reads, as `sonde
+/// import` says it (39.0: the app said "is not a run file"); a run, why.
+fn not_a_run(name: &str, e: &str) -> String {
+    if name.to_ascii_lowercase().ends_with(".sonde") {
+        format!("{name}: {e}")
+    } else {
+        format!("{name}: {}", sonde_analysis::import::NOT_A_SOURCE)
+    }
 }
 
 /// Adds the file at `from` to the runs directory `dir` as [`import_in`]
@@ -1243,7 +1254,7 @@ fn import_file_in(dir: &Path, from: &Path) -> Result<String, String> {
             drop(out);
             RunFile::open(path)
                 .map(|_| ())
-                .map_err(|e| format!("{name}: {e}"))
+                .map_err(|e| not_a_run(name.as_str(), &e))
         }
     })
 }
@@ -2657,10 +2668,13 @@ impl Runs {
     }
 
     /// Starts recording: a local endpoint forwarding to `endpoint`, refusing
-    /// what `policy` (`allow`, `no-delete`, `read-only`; empty:
-    /// allow) forbids. What to point an application at, and the run file.
-    pub async fn start(endpoint: String, policy: String) -> Result<JsonValue, String> {
-        begin(endpoint, policy, None, None, None).await
+    /// what the `[record] policy` of the project in `cwd` (the command
+    /// bar's folder) forbids, as a program run there is; none, allow
+    /// (39.0: a choice of the Record form's own, a second way to say it).
+    /// What to point an application at, and the run file.
+    pub async fn start(endpoint: String, cwd: Option<String>) -> Result<JsonValue, String> {
+        let cwd = cwd.filter(|c| !c.is_empty()).map(std::path::PathBuf::from);
+        begin(endpoint, String::new(), None, cwd, None).await
     }
 
     /// Runs `command` in a pseudo-terminal with its S3 requests recorded:
@@ -3850,7 +3864,7 @@ mod tests {
             None,
         )
         .await;
-        let recorded = Runs::start("nowhere".into(), String::new()).await;
+        let recorded = Runs::start("nowhere".into(), None).await;
         TRYING.store(false, SeqCst);
         for refused in [ran.err(), recorded.err()] {
             let e: JsonValue = serde_json::from_str(&refused.expect("refused")).unwrap();
@@ -4289,7 +4303,18 @@ mod tests {
         // a file that is neither is not kept, nor marked
         let junk = other.path().join("junk.txt");
         std::fs::write(&junk, "hello").unwrap();
-        assert!(import_file_in(&dir, &junk).is_err());
+        // said as what it is not, as `sonde import` says it; a run damaged,
+        // as damaged (39.0: the parser's words and place)
+        assert_eq!(
+            import_file_in(&dir, &junk).unwrap_err(),
+            format!("junk.txt: {}", sonde_analysis::import::NOT_A_SOURCE)
+        );
+        let bad = other.path().join("bad.sonde");
+        std::fs::write(&bad, "{not json\n").unwrap();
+        assert_eq!(
+            import_file_in(&dir, &bad).unwrap_err(),
+            "bad.sonde: not a sonde run (the file is damaged)"
+        );
         assert_eq!(sonde_analysis::index::of(&dir).folder.imports.len(), 2);
     }
 

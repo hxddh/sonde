@@ -1334,7 +1334,8 @@ impl RunFile {
             .ok_or(ReadError::Bad("empty run file".into()))?;
         let first = String::from_utf8_lossy(first);
         let header: RunHeader = serde_json::from_str(first.trim_end_matches('\r'))
-            .map_err(|e| ReadError::Bad(format!("not a sonde run: {e}")))?;
+            // (the parser's words and place said nothing a reader could use: 39.0)
+            .map_err(|_| ReadError::Bad("not a sonde run (the file is damaged)".into()))?;
         header.readable().map_err(ReadError::Bad)?;
         let small = std::fs::metadata(path).is_ok_and(|m| m.len() < 256 * 1024);
         let workers = if small {
