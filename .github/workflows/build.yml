@@ -261,9 +261,11 @@ jobs:
       - uses: ./.github/actions/nsh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: sonde-viewer, path: viewer/.nsh/out/sonde-viewer }
+      # signed ad hoc (nsh 0.10 leaves an app unsigned, and archives no
+      # unsigned app for the updater), then with Developer ID below
       - name: Package the .app
         env: { CARGO_PROFILE_RELEASE_STRIP: symbols }
-        run: nsh package app/App.tsx --target macos --out dist
+        run: nsh package app/App.tsx --target macos --out dist --sign -
       - name: Sign with Developer ID, inside out (skipped without the certificate)
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
@@ -286,7 +288,9 @@ jobs:
         run: |
           shopt -s nullglob
           cd dist
-          for t in sonde-[0-9]*-macos-*.tar.gz; do COPYFILE_DISABLE=1 tar -czf "$t" sonde.app; done
+          t=(sonde-[0-9]*-macos-*.tar.gz)
+          [ ${#t[@]} -gt 0 ] || { echo "::error::nsh made no updater archive of the app"; exit 1; }
+          for t in "${t[@]}"; do COPYFILE_DISABLE=1 tar -czf "$t" sonde.app; done
       - name: Make the .dmg (signed with the certificate)
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
