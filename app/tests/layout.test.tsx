@@ -42,10 +42,16 @@ const overlap = (a: Box, b: Box) =>
   Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
 
 /** The views `query` matches on screen, each by a selector that names it alone, with its box. */
-function all(app: App, query: string): { sel: string; box: Box }[] {
+async function all(app: App, query: string): Promise<{ sel: string; box: Box }[]> {
   const out = [];
   const n = app.count(query);
+  let since = Date.now();
   for (let i = 0; i < n; i++) {
+    // (in turns, as `problems` walks them)
+    if (Date.now() - since > 250) {
+      await app.wait(0);
+      since = Date.now();
+    }
     const sel = `${query} >> nth=${i}`;
     const box = app.layout(sel);
     if (box) out.push({ sel, box });
@@ -64,14 +70,23 @@ function isInput(app: App, sel: string): boolean {
 
 /** What is wrong with the layout on screen now, in `scope` (a dialog, Settings' window, or the whole window), the
  * window `w` × `h` (`null`: a window whose place the test cannot read, Settings'). */
-function problems(app: App, scope: string, w: number | null, h: number | null, charts: boolean): string[] {
+async function problems(app: App, scope: string, w: number | null, h: number | null, charts: boolean): Promise<string[]> {
   const out: string[] = [];
+  // (each stretch of a test's JS has a budget, 2 s under nsh 0.10: a screen of many views is walked in turns, the
+  // app's host given its turn between)
+  let since = Date.now();
+  const turn = async () => {
+    if (Date.now() - since < 250) return;
+    await app.wait(0);
+    since = Date.now();
+  };
   const within = (q: string) => (scope ? `${scope} >> ${q}` : q);
   const seen = (b: Box) => !b.hidden && b.width > 0 && b.height > 0;
   const inWindow = (b: Box) => w === null || h === null || b.clipped || inside(b, { x: 0, y: 0, width: w, height: h, hidden: false, clipped: false });
 
   // texts: in the window
-  for (const { sel, box } of all(app, within("text:/\\S/"))) {
+  for (const { sel, box } of await all(app, within("text:/\\S/"))) {
+    await turn();
     if (!seen(box) || isInput(app, sel)) continue;
     const text = app.accessibility(sel)?.name ?? "";
     if (!text.trim()) continue;
@@ -79,13 +94,14 @@ function problems(app: App, scope: string, w: number | null, h: number | null, c
   }
 
   // buttons: in the window, their words inside them, none over another
-  const buttons = all(app, within("role:button")).filter(({ box }) => seen(box) && !box.clipped);
+  const buttons = (await all(app, within("role:button"))).filter(({ box }) => seen(box) && !box.clipped);
   for (const b of buttons) {
+    await turn();
     const name = app.accessibility(b.sel)?.name ?? "";
     if (!inWindow(b.box)) out.push(`button ${short(name)} ${said(b.box)} reaches past the window ${w}×${h}`);
     // (a chart one presses is a button: its axes' words lie beside its plot by design)
     if (app.count(`${b.sel} >> role:image`) > 0) continue;
-    for (const t of all(app, `${b.sel} >> text:/\\S/`)) {
+    for (const t of await all(app, `${b.sel} >> text:/\\S/`)) {
       if (!seen(t.box) || isInput(app, t.sel)) continue;
       if (t.box.clipped || !inside(t.box, b.box)) {
         out.push(`button ${short(name)} ${said(b.box)}: its words ${short(app.accessibility(t.sel)?.name ?? "")} ${said(t.box)} ${t.box.clipped ? "are cut" : "spill out of it"}`);
@@ -93,13 +109,14 @@ function problems(app: App, scope: string, w: number | null, h: number | null, c
     }
   }
   // (a toast floats over the window by design: its buttons are not the page's)
-  const toasts = all(app, "id:toast").map((t) => t.box).filter((t) => !t.hidden);
-  const floats = (b: Box) => toasts.some((t) => inside(b, t));
+  const toasts = (await all(app, "id:toast")).map((t) => t.box).filter((t) => !t.hidden);
+  const floats = buttons.map(({ box }) => toasts.some((t) => inside(box, t)));
   for (let i = 0; i < buttons.length; i++) {
+    await turn();
     for (let j = i + 1; j < buttons.length; j++) {
       const a = buttons[i].box;
       const b = buttons[j].box;
-      if (overlap(a, b) <= SLACK * SLACK || inside(a, b) || inside(b, a) || floats(a) !== floats(b)) continue;
+      if (overlap(a, b) <= SLACK * SLACK || inside(a, b) || inside(b, a) || floats[i] !== floats[j]) continue;
       const na = app.accessibility(buttons[i].sel)?.name ?? "";
       const nb = app.accessibility(buttons[j].sel)?.name ?? "";
       out.push(`buttons ${short(na)} ${said(a)} and ${short(nb)} ${said(b)} lie over each other`);
@@ -107,7 +124,8 @@ function problems(app: App, scope: string, w: number | null, h: number | null, c
   }
 
   // charts: room to draw in
-  for (const { sel, box } of all(app, within("role:image"))) {
+  for (const { sel, box } of await all(app, within("role:image"))) {
+    await turn();
     if (box.hidden) continue;
     const label = app.accessibility(sel)?.label ?? "";
     if (box.width < 8 || box.height < 8) out.push(`chart ${short(label)} ${said(box)} has no room to draw in`);
@@ -133,7 +151,7 @@ for (const v of variants) {
         const scope = dialogs > 0 ? `role:dialog >> nth=${dialogs - 1}` : how.settings ? "id:screen-settings-area" : "";
         // (Settings' window: its place among the windows is not the test's to read, its views are held among themselves)
         const settings = how.settings && dialogs === 0;
-        for (const p of problems(app, scope, settings ? null : v.width, settings ? null : v.height, !!how.charts)) found.push(`${v.name} ${name}: ${p}`);
+        for (const p of await problems(app, scope, settings ? null : v.width, settings ? null : v.height, !!how.charts)) found.push(`${v.name} ${name}: ${p}`);
       },
       // (headless, each step resolves once the app is quiet: at rest, at the size it was given)
       settle: () => app.wait(50),
