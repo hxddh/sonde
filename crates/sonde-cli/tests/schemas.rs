@@ -2265,7 +2265,7 @@ async fn every_json_output_is_as_its_schema_says() {
             .unwrap()
             .clone();
         put.key = get.key.clone();
-        put.bucket = get.bucket;
+        put.bucket = get.bucket.clone();
         f.header.name = Some("rmw".into());
         f.header.command = Some("rmw".into());
         f.logs.clear();

@@ -196,7 +196,7 @@ impl Header {
 /// One HTTP exchange with an object store. Every field is redacted when the
 /// record is built ([`Record::redacted`]), never later.
 ///
-/// What every request has is held here, in 96 bytes. Its query and
+/// What every request has is held here, in 112 bytes. Its query and
 /// headers are behind one pointer ([`Record::lists`]) that the records
 /// holding the same share. What few have (an error's body, a transport
 /// error, a fault's mark) and what no analysis reads (the URL, the store's
@@ -213,7 +213,10 @@ pub struct Record {
     /// The request's kind: the S3 API call, such as `ListObjectsV2`.
     pub kind: Name,
     pub method: Name,
-    pub bucket: Option<Name>,
+    /// Its bucket: data, not a word of a small vocabulary ([`Name`]), so a
+    /// text the run's records share, gone with the run (41.0, D-3: past
+    /// 65,533 buckets, a process's names read `…`).
+    pub bucket: Option<Text>,
     /// How many times the request was retried before this outcome.
     pub retries: u16,
     pub latency_ms: f64,
@@ -297,7 +300,7 @@ struct Written<'a> {
     kind: Name,
     method: Name,
     url: &'a str,
-    bucket: Option<Name>,
+    bucket: &'a Option<Text>,
     key: &'a Option<Text>,
     query: &'a [(Text, Text)],
     status: Option<u16>,
@@ -338,7 +341,7 @@ struct Read<'a> {
     method: Name,
     #[serde(default, borrow)]
     url: Cow<'a, str>,
-    bucket: Option<Name>,
+    bucket: Option<Text>,
     key: Option<Text>,
     #[serde(default)]
     query: Vec<(Text, Text)>,
@@ -537,7 +540,7 @@ impl Serialize for Record {
             kind: self.kind,
             method: self.method,
             url: &x.url,
-            bucket: self.bucket,
+            bucket: &self.bucket,
             key: &self.key,
             query: self.query(),
             status: self.status,
@@ -982,9 +985,42 @@ mod tests {
         assert_eq!(back, r);
     }
 
+    /// D-3 (41.0): a run of more buckets than a process has names keeps
+    /// each one's name (before: past 65,533, every new one read `…`, in
+    /// that run and in every run the app read after it).
+    #[test]
+    fn every_bucket_keeps_its_name_however_many_there_are() {
+        let line = |b: &str| {
+            format!(
+                r#"{{"id":1,"time":"2026-12-01T00:00:00Z","kind":"GetObject","method":"GET","bucket":"{b}","status":200,"latencyMs":5.0}}"#
+            )
+        };
+        let all = |_: &str| true;
+        let records: Vec<Record> = (0..70_000)
+            .map(|i| Record::from_line(&line(&format!("b{i}")), Some(&all)).unwrap())
+            .collect();
+        assert!(
+            records
+                .iter()
+                .enumerate()
+                .all(|(i, r)| r.bucket.as_deref() == Some(&*format!("b{i}")))
+        );
+        let after = Record::from_line(&line("zz-real-bucket"), None).unwrap();
+        assert_eq!(after.bucket.as_deref(), Some("zz-real-bucket"));
+        // a run's records in one bucket hold its name once
+        let (a, b) = (
+            Record::from_line(&line("lake"), None).unwrap(),
+            Record::from_line(&line("lake"), None).unwrap(),
+        );
+        assert!(std::ptr::eq(
+            a.bucket.as_deref().unwrap(),
+            b.bucket.as_deref().unwrap()
+        ));
+    }
+
     #[test]
     fn a_record_is_small_and_written_flat() {
-        assert_eq!(std::mem::size_of::<Record>(), 96);
+        assert_eq!(std::mem::size_of::<Record>(), 112);
         let r = Record {
             id: 3,
             kind: "GetObject".into(),
