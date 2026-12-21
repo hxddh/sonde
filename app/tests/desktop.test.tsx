@@ -5,6 +5,8 @@ import { openDemo, openExample, desktop, goneOrBusy, place, open, slow } from ".
 import type { Signals } from "../src/types";
 // the commands the app's scrubCommand and program.rs's scrub_command are both held to
 import scrubCorpus from "../../tests/scrub-corpus.json";
+import enWords from "../locales/en.json";
+import zhWords from "../locales/zh.json";
 
 /** The words a shown command lets a reader see, apart from how it is quoted, spaced or written out (`⟨U+000A⟩`): as
  * program.rs's `shown_words` reads them. */
@@ -630,6 +632,27 @@ test("a kind's latency over time weighs exactly the slowest 400 as themselves, w
   const rows = kindRates(p)[0].rows;
   expect(rows.map((r) => r.p95)).toEqual([100, 100]);
   expect(rows.reduce((n, r) => n + r.n, 0)).toBe(100000);
+});
+
+test("the Time pane says one median: the run's own, of every request, in each sentence", async () => {
+  const { latencySaid, heatLatencySaid } = await import("../src/ui/plots/answers");
+  // two slices: [10, 10, 90] ms (median 10) and [20, 80, 80] ms (median 80); of all six, the median is 20 ms
+  const slice = (tMs: number, p50Ms: number) => ({ tMs, ok: 3, miss: 0, client: 0, server: 0, p50Ms, p95Ms: 90, p99Ms: 90, throttled: 0 });
+  const p = { startMs: 0, binMs: 10, rate: [slice(0, 10), slice(10, 80)], p50Ms: 20, p99Ms: 90, latencyHeat: [], samples: [] } as never;
+  const said = latencySaid(p);
+  expect(said).toContain("20 ms");
+  expect(said).not.toContain("Median 10 ms");
+  expect(heatLatencySaid(p)).toContain("20 ms");
+});
+
+test("Chinese says a trial one way (试验, never 试运行, a dry run) and the clean run one way (正常运行)", () => {
+  const zh = zhWords as Record<string, string>;
+  const en = enWords as Record<string, string>;
+  for (const [k, v] of Object.entries(zh)) {
+    if (k !== "confirm.dryRun") expect({ k, dryRun: v.includes("试运行") }).toEqual({ k, dryRun: false });
+    expect({ k, clean: v.includes("干净运行") }).toEqual({ k, clean: false });
+    if (/\btrials?\b/i.test(en[k] ?? "") && /试/.test(v)) expect({ k, trial: v.includes("试验") }).toEqual({ k, trial: true });
+  }
 });
 
 test("a scale of sizes is ticked at powers of 1024, or of 32 where it is narrow", async () => {

@@ -78,8 +78,9 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const rec = signal<number | null>(null);
   const opHighlight = signal<number[]>([]);
   const outHighlight = signal<number[]>([]);
-  // the diagnosis chosen: its operations narrowed, its fix in the inspector
-  const filter = signal<number | null>(null);
+  // the diagnosis chosen, by its id (a live run's are ranked again as it grows: a place would name another): its
+  // operations narrowed, its fix in the inspector
+  const filter = signal<string | null>(null);
   // a kind of request chosen (Group by's row, the Time pane's by-kind table): the operations that sent one
   const kind = signal<string | null>(null);
   // a row of the statuses, a bar of the latency's histogram, a row of the prefixes (the Time pane's): the operations
@@ -175,15 +176,30 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     const o = findingOnOpen();
     const v = view();
     // (once the run is read with it: read while it was still recorded it may have none yet)
-    if (o && v && o.path === props.path && o.index < diagnosesOf(v).length) untracked(() => batch(() => (filter.set(o.index), findingOnOpen.set(null))));
+    if (o && v && o.path === props.path && o.index < diagnosesOf(v).length) untracked(() => batch(() => (filter.set(diagnosesOf(v)[o.index].id), findingOnOpen.set(null))));
   });
   // (a run with no finding there opens on all its operations: what it asked goes with its pane)
   cleanup(() => untracked(findingOnOpen)?.path === props.path && findingOnOpen.set(null));
+  /** The place of the diagnosis chosen among the run's, while the run has it. */
+  const chosenAt = (): number | null => {
+    const v = view();
+    const id = filter();
+    const i = v && id !== null ? diagnosesOf(v).findIndex((d) => d.id === id) : -1;
+    return i < 0 ? null : i;
+  };
   /** The diagnosis chosen, while the run has it. */
   const diagnosis = () => {
-    const v = view();
-    const i = filter();
-    return v && i !== null ? (diagnosesOf(v)[i] ?? null) : null;
+    const i = chosenAt();
+    return i === null ? null : (diagnosesOf(view()!)[i] ?? null);
+  };
+  // a chosen diagnosis the run no longer has (read again, it is found no more): let go
+  effect(() => {
+    if (view() && filter() !== null && chosenAt() === null) untracked(() => filter.set(null));
+  });
+  /** Chooses the diagnosis at `i` among the run's (none: lets it go), and shows its fix. */
+  const chooseDiagnosis = (i: number | null) => {
+    const v = untracked(view);
+    batch(() => (filter.set(v && i !== null ? (diagnosesOf(v)[i]?.id ?? null) : null), op.set(null), rec.set(null), opHighlight.set([])));
   };
   // the chosen finding's setting fix, where it is one exact edit of a file in the program's folder (Rust says none for
   // a run recorded elsewhere; the demo's Apply changes its code)
@@ -566,11 +582,11 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       dense={dense()}
       // a narrow pane keeps the line for what was found; what it saves is in the inspector
       narrow={!roomy() || inspecting()}
-      selected={filter()}
+      selected={chosenAt()}
       onSelect={(i) => {
         // the fix opening moves the table over, smoothly; an operation or a request shown gives way to it
         if (!inspecting()) glideLayout();
-        batch(() => (filter.set(i), op.set(null), rec.set(null), opHighlight.set([])));
+        chooseDiagnosis(i);
       }}
       states={statesOf(since())}
       // a short window keeps a few rows in view (the rest scroll): the operations need their rows
@@ -612,7 +628,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     if (pane() === "time") return <TimePane view={v()} live={live()} splitOf={(by) => api.runs.split(props.path, by)} kind={kind()} onKind={(k) => batch(() => (kind.set(k), k !== null && pane.set("operations")))} status={status()} onStatus={(x) => batch(() => (status.set(x), x !== null && pane.set("operations")))} latency={latency()} onLatency={(x) => batch(() => (latency.set(x), x !== null && pane.set("operations")))} prefix={prefix()} onPrefix={(x) => batch(() => (prefix.set(x), x !== null && pane.set("operations")))} onCaller={chooseCaller} stretchOf={(a, b) => api.runs.stretch(props.path, a, b)} onRequest={chooseRequest} reveal={reveal()} clean={clean.view()} before={before.view()} budget={budget()} range={linkRange()} onFailures={(ms) => batch(() => (failedIn.set(ms), pane.set("operations")))} stretch={stretch()} onStretch={(z) => batch(() => (stretch.set(z), failedIn.set(null)))} onRange={(r) => shownRange.set({ ...shownRange(), [props.path]: r })} onAway={(a) => boardAway.set(a)} foldRoom={headerRoom()} onFinding={(i) => {
       // a saving's bar: its finding, its fix in the inspector, as the plan's row opens it
       if (!inspecting()) glideLayout();
-      batch(() => (filter.set(i), op.set(null), rec.set(null), opHighlight.set([])));
+      chooseDiagnosis(i);
     }} />;
     if (pane() === "runs" && !v().trial) return <HistoryPane path={props.path} onOpen={open} onTrials={(only) => batch(() => { trialOnly.set(only); tryingFaults.set(true); })} against={against() ?? since()?.previous ?? null} previous={since()?.previous ?? null} onAgainst={(p) => against.set(p)} />;
     // a run that ended having sent nothing, whichever way it was opened: how to point its program at sonde
