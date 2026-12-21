@@ -469,7 +469,7 @@
         },
         "savesBytes": {
           "type": "integer",
-          "description": "Bytes it would not read out of the store."
+          "description": "Bytes it would not read out of the store (41.0: `obs.nearranges`, the bytes overlapping ranges read twice that one request reads once)."
         },
         "savesCost": {
           "type": "number",

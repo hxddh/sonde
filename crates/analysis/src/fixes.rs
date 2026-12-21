@@ -2207,6 +2207,17 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
         fewer_cost += bytes_only_cost(o, &profile.prices);
         counted.push(o);
     }
+    // one whose requests' bytes are read still, in fewer, reads those it
+    // read twice once (overlapping ranges coalesced): those bytes
+    for o in counted
+        .iter()
+        .filter(|o| o.keeps_bytes && o.saves_requests > 0)
+    {
+        fewer_bytes += o.saves_bytes;
+        if let crate::profile::Egress::Charged = profile.prices.egress() {
+            fewer_cost += profile.prices.out(o.saves_bytes);
+        }
+    }
     if counted.is_empty() {
         return None;
     }
