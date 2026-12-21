@@ -1495,6 +1495,23 @@ mod tests {
         );
     }
 
+    /// The fuzz seed of an OTLP trace (fuzz/seeds.sh writes the same): the
+    /// fourth kind of file the streaming import reads, read as one (41.0,
+    /// D-6: libFuzzer had to invent `{"resourceSpans"` by itself).
+    #[test]
+    fn the_fuzz_seed_of_a_trace_is_one() {
+        const OTLP_SEED: &str = r#"{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"etl"}}]},"scopeSpans":[{"scope":{"name":"io.opentelemetry.aws-sdk-2.2"},"spans":[{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"b7ad6b7169203331","name":"S3.GetObject","kind":3,"startTimeUnixNano":"1927411238000000000","endTimeUnixNano":"1927411238012000000","attributes":[{"key":"rpc.system","value":{"stringValue":"aws-api"}},{"key":"rpc.service","value":{"stringValue":"S3"}},{"key":"rpc.method","value":{"stringValue":"GetObject"}},{"key":"aws.s3.bucket","value":{"stringValue":"lake"}},{"key":"aws.s3.key","value":{"stringValue":"t/a"}},{"key":"http.response.status_code","value":{"intValue":"200"}},{"key":"server.address","value":{"stringValue":"lake.s3.us-east-1.amazonaws.com"}}],"status":{}}]}]}]}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let mut spool = stream::Spool::create(dir.path()).unwrap();
+        spool.add_bytes(OTLP_SEED.as_bytes()).unwrap();
+        assert_eq!(spool.requests(), 1);
+        let seeds = include_str!("../../../fuzz/seeds.sh");
+        assert!(
+            seeds.contains(OTLP_SEED),
+            "fuzz/seeds.sh writes another trace"
+        );
+    }
+
     /// D-5 (41.0): a FIFO in the folder was opened and waited on for ever;
     /// what is no regular file is passed over, and said.
     #[cfg(unix)]

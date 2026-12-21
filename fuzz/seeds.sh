@@ -27,11 +27,14 @@ printf '%s' '<Error><Code>SlowDown</Code><Message>Please reduce your request rat
 seed chunked
 { printf '\007'; printf '5;chunk-signature=%064d\r\nhello\r\n0;chunk-signature=%064d\r\nx-amz-checksum-crc32:AAAAAA==\r\nx-amz-trailer-signature:%064d\r\n\r\n' 0 0 0; } \
   > corpus/chunked/trailer
-# an import as the app streams it: each of the three kinds a file may be
+# an import as the app streams it: each of the four kinds a file may be
 seed import_stream
 cp corpus/import_access_log/get corpus/import_stream/access-log
 printf '{"Records":%s' "$(cat corpus/import_cloudtrail/get)" > corpus/import_stream/cloudtrail
 printf '{"log":{"entries":%s' "$(cat corpus/import_har/get)" > corpus/import_stream/har
+# (the same document crates/analysis/src/import.rs's test of this seed reads)
+printf '%s' '{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"etl"}}]},"scopeSpans":[{"scope":{"name":"io.opentelemetry.aws-sdk-2.2"},"spans":[{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"b7ad6b7169203331","name":"S3.GetObject","kind":3,"startTimeUnixNano":"1927411238000000000","endTimeUnixNano":"1927411238012000000","attributes":[{"key":"rpc.system","value":{"stringValue":"aws-api"}},{"key":"rpc.service","value":{"stringValue":"S3"}},{"key":"rpc.method","value":{"stringValue":"GetObject"}},{"key":"aws.s3.bucket","value":{"stringValue":"lake"}},{"key":"aws.s3.key","value":{"stringValue":"t/a"}},{"key":"http.response.status_code","value":{"intValue":"200"}},{"key":"server.address","value":{"stringValue":"lake.s3.us-east-1.amazonaws.com"}}],"status":{}}]}]}]}' \
+  > corpus/import_stream/otlp
 # what redaction is given: a signed header, a presigned URL, a body with a key
 seed redact
 printf '%s' 'AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20310206/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=abc' > corpus/redact/auth
@@ -45,4 +48,12 @@ printf '%s' "sh -c \"etl --password=\\\"my secret\\\"\" && '--password='s" > cor
 seed op_classify
 printf 'POST\n/lake\ndelete=\ncontent-type: application/xml\n<Delete><Object><Key>t/a</Key></Object></Delete>' > corpus/op_classify/delete
 printf 'PUT\n/lake/t/b\n\nx-amz-copy-source: /lake/t/a\n' > corpus/op_classify/copy
+# a request as the proxy checks it before signing it again: a byte (odd:
+# remote requests taken), the Host, the method, the path and query, headers
+# (crates/proxy/src/lib.rs's test runs the same seeds, cut and changed)
+seed proxy_admit
+{ printf '\000'; printf '%s\n' '127.0.0.1:9000' GET '/lake/t/a?versionId=1' 'authorization: AWS4-HMAC-SHA256 Credential=SONDE0123456789ABCDEF/20310206/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=abc' 'x-amz-date: 20310206T000038Z' 'x-amz-content-sha256: UNSIGNED-PAYLOAD'; } > corpus/proxy_admit/sigv4
+{ printf '\000'; printf '%s\n' 'lake.localhost:9000' GET '/t/a?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=SONDE0123456789ABCDEF%2F20310206%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20310206T000038Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=abc'; } > corpus/proxy_admit/presigned
+{ printf '\001'; printf '%s\n' 'evil.example' PUT '/lake/t/b?AWSAccessKeyId=SONDE0123456789ABCDEF&Expires=1999999999&Signature=abc' 'x-amz-rename-source: /lake/t/a'; } > corpus/proxy_admit/sigv2
+{ printf '\000'; printf '%s\n' '[::1]:9000' PUT '/lake/t/b' 'authorization: AWS SONDE0123456789ABCDEF:abc' 'date: Thu, 06 Feb 2031 00:00:38 GMT' 'x-amz-rename-source: %2Flake%2Ft%2Fa'; } > corpus/proxy_admit/rename
 for d in corpus/*; do echo "$d: $(ls "$d" | wc -l) seeds"; done

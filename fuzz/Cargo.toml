@@ -100,3 +100,10 @@ path = "fuzz_targets/op_classify.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "proxy_admit"
+path = "fuzz_targets/proxy_admit.rs"
+test = false
+doc = false
+bench = false
