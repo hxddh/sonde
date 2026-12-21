@@ -17,7 +17,9 @@ sonde show before-2.sonde -f json                    # since.verdict, since.find
 
 One rule: make **every member's fix of `diagnoses[0]`**, each at its own `at[]`, then run `verify` as it is written.
 `verify` is the whole next command: sonde (by its path when no `sonde` is on PATH), the store, `--verdict`, `-o` beside the run with `--force` (run again, it writes over the run it wrote), `--since` the
-run it is of, and `--data-dir` (and `--config-dir` for `-e NAME`) when they are not the platform's. A fix out of your
+run it is of, and `--data-dir` (and `--config-dir` for `-e NAME`) when they are not the platform's. After a trial that
+did not survive, `verify` (and `run --trial`'s `next:` line, the same command) names the scenarios with `--trial=S,…`
+instead of `--verdict` and `--since`, and exits as `run --trial` does: 0 survived, 1 broke. A fix out of your
 reach (the input's layout, another team's service, the store's setting): leave it, say it in your report, and act on
 the next diagnosis; a finding the project keeps on purpose goes in `sonde.toml`'s `[check.findings]`, with why (`"identity" = "the reason"`).
 

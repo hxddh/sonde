@@ -673,7 +673,8 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         "{}",
         paint(
             &format!(
-                "each trial is a run: sonde show {}",
+                "each trial is a run: {} show {}",
+                super::show::sonde_word(),
                 sonde_analysis::trial::folder_for(&file)
                     .join(format!("{stem}.<scenario>.sonde"))
                     .display()
@@ -682,39 +683,16 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             color
         )
     );
-    // the next step: what did not survive, tried again once changed
-    let again: Vec<String> = trials
-        .iter()
-        .filter(|t| matches!(t.standing, Standing::Broke | Standing::Degraded))
-        .map(|t| match t.times {
-            Some(n) => format!("{}:{n}", t.scenario),
-            None => t.scenario.clone(),
+    // the next step: what did not survive, tried again once changed; as
+    // `show`'s `verify` says it (sonde by its path, the store, `-o` beside
+    // it, `--data-dir`: 40.0 built a bare `sonde run` of its own)
+    if let Some(command) = super::show::verify_of(s, &file, &clean_run.header, &trials, true)
+        .filter(|_| {
+            trials
+                .iter()
+                .any(|t| matches!(t.standing, Standing::Broke | Standing::Degraded))
         })
-        .collect();
-    if !again.is_empty() {
-        let store = sonde_analysis::run::read_header(&file)
-            .and_then(|h| super::record::store_args(&h))
-            .map(|a| format!("{a} "))
-            .unwrap_or_default();
-        // its name kept: the trial's history is the named program's (39.0)
-        let name = a
-            .name
-            .as_deref()
-            .map(|n| n.trim())
-            .filter(|n| !n.is_empty())
-            .map(|n| {
-                format!(
-                    "--name {} ",
-                    sonde_analysis::program::shell_join(&[n.to_string()])
-                )
-            })
-            .unwrap_or_default();
-        // as every command says its next step (`next: …`)
-        let command = format!(
-            "sonde run {store}{name}{} -- {}",
-            trial_arg(&again),
-            sonde_analysis::program::shell_join(&a.command)
-        );
+    {
         eprintln!(
             "{}",
             paint(
