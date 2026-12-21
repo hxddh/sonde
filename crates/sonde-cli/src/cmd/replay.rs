@@ -107,8 +107,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
     }
     eprintln!("  Afterwards, everything under {prefix} is deleted.");
     if !a.yes {
-        eprintln!("\ndry run: to replay, run again with --yes");
-        return Ok(4);
+        return Ok(dry_run(a, &plan, &prefix, std::slice::from_ref(&ep)));
     }
     let path = match &a.out {
         Some(p) => p.clone(),
@@ -124,14 +123,14 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
     let show = color;
     let run = rp::replay_to_file(&base, &original, &opts, &path, |i, n| {
         if show {
-            eprint!("\r\x1b[2K{i}/{n}");
+            eprint!("{}{i}/{n}", sonde_fmt::erase_line());
         }
     })
     .await
     .map_err(|e| anyhow::anyhow!(e))?;
     let _ = sonde_analysis::run::compress(&path);
     if show {
-        eprint!("\r\x1b[2K");
+        eprint!("{}", sonde_fmt::erase_line());
     }
     eprintln!(
         "Removed {}{} under {prefix}.",
@@ -268,8 +267,8 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
         eprintln!("  {line}");
     }
     if !a.yes {
-        eprintln!("\ndry run: to replay, run again with --yes");
-        return Ok(4);
+        let ids: Vec<String> = targets.iter().map(|(id, _)| id.clone()).collect();
+        return Ok(dry_run(a, &plan, &prefix, &ids));
     }
     let dir = s.paths().runs();
     std::fs::create_dir_all(&dir)?;
@@ -290,24 +289,30 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
     let mut stores = Vec::new();
     let mut differ_total = 0;
     let mut failed = 0;
+    // each store that failed, with why: said in JSON beside the others (41.0:
+    // left out, and the answer read as the others' alone)
+    let mut errors: std::collections::BTreeMap<String, String> = Default::default();
     let mut costs = vec![store_cost(s, &original.header.endpoint, &original.records)];
     for (id, path, run) in runs {
         let run = match run {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("sonde: {id}: {e}");
+                errors.insert(id.clone(), e.to_string());
                 failed += 1;
                 continue;
             }
         };
         differ_total += run.comparison.differ();
         if run.remaining > 0 || run.unaborted_uploads > 0 {
-            eprintln!(
-                "sonde: {id}: {} and {} still under {prefix}: the store would not remove what the replay wrote",
+            let why = format!(
+                "{} and {} still under {prefix}: the store would not remove what the replay wrote",
                 output::count(run.remaining, "object or version")
                     .replace("object or versions", "objects or versions"),
                 output::count(run.unaborted_uploads, "unfinished upload"),
             );
+            eprintln!("sonde: {id}: {why}");
+            errors.insert(id.clone(), why);
             failed += 1;
         }
         let replayed = RunFile::open(&path).map_err(|e| anyhow::anyhow!(e))?;
@@ -334,22 +339,34 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
             .map(|g| g.p95_ms)
     };
     if matches!(a.format, Format::Json) {
+        // each store in the order asked: its answers, or why it has none
+        let entries = targets.iter().map(|(id, _)| {
+            let mut store = match stores.iter().find(|(sid, ..)| sid == id) {
+                Some((id, path, c, p, relied)) => {
+                    let mut store = serde_json::json!({
+                        "endpoint": id,
+                        "run": path,
+                        "comparison": c,
+                        "latency": sonde_analysis::profile::latency_changes(&before, p),
+                        "relies": relied,
+                    });
+                    if let Some(fit) = probes::relies::fit(relied, id) {
+                        store["fit"] = serde_json::json!(fit);
+                    }
+                    store
+                }
+                None => serde_json::json!({ "endpoint": id }),
+            };
+            if let Some(why) = errors.get(id) {
+                store["error"] =
+                    super::Coded::new("failed", super::said(why), None).json()["error"].take();
+            }
+            store
+        });
         let doc = serde_json::json!({
             "plan": plan,
             "cost": costs,
-            "stores": stores.iter().map(|(id, path, c, p, relied)| {
-                let mut store = serde_json::json!({
-                    "endpoint": id,
-                    "run": path,
-                    "comparison": c,
-                    "latency": sonde_analysis::profile::latency_changes(&before, p),
-                    "relies": relied,
-                });
-                if let Some(fit) = probes::relies::fit(relied, id) {
-                    store["fit"] = serde_json::json!(fit);
-                }
-                store
-            }).collect::<Vec<_>>(),
+            "stores": entries.collect::<Vec<_>>(),
         });
         output::print_json(&doc);
     } else {
@@ -407,6 +424,26 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
         .filter(|(id, _, _, _, relied)| breaks(relied, id))
         .count();
     Ok(replay_exit(failed, differ_total, broke))
+}
+
+/// A dry run's end (exit 4): what `--yes` does; with `-f json`, the plan
+/// on stdout (`replay-plan.schema.json`), as every `-f json` answer is JSON
+/// (41.0: none).
+fn dry_run(
+    a: &ReplayArgs,
+    plan: &sonde_analysis::replay::Plan,
+    prefix: &str,
+    endpoints: &[String],
+) -> i32 {
+    eprintln!("\ndry run: to replay, run again with --yes");
+    if matches!(a.format, Format::Json) {
+        output::print_json(&serde_json::json!({
+            "plan": plan,
+            "prefix": prefix,
+            "endpoints": endpoints,
+        }));
+    }
+    4
 }
 
 /// What a dry run adds to the plan: the stand-ins written first, and the

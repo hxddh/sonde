@@ -3,12 +3,10 @@
 import { expect, test } from "nsh/test";
 import { openDemo, openExample, desktop, goneOrBusy, place, open, slow } from "./helpers";
 import type { Signals } from "../src/types";
-// the commands the app's scrubCommand and program.rs's scrub_command are both held to
+// the commands program.rs's scrub_command is held to, as the app shows them
 import scrubCorpus from "../../tests/scrub-corpus.json";
-
-/** The words a shown command lets a reader see, apart from how it is quoted, spaced or written out (`⟨U+000A⟩`): as
- * program.rs's `shown_words` reads them. */
-const shownWords = (text: string) => new Set(text.replace(/⟨[^⟩]*⟩/g, " ").split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+import enWords from "../locales/en.json";
+import zhWords from "../locales/zh.json";
 
 test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in the inspector, and the fix applied says what it saved", async () => {
   const app = await open("../App.tsx", desktop);
@@ -190,19 +188,32 @@ test("the menus are the command surface: every shortcut the palette shows is a m
 
 test("39: a run whose every request failed is headed by why, as the CLI says it, not by what limits it", async () => {
   const { failedSaid, verdictOf } = await import("../src/ui/runview");
-  const limit = (phrases: { key: string; args?: Record<string, string> }[]) => ({ kind: "program", share: 0.98, ms: 66, wallMs: 67, parts: {}, basis: "derived", text: "", phrases }) as never;
-  const view = (l: unknown, unreachable?: unknown) => ({ limit: l, unreachable, summary: { requests: 2, errors: 2, misses: 0, seconds: 0.067, programMs: 67 }, time: null, profile: { meanInFlight: 0.02 } }) as never;
+  // (41.0: Rust says it, `limit.kind` `failed` with why; the app no longer picks it out of the phrases)
+  const limit = (phrases: { key: string; args?: Record<string, string> }[], why?: string) => ({ kind: why ? "failed" : "program", why, share: 0.98, ms: 66, wallMs: 67, parts: {}, basis: "derived", text: "", phrases }) as never;
+  const view = (l: unknown) => ({ limit: l, summary: { requests: 2, errors: 2, misses: 0, seconds: 0.067, programMs: 67 }, time: null, profile: { meanInFlight: 0.02 } }) as never;
   const program = { key: "limit.program", args: { pct: "98", time: "66 ms" } };
   // the store never reached
-  expect(verdictOf(view(limit([program]), { key: "unreachable", args: { url: "http://127.0.0.1:9/", why: "connection refused" } }))).toBe("sonde could not reach http://127.0.0.1:9/: connection refused");
+  expect(verdictOf(view(limit([{ key: "unreachable", args: { url: "http://127.0.0.1:9/", why: "connection refused" } }], "unreachable")))).toBe("sonde could not reach http://127.0.0.1:9/: connection refused");
   // the keys sonde signed with refused
-  expect(verdictOf(view(limit([program, { key: "limit.keysRefused", args: { code: "InvalidAccessKeyId", endpoint: "badkey" } }])))).toMatch(/^Every request failed \(InvalidAccessKeyId\): the store refused the keys sonde signed with for badkey/);
+  expect(verdictOf(view(limit([{ key: "limit.keysRefused", args: { code: "InvalidAccessKeyId", endpoint: "badkey" } }], "keysRefused")))).toMatch(/^Every request failed \(InvalidAccessKeyId\): the store refused the keys sonde signed with for badkey/);
   // sonde's own refusal, with its reason
-  expect(failedSaid({ limit: limit([program, { key: "limit.refused", args: { why: "it is not signed" } }]) })).toBe("Every request failed: sonde refused it: it is not signed");
-  // a request that went through: what limits it, as before
+  expect(failedSaid({ limit: limit([{ key: "limit.refused", args: { why: "it is not signed" } }], "refused") })).toBe("Every request failed: sonde refused it: it is not signed");
+  // every request failed with no code to name
+  expect(verdictOf(view(limit([{ key: "limit.allFailed.none" }], "allFailed")))).toBe("Every request failed");
+  // a request that went through: what limits it, as before; its phrases are not read for a failure
   expect(verdictOf(view(limit([program])))).toMatch(/^Limited by your program's own work/);
-  // the first request alone not reached: not the head
-  expect(failedSaid({ limit: limit([program]), unreachable: { key: "unreachable.first", args: { url: "u", why: "w" } } })).toBe(null);
+  expect(failedSaid({ limit: limit([program, { key: "limit.allFailed", args: { code: "x" } }]) })).toBe(null);
+  // failed time that limits a run some of whose requests went through: what limits it, not why all failed
+  expect(failedSaid({ limit: { ...(limit([program]) as object), kind: "failed" } as never })).toBe(null);
+});
+
+test("41: a run whose every request failed is not compared with the run before, and its head says so", async () => {
+  const { sinceShort, sinceSaid } = await import("../src/ui/runview");
+  const s = { program: "python etl.py", findings: [], allFailed: true } as never;
+  expect(sinceShort(s)).toBe("not compared: every request failed");
+  expect(sinceSaid(s)).toMatch(/^Not compared with the run before: every request failed/);
+  // a first run: nothing said
+  expect(sinceShort({ program: "python etl.py", findings: [] } as never)).toBe(null);
 });
 
 test("39: the last lines a program printed, its terminal's escapes left out", async () => {
@@ -380,16 +391,13 @@ test("a dropped file's URL becomes its path on every platform", async () => {
 });
 
 test("a command keeps its secrets out and its Windows paths whole; sonde's own runs read as its words", async () => {
+  // (the bridge: Rust's scrub, the one there is)
+  await import("../src/native");
   const { commandLine, programOf, ranCommand, scrubCommand } = await import("../src/ui/runview");
-  // every command of the corpus program.rs is held to as well (tests/scrub-corpus.json): as it says, and no word shown
-  // here that Rust hides, or hidden here that Rust shows. Its `out` is both's; `app` and `rust` where they write it
-  // differently by design (a line break written out here, a script's spacing kept)
+  // every command of the corpus program.rs is held to (tests/scrub-corpus.json), shown as the app shows it: its `out`,
+  // or (`app`) with a line break or a tab written out
   for (const c of scrubCorpus.cases as { in: string; out?: string; app?: string; rust?: string }[]) {
-    const here = scrubCommand(c.in);
-    expect({ in: c.in, out: here }).toEqual({ in: c.in, out: c.out ?? c.app });
-    const mine = shownWords(here);
-    const rust = shownWords(c.out ?? c.rust ?? "");
-    expect({ in: c.in, shownHereOnly: [...mine].filter((w) => !rust.has(w)), shownInRustOnly: [...rust].filter((w) => !mine.has(w)) }).toEqual({ in: c.in, shownHereOnly: [], shownInRustOnly: [] });
+    expect({ in: c.in, out: scrubCommand(c.in) }).toEqual({ in: c.in, out: c.out ?? c.app });
   }
   expect(scrubCorpus.cases.length).toBeGreaterThan(50);
   // quotes in quotes thousands deep are read no deeper than a few: no stack exhausted
@@ -470,6 +478,22 @@ test("every count in the app's words is grouped (1,500 requests); ids, exit code
   language.set("zh");
   try {
     expect(t("runs.requestsN", { n: 1500 })).toBe("1,500 个请求");
+  } finally {
+    language.set("auto");
+  }
+});
+
+test("why requests had no answer is said in the reader's language where sonde names the reason; any other as it came", async () => {
+  const { language } = await import("../src/i18n");
+  const { transportSaid } = await import("../src/signals");
+  const { say } = await import("../src/phrases");
+  const s = { errors: { transportCauses: [{ cause: "operation timed out", n: 3 }, { cause: "connection refused", n: 2 }, { cause: "no answer", n: 1 }, { cause: "a reason of its own", n: 1 }] } } as never;
+  const unreachable = [{ key: "unreachable", args: { url: "http://h", why: "connection reset by peer" } }];
+  expect(transportSaid(s)).toBe("operation timed out: 3 · connection refused: 2 · no answer: 1 · a reason of its own: 1");
+  language.set("zh");
+  try {
+    expect(transportSaid(s)).toBe("超时：3 · 连接被拒绝：2 · 无应答：1 · a reason of its own：1");
+    expect(say(unreachable, "x")).toContain("连接被重置");
   } finally {
     language.set("auto");
   }
@@ -630,6 +654,26 @@ test("a kind's latency over time weighs exactly the slowest 400 as themselves, w
   const rows = kindRates(p)[0].rows;
   expect(rows.map((r) => r.p95)).toEqual([100, 100]);
   expect(rows.reduce((n, r) => n + r.n, 0)).toBe(100000);
+});
+
+test("the Time pane says one median: the run's own, of every request, in each sentence", async () => {
+  const { latencySaid, heatLatencySaid } = await import("../src/ui/plots/answers");
+  // two slices: [10, 10, 90] ms (median 10) and [20, 80, 80] ms (median 80); of all six, the median is 20 ms
+  const slice = (tMs: number, p50Ms: number) => ({ tMs, ok: 3, miss: 0, client: 0, server: 0, p50Ms, p95Ms: 90, p99Ms: 90, throttled: 0 });
+  const p = { startMs: 0, binMs: 10, rate: [slice(0, 10), slice(10, 80)], p50Ms: 20, p99Ms: 90, latencyHeat: [], samples: [] } as never;
+  const said = latencySaid(p);
+  expect(said).toMatch(/^Median 20\W*ms;/);
+  expect(heatLatencySaid(p)).toMatch(/^Median 20\W*ms,/);
+});
+
+test("Chinese says a trial one way (试验, never 试运行, a dry run) and the clean run one way (正常运行)", () => {
+  const zh = zhWords as Record<string, string>;
+  const en = enWords as Record<string, string>;
+  for (const [k, v] of Object.entries(zh)) {
+    if (k !== "confirm.dryRun") expect({ k, dryRun: v.includes("试运行") }).toEqual({ k, dryRun: false });
+    expect({ k, clean: v.includes("干净运行") }).toEqual({ k, clean: false });
+    if (/\btrials?\b/i.test(en[k] ?? "") && /试/.test(v)) expect({ k, trial: v.includes("试验") }).toEqual({ k, trial: true });
+  }
 });
 
 test("a scale of sizes is ticked at powers of 1024, or of 32 where it is narrow", async () => {
@@ -904,8 +948,8 @@ test("one function writes a duration, and a scenario has words", async () => {
   const { scenarioLabel } = await import("../src/ui/history");
   const { scenarioAbout } = await import("../src/trials");
   // how hard the two that can be pressed harder press, said where it is more than once
-  expect(scenarioAbout("slowdown", "x")).toBe("503 SlowDown on each request's first attempt");
-  expect(scenarioAbout("slowdown", "x", false, 3)).toBe("503 SlowDown on each request's first 3 attempts");
+  expect(scenarioAbout("slowdown", "x")).toBe("503 SlowDown on each distinct request's first attempt");
+  expect(scenarioAbout("slowdown", "x", false, 3)).toBe("503 SlowDown on each distinct request's first 3 attempts");
   expect(scenarioAbout("cut-body", "x", false, 3)).toBe("Each download's first answer stops half way through its body");
   expect(scenarioAbout("slowdown", "the project's own", true, 3)).toBe("the project's own");
   expect(scenarioLabel("slowdown")).toBe("The store asks to slow down");

@@ -449,6 +449,11 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
         "timed: as `poolBefore`",
     ),
     (
+        "show-by",
+        "/$defs/runHeader/properties/poolBefore/properties/requests",
+        "timed: as `poolBefore`",
+    ),
+    (
         "check",
         "/properties/check/properties/near",
         "timed: a loop near its threshold is the run's timing; fixloop.rs's hysteresis test holds it",
@@ -884,6 +889,7 @@ async fn every_json_output_is_as_its_schema_says() {
                 key: "trial.advice.retry".into(),
                 args: Default::default(),
             }),
+            callers: Vec::new(),
         });
         // every figure a verdict may hold, so each is in the schema
         now.not_retryable = 1;
@@ -1125,6 +1131,7 @@ async fn every_json_output_is_as_its_schema_says() {
                 at_once: 16,
                 ms: 4000.0,
                 offered: false,
+                requests: 1200,
             });
         }
         let t0 = chrono::Utc::now();
@@ -1191,6 +1198,120 @@ async fn every_json_output_is_as_its_schema_says() {
             );
             assert!(limit.get("fixes").is_none(), "{limit}");
         }
+        holds("show", &shown);
+    }
+    // every request failed (eval41 A4): the limit is `failed` with why, for
+    // `-f json` as for the text (40.0: `program`, "your program's own work")
+    for (name, why) in [
+        ("away.sonde", "unreachable"),
+        ("nobucket.sonde", "noBucket"),
+    ] {
+        use reqlog::Sink;
+        let path = b.path(name);
+        let mut header = sonde_analysis::run::RunHeader::new(
+            "adhoc",
+            "http://127.0.0.1:9",
+            "us-east-1",
+            Some("python3 etl.py".into()),
+        );
+        header.program_ms = Some(600.0);
+        header.program_start = Some(chrono::Utc::now());
+        let t0 = header.program_start.unwrap() + chrono::Duration::milliseconds(5);
+        let w = sonde_analysis::run::RunWriter::create(&path, &header).unwrap();
+        for id in 1..=3u64 {
+            let mut r = reqlog::Record {
+                id,
+                time: t0 + chrono::Duration::milliseconds(id as i64 * 150),
+                method: "GET".into(),
+                kind: "GetObject".into(),
+                bucket: Some("nobucket".into()),
+                key: Some("k".into()),
+                latency_ms: 2.0,
+                ..Default::default()
+            };
+            if why == "unreachable" {
+                r.rare_mut().transport_error = Some("connection refused".into());
+            } else {
+                r.status = Some(404);
+                r.rare_mut().error_body =
+                    Some("<Error><Code>NoSuchBucket</Code><Message>x</Message></Error>".into());
+            }
+            w.write(&r);
+        }
+        w.flush().unwrap();
+        drop(w);
+        let shown = b
+            .json(&["show", path.to_str().unwrap(), "--all", "-f", "json"], 0)
+            .await;
+        let limit = &shown["limit"];
+        assert_eq!(limit["kind"], "failed", "{limit}");
+        assert_eq!(limit["why"], why, "{limit}");
+        assert!(
+            !limit["text"]
+                .as_str()
+                .unwrap()
+                .contains("program's own work"),
+            "{limit}"
+        );
+        // it did nothing: not compared (eval41 A1)
+        assert_eq!(shown["since"]["allFailed"], true, "{}", shown["since"]);
+        assert_eq!(shown["since"]["verdict"], "unclear", "{}", shown["since"]);
+        holds("show", &shown);
+        // nor does it pass a check, or become a budget's source (41 review)
+        let p = path.to_str().unwrap();
+        let checked = b
+            .json(&["check", p, "--baseline", "none", "-f", "json"], 5)
+            .await;
+        assert_eq!(checked["passed"], false, "{checked}");
+        holds("check", &checked);
+        b.json_of(&["check", p, "--init", "-f", "json"], &[64])
+            .await;
+    }
+    // an SDK backing off after 503 SlowDown (eval41 A3): the throttle's
+    // time, not the program's own work
+    {
+        use reqlog::Sink;
+        let path = b.path("backoff.sonde");
+        let mut header = sonde_analysis::run::RunHeader::new(
+            "adhoc",
+            "http://127.0.0.1:9",
+            "us-east-1",
+            Some("python3 etl.py".into()),
+        );
+        header.program_ms = Some(2700.0);
+        header.program_start = Some(chrono::Utc::now());
+        let t0 = header.program_start.unwrap() + chrono::Duration::milliseconds(5);
+        let w = sonde_analysis::run::RunWriter::create(&path, &header).unwrap();
+        for call in 0..5u64 {
+            for attempt in 0..2u64 {
+                let mut r = reqlog::Record {
+                    id: call * 2 + attempt + 1,
+                    time: t0 + chrono::Duration::milliseconds((call * 520 + attempt * 505) as i64),
+                    method: "GET".into(),
+                    kind: "GetObject".into(),
+                    bucket: Some("b".into()),
+                    key: Some(format!("k{call}").into()),
+                    status: Some(if attempt == 0 { 503 } else { 200 }),
+                    latency_ms: 5.0,
+                    ..Default::default()
+                };
+                r.first_byte_ms = Some(4.0).into();
+                w.write(&r);
+            }
+        }
+        w.flush().unwrap();
+        drop(w);
+        let shown = b
+            .json(&["show", path.to_str().unwrap(), "--all", "-f", "json"], 0)
+            .await;
+        assert_eq!(shown["limit"]["kind"], "throttled", "{}", shown["limit"]);
+        assert!(
+            shown["time"]["backoffMs"]
+                .as_f64()
+                .is_some_and(|ms| ms > 2000.0),
+            "{}",
+            shown["time"]
+        );
         holds("show", &shown);
     }
     holds(
@@ -2013,13 +2134,34 @@ async fn every_json_output_is_as_its_schema_says() {
             .await;
         assert!(shown["since"]["unsaved"].is_string(), "{}", shown["since"]);
         holds("show", &shown);
-        // past its baseline since the fifth run: the commits on either side
+        // past its baseline since the fifth run: the commits on either side.
+        // Of its own store's runs: the sixth and seventh ran on another, and
+        // are no step of this one's (41.0: the sixth was "over since")
+        let again = job(8, 30, 0, "job", &endpoint);
         let past = b
+            .json(
+                &["check", &again, "--baseline", &steady[0], "-f", "json"],
+                1,
+            )
+            .await;
+        assert!(
+            past["pastSince"]["firstPast"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("job-5.sonde")),
+            "{}",
+            past["pastSince"]
+        );
+        let elsewhere = b
             .json(
                 &["check", &other, "--baseline", &steady[0], "-f", "json"],
                 1,
             )
             .await;
+        assert_eq!(
+            elsewhere["pastSince"]["runsAgo"], 0,
+            "{}",
+            elsewhere["pastSince"]
+        );
         assert_eq!(past["pastSince"]["runsAgo"], 1, "{}", past["pastSince"]);
         assert!(
             past["pastSince"]["lastWithinCommit"]["commit"].is_string(),
@@ -2029,9 +2171,14 @@ async fn every_json_output_is_as_its_schema_says() {
         // its baseline compared as `show` compares two runs: one verdict
         // (the budget fails it, not the comparison; 37.0: its command
         // changed, `--limit 20`, so unclear, as `run --verdict` says it)
-        assert_eq!(past["since"]["verdict"], "unclear", "{}", past["since"]);
-        assert!(past["since"]["change"]["commandChanged"].is_string());
-        assert_eq!(past["passed"], false);
+        assert_eq!(
+            elsewhere["since"]["verdict"], "unclear",
+            "{}",
+            elsewhere["since"]
+        );
+        assert!(elsewhere["since"]["change"]["commandChanged"].is_string());
+        assert_eq!(elsewhere["passed"], false);
+        holds("check", &elsewhere);
         holds("check", &past);
     }
     // a run whose program failed: not compared, and the check says its exit
@@ -2265,7 +2412,7 @@ async fn every_json_output_is_as_its_schema_says() {
             .unwrap()
             .clone();
         put.key = get.key.clone();
-        put.bucket = get.bucket;
+        put.bucket = get.bucket.clone();
         f.header.name = Some("rmw".into());
         f.header.command = Some("rmw".into());
         f.logs.clear();
@@ -2348,6 +2495,71 @@ async fn every_json_output_is_as_its_schema_says() {
         )
         .await,
     );
+
+    // a dry run: its plan, on stdout too (41.0: nothing)
+    let plan = b
+        .json(
+            &[
+                "replay",
+                s,
+                "-e",
+                "a",
+                "-e",
+                "b",
+                "--bucket",
+                "demo=data",
+                "-f",
+                "json",
+            ],
+            4,
+        )
+        .await;
+    assert_eq!(plan["endpoints"], serde_json::json!(["a", "b"]), "{plan}");
+    holds("replay-plan", &plan);
+    holds(
+        "replay-plan",
+        &b.json(
+            &[
+                "replay",
+                s,
+                "-e",
+                "a",
+                "--bucket",
+                "demo=data",
+                "-f",
+                "json",
+            ],
+            4,
+        )
+        .await,
+    );
+    // a store that refuses the replay: named with its error beside the one
+    // that answered, and the replay a failure (41.0: left out of the JSON)
+    let one_failed = b
+        .json(
+            &[
+                "replay",
+                s,
+                "-e",
+                "a",
+                "-e",
+                "x",
+                "--bucket",
+                "demo=data",
+                "--yes",
+                "-f",
+                "json",
+            ],
+            70,
+        )
+        .await;
+    let stores = one_failed["stores"].as_array().unwrap();
+    assert_eq!(stores.len(), 2, "{one_failed}");
+    assert!(stores[0]["error"].is_null(), "{one_failed}");
+    assert_eq!(stores[1]["endpoint"], "x", "{one_failed}");
+    assert_eq!(stores[1]["error"]["code"], "failed", "{one_failed}");
+    assert!(stores[1]["comparison"].is_null(), "{one_failed}");
+    holds("replay-stores", &one_failed);
 
     // a read the program's store failed and this one answers: an answer
     // that differs; and a create only if the key is not there
@@ -2624,6 +2836,7 @@ const CHECKED: &[&str] = &[
     "runs",
     "replay",
     "replay-stores",
+    "replay-plan",
     "endpoints-list",
     "endpoints-test",
     "endpoints-probes",

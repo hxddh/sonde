@@ -1,7 +1,11 @@
 // Typed access to sonde/native, and error parsing.
 
 import { Listing, Runs, Sonde } from "sonde/native";
+import { setScrubber } from "./command";
 import type * as T from "./types";
+
+// a command's secrets hidden by Rust's scrub, the one there is (command.ts shows what it gives back)
+setScrubber((command) => Runs.scrubCommand(command) as string);
 
 export { Listing, Runs, Sonde };
 

@@ -196,7 +196,7 @@ impl Header {
 /// One HTTP exchange with an object store. Every field is redacted when the
 /// record is built ([`Record::redacted`]), never later.
 ///
-/// What every request has is held here, in 96 bytes. Its query and
+/// What every request has is held here, in 112 bytes. Its query and
 /// headers are behind one pointer ([`Record::lists`]) that the records
 /// holding the same share. What few have (an error's body, a transport
 /// error, a fault's mark) and what no analysis reads (the URL, the store's
@@ -213,8 +213,15 @@ pub struct Record {
     /// The request's kind: the S3 API call, such as `ListObjectsV2`.
     pub kind: Name,
     pub method: Name,
-    pub bucket: Option<Name>,
-    /// How many times the request was retried before this outcome.
+    /// Its bucket: data, not a word of a small vocabulary ([`Name`]), so a
+    /// text the run's records share, gone with the run (41.0, D-3: past
+    /// 65,533 buckets, a process's names read `…`).
+    pub bucket: Option<Text>,
+    /// How many times sonde's own client (a replay, sonde's own calls) sent
+    /// the request again before this outcome. A program's SDK retrying
+    /// through the proxy sends each attempt as a record of its own: 0 here,
+    /// numbered in its `amz-sdk-request` header (sonde counts those records
+    /// as retries: one here too would be counted twice).
     pub retries: u16,
     pub latency_ms: f64,
     /// How long until the response's first byte: the proxy's measure, or the
@@ -297,7 +304,7 @@ struct Written<'a> {
     kind: Name,
     method: Name,
     url: &'a str,
-    bucket: Option<Name>,
+    bucket: &'a Option<Text>,
     key: &'a Option<Text>,
     query: &'a [(Text, Text)],
     status: Option<u16>,
@@ -338,7 +345,7 @@ struct Read<'a> {
     method: Name,
     #[serde(default, borrow)]
     url: Cow<'a, str>,
-    bucket: Option<Name>,
+    bucket: Option<Text>,
     key: Option<Text>,
     #[serde(default)]
     query: Vec<(Text, Text)>,
@@ -384,6 +391,35 @@ struct ReadHeader<'a> {
     value: Cow<'a, str>,
 }
 
+/// The longest a field read from a file is kept (a URL, a header's name or
+/// value, a key, a transport error): far past any sonde writes.
+pub const MAX_FIELD: usize = 8 * 1024;
+/// The most entries a record's query, or one of its header lists, keeps
+/// when read from a file.
+const MAX_LIST_ITEMS: usize = 256;
+/// The most bytes of a bucket's name a record read keeps.
+const MAX_BUCKET: usize = 255;
+/// The most bytes of names and values one of those lists keeps.
+const MAX_LIST_BYTES: usize = 64 * 1024;
+
+/// `s` cut to [`MAX_FIELD`] bytes (at a character's edge).
+fn cut(s: &str) -> &str {
+    &s[..s.floor_char_boundary(MAX_FIELD)]
+}
+
+fn cut_text(t: &mut Text) {
+    if t.len() > MAX_FIELD {
+        *t = Text::new(cut(t));
+    }
+}
+
+fn cut_string(s: &mut String, max: usize) {
+    if s.len() > max {
+        s.truncate(s.floor_char_boundary(max));
+        s.shrink_to_fit();
+    }
+}
+
 impl Read<'_> {
     /// The record; with `keep`, as [`Record::lean`] leaves it.
     fn record(self, keep: Option<&dyn Fn(&str) -> bool>) -> Record {
@@ -402,14 +438,69 @@ impl Read<'_> {
                 dropped(&h.name, &h.value);
             }
         }
+        // what the file says is kept no larger than sonde writes it: a few
+        // bytes of gzip can say a field is gigabytes (D-1, 41.0)
         let headers = |hs: Vec<ReadHeader>| -> Vec<Header> {
+            let mut room = MAX_LIST_BYTES;
             hs.into_iter()
                 .filter(|h| keep.is_none_or(|keep| keep(&h.name)))
-                .map(|h| Header::new(h.name, h.value))
+                .take(MAX_LIST_ITEMS)
+                .take_while(|h| {
+                    let size = cut(&h.name).len() + cut(&h.value).len();
+                    room = room.saturating_sub(size);
+                    room > 0
+                })
+                .map(|h| Header::new(cut(&h.name), cut(&h.value)))
                 .collect()
         };
         let request_headers = std::mem::take(&mut self.request_headers);
-        let owned = |t: Option<Cow<str>>| t.filter(|_| keep.is_none()).map(Cow::into_owned);
+        let owned = |t: Option<Cow<str>>| t.filter(|_| keep.is_none()).map(|t| cut(&t).to_owned());
+        let mut room = MAX_LIST_BYTES;
+        self.query.truncate(MAX_LIST_ITEMS);
+        for (k, v) in &mut self.query {
+            cut_text(k);
+            cut_text(v);
+        }
+        let fits = self
+            .query
+            .iter()
+            .take_while(|(k, v)| {
+                room = room.saturating_sub(k.len() + v.len());
+                room > 0
+            })
+            .count();
+        self.query.truncate(fits);
+        if let Some(k) = &mut self.key {
+            cut_text(k);
+        }
+        // a bucket's name is at most 63 bytes; a file's longer one is cut
+        // where a name was (41 review)
+        if let Some(b) = &mut self.bucket
+            && b.len() > MAX_BUCKET
+        {
+            *b = Text::new(&b[..b.floor_char_boundary(MAX_BUCKET)]);
+        }
+        if let Some(r) = &mut self.requester {
+            cut_text(r);
+        }
+        for t in [&mut self.transport_error, &mut self.job, &mut self.injected]
+            .into_iter()
+            .flatten()
+        {
+            cut_string(t, MAX_FIELD);
+        }
+        if let Some(body) = &mut self.error_body
+            && body.len() > MAX_ERROR_BODY + TRUNCATED.len()
+        {
+            cut_string(body, MAX_ERROR_BODY);
+            body.push_str(TRUNCATED);
+        }
+        if let Some(body) = &mut self.request_body
+            && body.len() > MAX_REQUEST_BODY
+        {
+            cut_string(body, MAX_REQUEST_BODY);
+            self.request_body_truncated = true;
+        }
         let mut r = Record {
             id: self.id,
             time: self.time,
@@ -462,7 +553,7 @@ impl Serialize for Record {
             kind: self.kind,
             method: self.method,
             url: &x.url,
-            bucket: self.bucket,
+            bucket: &self.bucket,
             key: &self.key,
             query: self.query(),
             status: self.status,
@@ -855,9 +946,95 @@ mod tests {
         assert_eq!(v["requester"], "arn:aws:iam::1:user/etl");
     }
 
+    /// D-1 (41.0): a few bytes of gzip can say a field is gigabytes; what
+    /// a reading keeps of each is no more than sonde writes, lean or not.
+    #[test]
+    fn a_record_read_keeps_its_fields_to_what_sonde_writes() {
+        let big = "x".repeat(1 << 19);
+        let headers: Vec<String> = (0..2_000)
+            .map(|i| format!(r#"{{"name":"x-h{i}","value":"{}"}}"#, "v".repeat(64)))
+            .collect();
+        let query: Vec<String> = (0..4).map(|i| format!(r#"["q{i}","{big}"]"#)).collect();
+        let line = format!(
+            r#"{{"id":1,"time":"2026-12-01T00:00:00Z","kind":"GetObject","method":"GET","bucket":"{big}","key":"{big}","url":"{big}","status":500,"latencyMs":5.0,"requestHeaders":[{h},{{"name":"user-agent","value":"{big}"}}],"responseHeaders":[{h}],"query":[{q}],"errorBody":"<Error>{big}","requestBody":"{big}","transportError":"{big}","job":"{big}","injected":"{big}","requester":"{big}","endpoint":"{big}","requestId":"{big}"}}"#,
+            h = headers.join(","),
+            q = query.join(","),
+        );
+        let all = |_: &str| true;
+        for keep in [None, Some(&all as &dyn Fn(&str) -> bool)] {
+            let r = Record::from_line(&line, keep).unwrap();
+            let x = r.rare();
+            let body = x.error_body.as_deref().unwrap();
+            assert!(body.starts_with("<Error>xx") && body.ends_with(TRUNCATED));
+            assert_eq!(body.len(), MAX_ERROR_BODY + TRUNCATED.len());
+            assert_eq!(x.request_body.as_deref().unwrap().len(), MAX_REQUEST_BODY);
+            assert!(x.request_body_truncated);
+            for f in [&x.transport_error, &x.job, &x.injected] {
+                assert_eq!(f.as_deref().unwrap().len(), MAX_FIELD);
+            }
+            assert!(x.url.len() <= MAX_FIELD && x.endpoint.len() <= MAX_FIELD);
+            assert!(x.request_id.as_deref().is_none_or(|i| i.len() <= MAX_FIELD));
+            assert_eq!(r.key.as_deref().unwrap().len(), MAX_FIELD);
+            assert_eq!(r.bucket.as_deref().unwrap().len(), MAX_BUCKET);
+            assert_eq!(r.requester().unwrap().len(), MAX_FIELD);
+            for list in [r.request_headers(), r.response_headers()] {
+                assert!(list.len() <= MAX_LIST_ITEMS);
+                let bytes: usize = list.iter().map(|h| h.name.len() + h.value.len()).sum();
+                assert!(bytes <= MAX_LIST_BYTES, "{bytes}");
+            }
+            let bytes: usize = r.query().iter().map(|(k, v)| k.len() + v.len()).sum();
+            assert!(bytes <= MAX_LIST_BYTES, "{bytes}");
+            assert!(!r.query().is_empty());
+        }
+        // what sonde writes reads back the same
+        let mut r = Record {
+            id: 2,
+            kind: "GetObject".into(),
+            status: Some(500),
+            ..Default::default()
+        };
+        r.rare_mut().error_body = Some("y".repeat(MAX_ERROR_BODY + 10));
+        let r = r.redacted();
+        let back: Record = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back, r);
+    }
+
+    /// D-3 (41.0): a run of more buckets than a process has names keeps
+    /// each one's name (before: past 65,533, every new one read `…`, in
+    /// that run and in every run the app read after it).
+    #[test]
+    fn every_bucket_keeps_its_name_however_many_there_are() {
+        let line = |b: &str| {
+            format!(
+                r#"{{"id":1,"time":"2026-12-01T00:00:00Z","kind":"GetObject","method":"GET","bucket":"{b}","status":200,"latencyMs":5.0}}"#
+            )
+        };
+        let all = |_: &str| true;
+        let records: Vec<Record> = (0..70_000)
+            .map(|i| Record::from_line(&line(&format!("b{i}")), Some(&all)).unwrap())
+            .collect();
+        assert!(
+            records
+                .iter()
+                .enumerate()
+                .all(|(i, r)| r.bucket.as_deref() == Some(&*format!("b{i}")))
+        );
+        let after = Record::from_line(&line("zz-real-bucket"), None).unwrap();
+        assert_eq!(after.bucket.as_deref(), Some("zz-real-bucket"));
+        // a run's records in one bucket hold its name once
+        let (a, b) = (
+            Record::from_line(&line("lake"), None).unwrap(),
+            Record::from_line(&line("lake"), None).unwrap(),
+        );
+        assert!(std::ptr::eq(
+            a.bucket.as_deref().unwrap(),
+            b.bucket.as_deref().unwrap()
+        ));
+    }
+
     #[test]
     fn a_record_is_small_and_written_flat() {
-        assert_eq!(std::mem::size_of::<Record>(), 96);
+        assert_eq!(std::mem::size_of::<Record>(), 112);
         let r = Record {
             id: 3,
             kind: "GetObject".into(),

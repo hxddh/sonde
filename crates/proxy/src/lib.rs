@@ -1582,6 +1582,53 @@ pub fn parse_query(raw: Option<&str>) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What the `proxy_admit` fuzz target (fuzz/) and its seeds' test feed a
+/// request's checks with: a first byte (remote requests taken when odd),
+/// then lines: the Host, the method, the path with its query, and headers
+/// (`name: value`). Every check a request meets before it is signed again
+/// ([`admit`], [`parse_target`], [`parse_query`], a rename's source): never
+/// a panic, whatever the bytes. Not for anything else.
+#[doc(hidden)]
+pub fn check_request_bytes(data: &[u8]) {
+    let Some((&first, rest)) = data.split_first() else {
+        return;
+    };
+    let input = String::from_utf8_lossy(rest);
+    let mut lines = input.split('\n');
+    let host = lines.next().unwrap_or("");
+    let method = lines.next().unwrap_or("GET");
+    let target = lines.next().unwrap_or("/");
+    let mut req = http::Request::builder()
+        .method(http::Method::from_bytes(method.as_bytes()).unwrap_or(http::Method::GET))
+        .uri(http::Uri::try_from(target).unwrap_or_else(|_| http::Uri::from_static("/")));
+    for line in lines.take(32) {
+        if let Some((n, v)) = line.split_once(':')
+            && let (Ok(n), Ok(v)) = (
+                http::HeaderName::from_bytes(n.trim().as_bytes()),
+                http::HeaderValue::from_bytes(v.trim().as_bytes()),
+            )
+        {
+            req = req.header(n, v);
+        }
+    }
+    let Ok(req) = req.body(()) else {
+        return;
+    };
+    let (parts, ()) = req.into_parts();
+    let cfg = ProxyConfig {
+        allow_remote: first % 2 == 1,
+        client_key: "SONDE0123456789ABCDEF".into(),
+        client_secret: "0".repeat(64),
+        ..Default::default()
+    };
+    let _ = admit(&cfg, &parts, host);
+    let (bucket, _) = parse_target(host, parts.uri.path());
+    let _ = parse_query(parts.uri.query());
+    if let Some(v) = parts.headers.get("x-amz-rename-source") {
+        let _ = rename_source(text(v), bucket.as_deref());
+    }
+}
+
 /// Text for an XML element: `&`, `<`, `>` escaped.
 fn xml_text(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -2738,7 +2785,17 @@ async fn handle(
                             Some(String::from_utf8_lossy(&start).into_owned());
                     }
                     held.push(record);
-                    return Ok(builder.body(full(start.into())).expect("valid response"));
+                    // the endpoint's key id, which a SignatureDoesNotMatch
+                    // echoes, is not the program's to read: it is told the
+                    // one it signs with (41.0)
+                    let told = match &signed_with {
+                        Some(c) => as_the_programs(start, &c.access_key_id, &shared.cfg.client_key),
+                        None => start,
+                    };
+                    if let Some(h) = builder.headers_mut() {
+                        h.insert(http::header::CONTENT_LENGTH, told.len().into());
+                    }
+                    return Ok(builder.body(full(told.into())).expect("valid response"));
                 }
             }
         }
@@ -2792,6 +2849,26 @@ async fn handle(
     Ok(builder
         .body(BodyExt::boxed(StreamBody::new(stream)))
         .expect("valid response"))
+}
+
+/// A store's error body as the program is given it: the access key id
+/// sonde signed with (`real`), wherever the body echoes it
+/// (`<AWSAccessKeyId>`, a credential in `<StringToSign>` or
+/// `<CanonicalRequest>`), written as the program's own (`own`).
+fn as_the_programs(body: Vec<u8>, real: &str, own: &str) -> Vec<u8> {
+    let real = real.as_bytes();
+    if real.len() < 4 || !body.windows(real.len()).any(|w| w == real) {
+        return body;
+    }
+    let mut out = Vec::with_capacity(body.len());
+    let mut rest = &body[..];
+    while let Some(at) = rest.windows(real.len()).position(|w| w == real) {
+        out.extend_from_slice(&rest[..at]);
+        out.extend_from_slice(own.as_bytes());
+        rest = &rest[at + real.len()..];
+    }
+    out.extend_from_slice(rest);
+    out
 }
 
 /// What is done with a request once it has been sent on.
@@ -3670,6 +3747,33 @@ impl Drop for Pending {
 
 #[cfg(test)]
 mod tests {
+    /// The `proxy_admit` fuzz target's seeds (fuzz/seeds.sh writes the same),
+    /// and every cut and one-byte change of them: never a panic (41.0, D-6;
+    /// what cargo-fuzz finds weekly, a few thousand inputs on every test run).
+    const ADMIT_SEEDS: &[&str] = &[
+        "\u{0}127.0.0.1:9000\nGET\n/lake/t/a?versionId=1\nauthorization: AWS4-HMAC-SHA256 Credential=SONDE0123456789ABCDEF/20310206/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=abc\nx-amz-date: 20310206T000038Z\nx-amz-content-sha256: UNSIGNED-PAYLOAD",
+        "\u{0}lake.localhost:9000\nGET\n/t/a?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=SONDE0123456789ABCDEF%2F20310206%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20310206T000038Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=abc",
+        "\u{1}evil.example\nPUT\n/lake/t/b?AWSAccessKeyId=SONDE0123456789ABCDEF&Expires=1999999999&Signature=abc\nx-amz-rename-source: /lake/t/a",
+        "\u{0}[::1]:9000\nPUT\n/lake/t/b\nauthorization: AWS SONDE0123456789ABCDEF:abc\ndate: Thu, 06 Feb 2031 00:00:38 GMT\nx-amz-rename-source: %2Flake%2Ft%2Fa",
+    ];
+
+    #[test]
+    fn a_requests_checks_never_panic_on_its_seeds_cut_or_changed() {
+        for seed in ADMIT_SEEDS {
+            let b = seed.as_bytes();
+            for i in 0..=b.len() {
+                check_request_bytes(&b[..i]);
+            }
+            for i in 1..b.len() {
+                for x in [0u8, b'\n', b'%', b':', b'/', 0xff] {
+                    let mut c = b.to_vec();
+                    c[i] = x;
+                    check_request_bytes(&c);
+                }
+            }
+        }
+    }
+
     use super::*;
 
     /// 34.5.0 gave this machine's own programs 10 s to get through TLS's

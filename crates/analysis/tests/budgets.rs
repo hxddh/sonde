@@ -963,3 +963,55 @@ fn an_import_of_a_trace_of_three_hundred_thousand_spans_is_written_within_its_me
     assert_eq!(run.records.len(), spans);
     assert!(run.records.windows(2).all(|w| w[0].time <= w[1].time));
 }
+
+/// D-1 (41.0): a small file from elsewhere whose records say their error
+/// bodies are a MiB each (a thousand of them: a GiB of text, a few MiB of
+/// gzip). A reading keeps each body to what sonde writes (64 KiB), lean or
+/// in full: what it holds is the records', not what the file says.
+#[test]
+#[ignore = "a GiB of text: run in release, as CI does"]
+fn a_small_file_that_says_its_fields_are_huge_is_read_within_its_memory() {
+    use std::io::Write;
+    let _alone = alone(false);
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = run(dir.path(), "fat-1000.sonde", |p| {
+        let file = std::fs::File::create(p).expect("the file");
+        let mut gz = flate2::write::GzEncoder::new(
+            std::io::BufWriter::new(file),
+            flate2::Compression::new(1),
+        );
+        let header = sonde_analysis::run::RunHeader::new("prod", "https://s3/", "us-east-1", None);
+        serde_json::to_writer(&mut gz, &header).expect("the header");
+        let body = "x".repeat(1 << 20);
+        for id in 1..=1000 {
+            write!(
+                gz,
+                "\n{{\"id\":{id},\"time\":\"2026-12-01T00:00:00Z\",\"kind\":\"GetObject\",\"method\":\"GET\",\"bucket\":\"b\",\"key\":\"k\",\"status\":500,\"latencyMs\":5.0,\"errorBody\":\"<Error><Code>InternalError</Code>{body}\"}}"
+            )
+            .expect("a record");
+        }
+        gz.write_all(b"\n").expect("written");
+        gz.finish().expect("finished").flush().expect("flushed");
+        1000
+    });
+    assert!(std::fs::metadata(&path).expect("the file").len() < 16 << 20);
+    peak_from_now();
+    let started = Instant::now();
+    for open in [RunFile::open, RunFile::open_lean] {
+        let s = open(&path).expect("the run opens");
+        assert_eq!(s.records.len(), 1000);
+        assert!(s.records.iter().all(|r| {
+            r.rare()
+                .error_body
+                .as_ref()
+                .is_some_and(|b| b.len() <= reqlog::MAX_ERROR_BODY + 64)
+        }));
+    }
+    // a thousand bodies of 64 KiB, and the reading's own lines on its threads
+    held(
+        "a small file of huge fields",
+        started.elapsed(),
+        Duration::from_secs(60),
+        400,
+    );
+}

@@ -115,6 +115,8 @@ split_words() {
             '*' | '?' | '[') g=1 && GLOB=1 ;;
             '{') SHELL_WORDS=1 ;;
             '~') [ "$have" = 1 ] || SHELL_WORDS=1 ;;
+            # a comment (`python etl.py  # nightly`): bash's to leave out
+            '#') [ "$have" = 1 ] || SHELL_WORDS=1 ;;
           esac
           w+="$c" && p+="$c" && have=1
           ;;
@@ -301,10 +303,11 @@ baseline() {
   [ -n "$base" ] || fail "no branch to take a baseline from (GITHUB_BASE_REF, GITHUB_REF_NAME)"
   local workflow ids id dir="$work/baseline"
   workflow="$(workflow_file)"
-  # only a run that succeeded: one whose program or check failed is no
-  # measure of the branch (a broken main would hold every pull request to it)
+  # every finished run: the Keep step decides what is a baseline (the
+  # program succeeded, the run whole and clear; a push's that its check
+  # failed too, so a change merged on purpose moves the baseline on)
   ids="$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$workflow" --branch "$base" \
-    --event "$event" --status success --limit 6 --json databaseId --jq '.[].databaseId' 2>/dev/null || true)"
+    --event "$event" --status completed --limit 6 --json databaseId --jq '.[].databaseId' 2>/dev/null || true)"
   for id in $ids; do
     # (a push's own run is not its baseline)
     [ "$id" != "${GITHUB_RUN_ID:-}" ] || continue
@@ -536,7 +539,7 @@ verdict() {
     fail "sonde failed as it recorded the run (exit 70): requests were not written (a full disk?), so the run is incomplete; the program exited 0"
   if [ "${SONDE_PASSED:-true}" = false ] && [ "${SONDE_FAIL:-true}" = true ]; then
     [ "${SONDE_UNCLEAR:-}" != true ] ||
-      fail "the check is unclear: the run is incomplete; record the program again"
+      fail "the check is unclear: the run is incomplete, or every request failed; record the program again"
     fail "the check failed: see the annotations and the job's summary"
   fi
 }

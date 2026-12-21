@@ -97,6 +97,8 @@ export const cwd = signal("");
 const MAX = 2 * 1024 * 1024;
 let buffer = "";
 let killed = false;
+// Stop pressed before the program's run had begun: its run, once it has, is the one Stop ended
+let stopBeforeStart = false;
 const listeners = new Set<(data: string) => void>();
 
 /** Everything the program printed, so far (up to 2 MB). */
@@ -219,6 +221,7 @@ export async function launch(kind: "program" | "demo", cmd: string, endpoint: st
   // at work from the press: a second press starts nothing
   running.set({ kind, command: cmd, path: null });
   killed = false;
+  stopBeforeStart = false;
   try {
     const onEvent = (e: RunEvent) => {
       if ("started" in e) {
@@ -236,6 +239,9 @@ export async function launch(kind: "program" | "demo", cmd: string, endpoint: st
           running.set({ kind, command: cmd, path: e.started.path });
           // the run is the newest in the list, and opens there as it goes
           openRun.set(e.started.path);
+          // stopped as it started: it opens on what it did, as any run Stop ended (D-476)
+          if (stopBeforeStart) stoppedRun.set(e.started.path);
+          stopBeforeStart = false;
           runsChanged();
         });
       } else if ("data" in e) {
@@ -319,7 +325,10 @@ export function stop() {
   }
   if (api.runs.kill()) {
     killed = true;
-    if (r?.kind === "program") stoppedRun.set(r.path);
+    if (r?.kind === "program") {
+      if (r.path === null) stopBeforeStart = true;
+      else stoppedRun.set(r.path);
+    }
   }
 }
 

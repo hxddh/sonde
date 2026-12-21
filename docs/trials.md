@@ -66,9 +66,9 @@ those named; duplicates run once.
 
 | Scenario | What sonde does | Chosen when |
 |---|---|---|
-| `slowdown` | 503 SlowDown on each request's first attempt | always |
-| `error` | 500 InternalError on each request's first attempt | always |
-| `skew` | 403 RequestTimeTooSkewed on each request's first attempt | every signed request's SDK (user agent) retries it: the AWS SDKs for Java, JavaScript. Never botocore (boto3, AWS CLI): only `--trial=skew` |
+| `slowdown` | 503 SlowDown on each distinct request's first attempt | always |
+| `error` | 500 InternalError on each distinct request's first attempt | always |
+| `skew` | 403 RequestTimeTooSkewed on each distinct request's first attempt | every signed request's SDK (user agent) retries it: the AWS SDKs for Java, JavaScript. Never botocore (boto3, AWS CLI): only `--trial=skew` |
 | `lost-answer` | each write reaches the store; its first answer becomes 500 | it writes |
 | `fail-complete` | CompleteMultipartUpload fails once (500) | it uploads in parts |
 | `complete-500` | each CompleteMultipartUpload completes; its first answer is 500 | it uploads in parts |
@@ -85,7 +85,7 @@ those named; duplicates run once.
 - **One request** = method, kind, bucket, key, part number (not upload id: a restarted upload retries the same
   parts). Key-less requests add `prefix`, `delimiter`, `start-after`, `continuation-token`, `marker`, `key-marker`,
   `upload-id-marker`, `version-id-marker`, `versions`, `uploads` and the body's hash. Attempts are counted per
-  request, so concurrency does not change which fail.
+  request, so concurrency does not change which fail, and three identical calls meet one fault (the first), not three.
 - **cut-body**: only a 2xx `GetObject` with `Content-Length` ≥ 64, at half; anything else passes and is not counted.
   `Range` is not part of identity, so the resume is the second attempt and is not cut. The record keeps the store's
   200/206, `injected`, `x-sonde-fault`, `x-sonde-cut-at`, and the bytes sent as its size.

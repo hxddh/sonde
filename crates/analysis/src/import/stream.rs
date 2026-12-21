@@ -813,8 +813,8 @@ impl Spool {
     /// Reads every file under `dir` as one import, as [`super::import_dir`]
     /// does. Returns the files read, and those left out with why.
     pub fn add_dir(&mut self, dir: &Path) -> Result<(usize, Vec<(String, String)>), String> {
-        let files = super::files_under(dir)?;
-        let (mut read, mut left_out) = (0, Vec::new());
+        let (files, mut left_out) = super::files_under(dir)?;
+        let mut read = 0;
         for path in &files {
             match self.add_file(path) {
                 Ok(()) => read += 1,

@@ -324,6 +324,15 @@ fn over_baseline(run: &Checked, base: Option<&Checked>, text: &str, tolerance: f
 /// path, listed with the folder's.
 fn make_baseline(dir: &Path, file: &Path, key: &str) -> anyhow::Result<()> {
     // a run cut short is no baseline: what it did not get to would read as fixed
+    if sonde_analysis::fixloop::all_failed(file) {
+        return Err(super::usage_hint(
+            format!(
+                "{}: every request failed, so it is no baseline",
+                file.display()
+            ),
+            "fix what the store said (`sonde show RUN`), record the program again, then set that run",
+        ));
+    }
     if sonde_analysis::fixloop::incomplete(file) {
         return Err(super::usage_hint(
             format!(
@@ -360,8 +369,9 @@ fn action_line() -> String {
     format!("hxddh/sonde@v{major}")
 }
 
-/// The runs of `key` up to `upto` (oldest first, 30 at most), each with
-/// the commit it recorded: what [`sonde_analysis::program::since`] walks.
+/// The runs of `key` up to `upto` (oldest first, 30 at most) of its folder
+/// and store, each with the commit it recorded: what
+/// [`sonde_analysis::program::since`] walks.
 fn program_runs(
     s: &Sonde,
     key: &str,
@@ -377,10 +387,21 @@ fn program_runs(
     found.pop();
     // an earlier run's figures are kept in its folder's index once
     // reckoned: thirty runs are thirty entries, not thirty runs read whole
+    // of the same folder and store as the run checked, as the run before is
+    // (D-594): another checkout's run of a program of that name, or one on
+    // another store, is no step of this one's (40.0: "over the baseline
+    // since" named them)
     let mut runs: Vec<_> = found
         .iter()
         .filter_map(|p| {
-            let endpoint = sonde_analysis::run::read_header(p)?.endpoint;
+            let h = sonde_analysis::run::read_header(p)?;
+            let alike =
+                sonde_analysis::fixloop::same_folder(upto_header.cwd.as_deref(), h.cwd.as_deref())
+                    && h.endpoint == upto_header.endpoint;
+            if !alike {
+                return None;
+            }
+            let endpoint = h.endpoint;
             let (counted, figures) =
                 sonde_analysis::summary::figures(p, &request_prices_for(s, &endpoint))?;
             Some((figures.point, counted.git))
@@ -687,6 +708,29 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             "fix the program, then `sonde run -- <command>` records a run that succeeds",
         ));
     }
+    // a run cut short is no budget's source, as it is no baseline: what it
+    // did not get to would be over the limits written of it, and `check`
+    // passes it none (40.0: written, and the file's promise false)
+    if a.init && sonde_analysis::fixloop::incomplete(&file) {
+        return Err(super::usage_hint(
+            format!(
+                "{} is {}: it is no budget's source; what it did not get to would be over the limits written of it",
+                file.display(),
+                sonde_analysis::fixloop::INCOMPLETE
+            ),
+            "record the program again (`sonde run -- <command>`), then `sonde check RUN --init` of that run",
+        ));
+    }
+    // a run whose every request failed is no budget's source either (41.0)
+    if a.init && sonde_analysis::fixloop::all_failed(&file) {
+        return Err(super::usage_hint(
+            format!(
+                "{}: every request failed, so it is no budget's source",
+                file.display()
+            ),
+            "fix what the store said (`sonde show RUN`), record the program again, then `sonde check RUN --init` of that run",
+        ));
+    }
     // a run that sent nothing is no program's figures to hold another to
     if run.0.requests == 0 && (a.init || a.set_baseline) {
         return Err(super::usage_hint(
@@ -735,8 +779,6 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         let held = match (&program, &set) {
             (None, _) => Held::Budget,
             (Some(_), Some(_)) => Held::Baseline,
-            // (a run cut short is set as no baseline)
-            (Some(_), None) if sonde_analysis::fixloop::incomplete(&file) => Held::Budget,
             (Some(_), None) => Held::Set,
         };
         // the baseline's figures: what a later run is held to
@@ -898,8 +940,19 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     };
     // a run that did not end whole passes nothing: what it did not get to
     // would read as within its limits. Unclear (5), as its verdict is (39.0)
-    let unclear = passed && incomplete;
-    let (passed, closing) = if unclear {
+    // nor does a run whose every request failed, or one held to such a
+    // baseline: nothing in it says what the program does (41.0)
+    let all_failed = sonde_analysis::fixloop::all_failed(&file)
+        || base_path
+            .as_deref()
+            .is_some_and(sonde_analysis::fixloop::all_failed);
+    let unclear = passed && (incomplete || all_failed);
+    let (passed, closing) = if unclear && !incomplete {
+        (
+            false,
+            "unclear: every request failed (the run or its baseline); fix what the store said, then record the program again".to_string(),
+        )
+    } else if unclear {
         (false, sonde_analysis::program::unclear_closing())
     } else {
         (passed, closing)
@@ -921,7 +974,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     }
     // nothing to hold the run to is a mistake in the command, in every
     // format; a program that failed is held to its exit
-    if c.verdicts.is_empty() && trials.is_empty() && failed.is_none() && !c.empty {
+    if c.verdicts.is_empty() && trials.is_empty() && failed.is_none() && !c.empty && !all_failed {
         // a demo run held to its waiting alone: asked for, and not meaningful
         // (said above); it passes, as a first run with nothing to hold it to
         let waived = untimed && budget.max_waiting_ms.is_some();
@@ -953,9 +1006,16 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                         "nothing to check: program `{}` has a baseline, which `sonde check --baseline auto` holds the run to (or `baseline = \"auto\"` in sonde.toml's [check]); or give a budget there",
                         program.as_deref().unwrap_or_default()
                     ),
-                    None => "nothing to check: give a budget (sonde.toml's [check]: max-requests, max-waiting, max-errors, max-transfer) or a --baseline, or try the program (`sonde run --trial`); `sonde check --init` writes a sonde.toml this run passes".into(),
+                    None => "nothing to check: give a budget (sonde.toml's [check]: max-requests, max-waiting, max-errors, max-transfer) or a --baseline, or try the program (`sonde run --trial`); `sonde check --init` writes a sonde.toml from a run".into(),
                 },
-                Some(if has_baseline {
+                Some(if incomplete {
+                    // (`--init` refuses a run cut short: the next step is a whole one)
+                    format!(
+                        "{} is {}: record the program again (`sonde run -- <command>`), then `sonde check RUN --init` of that run",
+                        file.display(),
+                        sonde_analysis::fixloop::INCOMPLETE
+                    )
+                } else if has_baseline {
                     format!(
                         "`sonde check {} --baseline auto` holds it to the baseline set",
                         sonde_analysis::program::shell_join(&[file.to_string_lossy().into_owned()])
@@ -1029,6 +1089,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 program: program.clone().unwrap_or_default(),
                 failed,
                 empty: c.empty,
+                all_failed: sonde_analysis::fixloop::all_failed(&file),
                 // (a baseline cut short is refused: this run's)
                 incomplete,
                 previous: Some(match (&fetched, baseline_arg.as_deref()) {

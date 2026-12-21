@@ -3871,15 +3871,18 @@ fn an_hourly_job_run_twice_unchanged_reads_no_change() {
 }
 
 /// A key planted in a log with ESC and BEL (a window title set) reaches no
-/// terminal as they are: every command writes them out.
+/// terminal as they are: every command writes them out. A colour in it too
+/// (41.0, D-2: a row coloured or hidden by a key's `ESC[8m`).
 #[test]
 fn a_keys_control_characters_are_written_out_never_sent() {
     let t = tempfile::tempdir().unwrap();
     let log = t.path().join("planted.log");
     let line = A_LOG_LINE
-        .replace("t/a", "t/%1B%5D0%3Bpwned%07a")
+        .replace("t/a", "t/%1B%5B8m%1B%5D0%3Bpwned%07a")
         .replace("boto3/1.34", "boto3/1.34\u{1b}[2J");
-    std::fs::write(&log, line.repeat(3)).unwrap();
+    // and an error's code: `show --requests` says it
+    let failed = line.replace("200 - 4096", "404 NoSuch\u{1b}[31mKey 4096");
+    std::fs::write(&log, line.repeat(3) + &failed).unwrap();
     let run = t.path().join("planted.sonde");
     let s = run.to_str().unwrap();
     let mut seen = vec![sonde(t.path(), &["import", log.to_str().unwrap(), "-o", s])];
@@ -3888,6 +3891,8 @@ fn a_keys_control_characters_are_written_out_never_sent() {
         vec!["show", "--requests", s],
         vec!["show", "--all", s],
         vec!["show", "--by", "prefix", s],
+        vec!["show", "--by", "key", s],
+        vec!["show", "--by", "caller", s],
         vec!["runs"],
         vec!["show", s, "--since", s],
         vec!["check", s],
@@ -5999,6 +6004,7 @@ fn what_a_trial_did_not_survive_is_said_once() {
             key: "trial.advice.retry".into(),
             args: Default::default(),
         }),
+        callers: Vec::new(),
     });
     sonde_analysis::trial::save(&file, &broke).unwrap();
     let f = file.to_str().unwrap();
@@ -6410,5 +6416,186 @@ fn a_flag_gone_in_39_names_what_replaced_it() {
     said(
         &["run", "--trial", "slowdown:3,error", "--", "true"],
         "--trial=slowdown:3,error",
+    );
+}
+
+/// 40.0's `check` said "over the baseline since" a run of another folder
+/// (another checkout's program of the same name): the runs it walks are
+/// those of the run checked's folder and store, as the run before is (D-594).
+#[test]
+fn over_the_baseline_since_counts_only_this_folders_runs() {
+    let t = tempfile::tempdir().unwrap();
+    let (a, b) = (t.path().join("a"), t.path().join("b"));
+    let gets = |dir: &Path, n: usize| {
+        std::fs::write(
+            dir.join("get.sh"),
+            format!(
+                "for i in $(seq {n}); do curl -s -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3 --user \"$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY\" \"$AWS_ENDPOINT_URL/demo/reports/2026-q1.csv\"; done\n"
+            ),
+        )
+        .unwrap();
+    };
+    let run = |dir: &Path, out: &str| {
+        let o = sonde_in(
+            t.path(),
+            dir,
+            &["run", "-e", "demo", "-o", out, "--", "sh", "get.sh"],
+        );
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    };
+    for d in [&a, &b] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    // the baseline, in a
+    gets(&a, 1);
+    run(&a, "r1.sonde");
+    let o = sonde_in(t.path(), &a, &["check", "r1.sonde", "--set-baseline"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    // another folder's run of `get`, past it
+    gets(&b, 4);
+    run(&b, "rb.sonde");
+    // this folder's first run past it
+    gets(&a, 4);
+    run(&a, "r2.sonde");
+    let o = sonde_in(
+        t.path(),
+        &a,
+        &["check", "r2.sonde", "--baseline", "auto", "-f", "json"],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    let doc: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let past = &doc["pastSince"];
+    assert_eq!(past["runsAgo"], 0, "{past}");
+    assert!(!past.to_string().contains("rb.sonde"), "{past}");
+}
+
+/// 40.0's `verify` run from another folder (its program not found there)
+/// wrote its failed run over the `-o` file with `--force`: a program that
+/// failed writes over no run; its run goes beside it, said, with the folder
+/// the run it is compared with ran in.
+#[test]
+fn a_failed_program_writes_over_no_run_with_force() {
+    let t = tempfile::tempdir().unwrap();
+    let (a, elsewhere) = (t.path().join("a"), t.path().join("elsewhere"));
+    for d in [&a, &elsewhere] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let r = sonde_in(
+        t.path(),
+        &a,
+        &[
+            &["run", "-e", "demo", "-o", "r.sonde", "--"][..],
+            &one_request(&a),
+        ]
+        .concat(),
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    let kept = std::fs::read(a.join("r.sonde")).unwrap();
+    let out = a.join("r.sonde");
+    let o = sonde_in(
+        t.path(),
+        &elsewhere,
+        &[
+            "run",
+            "-e",
+            "demo",
+            "-o",
+            out.to_str().unwrap(),
+            "--force",
+            "--since",
+            out.to_str().unwrap(),
+            "--",
+            "sh",
+            "get.sh",
+        ],
+    );
+    assert_ne!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(std::fs::read(&out).unwrap(), kept, "{}", stderr(&o));
+    let said = stderr(&o);
+    assert!(
+        said.contains("before any request") && said.contains("is kept as it was"),
+        "{said}"
+    );
+    // (the folder as the program ran in it: macOS's temporary folder is a link, /var to /private/var)
+    let real = std::fs::canonicalize(&a).unwrap();
+    assert!(
+        [a.as_path(), real.as_path()]
+            .iter()
+            .any(|d| said.contains(&format!("ran in {}: run it there", d.display()))),
+        "{said}"
+    );
+    assert!(a.join("r-2.sonde").is_file(), "{said}");
+    // a program that succeeds writes over it, as asked
+    let o = sonde_in(
+        t.path(),
+        &a,
+        &[
+            &["run", "-e", "demo", "-o", "r.sonde", "--force", "--"][..],
+            &one_request(&a),
+        ]
+        .concat(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_ne!(std::fs::read(&out).unwrap(), kept);
+}
+
+/// `check --help` names every code CI meets: 64 (`nothing-to-check`) is a
+/// first run's (40.0 said 1 and 5 alone).
+#[test]
+fn check_help_names_its_exit_codes() {
+    let t = tempfile::tempdir().unwrap();
+    let o = sonde(t.path(), &["check", "--help"]);
+    assert_eq!(o.status.code(), Some(0));
+    let head = stdout(&o).lines().next().unwrap_or_default().to_string();
+    for code in ["exit 1", "5 when", "64 when"] {
+        assert!(head.contains(code), "{head}");
+    }
+}
+
+/// 40.0's `bucket uploads -f json` of a prefix with none said its costs
+/// `-0.0` (an empty sum of f64).
+#[test]
+fn no_upload_costs_no_negative_zero() {
+    let t = tempfile::tempdir().unwrap();
+    let o = sonde(
+        t.path(),
+        &[
+            "bucket", "uploads", "-e", "demo", "-b", "demo", "-p", "nothing/", "-f", "json",
+        ],
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&o.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}{}", stdout(&o), stderr(&o)));
+    for k in ["costPerMonth", "costSoFar"] {
+        let v = doc[k].as_f64().unwrap();
+        assert!(v == 0.0 && v.is_sign_positive(), "{k}: {doc}");
+    }
+    assert!(!stdout(&o).contains("-0.0"), "{}", stdout(&o));
+}
+
+/// 40.0's `check --config` of a file not there said the os error and
+/// "`sonde help <command>` lists its flags": the hint names the problem.
+#[test]
+fn a_config_not_there_is_said_with_its_next_step() {
+    let t = tempfile::tempdir().unwrap();
+    let o = sonde(
+        t.path(),
+        &["check", "--config", "nosuch.toml", "-f", "json"],
+    );
+    assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
+    let doc: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let e = &doc["error"];
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("nosuch.toml: no such file"),
+        "{doc}"
+    );
+    assert!(
+        e["hint"]
+            .as_str()
+            .unwrap()
+            .contains("--init --config nosuch.toml"),
+        "{doc}"
     );
 }

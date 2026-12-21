@@ -17,7 +17,7 @@ echo "gh $*" >>"$FAKE/gh.log"
 case "$1 $2" in
   "run list")
     # (runs that failed are listed only to who asks for every completed run)
-    case " $* " in *" --status success "*) ;; *) for id in ${FAKE_FAILED_RUNS:-}; do echo "$id"; done ;; esac
+    case " $* " in *" --status completed "*) for id in ${FAKE_FAILED_RUNS:-}; do echo "$id"; done ;; esac
     for id in ${FAKE_RUNS:-}; do echo "$id"; done ;;
   "run download")
     [ "$3" = "${FAKE_HAS:-}" ] || exit 1
@@ -178,10 +178,12 @@ is "of this workflow, on the base branch" "$(grep -c -- '--workflow ci.yml --bra
 FAKE_SHOW=65 FAKE_RUNS="11 22" FAKE_HAS=22 step baseline >"$t/said"
 is "a run an earlier sonde wrote is not a baseline" "$(output baseline)" auto
 is "it says why" "$(grep -c 'not one this sonde reads' "$t/said")" 1
-# a run that failed (its program, its check, the build) is never a baseline
+# a push whose check failed kept its run (41 review): a change merged on
+# purpose is the branch's measure from then on; Keep decides, not success
 FAKE_FAILED_RUNS="33" FAKE_RUNS="11 22" FAKE_HAS=33 step baseline >"$t/said"
-is "a failed run's artifact is not the baseline" "$(output baseline)" auto
-is "only runs that succeeded are asked for" "$(grep -c -- '--status success' "$t/gh.log")" "$(grep -c '^gh run list' "$t/gh.log")"
+is "a kept run of a failed workflow run is a baseline" "$(output baseline)" "$t/runner/sonde/baseline/run.sonde"
+is "every finished run is asked for" "$(grep -c -- '--status completed' "$t/gh.log")" "$(grep -c '^gh run list' "$t/gh.log")"
+is "a push's run is kept when its check failed, never when unclear" "$(awk '/^    - name: Keep the run/ { on = 1; next } /^    - name:/ { on = 0 } on && /github.event_name == .push. && steps.check.outputs.passed == .false. && steps.check.outputs.unclear != .true./ { print 1 }' "$here/../action.yml")" 1
 is "the Baseline step reads the config input's sonde.toml, as Check does" "$(awk '/^    - name: Baseline/ { on = 1; next } /^    - name:/ { on = 0 } on && /SONDE_CONFIG: \$\{\{ inputs.config \}\}/ { print 1 }' "$here/../action.yml")" 1
 is "the run is kept as a baseline only when the program succeeded" "$(awk '/^    - name: Keep the run/ { on = 1; next } /^    - name:/ { on = 0 } on && /if: .*steps.record.outputs.exit == .0./ { print 1 }' "$here/../action.yml")" 1
 # (38.0: after a check that could not check the run too, never only on success())
@@ -311,6 +313,8 @@ is "the program's 70, its run incomplete: still its exit" "$(output exit)" 70
 SONDE_RUN="python3 etl.py" FAKE_RUN_EXIT=70 FAKE_SHOW_OUT='{"run":{"command":"echo \"incomplete\":true \"exitCode\":0,","exitCode":70}}' step record >/dev/null
 is "a command that spells it is not sonde's 70" "$(output exit)" 70
 is "the Keep step keeps no run sonde lost requests of" "$(grep -c "steps.record.outputs.exit == '0' && steps.record.outputs.lost != 'true'" "$here/../action.yml")" 1
+# (40.0: a run whose check failed was kept, and with `fail: false` the next pull request's baseline)
+is "the Keep step keeps only a run that passed its check" "$(awk '/^    - name: Keep the run/ { on = 1; next } /^    - name:/ { on = 0 } on && /if: .*steps.check.outputs.passed == .true./ { print 1 }' "$here/../action.yml")" 1
 is "and jq is never called" "$(cat "$t/jq.log" 2>/dev/null)" ""
 # a plain command is run itself, so sonde sets up what it knows (a container's network, a JVM engine's endpoint)
 SONDE_RUN="docker run --rm 'amazon/aws-cli' s3 ls" step record >/dev/null
@@ -335,9 +339,14 @@ is "an = in a later word: still run itself" "$(sed -n '/^--$/,$p' "$t/sonde.run"
   # a glob names its files; no word of the command is read as shell again
   (
     mkdir -p "$t/globs" && cd "$t/globs" && touch 'b.csv' 'a b.csv' 'c;x.csv' 'n.txt'
-    SONDE_RUN="tool [1]=x #n *.csv '*.txt' \\*.csv" step record >/dev/null
+    SONDE_RUN="tool [1]=x a#n *.csv '*.txt' \\*.csv" step record >/dev/null
   )
-  is "a glob's files are words, the rest as typed" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "tool|[1]=x|#n|a b.csv|b.csv|c;x.csv|*.txt|*.csv"
+  is "a glob's files are words, the rest as typed" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "tool|[1]=x|a#n|a b.csv|b.csv|c;x.csv|*.txt|*.csv"
+  # a comment after the command is bash's to leave out, not the program's words
+  SONDE_RUN="python3 etl.py   # nightly run" step record >/dev/null
+  is "a # comment is bash's" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "bash|-c|python3 etl.py   # nightly run"
+  SONDE_RUN="python3 etl.py '#1'" step record >/dev/null
+  is "a quoted # is a word" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "python3|etl.py|#1"
   SONDE_RUN="echo data/{a,b}.csv" step record >/dev/null
   is "braces are bash's to expand" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "bash|-c|echo data/{a,b}.csv"
   if SONDE_RUN="python3 etl.py" SONDE_RUN_ARGS="--url 'x" step record >/dev/null 2>&1; then is "run-args: an open quote fails the step" 0 1; fi

@@ -9,6 +9,7 @@ import { fixNow } from "./clock";
 import { language, t } from "./i18n";
 import { bytes } from "./format";
 import { core, endpointName } from "./phrases";
+import { setCopier } from "./ui/kit";
 import { toast, type ToastKind } from "./ui/toast";
 import type { EndpointView, RunInfo, Settings, SondeError } from "./types";
 
@@ -200,6 +201,8 @@ export function notify(text: string, options: { kind?: ToastKind; action?: strin
 export function copy(text: string, said: string = t("common.copied")) {
   void Clipboard.writeText(text).then(() => notify(said), report);
 }
+// (the views the viewer shares copy as the app does: said)
+setCopier((text) => copy(text));
 
 /** Where a window shows Settings and Activity instead of a place: set by the
  * desktop shell; true when it took `s`. */

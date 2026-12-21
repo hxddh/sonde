@@ -612,11 +612,13 @@ async fn a_program_that_retries_survives_every_scenario() {
         let file = b.path("trials").join(name);
         assert!(file.is_file(), "{}", file.display());
     }
-    // one hint names them all
+    // one hint names them all, sonde as every command it prints says it
+    // (by its path, none being on PATH here)
     let hint = format!(
-        "each trial is a run: sonde show {}",
+        " show {}",
         b.path("trials").join("run.<scenario>.sonde").display()
     );
+    assert!(o.stderr.contains("each trial is a run: "), "{}", o.stderr);
     assert!(o.stderr.contains(&hint), "{}", o.stderr);
     // the verdicts, not the clean run's summary again: its head line alone
     assert!(o.stderr.contains("  survived  slowdown"), "{}", o.stderr);
@@ -704,7 +706,7 @@ async fn a_scenario_pressed_harder_fails_more_attempts_in_a_row() {
     assert_eq!(t["run"], "run.slowdown-3x.sonde");
     assert_eq!(
         t["about"],
-        "503 SlowDown on each request's first 3 attempts"
+        "503 SlowDown on each distinct request's first 3 attempts"
     );
     let o = run("slowdown:4").await;
     let all = trials(&file);
@@ -1717,12 +1719,14 @@ async fn a_listing_that_does_not_show_a_write_yet_is_listed_again_or_broke() {
     assert_eq!((&t["stale"], &t["missed"]), (&2.into(), &2.into()), "{t:#}");
     assert_eq!(t["finding"]["where"]["kind"], "ListObjectsV2", "{t:#}");
     // the next step is said: the fault tried again once the program changed
-    assert!(
-        o.stderr.contains("next: after a change, `sonde run")
-            && o.stderr.contains("--trial=stale-list"),
-        "{}",
-        o.stderr
-    );
+    let next = o
+        .stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("next: after a change, `"))
+        .and_then(|l| l.split_once('`'))
+        .map(|(command, _)| command.to_string())
+        .unwrap_or_else(|| panic!("{}", o.stderr));
+    assert!(next.contains("--trial=stale-list"), "{next}");
     // and the run's `verify` tries it again too
     let v = b
         .run(
@@ -1740,6 +1744,14 @@ async fn a_listing_that_does_not_show_a_write_yet_is_listed_again_or_broke() {
     assert!(
         verify.contains(" --trial=stale-list --") && !verify.contains("--same-place"),
         "{verify}"
+    );
+    // the same command, as every next step says it: sonde by its path when
+    // none is on PATH, `-o` beside the run, its data directory (40.0: a
+    // bare `sonde run` with none of them)
+    assert_eq!(next, verify);
+    assert!(
+        next.contains(" -o ") && next.contains("--data-dir"),
+        "{next}"
     );
     // its run says which keys were left out
     let shown = b

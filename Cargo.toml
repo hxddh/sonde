@@ -23,7 +23,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "40.0.0"
+version = "41.0.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.97"
@@ -62,7 +62,7 @@ http = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 url = "2"
 percent-encoding = "2"
-quick-xml = { version = "0.42", features = ["serialize"] }
+quick-xml = { version = "0.43", features = ["serialize"] }
 hmac = "0.13"
 sha2 = "0.11"
 sha1 = "0.11"
@@ -88,8 +88,8 @@ async-trait = "0.1"
 tempfile = "3"
 
 # Native Shell, pinned to one commit of longbridge/nsh (docs/dev/decisions.md D-207): its tag
-# v0.10.0 (138a434). The one place for the pin: CI reads nsh-core's (.github/actions/nsh).
-nsh-core = { git = "https://github.com/longbridge/nsh", rev = "138a434c038b0d7604eb8eaf82719aeb882629b2" }
+# v0.10.1 (b799cb0). The one place for the pin: CI reads nsh-core's (.github/actions/nsh).
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "b799cb02bf7b01ffec81b2d2df6b42fee56f9b74" }
 
 [profile.release]
 lto = "thin"

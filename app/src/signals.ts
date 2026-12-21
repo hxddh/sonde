@@ -5,6 +5,7 @@
 
 import { bytes, count, duration, factor, percent, rate, transfer } from "./format";
 import { type Key, t } from "./i18n";
+import { causeSaid } from "./phrases";
 import type { RunView, Signals } from "./types";
 
 export type SignalId = "rate" | "errors" | "latency" | "bytes" | "inFlight";
@@ -52,7 +53,7 @@ export function concurrencySaid(s: Signals, /** the profile's own, where the sig
 }
 
 /** The causes of requests that got no answer, most first: "2 timed out · 1 reset" (absent: nothing). */
-export const transportSaid = (s: Signals): string => (s.errors.transportCauses ?? []).filter((c) => c.n > 0).map((c) => t("signal.cause", { cause: c.cause, n: count(c.n) })).join(" · ");
+export const transportSaid = (s: Signals): string => (s.errors.transportCauses ?? []).filter((c) => c.n > 0).map((c) => t("signal.cause", { cause: causeSaid(c.cause), n: count(c.n) })).join(" · ");
 
 /** A run's signals, as Rust counted them. */
 export function signalsOf(v: Pick<RunView, "signals">): Signals {

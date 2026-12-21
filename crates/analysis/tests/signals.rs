@@ -314,7 +314,10 @@ fn the_signals_of_every_recording_add_up_to_its_profile_and_summary() {
             assert_eq!(bars, want, "{name}: {line}");
         }
         assert!(!t.contains('\x1b'), "{name}");
-        assert!(text(&sig, true).contains("\x1b[2mrate"), "{name}");
+        assert!(
+            sonde_fmt::terminal(&text(&sig, true)).contains("\x1b[2mrate"),
+            "{name}"
+        );
 
         // the same records, the same signals
         assert_eq!(sig, signals(recs, &prices), "{name}");
@@ -425,7 +428,7 @@ fn an_injected_error_is_counted_as_injected_not_as_the_stores() {
             && t.contains("1 client, 1 throttled, 1 no answer, 2 injected, 3 retries"),
         "{t}"
     );
-    assert!(text(&s, true).contains("\x1b[31m50% (5)\x1b[0m"));
+    assert!(sonde_fmt::terminal(&text(&s, true)).contains("\x1b[31m50% (5)\x1b[0m"));
 }
 
 #[test]

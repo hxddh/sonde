@@ -501,7 +501,7 @@ pub fn retries(records: &[Record]) -> u64 {
 /// failing, not an SDK backing off: none of those is a retry. (An SDK set
 /// to wait a fixed fifth of a second or more between three attempts reads
 /// as that poll; the SDKs' own backoff grows or is jittered.)
-fn retry_links(records: &[Record]) -> Vec<(usize, usize)> {
+pub(crate) fn retry_links(records: &[Record]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     // only the places a failure was at are named: naming every request of a
     // large run would cost more than the rest of this pass
@@ -1286,7 +1286,7 @@ pub fn sparkline_of(series: &[f64], columns: usize, how: Column) -> String {
 
 fn paint(s: &str, code: &str, color: bool) -> String {
     if color {
-        format!("\x1b[{code}m{s}\x1b[0m")
+        sonde_fmt::colour(code, s)
     } else {
         s.to_string()
     }

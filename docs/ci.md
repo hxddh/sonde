@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: hxddh/sonde@v40
+      - uses: hxddh/sonde@v41
         with:
           run: python etl.py --day 2
           run-args: --url ${{ vars.S3_URL }}
@@ -55,12 +55,12 @@ secret is written `…`, to replace (the app's Copy CI step alike).
 |---|---|
 | Install | The release binary of `version` (`install.sh`): SHA-256 checked; build provenance checked with `gh attestation verify` (the token signs gh in). `version: path` uses the `sonde` on `PATH`. |
 | Record | `sonde run -o FILE RUN-ARGS [--name NAME] -- RUN` in `working-directory`; RUN with shell syntax (`&&`, `|`, `>`, `cd x &&`, `$`) is `bash -c RUN`, all of it recorded; a plain RUN (`docker run …`, `spark-submit …`, a glob expanded) is run itself, so sonde sets it up. The program is named by what runs (`etl` of `python etl.py`). The program's exit status fails the job, after the steps below. sonde's own 70 (requests not written, a full disk: the run `incomplete`, its program's exit 0) is not taken for the program's: it fails the job as sonde's. |
-| Baseline | `auto`: the newest of the workflow's last 6 successful runs that kept the artifact `artifact` in a format this sonde reads (`gh run list`, `gh run download`). A failed run (program, check or build) is never a baseline. A pull request looks at push runs on its base branch; a push or a schedule at earlier runs of its own event and branch. None kept, on a pull request: its merge-base (above). None at all: a warning with why, and `--baseline auto` (held to sonde.toml's limits; with none, a first run: below), unless sonde.toml's `[check]` names a baseline. |
-| Check | `sonde check -f github`: annotations on the run, findings on the code lines that sent them. Nothing to check (`auto`, the input's or sonde.toml's `baseline`, found no baseline, and sonde.toml has no limit: `nothing-to-check`): passes with a notice, a first run. An incomplete run that would pass is unclear (exit 5): not passed, said in an annotation. Nothing to check with `baseline: none` or a run named, or another error: the step fails; the steps below still run. |
+| Baseline | `auto`: the newest of the workflow's last 6 finished runs that kept the artifact `artifact` in a format this sonde reads (`gh run list`, `gh run download`): Keep decides what is a baseline. A pull request looks at push runs on its base branch; a push or a schedule at earlier runs of its own event and branch. None kept, on a pull request: its merge-base (above). None at all: a warning with why, and `--baseline auto` (held to sonde.toml's limits; with none, a first run: below), unless sonde.toml's `[check]` names a baseline. |
+| Check | `sonde check -f github`: annotations on the run, findings on the code lines that sent them. Nothing to check (`auto`, the input's or sonde.toml's `baseline`, found no baseline, and sonde.toml has no limit: `nothing-to-check`): passes with a notice, a first run. An incomplete run that would pass, or one (or its baseline) whose every request failed, is unclear (exit 5): not passed, said in an annotation. Nothing to check with `baseline: none` or a run named, or another error: the step fails; the steps below still run. |
 | Report | `sonde share BASE RUN` in `working-directory` (`--redact` with `redact: true`): one HTML file, the comparison first, then the run. Kept as the artifact `<artifact>-report`. |
-| Keep | The run, as the artifact `<artifact>`, when the program exited 0 and sonde wrote all its requests: the next runs' baseline (the repository's artifact retention, 90 days by default; only a workflow run that succeeded is a baseline). |
+| Keep | The run, as the artifact `<artifact>`, when the program exited 0, sonde wrote all its requests and the check passed (a first run nothing held passes), or on a push failed but was not unclear (the branch as merged: a change made slower on purpose is the measure from then on, red once): the next runs' baseline (the repository's artifact retention, 90 days by default). |
 | Comment | `sonde check -f markdown` (the report's link from `SONDE_REPORT_URL`): the job's summary, and one pull-request comment found by `<!-- sonde: <artifact> -->` and edited in place: the token's own (the workflow's token: `github-actions[bot]`'s; a personal token: its user's; an app's token: a bot's), never another person's. |
-| Verdict | Fails when the program failed, else when sonde did (its 70), else when the check failed or was unclear (an incomplete run; `fail: false` keeps the job green). |
+| Verdict | Fails when the program failed, else when sonde did (its 70), else when the check failed or was unclear (an incomplete run, or every request failed; `fail: false` keeps the job green). |
 
 | Input | Default | |
 |---|---|---|
@@ -75,7 +75,7 @@ secret is written `…`, to replace (the app's Copy CI step alike).
 | `comment` | `true` | Needs `pull-requests: write`. A fork's pull request has a read-only token: no comment (a warning), the summary still has it. |
 | `redact` | `false` | Bucket and key names in the report become tokens. |
 | `fail` | `true` | |
-| `version` | the action's tag; at a branch, its own major; at a commit, its own version | `40.0.0`, `40`, `40.0` (the newest 40.0.x), `latest`, `path` ([below](#versions)). |
+| `version` | the action's tag; at a branch, its own major; at a commit, its own version | `41.0.0`, `41`, `41.0` (the newest 41.0.x), `latest`, `path` ([below](#versions)). |
 | `working-directory` | `.` | |
 | `github-token` | `github.token` | Needs `actions: read` for the baseline. |
 
@@ -83,7 +83,7 @@ Outputs: `passed` (`true`/`false`; `false` when unclear), `file` (the run's), `r
 
 ### Versions
 
-Tag `@v40` installs the newest 40.x; `@v40.0.0` that release. At a branch (`@main`): the newest release of the major
+Tag `@v41` installs the newest 41.x; `@v41.0.0` that release. At a branch (`@main`): the newest release of the major
 its `Cargo.toml` says (none released yet fails the step). At a commit (`@<40-hex sha>`): the release its `Cargo.toml`
 says. `latest` is refused at a branch or a commit.
 

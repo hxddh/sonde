@@ -85,7 +85,7 @@ enum Command {
     Runs(cmd::runs::RunsArgs),
     /// Print a recorded run: its operations, findings and figures.
     Show(cmd::record::ShowArgs),
-    /// A run against a budget or a baseline run: exit 1 when it is over, 5 when the run is incomplete (for CI).
+    /// A run against a budget or a baseline run: exit 1 when it is over, 5 when the run is incomplete, 64 when there is nothing to check (for CI).
     Check(cmd::record::CheckArgs),
     /// A run as one HTML file anyone opens in a browser.
     Share(cmd::share::ShareArgs),

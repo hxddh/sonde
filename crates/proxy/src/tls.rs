@@ -33,10 +33,26 @@ pub struct Tls {
     pub config: Arc<rustls::ServerConfig>,
     /// The authority to trust, alone (NODE_EXTRA_CA_CERTS adds it).
     pub ca: PathBuf,
-    /// The machine's roots and the authority (for variables that replace
-    /// the roots: AWS_CA_BUNDLE, SSL_CERT_FILE, REQUESTS_CA_BUNDLE).
+    /// The machine's roots, the authorities the person's own bundles name
+    /// ([`OWN_BUNDLES`]) and sonde's (for variables that replace the roots:
+    /// AWS_CA_BUNDLE, SSL_CERT_FILE, REQUESTS_CA_BUNDLE).
     pub bundle: PathBuf,
+    /// The person set NODE_EXTRA_CA_CERTS: it names the bundle, which holds
+    /// theirs, rather than sonde's authority alone.
+    node_extra: bool,
 }
+
+/// What a program is told to trust instead of the machine's roots, or as
+/// well as them: a corporate proxy's root set in one of these without
+/// SSL_CERT_FILE was replaced by `--tls` until 41.0:
+/// the bundle holds what each names (41.0).
+const OWN_BUNDLES: &[&str] = &[
+    "AWS_CA_BUNDLE",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    NODE_EXTRA,
+];
+const NODE_EXTRA: &str = "NODE_EXTRA_CA_CERTS";
 
 impl Tls {
     /// The certificate kept in `dir`, made there first if it is missing or
@@ -74,19 +90,24 @@ impl Tls {
             .map_err(|e| e.to_string())?;
         // HTTP/1.1 only: the proxy serves no other
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        let bundle = dir.join("bundle.pem");
-        write_bundle(&ca, &bundle)?;
+        let own = |k: &str| std::env::var_os(k);
+        let bundle = write_bundle(&ca, dir, &own)?;
         Ok(Tls {
             config: Arc::new(config),
             ca,
             bundle,
+            node_extra: own(NODE_EXTRA).is_some(),
         })
     }
 
     /// Variables that make a program trust the endpoint.
     pub fn env(&self) -> Vec<(String, String)> {
         let bundle = self.bundle.to_string_lossy().into_owned();
-        let ca = self.ca.to_string_lossy().into_owned();
+        let ca = if self.node_extra {
+            bundle.clone()
+        } else {
+            self.ca.to_string_lossy().into_owned()
+        };
         [
             ("AWS_CA_BUNDLE", &bundle),
             ("SSL_CERT_FILE", &bundle),
@@ -217,9 +238,15 @@ fn names_its_authority(pem: &[u8]) -> bool {
     CertificateDer::from_pem_slice(pem).is_ok_and(|der| der.windows(AKI.len()).any(|w| w == AKI))
 }
 
-/// The machine's roots (as far as they can be read) and the authority,
-/// written only when that changed (a program may be reading it).
-fn write_bundle(ca: &Path, bundle: &Path) -> Result<(), String> {
+/// The machine's roots (as far as they can be read), the certificates of
+/// the bundles the person's own variables name (`own`: [`OWN_BUNDLES`])
+/// and the authority, written only when that changed (a program may be
+/// reading it).
+fn write_bundle(
+    ca: &Path,
+    dir: &Path,
+    own: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<PathBuf, String> {
     use base64::Engine;
     let mut text = String::new();
     // in one order, each once: macOS's keychains hand them out in an order
@@ -229,6 +256,19 @@ fn write_bundle(ca: &Path, bundle: &Path) -> Result<(), String> {
         .into_iter()
         .map(|c| c.as_ref().to_vec())
         .collect();
+    for var in OWN_BUNDLES {
+        // (a bundle of ours, a run within a run: what it holds is here already)
+        let Some(path) = own(var).filter(|p| !is_bundle(dir, Path::new(p))) else {
+            continue;
+        };
+        if let Ok(pem) = std::fs::read(&path) {
+            roots.extend(
+                CertificateDer::pem_slice_iter(&pem)
+                    .flatten()
+                    .map(|c| c.as_ref().to_vec()),
+            );
+        }
+    }
     roots.sort_unstable();
     roots.dedup();
     for c in roots {
@@ -241,10 +281,41 @@ fn write_bundle(ca: &Path, bundle: &Path) -> Result<(), String> {
         text.push_str("-----END CERTIFICATE-----\n");
     }
     text.push_str(&std::fs::read_to_string(ca).map_err(|e| format!("{}: {e}", ca.display()))?);
-    if std::fs::read(bundle).is_ok_and(|b| b == text.as_bytes()) {
-        return Ok(());
+    // named by what it holds: runs at once with bundles of their own each
+    // keep theirs, never rewritten under a program that reads it (41 review)
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    let bundle = dir.join(format!("bundle-{hash:016x}.pem"));
+    if std::fs::read(&bundle).is_ok_and(|b| b == text.as_bytes()) {
+        // (in use: not one a later run clears away)
+        let _ = std::fs::File::options()
+            .append(true)
+            .open(&bundle)
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    } else {
+        write_file(&bundle, text.as_bytes(), false)?;
     }
-    write_file(bundle, text.as_bytes(), false)
+    // the bundles no run used for a week (and 40.0's `bundle.pem`) go
+    let week = std::time::Duration::from_secs(7 * 24 * 3600);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > week));
+        if p != bundle && is_bundle(dir, &p) && (old || p.ends_with("bundle.pem")) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    Ok(bundle)
+}
+
+/// Whether `p` is a bundle [`write_bundle`] wrote in `dir`.
+fn is_bundle(dir: &Path, p: &Path) -> bool {
+    p.parent() == Some(dir)
+        && p.file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("bundle"))
 }
 
 fn create_private_dir(dir: &Path) -> Result<(), String> {
@@ -333,13 +404,72 @@ mod tests {
         Tls::load_or_make(&at).unwrap();
         assert_eq!(std::fs::read(at.join("cert.pem")).unwrap(), cert);
         let env = t.env();
+        // (the bundle when this machine sets one of its own)
+        let bundle = t.bundle.to_string_lossy();
+        let node = if std::env::var_os(NODE_EXTRA).is_some() {
+            bundle.clone()
+        } else {
+            t.ca.to_string_lossy()
+        };
         assert!(
             env.iter()
-                .any(|(k, v)| k == "NODE_EXTRA_CA_CERTS" && v.ends_with("ca.pem"))
+                .any(|(k, v)| k == "NODE_EXTRA_CA_CERTS" && *v == node)
         );
         assert!(
             env.iter()
-                .any(|(k, v)| k == "AWS_CA_BUNDLE" && v.ends_with("bundle.pem"))
+                .any(|(k, v)| k == "AWS_CA_BUNDLE" && *v == bundle)
+        );
+    }
+
+    /// A corporate root the person trusts through AWS_CA_BUNDLE (or
+    /// REQUESTS_CA_BUNDLE, NODE_EXTRA_CA_CERTS) without SSL_CERT_FILE was
+    /// dropped by `--tls`: the program could reach the endpoint and none of
+    /// its other hosts. The bundle holds it (41.0).
+    #[test]
+    fn the_bundle_keeps_the_roots_the_persons_own_bundles_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let theirs = Tls::load_or_make(&dir.path().join("corporate")).unwrap();
+        let corporate = std::fs::read(&theirs.ca).unwrap();
+        let ours = Tls::load_or_make(&dir.path().join("tls")).unwrap();
+        let der = |pem: &[u8]| {
+            CertificateDer::from_pem_slice(pem)
+                .unwrap()
+                .as_ref()
+                .to_vec()
+        };
+        let held = |b: &Path| -> Vec<Vec<u8>> {
+            CertificateDer::pem_slice_iter(&std::fs::read(b).unwrap())
+                .map(|c| c.unwrap().as_ref().to_vec())
+                .collect()
+        };
+        for var in ["AWS_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"] {
+            let own = |k: &str| (k == var).then(|| theirs.ca.clone().into_os_string());
+            let bundle = write_bundle(&ours.ca, ours.ca.parent().unwrap(), &own).unwrap();
+            let certs = held(&bundle);
+            assert!(certs.contains(&der(&corporate)), "{var}");
+            assert!(
+                certs.contains(&der(&std::fs::read(&ours.ca).unwrap())),
+                "{var}"
+            );
+        }
+        // none set: sonde's authority and the machine's, not theirs
+        let plain = write_bundle(&ours.ca, ours.ca.parent().unwrap(), &|_| None).unwrap();
+        assert!(!held(&plain).contains(&der(&corporate)));
+        // each its own file: one run's never rewritten under another's
+        let own = |k: &str| (k == "AWS_CA_BUNDLE").then(|| theirs.ca.clone().into_os_string());
+        let with = write_bundle(&ours.ca, ours.ca.parent().unwrap(), &own).unwrap();
+        assert_ne!(plain, with);
+        assert!(held(&with).contains(&der(&corporate)));
+        assert!(!held(&plain).contains(&der(&corporate)));
+        // NODE_EXTRA_CA_CERTS set: it names the bundle, theirs within
+        let node = Tls {
+            node_extra: true,
+            ..Tls::load_or_make(&dir.path().join("tls")).unwrap()
+        };
+        assert!(
+            node.env()
+                .iter()
+                .any(|(k, v)| k == "NODE_EXTRA_CA_CERTS" && *v == node.bundle.to_string_lossy())
         );
     }
 
@@ -365,18 +495,27 @@ mod tests {
             let mut n: Vec<String> = std::fs::read_dir(&at)
                 .unwrap()
                 .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .map(|n| {
+                    if n.starts_with("bundle-") {
+                        "bundle".into()
+                    } else {
+                        n
+                    }
+                })
                 .collect();
             n.sort();
+            n.dedup();
             n
         };
-        assert_eq!(names(), ["bundle.pem", "ca.pem", "cert.pem", "key.pem"]);
+        assert_eq!(names(), ["bundle", "ca.pem", "cert.pem", "key.pem"]);
         // the bundle is written only when it changes
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let ino = || std::fs::metadata(at.join("bundle.pem")).unwrap().ino();
+            let t = Tls::load_or_make(&at).unwrap();
+            let ino = || std::fs::metadata(&t.bundle).unwrap().ino();
             let before = ino();
-            Tls::load_or_make(&at).unwrap();
+            assert_eq!(Tls::load_or_make(&at).unwrap().bundle, t.bundle);
             assert_eq!(ino(), before);
         }
         // a lock left by a process that died is taken once it is old
@@ -387,6 +526,6 @@ mod tests {
         drop(f);
         std::fs::remove_file(at.join("cert.pem")).unwrap();
         Tls::load_or_make(&at).unwrap();
-        assert_eq!(names(), ["bundle.pem", "ca.pem", "cert.pem", "key.pem"]);
+        assert_eq!(names(), ["bundle", "ca.pem", "cert.pem", "key.pem"]);
     }
 }

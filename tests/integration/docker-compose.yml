@@ -34,7 +34,7 @@ services:
     # Ceph 21.2 beside 20.2, the same one-node cluster on :7481: what a store a release ahead answers, its verdicts
     # held under its own name (they are not 20.2's: most single-part checksums pass on 21.2). Each keeps to its major
     # (Dependabot moves patches; a new major is added beside the last by hand, as this one was)
-    image: quay.io/ceph/ceph:v21.2.0@sha256:c9e6ed4ac3fcf67b28f38358bb9619dee4d1dfb96ddd4b9b583eee316a15f04d
+    image: quay.io/ceph/ceph:v21.2.1@sha256:b50269589f61b5c4ffa23d98b861b1584a1c300d1874599dd408b5f2a96d7244
     entrypoint: ["/demo.sh"]
     volumes: ["./ceph/demo.sh:/demo.sh:ro"]
     environment:
@@ -46,7 +46,8 @@ services:
     ports: ["7481:7480"]
     profiles: ["ceph21", "all"]
   rustfs:
-    image: rustfs/rustfs:1.0.7
+    # pinned by digest, as Ceph is: a tag pushed again would change the store under its held verdicts
+    image: rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
     environment:
       RUSTFS_ACCESS_KEY: rustfsadmin
       RUSTFS_SECRET_KEY: rustfsadmin

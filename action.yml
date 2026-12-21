@@ -40,7 +40,7 @@ inputs:
     description: Fail the step when the check fails.
     default: "true"
   version:
-    description: "The sonde to install: `40.0.0`, `40` (the newest 40.x), `40.0` (the newest 40.0.x), `latest`, or `path` (the one on PATH). Default: this action's tag (`@v40`: the newest 40.x; `@v40.0.0`: that release); at a branch or a commit, the newest release of the major its code is (`latest` is refused there)."
+    description: "The sonde to install: `41.0.0`, `41` (the newest 41.x), `41.0` (the newest 41.0.x), `latest`, or `path` (the one on PATH). Default: this action's tag (`@v41`: the newest 41.x; `@v41.0.0`: that release); at a branch or a commit, the newest release of the major its code is (`latest` is refused there)."
     default: ""
   working-directory:
     description: Where the command runs.
@@ -131,11 +131,14 @@ runs:
         path: ${{ steps.report.outputs.file }}
         overwrite: true
 
-    # (a run whose program failed is no baseline: it is in the report, and not kept, nor one
-    # sonde lost requests of (incomplete); one whose check failed is kept, and never fetched:
-    # only a run that succeeded is a baseline)
+    # (a baseline is a run whose program exited 0 and that sonde wrote whole (not lost), and
+    # whose check passed (a first run nothing held passes) or, on a push, failed: the push is
+    # the branch as merged, so a change made slower on purpose is its measure from then on,
+    # and the push says so red once. Never an unclear one (incomplete, or every request
+    # failed), nor a pull request's or a schedule's whose check failed (with `fail: false`
+    # the next pull request would be held to a regression))
     - name: Keep the run (the baseline of the pull requests that follow)
-      if: ${{ !cancelled() && steps.record.outputs.exit == '0' && steps.record.outputs.lost != 'true' }}
+      if: ${{ !cancelled() && steps.record.outputs.exit == '0' && steps.record.outputs.lost != 'true' && (steps.check.outputs.passed == 'true' || (github.event_name == 'push' && steps.check.outputs.passed == 'false' && steps.check.outputs.unclear != 'true')) }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.artifact }}

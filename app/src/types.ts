@@ -708,7 +708,8 @@ export interface Limit {
   ms: number;
   wallMs: number;
   second?: string;
-  why?: "untimed" | "nothing";
+  /** With `unknown`, why it cannot be told; with `failed`, why every request failed (41.0). */
+  why?: "untimed" | "nothing" | "unreachable" | "refused" | "keysRefused" | "noBucket" | "allFailed";
   /** The run's time by what it went to, in ms: they add up to `wallMs`. */
   parts?: Parts;
   phrases: Phrase[];
@@ -1090,6 +1091,11 @@ export interface SinceLast {
   findings: FindingChange[];
   /** Why the program's kept findings were not read or written. */
   unsaved?: string;
+  /** It sent no request: not compared. */
+  empty?: boolean;
+  /** Every request it sent failed (41.0): it did nothing, so it is not compared, and the next run is compared with
+   * the run before it. */
+  allFailed?: boolean;
 }
 
 /** A size bucket of bodies: up to `leBytes` (each twice the last; 0 is the empty body). */

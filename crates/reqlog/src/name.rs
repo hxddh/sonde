@@ -6,10 +6,11 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-/// A word records say over and over (a request's kind, its method, its
-/// bucket), held as two bytes: its text is kept once, for as long as the
-/// process runs. A run of a million requests names a few dozen kinds
-/// and buckets; a record's three names take 6 bytes, not 48. It reads as a
+/// A word records say over and over (a request's kind, its method), held
+/// as two bytes: its text is kept once, for as long as the
+/// process runs. A run of a million requests names a few dozen kinds; a
+/// record's two names take 4 bytes, not 32. (A bucket is data, not a word:
+/// a run can name any number of them, [`crate::Text`].) It reads as a
 /// `str` everywhere, and is written to a file as one.
 ///
 /// Names are for a small vocabulary: past [`Name::MAX`] different ones (or

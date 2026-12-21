@@ -14,7 +14,13 @@ pub struct Running {
     /// The program's process id: in its terminal it leads a run, and
     /// so a process group, of its own.
     pid: Option<u32>,
+    /// Which program this is, of those the app has started.
+    serial: u64,
+    /// Interrupted already (Stop pressed once): the next stop ends it.
+    pub interrupted: bool,
 }
+
+static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Running {
     pub fn write(&mut self, data: &[u8]) -> bool {
@@ -35,9 +41,34 @@ impl Running {
             .is_ok()
     }
 
+    /// Which program this is, of those the app has started.
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// Interrupts the program as Ctrl-C in its own terminal does, and as
+    /// `sonde run` does when it is interrupted: SIGINT to its whole group,
+    /// so its handlers, `finally` and `atexit` run and what they send is
+    /// recorded. Windows: Ctrl-C typed into its pseudo-console, which
+    /// sends it to every process attached. Whether it was sent.
+    pub fn interrupt(&mut self) -> bool {
+        self.interrupted = true;
+        #[cfg(unix)]
+        {
+            use rustix::process::{Pid, Signal, kill_process_group};
+            self.pid
+                .and_then(|p| Pid::from_raw(p as i32))
+                .is_some_and(|p| kill_process_group(p, Signal::INT).is_ok())
+        }
+        #[cfg(not(unix))]
+        {
+            self.write(b"\x03")
+        }
+    }
+
     /// Ends the program and every process it started in its group (a
-    /// supervisor's children, a shell's pipeline), as `sonde run` does when
-    /// it is interrupted: not its first process alone.
+    /// supervisor's children, a shell's pipeline): not its first process
+    /// alone. SIGKILL: what a trial's stop, a second Stop and Quit send.
     pub fn kill(&mut self) -> bool {
         let group = self.pid.is_some_and(kill_group);
         let killed = self.killer.kill();
@@ -152,7 +183,7 @@ pub fn spawn(
     });
     let (exit_tx, exit_rx) = oneshot::channel();
     std::thread::spawn(move || {
-        let code = child.wait().ok().map(|s| s.exit_code() as i32);
+        let code = exit_of(&mut *child);
         guard.release();
         let _ = exit_tx.send(code);
     });
@@ -164,8 +195,26 @@ pub fn spawn(
             master: pair.master,
             killer,
             pid,
+            serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
+            interrupted: false,
         },
     ))
+}
+
+/// The program's exit code as a shell gives it, and as `sonde run` keeps
+/// it: its own, or 128 and the signal that ended it (130 interrupted, 137
+/// killed, 139 a crash). portable-pty says 1 for any signal; on POSIX its
+/// child is the standard library's, which knows the signal.
+fn exit_of(child: &mut dyn portable_pty::Child) -> Option<i32> {
+    #[cfg(unix)]
+    if let Some(c) = child.as_any_mut().downcast_mut::<std::process::Child>() {
+        use std::os::unix::process::ExitStatusExt;
+        return c.wait().ok().map(|s| {
+            s.signal()
+                .map_or_else(|| s.code().unwrap_or(1), |n| 128 + n)
+        });
+    }
+    child.wait().ok().map(|s| s.exit_code() as i32)
 }
 
 /// Decodes UTF-8 arriving in pieces: a character split across two reads
@@ -243,6 +292,45 @@ mod tests {
         }
         assert!(out.contains("set [] tty"), "{out:?}");
         assert_eq!(exit.await.unwrap(), Some(0));
+    }
+
+    /// Ended by a signal: 128 and its number, as a shell and `sonde run`
+    /// say it (portable-pty: 1).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_ended_by_a_signal_exits_with_128_and_its_number() {
+        for (signal, code) in [("TERM", 143), ("KILL", 137), ("INT", 130)] {
+            let (mut rx, exit, _r) =
+                spawn(&format!("kill -{signal} $$"), None, &[], &[], 80, 24).unwrap();
+            while rx.recv().await.is_some() {}
+            assert_eq!(exit.await.unwrap(), Some(code), "{signal}");
+        }
+        let (mut rx, exit, _r) = spawn("exit 3", None, &[], &[], 80, 24).unwrap();
+        while rx.recv().await.is_some() {}
+        assert_eq!(exit.await.unwrap(), Some(3));
+    }
+
+    /// Stop's first press is Ctrl-C's: the program's handler runs (and
+    /// what it does is recorded); one that ignores it is killed after.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_interrupt_lets_the_program_clean_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = dir.path().join("cleaned");
+        let command = format!(
+            "trap 'echo cleaned > {}; exit 7' INT; echo ready; while :; do sleep 0.05; done",
+            done.display()
+        );
+        let (mut rx, exit, mut running) = spawn(&command, None, &[], &[], 80, 24).unwrap();
+        let mut out = String::new();
+        while !out.contains("ready") {
+            out.push_str(&String::from_utf8_lossy(&rx.recv().await.unwrap()));
+        }
+        assert!(running.interrupt());
+        assert!(running.interrupted);
+        while rx.recv().await.is_some() {}
+        assert_eq!(exit.await.unwrap(), Some(7), "its handler ran");
+        assert!(done.is_file());
     }
 }
 

@@ -340,6 +340,7 @@ fn changed_lines(a: &Analysis, findings: &[FindingChange], color: bool) -> Vec<S
 pub(super) fn comparable(since: &SinceLast) -> bool {
     since.failed.is_none()
         && !since.empty
+        && !since.all_failed
         && since.previous.is_some()
         && since.change.as_ref().is_some_and(|c| {
             c.same_program && c.failed.is_none() && c.requests.0 > 0 && c.requests.1 > 0
@@ -801,6 +802,10 @@ pub(super) fn since_other(
         program: ka.unwrap_or_default(),
         failed: None,
         empty: false,
+        // either run did nothing: no verdict is read (41.0)
+        all_failed: (!records.is_empty()
+            && records.iter().all(sonde_analysis::summary::is_failure))
+            || sonde_analysis::fixloop::all_failed(&other),
         incomplete: header.incomplete || hb.incomplete,
         previous: Some(
             std::path::absolute(&other)

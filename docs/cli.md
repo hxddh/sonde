@@ -58,7 +58,7 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 |---|---|
 | `-e E` | The endpoint (default: `--url`, or the only one configured). |
 | `--demo` | `-e demo`: no account, no secrets (a first run, a CI check of requests and findings). No command: [the tour](#the-tour). |
-| `-o FILE` | The run's file (default `runs/<time>-<name>.sonde`). A file there is refused (64) unless `--force`. |
+| `-o FILE` | The run's file (default `runs/<time>-<name>.sonde`). A file there is refused (64) unless `--force`; a program that failed writes over none: its run goes beside it, said. |
 | `--verdict` | Exit with the [verdict](#the-verdict), not the command's status. |
 | `--since RUN` | The run this one is compared with (a run's file, or a name in the runs folder): default the program's newest run before it in the same folder ([counts](#the-fix-loop)). `show`'s `verify` names it. Not with `--trial` or `--listen` (64). |
 | `--policy allow\|no-delete\|read-only` | What the program may do ([which applies](recording.md#what-a-recorded-program-may-do)). |
@@ -153,10 +153,12 @@ holds no logs. Nothing new: said, exit 0.
 endpoint (default: `--url`, or the only one configured) under a prefix of its own (default `replay-<time>/`)
 ([how](recording.md#replay-on-another-endpoint)).
 
-- A dry run first (exit 4); `--yes` replays, compares every answer, then removes what it wrote.
+- A dry run first (exit 4; with `-f json`, its plan); `--yes` replays, compares every answer, then removes what it
+  wrote.
 - It says what the program relies on, the store's verdict on each, and whether the program fits the store: fits,
   caveats or breaks (`fit` in JSON). Then each store's request cost.
-- Several `-e`: replayed on each at once, side by side.
+- Several `-e`: replayed on each at once, side by side; a store that failed is in `-f json`'s `stores[]` with its
+  `error`.
 - Exit 1 when the program will not run on the store as it is: the store refuses what it sends, or answers it
   otherwise. A check the store does not make (a checksum) is a caveat. Else 2 when an answer differs. 70 when a store
   could not be replayed on, or anything written remains.
@@ -402,7 +404,7 @@ writes the manual pages (`sonde.1`, one per command). Neither is in `--help`. Th
 | 2 | Only different: probes differ from AWS (none failed); replayed answers differ. |
 | 3, 5, 6 | `run --verdict`: the same; unclear; the program failed ([the verdict](#the-verdict)). 5 too: `check` of an incomplete run. |
 | 4 | Worth attention: stale uploads or no abort rule; a dry run. |
-| 64 | Usage or configuration: an unknown command or option; a value sonde cannot take (`replay --prefix /`); `run` from a script with no store. |
+| 64 | Usage or configuration: an unknown command or option; a value sonde cannot take (`replay --prefix /`); `run` from a script with no store; `check` with nothing to hold the run to (`nothing-to-check`: `sonde check RUN --init` writes a sonde.toml), or an incomplete run as a baseline or `--init`'s source. |
 | 65 | Bad data: not a run (no header, another format version, a bad line inside); a CloudTrail document cut short (said where); an import of nothing (an empty file or folder, no S3 requests). |
 | 70 | The operation failed: connection, credentials, permission; `run`'s requests not written (a full disk); probes could not run; a replay left objects; the audit log could not take a change's outcome (said); `endpoints add` or `remove` could not write `config.toml`. |
 | 77 | Refused before anything changed: an endpoint sonde protects; a `--yes` with nothing to confirm. |

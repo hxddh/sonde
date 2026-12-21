@@ -14,13 +14,13 @@ out, what it cost, and whether the program survives when the store misbehaves.
 | **Read** | Requests become operations: multipart uploads, retries, listings, the commits of Iceberg, Delta, Hudi, Paimon, SlateDB and Lance. A table per operation (count, errors, p50/p95/p99) and charts over time. |
 | **Find and fix** | Hot keys, small files, deletes one at a time, writes back with no `If-Match`, a missing key polled, HEAD before GET, throttling, orphaned files, rename-based commits, requests one after another, a checksum a store refuses — each with what fixing it saves, a fix for your SDK and the line that sent it. Run again: the run's time against its own noise, and each finding **fixed** (with the requests saved and the time predicted), **less**, **more** or **new**. |
 | **Try under faults** | `--trial` runs the program again while sonde answers 503s, lost answers, cut downloads, clock skew, stale listings… and says whether it **survived**, **degraded** or **broke**, and what to change: what did not survive is a finding, fixed once it does. |
-| **Gate CI** | `sonde check` fails a job over its budget or its baseline; the GitHub Action (`hxddh/sonde@v40`) keeps one PR comment with what changed and a link to the report ([ci](docs/ci.md)). |
+| **Gate CI** | `sonde check` fails a job over its budget or its baseline; the GitHub Action (`hxddh/sonde@v41`) keeps one PR comment with what changed and a link to the report ([ci](docs/ci.md)). |
 | **Why slow, why costly** | `show --by kind\|prefix\|size\|caller\|key` splits the table and says where the slow and costly requests are. |
 | **Compare and replay** | `show --since` another run, or `replay` a run on another store to see where answers differ. |
 | **Import** | S3 access logs, CloudTrail, HAR files and OpenTelemetry traces read the same way. |
 | **Look at stores** | Browse buckets (in the app), find incomplete uploads, run 54 compatibility probes on an endpoint (`endpoints test --probes`). Each on a built-in store too, no account needed: `-e demo`. |
 
-A desktop app (macOS, Linux, Windows), in English and Chinese, and a CLI, in English.
+A desktop app (macOS on Apple silicon, Linux, Windows), in English and Chinese, and a CLI, in English.
 
 | | |
 |---|---|
@@ -63,7 +63,7 @@ curl -fsSL https://raw.githubusercontent.com/hxddh/sonde/main/install.sh | sh   
 ```
 
 Or download from [Releases](https://github.com/hxddh/sonde/releases): terminal binaries for Linux, macOS and
-Windows; the app as `.dmg`, a Linux tarball (GTK 4) and a Windows zip. Checksums in `SHA256SUMS`.
+Windows; the app as `.dmg` (Apple silicon), a Linux tarball (GTK 4) and a Windows zip. Checksums in `SHA256SUMS`.
 One binary, needing only the C library (on Linux glibc 2.35+; on musl or older glibc, the static x86_64 build, which
 `install.sh` picks).
 

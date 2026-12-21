@@ -59,12 +59,12 @@ Production that runs elsewhere (Kubernetes, serverless) is read from its logs: [
 
 | Variable | Value |
 |---|---|
-| `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | `<data>/tls/bundle.pem`: system roots plus sonde's authority |
-| `NODE_EXTRA_CA_CERTS` | `<data>/tls/ca.pem`: sonde's authority alone |
+| `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | `<data>/tls/bundle-<hash>.pem` (named by what it holds): system roots, the roots your own `AWS_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` name, and sonde's authority |
+| `NODE_EXTRA_CA_CERTS` | `<data>/tls/ca.pem`: sonde's authority alone (the bundle, when you set one of your own) |
 
 The first run makes an authority, issues one certificate (`localhost`, `*.localhost`, `127.0.0.1`, `::1`) and
 discards the authority's key. The certificate's key is `tls/key.pem` (0600); both renew after about two years,
-by one sonde at a time (`tls/make.lock`). `bundle.pem` is rewritten only when it changes. HTTP/1.1 only.
+by one sonde at a time (`tls/make.lock`). A bundle is never rewritten: runs at once with bundles of their own each keep theirs; one no run used for a week goes. HTTP/1.1 only.
 
 ### Spark, Flink, Trino and Hadoop s3a
 

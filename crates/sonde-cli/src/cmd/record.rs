@@ -299,7 +299,7 @@ pub(super) fn follow(log: &RequestLog, to_stderr: bool) -> tokio::task::JoinHand
 
 pub(super) fn paint(s: &str, code: &str, color: bool) -> String {
     if color {
-        format!("\x1b[{code}m{s}\x1b[0m")
+        sonde_fmt::colour(code, s)
     } else {
         s.to_string()
     }
@@ -727,34 +727,27 @@ pub(super) fn print_summary_of(
     if says == Says::Head {
         return;
     }
-    // every request failed: why, in place of what limits it, as the app's
-    // head says it (40.0: "limited by your program's own work" of a store
-    // never reached); the store never reached is said above
-    let failed = a.limit.as_ref().and_then(|l| l.failed());
-    let unreached = a
-        .unreachable
-        .as_ref()
-        .is_some_and(|u| u.key == "unreachable");
-    if let Some(f) = failed.as_ref().filter(|_| !unreached) {
-        let why = sonde_analysis::phrase::en(f);
-        let why = why.trim_start_matches([' ', '·']);
-        say(format!("  {}", paint(why, "33", color)));
-    }
     // what limits it, first: the one thing most of its time went to (a run
-    // timed to the second says why it cannot tell on its time line, below)
+    // timed to the second says why it cannot tell on its time line, below);
+    // every request failed, why in its place (a store never reached is
+    // said above)
     if let Some(l) = a
         .limit
         .as_ref()
-        .filter(|l| l.why != Some("untimed") && failed.is_none() && !unreached)
+        .filter(|l| !matches!(l.why, Some("untimed" | "unreachable")))
     {
-        // (the demo store's caveat goes with the time line, or here without it)
-        let caveat = match (&a.time, time) {
-            (Some(t), None) if t.indicative => {
-                sonde_analysis::phrase::p("time.indicative", &[]).en()
-            }
-            _ => String::new(),
-        };
-        say(format!("  {}{caveat}", paint(&l.text, "1", color)));
+        if l.kind == "failed" && l.why.is_some() {
+            say(format!("  {}", paint(&l.text, "33", color)));
+        } else {
+            // (the demo store's caveat goes with the time line, or here without it)
+            let caveat = match (&a.time, time) {
+                (Some(t), None) if t.indicative => {
+                    sonde_analysis::phrase::p("time.indicative", &[]).en()
+                }
+                _ => String::new(),
+            };
+            say(format!("  {}{caveat}", paint(&l.text, "1", color)));
+        }
     }
     // a run again, against the program's run before: what changed
     let changes = (says == Says::Changes)
@@ -1070,6 +1063,17 @@ pub(super) fn load_project(explicit: Option<&PathBuf>) -> anyhow::Result<Project
     let Some(path) = found else {
         return Ok(Project::default());
     };
+    // a file named that is not there: said so, with the next step (40.0:
+    // the os error, and "`sonde help <command>` lists its flags")
+    if explicit.is_some() && !path.exists() {
+        return Err(super::usage_hint(
+            format!("--config {}: no such file", path.display()),
+            format!(
+                "give the path of a sonde.toml; `sonde check RUN --init --config {}` writes one",
+                path.display()
+            ),
+        ));
+    }
     sonde_analysis::project::read(&path).map_err(super::usage)
 }
 

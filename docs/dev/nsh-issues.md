@@ -1,6 +1,6 @@
 # Native Shell issues found by sonde
 
-Drafts for `longbridge/nsh`, last checked at `v0.10.0` (`138a434`, sonde's pin since 40.0): those below still stand (the
+Drafts for `longbridge/nsh`, last checked at `v0.10.1` (`b799cb0`, sonde's pin since 41.0): those below still stand (the
 macOS backdrop one waits on CI's macOS pictures: 0.10 sets the application's appearance too, #5270). 0.10.0 resolved
 three more, gone from here: GTK reports a window's own size as it opens (#5552: `laidOutAtOwnSize` went, D-560), Linux's
 menu shortcuts reach the app's own windows (#6009: the keys bound by hand are Windows' alone, D-556), and the file
