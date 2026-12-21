@@ -115,6 +115,8 @@ split_words() {
             '*' | '?' | '[') g=1 && GLOB=1 ;;
             '{') SHELL_WORDS=1 ;;
             '~') [ "$have" = 1 ] || SHELL_WORDS=1 ;;
+            # a comment (`python etl.py  # nightly`): bash's to leave out
+            '#') [ "$have" = 1 ] || SHELL_WORDS=1 ;;
           esac
           w+="$c" && p+="$c" && have=1
           ;;
