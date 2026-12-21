@@ -6,7 +6,9 @@
 //!   header list stay (they are what one diagnoses);
 //! - `x-amz-security-token`, `x-amz-s3session-token` (S3 Express), the
 //!   SSE-C key headers, `Cookie`, `Proxy-Authorization`,
-//!   `x-amz-copy-source-server-side-encryption-customer-key`;
+//!   `x-amz-copy-source-server-side-encryption-customer-key`, and any
+//!   header whose name says it holds a credential (`X-Api-Key`,
+//!   `X-Auth-Token`, `*secret*`, `*password*`, `*cookie*`: 41.0);
 //! - presign query parameters: `X-Amz-Signature`, `X-Amz-Security-Token`,
 //!   `X-Amz-Credential` (its key id), SigV2's `Signature` and `AWSAccessKeyId`;
 //! - the same names when they appear inside text, in any case, and what an
@@ -51,13 +53,44 @@ pub fn mask_key_id(id: &str) -> String {
     format!("{head}…{tail}")
 }
 
+/// What a header's name holds when its value is a credential of some
+/// service other than S3's (a gateway's key, an app's token, a session's
+/// cookie): a HAR of a browser app or a gateway in front of a store carries
+/// them (41.0, D-4). Matched anywhere in the name, in any case.
+const SECRET_IN_NAME: &[&str] = &[
+    "api-key",
+    "api_key",
+    "apikey",
+    "access-key",
+    "private-key",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "cookie",
+    "authorization",
+    "credential",
+    "session-id",
+    "subscription-key",
+    "x-auth",
+];
+
+/// Whether a header's value is a secret, whole: the S3 headers that carry
+/// one ([`SECRET_HEADERS`]), and any whose name says it holds a credential
+/// ([`SECRET_IN_NAME`]). `Authorization` itself is redacted in part
+/// ([`redact_authorization`]).
+fn secret_header(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    SECRET_HEADERS.contains(&lower.as_str())
+        || (lower != "authorization" && SECRET_IN_NAME.iter().any(|s| lower.contains(s)))
+}
+
 /// Redacts one header value given its name.
 pub fn redact_header(name: &str, value: &str) -> String {
-    let lower = name.to_ascii_lowercase();
-    if lower == "authorization" {
+    if name.eq_ignore_ascii_case("authorization") {
         return redact_authorization(value);
     }
-    if SECRET_HEADERS.contains(&lower.as_str()) {
+    if secret_header(name) {
         return MASK.to_string();
     }
     value.to_string()
@@ -70,7 +103,7 @@ pub fn header_is_redacted(name: &str, value: &str) -> bool {
         // a mask somewhere in it is no proof the signature is gone
         return redact_authorization(value) == value;
     }
-    !SECRET_HEADERS.iter().any(|h| name.eq_ignore_ascii_case(h)) || value == MASK
+    value == MASK || !secret_header(name)
 }
 
 /// Whether [`redact_query_value`] would leave the value as it is.
@@ -618,6 +651,41 @@ mod tests {
             redact_header("x-amz-date", "20130524T000000Z"),
             "20130524T000000Z"
         );
+        // any service's credential, by what its name says (41.0, D-4)
+        for h in [
+            "X-Api-Key",
+            "x-goog-api-key",
+            "Ocp-Apim-Subscription-Key",
+            "X-Auth-Token",
+            "x-csrf-token",
+            "X-Amzn-Remapped-Authorization",
+            "x-client-secret",
+            "x-db-password",
+            "Set-Cookie2",
+            "x-session-id",
+            "X-Upstream-Credentials",
+        ] {
+            assert_eq!(redact_header(h, "secretvalue"), MASK, "{h}");
+            assert!(!header_is_redacted(h, "secretvalue"), "{h}");
+            assert!(header_is_redacted(h, MASK), "{h}");
+        }
+        // what an analysis reads, and the ids of a key no one can use, stay
+        for (h, v) in [
+            (
+                "x-amz-server-side-encryption-aws-kms-key-id",
+                "arn:aws:kms:k",
+            ),
+            ("x-amz-server-side-encryption-customer-key-MD5", "md5"),
+            ("user-agent", "Boto3/1.45"),
+            ("amz-sdk-invocation-id", "1-2"),
+            ("x-amz-copy-source", "b/k"),
+            ("range", "bytes=0-9"),
+            ("x-amz-storage-class", "STANDARD"),
+            ("content-md5", "abc"),
+        ] {
+            assert_eq!(redact_header(h, v), v, "{h}");
+            assert!(header_is_redacted(h, v), "{h}");
+        }
     }
 
     #[test]

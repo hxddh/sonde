@@ -19,6 +19,11 @@ const SECRETS: &[&str] = &[
     "deadbeefsignature",
     "sigv2secret",
     "c3NlLWMta2V5",
+    // any service's credential, by its header's name (41.0, D-4)
+    "APIKEYSECRET",
+    "HDRTOKENSECRET",
+    "COOKIESECRET",
+    "CLIENTSECRET",
 ];
 
 /// The text of a run's file, gzipped or not.
@@ -120,12 +125,18 @@ fn an_imported_har_is_redacted_as_a_recording_is() {
             "headers": [
                 {"name": "x-amz-date", "value": "20261109T100000Z"},
                 {"name": "x-amz-s3session-token", "value": "EXPRESSTOKEN"},
+                {"name": "X-Api-Key", "value": "APIKEYSECRET"},
+                {"name": "X-Auth-Token", "value": "HDRTOKENSECRET"},
+                {"name": "x-client-secret", "value": "CLIENTSECRET"},
             ],
         },
         "response": {
             "status": 403,
             "statusText": "Forbidden",
-            "headers": [{"name": "x-amz-request-id", "value": "R1"}],
+            "headers": [
+                {"name": "x-amz-request-id", "value": "R1"},
+                {"name": "Set-Cookie", "value": "sid=COOKIESECRET"},
+            ],
             "content": {"text": MISMATCH},
         },
     }]}})
