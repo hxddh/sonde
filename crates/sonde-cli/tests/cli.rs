@@ -6541,3 +6541,51 @@ fn check_help_names_its_exit_codes() {
         assert!(head.contains(code), "{head}");
     }
 }
+
+/// 40.0's `bucket uploads -f json` of a prefix with none said its costs
+/// `-0.0` (an empty sum of f64).
+#[test]
+fn no_upload_costs_no_negative_zero() {
+    let t = tempfile::tempdir().unwrap();
+    let o = sonde(
+        t.path(),
+        &[
+            "bucket", "uploads", "-e", "demo", "-b", "demo", "-p", "nothing/", "-f", "json",
+        ],
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&o.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}{}", stdout(&o), stderr(&o)));
+    for k in ["costPerMonth", "costSoFar"] {
+        let v = doc[k].as_f64().unwrap();
+        assert!(v == 0.0 && v.is_sign_positive(), "{k}: {doc}");
+    }
+    assert!(!stdout(&o).contains("-0.0"), "{}", stdout(&o));
+}
+
+/// 40.0's `check --config` of a file not there said the os error and
+/// "`sonde help <command>` lists its flags": the hint names the problem.
+#[test]
+fn a_config_not_there_is_said_with_its_next_step() {
+    let t = tempfile::tempdir().unwrap();
+    let o = sonde(
+        t.path(),
+        &["check", "--config", "nosuch.toml", "-f", "json"],
+    );
+    assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
+    let doc: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let e = &doc["error"];
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("nosuch.toml: no such file"),
+        "{doc}"
+    );
+    assert!(
+        e["hint"]
+            .as_str()
+            .unwrap()
+            .contains("--init --config nosuch.toml"),
+        "{doc}"
+    );
+}

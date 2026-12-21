@@ -1070,6 +1070,17 @@ pub(super) fn load_project(explicit: Option<&PathBuf>) -> anyhow::Result<Project
     let Some(path) = found else {
         return Ok(Project::default());
     };
+    // a file named that is not there: said so, with the next step (40.0:
+    // the os error, and "`sonde help <command>` lists its flags")
+    if explicit.is_some() && !path.exists() {
+        return Err(super::usage_hint(
+            format!("--config {}: no such file", path.display()),
+            format!(
+                "give the path of a sonde.toml; `sonde check RUN --init --config {}` writes one",
+                path.display()
+            ),
+        ));
+    }
     sonde_analysis::project::read(&path).map_err(super::usage)
 }
 
