@@ -228,7 +228,7 @@ mod tests {
         );
         assert_eq!(
             hard[0].about,
-            "503 SlowDown on each request's first 3 attempts"
+            "503 SlowDown on each distinct request's first 3 attempts"
         );
         assert_eq!(hard[1].rules[0].times, 1);
         for (spec, says) in [

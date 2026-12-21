@@ -283,12 +283,12 @@ pub fn scenarios() -> Vec<Scenario> {
     vec![
         s(
             "slowdown",
-            "503 SlowDown on each request's first attempt",
+            "503 SlowDown on each distinct request's first attempt",
             vec![rule(&[], status(503, "SlowDown"), 1)],
         ),
         s(
             "error",
-            "500 InternalError on each request's first attempt",
+            "500 InternalError on each distinct request's first attempt",
             vec![rule(&[], status(500, "InternalError"), 1)],
         ),
         s(
@@ -320,7 +320,7 @@ pub fn scenarios() -> Vec<Scenario> {
         ),
         s(
             "skew",
-            "403 RequestTimeTooSkewed on each request's first attempt",
+            "403 RequestTimeTooSkewed on each distinct request's first attempt",
             vec![rule(&[], status(403, "RequestTimeTooSkewed"), 1)],
         ),
         s(
@@ -1083,7 +1083,7 @@ mod tests {
         assert_eq!(hard.rules[0].times, 3);
         assert_eq!(
             hard.about,
-            "500 InternalError on each request's first 3 attempts"
+            "500 InternalError on each distinct request's first 3 attempts"
         );
         assert_eq!(pressed(&hard), Some(3));
         assert_eq!(scenario_asked("nope").unwrap(), None);
