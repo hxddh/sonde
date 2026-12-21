@@ -108,6 +108,7 @@
  "common.edit": "编辑",
  "common.scan": "扫描",
  "common.copied": "已复制",
+ "common.copyFailed": "无法复制",
  "common.copy": "复制",
  "common.loading": "加载中…",
  "common.back": "返回",

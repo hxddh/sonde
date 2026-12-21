@@ -4,7 +4,7 @@
 // and how output and operations line up. The app and the web viewer
 // (sonde share) both draw with these.
 
-import { Clipboard, computed, effect, type JSX, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
+import { computed, effect, type JSX, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
 import { DataTable, type DataTableRef, type DataTableSort, TextView, type TextViewDocument } from "nsh/base";
 import { change, clock, count, date, duration, factor, middle, percent, shortKeys, transfer } from "../format";
 import { lang, t } from "../i18n";
@@ -14,7 +14,7 @@ import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signa
 import type { Operations } from "../operations";
 import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, ModelRange, Observation, RecordSummary, RunChange, RunView, SinceLast } from "../types";
 import { Icon } from "./icon";
-import { titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, Pressable, ROW, tableFace, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
+import { copyText, titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, Pressable, ROW, tableFace, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
 import { rememberedSize } from "./sizes";
 
 import { commandLine, exactText, ranCommand } from "../command";
@@ -413,7 +413,7 @@ function SettingPanel(props: { s: EngineSetting; onOpenCode?: (place: string) =>
     <View testID="fix-setting" class="gap-1">
       <View class="flex-row flex-wrap items-center gap-2">
         <Strong class="min-w-0 flex-1">{t("fix.setting", { engine: props.s.engine })}</Strong>
-        <Button small variant="outline" icon="copy" label={t("fix.copySetting")} onPress={() => void Clipboard.writeText(settingLine(props.s)).catch(() => {})} testID="fix-setting-copy" />
+        <Button small variant="outline" icon="copy" label={t("fix.copySetting")} onPress={() => copyText(settingLine(props.s))} testID="fix-setting-copy" />
       </View>
       <KeyValue mono rows={[[t("fix.settingKey"), props.s.key], [t("fix.settingValue"), props.s.value], ...(props.s.where ? [[t("fix.settingWhere"), props.s.where] as [string, string]] : [])]} />
       <If when={props.s.where} else={<Text class={TEXT.meta}>{t("fix.settingUnset", { engine: props.s.engine })}</Text>}>
@@ -580,7 +580,7 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
               <If when={fixes().length > 1}>
                 <Choice inline testID="fix-sdk" value={f().sdk} items={fixes().map((x) => ({ value: x.sdk, title: fixTitle(x) }))} onChange={(v) => chosen.set({ id: props.diagnosis.id, sdk: v as Sdk })} />
               </If>
-              <Button small variant="ghost" icon="copy" label={t("fix.copy")} onPress={() => void Clipboard.writeText(sample(f().code)).catch(() => {})} testID="fix-copy" />
+              <Button small variant="ghost" icon="copy" label={t("fix.copy")} onPress={() => copyText(sample(f().code))} testID="fix-copy" />
             </View>
             {/* highlighted; a line too long wraps, so nothing of it is cut at the inspector's edge (a sideways scroll
                 had no indicator where the system hides them: Windows, GNOME) */}

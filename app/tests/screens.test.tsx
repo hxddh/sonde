@@ -598,6 +598,9 @@ test("a finding an engine's setting acts on shows the setting first: what, to wh
   expect(app.shows("id:fix-setting-copy")).toBe(true);
   // one fix: no SDK to choose
   expect(app.shows("id:fix-sdk")).toBe(false);
+  // copied, and said so, as every copy is (40.0: silent)
+  await app.press("id:fix-setting-copy");
+  await app.waitFor("text:Copied", { timeout: 5000 });
 });
 
 test("a run's plan: a diagnosis a line with the time it saves, its other findings once chosen, its fix in the inspector for the program's own SDK", async () => {

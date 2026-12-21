@@ -108,6 +108,7 @@
  "common.edit": "Edit",
  "common.scan": "Scan",
  "common.copied": "Copied",
+ "common.copyFailed": "Could not copy",
  "common.copy": "Copy",
  "common.loading": "Loading…",
  "common.back": "Back",
