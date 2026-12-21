@@ -153,10 +153,12 @@ holds no logs. Nothing new: said, exit 0.
 endpoint (default: `--url`, or the only one configured) under a prefix of its own (default `replay-<time>/`)
 ([how](recording.md#replay-on-another-endpoint)).
 
-- A dry run first (exit 4); `--yes` replays, compares every answer, then removes what it wrote.
+- A dry run first (exit 4; with `-f json`, its plan); `--yes` replays, compares every answer, then removes what it
+  wrote.
 - It says what the program relies on, the store's verdict on each, and whether the program fits the store: fits,
   caveats or breaks (`fit` in JSON). Then each store's request cost.
-- Several `-e`: replayed on each at once, side by side.
+- Several `-e`: replayed on each at once, side by side; a store that failed is in `-f json`'s `stores[]` with its
+  `error`.
 - Exit 1 when the program will not run on the store as it is: the store refuses what it sends, or answers it
   otherwise. A check the store does not make (a checksum) is a caveat. Else 2 when an answer differs. 70 when a store
   could not be replayed on, or anything written remains.

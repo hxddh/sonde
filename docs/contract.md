@@ -28,6 +28,7 @@ schema, and every property a schema names is in an output or listed there with w
 | `sonde runs -f json` | [runs](schemas/runs.schema.json) |
 | `sonde replay RUN -e E -f json` | [replay](schemas/replay.schema.json) |
 | `sonde replay RUN -e A -e B … -f json` | [replay-stores](schemas/replay-stores.schema.json) |
+| `sonde replay RUN -e E … -f json` without `--yes` (the dry run, exit 4) | [replay-plan](schemas/replay-plan.schema.json) |
 | `sonde endpoints list -f json` | [endpoints-list](schemas/endpoints-list.schema.json) |
 | `sonde endpoints test -f json` | [endpoints-test](schemas/endpoints-test.schema.json) |
 | `sonde endpoints test --probes B -f json` | [endpoints-probes](schemas/endpoints-probes.schema.json) |
@@ -144,6 +145,9 @@ Within a major:
   - A trial's read made several times whose call the SDK gave up on (numbered attempts ending in error, fewer answers
     than the clean run) is given up, the scenario `degraded`, not `survived`; the SDK's own next attempt is a retry,
     not read again later.
+- **41.0**:
+  - `replay -e A -e B -f json`: a store that could not be replayed on is in `stores[]` with its `error` (`code`
+    `failed`) and no `run`, `comparison`, `latency` or `relies`; 40.0 left it out. Only `endpoint` is always there.
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

@@ -2349,6 +2349,48 @@ async fn every_json_output_is_as_its_schema_says() {
         .await,
     );
 
+    // a dry run: its plan, on stdout too (41.0: nothing)
+    let plan = b
+        .json(
+            &["replay", s, "-e", "a", "-e", "b", "--bucket", "demo=data", "-f", "json"],
+            4,
+        )
+        .await;
+    assert_eq!(plan["endpoints"], serde_json::json!(["a", "b"]), "{plan}");
+    holds("replay-plan", &plan);
+    holds(
+        "replay-plan",
+        &b.json(&["replay", s, "-e", "a", "--bucket", "demo=data", "-f", "json"], 4)
+            .await,
+    );
+    // a store that refuses the replay: named with its error beside the one
+    // that answered, and the replay a failure (41.0: left out of the JSON)
+    let one_failed = b
+        .json(
+            &[
+                "replay",
+                s,
+                "-e",
+                "a",
+                "-e",
+                "x",
+                "--bucket",
+                "demo=data",
+                "--yes",
+                "-f",
+                "json",
+            ],
+            70,
+        )
+        .await;
+    let stores = one_failed["stores"].as_array().unwrap();
+    assert_eq!(stores.len(), 2, "{one_failed}");
+    assert!(stores[0]["error"].is_null(), "{one_failed}");
+    assert_eq!(stores[1]["endpoint"], "x", "{one_failed}");
+    assert_eq!(stores[1]["error"]["code"], "failed", "{one_failed}");
+    assert!(stores[1]["comparison"].is_null(), "{one_failed}");
+    holds("replay-stores", &one_failed);
+
     // a read the program's store failed and this one answers: an answer
     // that differs; and a create only if the key is not there
     // (`If-None-Match: *`): what the program relies on, probed on the store
@@ -2624,6 +2666,7 @@ const CHECKED: &[&str] = &[
     "runs",
     "replay",
     "replay-stores",
+    "replay-plan",
     "endpoints-list",
     "endpoints-test",
     "endpoints-probes",

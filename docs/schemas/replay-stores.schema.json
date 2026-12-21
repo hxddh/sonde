@@ -38,15 +38,16 @@
           },
           "fit": {
             "$ref": "#/$defs/fit"
+          },
+          "error": {
+            "$ref": "error.schema.json#/$defs/error",
+            "description": "Why the store failed the replay (`code` `failed`): it could not be replayed on (no `run`, `comparison`, `latency` or `relies` then), or what was written there remains. The command exits 70."
           }
         },
         "required": [
-          "endpoint",
-          "run",
-          "comparison",
-          "latency",
-          "relies"
-        ]
+          "endpoint"
+        ],
+        "description": "One store asked for (`-e`), in the order asked: its answers, or, when it could not be replayed on, `error` alone (41.0: left out). `error` with answers: what the replay wrote there could not all be removed."
       }
     },
     "cost": {
