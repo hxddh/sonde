@@ -948,8 +948,8 @@ test("one function writes a duration, and a scenario has words", async () => {
   const { scenarioLabel } = await import("../src/ui/history");
   const { scenarioAbout } = await import("../src/trials");
   // how hard the two that can be pressed harder press, said where it is more than once
-  expect(scenarioAbout("slowdown", "x")).toBe("503 SlowDown on each request's first attempt");
-  expect(scenarioAbout("slowdown", "x", false, 3)).toBe("503 SlowDown on each request's first 3 attempts");
+  expect(scenarioAbout("slowdown", "x")).toBe("503 SlowDown on each distinct request's first attempt");
+  expect(scenarioAbout("slowdown", "x", false, 3)).toBe("503 SlowDown on each distinct request's first 3 attempts");
   expect(scenarioAbout("cut-body", "x", false, 3)).toBe("Each download's first answer stops half way through its body");
   expect(scenarioAbout("slowdown", "the project's own", true, 3)).toBe("the project's own");
   expect(scenarioLabel("slowdown")).toBe("The store asks to slow down");
