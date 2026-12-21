@@ -441,7 +441,7 @@ impl Read<'_> {
                 .take(MAX_LIST_ITEMS)
                 .take_while(|h| {
                     let size = cut(&h.name).len() + cut(&h.value).len();
-                    room = room.checked_sub(size).unwrap_or(0);
+                    room = room.saturating_sub(size);
                     room > 0
                 })
                 .map(|h| Header::new(cut(&h.name), cut(&h.value)))
@@ -459,7 +459,7 @@ impl Read<'_> {
             .query
             .iter()
             .take_while(|(k, v)| {
-                room = room.checked_sub(k.len() + v.len()).unwrap_or(0);
+                room = room.saturating_sub(k.len() + v.len());
                 room > 0
             })
             .count();
