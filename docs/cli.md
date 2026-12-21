@@ -404,7 +404,7 @@ writes the manual pages (`sonde.1`, one per command). Neither is in `--help`. Th
 | 2 | Only different: probes differ from AWS (none failed); replayed answers differ. |
 | 3, 5, 6 | `run --verdict`: the same; unclear; the program failed ([the verdict](#the-verdict)). 5 too: `check` of an incomplete run. |
 | 4 | Worth attention: stale uploads or no abort rule; a dry run. |
-| 64 | Usage or configuration: an unknown command or option; a value sonde cannot take (`replay --prefix /`); `run` from a script with no store. |
+| 64 | Usage or configuration: an unknown command or option; a value sonde cannot take (`replay --prefix /`); `run` from a script with no store; `check` with nothing to hold the run to (`nothing-to-check`: `sonde check RUN --init` writes a sonde.toml), or an incomplete run as a baseline or `--init`'s source. |
 | 65 | Bad data: not a run (no header, another format version, a bad line inside); a CloudTrail document cut short (said where); an import of nothing (an empty file or folder, no S3 requests). |
 | 70 | The operation failed: connection, credentials, permission; `run`'s requests not written (a full disk); probes could not run; a replay left objects; the audit log could not take a change's outcome (said); `endpoints add` or `remove` could not write `config.toml`. |
 | 77 | Refused before anything changed: an endpoint sonde protects; a `--yes` with nothing to confirm. |

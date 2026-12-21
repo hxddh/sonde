@@ -6528,3 +6528,16 @@ fn a_failed_program_writes_over_no_run_with_force() {
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert_ne!(std::fs::read(&out).unwrap(), kept);
 }
+
+/// `check --help` names every code CI meets: 64 (`nothing-to-check`) is a
+/// first run's (40.0 said 1 and 5 alone).
+#[test]
+fn check_help_names_its_exit_codes() {
+    let t = tempfile::tempdir().unwrap();
+    let o = sonde(t.path(), &["check", "--help"]);
+    assert_eq!(o.status.code(), Some(0));
+    let head = stdout(&o).lines().next().unwrap_or_default().to_string();
+    for code in ["exit 1", "5 when", "64 when"] {
+        assert!(head.contains(code), "{head}");
+    }
+}
