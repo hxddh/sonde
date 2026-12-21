@@ -2,6 +2,134 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [41.0.0] - 2026-12-21
+
+Verdicts that hold when the store fails, loops that run where they are pasted, an app that stops a program as a
+terminal does, and files from elsewhere that cannot hurt. A run whose every request failed is said to have failed, in
+every output, and is never "better"; an SDK's backoff is the throttle's time, not the program's; a pool once judged no
+help is offered again when a larger one is faster. No new command, flag or setting. A major for what the JSON says of
+a failed run, a failed replay and a trial's backoff ([contract](docs/contract.md#breaks)).
+
+### Changed
+
+What breaks, and why this is a major:
+
+- **A run whose every request failed** (lookups that found nothing aside) has `limit.kind` `failed`, with `limit.why`
+  (`unreachable`, `refused`, `keysRefused`, `noBucket`, `allFailed`) and why in its text, decided once in the analysis:
+  `-f json`, `--all`, the CLI's head and the app read the same. 40.0's JSON said `program` ("limited by your
+  program's own work: 99%"). `limit.why` is in every `show -f json`, not only with `--all`.
+- **`run --verdict` and `since.verdict` of a run whose every request failed are `unclear` (5)**, with
+  `since.allFailed` and why, never `better` or `same`: a program that caught its errors read `better` (exit 0) once its
+  store went away. Such a run is never the run before a later one, nor in its program's noise band.
+- **An SDK's wait between the attempts of one call** (backoff after a 503 or a 500) is `limit.parts.throttledMs` or
+  `failedMs`, not `programMs`, and the time line says "the SDK waited …" (`time.backoffMs`): a run backing off from
+  SlowDown is "limited by throttling", not "by your program's own work: 100%".
+- **`replay -e A -e B -f json`**: a store that could not be replayed on is in `stores[]` with its `error` and no
+  `run`, `comparison`, `latency` or `relies`; 40.0 left it out while exiting 70. Only `endpoint` is always there.
+
+Also:
+
+- **A larger pool is offered again**: a run held to "a larger pool will not help" is offered one once a run with a
+  quarter more requests at once is faster by a tenth; two runs whose request counts differ by more than a tenth are
+  never "no faster: the store is the limit" by their times (`poolBefore.requests`).
+- **The app's Stop interrupts the program as Ctrl-C does** (SIGINT to its process group, as `sonde run`), so its
+  handlers, `finally` and `atexit` run and the requests they send are recorded; still running 3 seconds later, or
+  Stop pressed again, it is killed. Windows: Ctrl-C is typed into its console first. Quit and a trial's stop still
+  kill at once. A program ended by a signal keeps exit 128 + the signal (130, 137, 139, 143), as the CLI keeps it
+  (40.0: 1).
+- **The Action keeps a run as the next runs' baseline only when its check passed**: with `fail: false` a regressed
+  push became main's baseline.
+- **A trial's `next:` line is its `verify` command** (sonde by its path, the store, `-o … --force`, `--data-dir`);
+  `verify` and `verifyArgv` run in `run.cwd`, as agents.md says.
+- **`--tls`**: the bundle given to the program also holds the roots your own `AWS_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`,
+  `CURL_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` name: a company's root set there was replaced.
+- **Redaction masks any header whose name says it holds a credential** (`X-Api-Key`, `X-Auth-Token`, `*token*`,
+  `*secret*`, `*password*`, `*cookie*`, …), in recordings and imports alike; before, only S3's own.
+- **A run's bucket is its own text**, not a word of a process-wide table: a record is 112 bytes (96), an operation 104
+  (88); a million requests read in 389 of their 400 MiB.
+- Exit codes are in one table (cli.md's), linked from agents.md and SKILL.md; `check --help` names 64; llms.txt says
+  `-e demo` and "unclear". The fault scenarios say "each distinct request's first attempt", as they behave.
+- Durations use one minus sign at every size; a percentage from 9.95 to 10 is `10%`, never `10.0%`.
+- Chinese: a trial is 试验 everywhere (试运行 is a dry run alone), the clean run 正常运行; why requests had no answer
+  is said in Chinese.
+- Native Shell 0.10.1 (no API change). Ceph v21.2.1 and RustFS 1.1.0 in integration, both by digest; tokio 1.55,
+  quick-xml 0.43; boto3 1.45.5, the JavaScript SDK 3.1194.0, Go's S3 v1.119.2.
+
+### Added
+
+- A trial's finding names every line of the program that sent a request it gave up on, with a count each (`callers`);
+  40.0 named the first.
+- `replay -f json`'s dry run (exit 4) writes its plan ([replay-plan](docs/schemas/replay-plan.schema.json)); 40.0
+  wrote nothing.
+- Fuzzing: an OTLP seed, and a `proxy_admit` target over what the proxy checks of a request before signing it again.
+
+### Removed
+
+- The app's own copy of command scrubbing (about 290 lines of TypeScript): the app asks Rust's, so the two can no
+  longer disagree (D-437 overturned).
+
+### Fixed
+
+- **A small `.sonde` from elsewhere could take gigabytes** (a 10 MB file held 2.4 GB in `show`, `share` and the app):
+  every reading keeps each field to what sonde writes (an error body 64 KiB, …), and the app keeps a run lean by the
+  text it holds, not its compressed size.
+- **Colour or conceal sequences in a key, bucket or error code reached the terminal** in `show`'s tables and
+  `--requests`: only sonde's own colours pass, each marked afresh per process; the rest is written out (`\e[8m`).
+- **Past 65,533 buckets, new ones read `…`** (in the app, in every run opened after, until restart).
+- **A store's `SignatureDoesNotMatch`, forwarded to the program, echoed the endpoint's real access key id**: the program
+  is told the run's key id.
+- **While a run was recorded with an operation open, the app's window stopped half a second each second** on a large
+  run: it is answered from the analysis the view was built from. A finding chosen then is held by its id, not its
+  place; Stop pressed while a program was still starting opens its run on its operations.
+- `check --init` of an incomplete run is refused (64), as `--set-baseline` is: it wrote a budget the run itself
+  failed. `check`'s "over the baseline since" counts only runs of the same folder and store.
+- `run -o FILE --force` of a program that failed writes beside the file, said, not over the run before.
+- `sonde import <folder>` hung on a FIFO: it reads regular files only, and says what it passed over.
+- `obs.nearranges` with overlapping ranges counts the bytes read twice as saved; it predicted none.
+- The Time pane's "Did requests slow down?" says the run's own median, the heat map's.
+- Every copy in the app (and the shared page) says "Copied", or that it failed.
+- The Action's `run:` with a trailing `# comment` passed `#` and its words to the program.
+- `bucket uploads -f json` wrote `-0.0` costs; `check --config FILE` naming no file says so and how to write one; the
+  Windows "Not signed" notice lost its path's backslashes; README says the macOS app is for Apple silicon.
+
+### 中文
+
+存储出故障时依然成立的结论、粘贴到哪里都能运行的闭环、像终端一样停止程序的应用，以及伤不到人的外来文件。所有请求都失败的运行
+在每种输出里都说失败，永远不会是「更好」；SDK 的退避算作限流时间，而不是程序的；曾被判断无济于事的连接池，在更大连接池更快
+时会再次被建议。没有新命令、新参数或新设置。这是一个大版本，因为 JSON 对失败运行、失败回放和试验退避的说法变了
+（[契约](docs/contract.md#breaks)）。
+
+- 变更（不兼容）：所有请求都失败的运行（查无对象的查找除外）`limit.kind` 为 `failed`，`limit.why` 说明原因（`unreachable`、
+  `refused`、`keysRefused`、`noBucket`、`allFailed`），在分析中一次判定：`-f json`、`--all`、CLI 的标题与应用说法一致。
+  40.0 的 JSON 说 `program`（「受限于程序自身的工作：99%」）。`limit.why` 出现在每个 `show -f json` 中。
+- 变更（不兼容）：所有请求都失败的运行，`run --verdict` 与 `since.verdict` 为 `unclear`（5），附 `since.allFailed` 与原因，
+  不再是 `better` 或 `same`：捕获错误的程序在存储不可用后曾得到 `better`（退出码 0）。这样的运行不会成为后续运行的上一次运行，
+  也不计入程序的噪声带。
+- 变更（不兼容）：SDK 在同一调用的两次尝试之间的等待（503 或 500 之后的退避）计入 `limit.parts.throttledMs` 或 `failedMs`，
+  不再计入 `programMs`，时间一行说「SDK 等待了……」（`time.backoffMs`）：因 SlowDown 退避的运行「受限于限流」。
+- 变更（不兼容）：`replay -e A -e B -f json` 中无法回放的存储留在 `stores[]` 中并附 `error`；40.0 退出码为 70 却把它略去。
+- 变更：被判定「更大的连接池无济于事」的运行，在同时请求数多出四分之一且快了一成时会再次被建议更大的连接池；请求数相差一成
+  以上的两次运行不再凭时间判定「瓶颈在存储」。
+- 变更：应用的「停止」像 Ctrl-C 一样中断程序（向进程组发 SIGINT，与 `sonde run` 相同），程序的清理代码得以运行并被录制；
+  3 秒后仍在运行或再次按下「停止」才结束它。Windows 上先向控制台输入 Ctrl-C。被信号结束的程序记为 128 + 信号号，与 CLI 一致
+  （40.0 为 1）。
+- 变更：Action 只在检查通过时才把运行保存为后续运行的基线。试验的 `next:` 即其 `verify` 命令；`verify` 在 `run.cwd` 中运行。
+- 变更：`--tls` 给程序的证书包同时包含你自己的 `AWS_CA_BUNDLE`、`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、
+  `NODE_EXTRA_CA_CERTS` 所指的根证书。名称表明含有凭据的请求头（`X-Api-Key`、`*token*`、`*secret*` 等）在录制与导入中
+  一律遮盖。运行的桶名改为运行自己的文本。
+- 变更：退出码只在 cli.md 一张表中；时长统一用一个负号，9.95%–10% 显示为 `10%`。中文中「试验」统一为试验（试运行只指 dry
+  run），「正常运行」统一；请求无应答的原因以中文说明。Native Shell 0.10.1；集成测试使用 Ceph v21.2.1 与 RustFS 1.1.0（均按
+  digest 固定）；tokio 1.55、quick-xml 0.43 及各 SDK 补丁版本。
+- 新增：试验发现列出发送被放弃请求的每一行代码及次数（`callers`）；`replay -f json` 的演练输出计划；OTLP 的 fuzz 种子与代理
+  请求检查的 fuzz 目标。
+- 移除：应用中命令脱敏的 TypeScript 副本，改用 Rust 的实现（推翻 D-437）。
+- 修复：外来的小 `.sonde` 文件可能占用数 GB 内存；终端中键、桶或错误码里的颜色与隐藏控制序列；超过 65,533 个桶后显示为
+  `…`；转发给程序的 `SignatureDoesNotMatch` 回显终端节点的真实 access key id；录制中打开操作时应用窗口每秒卡顿半秒；录制中
+  选中的发现会变成另一条；程序启动中按「停止」不打开其操作页；`check --init` 接受不完整的运行；`check` 的「自……起超出基线」
+  混入其他目录或存储的运行；`run -o --force` 覆盖之前的运行；导入目录遇到 FIFO 卡住；重叠区间的节省字节；时间面板两个中位数；
+  应用中复制没有提示；Action `run:` 末尾的 `#` 注释；`-0.0` 费用；缺少 `--config` 文件的提示；Windows 未签名提示的反斜杠；
+  README 说明 macOS 应用仅支持 Apple 芯片。
+
 ## [40.0.0] - 2026-12-16
 
 One recording path, heads that never contradict, Native Shell 0.10, and CI that tells the truth. A run's head gives

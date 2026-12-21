@@ -82,9 +82,8 @@ checked) are reckoned again when missing, when the run's length or mtime (ns) ch
 a run's entry goes with the run.
 
 Every size, count and duration in text comes from `sonde-fmt`, tested with the app's `format.ts` against
-`crates/fmt/cases.json`. A command is shown with its secrets hidden by `program.rs`'s `scrub_command` and the app's
-`scrubCommand` (`command.ts`), both tested against `tests/scrub-corpus.json`, and each against the other's outputs
-there: a value one hides the other must not show.
+`crates/fmt/cases.json`. A command is shown with its secrets hidden by `program.rs`'s `scrub_command` alone: the app asks it through the
+bridge (`Runs.scrubCommand`) and writes the result out with `exactText`; both are held to `tests/scrub-corpus.json`.
 
 What holds a release is CI's decisive jobs, not the whole run: the `needs` of `ci.yml`'s `decisive` job, said there
 alone (`scripts/decisive-jobs.py` reads them). The release takes main's run of its commit once that job is green, and
