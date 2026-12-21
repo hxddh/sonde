@@ -146,10 +146,13 @@ export function latencySaid(p: Profile, range?: [number, number] | null): string
   const first = medianOf(rows.slice(0, mid));
   const second = medianOf(rows.slice(mid));
   const mark = few(rows.reduce((n, x) => n + requests(x), 0));
-  if (has.length < 4 || first == null || second == null) return t("latencyTime.textFew", { p50: duration(medianOf(rows) ?? 0), ...tail }) + mark;
+  // the median said: of every request, where the profile is the stretch's own (as the heat map's sentence says it);
+  // the slices' weighted median only for a zoom into them, and for the halves compared
+  const median = !range && p.p50Ms != null ? p.p50Ms : (medianOf(rows) ?? 0);
+  if (has.length < 4 || first == null || second == null) return t("latencyTime.textFew", { p50: duration(median), ...tail }) + mark;
   // within a fifth of each other: held
   const held = Math.abs(second - first) <= 0.2 * Math.max(first, second);
-  return (held ? t("latencyTime.textHeld", { p50: duration(medianOf(rows) ?? 0), ...tail }) : t(second > first ? "latencyTime.textSlower" : "latencyTime.textFaster", { a: duration(first), b: duration(second), ...tail })) + mark;
+  return (held ? t("latencyTime.textHeld", { p50: duration(median), ...tail }) : t(second > first ? "latencyTime.textSlower" : "latencyTime.textFaster", { a: duration(first), b: duration(second), ...tail })) + mark;
 }
 
 /** How the latencies spread over the stretch shown: its median and p99, of every request that ran in it. A

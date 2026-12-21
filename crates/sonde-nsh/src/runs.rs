@@ -118,12 +118,33 @@ impl Drop for Launch {
     }
 }
 
+/// How long a program interrupted by Stop has to clean up before it is
+/// killed (a second press kills it at once).
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Ends the running program, or the one being started as soon as it runs:
-/// whether it is (or will be) ended.
-fn stop_program() -> bool {
+/// whether it is (or will be) ended. Stop (`hard` false) interrupts it
+/// first, as Ctrl-C in its terminal and `sonde run` do (40.0: SIGKILL at
+/// once, so its `finally` and `atexit` never ran), and kills it once
+/// [`STOP_GRACE`] has passed or Stop is pressed again; Quit, and the stop
+/// of a trial (which keeps nothing), kill it at once.
+fn stop_program(hard: bool) -> bool {
     let mut g = RUNNING.lock();
     if let Some(r) = g.as_mut() {
-        return r.kill();
+        if hard || r.interrupted {
+            return r.kill();
+        }
+        if !r.interrupt() {
+            return r.kill();
+        }
+        let serial = r.serial();
+        std::thread::spawn(move || {
+            std::thread::sleep(STOP_GRACE);
+            if let Some(r) = RUNNING.lock().as_mut().filter(|r| r.serial() == serial) {
+                r.kill();
+            }
+        });
+        return true;
     }
     let starting = LAUNCHING.load(std::sync::atomic::Ordering::SeqCst);
     if starting {
@@ -750,8 +771,44 @@ fn analysis_at(path: &str, at: Option<&str>) -> Result<(Arc<RunFile>, Arc<Analys
     }
 }
 
+/// The analysis of each file still written (no version to name) worked
+/// out last, by a view or a page: what an operation chosen under them is
+/// of. (A few at most: one program runs at a time.)
+type Shown = std::collections::HashMap<PathBuf, (Arc<RunFile>, Arc<Analysis>)>;
+static LIVE_SHOWN: std::sync::LazyLock<Mutex<Shown>> = std::sync::LazyLock::new(Default::default);
+
+/// [`analysis_at`] for the interface's own thread (an operation chosen, a
+/// row found, a line pressed): a run still written is answered from the
+/// analysis its view or page was last built from, never read and analysed
+/// again for the call (41.0: the window stopped each second a live run
+/// grew while an operation was open).
+fn analysis_shown(path: &str, at: Option<&str>) -> Result<(Arc<RunFile>, Arc<Analysis>), String> {
+    if at.is_none()
+        && let Some((s, a)) = LIVE_SHOWN.lock().get(Path::new(path))
+    {
+        return Ok((s.clone(), a.clone()));
+    }
+    analysis_at(path, at)
+}
+
 /// [`analysis_of`], with the version of the file it is of.
 fn analysis_stamped(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Stamp), String> {
+    let (s, a, now) = analysis_worked_out(path)?;
+    let p = Path::new(path);
+    let mut shown = LIVE_SHOWN.lock();
+    if sonde_analysis::run::is_compressed(p) {
+        // finished: its views name their version from now on
+        shown.remove(p);
+    } else {
+        if shown.len() >= KEEP && !shown.contains_key(p) {
+            shown.clear();
+        }
+        shown.insert(p.to_path_buf(), (s.clone(), a.clone()));
+    }
+    Ok((s, a, now))
+}
+
+fn analysis_worked_out(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Stamp), String> {
     let (s, _, now) = cached_stamped(path)?;
     let p = Path::new(path);
     if let Some(a) = CACHE
@@ -1069,6 +1126,7 @@ static COUNTS: std::sync::LazyLock<
 /// Forgets what was read of a run file (it was removed or replaced).
 fn forget(path: &Path) {
     CACHE.lock().remove(path);
+    LIVE_SHOWN.lock().remove(path);
     COUNTS.lock().remove(path);
     POINTS.lock().remove(path);
     sonde_analysis::summary::forget(path);
@@ -1391,8 +1449,9 @@ fn keep_import(
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// Keeps the exit code a run ended with in its folder's index (a killed
-/// program has none to keep).
+/// Keeps the exit code a run ended with in its folder's index (one ended
+/// by a signal: 128 and its number, as `sonde run` keeps it; none when its
+/// wait failed).
 fn keep_exit(run: &str, code: Option<i32>) {
     if let Some(c) = code {
         sonde_analysis::index::set(Path::new(run), sonde_analysis::index::Change::Exit(c));
@@ -1603,7 +1662,7 @@ async fn end_for_quit() -> JsonValue {
         TRIAL_STOPPED.store(true, SeqCst);
     }
     // (a program still starting is ended as it runs)
-    let program = stop_program();
+    let program = stop_program(true);
     RUNNING.lock().take();
     let recording = RECORDING.lock().take();
     let mut run = None;
@@ -2529,7 +2588,7 @@ impl Runs {
     /// One operation, with every one of its requests' ids.
     pub fn episode(path: String, index: f64, stamp: Option<String>) -> Result<JsonValue, String> {
         Ok(to_json(
-            analysis_at(&path, stamp.as_deref())?
+            analysis_shown(&path, stamp.as_deref())?
                 .1
                 .episode(index as usize),
         ))
@@ -2541,7 +2600,7 @@ impl Runs {
         record_id: f64,
         stamp: Option<String>,
     ) -> Result<Option<f64>, String> {
-        Ok(analysis_at(&path, stamp.as_deref())?
+        Ok(analysis_shown(&path, stamp.as_deref())?
             .1
             .episode_of(record_id as u64)
             .map(|i| i as f64))
@@ -2555,7 +2614,7 @@ impl Runs {
         index: f64,
         stamp: Option<String>,
     ) -> Result<f64, String> {
-        Ok(analysis_at(&path, stamp.as_deref())?
+        Ok(analysis_shown(&path, stamp.as_deref())?
             .1
             .row_of(&query_of(query)?, index as usize)
             .map_or(-1.0, |r| r as f64))
@@ -2571,7 +2630,7 @@ impl Runs {
             .map_err(err_msg)?
             .with_timezone(&chrono::Utc);
         Ok(to_json(
-            analysis_at(&path, stamp.as_deref())?.1.episodes_at(at),
+            analysis_shown(&path, stamp.as_deref())?.1.episodes_at(at),
         ))
     }
 
@@ -2671,6 +2730,14 @@ impl Runs {
         tokio::task::spawn_blocking(move || request_context_of(&path, id as u64))
             .await
             .map_err(err_msg)?
+    }
+
+    /// A command with every value that may be a secret hidden, as sonde
+    /// keeps it and every list shows it (`TOKEN=… ./etl`): the one scrub,
+    /// [`sonde_analysis::program::scrub_command`] (41.0: the app had a twin
+    /// of its own, D-437). On the interface's thread: a list asks per row.
+    pub fn scrub_command(command: String) -> String {
+        sonde_analysis::program::scrub_command(&command)
     }
 
     /// What to try when `command` sent sonde nothing, as the CLI says it:
@@ -2801,10 +2868,11 @@ impl Runs {
     /// A program still starting is ended as soon as it runs. Whether
     /// the stop took effect (false: nothing was running).
     pub fn kill() -> bool {
-        if TRYING.load(std::sync::atomic::Ordering::SeqCst) {
+        let trial = TRYING.load(std::sync::atomic::Ordering::SeqCst);
+        if trial {
             TRIAL_STOPPED.store(true, std::sync::atomic::Ordering::SeqCst);
         }
-        stop_program()
+        stop_program(trial)
     }
 
     /// The budget the run's program has in its project's `sonde.toml`
@@ -3812,6 +3880,10 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    /// The tests that start, stop or try a program: one at a time, as the
+    /// app runs them.
+    static ONE_PROGRAM: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     /// Copy CI's step names the store as the run reached it, and a run of
     /// no program of its own has none.
     #[test]
@@ -3868,6 +3940,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn stop_pressed_while_a_program_starts_ends_it_as_it_runs() {
+        let _one = ONE_PROGRAM.lock().await;
         // nothing starting or running: a stop does nothing, and says so
         assert!(!Runs::kill());
         let launch = Launch::begin().unwrap();
@@ -3893,9 +3966,48 @@ mod tests {
         RUNNING.lock().take();
     }
 
+    /// Stop interrupts first; a program that ignores it is killed at the
+    /// second press (or once the grace has passed).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_interrupts_and_a_second_press_kills() {
+        let _one = ONE_PROGRAM.lock().await;
+        let launch = Launch::begin().unwrap();
+        let (mut out, exit, running) = crate::run::spawn(
+            "trap 'echo interrupted' INT; echo ready; while :; do sleep 0.05; done",
+            None,
+            &[],
+            &[],
+            80,
+            24,
+        )
+        .unwrap();
+        assert!(!launch.hold(running));
+        let mut seen = String::new();
+        while !seen.contains("ready") {
+            seen.push_str(&String::from_utf8_lossy(&out.recv().await.unwrap()));
+        }
+        assert!(Runs::kill());
+        while !seen.contains("interrupted") {
+            seen.push_str(&String::from_utf8_lossy(&out.recv().await.unwrap()));
+        }
+        let mut exit = exit;
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), &mut exit)
+                .await
+                .is_err(),
+            "it answered the interrupt and runs on"
+        );
+        assert!(Runs::kill());
+        let code = tokio::time::timeout(std::time::Duration::from_secs(5), exit).await;
+        assert_eq!(code.unwrap().unwrap(), Some(137), "killed");
+        RUNNING.lock().take();
+    }
+
     #[tokio::test]
     async fn between_a_trials_scenarios_nothing_else_starts_and_the_refusal_is_the_apps_to_say() {
         use std::sync::atomic::Ordering::SeqCst;
+        let _one = ONE_PROGRAM.lock().await;
         // a trial at work, between two scenarios: no program runs and nothing records
         TRYING.store(true, SeqCst);
         // (what a program's run begins with, as Run and Record… do)
@@ -4857,6 +4969,60 @@ mod tests {
         assert_eq!(b["summary"]["requests"], 2, "grown: analysed again");
         assert_eq!(b["operationsTotal"], 2);
         assert!(Arc::ptr_eq(&open_run(&p).unwrap(), &open_run(&p).unwrap()));
+    }
+
+    /// The app's one scrub: Rust's, through the bridge (41.0: the app had
+    /// a twin); quotes thousands deep are read no deeper than a few.
+    #[test]
+    fn the_app_scrubs_a_command_with_rusts_scrub() {
+        assert_eq!(
+            Runs::scrub_command("  TOKEN=abc ./etl --password hunter2 ".into()),
+            "TOKEN=… ./etl --password …"
+        );
+        let deep = "'\"'".repeat(10000);
+        let began = std::time::Instant::now();
+        assert_eq!(Runs::scrub_command(deep.clone()).chars().count(), 30000);
+        assert!(began.elapsed().as_secs() < 2);
+    }
+
+    #[test]
+    fn an_operation_of_a_live_run_is_of_the_analysis_shown_not_worked_out_again() {
+        use reqlog::Sink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("growing.sonde");
+        let w = RunWriter::create(&path, &RunHeader::new("ep", "http://s3", "", None)).unwrap();
+        let rec = |id| reqlog::Record {
+            id,
+            time: chrono::Utc::now(),
+            method: "GET".into(),
+            kind: "GetObject".into(),
+            bucket: Some("b".into()),
+            key: Some(format!("k{id}").into()),
+            status: Some(200),
+            ..Default::default()
+        };
+        w.write(&rec(1));
+        w.flush().unwrap();
+        let p = path.to_string_lossy().into_owned();
+        assert_eq!(view_of(&p).unwrap()["operationsTotal"], 1);
+        let shown = analysis_of(&p).unwrap().1;
+        // the program writes on between the view and the press
+        w.write(&rec(2));
+        w.flush().unwrap();
+        // the interface's thread is answered from the analysis the view was built from
+        assert!(Arc::ptr_eq(&analysis_shown(&p, None).unwrap().1, &shown));
+        assert_eq!(
+            Runs::episode(p.clone(), 0.0, None).unwrap()["records"],
+            json!([1])
+        );
+        assert!(Runs::episode(p.clone(), 1.0, None).unwrap().is_null());
+        assert_eq!(Runs::episode_of(p.clone(), 2.0, None).unwrap(), None);
+        // the view read again (off that thread) is what it answers from next
+        assert_eq!(view_of(&p).unwrap()["operationsTotal"], 2);
+        assert_eq!(Runs::episode_of(p.clone(), 2.0, None).unwrap(), Some(1.0));
+        // gone with the run
+        forget(&path);
+        assert!(!LIVE_SHOWN.lock().contains_key(&path));
     }
 
     /// [`Runs::episodes`], as its blocking part answers it.

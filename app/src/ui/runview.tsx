@@ -4,7 +4,7 @@
 // and how output and operations line up. The app and the web viewer
 // (sonde share) both draw with these.
 
-import { Clipboard, computed, effect, type JSX, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
+import { computed, effect, type JSX, List, Scroll, signal, Text, token, untracked, View, type ViewRef } from "nsh";
 import { DataTable, type DataTableRef, type DataTableSort, TextView, type TextViewDocument } from "nsh/base";
 import { change, clock, count, date, duration, factor, middle, percent, shortKeys, transfer } from "../format";
 import { lang, t } from "../i18n";
@@ -14,7 +14,7 @@ import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signa
 import type { Operations } from "../operations";
 import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, ModelRange, Observation, RecordSummary, RunChange, RunView, SinceLast } from "../types";
 import { Icon } from "./icon";
-import { titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, Pressable, ROW, tableFace, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
+import { copyText, titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, Pressable, ROW, tableFace, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
 import { rememberedSize } from "./sizes";
 
 import { commandLine, exactText, ranCommand } from "../command";
@@ -209,6 +209,8 @@ function sinceChanged(s: SinceLast): boolean {
  * time before → after, "within noise" where every saving measured is ("since before: 1 fixed · 12 → 9 requests,
  * 576 → 492 ms (within noise)"); null for a program's first run, or when nothing changed. */
 export function sinceShort(s: SinceLast | null | undefined): string | null {
+  // every request failed: no fix and no regression, said as such (41.0: `since.allFailed`)
+  if (s?.allFailed) return t("head.sinceAllFailed");
   if (!s?.previous || !sinceChanged(s)) return null;
   const counted = STATES.flatMap((st) => {
     const n = s.findings.filter((f) => f.state === st).length;
@@ -223,6 +225,7 @@ export function sinceShort(s: SinceLast | null | undefined): string | null {
 /** "Since the run before" whole, as its tooltip says it: what the findings did (the one fixed named, with what it
  * saved) and how the figures changed, each "before → after". */
 export function sinceSaid(s: SinceLast): string {
+  if (s.allFailed) return t("fix.sinceAllFailed");
   const c = s.change;
   const part = (label: string, a: string, b: string) => `${label} ${pair(a, b)}`;
   const figures = c ? [part(t("compare.requests"), count(c.requests[0]), count(c.requests[1])), part(t("compare.waiting"), duration(c.waitingMs[0]), duration(c.waitingMs[1])), ...(c.errors[0] !== c.errors[1] ? [part(t("signal.errors"), count(c.errors[0]), count(c.errors[1]))] : [])].join(" · ") : "";
@@ -232,7 +235,7 @@ export function sinceSaid(s: SinceLast): string {
 /** The verdict in a few words, from what limits the run ([depth.rs]): "Limited by first bytes (58% of 576 ms)";
  * round trips say how many were in flight on average (the figures' "at once" is the most). Null where nothing
  * limits it that can be told. */
-export function verdictOf(v: Pick<RunView, "limit" | "summary" | "time" | "profile"> & Partial<Pick<RunView, "unreachable">>): string | null {
+export function verdictOf(v: Pick<RunView, "limit" | "summary" | "time" | "profile">): string | null {
   // every request failed: why, as the CLI says it (39.0: "Limited by your program's own work" of a store never reached)
   const failed = failedSaid(v);
   if (failed) return failed;
@@ -243,20 +246,16 @@ export function verdictOf(v: Pick<RunView, "limit" | "summary" | "time" | "profi
   const args = { pct: percent(l.share), t: duration(runMs(v)), mean: factor(v.profile?.meanInFlight ?? 1), k: `${l.phrases[0].args?.k ?? ""}` };
   return t(`head.${which as (typeof HEAD_KINDS)[number]}`, args);
 }
-/** The limit's phrases that say why every request failed ([depth.rs]'s `all_failed`), with what follows them. */
-const FAILED = ["limit.refused", "limit.keysRefused", "limit.noBucket", "limit.allFailed"];
-
-/** Why every request of the run failed, as a sentence: the store never reached, else what the limit says of it (the
- * keys refused, sonde's refusal, the bucket not there, the store's codes); null when some request went through. */
-export function failedSaid(v: Partial<Pick<RunView, "limit" | "unreachable">>): string | null {
-  // (its first word is sonde's name, never capitalized)
-  if (v.unreachable?.key === "unreachable") return say([v.unreachable], "");
-  const ps = v.limit?.phrases ?? [];
-  const at = ps.findIndex((p) => FAILED.includes(p.key));
-  if (at < 0) return null;
-  // (its demo buckets follow it)
-  const of = [ps[at], ...ps.slice(at + 1).filter((p) => p.key === "limit.demoBuckets")];
-  return capital(say(of, "").replace(/^[\s·]+/, ""));
+/** Why every request of the run failed, as a sentence: the limit Rust decided is `failed` with a `why` ([depth.rs]'s
+ * `every_failed`: the store never reached, sonde's refusal, the keys refused, the bucket not there, the store's codes,
+ * or none named), said as its phrases say it; null when some request went through. (41.0: the app picked it out of
+ * the limit's phrases by their keys.) */
+export function failedSaid(v: Partial<Pick<RunView, "limit">>): string | null {
+  const l = v.limit;
+  if (l?.kind !== "failed" || !l.why) return null;
+  const said = say(l.phrases, l.text).replace(/^[\s·]+/, "");
+  // (the store never reached: its first word is sonde's name, never capitalized)
+  return l.why === "unreachable" ? said : capital(said);
 }
 const HEAD_KINDS = ["program", "firstByte", "store", "roundTrips", "concurrency", "transfer", "throttled", "failed"] as const;
 
@@ -413,7 +412,7 @@ function SettingPanel(props: { s: EngineSetting; onOpenCode?: (place: string) =>
     <View testID="fix-setting" class="gap-1">
       <View class="flex-row flex-wrap items-center gap-2">
         <Strong class="min-w-0 flex-1">{t("fix.setting", { engine: props.s.engine })}</Strong>
-        <Button small variant="outline" icon="copy" label={t("fix.copySetting")} onPress={() => void Clipboard.writeText(settingLine(props.s)).catch(() => {})} testID="fix-setting-copy" />
+        <Button small variant="outline" icon="copy" label={t("fix.copySetting")} onPress={() => copyText(settingLine(props.s))} testID="fix-setting-copy" />
       </View>
       <KeyValue mono rows={[[t("fix.settingKey"), props.s.key], [t("fix.settingValue"), props.s.value], ...(props.s.where ? [[t("fix.settingWhere"), props.s.where] as [string, string]] : [])]} />
       <If when={props.s.where} else={<Text class={TEXT.meta}>{t("fix.settingUnset", { engine: props.s.engine })}</Text>}>
@@ -580,7 +579,7 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
               <If when={fixes().length > 1}>
                 <Choice inline testID="fix-sdk" value={f().sdk} items={fixes().map((x) => ({ value: x.sdk, title: fixTitle(x) }))} onChange={(v) => chosen.set({ id: props.diagnosis.id, sdk: v as Sdk })} />
               </If>
-              <Button small variant="ghost" icon="copy" label={t("fix.copy")} onPress={() => void Clipboard.writeText(sample(f().code)).catch(() => {})} testID="fix-copy" />
+              <Button small variant="ghost" icon="copy" label={t("fix.copy")} onPress={() => copyText(sample(f().code))} testID="fix-copy" />
             </View>
             {/* highlighted; a line too long wraps, so nothing of it is cut at the inspector's edge (a sideways scroll
                 had no indicator where the system hides them: Windows, GNOME) */}
