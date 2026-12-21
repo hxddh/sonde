@@ -341,9 +341,9 @@ pub struct ImportedDir {
 /// not of the first file's source is left out and named; hidden files are
 /// passed over.
 pub fn import_dir(dir: &std::path::Path, name: &str) -> Result<ImportedDir, String> {
-    let files = files_under(dir)?;
+    let (files, mut left_out) = files_under(dir)?;
     let mut parts = Parts::default();
-    let (mut read, mut left_out) = (0, Vec::new());
+    let mut read = 0;
     for path in &files {
         // one file in memory at a time
         let added = std::fs::read(path)
@@ -379,10 +379,20 @@ fn none_among(files: usize) -> String {
     )
 }
 
+/// What a file that is no regular file is left out with: a FIFO would be
+/// waited on for ever, a device read without end (41.0, D-5).
+const NOT_A_FILE: &str = "not a regular file (a pipe, a socket or a device): passed over";
+
 /// The files under `dir` that an import of it reads, in the order of their
-/// names: an error when there are none.
-fn files_under(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>, String> {
-    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
+/// names, and what it passes over that is no regular file (each with why,
+/// relative to `dir`): an error when there are no files.
+type Under = (Vec<std::path::PathBuf>, Vec<(String, String)>);
+fn files_under(dir: &std::path::Path) -> Result<Under, String> {
+    fn walk(
+        dir: &std::path::Path,
+        out: &mut Vec<std::path::PathBuf>,
+        other: &mut Vec<std::path::PathBuf>,
+    ) -> std::io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             if entry.file_name().to_string_lossy().starts_with('.') {
@@ -396,20 +406,34 @@ fn files_under(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>, String>
             if kind.is_symlink() {
                 continue;
             } else if kind.is_dir() {
-                walk(&path, out)?;
-            } else {
+                walk(&path, out, other)?;
+            } else if kind.is_file() {
                 out.push(path);
+            } else {
+                other.push(path);
             }
         }
         Ok(())
     }
-    let mut files = Vec::new();
-    walk(dir, &mut files).map_err(|e| e.to_string())?;
+    let (mut files, mut other) = (Vec::new(), Vec::new());
+    walk(dir, &mut files, &mut other).map_err(|e| e.to_string())?;
     files.sort();
+    other.sort();
     if files.is_empty() {
         return Err(format!("{EMPTY}: no files in this folder"));
     }
-    Ok(files)
+    let other = other
+        .iter()
+        .map(|p| {
+            let name = p
+                .strip_prefix(dir)
+                .unwrap_or(p)
+                .to_string_lossy()
+                .into_owned();
+            (name, NOT_A_FILE.to_string())
+        })
+        .collect();
+    Ok((files, other))
 }
 
 fn decode(s: &str) -> String {
@@ -1469,6 +1493,38 @@ mod tests {
                 .map(|h| h.value.as_str()),
             Some("/archive/t/src")
         );
+    }
+
+    /// D-5 (41.0): a FIFO in the folder was opened and waited on for ever;
+    /// what is no regular file is passed over, and said.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_import_passes_over_what_is_no_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = LOG.lines().next().unwrap();
+        std::fs::write(dir.path().join("a.log"), line).unwrap();
+        let fifo = dir.path().join("b.log");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success());
+        let _socket = std::os::unix::net::UnixListener::bind(dir.path().join("c.sock")).unwrap();
+        let d = import_dir(dir.path(), "logs").unwrap();
+        assert_eq!((d.files, d.imported.run.records.len()), (1, 1));
+        let left: Vec<&str> = d.left_out.iter().map(|(f, _)| f.as_str()).collect();
+        let want: &[&str] = if made {
+            &["b.log", "c.sock"]
+        } else {
+            &["c.sock"]
+        };
+        assert_eq!(left, want, "{:?}", d.left_out);
+        assert!(d.left_out.iter().all(|(_, why)| why == NOT_A_FILE));
+        // and the streaming import, as `sonde import` reads a folder
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let mut spool = stream::Spool::create(&out).unwrap();
+        let (read, left_out) = spool.add_dir(dir.path()).unwrap();
+        assert_eq!((read, left_out.len()), (1, want.len()));
     }
 
     #[cfg(unix)]
