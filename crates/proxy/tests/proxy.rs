@@ -1233,6 +1233,41 @@ async fn an_error_body_that_stops_part_way_is_a_transport_error() {
     assert!(r.rare().transport_error.is_some(), "{r:?}");
 }
 
+/// A store that refuses the signature echoes the key id sonde signed with
+/// (the endpoint's): the program is told the one it signs with instead
+/// (41.0), and the record keeps it shortened, as ever.
+#[tokio::test]
+async fn a_signature_refused_tells_the_program_its_own_key_id_not_the_endpoints() {
+    use std::time::Duration;
+    let body = format!(
+        "<Error><Code>SignatureDoesNotMatch</Code><AWSAccessKeyId>{REAL_KEY}</AWSAccessKeyId><StringToSign>AWS4-HMAC-SHA256\n20310206T000038Z\n20310206/eu-west-1/s3/aws4_request\nabc</StringToSign><CanonicalRequest>GET\n/data/k\nX-Amz-Credential={REAL_KEY}%2F20310206</CanonicalRequest></Error>"
+    );
+    let url = answering_raw(
+        format!(
+            "HTTP/1.1 403 Forbidden\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes(),
+    )
+    .await;
+    let (proxy, log) = proxy_with_timeout(&url, Duration::from_secs(5)).await;
+    let resp = get_k(&proxy).send().await.unwrap();
+    assert_eq!(resp.status(), 403);
+    let told = resp.text().await.unwrap();
+    assert!(!told.contains(REAL_KEY), "{told}");
+    let own = proxy.client_keys().0;
+    assert!(
+        told.contains(&format!("<AWSAccessKeyId>{own}</AWSAccessKeyId>")),
+        "{told}"
+    );
+    assert!(
+        told.contains("<Code>SignatureDoesNotMatch</Code>"),
+        "{told}"
+    );
+    let r = &records(&log, 1).await[0];
+    assert!(!r.rare().error_body.as_deref().unwrap().contains(REAL_KEY));
+}
+
 /// A long error body goes through whole; the record keeps its start.
 #[tokio::test]
 async fn a_long_error_body_goes_through_whole_and_its_start_is_kept() {

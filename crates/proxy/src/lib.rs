@@ -2785,7 +2785,17 @@ async fn handle(
                             Some(String::from_utf8_lossy(&start).into_owned());
                     }
                     held.push(record);
-                    return Ok(builder.body(full(start.into())).expect("valid response"));
+                    // the endpoint's key id, which a SignatureDoesNotMatch
+                    // echoes, is not the program's to read: it is told the
+                    // one it signs with (41.0)
+                    let told = match &signed_with {
+                        Some(c) => as_the_programs(start, &c.access_key_id, &shared.cfg.client_key),
+                        None => start,
+                    };
+                    if let Some(h) = builder.headers_mut() {
+                        h.insert(http::header::CONTENT_LENGTH, told.len().into());
+                    }
+                    return Ok(builder.body(full(told.into())).expect("valid response"));
                 }
             }
         }
@@ -2839,6 +2849,26 @@ async fn handle(
     Ok(builder
         .body(BodyExt::boxed(StreamBody::new(stream)))
         .expect("valid response"))
+}
+
+/// A store's error body as the program is given it: the access key id
+/// sonde signed with (`real`), wherever the body echoes it
+/// (`<AWSAccessKeyId>`, a credential in `<StringToSign>` or
+/// `<CanonicalRequest>`), written as the program's own (`own`).
+fn as_the_programs(body: Vec<u8>, real: &str, own: &str) -> Vec<u8> {
+    let real = real.as_bytes();
+    if real.len() < 4 || !body.windows(real.len()).any(|w| w == real) {
+        return body;
+    }
+    let mut out = Vec::with_capacity(body.len());
+    let mut rest = &body[..];
+    while let Some(at) = rest.windows(real.len()).position(|w| w == real) {
+        out.extend_from_slice(&rest[..at]);
+        out.extend_from_slice(own.as_bytes());
+        rest = &rest[at + real.len()..];
+    }
+    out.extend_from_slice(rest);
+    out
 }
 
 /// What is done with a request once it has been sent on.
