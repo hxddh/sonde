@@ -324,6 +324,15 @@ fn over_baseline(run: &Checked, base: Option<&Checked>, text: &str, tolerance: f
 /// path, listed with the folder's.
 fn make_baseline(dir: &Path, file: &Path, key: &str) -> anyhow::Result<()> {
     // a run cut short is no baseline: what it did not get to would read as fixed
+    if sonde_analysis::fixloop::all_failed(file) {
+        return Err(super::usage_hint(
+            format!(
+                "{}: every request failed, so it is no baseline",
+                file.display()
+            ),
+            "fix what the store said (`sonde show RUN`), record the program again, then set that run",
+        ));
+    }
     if sonde_analysis::fixloop::incomplete(file) {
         return Err(super::usage_hint(
             format!(
@@ -712,6 +721,16 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             "record the program again (`sonde run -- <command>`), then `sonde check RUN --init` of that run",
         ));
     }
+    // a run whose every request failed is no budget's source either (41.0)
+    if a.init && sonde_analysis::fixloop::all_failed(&file) {
+        return Err(super::usage_hint(
+            format!(
+                "{}: every request failed, so it is no budget's source",
+                file.display()
+            ),
+            "fix what the store said (`sonde show RUN`), record the program again, then `sonde check RUN --init` of that run",
+        ));
+    }
     // a run that sent nothing is no program's figures to hold another to
     if run.0.requests == 0 && (a.init || a.set_baseline) {
         return Err(super::usage_hint(
@@ -921,8 +940,19 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     };
     // a run that did not end whole passes nothing: what it did not get to
     // would read as within its limits. Unclear (5), as its verdict is (39.0)
-    let unclear = passed && incomplete;
-    let (passed, closing) = if unclear {
+    // nor does a run whose every request failed, or one held to such a
+    // baseline: nothing in it says what the program does (41.0)
+    let all_failed = sonde_analysis::fixloop::all_failed(&file)
+        || base_path
+            .as_deref()
+            .is_some_and(sonde_analysis::fixloop::all_failed);
+    let unclear = passed && (incomplete || all_failed);
+    let (passed, closing) = if unclear && !incomplete {
+        (
+            false,
+            "unclear: every request failed (the run or its baseline); fix what the store said, then record the program again".to_string(),
+        )
+    } else if unclear {
         (false, sonde_analysis::program::unclear_closing())
     } else {
         (passed, closing)
@@ -944,7 +974,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
     }
     // nothing to hold the run to is a mistake in the command, in every
     // format; a program that failed is held to its exit
-    if c.verdicts.is_empty() && trials.is_empty() && failed.is_none() && !c.empty {
+    if c.verdicts.is_empty() && trials.is_empty() && failed.is_none() && !c.empty && !all_failed {
         // a demo run held to its waiting alone: asked for, and not meaningful
         // (said above); it passes, as a first run with nothing to hold it to
         let waived = untimed && budget.max_waiting_ms.is_some();

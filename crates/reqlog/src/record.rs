@@ -397,6 +397,8 @@ pub const MAX_FIELD: usize = 8 * 1024;
 /// The most entries a record's query, or one of its header lists, keeps
 /// when read from a file.
 const MAX_LIST_ITEMS: usize = 256;
+/// The most bytes of a bucket's name a record read keeps.
+const MAX_BUCKET: usize = 255;
 /// The most bytes of names and values one of those lists keeps.
 const MAX_LIST_BYTES: usize = 64 * 1024;
 
@@ -470,6 +472,13 @@ impl Read<'_> {
         self.query.truncate(fits);
         if let Some(k) = &mut self.key {
             cut_text(k);
+        }
+        // a bucket's name is at most 63 bytes; a file's longer one is cut
+        // where a name was (41 review)
+        if let Some(b) = &mut self.bucket
+            && b.len() > MAX_BUCKET
+        {
+            *b = Text::new(&b[..b.floor_char_boundary(MAX_BUCKET)]);
         }
         if let Some(r) = &mut self.requester {
             cut_text(r);
@@ -947,7 +956,7 @@ mod tests {
             .collect();
         let query: Vec<String> = (0..4).map(|i| format!(r#"["q{i}","{big}"]"#)).collect();
         let line = format!(
-            r#"{{"id":1,"time":"2026-12-01T00:00:00Z","kind":"GetObject","method":"GET","bucket":"b","key":"{big}","url":"{big}","status":500,"latencyMs":5.0,"requestHeaders":[{h},{{"name":"user-agent","value":"{big}"}}],"responseHeaders":[{h}],"query":[{q}],"errorBody":"<Error>{big}","requestBody":"{big}","transportError":"{big}","job":"{big}","injected":"{big}","requester":"{big}","endpoint":"{big}","requestId":"{big}"}}"#,
+            r#"{{"id":1,"time":"2026-12-01T00:00:00Z","kind":"GetObject","method":"GET","bucket":"{big}","key":"{big}","url":"{big}","status":500,"latencyMs":5.0,"requestHeaders":[{h},{{"name":"user-agent","value":"{big}"}}],"responseHeaders":[{h}],"query":[{q}],"errorBody":"<Error>{big}","requestBody":"{big}","transportError":"{big}","job":"{big}","injected":"{big}","requester":"{big}","endpoint":"{big}","requestId":"{big}"}}"#,
             h = headers.join(","),
             q = query.join(","),
         );
@@ -966,6 +975,7 @@ mod tests {
             assert!(x.url.len() <= MAX_FIELD && x.endpoint.len() <= MAX_FIELD);
             assert!(x.request_id.as_deref().is_none_or(|i| i.len() <= MAX_FIELD));
             assert_eq!(r.key.as_deref().unwrap().len(), MAX_FIELD);
+            assert_eq!(r.bucket.as_deref().unwrap().len(), MAX_BUCKET);
             assert_eq!(r.requester().unwrap().len(), MAX_FIELD);
             for list in [r.request_headers(), r.response_headers()] {
                 assert!(list.len() <= MAX_LIST_ITEMS);

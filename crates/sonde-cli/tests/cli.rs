@@ -6516,8 +6516,12 @@ fn a_failed_program_writes_over_no_run_with_force() {
         said.contains("before any request") && said.contains("is kept as it was"),
         "{said}"
     );
+    // (the folder as the program ran in it: macOS's temporary folder is a link, /var to /private/var)
+    let real = std::fs::canonicalize(&a).unwrap();
     assert!(
-        said.contains(&format!("ran in {}: run it there", a.display())),
+        [a.as_path(), real.as_path()]
+            .iter()
+            .any(|d| said.contains(&format!("ran in {}: run it there", d.display()))),
         "{said}"
     );
     assert!(a.join("r-2.sonde").is_file(), "{said}");

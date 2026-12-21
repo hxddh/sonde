@@ -1257,6 +1257,15 @@ async fn every_json_output_is_as_its_schema_says() {
         assert_eq!(shown["since"]["allFailed"], true, "{}", shown["since"]);
         assert_eq!(shown["since"]["verdict"], "unclear", "{}", shown["since"]);
         holds("show", &shown);
+        // nor does it pass a check, or become a budget's source (41 review)
+        let p = path.to_str().unwrap();
+        let checked = b
+            .json(&["check", p, "--baseline", "none", "-f", "json"], 5)
+            .await;
+        assert_eq!(checked["passed"], false, "{checked}");
+        holds("check", &checked);
+        b.json_of(&["check", p, "--init", "-f", "json"], &[64])
+            .await;
     }
     // an SDK backing off after 503 SlowDown (eval41 A3): the throttle's
     // time, not the program's own work

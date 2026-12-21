@@ -37,12 +37,15 @@ Also:
   Stop pressed again, it is killed. Windows: Ctrl-C is typed into its console first. Quit and a trial's stop still
   kill at once. A program ended by a signal keeps exit 128 + the signal (130, 137, 139, 143), as the CLI keeps it
   (40.0: 1).
-- **The Action keeps a run as the next runs' baseline only when its check passed**: with `fail: false` a regressed
-  push became main's baseline.
+- **The Action keeps a run as the next runs' baseline when its check passed, or on a push when it failed but was
+  clear**: with `fail: false` a regressed pull request's run became a baseline, and a change made slower on purpose
+  held every later push red (a failed workflow run was never a baseline); a push now moves the baseline, red once.
+  Never an unclear run.
 - **A trial's `next:` line is its `verify` command** (sonde by its path, the store, `-o … --force`, `--data-dir`);
   `verify` and `verifyArgv` run in `run.cwd`, as agents.md says.
 - **`--tls`**: the bundle given to the program also holds the roots your own `AWS_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`,
-  `CURL_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` name: a company's root set there was replaced.
+  `CURL_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` name: a company's root set there was replaced. The bundle is named by
+  what it holds (`bundle-<hash>.pem`), so runs at once with bundles of their own never rewrite it under each other.
 - **Redaction masks any header whose name says it holds a credential** (`X-Api-Key`, `X-Auth-Token`, `*token*`,
   `*secret*`, `*password*`, `*cookie*`, …), in recordings and imports alike; before, only S3's own.
 - **A run's bucket is its own text**, not a word of a process-wide table: a record is 112 bytes (96), an operation 104
@@ -82,7 +85,8 @@ Also:
   run: it is answered from the analysis the view was built from. A finding chosen then is held by its id, not its
   place; Stop pressed while a program was still starting opens its run on its operations.
 - `check --init` of an incomplete run is refused (64), as `--set-baseline` is: it wrote a budget the run itself
-  failed. `check`'s "over the baseline since" counts only runs of the same folder and store.
+  failed. A run (or its baseline) whose every request failed is unclear in `check` (5), never passed, and refused
+  by `--init` and `--set-baseline`; a bucket's name read from a file is cut at 255 bytes. `check`'s "over the baseline since" counts only runs of the same folder and store.
 - `run -o FILE --force` of a program that failed writes beside the file, said, not over the run before.
 - `sonde import <folder>` hung on a FIFO: it reads regular files only, and says what it passed over.
 - `obs.nearranges` with overlapping ranges counts the bytes read twice as saved; it predicted none.
@@ -113,7 +117,8 @@ Also:
 - 变更：应用的「停止」像 Ctrl-C 一样中断程序（向进程组发 SIGINT，与 `sonde run` 相同），程序的清理代码得以运行并被录制；
   3 秒后仍在运行或再次按下「停止」才结束它。Windows 上先向控制台输入 Ctrl-C。被信号结束的程序记为 128 + 信号号，与 CLI 一致
   （40.0 为 1）。
-- 变更：Action 只在检查通过时才把运行保存为后续运行的基线。试验的 `next:` 即其 `verify` 命令；`verify` 在 `run.cwd` 中运行。
+- 变更：Action 在检查通过时、或在 push 上检查失败但结论明确时，把运行保存为后续运行的基线（有意变慢的改动合并后，基线随之前移，
+  只红一次；不明确的运行从不作基线）。试验的 `next:` 即其 `verify` 命令；`verify` 在 `run.cwd` 中运行。
 - 变更：`--tls` 给程序的证书包同时包含你自己的 `AWS_CA_BUNDLE`、`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、
   `NODE_EXTRA_CA_CERTS` 所指的根证书。名称表明含有凭据的请求头（`X-Api-Key`、`*token*`、`*secret*` 等）在录制与导入中
   一律遮盖。运行的桶名改为运行自己的文本。
@@ -128,7 +133,8 @@ Also:
   选中的发现会变成另一条；程序启动中按「停止」不打开其操作页；`check --init` 接受不完整的运行；`check` 的「自……起超出基线」
   混入其他目录或存储的运行；`run -o --force` 覆盖之前的运行；导入目录遇到 FIFO 卡住；重叠区间的节省字节；时间面板两个中位数；
   应用中复制没有提示；Action `run:` 末尾的 `#` 注释；`-0.0` 费用；缺少 `--config` 文件的提示；Windows 未签名提示的反斜杠；
-  README 说明 macOS 应用仅支持 Apple 芯片。
+  README 说明 macOS 应用仅支持 Apple 芯片；所有请求都失败的运行（或其基线）在 `check` 中为不明确（5），`--init` 与
+  `--set-baseline` 拒绝它；从文件读取的桶名截断到 255 字节；`--tls` 证书包按内容命名，同时运行的录制不再互相改写。
 
 ## [40.0.0] - 2026-12-16
 

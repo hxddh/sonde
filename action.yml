@@ -131,12 +131,14 @@ runs:
         path: ${{ steps.report.outputs.file }}
         overwrite: true
 
-    # (only a run that passed its check is a baseline: one whose program failed, one sonde
-    # lost requests of (incomplete) and one whose check failed are in the report, and not
-    # kept; a workflow run that succeeds with `fail: false` would have the next pull request
-    # fetch a regression as its baseline. A first run nothing held passes: kept)
+    # (a baseline is a run whose program exited 0 and that sonde wrote whole (not lost), and
+    # whose check passed (a first run nothing held passes) or, on a push, failed: the push is
+    # the branch as merged, so a change made slower on purpose is its measure from then on,
+    # and the push says so red once. Never an unclear one (incomplete, or every request
+    # failed), nor a pull request's or a schedule's whose check failed (with `fail: false`
+    # the next pull request would be held to a regression))
     - name: Keep the run (the baseline of the pull requests that follow)
-      if: ${{ !cancelled() && steps.record.outputs.exit == '0' && steps.record.outputs.lost != 'true' && steps.check.outputs.passed == 'true' }}
+      if: ${{ !cancelled() && steps.record.outputs.exit == '0' && steps.record.outputs.lost != 'true' && (steps.check.outputs.passed == 'true' || (github.event_name == 'push' && steps.check.outputs.passed == 'false' && steps.check.outputs.unclear != 'true')) }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.artifact }}

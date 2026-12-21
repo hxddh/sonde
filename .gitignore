@@ -7,6 +7,7 @@
 /tools/gen-slatedb/target
 /tools/sdk-smoke/node/node_modules
 /tools/sdk-smoke/java/target
+/tools/sdk-smoke/go/sdk-smoke
 /tools/fix-check/node/node_modules
 /tools/fix-check/java/target
 /tools/fix-check/rust/target
