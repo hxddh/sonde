@@ -642,6 +642,7 @@ pub(crate) fn limit(
                     at_once.as_ref(),
                     profile.peak_in_flight,
                     now_ms,
+                    n,
                     header.pool_before.as_ref(),
                 );
                 judged = Some(j);
@@ -1706,6 +1707,7 @@ mod tests {
             at_once: 8,
             ms: 600.0,
             offered: false,
+            requests: 0,
         });
         let prof = profile_of(&records);
         let s = crate::summary::summarize_run(&records, &h);

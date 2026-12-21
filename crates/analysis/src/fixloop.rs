@@ -2065,6 +2065,7 @@ pub fn since_last(
         cwd: header.cwd.clone(),
         pool: run.pool.clone().map(|t| crate::pool::Tried {
             ms: run.program_ms.unwrap_or(run.profile.wall_ms),
+            requests: run.requests,
             ..t
         }),
     };

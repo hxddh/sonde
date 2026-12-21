@@ -449,6 +449,11 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
         "timed: as `poolBefore`",
     ),
     (
+        "show-by",
+        "/$defs/runHeader/properties/poolBefore/properties/requests",
+        "timed: as `poolBefore`",
+    ),
+    (
         "check",
         "/properties/check/properties/near",
         "timed: a loop near its threshold is the run's timing; fixloop.rs's hysteresis test holds it",
@@ -1125,6 +1130,7 @@ async fn every_json_output_is_as_its_schema_says() {
                 at_once: 16,
                 ms: 4000.0,
                 offered: false,
+                requests: 1200,
             });
         }
         let t0 = chrono::Utc::now();

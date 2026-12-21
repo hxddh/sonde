@@ -260,7 +260,7 @@
         },
         "poolBefore": {
           "type": "object",
-          "description": "What its program's newest run limited by its client's concurrency was offered, as `sonde run` or the app's Run (40.0) read it when it began (39.0): `atOnce` (its most at once), `ms` (its time as runs are compared) and `offered` (true: a larger pool, `obs.pool`; false: more at once said not to help). A larger pool than that made no faster is the store's limit (`limit.fixes` absent); one said not to help is held so. Absent when none.",
+          "description": "What its program's newest run limited by its client's concurrency was offered, as `sonde run` or the app's Run (40.0) read it when it began (39.0): `atOnce` (its most at once), `ms` (its time as runs are compared) and `offered` (true: a larger pool, `obs.pool`; false: more at once said not to help). A larger pool than that made no faster is the store's limit (`limit.fixes` absent); one said not to help is held so, until a quarter more at once is faster by a tenth (41.0). Runs of about as many `requests` are judged so. Absent when none.",
           "properties": {
             "atOnce": {
               "type": "integer"
@@ -270,6 +270,10 @@
             },
             "offered": {
               "type": "boolean"
+            },
+            "requests": {
+              "type": "integer",
+              "description": "Its requests (41.0): a run of another number of requests (by more than a tenth) is not judged by its time. Absent of a run kept before 41.0."
             }
           },
           "required": [
