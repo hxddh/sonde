@@ -59,8 +59,8 @@ Production that runs elsewhere (Kubernetes, serverless) is read from its logs: [
 
 | Variable | Value |
 |---|---|
-| `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | `<data>/tls/bundle.pem`: system roots plus sonde's authority |
-| `NODE_EXTRA_CA_CERTS` | `<data>/tls/ca.pem`: sonde's authority alone |
+| `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | `<data>/tls/bundle.pem`: system roots, the roots your own `AWS_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` name, and sonde's authority |
+| `NODE_EXTRA_CA_CERTS` | `<data>/tls/ca.pem`: sonde's authority alone (the bundle, when you set one of your own) |
 
 The first run makes an authority, issues one certificate (`localhost`, `*.localhost`, `127.0.0.1`, `::1`) and
 discards the authority's key. The certificate's key is `tls/key.pem` (0600); both renew after about two years,
