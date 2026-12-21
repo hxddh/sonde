@@ -889,6 +889,7 @@ async fn every_json_output_is_as_its_schema_says() {
                 key: "trial.advice.retry".into(),
                 args: Default::default(),
             }),
+            callers: Vec::new(),
         });
         // every figure a verdict may hold, so each is in the schema
         now.not_retryable = 1;

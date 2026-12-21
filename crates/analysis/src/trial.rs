@@ -299,6 +299,12 @@ pub struct TrialFinding {
     /// What to change (`trial.advice.*`), where the requests say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advice: Option<Said>,
+    /// Each line of the program that sent a request like `where`'s, given
+    /// up (each read given up, each write never sent again), with how
+    /// many: `where`'s first (41.0: only its own was named, and an agent
+    /// fixed that line alone). Empty where the run named no callers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub callers: Vec<(String, usize)>,
 }
 
 /// Why a program stopped sending failed requests again, as its requests
@@ -918,6 +924,25 @@ fn place_of(r: &Record) -> String {
     }
 }
 
+/// The lines of the program that sent `of`, with how many each, `first`'s
+/// first, then the most: none where the run named no callers.
+fn callers_of(first: &Record, of: &[&Record]) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    let lead = sonde_proxy::callers::caller(first);
+    for c in of.iter().filter_map(|r| sonde_proxy::callers::caller(r)) {
+        match out.iter_mut().find(|(p, _)| *p == c) {
+            Some((_, n)) => *n += 1,
+            None => out.push((c, 1)),
+        }
+    }
+    out.sort_by(|a, b| {
+        (Some(&b.0) == lead.as_ref())
+            .cmp(&(Some(&a.0) == lead.as_ref()))
+            .then(b.1.cmp(&a.1))
+    });
+    out
+}
+
 fn where_of(r: &Record) -> Where {
     Where {
         kind: r.kind.to_string(),
@@ -1037,6 +1062,10 @@ pub fn judge(
     let mut at_write: Option<&Record> = None;
     let mut at_cut: Option<&Record> = None;
     let mut at_read: Option<&Record> = None;
+    // every read given up, and every write never sent again: the lines
+    // that sent them are named with the first's
+    let mut reads_given_up: Vec<&Record> = Vec::new();
+    let mut writes_given_up: Vec<&Record> = Vec::new();
     fn keep<'a>(slot: &mut Option<&'a Record>, r: &'a Record) {
         if slot.is_none_or(|s| (r.time, r.id) < (s.time, s.id)) {
             *slot = Some(r);
@@ -1247,6 +1276,7 @@ pub fn judge(
                     dropped_reads += 1;
                     outcomes.push((r, Some(streak)));
                     keep(&mut at_read, r);
+                    reads_given_up.push(r);
                 } else if lost_answer(r) && asked_after(r) {
                     // not sent again: looked for, and found
                     checked += 1;
@@ -1255,6 +1285,7 @@ pub fn judge(
                     lost_writes += lost_answer(r) as usize;
                     outcomes.push((r, Some(streak)));
                     keep(&mut at_write, r);
+                    writes_given_up.push(r);
                 }
                 continue;
             }
@@ -1979,6 +2010,19 @@ pub fn judge(
             at: turned_on.map(where_of),
             sdk: turned_on.and_then(sonde_proxy::callers::sdk),
             advice,
+            callers: turned_on
+                .map(|r| {
+                    let like = |x: Option<&Record>| x.is_some_and(|x| x.id == r.id);
+                    let of: &[&Record] = if like(at_read) {
+                        &reads_given_up
+                    } else if like(at_write) {
+                        &writes_given_up
+                    } else {
+                        std::slice::from_ref(&r)
+                    };
+                    callers_of(r, of)
+                })
+                .unwrap_or_default(),
         }),
         run: None,
         history: Vec::new(),
@@ -2727,12 +2771,18 @@ pub fn findings(trials: &[Trial]) -> Vec<crate::episode::Observation> {
                 keeps_bytes: false,
                 timed_ids: Vec::new(),
                 fixes: f.advice.as_ref().map(fixes_for).unwrap_or_default(),
-                callers: f
-                    .at
-                    .as_ref()
-                    .and_then(|w| w.caller.clone())
-                    .map(|c| vec![sonde_proxy::callers::Caller::at(c, 1)])
-                    .unwrap_or_default(),
+                // each line that sent one given up, `where`'s first (41.0)
+                callers: if f.callers.is_empty() {
+                    f.at.as_ref()
+                        .and_then(|w| w.caller.clone())
+                        .map(|c| vec![sonde_proxy::callers::Caller::at(c, 1)])
+                        .unwrap_or_default()
+                } else {
+                    f.callers
+                        .iter()
+                        .map(|(c, n)| sonde_proxy::callers::Caller::at(c.clone(), *n))
+                        .collect()
+                },
                 sdk: f.sdk.clone(),
                 identity: t.identity(),
                 kind: TRIAL.to_string(),
@@ -5366,6 +5416,50 @@ mod tests {
             "{}",
             t.line()
         );
+    }
+
+    /// eval41 A5: a LIST given up at one line and five GETs at another named
+    /// only the LIST's line: each line that sent a read given up is named,
+    /// with how many, the first's first.
+    #[test]
+    fn every_line_that_sent_a_read_given_up_is_named() {
+        let from = |mut r: Record, at: &str| {
+            r.lists_mut()
+                .request_headers
+                .push(Header::new(sonde_proxy::callers::CALLER_HEADER, at));
+            r
+        };
+        let clean = vec![
+            get(1, 0, "a", 200),
+            get(2, 10, "b", 200),
+            get(3, 20, "c", 200),
+        ];
+        let run = vec![
+            from(fault(get(1, 0, "a", 503), "slowdown"), "job.py:5 <module>"),
+            from(fault(get(2, 10, "b", 503), "slowdown"), "job.py:8 <module>"),
+            from(fault(get(3, 20, "c", 503), "slowdown"), "job.py:8 <module>"),
+        ];
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert!(
+            t.reasons()[0].starts_with("gave up on 3 failed reads"),
+            "{:?}",
+            t.reasons()
+        );
+        let f = t.finding.as_ref().unwrap();
+        assert_eq!(
+            f.callers,
+            [
+                ("job.py:5 <module>".to_string(), 1),
+                ("job.py:8 <module>".to_string(), 2)
+            ]
+        );
+        let o = &findings(std::slice::from_ref(&t))[0];
+        let at: Vec<(&str, usize)> = o
+            .callers
+            .iter()
+            .map(|c| (c.place.as_str(), c.requests))
+            .collect();
+        assert_eq!(at, [("job.py:5 <module>", 1), ("job.py:8 <module>", 2)]);
     }
 
     #[test]

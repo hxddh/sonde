@@ -5001,6 +5001,7 @@ mod tests {
             at: None,
             sdk: None,
             advice: None,
+            callers: Vec::new(),
         });
         assert!(trial_marks(Path::new(&clean)).is_empty());
         // read before the verdicts were written: the analysis is kept, the
