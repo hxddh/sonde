@@ -6462,3 +6462,69 @@ fn over_the_baseline_since_counts_only_this_folders_runs() {
     assert_eq!(past["runsAgo"], 0, "{past}");
     assert!(!past.to_string().contains("rb.sonde"), "{past}");
 }
+
+/// 40.0's `verify` run from another folder (its program not found there)
+/// wrote its failed run over the `-o` file with `--force`: a program that
+/// failed writes over no run; its run goes beside it, said, with the folder
+/// the run it is compared with ran in.
+#[test]
+fn a_failed_program_writes_over_no_run_with_force() {
+    let t = tempfile::tempdir().unwrap();
+    let (a, elsewhere) = (t.path().join("a"), t.path().join("elsewhere"));
+    for d in [&a, &elsewhere] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let r = sonde_in(
+        t.path(),
+        &a,
+        &[
+            &["run", "-e", "demo", "-o", "r.sonde", "--"][..],
+            &one_request(&a),
+        ]
+        .concat(),
+    );
+    assert_eq!(r.status.code(), Some(0), "{}", stderr(&r));
+    let kept = std::fs::read(a.join("r.sonde")).unwrap();
+    let out = a.join("r.sonde");
+    let o = sonde_in(
+        t.path(),
+        &elsewhere,
+        &[
+            "run",
+            "-e",
+            "demo",
+            "-o",
+            out.to_str().unwrap(),
+            "--force",
+            "--since",
+            out.to_str().unwrap(),
+            "--",
+            "sh",
+            "get.sh",
+        ],
+    );
+    assert_ne!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(std::fs::read(&out).unwrap(), kept, "{}", stderr(&o));
+    let said = stderr(&o);
+    assert!(
+        said.contains("before any request") && said.contains("is kept as it was"),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!("ran in {}: run it there", a.display())),
+        "{said}"
+    );
+    assert!(a.join("r-2.sonde").is_file(), "{said}");
+    // a program that succeeds writes over it, as asked
+    let o = sonde_in(
+        t.path(),
+        &a,
+        &[
+            &["run", "-e", "demo", "-o", "r.sonde", "--force", "--"][..],
+            &one_request(&a),
+        ]
+        .concat(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_ne!(std::fs::read(&out).unwrap(), kept);
+}

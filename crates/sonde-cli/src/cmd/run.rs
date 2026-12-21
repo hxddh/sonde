@@ -1092,7 +1092,48 @@ async fn run_once(
         run.header.program_ms = Some(sonde_analysis::run::program_ms(wall_ms));
         run.header.incomplete = lost > 0;
         if let Some(t) = &target {
-            started.path = place(&started.path, t, a.force)?;
+            // a program that failed writes over no run with `--force`: the
+            // `verify` an agent ran from another folder, or before its fix
+            // was whole, kept beside it (40.0: the run before it lost)
+            let failed = signal.is_none() && code != 0;
+            let taken;
+            (started.path, taken) = place(&started.path, t, a.force && !failed)?;
+            if taken && !(failed && a.force) {
+                eprintln!(
+                    "sonde: {} was written by another run meanwhile: this run is {}",
+                    t.display(),
+                    started.path.display()
+                );
+            } else if taken {
+                eprintln!(
+                    "sonde: the program failed (exit {code}){}: {} is kept as it was, and this run is {}",
+                    if run.records.is_empty() {
+                        // run from another folder than the run it is
+                        // compared with: its program's paths are that one's
+                        let there = a
+                            .since
+                            .as_ref()
+                            .and_then(|f| {
+                                sonde_analysis::run::read_header(&super::runs::resolve(s, f))
+                            })
+                            .and_then(|h| h.cwd)
+                            .filter(|c| Some(c.as_str()) != run.header.cwd.as_deref());
+                        format!(
+                            " before any request, run in {}{}",
+                            run.header.cwd.as_deref().unwrap_or("this folder"),
+                            there
+                                .map(|c| format!(
+                                    " (the run it is compared with ran in {c}: run it there)"
+                                ))
+                                .unwrap_or_default()
+                        )
+                    } else {
+                        String::new()
+                    },
+                    t.display(),
+                    started.path.display()
+                );
+            }
             // a new run at that path: nothing the index kept of a file
             // there before (its title, its trials) is this one's
             sonde_analysis::index::forget(&started.path);
@@ -1224,22 +1265,23 @@ fn named(path: &std::path::Path, e: std::io::Error) -> std::io::Error {
 }
 
 /// Puts a finished recording at `target`: over a file there only with
-/// `--force`. One another run put there meanwhile is kept, and this one
-/// goes beside it under a fresh name, said.
+/// `force`. A file there is otherwise kept (one another run put there
+/// meanwhile), and this one goes beside it under a fresh name: true then,
+/// for the caller to say.
 fn place(
     recorded: &std::path::Path,
     target: &std::path::Path,
     force: bool,
-) -> anyhow::Result<PathBuf> {
+) -> anyhow::Result<(PathBuf, bool)> {
     if force {
         std::fs::rename(recorded, target).map_err(|e| named(target, e))?;
-        return Ok(target.to_path_buf());
+        return Ok((target.to_path_buf(), false));
     }
     // a link made new is refused when the name is taken, as a rename is not
     match std::fs::hard_link(recorded, target) {
         Ok(()) => {
             let _ = std::fs::remove_file(recorded);
-            Ok(target.to_path_buf())
+            Ok((target.to_path_buf(), false))
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             let stem = target
@@ -1248,17 +1290,12 @@ fn place(
                 .unwrap_or_else(|| "run".into());
             let fresh = sonde_analysis::run::fresh_path(&runs_dir(target), &stem);
             std::fs::rename(recorded, &fresh).map_err(|e| named(&fresh, e))?;
-            eprintln!(
-                "sonde: {} was written by another run meanwhile: this run is {}",
-                target.display(),
-                fresh.display()
-            );
-            Ok(fresh)
+            Ok((fresh, true))
         }
         // a file system without links: the name is looked at, then taken
         Err(_) if target.symlink_metadata().is_err() => {
             std::fs::rename(recorded, target).map_err(|e| named(target, e))?;
-            Ok(target.to_path_buf())
+            Ok((target.to_path_buf(), false))
         }
         Err(e) => Err(named(target, e).into()),
     }

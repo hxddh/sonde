@@ -29,9 +29,9 @@ and, run again, says what the change did. JSON on stdout, no prompts.
    its diagnosis's `expected` names: the project keeps it on purpose. A fix out of your reach (the input's layout,
    another team's service, the store's setting): leave it, say so in your report, and take the next diagnosis.
 
-3. Run the `verify` command `show` gave, as it is written (it carries sonde's path when `sonde` is not on PATH,
-   the store, `--verdict`, `-o` beside the run, `--since` the run it is of, and
-   `--data-dir` when needed):
+3. Run the `verify` command `show` gave, as it is written, in the folder the run ran in (`run.cwd`) (it carries
+   sonde's path when `sonde` is not on PATH, the store, `--verdict`, `-o` beside the run, `--since` the run it is
+   of, and `--data-dir` when needed):
 
    ```sh
    sonde run -e demo -o r-2.sonde --force --verdict --since /work/r.sonde -- python3 etl.py
