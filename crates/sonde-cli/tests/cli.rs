@@ -6412,3 +6412,53 @@ fn a_flag_gone_in_39_names_what_replaced_it() {
         "--trial=slowdown:3,error",
     );
 }
+
+/// 40.0's `check` said "over the baseline since" a run of another folder
+/// (another checkout's program of the same name): the runs it walks are
+/// those of the run checked's folder and store, as the run before is (D-594).
+#[test]
+fn over_the_baseline_since_counts_only_this_folders_runs() {
+    let t = tempfile::tempdir().unwrap();
+    let (a, b) = (t.path().join("a"), t.path().join("b"));
+    let gets = |dir: &Path, n: usize| {
+        std::fs::write(
+            dir.join("get.sh"),
+            format!(
+                "for i in $(seq {n}); do curl -s -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3 --user \"$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY\" \"$AWS_ENDPOINT_URL/demo/reports/2026-q1.csv\"; done\n"
+            ),
+        )
+        .unwrap();
+    };
+    let run = |dir: &Path, out: &str| {
+        let o = sonde_in(
+            t.path(),
+            dir,
+            &["run", "-e", "demo", "-o", out, "--", "sh", "get.sh"],
+        );
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    };
+    for d in [&a, &b] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    // the baseline, in a
+    gets(&a, 1);
+    run(&a, "r1.sonde");
+    let o = sonde_in(t.path(), &a, &["check", "r1.sonde", "--set-baseline"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    // another folder's run of `get`, past it
+    gets(&b, 4);
+    run(&b, "rb.sonde");
+    // this folder's first run past it
+    gets(&a, 4);
+    run(&a, "r2.sonde");
+    let o = sonde_in(
+        t.path(),
+        &a,
+        &["check", "r2.sonde", "--baseline", "auto", "-f", "json"],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    let doc: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let past = &doc["pastSince"];
+    assert_eq!(past["runsAgo"], 0, "{past}");
+    assert!(!past.to_string().contains("rb.sonde"), "{past}");
+}

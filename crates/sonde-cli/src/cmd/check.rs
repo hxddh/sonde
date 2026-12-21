@@ -360,8 +360,9 @@ fn action_line() -> String {
     format!("hxddh/sonde@v{major}")
 }
 
-/// The runs of `key` up to `upto` (oldest first, 30 at most), each with
-/// the commit it recorded: what [`sonde_analysis::program::since`] walks.
+/// The runs of `key` up to `upto` (oldest first, 30 at most) of its folder
+/// and store, each with the commit it recorded: what
+/// [`sonde_analysis::program::since`] walks.
 fn program_runs(
     s: &Sonde,
     key: &str,
@@ -377,10 +378,21 @@ fn program_runs(
     found.pop();
     // an earlier run's figures are kept in its folder's index once
     // reckoned: thirty runs are thirty entries, not thirty runs read whole
+    // of the same folder and store as the run checked, as the run before is
+    // (D-594): another checkout's run of a program of that name, or one on
+    // another store, is no step of this one's (40.0: "over the baseline
+    // since" named them)
     let mut runs: Vec<_> = found
         .iter()
         .filter_map(|p| {
-            let endpoint = sonde_analysis::run::read_header(p)?.endpoint;
+            let h = sonde_analysis::run::read_header(p)?;
+            let alike =
+                sonde_analysis::fixloop::same_folder(upto_header.cwd.as_deref(), h.cwd.as_deref())
+                    && h.endpoint == upto_header.endpoint;
+            if !alike {
+                return None;
+            }
+            let endpoint = h.endpoint;
             let (counted, figures) =
                 sonde_analysis::summary::figures(p, &request_prices_for(s, &endpoint))?;
             Some((figures.point, counted.git))
