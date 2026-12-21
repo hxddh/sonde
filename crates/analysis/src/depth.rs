@@ -313,16 +313,19 @@ fn at_least_ms(records: &[Record], o: &Orders, k: i64) -> f64 {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Parts {
-    /// No request in flight: the program's own work.
+    /// No request in flight: the program's own work (not an SDK waiting
+    /// between the attempts of one call: that is `throttled` or `failed`, 41.0).
     pub program_ms: f64,
     /// Waiting for answers to start (requests that went well; where the
     /// run does not say when their first byte came, all of their time).
     pub first_byte_ms: f64,
     /// Moving bodies, after their first byte.
     pub transfer_ms: f64,
-    /// Requests the store refused to slow the program down (503 SlowDown, 429).
+    /// Requests the store refused to slow the program down (503 SlowDown,
+    /// 429), and the SDK's wait before it tried each again.
     pub throttled_ms: f64,
-    /// Other failed attempts (5xx, 4xx but misses, no answer).
+    /// Other failed attempts (5xx, 4xx but misses, no answer), and the
+    /// SDK's wait before it tried each again.
     pub failed_ms: f64,
 }
 
@@ -339,6 +342,8 @@ pub struct Parts {
 pub struct Limit {
     /// `program`, `firstByte`, `roundTrips`, `concurrency`, `transfer`,
     /// `throttled`, `failed`; `unknown` when it cannot be told (`why`).
+    /// `failed` with a `why` when every request failed (41.0): why, said
+    /// in place of what limits it.
     pub kind: &'static str,
     /// Its share of the run's time, 0 to 1.
     pub share: f64,
@@ -347,6 +352,9 @@ pub struct Limit {
     /// The next one, when it is near (no one limit stands out).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub second: Option<&'static str>,
+    /// With `unknown`: `untimed`, `nothing`. With `failed`, every request
+    /// failed ([`every_failed`]): `unreachable`, `refused`, `keysRefused`,
+    /// `noBucket`, `allFailed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<&'static str>,
     pub parts: Parts,
@@ -373,34 +381,6 @@ pub struct Limit {
     pub queued_at: Option<usize>,
 }
 
-/// The phrases of [`all_failed`]: why every request of a run failed.
-const FAILED: [&str; 4] = [
-    "limit.refused",
-    "limit.keysRefused",
-    "limit.noBucket",
-    "limit.allFailed",
-];
-
-impl Limit {
-    /// Why every request of the run failed, as the limit says it (the keys
-    /// refused, sonde's refusal, the bucket not there, the store's codes),
-    /// with what follows it (the demo's buckets): said in place of what
-    /// limits it, as the app's head does (40.0: the CLI said "limited by
-    /// your program's own work" of a run whose every request failed). None
-    /// when some request went through.
-    pub fn failed(&self) -> Option<Vec<Phrase>> {
-        let at = self.phrases.iter().position(|p| FAILED.contains(&p.key))?;
-        Some(
-            self.phrases[at..]
-                .iter()
-                .enumerate()
-                .filter(|(i, p)| *i == 0 || p.key == "limit.demoBuckets")
-                .map(|(_, p)| p.clone())
-                .collect(),
-        )
-    }
-}
-
 /// A request throttled by the store (or by a trial's fault in its place:
 /// the program was slowed all the same).
 fn is_throttle(r: &Record) -> bool {
@@ -409,6 +389,54 @@ fn is_throttle(r: &Record) -> bool {
             .error_body
             .as_deref()
             .is_some_and(|b| b.contains("<Code>SlowDown</Code>"))
+}
+
+/// The time an SDK waited between the attempts of one call, with no
+/// request in flight, in ms: (after a throttle, after another failure).
+/// Each gap runs from a failure's answer to its retry
+/// ([`crate::signals::retry_links`]); a gap after a throttle is the
+/// throttle's where the two meet. 40.0 counted it as the program's own
+/// work: a run of SlowDowns backed off for 12 s read "limited by your
+/// program's own work: 100%".
+pub(crate) fn backoff_ms(records: &[Record]) -> (f64, f64) {
+    let links = crate::signals::retry_links(records);
+    if links.is_empty() {
+        return (0.0, 0.0);
+    }
+    // (time, in flight, throttle gaps, failure gaps) changes, by time
+    let mut events: Vec<(i64, i32, i32, i32)> = Vec::with_capacity(records.len() * 2);
+    for r in records {
+        let (s, e) = (start_us(r), ends_at(r));
+        if e > s {
+            events.push((s, 1, 0, 0));
+            events.push((e, -1, 0, 0));
+        }
+    }
+    for (failure, retry) in links {
+        let (f, r) = (&records[failure], &records[retry]);
+        let (s, e) = (ends_at(f), start_us(r));
+        if e > s {
+            let (t, x) = if is_throttle(f) { (1, 0) } else { (0, 1) };
+            events.push((s, 0, t, x));
+            events.push((e, 0, -t, -x));
+        }
+    }
+    events.sort_by_key(|e| e.0);
+    let (mut flying, mut throttle, mut failure) = (0, 0, 0);
+    let (mut out, mut last) = ((0.0, 0.0), i64::MIN);
+    for (t, f, th, fa) in events {
+        if last != i64::MIN && t > last && flying == 0 {
+            let dt = (t - last) as f64 / 1000.0;
+            if throttle > 0 {
+                out.0 += dt;
+            } else if failure > 0 {
+                out.1 += dt;
+            }
+        }
+        last = t;
+        (flying, throttle, failure) = (flying + f, throttle + th, failure + fa);
+    }
+    out
 }
 
 /// Under this share the limit named is one among others: a second within
@@ -458,8 +486,20 @@ pub(crate) fn limit(
             queued_at: None,
         });
     };
+    // the SDK's backoff between the attempts of one call is the throttle's,
+    // or the failure's, not the program's own work
+    let program_ms = (wall_ms - profile.waiting_ms).max(0.0);
+    let (backoff_throttled, backoff_failed) = backoff_ms(records);
+    let backoff = (backoff_throttled + backoff_failed).min(program_ms);
+    let scale = if backoff_throttled + backoff_failed > 0.0 {
+        backoff / (backoff_throttled + backoff_failed)
+    } else {
+        0.0
+    };
     let mut parts = Parts {
-        program_ms: (wall_ms - profile.waiting_ms).max(0.0),
+        program_ms: program_ms - backoff,
+        throttled_ms: backoff_throttled * scale,
+        failed_ms: backoff_failed * scale,
         ..Parts::default()
     };
     let mut unsplit = 0.0;
@@ -481,6 +521,43 @@ pub(crate) fn limit(
                 }
             }
         }
+    }
+    // every request failed: why, in place of what limits it, said once
+    // here for the CLI, the app and `-f json` alike (40.0: the JSON said
+    // `program`, and the CLI and the app each filtered it)
+    if let Some((why, mut phrases)) = every_failed(records, header) {
+        phrases.extend(crate::episode::expired_note(records, header));
+        let ms = parts.failed_ms + parts.throttled_ms;
+        let round = |v: f64| (v * 10.0).round() / 10.0;
+        let text = crate::phrase::en(&phrases)
+            .trim_start_matches([' ', '·'])
+            .to_string();
+        return Some(Limit {
+            kind: "failed",
+            share: if wall_ms > 0.0 {
+                (ms / wall_ms * 1000.0).round() / 1000.0
+            } else {
+                0.0
+            },
+            ms: round(ms),
+            wall_ms: round(wall_ms),
+            second: None,
+            why: Some(why),
+            parts: Parts {
+                program_ms: round(parts.program_ms),
+                first_byte_ms: round(parts.first_byte_ms),
+                transfer_ms: round(parts.transfer_ms),
+                throttled_ms: round(parts.throttled_ms),
+                failed_ms: round(parts.failed_ms),
+            },
+            basis: DERIVED,
+            text,
+            phrases,
+            at_once: None,
+            fixes: Vec::new(),
+            queued_ms: 0.0,
+            queued_at: None,
+        });
     }
     let mut ranked = [
         ("program", parts.program_ms),
@@ -648,7 +725,6 @@ pub(crate) fn limit(
         };
         phrases.push(p(key, &[("pct", pct(next_ms))]));
     }
-    phrases.extend(all_failed(records, header));
     phrases.extend(crate::episode::expired_note(records, header));
     // (the demo store's times are said indicative once, on the time line)
     let round = |v: f64| (v * 10.0).round() / 10.0;
@@ -696,7 +772,7 @@ pub fn parts(
     let waits = crate::profile::waits_ms(records);
     let orders = Orders::of(records);
     limit(records, &waits, Some(&orders), profile, &summary, header)
-        .filter(|l| l.why.is_none())
+        .filter(|l| l.kind != "unknown")
         .map(|l| l.parts)
 }
 
@@ -728,14 +804,41 @@ pub const KEYS_REFUSED: [&str; 4] = [
     "InvalidToken",
 ];
 
+/// Every request of the run failed (lookups that found nothing are no
+/// failure): why, as [`Limit::why`] names it (`unreachable`, `refused`,
+/// `keysRefused`, `noBucket`, `allFailed`), and as it is said: the store
+/// never reached, else [`all_failed`]'s. None when some request went
+/// through.
+fn every_failed(
+    records: &[Record],
+    header: &crate::run::RunHeader,
+) -> Option<(&'static str, Vec<Phrase>)> {
+    if records.is_empty() || !records.iter().all(crate::summary::is_failure) {
+        return None;
+    }
+    if let Some(u) =
+        crate::signals::unreachable_phrase(records, &header.url).filter(|u| u.key == "unreachable")
+    {
+        return Some(("unreachable", vec![u]));
+    }
+    let said = all_failed(records, header);
+    let why = match said.first().map(|p| p.key) {
+        Some("limit.refused") => "refused",
+        Some("limit.keysRefused") => "keysRefused",
+        Some("limit.noBucket") => "noBucket",
+        _ => "allFailed",
+    };
+    if said.is_empty() {
+        return Some((why, vec![p("limit.allFailed.none", &[])]));
+    }
+    Some((why, said))
+}
+
 /// Every request of the run failed: what for, as the store said it (37.0:
 /// nothing said, a program that only met NoSuchBucket had no finding and
 /// no word of why). A bucket not there is named, and on the demo store the
 /// buckets it has. None said when no request has a code of the store's.
 fn all_failed(records: &[Record], header: &crate::run::RunHeader) -> Vec<Phrase> {
-    if records.is_empty() || !records.iter().all(|r| r.is_error()) {
-        return Vec::new();
-    }
     let code = |r: &Record| crate::episode::code_of(r).map(str::to_string);
     let missing: std::collections::BTreeSet<&str> = records
         .iter()
@@ -1633,6 +1736,44 @@ mod tests {
             r.status = Some(503);
         }
         assert_eq!(limit_of(&records, None).kind, "throttled");
+    }
+
+    /// eval41 A3: an SDK backing off 500 ms after each 503 SlowDown read
+    /// "limited by your program's own work: 100%".
+    #[test]
+    fn an_sdks_backoff_between_attempts_is_the_throttles_not_the_programs() {
+        let mut records = Vec::new();
+        for call in 0..5u64 {
+            let at = call as i64 * 520;
+            let mut first = rec(call * 2 + 1, at, 5.0, Some(5.0));
+            first.key = Some(format!("in/k{call}").into());
+            first.status = Some(503);
+            let mut again = rec(call * 2 + 2, at + 505, 10.0, Some(5.0));
+            again.key = first.key.clone();
+            records.push(first);
+            records.push(again);
+        }
+        let l = limit_of(&records, Some(2600.0));
+        assert_eq!(l.kind, "throttled", "{}", l.text);
+        assert!(l.parts.throttled_ms > 2400.0, "{:?}", l.parts);
+        assert!(l.parts.program_ms < 200.0, "{:?}", l.parts);
+        // a 500 retried: the failure's
+        for r in records.iter_mut().filter(|r| r.status == Some(503)) {
+            r.status = Some(500);
+        }
+        let l = limit_of(&records, Some(2600.0));
+        assert_eq!(l.kind, "failed", "{}", l.text);
+        // with no retry, the time between is the program's own
+        let alone: Vec<Record> = records
+            .iter()
+            .step_by(2)
+            .cloned()
+            .map(|mut r| {
+                r.status = Some(200);
+                r
+            })
+            .collect();
+        assert_eq!(limit_of(&alone, Some(2600.0)).kind, "program");
     }
 
     #[test]

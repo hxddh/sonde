@@ -727,34 +727,27 @@ pub(super) fn print_summary_of(
     if says == Says::Head {
         return;
     }
-    // every request failed: why, in place of what limits it, as the app's
-    // head says it (40.0: "limited by your program's own work" of a store
-    // never reached); the store never reached is said above
-    let failed = a.limit.as_ref().and_then(|l| l.failed());
-    let unreached = a
-        .unreachable
-        .as_ref()
-        .is_some_and(|u| u.key == "unreachable");
-    if let Some(f) = failed.as_ref().filter(|_| !unreached) {
-        let why = sonde_analysis::phrase::en(f);
-        let why = why.trim_start_matches([' ', '·']);
-        say(format!("  {}", paint(why, "33", color)));
-    }
     // what limits it, first: the one thing most of its time went to (a run
-    // timed to the second says why it cannot tell on its time line, below)
+    // timed to the second says why it cannot tell on its time line, below);
+    // every request failed, why in its place (a store never reached is
+    // said above)
     if let Some(l) = a
         .limit
         .as_ref()
-        .filter(|l| l.why != Some("untimed") && failed.is_none() && !unreached)
+        .filter(|l| !matches!(l.why, Some("untimed" | "unreachable")))
     {
-        // (the demo store's caveat goes with the time line, or here without it)
-        let caveat = match (&a.time, time) {
-            (Some(t), None) if t.indicative => {
-                sonde_analysis::phrase::p("time.indicative", &[]).en()
-            }
-            _ => String::new(),
-        };
-        say(format!("  {}{caveat}", paint(&l.text, "1", color)));
+        if l.kind == "failed" && l.why.is_some() {
+            say(format!("  {}", paint(&l.text, "33", color)));
+        } else {
+            // (the demo store's caveat goes with the time line, or here without it)
+            let caveat = match (&a.time, time) {
+                (Some(t), None) if t.indicative => {
+                    sonde_analysis::phrase::p("time.indicative", &[]).en()
+                }
+                _ => String::new(),
+            };
+            say(format!("  {}{caveat}", paint(&l.text, "1", color)));
+        }
     }
     // a run again, against the program's run before: what changed
     let changes = (says == Says::Changes)

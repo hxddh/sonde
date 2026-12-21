@@ -1294,16 +1294,24 @@ fn a_run_whose_every_request_failed_says_why() {
         })
         .collect();
     let a = Analysis::of_records(&h, &lost, &Default::default());
-    let text = a.limit.as_ref().map_or("", |l| l.text.as_str());
-    assert!(!text.contains("every request failed"), "{text}");
-    assert_eq!(a.limit.as_ref().and_then(|l| l.failed()), None);
-    // what the CLI says in place of the limit: the failure, the demo's
-    // buckets after it
+    let l = a.limit.as_ref().expect("a limit");
+    assert!(!l.text.contains("every request failed"), "{}", l.text);
+    // (41.0: the store never reached is the limit's why, for `-f json` too)
+    assert_eq!((l.kind, l.why), ("failed", Some("unreachable")), "{l:?}");
+    assert!(l.text.starts_with("sonde could not reach"), "{}", l.text);
+    // what is said in place of the limit: the failure, the demo's buckets
+    // after it; the limit is `failed`, never the program's own work (41.0)
     h.endpoint = "demo".into();
     let a = Analysis::of_records(&h, &recs, &Default::default());
-    let f = a.limit.as_ref().and_then(|l| l.failed()).expect("failed");
-    let keys: Vec<&str> = f.iter().map(|p| p.key).collect();
+    let l = a.limit.as_ref().expect("a limit");
+    assert_eq!((l.kind, l.why), ("failed", Some("noBucket")), "{l:?}");
+    let keys: Vec<&str> = l.phrases.iter().map(|p| p.key).collect();
     assert_eq!(keys, ["limit.noBucket", "limit.demoBuckets"]);
+    assert!(
+        l.text.starts_with("every request failed: no bucket"),
+        "{}",
+        l.text
+    );
     // eval40 G7: an invalid name beside NoSuchBucket is not "no bucket":
     // its codes are said
     h.endpoint = "moto".into();
@@ -1311,10 +1319,23 @@ fn a_run_whose_every_request_failed_says_why() {
     mixed[0].status = Some(400);
     mixed[0].rare_mut().error_body = Some("<Error><Code>InvalidBucketName</Code></Error>".into());
     let a = Analysis::of_records(&h, &mixed, &Default::default());
-    let text = &a.limit.as_ref().unwrap().text;
+    let l = a.limit.as_ref().unwrap();
     assert!(
-        text.contains("every request failed (InvalidBucketName, NoSuchBucket)"),
-        "{text}"
+        l.text
+            .contains("every request failed (InvalidBucketName, NoSuchBucket)"),
+        "{}",
+        l.text
+    );
+    assert_eq!((l.kind, l.why), ("failed", Some("allFailed")));
+    // one went through: the limit is what it was, no word of every one failing
+    let mut some = mixed.clone();
+    some[1].status = Some(200);
+    some[1].rare_mut().error_body = None;
+    let a = Analysis::of_records(&h, &some, &Default::default());
+    let l = a.limit.as_ref().unwrap();
+    assert!(
+        l.why.is_none() && !l.text.contains("every request"),
+        "{l:?}"
     );
 }
 
@@ -1434,6 +1455,8 @@ fn every_request_failed_for_keys_sonde_refused_or_a_store_away_is_said_whole() {
         "{}",
         l.text
     );
+    // eval41 A4: `-f json`'s limit says it too, never `program`
+    assert_eq!((l.kind, l.why), ("failed", Some("keysRefused")), "{l:?}");
     // the demo store's keys are sonde's own: never said of it
     let demo = RunHeader::new("demo", "http://127.0.0.1:1", "r", None);
     let a = Analysis::of_records(&demo, &keys, &Default::default());
@@ -1456,6 +1479,7 @@ fn every_request_failed_for_keys_sonde_refused_or_a_store_away_is_said_whole() {
         text.contains("every request failed: sonde refused it: it is not signed: give the program the keys sonde set"),
         "{text}"
     );
+    assert_eq!(a.limit.as_ref().unwrap().why, Some("refused"));
     // nothing answered: the store away, as a phrase the app says as the run's head
     let lost: Vec<Record> = (1..=2u64)
         .map(|i| {

@@ -418,8 +418,11 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 && let Some(m) = limit.as_object_mut()
             {
                 // and, queued for the client's pool, whether more at once
-                // got more done and what keeps more in flight (38.0)
-                m.retain(|k, _| matches!(k.as_str(), "kind" | "share" | "atOnce" | "fixes"));
+                // got more done and what keeps more in flight (38.0); why it is
+                // `failed` or `unknown` (41.0)
+                m.retain(|k, _| {
+                    matches!(k.as_str(), "kind" | "share" | "why" | "atOnce" | "fixes")
+                });
             }
             field(&mut w, "limit", limit)?;
             if a.all {

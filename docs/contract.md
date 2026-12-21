@@ -144,6 +144,12 @@ Within a major:
   - A trial's read made several times whose call the SDK gave up on (numbered attempts ending in error, fewer answers
     than the clean run) is given up, the scenario `degraded`, not `survived`; the SDK's own next attempt is a retry,
     not read again later.
+- **41.0**:
+  - `limit.kind` of a run whose every request failed (lookups that found nothing aside) is `failed`, with `why`
+    `unreachable`, `refused`, `keysRefused`, `noBucket` or `allFailed` and why in `text`; 40.0 said `program` (or
+    another kind) and only the text said why. `limit.why` is in every output, not only with `--all`.
+  - `limit.parts`: an SDK's wait between the attempts of one call (backoff after a 503 or a 500) is `throttledMs` or
+    `failedMs`, not `programMs`; a run backing off from SlowDown is `throttled`, not `program`.
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.
