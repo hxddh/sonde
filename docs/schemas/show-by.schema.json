@@ -150,7 +150,7 @@
         },
         "bytesDown": {
           "type": "integer",
-          "description": "The bytes they read."
+          "description": "The bytes they read, of requests answered without an error: an error's body (a 404's too) is not counted (41.0: said)."
         }
       },
       "required": [

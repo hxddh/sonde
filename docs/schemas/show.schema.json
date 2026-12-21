@@ -377,7 +377,8 @@
           "type": "integer"
         },
         "bytesDown": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The bodies read, of requests answered without an error: an error's body (a 404's too) is not (`signals.bytes` counts it, as the bytes line says: \"error bodies too\"; 41.0: said)."
         },
         "cost": {
           "type": "number"
@@ -694,7 +695,8 @@
           "type": "integer"
         },
         "bytesDown": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The bodies read, of requests answered without an error: an error's body (a 404's too) is not (`signals.bytes` counts it, as the bytes line says: \"error bodies too\"; 41.0: said)."
         },
         "errorCodes": {
           "type": "array",
@@ -1122,7 +1124,8 @@
           "type": "integer"
         },
         "bytesDown": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The bodies read, of requests answered without an error: an error's body (a 404's too) is not (`signals.bytes` counts it, as the bytes line says: \"error bodies too\"; 41.0: said)."
         },
         "outcome": {
           "$ref": "#/$defs/outcome"
