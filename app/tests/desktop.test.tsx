@@ -477,6 +477,22 @@ test("every count in the app's words is grouped (1,500 requests); ids, exit code
   }
 });
 
+test("why requests had no answer is said in the reader's language where sonde names the reason; any other as it came", async () => {
+  const { language } = await import("../src/i18n");
+  const { transportSaid } = await import("../src/signals");
+  const { say } = await import("../src/phrases");
+  const s = { errors: { transportCauses: [{ cause: "operation timed out", n: 3 }, { cause: "connection refused", n: 2 }, { cause: "no answer", n: 1 }, { cause: "a reason of its own", n: 1 }] } } as never;
+  const unreachable = [{ key: "unreachable", args: { url: "http://h", why: "connection reset by peer" } }];
+  expect(transportSaid(s)).toBe("timed out: 3 · connection refused: 2 · no answer: 1 · a reason of its own: 1");
+  language.set("zh");
+  try {
+    expect(transportSaid(s)).toBe("超时：3 · 连接被拒绝：2 · 无应答：1 · a reason of its own：1");
+    expect(say(unreachable, "x")).toContain("连接被重置");
+  } finally {
+    language.set("auto");
+  }
+});
+
 test("an import's callers: as many as the profile kept, \"12+\" only when it kept the busiest of more", async () => {
   const { fromWhom } = await import("../src/ui/runview");
   const callers = (k: number) => Array.from({ length: k }, (_, i) => ({ place: `arn:aws:iam::1:user/u${i}`, requests: 1, waitedMs: 0, errors: 0, cost: 0 }));

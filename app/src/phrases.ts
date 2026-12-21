@@ -19,6 +19,23 @@ function oneFigure(tpl: string, args: Record<string, string>): string {
   return tpl.replace(/%\{(\w+)\}(–| – | to )%\{(\w+)\}/g, (whole, a: string, _sep: string, b: string) => (has(a) && has(b) && said(a, args[a]) === said(b, args[b]) ? `%{${a}}` : whole));
 }
 
+/** The reasons sonde names for a request that had no answer (crates/analysis signals.rs `transport_cause`: the last of
+ * the system's or HTTP client's error, or sonde's own "no answer"), each matched loosely and said in the reader's
+ * language; any other is said as it came (40.0: English in every language). */
+const CAUSES: [RegExp, Key][] = [
+  [/^no answer$/i, "signal.why.noAnswer"],
+  [/refused/i, "signal.why.refused"],
+  [/reset/i, "signal.why.reset"],
+  [/timed? ?out|deadline has elapsed/i, "signal.why.timedOut"],
+  [/name or service not known|failed to lookup address|nodename nor servname|no such host|dns error|name resolution/i, "signal.why.dns"],
+  [/broken pipe|connection closed|unexpected eof|end of file|connection aborted/i, "signal.why.closed"],
+  [/^tls|certificate/i, "signal.why.tls"],
+];
+export const causeSaid = (cause: string): string => {
+  const known = CAUSES.find(([re]) => re.test(cause));
+  return known ? t(known[1]) : cause;
+};
+
 /** `text` said from the locale's `<family>.<key>` words, each phrase filled with its arguments in one pass (an
  * argument's own `%{n}` is not read as a placeholder); `fallback` where a phrase has no words. */
 function sayFrom(family: "phrase" | "core", text: { key: string; args?: Record<string, string> }[] | undefined | null, fallback: string): string {
@@ -27,7 +44,8 @@ function sayFrom(family: "phrase" | "core", text: { key: string; args?: Record<s
   for (const p of text) {
     const tpl = words(`${family}.${p.key}`);
     if (tpl === null) return fallback;
-    const args = p.args ?? {};
+    // (why a request had no answer: a reason sonde names, in the reader's language)
+    const args = p.key.startsWith("unreachable") && p.args?.why ? { ...p.args, why: causeSaid(p.args.why) } : (p.args ?? {});
     out += oneFigure(tpl, args).replace(/%\{(\w+)\}/g, (whole, k: string) => (Object.prototype.hasOwnProperty.call(args, k) ? said(k, args[k]) : whole));
   }
   return out;
