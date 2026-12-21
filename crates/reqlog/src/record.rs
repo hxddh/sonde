@@ -384,6 +384,33 @@ struct ReadHeader<'a> {
     value: Cow<'a, str>,
 }
 
+/// The longest a field read from a file is kept (a URL, a header's name or
+/// value, a key, a transport error): far past any sonde writes.
+pub const MAX_FIELD: usize = 8 * 1024;
+/// The most entries a record's query, or one of its header lists, keeps
+/// when read from a file.
+const MAX_LIST_ITEMS: usize = 256;
+/// The most bytes of names and values one of those lists keeps.
+const MAX_LIST_BYTES: usize = 64 * 1024;
+
+/// `s` cut to [`MAX_FIELD`] bytes (at a character's edge).
+fn cut(s: &str) -> &str {
+    &s[..s.floor_char_boundary(MAX_FIELD)]
+}
+
+fn cut_text(t: &mut Text) {
+    if t.len() > MAX_FIELD {
+        *t = Text::new(cut(t));
+    }
+}
+
+fn cut_string(s: &mut String, max: usize) {
+    if s.len() > max {
+        s.truncate(s.floor_char_boundary(max));
+        s.shrink_to_fit();
+    }
+}
+
 impl Read<'_> {
     /// The record; with `keep`, as [`Record::lean`] leaves it.
     fn record(self, keep: Option<&dyn Fn(&str) -> bool>) -> Record {
@@ -402,14 +429,62 @@ impl Read<'_> {
                 dropped(&h.name, &h.value);
             }
         }
+        // what the file says is kept no larger than sonde writes it: a few
+        // bytes of gzip can say a field is gigabytes (D-1, 41.0)
         let headers = |hs: Vec<ReadHeader>| -> Vec<Header> {
+            let mut room = MAX_LIST_BYTES;
             hs.into_iter()
                 .filter(|h| keep.is_none_or(|keep| keep(&h.name)))
-                .map(|h| Header::new(h.name, h.value))
+                .take(MAX_LIST_ITEMS)
+                .take_while(|h| {
+                    let size = cut(&h.name).len() + cut(&h.value).len();
+                    room = room.checked_sub(size).unwrap_or(0);
+                    room > 0
+                })
+                .map(|h| Header::new(cut(&h.name), cut(&h.value)))
                 .collect()
         };
         let request_headers = std::mem::take(&mut self.request_headers);
-        let owned = |t: Option<Cow<str>>| t.filter(|_| keep.is_none()).map(Cow::into_owned);
+        let owned = |t: Option<Cow<str>>| t.filter(|_| keep.is_none()).map(|t| cut(&t).to_owned());
+        let mut room = MAX_LIST_BYTES;
+        self.query.truncate(MAX_LIST_ITEMS);
+        for (k, v) in &mut self.query {
+            cut_text(k);
+            cut_text(v);
+        }
+        let fits = self
+            .query
+            .iter()
+            .take_while(|(k, v)| {
+                room = room.checked_sub(k.len() + v.len()).unwrap_or(0);
+                room > 0
+            })
+            .count();
+        self.query.truncate(fits);
+        if let Some(k) = &mut self.key {
+            cut_text(k);
+        }
+        if let Some(r) = &mut self.requester {
+            cut_text(r);
+        }
+        for t in [&mut self.transport_error, &mut self.job, &mut self.injected]
+            .into_iter()
+            .flatten()
+        {
+            cut_string(t, MAX_FIELD);
+        }
+        if let Some(body) = &mut self.error_body
+            && body.len() > MAX_ERROR_BODY + TRUNCATED.len()
+        {
+            cut_string(body, MAX_ERROR_BODY);
+            body.push_str(TRUNCATED);
+        }
+        if let Some(body) = &mut self.request_body
+            && body.len() > MAX_REQUEST_BODY
+        {
+            cut_string(body, MAX_REQUEST_BODY);
+            self.request_body_truncated = true;
+        }
         let mut r = Record {
             id: self.id,
             time: self.time,
@@ -853,6 +928,58 @@ mod tests {
         ));
         let v = serde_json::to_value(&a).unwrap();
         assert_eq!(v["requester"], "arn:aws:iam::1:user/etl");
+    }
+
+    /// D-1 (41.0): a few bytes of gzip can say a field is gigabytes; what
+    /// a reading keeps of each is no more than sonde writes, lean or not.
+    #[test]
+    fn a_record_read_keeps_its_fields_to_what_sonde_writes() {
+        let big = "x".repeat(1 << 19);
+        let headers: Vec<String> = (0..2_000)
+            .map(|i| format!(r#"{{"name":"x-h{i}","value":"{}"}}"#, "v".repeat(64)))
+            .collect();
+        let query: Vec<String> = (0..4).map(|i| format!(r#"["q{i}","{big}"]"#)).collect();
+        let line = format!(
+            r#"{{"id":1,"time":"2026-12-01T00:00:00Z","kind":"GetObject","method":"GET","bucket":"b","key":"{big}","url":"{big}","status":500,"latencyMs":5.0,"requestHeaders":[{h},{{"name":"user-agent","value":"{big}"}}],"responseHeaders":[{h}],"query":[{q}],"errorBody":"<Error>{big}","requestBody":"{big}","transportError":"{big}","job":"{big}","injected":"{big}","requester":"{big}","endpoint":"{big}","requestId":"{big}"}}"#,
+            h = headers.join(","),
+            q = query.join(","),
+        );
+        let all = |_: &str| true;
+        for keep in [None, Some(&all as &dyn Fn(&str) -> bool)] {
+            let r = Record::from_line(&line, keep).unwrap();
+            let x = r.rare();
+            let body = x.error_body.as_deref().unwrap();
+            assert!(body.starts_with("<Error>xx") && body.ends_with(TRUNCATED));
+            assert_eq!(body.len(), MAX_ERROR_BODY + TRUNCATED.len());
+            assert_eq!(x.request_body.as_deref().unwrap().len(), MAX_REQUEST_BODY);
+            assert!(x.request_body_truncated);
+            for f in [&x.transport_error, &x.job, &x.injected] {
+                assert_eq!(f.as_deref().unwrap().len(), MAX_FIELD);
+            }
+            assert!(x.url.len() <= MAX_FIELD && x.endpoint.len() <= MAX_FIELD);
+            assert!(x.request_id.as_deref().is_none_or(|i| i.len() <= MAX_FIELD));
+            assert_eq!(r.key.as_deref().unwrap().len(), MAX_FIELD);
+            assert_eq!(r.requester().unwrap().len(), MAX_FIELD);
+            for list in [r.request_headers(), r.response_headers()] {
+                assert!(list.len() <= MAX_LIST_ITEMS);
+                let bytes: usize = list.iter().map(|h| h.name.len() + h.value.len()).sum();
+                assert!(bytes <= MAX_LIST_BYTES, "{bytes}");
+            }
+            let bytes: usize = r.query().iter().map(|(k, v)| k.len() + v.len()).sum();
+            assert!(bytes <= MAX_LIST_BYTES, "{bytes}");
+            assert!(!r.query().is_empty());
+        }
+        // what sonde writes reads back the same
+        let mut r = Record {
+            id: 2,
+            kind: "GetObject".into(),
+            status: Some(500),
+            ..Default::default()
+        };
+        r.rare_mut().error_body = Some("y".repeat(MAX_ERROR_BODY + 10));
+        let r = r.redacted();
+        let back: Record = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back, r);
     }
 
     #[test]
