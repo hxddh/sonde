@@ -299,7 +299,7 @@ pub(super) fn follow(log: &RequestLog, to_stderr: bool) -> tokio::task::JoinHand
 
 pub(super) fn paint(s: &str, code: &str, color: bool) -> String {
     if color {
-        format!("\x1b[{code}m{s}\x1b[0m")
+        sonde_fmt::colour(code, s)
     } else {
         s.to_string()
     }

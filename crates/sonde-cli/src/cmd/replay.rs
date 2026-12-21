@@ -124,14 +124,14 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
     let show = color;
     let run = rp::replay_to_file(&base, &original, &opts, &path, |i, n| {
         if show {
-            eprint!("\r\x1b[2K{i}/{n}");
+            eprint!("{}{i}/{n}", sonde_fmt::erase_line());
         }
     })
     .await
     .map_err(|e| anyhow::anyhow!(e))?;
     let _ = sonde_analysis::run::compress(&path);
     if show {
-        eprint!("\r\x1b[2K");
+        eprint!("{}", sonde_fmt::erase_line());
     }
     eprintln!(
         "Removed {}{} under {prefix}.",

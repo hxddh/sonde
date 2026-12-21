@@ -3871,15 +3871,18 @@ fn an_hourly_job_run_twice_unchanged_reads_no_change() {
 }
 
 /// A key planted in a log with ESC and BEL (a window title set) reaches no
-/// terminal as they are: every command writes them out.
+/// terminal as they are: every command writes them out. A colour in it too
+/// (41.0, D-2: a row coloured or hidden by a key's `ESC[8m`).
 #[test]
 fn a_keys_control_characters_are_written_out_never_sent() {
     let t = tempfile::tempdir().unwrap();
     let log = t.path().join("planted.log");
     let line = A_LOG_LINE
-        .replace("t/a", "t/%1B%5D0%3Bpwned%07a")
+        .replace("t/a", "t/%1B%5B8m%1B%5D0%3Bpwned%07a")
         .replace("boto3/1.34", "boto3/1.34\u{1b}[2J");
-    std::fs::write(&log, line.repeat(3)).unwrap();
+    // and an error's code: `show --requests` says it
+    let failed = line.replace("200 - 4096", "404 NoSuch\u{1b}[31mKey 4096");
+    std::fs::write(&log, line.repeat(3) + &failed).unwrap();
     let run = t.path().join("planted.sonde");
     let s = run.to_str().unwrap();
     let mut seen = vec![sonde(t.path(), &["import", log.to_str().unwrap(), "-o", s])];
@@ -3888,6 +3891,8 @@ fn a_keys_control_characters_are_written_out_never_sent() {
         vec!["show", "--requests", s],
         vec!["show", "--all", s],
         vec!["show", "--by", "prefix", s],
+        vec!["show", "--by", "key", s],
+        vec!["show", "--by", "caller", s],
         vec!["runs"],
         vec!["show", s, "--since", s],
         vec!["check", s],
