@@ -388,7 +388,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await stops.at("02bb-since", { charts: true });
   // the same command under faults (from the view's ⋯): said before it runs; started, the run's History follows it,
   // its verdicts filling in as they come, and keeps them; what broke is a diagnosis of the run like any other
-  await act("run-try", "Try under faults…", "在故障下试运行…");
+  await act("run-try", "Try under faults…", "在故障下试验…");
   await app.waitFor("id:trial-plan", { timeout: 10000 });
   await stops.at("02e-trial-plan");
   await app.press("id:trial-start");
