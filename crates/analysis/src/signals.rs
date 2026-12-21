@@ -1286,7 +1286,7 @@ pub fn sparkline_of(series: &[f64], columns: usize, how: Column) -> String {
 
 fn paint(s: &str, code: &str, color: bool) -> String {
     if color {
-        format!("\x1b[{code}m{s}\x1b[0m")
+        sonde_fmt::colour(code, s)
     } else {
         s.to_string()
     }

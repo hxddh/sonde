@@ -389,7 +389,7 @@ async fn wait_on(
             if let sonde_core::JobEvent::Progress { progress, .. } = ev
                 && show
             {
-                eprint!("\r\x1b[2K{}", progress.message);
+                eprint!("{}{}", sonde_fmt::erase_line(), progress.message);
             }
         }
     });
@@ -403,7 +403,7 @@ async fn wait_on(
     };
     printer.abort();
     if show {
-        eprint!("\r\x1b[2K");
+        eprint!("{}", sonde_fmt::erase_line());
     }
     r
 }

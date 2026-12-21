@@ -45,8 +45,8 @@ Python's 0.5 s start).
 ## Large runs
 
 **A million requests take about 350 MiB of memory** to read and analyse, in 9 s; `show --since` of two, about 500 MiB
-(it reads one run at a time). Memory grows with the requests: about 350 bytes each (a record's 96 bytes and what
-it shares, its operation's 88, and the analysis's room), so 8 GB holds about twenty million. An imported access log
+(it reads one run at a time). Memory grows with the requests: about 350 bytes each (a record's 112 bytes and what
+it shares, its operation's 104, and the analysis's room), so 8 GB holds about twenty million. An imported access log
 took about 700 bytes a request until 39.0 (a million lines peaked at 677 MiB): each record kept its requester in a
 part of its own; it is held with the user agent now, shared, and 300 thousand lines read in 145 MiB.
 
@@ -108,13 +108,14 @@ A listing of one prefix is an operation held in place as a GET is (35.0: before,
 thousand of a kind that weigh the most (before, every prefix listed twice was one, a KiB each).
 
 How:
-- **The record** (`reqlog::Record`, 96 bytes): its kind, method and bucket are interned `Name`s (2 bytes each); a
+- **The record** (`reqlog::Record`, 112 bytes): its kind and method are interned `Name`s (2 bytes each), its bucket a
+  text the run's records share (41.0: a run can name more buckets than a process has names); a
   size and the first byte's time take 8 bytes each; its query and headers are one list behind a pointer that records
   holding the same share; what few have (an error's body, a fault's mark) and what no analysis reads (the URL, the
   endpoint, the region, the store's ids) is behind another, there only when needed.
 - **The reading**: the file is streamed and parsed on every core; a lean reading (what `show` and `check`
   use) borrows a line's text and makes only what it keeps, the headers an analysis reads; repeated text is shared.
-- **The operation** (88 bytes): one request that went through is its record's names in place; any other's phrases,
+- **The operation** (104 bytes): one request that went through is its record's names in place; any other's phrases,
   notes and outcome are behind one pointer; titles are made when asked for.
 - **The analysis**: counts, signals, profile, operations and findings are computed once, one after another (threads
   each kept what they let go: a fifth more memory, for 2.5 s less); work is done on sorted indexes and tables by id,

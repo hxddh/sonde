@@ -197,7 +197,7 @@ pub enum Outcome {
 /// One operation: requests that belong together. Its title is its phrases
 /// ([`Episode::title_text`], and [`Episode::title`] the English of them),
 /// made when they are asked for: a run may have a million operations,
-/// most of them one request, and each is held in 88 bytes ([`Ids`] and
+/// most of them one request, and each is held in 104 bytes ([`Ids`] and
 /// [`Said::Request`] hold one request's in place).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Episode {
@@ -225,7 +225,7 @@ enum Said {
     /// in place as a GET is (35.0: before, its two phrases a KiB each).
     Request {
         op: reqlog::Name,
-        bucket: Option<reqlog::Name>,
+        bucket: Option<reqlog::Text>,
         key: Option<reqlog::Text>,
         sized: bool,
         listed: bool,
@@ -350,7 +350,7 @@ impl Episode {
                 sized,
                 listed: false,
             } => {
-                let mut t = vec![request_phrase(*op, *bucket, key.as_deref())];
+                let mut t = vec![request_phrase(*op, bucket.as_deref(), key.as_deref())];
                 if *sized {
                     t.push(p("size", &[("size", human(self.bytes_up))]));
                 }
@@ -364,7 +364,7 @@ impl Episode {
                 listed: true,
             } => {
                 let mut t = vec![
-                    request_phrase(*op, *bucket, None),
+                    request_phrase(*op, bucket.as_deref(), None),
                     p(
                         "request.prefix",
                         &[("prefix", key.as_deref().unwrap_or("").to_string())],
@@ -739,7 +739,7 @@ fn flush_idle<'a>(
 }
 
 /// `{op} {bucket}/{key}`: a request's title.
-fn request_phrase(op: reqlog::Name, bucket: Option<reqlog::Name>, key: Option<&str>) -> Phrase {
+fn request_phrase(op: reqlog::Name, bucket: Option<&str>, key: Option<&str>) -> Phrase {
     let target = match (bucket, key) {
         (Some(b), Some(k)) => format!("{b}/{k}"),
         (Some(b), None) => format!("{b}/"),
@@ -759,7 +759,7 @@ fn single(r: &Record) -> Episode {
         matches!(r.method.as_str(), "PUT" | "POST") && r.request_bytes.get().unwrap_or(0) > 0;
     let mut title = Said::Request {
         op: r.kind,
-        bucket: r.bucket,
+        bucket: r.bucket.clone(),
         key: r.key.clone(),
         sized,
         listed: false,
@@ -773,14 +773,14 @@ fn single(r: &Record) -> Episode {
     if let (Some(x), None) = (prefix, &r.key) {
         title = Said::Request {
             op: r.kind,
-            bucket: r.bucket,
+            bucket: r.bucket.clone(),
             key: Some(x.clone()),
             sized,
             listed: true,
         };
     } else if let Some(x) = prefix {
         let mut said = vec![
-            request_phrase(r.kind, r.bucket, r.key.as_deref()),
+            request_phrase(r.kind, r.bucket.as_deref(), r.key.as_deref()),
             p("request.prefix", &[("prefix", x.to_string())]),
         ];
         if sized {
@@ -814,7 +814,7 @@ fn flush_probe(rs: Vec<&Record>) -> Vec<Episode> {
     if rs.len() < 3 {
         return rs.into_iter().map(single).collect();
     }
-    let bucket = rs[0].bucket.unwrap_or_default();
+    let bucket = rs[0].bucket.clone().unwrap_or_default();
     let dirs: Vec<&str> = rs
         .iter()
         .map(|r| parent(r.key.as_deref().unwrap_or("")))
@@ -2365,7 +2365,7 @@ mod tests {
 
     #[test]
     fn an_operation_of_one_request_is_small_and_titled_as_ever() {
-        assert_eq!(std::mem::size_of::<Episode>(), 88);
+        assert_eq!(std::mem::size_of::<Episode>(), 104);
         let r = Record {
             id: 4,
             kind: "PutObject".into(),

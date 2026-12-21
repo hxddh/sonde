@@ -90,7 +90,20 @@ pub fn count(n: u64) -> String {
 /// Asian wide ones (CJK, Hangul, full-width forms, emoji). `—`, `…` and `→`
 /// take one.
 pub fn width(s: &str) -> usize {
-    s.chars()
+    // (sonde's own colours take none)
+    let mut text = std::borrow::Cow::Borrowed(s);
+    if s.contains(mark()) {
+        let mut out = String::with_capacity(s.len());
+        for (i, piece) in s.split(mark()).enumerate() {
+            match own_sequence(piece) {
+                _ if i == 0 => out.push_str(piece),
+                0 => out.extend([mark(), piece]),
+                n => out.push_str(&piece[n..]),
+            }
+        }
+        text = out.into();
+    }
+    text.chars()
         .map(|c| {
             let c = c as u32;
             let wide = matches!(c,
@@ -289,30 +302,71 @@ pub fn escape(text: &str) -> std::borrow::Cow<'_, str> {
     out.into()
 }
 
+/// What sonde puts before each control sequence of its own (a colour, the
+/// erase of its progress line): three characters of a private-use plane,
+/// drawn afresh by each process, so that no text from outside (a key, a
+/// bucket, an error's code) can hold them. [`terminal`] lets through only
+/// the sequences they mark, and writes out every other, a colour a key
+/// holds among them (41.0, D-2).
+fn mark() -> &'static str {
+    static MARK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| {
+        use std::hash::BuildHasher;
+        let mut x = std::collections::hash_map::RandomState::new().hash_one(std::process::id());
+        (0..3)
+            .map(|_| {
+                let c = 0xF0000 + (x % 0xFFFE) as u32;
+                x /= 0xFFFE;
+                char::from_u32(c).unwrap_or('\u{F0000}')
+            })
+            .collect()
+    })
+}
+
+/// `text` in colour `code` (`31`, `1;33`), as only sonde writes one: the
+/// sequences [`terminal`] lets through.
+pub fn colour(code: &str, text: &str) -> String {
+    let m = mark();
+    format!("{m}\u{1b}[{code}m{text}{m}\u{1b}[0m")
+}
+
+/// What erases the line a progress is said on, to say it again.
+pub fn erase_line() -> String {
+    format!("\r{}\u{1b}[2K", mark())
+}
+
 /// What sonde writes to a terminal, whatever is in it: as [`escape`], but
-/// lines and tabs stay, and so do sonde's own colours (`ESC [ … m`) and
-/// its progress line's erase (`\r ESC [2K`). Everything sonde prints passes
-/// through it.
+/// lines and tabs stay, and so do sonde's own colours ([`colour`]) and its
+/// progress line's erase ([`erase_line`]); a colour that is not sonde's
+/// own is written out (`\e[31m`). Everything sonde prints passes through it.
 pub fn terminal(text: &str) -> std::borrow::Cow<'_, str> {
+    let m = mark();
     // (the common case: nothing to look at)
-    if !text.chars().any(|c| controls(c) && c != '\n' && c != '\t') {
+    if !text.contains(m) && !text.chars().any(|c| controls(c) && c != '\n' && c != '\t') {
         return text.into();
     }
     let mut out = String::with_capacity(text.len() + 8);
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
-        let kept = match c {
-            '\n' | '\t' => 1,
-            '\r' if rest[1..].starts_with("\u{1b}[2K") => 1,
-            '\u{1b}' => own_sequence(rest),
-            _ => 0,
-        };
-        if kept > 0 {
-            out.push_str(&rest[..kept]);
-            rest = &rest[kept..];
+        if let Some(seq) = rest.strip_prefix(m) {
+            let n = own_sequence(seq);
+            if n > 0 {
+                out.push_str(&seq[..n]);
+                rest = &seq[n..];
+                continue;
+            }
+        }
+        if c == '\r'
+            && let Some(seq) = rest[1..].strip_prefix(m)
+            && seq.starts_with("\u{1b}[2K")
+        {
+            out.push_str("\r\u{1b}[2K");
+            rest = &seq[4..];
             continue;
         }
-        if controls(c) {
+        if c == '\n' || c == '\t' {
+            out.push(c);
+        } else if controls(c) {
             escape_into(&mut out, c);
         } else {
             out.push(c);
@@ -322,8 +376,9 @@ pub fn terminal(text: &str) -> std::borrow::Cow<'_, str> {
     out.into()
 }
 
-/// The length of the sequence of sonde's own at the start of `text`: a
-/// colour (`ESC [` digits and `;` `m`) or the erase of a line (`ESC [2K`).
+/// The length of the sequence of sonde's own at the start of `text` (after
+/// its [`mark`]): a colour (`ESC [` digits and `;` `m`) or the erase of a
+/// line (`ESC [2K`).
 fn own_sequence(text: &str) -> usize {
     let Some(body) = text.strip_prefix("\u{1b}[") else {
         return 0;
@@ -418,15 +473,30 @@ mod tests {
         assert_eq!(escape("a\nb\tc\rd"), "a\\nb\\tc\\rd");
         std::assert_matches!(escape("plain/日本/ü"), std::borrow::Cow::Borrowed(_));
         // what sonde prints: its lines, colours and progress erase stay
-        let line = format!("\u{1b}[31mbroke\u{1b}[0m at {planted}\n\r\u{1b}[2K3/4\t");
+        let line = format!(
+            "{} at {planted}\n{}3/4\t",
+            colour("31", "broke"),
+            erase_line()
+        );
         assert_eq!(
             terminal(&line),
             "\u{1b}[31mbroke\u{1b}[0m at logs/\\e]0;pwned\\x07x\\u{9b}2J\\x7f\\u{202e}fdp.exe\n\r\u{1b}[2K3/4\t"
         );
-        // what is not a colour is not let through
-        assert_eq!(terminal("\u{1b}[2J\u{1b}[1;31m"), "\\e[2J\u{1b}[1;31m");
+        // what is not sonde's own is not let through, a colour among them
+        // (a key's: 41.0, D-2)
+        assert_eq!(terminal("\u{1b}[2J\u{1b}[1;31m"), "\\e[2J\\e[1;31m");
+        assert_eq!(
+            terminal(&format!(
+                "{} b/\u{1b}[8mhidden\r\u{1b}[2K",
+                colour("1;33", "a")
+            )),
+            "\u{1b}[1;33ma\u{1b}[0m b/\\e[8mhidden\\r\\e[2K"
+        );
         assert_eq!(terminal("a\rb"), "a\\rb");
         assert_eq!(terminal("\u{1b}"), "\\e");
+        // a colour takes no room in a table
+        assert_eq!(width(&colour("32", "within")), 6);
+        assert_eq!(width(&format!("{}x", mark())), 4);
     }
 
     #[test]

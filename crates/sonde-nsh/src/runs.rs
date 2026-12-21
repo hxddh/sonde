@@ -560,6 +560,23 @@ fn kept_lean(len: u64, compressed: bool) -> bool {
     }
 }
 
+/// Whether a run is kept lean when it is read, by the text it holds
+/// (41.0, D-1): a compressed file's size on disk says little of that (a
+/// few MiB of gzip can hold gigabytes), so a small one is read for its
+/// text up to the size a live file is kept lean from, and no further.
+fn lean_on_open(path: &Path, len: u64, compressed: bool) -> bool {
+    kept_lean(len, compressed) || (compressed && text_past(path, LEAN_FROM * 20))
+}
+
+/// Whether `path`'s text (decompressed) is longer than `n` bytes: read to
+/// there, and no further.
+fn text_past(path: &Path, n: u64) -> bool {
+    use std::io::Read;
+    content_of(path).is_ok_and(|r| {
+        std::io::copy(&mut r.take(n + 1), &mut std::io::sink()).is_ok_and(|read| read > n)
+    })
+}
+
 fn open_run(path: &str) -> Result<Arc<RunFile>, String> {
     cached_run(path).map(|(s, _)| s)
 }
@@ -661,7 +678,7 @@ fn cached_stamped_within(path: &str, tries: u8) -> Result<(Arc<RunFile>, bool, S
             let to = (!compressed)
                 .then(|| sonde_analysis::run::complete_len(p).ok())
                 .flatten();
-            let lean = kept_lean(now.0, compressed);
+            let lean = lean_on_open(p, now.0, compressed);
             // read outside the lock: another run opens meanwhile
             let (s, calls) = if lean {
                 // (with the program's output: `log_lines` and a shared page read it)
@@ -4765,6 +4782,18 @@ mod tests {
             !kept_lean(LEAN_FROM * 5, false),
             "a live file is some twenty times its compressed size"
         );
+        // (and a small compressed file whose text is past it: 41.0, D-1)
+        let text = std::fs::metadata(&path).unwrap().len();
+        assert!(!lean_on_open(&path, text, true));
+        let read = {
+            use std::io::Read;
+            let mut t = Vec::new();
+            content_of(&path).unwrap().read_to_end(&mut t).unwrap();
+            t.len() as u64
+        };
+        assert!(text_past(&path, read - 1) && !text_past(&path, read));
+        assert!(read > text * 3, "{read} of text in {text} on disk");
+        assert!(text_past(&path, text * 2), "past its size on disk");
         let lean = RunFile::open_lean(&path).unwrap();
         assert!(lean.records[41].rare().url.is_empty());
         let full = record_from_file(&path, &lean, 42).unwrap().unwrap();
