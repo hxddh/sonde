@@ -2125,13 +2125,34 @@ async fn every_json_output_is_as_its_schema_says() {
             .await;
         assert!(shown["since"]["unsaved"].is_string(), "{}", shown["since"]);
         holds("show", &shown);
-        // past its baseline since the fifth run: the commits on either side
+        // past its baseline since the fifth run: the commits on either side.
+        // Of its own store's runs: the sixth and seventh ran on another, and
+        // are no step of this one's (41.0: the sixth was "over since")
+        let again = job(8, 30, 0, "job", &endpoint);
         let past = b
+            .json(
+                &["check", &again, "--baseline", &steady[0], "-f", "json"],
+                1,
+            )
+            .await;
+        assert!(
+            past["pastSince"]["firstPast"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("job-5.sonde")),
+            "{}",
+            past["pastSince"]
+        );
+        let elsewhere = b
             .json(
                 &["check", &other, "--baseline", &steady[0], "-f", "json"],
                 1,
             )
             .await;
+        assert_eq!(
+            elsewhere["pastSince"]["runsAgo"], 0,
+            "{}",
+            elsewhere["pastSince"]
+        );
         assert_eq!(past["pastSince"]["runsAgo"], 1, "{}", past["pastSince"]);
         assert!(
             past["pastSince"]["lastWithinCommit"]["commit"].is_string(),
@@ -2141,9 +2162,14 @@ async fn every_json_output_is_as_its_schema_says() {
         // its baseline compared as `show` compares two runs: one verdict
         // (the budget fails it, not the comparison; 37.0: its command
         // changed, `--limit 20`, so unclear, as `run --verdict` says it)
-        assert_eq!(past["since"]["verdict"], "unclear", "{}", past["since"]);
-        assert!(past["since"]["change"]["commandChanged"].is_string());
-        assert_eq!(past["passed"], false);
+        assert_eq!(
+            elsewhere["since"]["verdict"], "unclear",
+            "{}",
+            elsewhere["since"]
+        );
+        assert!(elsewhere["since"]["change"]["commandChanged"].is_string());
+        assert_eq!(elsewhere["passed"], false);
+        holds("check", &elsewhere);
         holds("check", &past);
     }
     // a run whose program failed: not compared, and the check says its exit
@@ -2461,6 +2487,71 @@ async fn every_json_output_is_as_its_schema_says() {
         .await,
     );
 
+    // a dry run: its plan, on stdout too (41.0: nothing)
+    let plan = b
+        .json(
+            &[
+                "replay",
+                s,
+                "-e",
+                "a",
+                "-e",
+                "b",
+                "--bucket",
+                "demo=data",
+                "-f",
+                "json",
+            ],
+            4,
+        )
+        .await;
+    assert_eq!(plan["endpoints"], serde_json::json!(["a", "b"]), "{plan}");
+    holds("replay-plan", &plan);
+    holds(
+        "replay-plan",
+        &b.json(
+            &[
+                "replay",
+                s,
+                "-e",
+                "a",
+                "--bucket",
+                "demo=data",
+                "-f",
+                "json",
+            ],
+            4,
+        )
+        .await,
+    );
+    // a store that refuses the replay: named with its error beside the one
+    // that answered, and the replay a failure (41.0: left out of the JSON)
+    let one_failed = b
+        .json(
+            &[
+                "replay",
+                s,
+                "-e",
+                "a",
+                "-e",
+                "x",
+                "--bucket",
+                "demo=data",
+                "--yes",
+                "-f",
+                "json",
+            ],
+            70,
+        )
+        .await;
+    let stores = one_failed["stores"].as_array().unwrap();
+    assert_eq!(stores.len(), 2, "{one_failed}");
+    assert!(stores[0]["error"].is_null(), "{one_failed}");
+    assert_eq!(stores[1]["endpoint"], "x", "{one_failed}");
+    assert_eq!(stores[1]["error"]["code"], "failed", "{one_failed}");
+    assert!(stores[1]["comparison"].is_null(), "{one_failed}");
+    holds("replay-stores", &one_failed);
+
     // a read the program's store failed and this one answers: an answer
     // that differs; and a create only if the key is not there
     // (`If-None-Match: *`): what the program relies on, probed on the store
@@ -2736,6 +2827,7 @@ const CHECKED: &[&str] = &[
     "runs",
     "replay",
     "replay-stores",
+    "replay-plan",
     "endpoints-list",
     "endpoints-test",
     "endpoints-probes",

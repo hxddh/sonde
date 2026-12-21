@@ -6,6 +6,14 @@
   "type": "object",
   "properties": {
     "error": {
+      "$ref": "#/$defs/error"
+    }
+  },
+  "required": [
+    "error"
+  ],
+  "$defs": {
+    "error": {
       "type": "object",
       "properties": {
         "code": {
@@ -40,8 +48,5 @@
         "hint"
       ]
     }
-  },
-  "required": [
-    "error"
-  ]
+  }
 }

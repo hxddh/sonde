@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hxddh/sonde/main/docs/schemas/replay-plan.schema.json",
+  "title": "sonde replay RUN -e E … -f json, without --yes",
+  "description": "A replay's dry run (exit 4): what `--yes` would send, and where (41.0: nothing on stdout).",
+  "type": "object",
+  "properties": {
+    "plan": {
+      "$ref": "replay.schema.json#/$defs/plan"
+    },
+    "prefix": {
+      "type": "string",
+      "description": "The key prefix the replay would write under, on each store; a dry run's own (`--prefix` keeps one)."
+    },
+    "endpoints": {
+      "type": "array",
+      "description": "The stores it would replay on, in the order asked.",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "plan",
+    "prefix",
+    "endpoints"
+  ]
+}

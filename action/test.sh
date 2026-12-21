@@ -311,6 +311,8 @@ is "the program's 70, its run incomplete: still its exit" "$(output exit)" 70
 SONDE_RUN="python3 etl.py" FAKE_RUN_EXIT=70 FAKE_SHOW_OUT='{"run":{"command":"echo \"incomplete\":true \"exitCode\":0,","exitCode":70}}' step record >/dev/null
 is "a command that spells it is not sonde's 70" "$(output exit)" 70
 is "the Keep step keeps no run sonde lost requests of" "$(grep -c "steps.record.outputs.exit == '0' && steps.record.outputs.lost != 'true'" "$here/../action.yml")" 1
+# (40.0: a run whose check failed was kept, and with `fail: false` the next pull request's baseline)
+is "the Keep step keeps only a run that passed its check" "$(awk '/^    - name: Keep the run/ { on = 1; next } /^    - name:/ { on = 0 } on && /if: .*steps.check.outputs.passed == .true./ { print 1 }' "$here/../action.yml")" 1
 is "and jq is never called" "$(cat "$t/jq.log" 2>/dev/null)" ""
 # a plain command is run itself, so sonde sets up what it knows (a container's network, a JVM engine's endpoint)
 SONDE_RUN="docker run --rm 'amazon/aws-cli' s3 ls" step record >/dev/null
@@ -335,9 +337,14 @@ is "an = in a later word: still run itself" "$(sed -n '/^--$/,$p' "$t/sonde.run"
   # a glob names its files; no word of the command is read as shell again
   (
     mkdir -p "$t/globs" && cd "$t/globs" && touch 'b.csv' 'a b.csv' 'c;x.csv' 'n.txt'
-    SONDE_RUN="tool [1]=x #n *.csv '*.txt' \\*.csv" step record >/dev/null
+    SONDE_RUN="tool [1]=x a#n *.csv '*.txt' \\*.csv" step record >/dev/null
   )
-  is "a glob's files are words, the rest as typed" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "tool|[1]=x|#n|a b.csv|b.csv|c;x.csv|*.txt|*.csv"
+  is "a glob's files are words, the rest as typed" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "tool|[1]=x|a#n|a b.csv|b.csv|c;x.csv|*.txt|*.csv"
+  # a comment after the command is bash's to leave out, not the program's words
+  SONDE_RUN="python3 etl.py   # nightly run" step record >/dev/null
+  is "a # comment is bash's" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "bash|-c|python3 etl.py   # nightly run"
+  SONDE_RUN="python3 etl.py '#1'" step record >/dev/null
+  is "a quoted # is a word" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "python3|etl.py|#1"
   SONDE_RUN="echo data/{a,b}.csv" step record >/dev/null
   is "braces are bash's to expand" "$(sed -n '/^--$/,$p' "$t/sonde.run" | tail -n +2 | paste -sd'|')" "bash|-c|echo data/{a,b}.csv"
   if SONDE_RUN="python3 etl.py" SONDE_RUN_ARGS="--url 'x" step record >/dev/null 2>&1; then is "run-args: an open quote fails the step" 0 1; fi

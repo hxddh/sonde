@@ -131,11 +131,12 @@ runs:
         path: ${{ steps.report.outputs.file }}
         overwrite: true
 
-    # (a run whose program failed is no baseline: it is in the report, and not kept, nor one
-    # sonde lost requests of (incomplete); one whose check failed is kept, and never fetched:
-    # only a run that succeeded is a baseline)
+    # (only a run that passed its check is a baseline: one whose program failed, one sonde
+    # lost requests of (incomplete) and one whose check failed are in the report, and not
+    # kept; a workflow run that succeeds with `fail: false` would have the next pull request
+    # fetch a regression as its baseline. A first run nothing held passes: kept)
     - name: Keep the run (the baseline of the pull requests that follow)
-      if: ${{ !cancelled() && steps.record.outputs.exit == '0' && steps.record.outputs.lost != 'true' }}
+      if: ${{ !cancelled() && steps.record.outputs.exit == '0' && steps.record.outputs.lost != 'true' && steps.check.outputs.passed == 'true' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.artifact }}

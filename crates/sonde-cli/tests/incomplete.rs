@@ -252,6 +252,47 @@ fn a_run_not_whole_is_compared_with_none() {
     );
     assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
     assert!(stderr(&o).contains("incomplete"), "{}", stderr(&o));
+    // nor a budget's source: `--init` refuses it, and nothing to check of it
+    // sends to the next whole run, not to `--init` (40.0: a sonde.toml its
+    // next whole run failed, and the run itself exited 5)
+    let b = runs.join("b.sonde");
+    let toml = t.path().join("from-b.toml");
+    let o = sonde(
+        t.path(),
+        &[
+            "check",
+            b.to_str().unwrap(),
+            "--init",
+            "--config",
+            toml.to_str().unwrap(),
+            "-f",
+            "json",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
+    assert!(!toml.exists());
+    let e = json(&o);
+    assert!(
+        e["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("incomplete"),
+        "{e}"
+    );
+    assert!(
+        e["error"]["hint"].as_str().unwrap().contains("sonde run"),
+        "{e}"
+    );
+    let o = sonde(t.path(), &["check", b.to_str().unwrap(), "-f", "json"]);
+    assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
+    let e = json(&o);
+    assert_eq!(e["error"]["code"], "nothing-to-check", "{e}");
+    let hint = e["error"]["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("record the program again")
+            && !hint.contains(&format!("check {} --init", b.display())),
+        "{e}"
+    );
     // nor one named: refused, with what to give instead
     let o = sonde(
         t.path(),

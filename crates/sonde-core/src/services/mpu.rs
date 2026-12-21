@@ -355,8 +355,9 @@ pub async fn scan_inner(
         stale_uploads: stale.len(),
         total_bytes: rows.iter().map(|r| r.bytes).sum(),
         stale_bytes: stale.iter().map(|r| r.bytes).sum(),
-        cost_per_month: rows.iter().map(|r| r.cost_per_month).sum(),
-        cost_so_far: rows.iter().map(|r| r.cost_so_far).sum(),
+        // (from 0.0: an empty sum of f64 is -0.0, written `-0.0`)
+        cost_per_month: rows.iter().fold(0.0, |a, r| a + r.cost_per_month),
+        cost_so_far: rows.iter().fold(0.0, |a, r| a + r.cost_so_far),
         currency: settings.prices.currency.clone(),
         uploads: rows,
         lifecycle,

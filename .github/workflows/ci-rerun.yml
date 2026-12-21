@@ -1,11 +1,12 @@
 name: CI rerun
 
 # The nightly's one rerun (docs/dev/packaging.md#ci). A macOS job GitHub never gives a runner ("not acquired",
-# about 30 minutes queued, then cancelled: 2026-12-09 to 15) is no red of sonde's, but it fails `decisive` and the
-# night. When the nightly's first attempt ends red and every job not green is a macOS job cancelled before any runner
-# took it (`decisive` aside: it is red because they are), its failed and cancelled jobs are run again, once, and
-# `decisive` with them. Anything else red (a failure, a timeout, a job cancelled on its runner, a Linux or Windows
-# job) leaves the night red as it is, and so does a second attempt cancelled again: this reruns attempt 1 alone.
+# about 30 minutes queued, then cancelled: 2026-12-09 to 15) is no red of sonde's, but it turns the night red: the
+# run's conclusion, and `decisive` too when it holds that job (the macOS shots and nightly builds are informing:
+# 2026-12-18 was red with `decisive` green). When the nightly's first attempt ends red and every job not green is a
+# macOS job cancelled before any runner took it (`decisive` aside), its failed and cancelled jobs are run again, once,
+# with the jobs that need them. Anything else red (a failure, a timeout, a job cancelled on its runner, a Linux or
+# Windows job) leaves the night red as it is, and so does a second attempt cancelled again: this reruns attempt 1 alone.
 on:
   workflow_run:
     workflows: [CI]
@@ -58,5 +59,5 @@ jobs:
             exit 0
           fi
           gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs" > /dev/null
-          echo "Rerun: $(wc -l < red.tsv) macOS job(s) and \`decisive\`, as attempt 2 of the same run (not rerun again)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Rerun: $(wc -l < red.tsv) macOS job(s) and the jobs that need them, as attempt 2 of the same run (not rerun again)." >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Nightly rerun::$(cut -f1 red.tsv | paste -sd, -) had no macOS runner: run $RUN rerun once"

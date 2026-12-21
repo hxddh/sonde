@@ -20,7 +20,7 @@ out, what it cost, and whether the program survives when the store misbehaves.
 | **Import** | S3 access logs, CloudTrail, HAR files and OpenTelemetry traces read the same way. |
 | **Look at stores** | Browse buckets (in the app), find incomplete uploads, run 54 compatibility probes on an endpoint (`endpoints test --probes`). Each on a built-in store too, no account needed: `-e demo`. |
 
-A desktop app (macOS, Linux, Windows), in English and Chinese, and a CLI, in English.
+A desktop app (macOS on Apple silicon, Linux, Windows), in English and Chinese, and a CLI, in English.
 
 | | |
 |---|---|
@@ -63,7 +63,7 @@ curl -fsSL https://raw.githubusercontent.com/hxddh/sonde/main/install.sh | sh   
 ```
 
 Or download from [Releases](https://github.com/hxddh/sonde/releases): terminal binaries for Linux, macOS and
-Windows; the app as `.dmg`, a Linux tarball (GTK 4) and a Windows zip. Checksums in `SHA256SUMS`.
+Windows; the app as `.dmg` (Apple silicon), a Linux tarball (GTK 4) and a Windows zip. Checksums in `SHA256SUMS`.
 One binary, needing only the C library (on Linux glibc 2.35+; on musl or older glibc, the static x86_64 build, which
 `install.sh` picks).
 
