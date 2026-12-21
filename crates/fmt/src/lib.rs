@@ -126,7 +126,8 @@ pub fn percent(share: f64) -> String {
     let p = share * 100.0;
     if p > 0.0 && p < 0.1 {
         "<0.1%".into()
-    } else if p < 10.0 {
+    } else if p < 9.95 {
+        // (9.95 to 10 rounds to 10: "10%", as 10 itself, never "10.0%")
         format!("{p:.1}%")
     } else if (99.5..100.0).contains(&p) {
         if p >= 99.95 {
@@ -183,7 +184,8 @@ pub fn duration(ms: f64) -> String {
         return format!("{} s", to_fixed(ms / 1000.0, 1));
     }
     let s = round(a / 1000.0) as u64;
-    let sign = if ms < 0.0 { "−" } else { "" };
+    // (the one minus the CLI writes, as under a minute: `-5.0 s`, `-1m 05s`)
+    let sign = if ms < 0.0 { "-" } else { "" };
     if s < 3600 {
         return format!("{sign}{}m {:02}s", s / 60, s % 60);
     }
@@ -354,6 +356,14 @@ mod tests {
         assert_eq!(percent(1.0), "100%");
         assert_eq!(percent(0.0004), "<0.1%");
         assert_eq!(percent(0.5), "50%");
+        // eval41 A8: never "10.0%" beside "10%"
+        assert_eq!(percent(0.0994), "9.9%");
+        assert_eq!(percent(0.0996), "10%");
+        assert_eq!(percent(0.1), "10%");
+        // one minus, under a minute and over
+        assert_eq!(duration(-5000.0), "-5.00 s");
+        assert_eq!(duration(-65_000.0), "-1m 05s");
+        assert_eq!(duration(-4_000_000.0), "-1h 07m");
         assert_eq!(cents(-0.001), "0.00");
         assert_eq!(cents(-0.0), "0.00");
         assert_eq!(cents(1.234), "1.23");

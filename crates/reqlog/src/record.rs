@@ -214,7 +214,11 @@ pub struct Record {
     pub kind: Name,
     pub method: Name,
     pub bucket: Option<Name>,
-    /// How many times the request was retried before this outcome.
+    /// How many times sonde's own client (a replay, sonde's own calls) sent
+    /// the request again before this outcome. A program's SDK retrying
+    /// through the proxy sends each attempt as a record of its own: 0 here,
+    /// numbered in its `amz-sdk-request` header (sonde counts those records
+    /// as retries: one here too would be counted twice).
     pub retries: u16,
     pub latency_ms: f64,
     /// How long until the response's first byte: the proxy's measure, or the

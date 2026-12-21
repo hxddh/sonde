@@ -79,6 +79,10 @@ pub struct TimeAccount {
     /// time, not S3's nor the program's.
     #[serde(skip_serializing_if = "is_zero_ms")]
     pub injected_ms: f64,
+    /// With no request in flight, an SDK waiting to send a call that was
+    /// throttled or failed again (41.0: it was the program's own work).
+    #[serde(skip_serializing_if = "is_zero_ms")]
+    pub backoff_ms: f64,
     pub requests: u64,
     pub median_ms: f64,
     /// Bytes moved, up and down …
@@ -146,7 +150,13 @@ pub fn time_account(
     let time = sonde_fmt::duration;
     // the program's time where sonde ran it, else the requests' span, named so
     let wall_ms = crate::profile::run_ms(summary.program_ms, profile);
-    let own_ms = wall_ms - profile.waiting_ms;
+    // an SDK waiting between the attempts of one call is not the program's
+    // own work (41.0)
+    let backoff_ms = {
+        let (throttled, failed) = crate::depth::backoff_ms(records);
+        (throttled + failed).min((wall_ms - profile.waiting_ms).max(0.0))
+    };
+    let own_ms = wall_ms - profile.waiting_ms - backoff_ms;
     // a trial's held or answered requests: sonde's time, where no other was in flight
     let injected = |r: &&Record| r.rare().injected.is_some();
     let injected_ms = match records.iter().any(|r| injected(&r)) {
@@ -158,7 +168,7 @@ pub fn time_account(
     };
     let waiting_ms = profile.waiting_ms - injected_ms;
     let transfer_ms = waiting_ms * moving_share(records);
-    let most = if own_ms > waiting_ms {
+    let most = if own_ms > waiting_ms + backoff_ms {
         "program"
     } else if transfer_ms * 2.0 > waiting_ms {
         "bytes"
@@ -202,6 +212,9 @@ pub fn time_account(
         )),
         _ => {}
     }
+    if backoff_ms >= 1.0 && backoff_ms >= wall_ms * 0.05 {
+        phrases.push(p("time.backoff", &[("time", time(backoff_ms))]));
+    }
     // (a fault answered at once is a fraction of a millisecond: noise, not a share worth a sentence)
     if injected_ms >= 1.0 && injected_ms >= wall_ms * 0.05 {
         phrases.push(p("time.injected", &[("time", time(injected_ms))]));
@@ -215,6 +228,7 @@ pub fn time_account(
         own_ms,
         waiting_ms,
         injected_ms,
+        backoff_ms,
         requests: n,
         median_ms: profile.p50_ms,
         bytes,

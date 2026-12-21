@@ -1029,6 +1029,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 program: program.clone().unwrap_or_default(),
                 failed,
                 empty: c.empty,
+                all_failed: sonde_analysis::fixloop::all_failed(&file),
                 // (a baseline cut short is refused: this run's)
                 incomplete,
                 previous: Some(match (&fetched, baseline_arg.as_deref()) {

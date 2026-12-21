@@ -45,7 +45,7 @@ pub struct RunArgs {
     no_callers: bool,
     /// Then run the command again under faults, and say whether it survived
     /// each. `--trial` alone: the faults chosen from what it did (a 503 on
-    /// each request's first attempt, a skewed clock if it signs, a lost
+    /// each distinct request's first attempt, a skewed clock if it signs, a lost
     /// answer on each write, a failed completion if it uploads in parts, a
     /// body cut short or a late first byte if it downloads, a lost race if
     /// it commits on a condition, a stale listing if it lists what it

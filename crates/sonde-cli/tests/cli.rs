@@ -5999,6 +5999,7 @@ fn what_a_trial_did_not_survive_is_said_once() {
             key: "trial.advice.retry".into(),
             args: Default::default(),
         }),
+        callers: Vec::new(),
     });
     sonde_analysis::trial::save(&file, &broke).unwrap();
     let f = file.to_str().unwrap();

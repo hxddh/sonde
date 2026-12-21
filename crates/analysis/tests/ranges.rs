@@ -160,6 +160,23 @@ fn small_ranges_near_one_another_are_read_in_one_request() {
     assert_eq!(o.saves_requests, 200 - groups);
 }
 
+/// eval41 A7: 19 ranges of 5,000 bytes stepping 2,500 over a 50,000-byte
+/// object read 95,000 bytes; one request reads the 50,000 once. The bytes
+/// read twice are saved, and the what-if reads them once.
+#[test]
+fn overlapping_near_ranges_read_once_save_the_bytes_read_twice() {
+    let rs: Vec<Record> = (0..19u64)
+        .map(|i| at(i + 1, "t/k", i * 2500, i * 2500 + 4999, 50_000))
+        .collect();
+    let obs = findings(&rs);
+    let o = find(&obs, "obs.nearranges").expect("near ranges");
+    assert_eq!(o.saves_bytes, 95_000 - 50_000);
+    let profile = sonde_analysis::profile::profile(&rs, &Default::default());
+    let r = sonde_analysis::fixes::Reckoning::of(&rs, &profile, true);
+    let w = sonde_analysis::fixes::what_if(&r, &obs).expect("a what-if");
+    assert_eq!(w.bytes_out, (95_000, 50_000));
+}
+
 /// A query that prunes columns reads a few far apart in a big file: what
 /// lies between them is more than what it reads, and is no group.
 #[test]

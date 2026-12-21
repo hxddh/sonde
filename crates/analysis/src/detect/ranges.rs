@@ -264,7 +264,7 @@ pub(super) fn near(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     }
     near.sort_unstable();
     let (mut near_ids, mut near_saved, mut near_kept) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut near_bytes, mut near_gap) = (0u64, 0u64);
+    let (mut near_bytes, mut near_gap, mut near_twice) = (0u64, 0u64, 0u64);
     let mut near_objects: BTreeSet<(&str, &str)> = BTreeSet::new();
     let mut under: Option<String> = None;
     for object in near.chunk_by(|x, y| (x.0, x.1, x.2, x.3) == (y.0, y.1, y.2, y.3)) {
@@ -296,12 +296,16 @@ pub(super) fn near(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
             // one request in their place: the first sent
             near_kept.push(ids[0]);
             near_saved.extend_from_slice(&ids[1..]);
-            near_bytes += ids
+            let got = ids
                 .iter()
                 .filter_map(|id| by_id.get(id))
                 .map(|r| r.response_bytes.get().unwrap_or(0))
                 .sum::<u64>();
+            near_bytes += got;
             near_gap += skipped;
+            // one request reads the group's span once: ranges that overlap
+            // read their shared bytes once (41.0: none said saved)
+            near_twice += got.saturating_sub(end - start + 1);
             near_ids.extend(ids);
             let (b, k) = (group[0].0, group[0].1);
             if near_objects.insert((b, k)) {
@@ -348,6 +352,9 @@ pub(super) fn near(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
             .keeping_bytes()
             .across(near_objects.iter().map(|(b, _)| *b)),
         );
+        if let Some(o) = out.last_mut() {
+            o.saves_bytes = near_twice;
+        }
     }
 }
 

@@ -121,6 +121,14 @@ pub struct Tried {
     /// A larger pool was offered (`obs.pool`); false: more at once was said
     /// not to help (`flat`, or the store the limit).
     pub offered: bool,
+    /// Its requests (41.0; none kept before): a run of another number of
+    /// requests is not judged by its time.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub requests: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// [`Tried`] of a run analysed: none unless its requests queued for the
@@ -136,6 +144,7 @@ pub fn tried(
         at_once,
         ms: 0.0,
         offered: found.iter().any(|o| o.identity == IDENTITY),
+        requests: 0,
     })
 }
 
@@ -160,24 +169,41 @@ pub(crate) enum Judged {
 /// (38.0 offered twice the pool each run, 4 → 128, and the time never
 /// moved); a reading that more at once did not help holds until one says
 /// it did (38.0: identical runs read `flat` and `narrow` by turns, and the
-/// finding came and went with them).
+/// finding came and went with them), or until a quarter more at once than
+/// the run held to is faster by a tenth: more at once got more done
+/// across the two runs, read as `rises` would be (41.0: a run 46% faster
+/// with twice the pool still said "a larger pool will not help"). Two runs
+/// are judged by their times only when they sent about as many requests
+/// (a tenth): 40.0 read a run that did twice the work in the same time
+/// with twice the pool as "no faster".
 pub(crate) fn judged(
     at_once: Option<&AtOnce>,
     peak: usize,
     now_ms: f64,
+    now_requests: usize,
     before: Option<&Tried>,
 ) -> Judged {
     let reading = at_once.map(|a| a.reading);
+    // (a run before kept with no count, before 41.0, is taken as alike)
+    let alike = |b: &Tried| {
+        b.requests == 0 || now_requests.abs_diff(b.requests) * 10 <= b.requests.max(now_requests)
+    };
+    let more = |b: &Tried| peak > b.at_once && peak * 4 >= b.at_once * 5 && b.ms > 0.0 && alike(b);
     if let Some(b) = before.filter(|b| b.offered)
-        && peak > b.at_once
-        && peak * 4 >= b.at_once * 5
-        && b.ms > 0.0
+        && more(b)
         && now_ms > 0.9 * b.ms
     {
         return Judged::Store {
             at_once: b.at_once,
             ms: b.ms,
         };
+    }
+    if let Some(b) = before.filter(|b| !b.offered)
+        && more(b)
+        && now_ms < 0.9 * b.ms
+        && reading != Some("flat")
+    {
+        return Judged::Offer;
     }
     match reading {
         Some("flat") => Judged::Not,
@@ -645,7 +671,9 @@ mod tests {
             at_once,
             ms,
             offered,
+            requests: 0,
         };
+        let judged = |a: Option<&AtOnce>, peak, ms, b: Option<&Tried>| judged(a, peak, ms, 600, b);
         use Judged::*;
         // the first run: narrow is tried, flat is not
         assert_eq!(judged(Some(&at("narrow")), 32, 900.0, None), Offer);
@@ -675,6 +703,54 @@ mod tests {
         assert_eq!(
             judged(Some(&at("narrow")), 16, 1500.0, Some(&offered)),
             Offer
+        );
+    }
+
+    /// eval41 A2: held at 16 ("a larger pool will not help"), a run with 32
+    /// at once 46% faster still said it; and a run with twice the pool that
+    /// did twice the work in the same time read "no faster: the store".
+    #[test]
+    fn a_larger_pool_that_was_faster_reopens_and_more_work_is_not_judged_by_time() {
+        use Judged::*;
+        let held = Tried {
+            at_once: 16,
+            ms: 3780.0,
+            offered: false,
+            requests: 600,
+        };
+        let narrow = AtOnce {
+            reading: "narrow",
+            from: Some(30.0),
+            rate: None,
+            slices: 40,
+        };
+        assert_eq!(judged(Some(&narrow), 32, 2020.0, 600, Some(&held)), Offer);
+        // as fast: held
+        assert_eq!(judged(Some(&narrow), 32, 3700.0, 600, Some(&held)), Not);
+        // read flat in the run itself: held
+        let flat = AtOnce {
+            reading: "flat",
+            ..narrow.clone()
+        };
+        assert_eq!(judged(Some(&flat), 32, 2020.0, 600, Some(&held)), Not);
+        // offered at 8 for 300 requests; 16 at once did 600 in as long
+        let offered = Tried {
+            at_once: 8,
+            ms: 3940.0,
+            offered: true,
+            requests: 300,
+        };
+        assert_eq!(
+            judged(Some(&narrow), 16, 3910.0, 600, Some(&offered)),
+            Offer
+        );
+        // as many requests, as slow: the store
+        assert_eq!(
+            judged(Some(&narrow), 16, 3910.0, 310, Some(&offered)),
+            Store {
+                at_once: 8,
+                ms: 3940.0
+            }
         );
     }
 

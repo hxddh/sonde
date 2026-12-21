@@ -704,7 +704,7 @@ async fn a_scenario_pressed_harder_fails_more_attempts_in_a_row() {
     assert_eq!(t["run"], "run.slowdown-3x.sonde");
     assert_eq!(
         t["about"],
-        "503 SlowDown on each request's first 3 attempts"
+        "503 SlowDown on each distinct request's first 3 attempts"
     );
     let o = run("slowdown:4").await;
     let all = trials(&file);

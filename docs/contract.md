@@ -144,6 +144,18 @@ Within a major:
   - A trial's read made several times whose call the SDK gave up on (numbered attempts ending in error, fewer answers
     than the clean run) is given up, the scenario `degraded`, not `survived`; the SDK's own next attempt is a retry,
     not read again later.
+- **41.0**:
+  - `limit.kind` of a run whose every request failed (lookups that found nothing aside) is `failed`, with `why`
+    `unreachable`, `refused`, `keysRefused`, `noBucket` or `allFailed` and why in `text`; 40.0 said `program` (or
+    another kind) and only the text said why. `limit.why` is in every output, not only with `--all`.
+  - `run --verdict` and `since.verdict`: a run whose every request failed is `unclear` (5) with `since.allFailed`, never
+    `better` or `same`; it is never the run another is compared with (as an empty run), nor in its program's noise
+    band. 40.0 said `better` (0) of a program that caught its errors once its store went away.
+  - `limit.kind` of a run held to "a larger pool will not help" is `concurrency` again (a larger pool offered) once a
+    quarter more at once is faster by a tenth; a run of another number of requests than the run before's (by more
+    than a tenth) is not judged the store's limit by its time.
+  - `limit.parts`: an SDK's wait between the attempts of one call (backoff after a 503 or a 500) is `throttledMs` or
+    `failedMs`, not `programMs`; a run backing off from SlowDown is `throttled`, not `program`.
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

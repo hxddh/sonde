@@ -449,6 +449,67 @@ fn a_run_that_failed_is_not_compared_and_changes_nothing_kept() {
     assert_eq!(state_of(&next.findings, "obs.hot"), State::Open);
 }
 
+/// eval41 A1: a program that catches its errors, its store gone between two
+/// runs, read "better" (exit 0): faster, and 3 failures from none are
+/// "chance". A run whose every request failed did nothing: it is not
+/// compared, nothing kept changes (its noise neither), and the next run is
+/// compared with the run before it.
+#[test]
+fn a_run_whose_every_request_failed_is_not_compared_nor_compared_with() {
+    let dir = tempfile::tempdir().unwrap();
+    ran(dir.path(), 1, &hot(12), Some(0));
+    let kept = sonde_analysis::index::of(dir.path())
+        .folder
+        .findings
+        .clone();
+    let away: Vec<Record> = (1..=3)
+        .map(|i| {
+            let mut r = get(i, "hot");
+            r.status = None;
+            r.rare_mut().transport_error = Some("connection refused".into());
+            r
+        })
+        .collect();
+    let gone = ran(dir.path(), 2, &away, Some(0));
+    assert!(gone.all_failed && gone.change.is_none(), "{gone:#?}");
+    assert_eq!(fixloop::verdict(Some(&gone)), fixloop::Verdict::Unclear);
+    assert!(
+        fixloop::unclear_why(&gone).is_some_and(|w| w.starts_with("every request failed")),
+        "{:?}",
+        fixloop::unclear_why(&gone)
+    );
+    assert_eq!(
+        sonde_analysis::index::of(dir.path())
+            .folder
+            .findings
+            .clone(),
+        kept
+    );
+    // the next is compared with the last that did something
+    let next = ran(dir.path(), 3, &hot(12), Some(0));
+    assert!(next.previous.as_deref().unwrap().ends_with("run-01.sonde"));
+    // asked for by name: compared with none, said why
+    let (path, header) = job(dir.path(), 4);
+    write_run(&path, &header, &hot(12));
+    let named = dir.path().join("run-02.sonde");
+    let s = fixloop::since_last(
+        dir.path(),
+        &path,
+        &header,
+        &hot(12),
+        run_of(&hot(12)),
+        &|_: &str| RequestPrices::default(),
+        Some(&named),
+    )
+    .unwrap();
+    assert!(s.change.is_none());
+    assert!(
+        fixloop::unclear_why(&s).is_some_and(|w| w.contains("had every request fail")),
+        "{:?}",
+        fixloop::unclear_why(&s)
+    );
+}
+
 /// `show` of an older run says what it was against the run before it, not
 /// what later runs made of its findings; a fixed one that returns is new.
 #[test]
@@ -2185,6 +2246,7 @@ fn one_retried_500_makes_the_verdict_no_worse() {
             program: "etl".into(),
             failed: None,
             empty: false,
+            all_failed: false,
             incomplete: false,
             previous: Some("a".into()),
             findings: c.findings.clone(),
@@ -2595,6 +2657,7 @@ fn a_findings_count_alone_moves_no_verdict() {
             program: "etl".into(),
             failed: None,
             empty: false,
+            all_failed: false,
             incomplete: false,
             previous: Some("a".into()),
             findings: vec![f],

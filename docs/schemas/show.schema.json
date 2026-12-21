@@ -377,7 +377,8 @@
           "type": "integer"
         },
         "bytesDown": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The bodies read, of requests answered without an error: an error's body (a 404's too) is not (`signals.bytes` counts it, as the bytes line says: \"error bodies too\"; 41.0: said)."
         },
         "cost": {
           "type": "number"
@@ -469,7 +470,7 @@
         },
         "savesBytes": {
           "type": "integer",
-          "description": "Bytes it would not read out of the store."
+          "description": "Bytes it would not read out of the store (41.0: `obs.nearranges`, the bytes overlapping ranges read twice that one request reads once)."
         },
         "savesCost": {
           "type": "number",
@@ -620,7 +621,7 @@
         },
         "poolBefore": {
           "type": "object",
-          "description": "With `--all`. What its program's newest run limited by its client's concurrency was offered, as `sonde run` or the app's Run (40.0) read it when it began (39.0): `atOnce` (its most at once), `ms` (its time as runs are compared) and `offered` (true: a larger pool, `obs.pool`; false: more at once said not to help). A larger pool than that made no faster is the store's limit (`limit.fixes` absent); one said not to help is held so. Absent when none.",
+          "description": "With `--all`. What its program's newest run limited by its client's concurrency was offered, as `sonde run` or the app's Run (40.0) read it when it began (39.0): `atOnce` (its most at once), `ms` (its time as runs are compared) and `offered` (true: a larger pool, `obs.pool`; false: more at once said not to help). A larger pool than that made no faster is the store's limit (`limit.fixes` absent); one said not to help is held so, until a quarter more at once is faster by a tenth (41.0). Runs of about as many `requests` are judged so. Absent when none.",
           "properties": {
             "atOnce": {
               "type": "integer"
@@ -630,6 +631,10 @@
             },
             "offered": {
               "type": "boolean"
+            },
+            "requests": {
+              "type": "integer",
+              "description": "Its requests (41.0): a run of another number of requests (by more than a tenth) is not judged by its time. Absent of a run kept before 41.0."
             }
           },
           "required": [
@@ -690,7 +695,8 @@
           "type": "integer"
         },
         "bytesDown": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The bodies read, of requests answered without an error: an error's body (a 404's too) is not (`signals.bytes` counts it, as the bytes line says: \"error bodies too\"; 41.0: said)."
         },
         "errorCodes": {
           "type": "array",
@@ -1118,7 +1124,8 @@
           "type": "integer"
         },
         "bytesDown": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The bodies read, of requests answered without an error: an error's body (a 404's too) is not (`signals.bytes` counts it, as the bytes line says: \"error bodies too\"; 41.0: said)."
         },
         "outcome": {
           "$ref": "#/$defs/outcome"
@@ -1261,7 +1268,8 @@
           "type": "number"
         },
         "retries": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The times sonde's own client sent this request again before this outcome (a replay, sonde's own calls). A program's SDK retrying through sonde sends each attempt as a request of its own: 0 here, each attempt numbered in its `amz-sdk-request` header, and counted in `signals.errors.retries` (41.0: said)."
         },
         "requestId": {
           "type": [
@@ -1751,7 +1759,7 @@
         },
         "ownMs": {
           "type": "number",
-          "description": "With no request in flight: the program's own work."
+          "description": "With no request in flight: the program's own work (not an SDK's wait between attempts, `backoffMs`; 41.0)."
         },
         "waitingMs": {
           "type": "number",
@@ -1760,6 +1768,10 @@
         "injectedMs": {
           "type": "number",
           "description": "With only requests a trial's fault held or answered in flight: sonde's time, not S3's nor the program's. Absent when none."
+        },
+        "backoffMs": {
+          "type": "number",
+          "description": "With no request in flight, an SDK waiting to send a call the store throttled or failed again: not the program's own work (`ownMs`; 41.0). Absent when none."
         },
         "requests": {
           "type": "integer"
@@ -2446,7 +2458,7 @@
             "failed",
             "unknown"
           ],
-          "description": "`program` (no request in flight), `firstByte` (waiting for answers to start), `roundTrips` (that, about one request at a time: their count is the limit), `concurrency` (that, with the client's most in flight nearly all the time: requests queue, and a larger pool is offered; 40.0: queued, with more at once read not to help or a larger pool no faster, it is `firstByte`, the store's limit, with `atOnce`), `transfer` (moving bodies), `throttled` (503 SlowDown, 429), `failed` (other failed attempts); `unknown` when it cannot be told (`why`)."
+          "description": "`program` (no request in flight), `firstByte` (waiting for answers to start), `roundTrips` (that, about one request at a time: their count is the limit), `concurrency` (that, with the client's most in flight nearly all the time: requests queue, and a larger pool is offered; 40.0: queued, with more at once read not to help or a larger pool no faster, it is `firstByte`, the store's limit, with `atOnce`), `transfer` (moving bodies), `throttled` (503 SlowDown, 429), `failed` (other failed attempts; 41.0: and every request failed, said why in `why` and `text` in place of what limits it); `unknown` when it cannot be told (`why`)."
         },
         "share": {
           "type": "number",
@@ -2475,9 +2487,14 @@
           "type": "string",
           "enum": [
             "untimed",
-            "nothing"
+            "nothing",
+            "unreachable",
+            "refused",
+            "keysRefused",
+            "noBucket",
+            "allFailed"
           ],
-          "description": "With `--all` (36.0: in every output). With `unknown`: the run's times are to the second (an imported log's), or none of its time is accounted for."
+          "description": "In every output (41.0; before, with `--all`). With `unknown`: the run's times are to the second (an imported log's), or none of its time is accounted for. With `failed`, every request failed (41.0): the store never reached (`unreachable`), sonde refused them (`refused`), the store refused the keys sonde signed with (`keysRefused`), the bucket is not there (`noBucket`), else `allFailed`, the store's codes in `text`."
         },
         "parts": {
           "$ref": "#/$defs/parts",
@@ -2546,7 +2563,7 @@
       "properties": {
         "programMs": {
           "type": "number",
-          "description": "No request in flight."
+          "description": "No request in flight, but for an SDK waiting between the attempts of one call (41.0: that is `throttledMs` or `failedMs`)."
         },
         "firstByteMs": {
           "type": "number",
@@ -2558,11 +2575,11 @@
         },
         "throttledMs": {
           "type": "number",
-          "description": "Requests throttled."
+          "description": "Requests throttled, and the SDK's wait before it sent each again (41.0)."
         },
         "failedMs": {
           "type": "number",
-          "description": "Other failed attempts."
+          "description": "Other failed attempts, and the SDK's wait before it sent each again (41.0)."
         }
       },
       "required": [
@@ -2911,6 +2928,10 @@
         "empty": {
           "type": "boolean",
           "description": "True: the run recorded no request (nothing reached sonde); it is not compared."
+        },
+        "allFailed": {
+          "type": "boolean",
+          "description": "True: every request of the run, or of the run it is compared with (`show --since`), failed (lookups that found nothing aside): it did nothing, so no verdict is read (`unclear`), and with no `change` it is not compared, nor is a later run compared with it, nor is its time in the program's noise (41.0). Absent otherwise."
         },
         "failed": {
           "type": "integer",
