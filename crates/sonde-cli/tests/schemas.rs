@@ -2013,13 +2013,34 @@ async fn every_json_output_is_as_its_schema_says() {
             .await;
         assert!(shown["since"]["unsaved"].is_string(), "{}", shown["since"]);
         holds("show", &shown);
-        // past its baseline since the fifth run: the commits on either side
+        // past its baseline since the fifth run: the commits on either side.
+        // Of its own store's runs: the sixth and seventh ran on another, and
+        // are no step of this one's (41.0: the sixth was "over since")
+        let again = job(8, 30, 0, "job", &endpoint);
         let past = b
+            .json(
+                &["check", &again, "--baseline", &steady[0], "-f", "json"],
+                1,
+            )
+            .await;
+        assert!(
+            past["pastSince"]["firstPast"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("job-5.sonde")),
+            "{}",
+            past["pastSince"]
+        );
+        let elsewhere = b
             .json(
                 &["check", &other, "--baseline", &steady[0], "-f", "json"],
                 1,
             )
             .await;
+        assert_eq!(
+            elsewhere["pastSince"]["runsAgo"], 0,
+            "{}",
+            elsewhere["pastSince"]
+        );
         assert_eq!(past["pastSince"]["runsAgo"], 1, "{}", past["pastSince"]);
         assert!(
             past["pastSince"]["lastWithinCommit"]["commit"].is_string(),
@@ -2029,9 +2050,14 @@ async fn every_json_output_is_as_its_schema_says() {
         // its baseline compared as `show` compares two runs: one verdict
         // (the budget fails it, not the comparison; 37.0: its command
         // changed, `--limit 20`, so unclear, as `run --verdict` says it)
-        assert_eq!(past["since"]["verdict"], "unclear", "{}", past["since"]);
-        assert!(past["since"]["change"]["commandChanged"].is_string());
-        assert_eq!(past["passed"], false);
+        assert_eq!(
+            elsewhere["since"]["verdict"], "unclear",
+            "{}",
+            elsewhere["since"]
+        );
+        assert!(elsewhere["since"]["change"]["commandChanged"].is_string());
+        assert_eq!(elsewhere["passed"], false);
+        holds("check", &elsewhere);
         holds("check", &past);
     }
     // a run whose program failed: not compared, and the check says its exit
