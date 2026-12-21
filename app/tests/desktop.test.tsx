@@ -3,14 +3,10 @@
 import { expect, test } from "nsh/test";
 import { openDemo, openExample, desktop, goneOrBusy, place, open, slow } from "./helpers";
 import type { Signals } from "../src/types";
-// the commands the app's scrubCommand and program.rs's scrub_command are both held to
+// the commands program.rs's scrub_command is held to, as the app shows them
 import scrubCorpus from "../../tests/scrub-corpus.json";
 import enWords from "../locales/en.json";
 import zhWords from "../locales/zh.json";
-
-/** The words a shown command lets a reader see, apart from how it is quoted, spaced or written out (`⟨U+000A⟩`): as
- * program.rs's `shown_words` reads them. */
-const shownWords = (text: string) => new Set(text.replace(/⟨[^⟩]*⟩/g, " ").split(/[^\p{L}\p{N}]+/u).filter(Boolean));
 
 test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in the inspector, and the fix applied says what it saved", async () => {
   const app = await open("../App.tsx", desktop);
@@ -382,16 +378,13 @@ test("a dropped file's URL becomes its path on every platform", async () => {
 });
 
 test("a command keeps its secrets out and its Windows paths whole; sonde's own runs read as its words", async () => {
+  // (the bridge: Rust's scrub, the one there is)
+  await import("../src/native");
   const { commandLine, programOf, ranCommand, scrubCommand } = await import("../src/ui/runview");
-  // every command of the corpus program.rs is held to as well (tests/scrub-corpus.json): as it says, and no word shown
-  // here that Rust hides, or hidden here that Rust shows. Its `out` is both's; `app` and `rust` where they write it
-  // differently by design (a line break written out here, a script's spacing kept)
+  // every command of the corpus program.rs is held to (tests/scrub-corpus.json), shown as the app shows it: its `out`,
+  // or (`app`) with a line break or a tab written out
   for (const c of scrubCorpus.cases as { in: string; out?: string; app?: string; rust?: string }[]) {
-    const here = scrubCommand(c.in);
-    expect({ in: c.in, out: here }).toEqual({ in: c.in, out: c.out ?? c.app });
-    const mine = shownWords(here);
-    const rust = shownWords(c.out ?? c.rust ?? "");
-    expect({ in: c.in, shownHereOnly: [...mine].filter((w) => !rust.has(w)), shownInRustOnly: [...rust].filter((w) => !mine.has(w)) }).toEqual({ in: c.in, shownHereOnly: [], shownInRustOnly: [] });
+    expect({ in: c.in, out: scrubCommand(c.in) }).toEqual({ in: c.in, out: c.out ?? c.app });
   }
   expect(scrubCorpus.cases.length).toBeGreaterThan(50);
   // quotes in quotes thousands deep are read no deeper than a few: no stack exhausted

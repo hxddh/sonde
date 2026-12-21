@@ -2715,6 +2715,14 @@ impl Runs {
             .map_err(err_msg)?
     }
 
+    /// A command with every value that may be a secret hidden, as sonde
+    /// keeps it and every list shows it (`TOKEN=… ./etl`): the one scrub,
+    /// [`sonde_analysis::program::scrub_command`] (41.0: the app had a twin
+    /// of its own, D-437). On the interface's thread: a list asks per row.
+    pub fn scrub_command(command: String) -> String {
+        sonde_analysis::program::scrub_command(&command)
+    }
+
     /// What to try when `command` sent sonde nothing, as the CLI says it:
     /// `{ head, intro, ways: [{ id, client, how }], keys }`, each a phrase;
     /// on the demo's store (`endpoint`), that it sent nothing alone
@@ -4932,6 +4940,20 @@ mod tests {
         assert_eq!(b["summary"]["requests"], 2, "grown: analysed again");
         assert_eq!(b["operationsTotal"], 2);
         assert!(Arc::ptr_eq(&open_run(&p).unwrap(), &open_run(&p).unwrap()));
+    }
+
+    /// The app's one scrub: Rust's, through the bridge (41.0: the app had
+    /// a twin); quotes thousands deep are read no deeper than a few.
+    #[test]
+    fn the_app_scrubs_a_command_with_rusts_scrub() {
+        assert_eq!(
+            Runs::scrub_command("  TOKEN=abc ./etl --password hunter2 ".into()),
+            "TOKEN=… ./etl --password …"
+        );
+        let deep = "'\"'".repeat(10000);
+        let began = std::time::Instant::now();
+        assert_eq!(Runs::scrub_command(deep.clone()).chars().count(), 30000);
+        assert!(began.elapsed().as_secs() < 2);
     }
 
     #[test]
