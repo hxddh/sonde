@@ -1308,7 +1308,14 @@ fn next_beside(s: &Sonde, path: &Path) -> Option<PathBuf> {
     if canon(&dir) == canon(&runs) {
         return None;
     }
-    free_beside(&path)
+    // (the folder as the system names it: the trial's `next:` and the run's
+    // `verify` say one path, macOS's /var being /private/var)
+    let real = path
+        .parent()
+        .map(canon)
+        .zip(path.file_name())
+        .map_or(path.clone(), |(d, n)| d.join(n));
+    free_beside(&real)
 }
 
 /// The next name beside `path` not taken: its name's last number one more
