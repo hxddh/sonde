@@ -188,19 +188,32 @@ test("the menus are the command surface: every shortcut the palette shows is a m
 
 test("39: a run whose every request failed is headed by why, as the CLI says it, not by what limits it", async () => {
   const { failedSaid, verdictOf } = await import("../src/ui/runview");
-  const limit = (phrases: { key: string; args?: Record<string, string> }[]) => ({ kind: "program", share: 0.98, ms: 66, wallMs: 67, parts: {}, basis: "derived", text: "", phrases }) as never;
-  const view = (l: unknown, unreachable?: unknown) => ({ limit: l, unreachable, summary: { requests: 2, errors: 2, misses: 0, seconds: 0.067, programMs: 67 }, time: null, profile: { meanInFlight: 0.02 } }) as never;
+  // (41.0: Rust says it, `limit.kind` `failed` with why; the app no longer picks it out of the phrases)
+  const limit = (phrases: { key: string; args?: Record<string, string> }[], why?: string) => ({ kind: why ? "failed" : "program", why, share: 0.98, ms: 66, wallMs: 67, parts: {}, basis: "derived", text: "", phrases }) as never;
+  const view = (l: unknown) => ({ limit: l, summary: { requests: 2, errors: 2, misses: 0, seconds: 0.067, programMs: 67 }, time: null, profile: { meanInFlight: 0.02 } }) as never;
   const program = { key: "limit.program", args: { pct: "98", time: "66 ms" } };
   // the store never reached
-  expect(verdictOf(view(limit([program]), { key: "unreachable", args: { url: "http://127.0.0.1:9/", why: "connection refused" } }))).toBe("sonde could not reach http://127.0.0.1:9/: connection refused");
+  expect(verdictOf(view(limit([{ key: "unreachable", args: { url: "http://127.0.0.1:9/", why: "connection refused" } }], "unreachable")))).toBe("sonde could not reach http://127.0.0.1:9/: connection refused");
   // the keys sonde signed with refused
-  expect(verdictOf(view(limit([program, { key: "limit.keysRefused", args: { code: "InvalidAccessKeyId", endpoint: "badkey" } }])))).toMatch(/^Every request failed \(InvalidAccessKeyId\): the store refused the keys sonde signed with for badkey/);
+  expect(verdictOf(view(limit([{ key: "limit.keysRefused", args: { code: "InvalidAccessKeyId", endpoint: "badkey" } }], "keysRefused")))).toMatch(/^Every request failed \(InvalidAccessKeyId\): the store refused the keys sonde signed with for badkey/);
   // sonde's own refusal, with its reason
-  expect(failedSaid({ limit: limit([program, { key: "limit.refused", args: { why: "it is not signed" } }]) })).toBe("Every request failed: sonde refused it: it is not signed");
-  // a request that went through: what limits it, as before
+  expect(failedSaid({ limit: limit([{ key: "limit.refused", args: { why: "it is not signed" } }], "refused") })).toBe("Every request failed: sonde refused it: it is not signed");
+  // every request failed with no code to name
+  expect(verdictOf(view(limit([{ key: "limit.allFailed.none" }], "allFailed")))).toBe("Every request failed");
+  // a request that went through: what limits it, as before; its phrases are not read for a failure
   expect(verdictOf(view(limit([program])))).toMatch(/^Limited by your program's own work/);
-  // the first request alone not reached: not the head
-  expect(failedSaid({ limit: limit([program]), unreachable: { key: "unreachable.first", args: { url: "u", why: "w" } } })).toBe(null);
+  expect(failedSaid({ limit: limit([program, { key: "limit.allFailed", args: { code: "x" } }]) })).toBe(null);
+  // failed time that limits a run some of whose requests went through: what limits it, not why all failed
+  expect(failedSaid({ limit: { ...(limit([program]) as object), kind: "failed" } as never })).toBe(null);
+});
+
+test("41: a run whose every request failed is not compared with the run before, and its head says so", async () => {
+  const { sinceShort, sinceSaid } = await import("../src/ui/runview");
+  const s = { program: "python etl.py", findings: [], allFailed: true } as never;
+  expect(sinceShort(s)).toBe("not compared: every request failed");
+  expect(sinceSaid(s)).toMatch(/^Not compared with the run before: every request failed/);
+  // a first run: nothing said
+  expect(sinceShort({ program: "python etl.py", findings: [] } as never)).toBe(null);
 });
 
 test("39: the last lines a program printed, its terminal's escapes left out", async () => {
