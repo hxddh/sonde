@@ -2352,7 +2352,18 @@ async fn every_json_output_is_as_its_schema_says() {
     // a dry run: its plan, on stdout too (41.0: nothing)
     let plan = b
         .json(
-            &["replay", s, "-e", "a", "-e", "b", "--bucket", "demo=data", "-f", "json"],
+            &[
+                "replay",
+                s,
+                "-e",
+                "a",
+                "-e",
+                "b",
+                "--bucket",
+                "demo=data",
+                "-f",
+                "json",
+            ],
             4,
         )
         .await;
@@ -2360,8 +2371,20 @@ async fn every_json_output_is_as_its_schema_says() {
     holds("replay-plan", &plan);
     holds(
         "replay-plan",
-        &b.json(&["replay", s, "-e", "a", "--bucket", "demo=data", "-f", "json"], 4)
-            .await,
+        &b.json(
+            &[
+                "replay",
+                s,
+                "-e",
+                "a",
+                "--bucket",
+                "demo=data",
+                "-f",
+                "json",
+            ],
+            4,
+        )
+        .await,
     );
     // a store that refuses the replay: named with its error beside the one
     // that answered, and the replay a failure (41.0: left out of the JSON)

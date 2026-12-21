@@ -687,6 +687,19 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
             "fix the program, then `sonde run -- <command>` records a run that succeeds",
         ));
     }
+    // a run cut short is no budget's source, as it is no baseline: what it
+    // did not get to would be over the limits written of it, and `check`
+    // passes it none (40.0: written, and the file's promise false)
+    if a.init && sonde_analysis::fixloop::incomplete(&file) {
+        return Err(super::usage_hint(
+            format!(
+                "{} is {}: it is no budget's source; what it did not get to would be over the limits written of it",
+                file.display(),
+                sonde_analysis::fixloop::INCOMPLETE
+            ),
+            "record the program again (`sonde run -- <command>`), then `sonde check RUN --init` of that run",
+        ));
+    }
     // a run that sent nothing is no program's figures to hold another to
     if run.0.requests == 0 && (a.init || a.set_baseline) {
         return Err(super::usage_hint(
@@ -735,8 +748,6 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         let held = match (&program, &set) {
             (None, _) => Held::Budget,
             (Some(_), Some(_)) => Held::Baseline,
-            // (a run cut short is set as no baseline)
-            (Some(_), None) if sonde_analysis::fixloop::incomplete(&file) => Held::Budget,
             (Some(_), None) => Held::Set,
         };
         // the baseline's figures: what a later run is held to
@@ -953,9 +964,16 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                         "nothing to check: program `{}` has a baseline, which `sonde check --baseline auto` holds the run to (or `baseline = \"auto\"` in sonde.toml's [check]); or give a budget there",
                         program.as_deref().unwrap_or_default()
                     ),
-                    None => "nothing to check: give a budget (sonde.toml's [check]: max-requests, max-waiting, max-errors, max-transfer) or a --baseline, or try the program (`sonde run --trial`); `sonde check --init` writes a sonde.toml this run passes".into(),
+                    None => "nothing to check: give a budget (sonde.toml's [check]: max-requests, max-waiting, max-errors, max-transfer) or a --baseline, or try the program (`sonde run --trial`); `sonde check --init` writes a sonde.toml from a run".into(),
                 },
-                Some(if has_baseline {
+                Some(if incomplete {
+                    // (`--init` refuses a run cut short: the next step is a whole one)
+                    format!(
+                        "{} is {}: record the program again (`sonde run -- <command>`), then `sonde check RUN --init` of that run",
+                        file.display(),
+                        sonde_analysis::fixloop::INCOMPLETE
+                    )
+                } else if has_baseline {
                     format!(
                         "`sonde check {} --baseline auto` holds it to the baseline set",
                         sonde_analysis::program::shell_join(&[file.to_string_lossy().into_owned()])
