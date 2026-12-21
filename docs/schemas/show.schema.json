@@ -1265,7 +1265,8 @@
           "type": "number"
         },
         "retries": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The times sonde's own client sent this request again before this outcome (a replay, sonde's own calls). A program's SDK retrying through sonde sends each attempt as a request of its own: 0 here, each attempt numbered in its `amz-sdk-request` header, and counted in `signals.errors.retries` (41.0: said)."
         },
         "requestId": {
           "type": [
