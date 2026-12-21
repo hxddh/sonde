@@ -612,11 +612,13 @@ async fn a_program_that_retries_survives_every_scenario() {
         let file = b.path("trials").join(name);
         assert!(file.is_file(), "{}", file.display());
     }
-    // one hint names them all
+    // one hint names them all, sonde as every command it prints says it
+    // (by its path, none being on PATH here)
     let hint = format!(
-        "each trial is a run: sonde show {}",
+        " show {}",
         b.path("trials").join("run.<scenario>.sonde").display()
     );
+    assert!(o.stderr.contains("each trial is a run: "), "{}", o.stderr);
     assert!(o.stderr.contains(&hint), "{}", o.stderr);
     // the verdicts, not the clean run's summary again: its head line alone
     assert!(o.stderr.contains("  survived  slowdown"), "{}", o.stderr);
