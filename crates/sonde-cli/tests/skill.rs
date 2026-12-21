@@ -100,27 +100,39 @@ fn the_skill_file_names_only_flags_sonde_takes_and_fields_agents_md_describes() 
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The exit codes are written out once, in docs/cli.md; agents.md and the
-/// skill quote the rows of `run`, `show` and `check`, word for word (38.0:
-/// four copies had drifted to three words for one code).
+/// The exit codes are written out once, in docs/cli.md's table; agents.md
+/// and the skill link to it and carry no table of their own (41.0: both
+/// quoted a table a command each; 38.0: four copies had drifted to three
+/// words for one code). The skill keeps `run --verdict`'s codes, the loop's.
 #[test]
-fn the_skills_exit_codes_are_agents_mds_word_for_word() {
+fn the_exit_codes_are_written_once_and_linked() {
     let skill = read(".agents/skills/sonde/SKILL.md");
     let agents = read("docs/agents.md");
-    let rows: Vec<&str> = skill
-        .lines()
-        .skip_while(|l| *l != "## Exit codes")
-        .filter(|l| l.starts_with("| `"))
-        .collect();
-    assert!(rows.len() >= 4, "{rows:?}");
-    for row in rows {
+    let cli = read("docs/cli.md");
+    let llms = read("llms.txt");
+    for (name, doc) in [("SKILL.md", &skill), ("agents.md", &agents)] {
+        let section: Vec<&str> = doc
+            .lines()
+            .skip_while(|l| *l != "## Exit codes")
+            .skip(1)
+            .take_while(|l| !l.starts_with("## "))
+            .collect();
+        assert!(!section.is_empty(), "{name}: no exit codes section");
         assert!(
-            agents.lines().any(|l| l == row),
-            "not in docs/agents.md: {row}"
+            !section.iter().any(|l| l.starts_with('|')),
+            "{name}: a table of its own"
+        );
+        assert!(
+            section.iter().any(|l| l.contains("cli.md#exit-codes")),
+            "{name}: no link to cli.md#exit-codes"
         );
     }
-    let cli = read("docs/cli.md");
-    for doc in [&skill, &agents, &cli] {
+    assert!(cli.contains("\n## Exit codes\n"));
+    assert!(
+        skill.contains("0 better, 1 worse, 3 the same, 5 unclear, 6 the program failed"),
+        "the skill's run --verdict codes"
+    );
+    for doc in [&skill, &agents, &cli, &llms] {
         assert!(!doc.contains("not told"), "5 is `unclear`");
         assert!(
             !doc.contains("the command failed"),
