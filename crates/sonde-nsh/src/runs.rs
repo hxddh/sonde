@@ -733,8 +733,44 @@ fn analysis_at(path: &str, at: Option<&str>) -> Result<(Arc<RunFile>, Arc<Analys
     }
 }
 
+/// The analysis of each file still written (no version to name) worked
+/// out last, by a view or a page: what an operation chosen under them is
+/// of. (A few at most: one program runs at a time.)
+type Shown = std::collections::HashMap<PathBuf, (Arc<RunFile>, Arc<Analysis>)>;
+static LIVE_SHOWN: std::sync::LazyLock<Mutex<Shown>> = std::sync::LazyLock::new(Default::default);
+
+/// [`analysis_at`] for the interface's own thread (an operation chosen, a
+/// row found, a line pressed): a run still written is answered from the
+/// analysis its view or page was last built from, never read and analysed
+/// again for the call (41.0: the window stopped each second a live run
+/// grew while an operation was open).
+fn analysis_shown(path: &str, at: Option<&str>) -> Result<(Arc<RunFile>, Arc<Analysis>), String> {
+    if at.is_none()
+        && let Some((s, a)) = LIVE_SHOWN.lock().get(Path::new(path))
+    {
+        return Ok((s.clone(), a.clone()));
+    }
+    analysis_at(path, at)
+}
+
 /// [`analysis_of`], with the version of the file it is of.
 fn analysis_stamped(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Stamp), String> {
+    let (s, a, now) = analysis_worked_out(path)?;
+    let p = Path::new(path);
+    let mut shown = LIVE_SHOWN.lock();
+    if sonde_analysis::run::is_compressed(p) {
+        // finished: its views name their version from now on
+        shown.remove(p);
+    } else {
+        if shown.len() >= KEEP && !shown.contains_key(p) {
+            shown.clear();
+        }
+        shown.insert(p.to_path_buf(), (s.clone(), a.clone()));
+    }
+    Ok((s, a, now))
+}
+
+fn analysis_worked_out(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Stamp), String> {
     let (s, _, now) = cached_stamped(path)?;
     let p = Path::new(path);
     if let Some(a) = CACHE
@@ -1052,6 +1088,7 @@ static COUNTS: std::sync::LazyLock<
 /// Forgets what was read of a run file (it was removed or replaced).
 fn forget(path: &Path) {
     CACHE.lock().remove(path);
+    LIVE_SHOWN.lock().remove(path);
     COUNTS.lock().remove(path);
     POINTS.lock().remove(path);
     sonde_analysis::summary::forget(path);
@@ -2512,7 +2549,7 @@ impl Runs {
     /// One operation, with every one of its requests' ids.
     pub fn episode(path: String, index: f64, stamp: Option<String>) -> Result<JsonValue, String> {
         Ok(to_json(
-            analysis_at(&path, stamp.as_deref())?
+            analysis_shown(&path, stamp.as_deref())?
                 .1
                 .episode(index as usize),
         ))
@@ -2524,7 +2561,7 @@ impl Runs {
         record_id: f64,
         stamp: Option<String>,
     ) -> Result<Option<f64>, String> {
-        Ok(analysis_at(&path, stamp.as_deref())?
+        Ok(analysis_shown(&path, stamp.as_deref())?
             .1
             .episode_of(record_id as u64)
             .map(|i| i as f64))
@@ -2538,7 +2575,7 @@ impl Runs {
         index: f64,
         stamp: Option<String>,
     ) -> Result<f64, String> {
-        Ok(analysis_at(&path, stamp.as_deref())?
+        Ok(analysis_shown(&path, stamp.as_deref())?
             .1
             .row_of(&query_of(query)?, index as usize)
             .map_or(-1.0, |r| r as f64))
@@ -2554,7 +2591,7 @@ impl Runs {
             .map_err(err_msg)?
             .with_timezone(&chrono::Utc);
         Ok(to_json(
-            analysis_at(&path, stamp.as_deref())?.1.episodes_at(at),
+            analysis_shown(&path, stamp.as_deref())?.1.episodes_at(at),
         ))
     }
 
@@ -4828,6 +4865,46 @@ mod tests {
         assert_eq!(b["summary"]["requests"], 2, "grown: analysed again");
         assert_eq!(b["operationsTotal"], 2);
         assert!(Arc::ptr_eq(&open_run(&p).unwrap(), &open_run(&p).unwrap()));
+    }
+
+    #[test]
+    fn an_operation_of_a_live_run_is_of_the_analysis_shown_not_worked_out_again() {
+        use reqlog::Sink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("growing.sonde");
+        let w = RunWriter::create(&path, &RunHeader::new("ep", "http://s3", "", None)).unwrap();
+        let rec = |id| reqlog::Record {
+            id,
+            time: chrono::Utc::now(),
+            method: "GET".into(),
+            kind: "GetObject".into(),
+            bucket: Some("b".into()),
+            key: Some(format!("k{id}").into()),
+            status: Some(200),
+            ..Default::default()
+        };
+        w.write(&rec(1));
+        w.flush().unwrap();
+        let p = path.to_string_lossy().into_owned();
+        assert_eq!(view_of(&p).unwrap()["operationsTotal"], 1);
+        let shown = analysis_of(&p).unwrap().1;
+        // the program writes on between the view and the press
+        w.write(&rec(2));
+        w.flush().unwrap();
+        // the interface's thread is answered from the analysis the view was built from
+        assert!(Arc::ptr_eq(&analysis_shown(&p, None).unwrap().1, &shown));
+        assert_eq!(
+            Runs::episode(p.clone(), 0.0, None).unwrap()["records"],
+            json!([1])
+        );
+        assert!(Runs::episode(p.clone(), 1.0, None).unwrap().is_null());
+        assert_eq!(Runs::episode_of(p.clone(), 2.0, None).unwrap(), None);
+        // the view read again (off that thread) is what it answers from next
+        assert_eq!(view_of(&p).unwrap()["operationsTotal"], 2);
+        assert_eq!(Runs::episode_of(p.clone(), 2.0, None).unwrap(), Some(1.0));
+        // gone with the run
+        forget(&path);
+        assert!(!LIVE_SHOWN.lock().contains_key(&path));
     }
 
     /// [`Runs::episodes`], as its blocking part answers it.
