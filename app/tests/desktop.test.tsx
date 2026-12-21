@@ -476,7 +476,7 @@ test("why requests had no answer is said in the reader's language where sonde na
   const { say } = await import("../src/phrases");
   const s = { errors: { transportCauses: [{ cause: "operation timed out", n: 3 }, { cause: "connection refused", n: 2 }, { cause: "no answer", n: 1 }, { cause: "a reason of its own", n: 1 }] } } as never;
   const unreachable = [{ key: "unreachable", args: { url: "http://h", why: "connection reset by peer" } }];
-  expect(transportSaid(s)).toBe("timed out: 3 · connection refused: 2 · no answer: 1 · a reason of its own: 1");
+  expect(transportSaid(s)).toBe("operation timed out: 3 · connection refused: 2 · no answer: 1 · a reason of its own: 1");
   language.set("zh");
   try {
     expect(transportSaid(s)).toBe("超时：3 · 连接被拒绝：2 · 无应答：1 · a reason of its own：1");
@@ -649,9 +649,8 @@ test("the Time pane says one median: the run's own, of every request, in each se
   const slice = (tMs: number, p50Ms: number) => ({ tMs, ok: 3, miss: 0, client: 0, server: 0, p50Ms, p95Ms: 90, p99Ms: 90, throttled: 0 });
   const p = { startMs: 0, binMs: 10, rate: [slice(0, 10), slice(10, 80)], p50Ms: 20, p99Ms: 90, latencyHeat: [], samples: [] } as never;
   const said = latencySaid(p);
-  expect(said).toContain("20 ms");
-  expect(said).not.toContain("Median 10 ms");
-  expect(heatLatencySaid(p)).toContain("20 ms");
+  expect(said).toMatch(/^Median 20\W*ms;/);
+  expect(heatLatencySaid(p)).toMatch(/^Median 20\W*ms,/);
 });
 
 test("Chinese says a trial one way (试验, never 试运行, a dry run) and the clean run one way (正常运行)", () => {

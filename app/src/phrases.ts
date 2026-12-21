@@ -5,7 +5,7 @@
 // locale falls back to the English text, whole.
 
 import { UNIT_GAP } from "./format";
-import { grouped, type Key, t, words } from "./i18n";
+import { grouped, type Key, lang, t, words } from "./i18n";
 import type { CorePhrase, EpisodeRow, Observation, Phrase } from "./types";
 
 /** An argument as said: its counts grouped as the app's own words group theirs ([`grouped`](./i18n.ts)), a figure
@@ -21,7 +21,7 @@ function oneFigure(tpl: string, args: Record<string, string>): string {
 
 /** The reasons sonde names for a request that had no answer (crates/analysis signals.rs `transport_cause`: the last of
  * the system's or HTTP client's error, or sonde's own "no answer"), each matched loosely and said in the reader's
- * language; any other is said as it came (40.0: English in every language). */
+ * language (English: as it came); any other is said as it came (40.0: English in every language). */
 const CAUSES: [RegExp, Key][] = [
   [/^no answer$/i, "signal.why.noAnswer"],
   [/refused/i, "signal.why.refused"],
@@ -32,6 +32,8 @@ const CAUSES: [RegExp, Key][] = [
   [/^tls|certificate/i, "signal.why.tls"],
 ];
 export const causeSaid = (cause: string): string => {
+  // (English: as the system said it, its own words the most exact)
+  if (lang() === "en") return cause;
   const known = CAUSES.find(([re]) => re.test(cause));
   return known ? t(known[1]) : cause;
 };
