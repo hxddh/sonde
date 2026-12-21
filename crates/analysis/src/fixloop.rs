@@ -1379,7 +1379,10 @@ pub fn unfit(run: &Path) -> Option<String> {
     if incomplete(run) {
         return Some(format!("is {INCOMPLETE}"));
     }
-    failed(run).map(|x| format!("failed (exit {x})"))
+    if let Some(x) = failed(run) {
+        return Some(format!("failed (exit {x})"));
+    }
+    all_failed(run).then(|| "had every request fail".to_string())
 }
 
 /// Whether a run recorded no request: nothing reached sonde (the program
@@ -1387,6 +1390,14 @@ pub fn unfit(run: &Path) -> Option<String> {
 /// a run that failed is not: what did not reach sonde is not fixed.
 pub fn empty(run: &Path) -> bool {
     crate::summary::counted(run).is_some_and(|c| c.requests == 0)
+}
+
+/// Whether every request a run recorded failed (lookups that found nothing
+/// are no failure): it did nothing, so it is no fix and no regression, and
+/// is compared with nothing, as a run that recorded none (41.0: a program
+/// that caught its errors read "better" once its store went away).
+pub fn all_failed(run: &Path) -> bool {
+    crate::summary::counted(run).is_some_and(|c| c.requests > 0 && c.errors == c.requests)
 }
 
 /// Whether a run is a trial's clean run (`tried`, or kept with trials)
@@ -1459,6 +1470,7 @@ fn earlier_runs<'a>(
     runs.into_iter().filter(move |(p, h)| {
         failed(p).is_none()
             && !empty(p)
+            && !all_failed(p)
             && !tried_otherwise(p, false, h.command.as_deref(), command)
     })
 }
@@ -1686,7 +1698,7 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
     let Some(c) = s
         .change
         .as_ref()
-        .filter(|_| s.failed.is_none() && !s.empty && !s.incomplete)
+        .filter(|_| s.failed.is_none() && !s.empty && !s.all_failed && !s.incomplete)
     else {
         return Verdict::Unclear;
     };
@@ -1738,9 +1750,14 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
 pub fn unclear_why(s: &SinceLast) -> Option<String> {
     // the run asked to compare with is none to compare with (39.0: a killed
     // run before read "better")
-    if let (None, Some(p), None, false, false) =
-        (&s.change, &s.previous, s.failed, s.empty, s.incomplete)
-        && let Some(why) = unfit(Path::new(p))
+    if let (None, Some(p), None, false, false, false) = (
+        &s.change,
+        &s.previous,
+        s.failed,
+        s.empty,
+        s.all_failed,
+        s.incomplete,
+    ) && let Some(why) = unfit(Path::new(p))
     {
         return Some(format!(
             "the run asked to compare with {why}: compared with none; without --since, the run before that ended whole is"
@@ -1750,6 +1767,14 @@ pub fn unclear_why(s: &SinceLast) -> Option<String> {
         return Some(match s.change {
             None => format!("the run is {INCOMPLETE}: not compared"),
             Some(_) => format!("a run compared is {INCOMPLETE}: no verdict is read"),
+        });
+    }
+    // it did nothing: no fix, no regression (41.0: "better" once its store
+    // went away)
+    if s.all_failed {
+        return Some(match s.change {
+            None => "every request failed: the run did nothing, so it is not compared, and the next run is compared with the one before it".into(),
+            Some(_) => "every request of a run compared failed: it did nothing, so no verdict is read".into(),
         });
     }
     let c = s.change.as_ref()?;
@@ -1827,6 +1852,11 @@ pub struct SinceLast {
     /// compared, and the program's kept findings are left as they were.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub empty: bool,
+    /// Every request the run recorded failed ([`all_failed`]): it did
+    /// nothing, so it is not compared, and the program's kept findings and
+    /// noise are left as they were (41.0).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_failed: bool,
     /// The run, or the run it is compared with (`show --since`), did not
     /// end whole ([`incomplete`]): no verdict is read, and the program's
     /// kept findings are left as they were (39.0).
@@ -1872,6 +1902,7 @@ pub fn since_last(
             program: key,
             failed: None,
             empty: false,
+            all_failed: false,
             incomplete: true,
             previous: None,
             change: None,
@@ -1885,6 +1916,22 @@ pub fn since_last(
             program: key,
             failed: Some(exit),
             empty: false,
+            all_failed: false,
+            incomplete: false,
+            previous: None,
+            change: None,
+            findings: Vec::new(),
+            unsaved: None,
+        });
+    }
+    // nor is a run whose every request failed: it did nothing, and its
+    // findings gone and its time are no fix (41.0)
+    if !records.is_empty() && records.iter().all(crate::summary::is_failure) {
+        return Some(SinceLast {
+            program: key,
+            failed: None,
+            empty: false,
+            all_failed: true,
             incomplete: false,
             previous: None,
             change: None,
@@ -1898,6 +1945,7 @@ pub fn since_last(
             program: key,
             failed: None,
             empty: true,
+            all_failed: false,
             incomplete: false,
             previous: None,
             change: None,
@@ -1917,6 +1965,7 @@ pub fn since_last(
             program: key,
             failed: None,
             empty: false,
+            all_failed: false,
             incomplete: false,
             previous: Some(
                 std::path::absolute(p)
@@ -2072,6 +2121,7 @@ pub fn since_last(
         program: key,
         failed: None,
         empty: false,
+        all_failed: false,
         incomplete: false,
         // (always whole: `./r-2.sonde` read from another folder is another
         // run; one whole already as the runs list spells it, so the app

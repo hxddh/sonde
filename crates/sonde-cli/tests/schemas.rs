@@ -1246,6 +1246,9 @@ async fn every_json_output_is_as_its_schema_says() {
                 .contains("program's own work"),
             "{limit}"
         );
+        // it did nothing: not compared (eval41 A1)
+        assert_eq!(shown["since"]["allFailed"], true, "{}", shown["since"]);
+        assert_eq!(shown["since"]["verdict"], "unclear", "{}", shown["since"]);
         holds("show", &shown);
     }
     // an SDK backing off after 503 SlowDown (eval41 A3): the throttle's

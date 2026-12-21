@@ -2921,6 +2921,10 @@
           "type": "boolean",
           "description": "True: the run recorded no request (nothing reached sonde); it is not compared."
         },
+        "allFailed": {
+          "type": "boolean",
+          "description": "True: every request of the run, or of the run it is compared with (`show --since`), failed (lookups that found nothing aside): it did nothing, so no verdict is read (`unclear`), and with no `change` it is not compared, nor is a later run compared with it, nor is its time in the program's noise (41.0). Absent otherwise."
+        },
         "failed": {
           "type": "integer",
           "description": "The exit code of a run that failed: not compared."

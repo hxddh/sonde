@@ -148,6 +148,9 @@ Within a major:
   - `limit.kind` of a run whose every request failed (lookups that found nothing aside) is `failed`, with `why`
     `unreachable`, `refused`, `keysRefused`, `noBucket` or `allFailed` and why in `text`; 40.0 said `program` (or
     another kind) and only the text said why. `limit.why` is in every output, not only with `--all`.
+  - `run --verdict` and `since.verdict`: a run whose every request failed is `unclear` (5) with `since.allFailed`, never
+    `better` or `same`; it is never the run another is compared with (as an empty run), nor in its program's noise
+    band. 40.0 said `better` (0) of a program that caught its errors once its store went away.
   - `limit.parts`: an SDK's wait between the attempts of one call (backoff after a 503 or a 500) is `throttledMs` or
     `failedMs`, not `programMs`; a run backing off from SlowDown is `throttled`, not `program`.
 

@@ -967,6 +967,7 @@ fn compared(s: &sonde_analysis::fixloop::SinceLast) -> bool {
     s.previous.is_some()
         || s.failed.is_some()
         || s.empty
+        || s.all_failed
         || s.incomplete
         || s.unsaved.is_some()
         || s.findings
