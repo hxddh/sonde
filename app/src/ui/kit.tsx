@@ -1194,7 +1194,7 @@ export function Badge(props: { label: string; tone?: Tone; testID?: string }) {
 
 /** How a press copies text, wherever a view shared by the app and the viewer copies it: set by each to its own,
  * which says it copied (a toast) or why it could not. (Until set: the clipboard alone.) */
-let copier = (text: string) => void Clipboard.writeText(text).catch(() => {});
+let copier: (text: string) => void = (text: string) => void Clipboard.writeText(text).catch(() => {});
 export const setCopier = (f: (text: string) => void) => void (copier = f);
 /** Copies `text`, said as the page that shows it says it ([`setCopier`]). */
 export const copyText = (text: string) => copier(text);
