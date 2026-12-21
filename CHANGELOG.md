@@ -55,9 +55,9 @@ Also:
 - Durations use one minus sign at every size; a percentage from 9.95 to 10 is `10%`, never `10.0%`.
 - Chinese: a trial is 试验 everywhere (试运行 is a dry run alone), the clean run 正常运行; why requests had no answer
   is said in Chinese.
-- Native Shell 0.10.1 (no API change). Ceph v21.2.1 and RustFS 1.1.0 in integration, both by digest (RustFS 1.1.0 now passes full-object CRC32/CRC32C multipart
-  checksums, the batch delete limit and multi-range reads; its minimum part size differs from S3's); tokio 1.55,
-  quick-xml 0.43; boto3 1.45.5, the JavaScript SDK 3.1194.0, Go's S3 v1.119.2.
+- Native Shell 0.10.1 (no API change). Ceph v21.2.1 and RustFS 1.1.0 in integration, both by digest (RustFS 1.1.0 now
+  passes full-object CRC32/CRC32C multipart checksums, the batch delete limit and multi-range reads; its minimum part
+  size differs from S3's); tokio 1.55, quick-xml 0.43; boto3 1.45.5, the JavaScript SDK 3.1194.0, Go's S3 v1.119.2.
 
 ### Added
 
