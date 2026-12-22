@@ -26,6 +26,8 @@ pub struct Left {
     /// Objects the run took away that it had not written: they stood before
     /// it, and a run that leaves them is one that leaves more.
     removed: BTreeMap<(String, String), usize>,
+    /// The bytes it sent to write them (parts too; a copy's are the store's).
+    sent: u64,
     /// A delete of several keys whose document the run did not keep whole:
     /// what it took away is not known, and the run is compared with none.
     unknown: bool,
@@ -46,6 +48,10 @@ pub struct Difference {
     /// many.
     pub absent: usize,
     pub an_absent: Option<String>,
+    /// Objects missing and nothing in their place: none extra, and those
+    /// left no larger for it (100 files written as 3 are 30 times the size;
+    /// 100 written as 75 of the same size are 25 not written).
+    pub lost: bool,
 }
 
 /// Whether the store made what `r` asked: its own 2xx, or the 2xx it gave
@@ -115,9 +121,13 @@ pub fn left_where<'a>(
             });
     };
     let mut unknown = false;
+    let mut sent = 0u64;
     for r in in_time {
         if !made(r) {
             continue;
+        }
+        if matches!(r.kind.as_str(), "PutObject" | "UploadPart") {
+            sent += r.request_bytes.get().unwrap_or(0);
         }
         let Some(bucket) = r.bucket.as_ref().map(|b| b.as_str()) else {
             continue;
@@ -171,6 +181,7 @@ pub fn left_where<'a>(
     Left {
         objects,
         removed,
+        sent,
         unknown,
     }
 }
@@ -291,7 +302,11 @@ impl Left {
                 an_extra.get_or_insert_with(|| name(k));
             }
         }
+        // (a copy's size is not known: none sent says nothing)
+        let mean = |l: &Left| l.sent as f64 / l.objects().max(1) as f64;
+        let larger = other.sent > 0 && self.objects() > 0 && mean(self) >= 1.5 * mean(other);
         Some(Difference {
+            lost: missing > 0 && extra == 0 && !larger,
             missing,
             a_missing,
             extra,

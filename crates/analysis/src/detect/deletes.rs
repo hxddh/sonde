@@ -18,7 +18,12 @@ pub(super) fn deletes(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
             continue;
         };
-        if k.ends_with('/') || renamed.contains(&r.id) {
+        // (on a condition, which a batch does not take: a lock let go)
+        let conditional = r
+            .request_headers()
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("if-match"));
+        if k.ends_with('/') || renamed.contains(&r.id) || conditional {
             continue;
         }
         by_bucket.entry(b).or_default().push(r.id);

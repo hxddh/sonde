@@ -11,7 +11,7 @@ The contract starts at 19.0 (D-138). A break comes only in a major, in the major
 |---|---|---|---|
 | Run files | The `.sonde` format: header, records, log lines, versioning | [run-format.md](dev/run-format.md) | `the_format_as_its_spec_says` (`crates/analysis/src/run.rs`) |
 | JSON outputs | Every `-f json` output: required fields, types, meanings | [schemas/](schemas/), one JSON Schema (draft 2020-12) each | `crates/sonde-cli/tests/schemas.rs` |
-| `sonde.toml` | `[check]` (`max-requests`, `max-waiting`, `max-errors`, `max-transfer`, `findings`, `tolerance`, `baseline`), `[program]` (`name`, `runs`, `runs-per-month`), `[record]` (`policy`, `name-callers`, `tls`), `[[scenario]]` (`name`, `fault`, `on`, `prefix`, `times`), and each value's meaning | [configuration.md](configuration.md#sondetoml), [cli.md](cli.md) (`check`), [trials.md](trials.md#a-projects-own-scenarios), [recording.md](recording.md#what-a-recorded-program-may-do) | `crates/analysis/src/project.rs` (one reader for CLI and app) |
+| `sonde.toml` | `[check]` (`max-requests`, `max-waiting`, `max-errors`, `max-transfer`, `findings`, `tolerance`, `baseline`), `[program]` (`name`, `runs`, `runs-per-month`), `[record]` (`policy`, `name-callers`, `tls`), `[[scenario]]` (`name`, `fault`, `on`, `prefix`, `times`), `[data]` (`ignore`, `may-repeat`, `exact`, `crash`, `two-copies`), and each value's meaning | [configuration.md](configuration.md#sondetoml), [cli.md](cli.md) (`check`), [trials.md](trials.md#a-projects-own-scenarios), [recording.md](recording.md#what-a-recorded-program-may-do) | `crates/analysis/src/project.rs` (one reader for CLI and app) |
 | `config.toml` | Its place, `[settings]` (`theme`, `language`, `prices`), `[[endpoint]]` (`id`, `name`, `url`, `region`, `vendor`, `path-style`, `ca-file`, `buckets`, `sign-payload`, `credentials`, `egress`), and each value's meaning | [configuration.md](configuration.md#configtoml), [credentials.md](credentials.md) | `crates/sonde-core/src/config.rs` |
 | Exit codes | Each code's meaning | [cli.md](cli.md#exit-codes) | `crates/sonde-cli/tests/cli.rs` |
 | Commands and flags | Subcommands, flags, arguments, `-f` formats, the environment a recorded program gets | [cli.md](cli.md), [recording.md](recording.md) | `crates/sonde-cli/tests/cli.rs` |
@@ -159,6 +159,19 @@ Within a major:
     `failedMs`, not `programMs`; a run backing off from SlowDown is `throttled`, not `program`.
   - `replay -e A -e B -f json`: a store that could not be replayed on is in `stores[]` with its `error` (`code`
     `failed`) and no `run`, `comparison`, `latency` or `relies`; 40.0 left it out. Only `endpoint` is always there.
+- **42.0**:
+  - `run --verdict` and `since.verdict`: a run that leaves fewer objects than the run before, with nothing in their
+    place, is `unclear` (5), `since.change.left.lost` true, never `better` or `same`: less work, or output lost. 41.0
+    said `better` (0) of a job that wrote 75 of its 100 files.
+  - A program's noise band is read from its runs at the speed it now has: a slower run made faster again is `better`,
+    where 41.0's band had taken the slow run in and said `same`. Of two earlier runs alone, when one took over twice
+    the other.
+  - `run --trial` alone also runs `crash` and `two-copies` of a program that writes, and exits 1 when one broke it.
+    `[data]` in `sonde.toml` turns either off. `trials[].data` has their figures.
+  - Findings: `obs.rmw` is said of one overlap; `obs.hot`, `obs.listed` and `obs.ranges` no longer of what changed
+    between the reads, `obs.headget` of HEADs mostly not followed by a read, `obs.deletes` of deletes on a condition.
+
+After 42.0 no major is planned before April 2027.
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

@@ -1,0 +1,1045 @@
+//! What a program leaves in the store, held against what its clean run
+//! leaves: the trials of the data (`crash`, `two-copies`).
+//!
+//! Every other trial asks whether a program's requests came through a fault.
+//! These ask what matters after: are the objects there, are they the same,
+//! are there more. The state is followed from the requests (each key to its
+//! last change the store made), and a key's content is told by its ETag, or,
+//! for a small object of text, by its text without the run's own name, its
+//! ids and its times (a manifest names its run's keys).
+//!
+//! What a program writes otherwise each run (a time in a row, a random
+//! sample) is no error: two clean runs say what is the same from run to run
+//! ([`Baseline`]), and only that is held against a trial's.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use reqlog::Record;
+use serde::{Deserialize, Serialize};
+
+use crate::phrase::p;
+use crate::trial::{Said, Standing, Trial, TrialFinding, Where, where_of};
+
+/// The largest object read to compare its text, and how many of a run's are.
+pub const TEXT_MAX: u64 = 256 << 10;
+pub const TEXTS: usize = 500;
+
+/// [`Object::text`] of one that is no small text, where the clean runs'
+/// was: no text's.
+pub const NO_TEXT: u64 = u64::MAX;
+
+/// How many writes a crash is tried after unless asked for more
+/// (`--trial=crash:20`), and the most that may be asked for.
+pub const TRIES: usize = 8;
+pub const TRIES_MAX: usize = 100;
+
+/// An object a run leaves.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Object {
+    pub bucket: String,
+    pub key: String,
+    /// None where its writes overlapped or its answer did not say: the
+    /// store is asked.
+    pub etag: Option<String>,
+    pub size: Option<u64>,
+    /// [`text_of`], as a hash.
+    pub text: Option<u64>,
+    /// The write that left it.
+    pub by: Where,
+}
+
+/// What a run leaves, and the name its place has (`{trial}`).
+#[derive(Debug, Clone, Default)]
+pub struct State {
+    pub name: String,
+    pub objects: Vec<Object>,
+    /// Batches of deletes not kept whole: what they took is not known.
+    pub unknown: bool,
+}
+
+/// Whether a request changes what is stored when the store makes it.
+pub fn changes(r: &Record) -> bool {
+    matches!(
+        r.kind.as_str(),
+        "PutObject"
+            | "CopyObject"
+            | "CompleteMultipartUpload"
+            | "RenameObject"
+            | "DeleteObject"
+            | "DeleteObjects"
+    )
+}
+
+/// What `records` leave under the name `name`: of the objects they wrote.
+pub fn state(name: &str, records: &[Record]) -> State {
+    let mut out = State {
+        name: name.into(),
+        ..State::default()
+    };
+    // (a write is made about when it is answered)
+    let mut made: Vec<&Record> = records
+        .iter()
+        .filter(|r| changes(r) && crate::left::made(r))
+        .collect();
+    made.sort_by_key(|r| (crate::profile::end_us(r), r.id));
+    // each key's last change, and when it ended: one that began before that
+    // may be the one that stands
+    let mut keys: BTreeMap<(String, String), (Option<Object>, i64)> = BTreeMap::new();
+    for r in made {
+        let Some(b) = r.bucket.as_deref() else {
+            continue;
+        };
+        let (start, end) = (crate::profile::start_us(r), crate::profile::end_us(r));
+        match (r.kind.as_str(), r.key.as_deref()) {
+            ("DeleteObjects", _) => {
+                let rare = r.rare();
+                let failed = r.not_deleted();
+                match rare.request_body.as_deref() {
+                    Some(doc) if !rare.request_body_truncated && !failed.unnamed => {
+                        for (key, version) in reqlog::deleted_objects(doc) {
+                            if version.is_none() && !failed.stands(&key) {
+                                keys.insert((b.into(), key), (None, end));
+                            }
+                        }
+                    }
+                    _ => out.unknown = true,
+                }
+            }
+            ("DeleteObject", Some(k)) => {
+                if !r.query().iter().any(|(q, _)| q == "versionId") {
+                    keys.insert((b.into(), k.into()), (None, end));
+                }
+            }
+            (kind, Some(k)) => {
+                if let Some(from) = crate::stored::rename_source(r) {
+                    keys.insert(from, (None, end));
+                }
+                let at = (b.to_string(), k.to_string());
+                let alone = keys.get(&at).is_none_or(|(_, before)| *before <= start);
+                let object = Object {
+                    bucket: b.into(),
+                    key: k.into(),
+                    etag: (alone && kind == "PutObject")
+                        .then(|| crate::episode::response_header(r, "etag"))
+                        .flatten()
+                        .map(str::to_string),
+                    size: (kind == "PutObject")
+                        .then(|| r.request_bytes.get())
+                        .flatten(),
+                    text: None,
+                    by: where_of(r),
+                };
+                keys.insert(at, (Some(object), end));
+            }
+            _ => {}
+        }
+    }
+    out.objects = keys.into_values().filter_map(|(o, _)| o).collect();
+    out
+}
+
+/// A small object's text as two runs of a program write it alike: the names
+/// of its runs' places, its ids and its times taken out, its numbers kept
+/// (a total is what is looked for). A hash; none for bytes that are no text.
+pub fn text_of(body: &[u8], names: &[&str]) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let text = std::str::from_utf8(body).ok()?;
+    let text = crate::left::trial_names(text, names);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut from = 0;
+    let mut spans = crate::profile::id_spans(&text);
+    // (an id of hex digits is all digits now and then: a quoted run of six
+    // or more is taken as one, a number a program counts with is not quoted)
+    let quoted = text.match_indices('"').map(|(i, _)| i + 1);
+    spans.extend(quoted.filter_map(|i| {
+        let n = text[i..].bytes().take_while(u8::is_ascii_digit).count();
+        (n >= 6 && text[i + n..].starts_with('"')).then_some(i..i + n)
+    }));
+    spans.sort_by_key(|s| s.start);
+    for span in spans {
+        if span.start < from {
+            continue;
+        }
+        text[from..span.start].hash(&mut h);
+        "{id}".hash(&mut h);
+        from = span.end;
+    }
+    text[from..].hash(&mut h);
+    Some(h.finish())
+}
+
+/// `[data]` in `sonde.toml`: what the trials of the data take as right.
+/// Each pattern is a key's, from any folder of it down (`state/*.json`
+/// matches `etl-clean/state/a.json`): `*` within a folder, `**` across,
+/// one ending in `/` all under it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Rules {
+    /// Not meant to be run again after a crash: `crash` is not tried.
+    pub crash: Option<bool>,
+    /// Never two at once: `two-copies` is not tried.
+    pub two_copies: Option<bool>,
+    /// Objects that are not its data (logs, reports of the run).
+    #[serde(default)]
+    pub ignore: Vec<String>,
+    /// Where there may be more objects than one run leaves (a table's files,
+    /// read by what its log names).
+    #[serde(default)]
+    pub may_repeat: Vec<String>,
+    /// Where one more is an error (a folder read whole).
+    #[serde(default)]
+    pub exact: Vec<String>,
+}
+
+impl Rules {
+    fn any(patterns: &[String], key: &str) -> bool {
+        patterns.iter().any(|p| matches(p, key))
+    }
+}
+
+/// Whether `pattern` is `key`'s, or that of its part from a folder down.
+fn matches(pattern: &str, key: &str) -> bool {
+    fn glob(p: &[u8], k: &[u8]) -> bool {
+        match p {
+            [] => k.is_empty(),
+            [b'*', b'*', rest @ ..] => (0..=k.len()).any(|i| glob(rest, &k[i..])),
+            [b'*', rest @ ..] => {
+                let end = k.iter().position(|c| *c == b'/').unwrap_or(k.len());
+                (0..=end).any(|i| glob(rest, &k[i..]))
+            }
+            [b'?', rest @ ..] => k.first().is_some_and(|c| *c != b'/') && glob(rest, &k[1..]),
+            [c, rest @ ..] => k.first() == Some(c) && glob(rest, &k[1..]),
+        }
+    }
+    let mut p = pattern.trim_start_matches('/').to_string();
+    if p.ends_with('/') {
+        p.push_str("**");
+    }
+    std::iter::once(0)
+        .chain(key.match_indices('/').map(|(i, _)| i + 1))
+        .any(|i| glob(p.as_bytes(), &key.as_bytes()[i..]))
+}
+
+/// A write a crash is tried after: how its key reads, and which of the
+/// writes that read so it is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Point {
+    reading: String,
+    nth: usize,
+    /// Which of the run's writes it is, from 1.
+    pub at: usize,
+}
+
+fn reading_of(r: &Record, names: &[&str]) -> String {
+    format!(
+        "{} {}/{}",
+        r.kind,
+        r.bucket.as_deref().unwrap_or(""),
+        stable_key(r.key.as_deref().unwrap_or(""), names)
+    )
+}
+
+/// The writes of a clean run a crash is tried after, `most` of them, and how
+/// many it made. All when they are few. Else the first and the last, then
+/// those a run turns on (a key written once of its kind, or written over, or
+/// on a condition: a marker, a state, a log's commit), then the rest, each
+/// spread over the run.
+pub fn points(clean: &[Record], most: usize) -> (Vec<Point>, usize) {
+    let mut made: Vec<&Record> = clean
+        .iter()
+        .filter(|r| changes(r) && crate::left::made(r))
+        .collect();
+    made.sort_by_key(|r| (crate::profile::end_us(r), r.id));
+    let names = [crate::trial_plan::CLEAN];
+    let mut count: HashMap<String, usize> = HashMap::new();
+    let mut of_key: HashMap<(&str, &str), usize> = HashMap::new();
+    let all: Vec<Point> = made
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let reading = reading_of(r, &names);
+            let nth = count.entry(reading.clone()).or_default();
+            *nth += 1;
+            if let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) {
+                *of_key.entry((b, k)).or_default() += 1;
+            }
+            Point {
+                nth: *nth,
+                reading,
+                at: i + 1,
+            }
+        })
+        .collect();
+    let n = all.len();
+    if n <= most {
+        return (all, n);
+    }
+    let turns: Vec<usize> = (0..n)
+        .filter(|i| {
+            let r = made[*i];
+            count[&all[*i].reading] == 1
+                || sonde_proxy::fault::condition_of(r).is_some()
+                || r.bucket
+                    .as_deref()
+                    .zip(r.key.as_deref())
+                    .is_some_and(|k| of_key.get(&k).is_some_and(|n| *n > 1))
+        })
+        .collect();
+    let mut chosen = BTreeSet::from([0, n - 1]);
+    let mut spread = |from: &[usize], upto: usize| {
+        let left: Vec<usize> = from
+            .iter()
+            .copied()
+            .filter(|i| !chosen.contains(i))
+            .collect();
+        let want = upto.saturating_sub(chosen.len()).min(left.len());
+        for j in 0..want {
+            chosen.insert(left[(2 * j + 1) * left.len() / (2 * want)]);
+        }
+    };
+    // (the rest keep a place: a crash among the outputs is one too)
+    spread(&turns, most - most / 4);
+    spread(&(0..n).collect::<Vec<_>>(), most);
+    let all: Vec<Point> = all
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| chosen.contains(i))
+        .map(|(_, p)| p)
+        .collect();
+    (all, n)
+}
+
+/// Says of each write a run makes, as it is made, whether it is `point`'s:
+/// what [`sonde_proxy::crash::Crash`] asks.
+pub fn at_point(point: Point, name: String) -> impl Fn(&Record) -> bool + Send + Sync {
+    let seen = std::sync::atomic::AtomicUsize::new(0);
+    move |r| {
+        if !changes(r) {
+            return false;
+        }
+        let names = [name.as_str(), crate::trial_plan::CLEAN];
+        // (the clean run's own reading of a word `clean` in a key is the
+        // same: each reads both names)
+        reading_of(r, &names) == point.reading
+            && seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == point.nth
+    }
+}
+
+/// `point`'s write among those a run named `name` made.
+pub fn found(point: &Point, name: &str, records: &[Record]) -> Option<Where> {
+    let mut made: Vec<&Record> = records.iter().filter(|r| crate::left::made(r)).collect();
+    made.sort_by_key(|r| (crate::profile::end_us(r), r.id));
+    let at = at_point(point.clone(), name.into());
+    made.into_iter().find(|r| at(r)).map(where_of)
+}
+
+/// How a kind of object is told right.
+#[derive(Debug, Clone, PartialEq)]
+enum By {
+    Etag(Vec<String>),
+    Text(Vec<u64>),
+    /// Two clean runs wrote it otherwise: only that it is there.
+    Count,
+}
+
+#[derive(Debug, Clone)]
+struct Kind {
+    /// How many two clean runs leave: the fewer, the more.
+    least: usize,
+    most: usize,
+    by: By,
+}
+
+/// What a clean run leaves, as far as two of them agree.
+#[derive(Debug, Clone)]
+pub struct Baseline {
+    kinds: BTreeMap<(String, String), Kind>,
+    /// Tables the runs commit to, and how many versions each has after one.
+    tables: BTreeMap<(String, String), usize>,
+    names: Vec<String>,
+    rules: Rules,
+    pub unknown: bool,
+}
+
+type Kinds<'a> = BTreeMap<(String, String), Vec<&'a Object>>;
+
+impl Baseline {
+    /// Of `runs`, each from the same start with nothing done to it. `names`:
+    /// every place the trial's runs have, so that a word of the program's own
+    /// that is one of them reads alike in all.
+    pub fn of(runs: &[State], names: Vec<String>, rules: Rules) -> Baseline {
+        let mut out = Baseline {
+            kinds: BTreeMap::new(),
+            tables: BTreeMap::new(),
+            names,
+            rules,
+            unknown: runs.iter().any(|s| s.unknown),
+        };
+        let read: Vec<Kinds> = runs.iter().map(|s| out.read(s)).collect();
+        let none = Vec::new();
+        let mut kinds = BTreeMap::new();
+        for k in read.iter().flat_map(|r| r.keys()) {
+            if kinds.contains_key(k) {
+                continue;
+            }
+            let each: Vec<&Vec<&Object>> = read.iter().map(|r| r.get(k).unwrap_or(&none)).collect();
+            let tags = alike(&each, |o| o.etag.clone());
+            let texts = alike(&each, |o| o.text);
+            let sizes = each.iter().map(|v| v.len());
+            kinds.insert(
+                k.clone(),
+                Kind {
+                    least: sizes.clone().min().unwrap_or(0),
+                    most: sizes.max().unwrap_or(0),
+                    by: match (tags, texts) {
+                        (Some(t), _) => By::Etag(t),
+                        (_, Some(t)) => By::Text(t),
+                        _ => By::Count,
+                    },
+                },
+            );
+        }
+        out.kinds = kinds;
+        for s in runs {
+            for (t, versions) in out.versions(s) {
+                let most = out.tables.entry(t).or_default();
+                *most = versions.len().max(*most);
+            }
+        }
+        out
+    }
+
+    /// The tables `s` has commits of, and the versions of each.
+    fn versions<'a>(&self, s: &'a State) -> BTreeMap<(String, String), BTreeSet<&'a str>> {
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let mut out: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
+        for o in &s.objects {
+            if let Some((root, version)) = commit_of(&o.key) {
+                out.entry((o.bucket.clone(), stable_key(root, &names)))
+                    .or_default()
+                    .insert(version);
+            }
+        }
+        out
+    }
+
+    /// The objects of `s` whose text is what tells them right, still to be read.
+    pub fn to_read(&self, s: &State) -> Vec<usize> {
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        (0..s.objects.len())
+            .filter(|i| {
+                let o = &s.objects[*i];
+                let k = (o.bucket.clone(), stable_key(&o.key, &names));
+                self.kinds
+                    .get(&k)
+                    .is_some_and(|k| matches!(k.by, By::Text(_)))
+            })
+            .collect()
+    }
+
+    fn read<'a>(&self, s: &'a State) -> Kinds<'a> {
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let mut out: Kinds = BTreeMap::new();
+        for o in &s.objects {
+            if Rules::any(&self.rules.ignore, &o.key) {
+                continue;
+            }
+            let reading = stable_key(&o.key, &names);
+            out.entry((o.bucket.clone(), reading)).or_default().push(o);
+        }
+        out
+    }
+
+    /// Objects whose content is not held against a trial's.
+    pub fn varying(&self) -> usize {
+        self.kinds
+            .values()
+            .filter(|k| k.by == By::Count)
+            .map(|k| k.most)
+            .sum()
+    }
+
+    pub fn objects(&self) -> usize {
+        self.kinds.values().map(|k| k.most).sum()
+    }
+
+    /// How what `got` left differs: none when it is what a clean run leaves.
+    pub fn against(&self, got: &State) -> Option<Wrong> {
+        let mut w = Wrong::default();
+        let theirs = self.read(got);
+        let none = Vec::new();
+        // a table's files are what its commits name: more of them that no
+        // commit does are nobody's rows (a killed writer's, a VACUUM's to
+        // take), and what counts is a version more
+        let tables = self.versions(got);
+        let of_table = |k: &(String, String)| {
+            self.tables
+                .keys()
+                .chain(tables.keys())
+                .any(|(b, root)| *b == k.0 && k.1.starts_with(root.as_str()))
+        };
+        let mut commits: BTreeMap<&(String, String), usize> = tables
+            .iter()
+            .map(|(t, v)| {
+                let clean = self.tables.get(t).copied().unwrap_or(0);
+                (t, v.len().saturating_sub(clean))
+            })
+            .collect();
+        // (the worst first: lost, then changed, then more)
+        let mut worst: Option<(u8, String, Option<Where>)> = None;
+        let mut note = |rank: u8, k: &(String, String), by: Option<Where>| {
+            if worst.as_ref().is_none_or(|(r, ..)| rank < *r) {
+                worst = Some((rank, format!("{}/{}", k.0, k.1), by));
+            }
+        };
+        for k in self
+            .kinds
+            .keys()
+            .chain(theirs.keys())
+            .collect::<BTreeSet<_>>()
+        {
+            let there = theirs.get(k).unwrap_or(&none);
+            let blank = Kind {
+                least: 0,
+                most: 0,
+                by: By::Count,
+            };
+            let kind = self.kinds.get(k).unwrap_or(&blank);
+            let n = there.len();
+            let missing = kind.least.saturating_sub(n);
+            let more = n.saturating_sub(kind.most);
+            if missing > 0 {
+                w.missing += missing;
+                note(0, k, None);
+            }
+            // of those there, whose content none of a clean run's is
+            let strange: Vec<&&Object> = match &kind.by {
+                By::Etag(want) => unlike(there, want, |o| o.etag.clone()),
+                By::Text(want) => unlike(there, want, |o| o.text),
+                By::Count => Vec::new(),
+            };
+            let different = strange.len().saturating_sub(more);
+            if different > 0 {
+                w.different += different;
+                note(1, k, strange.first().map(|o| o.by.clone()));
+            }
+            let exact = there.iter().any(|o| Rules::any(&self.rules.exact, &o.key));
+            let mut extra = more;
+            if more > 0 && !exact && of_table(k) {
+                extra = there
+                    .iter()
+                    .find_map(|o| commit_of(&o.key))
+                    .and_then(|(root, _)| {
+                        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+                        commits.get_mut(&(k.0.clone(), stable_key(root, &names)))
+                    })
+                    .map_or(0, std::mem::take);
+                w.commits |= extra > 0 && !Rules::any(&self.rules.may_repeat, &k.1);
+            }
+            if extra > 0 && !Rules::any(&self.rules.may_repeat, &k.1) {
+                w.extra += extra;
+                w.exact |= exact;
+                note(2, k, there.last().map(|o| o.by.clone()));
+            }
+        }
+        (w.missing + w.different + w.extra > 0).then(|| {
+            if let Some((_, key, by)) = worst {
+                w.key = Some(key);
+                w.by = by;
+            }
+            w
+        })
+    }
+}
+
+/// A key without its run's name and what changes from run to run. An id is
+/// read as a number is: one of ten hex digits is all digits now and then,
+/// and would be another kind of object.
+fn stable_key(key: &str, names: &[&str]) -> String {
+    crate::profile::stable(&crate::left::trial_names(key, names)).replace("{id}", "{n}")
+}
+
+/// The table a key is a commit of (its root, with the last slash) and the
+/// version it commits: Delta's log, Iceberg's metadata, Lance's versions.
+fn commit_of(key: &str) -> Option<(&str, &str)> {
+    let (folder, name) = key.rsplit_once('/')?;
+    let (above, log) = folder.rsplit_once('/').unwrap_or(("", folder));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let version = match log {
+        "_delta_log" => name.strip_suffix(".json"),
+        "_versions" => name.strip_suffix(".manifest"),
+        // (`00001-<uuid>` in a catalog's table, `v1` in a folder's: two of
+        // one number are two tries at it, and the catalog has one)
+        "metadata" => name.strip_suffix(".metadata.json").map(|v| {
+            let v = v.strip_prefix('v').unwrap_or(v);
+            v.split_once('-').map_or(v, |(n, _)| n)
+        }),
+        _ => None,
+    }
+    .filter(|v| digits(v))?;
+    let root = if above.is_empty() { 0 } else { above.len() + 1 };
+    Some((&key[..root], version))
+}
+
+/// What every run's objects of a kind have, when they all have the same.
+fn alike<T: Ord>(runs: &[&Vec<&Object>], of: impl Fn(&Object) -> Option<T>) -> Option<Vec<T>> {
+    let mut each = runs.iter().map(|v| sorted(v.iter().map(|o| of(o))));
+    let first = each.next()??;
+    each.all(|v| v.as_ref() == Some(&first)).then_some(first)
+}
+
+fn sorted<T: Ord>(v: impl Iterator<Item = Option<T>>) -> Option<Vec<T>> {
+    let mut v = v.collect::<Option<Vec<T>>>()?;
+    v.sort_unstable();
+    Some(v)
+}
+
+/// The objects of `there` whose content is none left of `want`'s; one whose
+/// content is not known is not one.
+fn unlike<'a, T: PartialEq + Clone>(
+    there: &'a [&'a Object],
+    want: &[T],
+    of: impl Fn(&Object) -> Option<T>,
+) -> Vec<&'a &'a Object> {
+    let mut left: Vec<T> = want.to_vec();
+    there
+        .iter()
+        .filter(|o| {
+            of(o).is_some_and(|c| match left.iter().position(|w| *w == c) {
+                Some(i) => {
+                    left.swap_remove(i);
+                    false
+                }
+                None => true,
+            })
+        })
+        .collect()
+}
+
+/// What a try left that a clean run does not.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Wrong {
+    /// The write the program was ended after (a crash's try).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Where>,
+    /// Which of its writes that is, from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write: Option<usize>,
+    /// Objects a clean run leaves that are not there.
+    #[serde(default)]
+    pub missing: usize,
+    /// Objects there with other contents than two clean runs agree on.
+    #[serde(default)]
+    pub different: usize,
+    /// Objects more than a clean run leaves.
+    #[serde(default)]
+    pub extra: usize,
+    /// One of them, the worst first (missing, then different, then extra),
+    /// its key read without what changes from run to run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The write that left it, when it is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Where>,
+    /// What the program run again exited, when not 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<i32>,
+    /// It had not ended after ten times the clean run's time, and sonde
+    /// ended it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub endless: bool,
+    /// Extra ones are where `[data] exact` says none may be.
+    #[serde(skip)]
+    pub exact: bool,
+    /// Extra ones are a table's commits.
+    #[serde(skip)]
+    pub commits: bool,
+}
+
+/// A trial of the data, in figures.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Data {
+    /// Writes a crash was tried after (two copies: how many
+    /// interleavings), of `writes`.
+    pub tried: usize,
+    pub writes: usize,
+    /// Objects a clean run leaves, and of them those whose content two
+    /// clean runs do not agree on: counted, not compared.
+    pub objects: usize,
+    #[serde(default)]
+    pub varying: usize,
+    /// The tries that left other data, or did not end well.
+    #[serde(default)]
+    pub wrong: Vec<Wrong>,
+}
+
+/// How bad: data missing, then changed, then more of it, then an end alone.
+pub fn rank(w: &Wrong) -> u8 {
+    match w {
+        w if w.missing > 0 => 0,
+        w if w.different > 0 => 1,
+        w if w.extra > 0 => 2,
+        _ => 3,
+    }
+}
+
+/// The verdict of a trial of the data: broke when data is lost or changed,
+/// or a run after a crash fails with its data short; degraded when there is
+/// more of it, or the data is whole and the program run again fails.
+pub fn verdict(
+    scenario: &sonde_proxy::fault::Scenario,
+    data: Data,
+    requests: (usize, usize),
+) -> Trial {
+    let crash = scenario.name == sonde_proxy::fault::CRASH;
+    let worst = data.wrong.iter().min_by_key(|w| rank(w));
+    let standing = match worst {
+        None if data.tried == 0 => Standing::Untested,
+        None => Standing::Survived,
+        Some(_)
+            if data
+                .wrong
+                .iter()
+                .any(|w| rank(w) < 2 || (w.extra > 0 && w.exact)) =>
+        {
+            Standing::Broke
+        }
+        Some(_) => Standing::Degraded,
+    };
+    let s = |n: usize| if n == 1 { "" } else { "s" }.to_string();
+    let finding = worst.map(|w| {
+        let mut why = vec![if crash {
+            Said::new(
+                "trial.why.data.crash",
+                &[
+                    ("wrong", data.wrong.len().to_string()),
+                    ("tried", data.tried.to_string()),
+                ],
+            )
+        } else {
+            Said::new("trial.why.data.copies", &[])
+        }];
+        let key = w.key.clone().unwrap_or_default();
+        for (n, which) in [
+            (w.missing, "trial.why.data.missing"),
+            (w.different, "trial.why.data.different"),
+            (w.extra, "trial.why.data.extra"),
+        ] {
+            if n > 0 {
+                if why.len() > 1 {
+                    why.push(Said::new("trial.why.data.and", &[]));
+                }
+                why.push(Said::new(which, &[("n", n.to_string()), ("s", s(n))]));
+            }
+        }
+        if !key.is_empty() {
+            why.push(Said::new("trial.why.data.key", &[("key", key)]));
+        }
+        let end = match w.exit {
+            _ if w.endless => Some(Said::new("trial.why.data.endless", &[])),
+            Some(x) => Some(Said::new("trial.why.data.exit", &[("exit", x.to_string())])),
+            None => None,
+        };
+        if let Some(end) = end {
+            if why.len() > 1 {
+                why.push(Said::new("trial.why.data.and", &[]));
+            }
+            why.push(end);
+        }
+        let advice = match (crash, rank(w)) {
+            (_, 2) if w.commits => "trial.advice.data.commits",
+            (false, 0..=2) => "trial.advice.data.copies",
+            (_, 0) => "trial.advice.data.missing",
+            (_, 1) => "trial.advice.data.different",
+            (_, 2) => "trial.advice.data.extra",
+            _ => "trial.advice.data.exit",
+        };
+        // the line to change is the write that left the wrong object, else
+        // the one the program was ended after
+        let at = w.by.clone().or_else(|| w.after.clone());
+        let mut callers: Vec<(String, usize)> = Vec::new();
+        for w in at
+            .iter()
+            .chain(data.wrong.iter().filter_map(|w| w.by.as_ref()))
+        {
+            if let Some(c) = &w.caller {
+                match callers.iter_mut().find(|(x, _)| x == c) {
+                    Some((_, n)) => *n += 1,
+                    None => callers.push((c.clone(), 0)),
+                }
+            }
+        }
+        for c in &mut callers {
+            c.1 = c.1.max(1);
+        }
+        TrialFinding {
+            why: vec![why],
+            at,
+            // (what to change is the program's order of writes, no SDK's setting)
+            sdk: None,
+            advice: Some(Said::new(advice, &[])),
+            callers,
+        }
+    });
+    Trial {
+        standing,
+        // (the last run of the try the verdict turns on)
+        exit: worst.and_then(|w| w.exit).unwrap_or(0),
+        requests: requests.0,
+        clean_requests: requests.1,
+        finding,
+        data: Some(data),
+        ..Trial::none(scenario)
+    }
+}
+
+/// The figures of a trial of the data, in its line.
+pub fn line(t: &Trial, d: &Data) -> String {
+    let crash = t.scenario == sonde_proxy::fault::CRASH;
+    let mut out = if crash {
+        p(
+            if d.tried == d.writes {
+                "trial.data.crash.all"
+            } else {
+                "trial.data.crash"
+            },
+            &[
+                ("tried", d.tried.to_string()),
+                ("writes", d.writes.to_string()),
+            ],
+        )
+        .en()
+    } else {
+        p("trial.data.copies", &[]).en()
+    };
+    if d.wrong.is_empty() && d.tried > 0 {
+        out.push_str(&p("trial.data.same", &[("n", d.objects.to_string())]).en());
+    }
+    if crash && !d.wrong.is_empty() {
+        out.push_str(&p("trial.data.wrong", &[("n", d.wrong.len().to_string())]).en());
+    }
+    if d.varying > 0 {
+        out.push_str(&p("trial.data.varying", &[("n", d.varying.to_string())]).en());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(id: u64, key: &str, etag: &str) -> Record {
+        let mut r = Record {
+            id,
+            time: chrono::DateTime::from_timestamp_millis(1_700_000_000_000 + 100 * id as i64)
+                .unwrap(),
+            method: "PUT".into(),
+            kind: "PutObject".into(),
+            bucket: Some("b".into()),
+            key: Some(key.into()),
+            status: Some(200),
+            latency_ms: 10.0,
+            request_bytes: Some(10).into(),
+            ..Default::default()
+        };
+        r.lists_mut()
+            .response_headers
+            .push(reqlog::Header::new("etag", etag));
+        r
+    }
+
+    /// What a run of a table's writer leaves: data files by UUID, and commits.
+    fn table(name: &str, files: usize, commits: &[&str]) -> State {
+        // (no two runs' files alike)
+        static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut records = Vec::new();
+        for i in 0..files {
+            let id = records.len() as u64 + 1;
+            let key = format!("{name}/t/part-0-6f1d2c3b-0000-4000-8000-{i:012}.parquet");
+            records.push(put(id, &key, &format!("{run}-{i}")));
+        }
+        for c in commits {
+            let id = records.len() as u64 + 1;
+            records.push(put(id, &format!("{name}/t/{c}"), &format!("{run}-{c}")));
+        }
+        state(name, &records)
+    }
+
+    #[test]
+    fn a_tables_files_no_commit_names_are_nobodys_and_a_version_more_is_said() {
+        let log = |n: u32| format!("_delta_log/{n:020}.json");
+        let names = || ["clean", "crash-1"].map(String::from).to_vec();
+        let of = |rules| {
+            let runs = [table("clean", 1, &[&log(0)]), table("clean", 1, &[&log(0)])];
+            Baseline::of(&runs, names(), rules)
+        };
+        let base = of(Rules::default());
+        // killed between its file and its commit, and run again
+        assert!(base.against(&table("crash-1", 2, &[&log(0)])).is_none());
+        // killed after its commit: it commits again
+        let twice = table("crash-1", 2, &[&log(0), &log(1)]);
+        let w = base.against(&twice).unwrap();
+        assert_eq!(
+            (w.missing, w.different, w.extra, w.commits),
+            (0, 0, 1, true)
+        );
+        assert_eq!(w.key.as_deref(), Some("b/{trial}/t/_delta_log/{n}.json"));
+        // as the project may say it is right to, or that no file may be over
+        let may = Rules {
+            may_repeat: vec!["_delta_log/".into()],
+            ..Rules::default()
+        };
+        assert!(of(may).against(&twice).is_none());
+        let exact = Rules {
+            exact: vec!["t/".into()],
+            ..Rules::default()
+        };
+        assert!(
+            of(exact)
+                .against(&table("crash-1", 2, &[&log(0)]))
+                .unwrap()
+                .exact
+        );
+        // a commit lost is a table's data lost
+        assert_eq!(base.against(&table("crash-1", 1, &[])).unwrap().missing, 1);
+        // Iceberg: two metadata files of one number are one version
+        let meta = |u: u32| format!("metadata/00001-6f1d2c3b-0000-4000-8000-{u:012}.metadata.json");
+        let runs = [
+            table("clean", 1, &[&meta(1)]),
+            table("clean", 1, &[&meta(2)]),
+        ];
+        let ice = Baseline::of(&runs, names(), Rules::default());
+        let tried = table("crash-1", 2, &[&meta(3), &meta(4)]);
+        assert!(ice.against(&tried).is_none());
+    }
+
+    #[test]
+    fn an_id_that_is_all_digits_is_the_id_it_is() {
+        let of = |name: &str, id: &str| {
+            state(
+                name,
+                &[put(1, &format!("{name}/items/1797905565.48.{id}.gz"), id)],
+            )
+        };
+        let base = Baseline::of(
+            &[of("clean", "6d67cf30b7"), of("clean", "900e29d1f6")],
+            ["clean", "crash-1"].map(String::from).to_vec(),
+            Rules::default(),
+        );
+        assert!(base.against(&of("crash-1", "9125564517")).is_none());
+        // and in a text, where a number counted is not quoted
+        let text =
+            |id: &str, n: u32| text_of(format!(r#"{{"run": "{id}", "n": {n}}}"#).as_bytes(), &[]);
+        assert_eq!(text("9a3f02c1", 1234567), text("83910274", 1234567));
+        assert_ne!(text("9a3f02c1", 1234567), text("9a3f02c1", 2234567));
+    }
+
+    fn baseline(rules: Rules) -> Baseline {
+        let of = |name: &str| {
+            state(
+                name,
+                &[
+                    put(1, &format!("{name}/out/part-1.json"), "a"),
+                    put(2, &format!("{name}/out/part-2.json"), "b"),
+                    put(3, &format!("{name}/total.json"), "t2"),
+                    put(4, &format!("{name}/log.json"), name),
+                ],
+            )
+        };
+        let names = ["clean", "clean-2", "crash-1"].map(String::from).to_vec();
+        Baseline::of(&[of("clean"), of("clean-2")], names, rules)
+    }
+
+    #[test]
+    fn data_lost_changed_and_repeated_are_told_apart_and_what_varies_is_not_compared() {
+        let base = baseline(Rules::default());
+        assert_eq!((base.objects(), base.varying()), (4, 1));
+        let left = |keys: &[(&str, &str)]| {
+            let rs: Vec<Record> = keys
+                .iter()
+                .enumerate()
+                .map(|(i, (k, e))| put(i as u64 + 1, &format!("crash-1/{k}"), e))
+                .collect();
+            base.against(&state("crash-1", &rs))
+        };
+        let whole = [
+            ("out/part-7.json", "b"),
+            ("out/part-9.json", "a"),
+            ("total.json", "t2"),
+            ("log.json", "other"),
+        ];
+        assert_eq!(left(&whole), None);
+        let w = left(&whole[1..]).unwrap();
+        assert_eq!((w.missing, w.different, w.extra), (1, 0, 0));
+        assert_eq!(w.key.as_deref(), Some("b/{trial}/out/part-{n}.json"));
+        let mut counted = whole;
+        counted[2].1 = "t3";
+        let w = left(&counted).unwrap();
+        assert_eq!((w.missing, w.different, w.extra), (0, 1, 0));
+        assert_eq!(w.by.unwrap().key, "b/crash-1/total.json");
+        let more: Vec<_> = whole
+            .into_iter()
+            .chain([("out/part-8.json", "a")])
+            .collect();
+        let w = left(&more).unwrap();
+        assert_eq!((w.missing, w.different, w.extra), (0, 0, 1));
+        let lax = baseline(Rules {
+            may_repeat: vec!["out/".into()],
+            ..Rules::default()
+        });
+        let rs: Vec<Record> = more
+            .iter()
+            .enumerate()
+            .map(|(i, (k, e))| put(i as u64 + 1, &format!("crash-1/{k}"), e))
+            .collect();
+        assert_eq!(lax.against(&state("crash-1", &rs)), None);
+    }
+
+    #[test]
+    fn a_pattern_is_a_keys_from_any_folder_down() {
+        assert!(matches("out/", "etl-clean/out/a/b.json"));
+        assert!(matches("state/*.json", "x/state/a.json"));
+        assert!(!matches("state/*.json", "x/state/a/b.json"));
+        assert!(matches("**/b.json", "x/state/a/b.json"));
+        assert!(!matches("out/", "layout/x"));
+    }
+
+    #[test]
+    fn a_text_reads_alike_whatever_its_runs_name_its_ids_and_its_times() {
+        let of = |s: &str| text_of(s.as_bytes(), &["clean", "crash-1"]);
+        let a = r#"{"f":"s3://b/clean/part-9b2c1d7e-0a3f-4c55-8e21-77aa01bc9f10","at":"2026-12-01T10:11:12Z","n":3}"#;
+        let b = r#"{"f":"s3://b/crash-1/part-3f2504e0-4f89-11d3-9a0c-0305e82c3301","at":"2026-12-02T09:01:02Z","n":3}"#;
+        assert_eq!(of(a), of(b));
+        assert_ne!(of(a), of(&b.replace("\"n\":3", "\"n\":4")));
+        assert_eq!(text_of(&[0xff, 0xfe], &[]), None);
+    }
+
+    #[test]
+    fn a_crash_is_tried_after_the_writes_a_run_turns_on() {
+        let mut rs: Vec<Record> = (1..=40)
+            .map(|i| put(i, &format!("clean/out/part-{i}.json"), "x"))
+            .collect();
+        rs.push(put(41, "clean/_state.json", "s"));
+        rs.push(put(42, "clean/_SUCCESS", "s"));
+        let (points, n) = points(&rs, 8);
+        assert_eq!((points.len(), n), (8, 42));
+        let at: Vec<usize> = points.iter().map(|p| p.at).collect();
+        assert!(
+            at.contains(&1) && at.contains(&41) && at.contains(&42),
+            "{at:?}"
+        );
+        // found again in another run, under its name, whatever came between
+        let hit = at_point(points[1].clone(), "crash-2".into());
+        let which: Vec<usize> = (1..=42)
+            .filter(|i| {
+                let mut r = rs[*i - 1].clone();
+                r.key = r.key.map(|k| k.replace("clean", "crash-2").into());
+                hit(&r)
+            })
+            .collect();
+        assert_eq!(which, [points[1].at]);
+    }
+}

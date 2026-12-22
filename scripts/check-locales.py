@@ -63,7 +63,7 @@ FAMILIES = {
     "palette.": "light dark system",
     "prefixUse.limit.": "reads writes",
     "saves.basis.": "ms cost requests",
-    "scenario.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list slow s3-limits",
+    "scenario.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list slow s3-limits crash two-copies",
     "scenario.about.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list slow s3-limits",
     "settings.path.": "config exports downloads audit",
     "spent.": "program firstByte transfer throttled failed unsplit",

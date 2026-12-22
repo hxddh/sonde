@@ -123,6 +123,8 @@ export function TrialDialog(props: {
   // every run would write where this run wrote: not tried until that is asked for here
   const samePlace = signal(false);
   const held = () => !!the()?.confirmPlace && !samePlace();
+  /** Why it cannot start, said on the button that does not. */
+  const why = () => (running() ? t("trial.busy") : !chosen().length ? t("trial.noneChosen") : held() ? t("trial.placeFirst") : undefined);
   const start = () => {
     const list = chosen();
     const p = the();
@@ -150,6 +152,14 @@ export function TrialDialog(props: {
           // what will run, how hard each scenario presses, what the program may do
           <ModalBody testID="trial-plan">
             <Muted>{t("trial.dialogHint")}</Muted>
+            {/* where it writes comes before what it tries: what holds the trial back is seen without scrolling */}
+            <If when={p().sharesPlace}>
+              <Notice testID="trial-shares" tone="warn" text={t("trial.sharesPlace")} />
+            </If>
+            {/* on a store of the user's it is not started until this is ticked: the app's consent; `sonde run --trial` warns and runs */}
+            <If when={p().confirmPlace}>
+              <Check testID="trial-same-place" label={t("trial.samePlace")} checked={samePlace()} onChange={(on) => samePlace.set(on)} />
+            </If>
             {/* what will run, as it will run (nothing of it hidden: it stands over the button that starts it): on one
                 line, cut in its middle; of a run from elsewhere whole, with its folder, and said to be someone else's */}
             <If when={p().external} else={<Path path={`$ ${exactText(p().command)}`} />}>
@@ -191,13 +201,6 @@ export function TrialDialog(props: {
                 <Options testID="trial-limit" value={limit()} items={LIMITS()} onChange={(v) => limit.set(v as Policy)} />
               </Labeled>
             </View>
-            <If when={p().sharesPlace}>
-              <Notice testID="trial-shares" tone="warn" text={t("trial.sharesPlace")} />
-            </If>
-            {/* on a store of the user's it is not started until this is ticked: the app's consent; `sonde run --trial` warns and runs */}
-            <If when={p().confirmPlace}>
-              <Check testID="trial-same-place" label={t("trial.samePlace")} checked={samePlace()} onChange={(on) => samePlace.set(on)} />
-            </If>
             <If when={!!running()}>
               <Notice tone="info" text={t("trial.busy")} />
             </If>
@@ -208,7 +211,7 @@ export function TrialDialog(props: {
         {/* refused, the footer's primary is Close */}
         <Button variant={refused() ? "primary" : "ghost"} label={refused() ? t("common.close") : t("common.cancel")} onPress={props.onClose} testID="trial-close" />
         <If when={the()}>
-          <Button variant="primary" icon="play" label={t("trial.run", { n: chosen().length })} disabled={!chosen().length || !!running() || held()} onPress={start} testID="trial-start" />
+          <Button variant="primary" icon="play" label={t("trial.run", { n: chosen().length })} tip={why()} disabled={!chosen().length || !!running() || held()} onPress={start} testID="trial-start" />
         </If>
       </Actions>
     </Modal>

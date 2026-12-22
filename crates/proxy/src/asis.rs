@@ -41,14 +41,18 @@ pub(crate) async fn send(
         req = req.header(k.as_str(), v.as_bytes());
     }
     let req = req.body(body).map_err(|e| e.to_string())?;
-    let tcp = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        TcpStream::connect((host.as_str(), port)),
-    )
-    .await
-    .map_err(|_| format!("connecting to {authority}: no answer in 10 s"))?
-    .map_err(|e| format!("connecting to {authority}: {e}"))?;
-    let _ = tcp.set_nodelay(true);
+    // through the proxy the environment names for the store, as every other
+    // request of sonde's goes (`HTTPS_PROXY`, `NO_PROXY`)
+    let through = tls
+        .then(|| {
+            hyper_util::client::proxy::matcher::Matcher::from_env()
+                .intercept(&format!("{scheme}://{authority}/").parse().ok()?)
+        })
+        .flatten();
+    let tcp = match through {
+        Some(proxy) => tunnel(&proxy, &host, port).await?,
+        None => connect(&host, port).await?,
+    };
     if !tls {
         return exchange(tcp, req).await;
     }
@@ -60,6 +64,62 @@ pub(crate) async fn send(
         .await
         .map_err(|e| format!("TLS with {authority}: {e}"))?;
     exchange(stream, req).await
+}
+
+async fn connect(host: &str, port: u16) -> Result<TcpStream, String> {
+    let tcp = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        TcpStream::connect((host, port)),
+    )
+    .await
+    .map_err(|_| format!("connecting to {host}:{port}: no answer in 10 s"))?
+    .map_err(|e| format!("connecting to {host}:{port}: {e}"))?;
+    let _ = tcp.set_nodelay(true);
+    Ok(tcp)
+}
+
+/// A connection to `host` through an HTTP proxy (`CONNECT`).
+async fn tunnel(
+    proxy: &hyper_util::client::proxy::matcher::Intercept,
+    host: &str,
+    port: u16,
+) -> Result<TcpStream, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let uri = proxy.uri();
+    let (Some("http"), Some(at)) = (uri.scheme_str(), uri.host()) else {
+        return Err("a key like this one goes through an http:// proxy only".into());
+    };
+    let mut tcp = connect(at.trim_matches(['[', ']']), uri.port_u16().unwrap_or(80)).await?;
+    let to = match host.contains(':') {
+        true => format!("[{host}]:{port}"),
+        false => format!("{host}:{port}"),
+    };
+    let mut ask = format!("CONNECT {to} HTTP/1.1\r\nhost: {to}\r\n").into_bytes();
+    if let Some(auth) = proxy.basic_auth() {
+        ask.extend_from_slice(b"proxy-authorization: ");
+        ask.extend_from_slice(auth.as_bytes());
+        ask.extend_from_slice(b"\r\n");
+    }
+    ask.extend_from_slice(b"\r\n");
+    let answered = async {
+        tcp.write_all(&ask).await?;
+        // a byte at a time: what follows the answer's head is the store's
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") && head.len() < 16 << 10 {
+            head.push(tcp.read_u8().await?);
+        }
+        std::io::Result::Ok(head)
+    };
+    let head = tokio::time::timeout(std::time::Duration::from_secs(10), answered)
+        .await
+        .map_err(|_| "the proxy did not answer in 10 s".to_string())?
+        .map_err(|e| format!("the proxy: {e}"))?;
+    let status = String::from_utf8_lossy(&head);
+    let status = status.lines().next().unwrap_or("");
+    match status.split(' ').nth(1) {
+        Some("200") => Ok(tcp),
+        _ => Err(format!("the proxy refused {to}: {status}")),
+    }
 }
 
 async fn exchange<S>(io: S, req: http::Request<reqwest::Body>) -> Result<reqwest::Response, String>

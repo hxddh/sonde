@@ -170,7 +170,7 @@ export const LABEL = {
   },
   /** a budget's words, over its line at the far edge */
   get budget() {
-    return `mr-1 -translate-y-1/2 rounded-(--radius-sm) bg-card px-1 tabular-nums ${TEXT.captionSize} text-warn`;
+    return `mr-1 -translate-y-1/2 rounded-(--radius-sm) bg-card px-1 tabular-nums ${TEXT.captionSize} text-warn-text`;
   },
   /** a figure at a bar's end */
   get bar() {
@@ -190,7 +190,7 @@ export const LABEL = {
   },
   /** emphasis: a finding's number over its slice */
   get mark() {
-    return `tabular-nums ${TEXT.captionSize} ${EMPHASIS} text-warn`;
+    return `tabular-nums ${TEXT.captionSize} ${EMPHASIS} text-warn-text`;
   },
   /** a legend's names, a note under a chart, a tooltip's figures */
   get note() {

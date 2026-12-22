@@ -37,10 +37,10 @@ pub(super) fn again(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
     // to it between: a Parquet footer read by each query, an index read
     // by each lookup. The same bytes, however they were asked: a footer
     // found by its suffix (`bytes=-8`) and read again by its offsets
-    let mut ranges: Vec<(&str, &str, Asked, u32)> = gets(records)
+    let mut ranges: Vec<(&str, &str, Option<&str>, Asked, u32)> = gets(records)
         .filter_map(|(i, r)| {
             let (b, k) = place_of(r);
-            Some((b, k, asked(r)?, i as u32))
+            Some((b, k, query(r, "versionId"), asked(r)?, i as u32))
         })
         .collect();
     ranges.sort_unstable();
@@ -48,14 +48,34 @@ pub(super) fn again(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
     let (mut again_bytes, mut objects) = (0u64, 0usize);
     let mut under: Option<String> = None;
     let mut again_in: Vec<&str> = Vec::new();
-    for object in ranges.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+    for object in ranges.chunk_by(|a, b| (a.0, a.1, a.2) == (b.0, b.1, b.2)) {
+        // someone else writes it while the program runs: two contents read
+        // with none of the program's writes between, and bytes kept would be
+        // the old ones
+        let mut in_time: Vec<&Record> = (object.iter().map(|o| &records[o.4 as usize])).collect();
+        in_time.sort_by_key(|r| order_of(r));
+        let changed = |a: &Record, b: &Record| {
+            let (x, y) = (crate::run::content_of(a), crate::run::content_of(b));
+            x.is_some() && y.is_some() && x != y
+        };
+        if in_time.windows(2).any(|w| {
+            changed(w[0], w[1])
+                && !writes.key_written_between(
+                    object[0].0,
+                    object[0].1,
+                    order_of(w[0]),
+                    order_of(w[1]),
+                )
+        }) {
+            continue;
+        }
         let mut read_again = false;
-        for range in object.chunk_by(|a, b| a.2 == b.2) {
+        for range in object.chunk_by(|a, b| a.3 == b.3) {
             let mut first: Option<&Record> = None;
             // (the first of each stretch is kept only when it is read
             // again: a range read once is no other finding's to keep)
             let (from, again_from) = (firsts.len(), again.len());
-            for (b, k, _, i) in range {
+            for (b, k, _, _, i) in range {
                 let r = &records[*i as usize];
                 let changed = first
                     .is_some_and(|f| writes.key_written_between(b, k, order_of(f), order_of(r)));

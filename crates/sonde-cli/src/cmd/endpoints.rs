@@ -33,6 +33,15 @@ enum EndpointAction {
     Test {
         /// The endpoint's id (default: --url, or the only one configured).
         endpoint: Option<String>,
+        /// The same, as every other command names it (`-e demo`: the
+        /// built-in store).
+        #[arg(
+            long = "endpoint",
+            short = 'e',
+            value_name = "ENDPOINT",
+            conflicts_with = "endpoint"
+        )]
+        named: Option<String>,
         /// Run the compatibility probes in BUCKET (it must exist; they write
         /// under sonde-probe/ and remove what they wrote): each with its
         /// verdict next to AWS. Exit 1 when a guarantee broke, 2 when it
@@ -179,14 +188,17 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &EndpointArgs) -> anyhow::Result<
         }
         EndpointAction::Test {
             endpoint,
+            named,
             probes: Some(bucket),
             ..
         } => {
-            let ep = to_test(s, endpoint.as_deref()).await?;
+            let ep = to_test(s, endpoint.as_deref().or(named.as_deref())).await?;
             probe(s, &ep, bucket, format).await
         }
-        EndpointAction::Test { endpoint, .. } => {
-            let ep = to_test(s, endpoint.as_deref()).await?;
+        EndpointAction::Test {
+            endpoint, named, ..
+        } => {
+            let ep = to_test(s, endpoint.as_deref().or(named.as_deref())).await?;
             let r = s.test_endpoint(&ep).await;
             match format {
                 Format::Json => output::print_json(&r),

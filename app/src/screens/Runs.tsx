@@ -521,7 +521,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // pane is not rebuilt each second, so a stretch zoomed to or a finding chosen stays)
   const operations = (v: () => RunView) => (
     <View class="min-h-0 flex-1" ref={(r: ViewRef) => (opsAnchor = r)}>
-      <OperationsTable view={v()} source={source} onSelect={chooseOperation} onContextMenu={isAvailable ? operationMenu : undefined} ref={(r) => ((opsRef = r), showOperation())} highlight={opHighlight()} follow={props.others().some((x) => x.path === props.path && x.live)} />
+      <OperationsTable view={v()} source={source} onSelect={chooseOperation} onContextMenu={isAvailable ? operationMenu : undefined} ref={(r) => ((opsRef = r), showOperation())} highlight={opHighlight()} inspecting={op() !== null} follow={props.others().some((x) => x.path === props.path && x.live)} />
     </View>
   );
   // the program's output: its terminal while it runs (a recording with no program: what to point one at), its lines
@@ -721,9 +721,11 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const filtered = () => filterNote() !== null;
   // Escape lets it go where nothing else has Escape: no dialog, no inspector, no comparison open
   const escapes = () => filtered() && !inspecting() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen();
+  // the inspector beside the run (over it, it is a sheet, with Escape its own): Escape closes it first
+  const closes = () => beside() && inspecting() && !replaying() && !tryingFaults() && !askAgain() && !paletteOpen() && !editing();
   // (heard wherever the focus is, before a focused view's own Escape, and passed on to it: the operations table may
   // have it as a pane opens)
-  keymap.bind("escape", () => void (untracked(escapes) && clearFilter()), { when: "always", passThrough: true, overFocused: true });
+  keymap.bind("escape", () => untracked(() => void (closes() ? closeInspector() : escapes() && clearFilter())), { when: "always", passThrough: true, overFocused: true });
 
   // A run's file another program writes (`sonde run -o`, an agent's; any file opened from elsewhere), followed: its
   // version looked at every second or so while the window is there (a stat, never a read), and once it is another

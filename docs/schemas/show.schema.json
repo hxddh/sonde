@@ -1025,6 +1025,87 @@
           "type": "integer",
           "description": "Writes the store made twice: made, their answer lost, made again. Not deletes, nor creates sent with `If-None-Match: *`."
         },
+        "data": {
+          "type": "object",
+          "description": "A trial of the data's figures (`crash`, `two-copies`; 42.0): what the store was left with, held against what clean runs leave from the same start. `faults` and the retries are then 0.",
+          "properties": {
+            "tried": {
+              "type": "integer",
+              "description": "Writes the program was killed after, one a try (`two-copies`: how many times two ran at once)."
+            },
+            "writes": {
+              "type": "integer",
+              "description": "Writes its clean run made: `tried` of them were tried."
+            },
+            "objects": {
+              "type": "integer",
+              "description": "Objects a clean run leaves."
+            },
+            "varying": {
+              "type": "integer",
+              "description": "Of `objects`, the ones whose contents differ from one clean run to the next: counted, their contents not compared."
+            },
+            "wrong": {
+              "type": "array",
+              "description": "The tries that left other data, or whose program did not end well.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "after": {
+                    "type": "object",
+                    "description": "The write the program was killed after (`crash`).",
+                    "properties": {
+                      "kind": { "type": "string" },
+                      "key": { "type": "string" },
+                      "caller": { "type": "string" }
+                    },
+                    "required": ["kind", "key"]
+                  },
+                  "write": {
+                    "type": "integer",
+                    "description": "Which of the clean run's writes that is, from 1."
+                  },
+                  "missing": {
+                    "type": "integer",
+                    "description": "Objects a clean run leaves that are not there."
+                  },
+                  "different": {
+                    "type": "integer",
+                    "description": "Objects there with contents no clean run leaves."
+                  },
+                  "extra": {
+                    "type": "integer",
+                    "description": "Objects more than a clean run leaves."
+                  },
+                  "key": {
+                    "type": "string",
+                    "description": "One of them, the worst first (missing, different, extra), without what changes from run to run (`{trial}`, `{n}`, `{uuid}`)."
+                  },
+                  "by": {
+                    "type": "object",
+                    "description": "The write that left it, when it is there.",
+                    "properties": {
+                      "kind": { "type": "string" },
+                      "key": { "type": "string" },
+                      "caller": { "type": "string" }
+                    },
+                    "required": ["kind", "key"]
+                  },
+                  "exit": {
+                    "type": "integer",
+                    "description": "What the program run again exited, when not 0 (`two-copies`: when both failed)."
+                  },
+                  "endless": {
+                    "type": "boolean",
+                    "description": "Present (true) when it had not ended after ten times the clean run's time (60 s at least), and sonde ended it."
+                  }
+                },
+                "required": ["missing", "different", "extra"]
+              }
+            }
+          },
+          "required": ["tried", "writes", "objects", "varying", "wrong"]
+        },
         "run": {
           "type": "string",
           "description": "The trial's own run: its file's name in the clean run's `trials/` folder."
@@ -1680,6 +1761,10 @@
             "absent": {
               "type": "integer",
               "description": "Of the fewer, those of a kind this run leaves none of: an output it no longer writes."
+            },
+            "lost": {
+              "type": "boolean",
+              "description": "True when objects are fewer with nothing in their place: none more, and those left no larger for it (small files packed into fewer are larger). Nothing is then counted as fixed, and `since.verdict` is `unclear` (42.0)."
             },
             "key": {
               "type": "string",

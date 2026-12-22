@@ -1530,7 +1530,45 @@ pub fn noise_of(
         .take(NOISE_RUNS)
         .map(|r| r.wall_ms)
         .collect();
-    spread_ms(&walls).map(|band| (band, walls.len()))
+    let walls = steady(&walls);
+    spread_ms(walls).map(|band| (band, walls.len()))
+}
+
+/// Of a program's times, newest first, those one band is read from: where
+/// they stepped (all the newer clear of the older, by what a verdict asks
+/// of the older's band), the two sides are two speeds, not one's noise. The
+/// newer side when it has two runs, else the older: a run that said worse
+/// once does not widen the band until its fix says nothing (41.0: 0.5 s,
+/// 1.5 s, 0.5 s was worse, then same).
+fn steady(walls: &[f64]) -> &[f64] {
+    let ends = |w: &[f64]| {
+        w.iter()
+            .fold((f64::MAX, f64::MIN), |(lo, hi), t| (lo.min(*t), hi.max(*t)))
+    };
+    // (of two, which is noise and which a step is not told but where one is
+    // twice the other, past the room of one: 739 ms then 1.14 s was noise)
+    if let [newer, older] = walls
+        && newer.max(*older) > 2.0 * newer.min(*older)
+        && (newer - older).abs()
+            > CLEAR_PAST_ROOM
+                * crate::program::timing_room(*older, crate::program::DEFAULT_TOLERANCE)
+    {
+        return &walls[1..];
+    }
+    for at in 1..walls.len().saturating_sub(1) {
+        let (newer, older) = walls.split_at(at);
+        let clear = if older.len() >= BAND_RUNS {
+            CLEAR_PAST_BAND
+        } else {
+            CLEAR_PAST_ROOM
+        };
+        let ((a_lo, a_hi), (b_lo, b_hi)) = (ends(newer), ends(older));
+        let apart = (a_lo - b_hi).max(b_lo - a_hi);
+        if spread_ms(older).is_some_and(|band| apart > clear * band) {
+            return if newer.len() >= 2 { newer } else { older };
+        }
+    }
+    walls
 }
 
 /// The band two runs of one program differ within by noise alone, 19 times
@@ -1590,7 +1628,8 @@ pub enum Verdict {
     /// the noise.
     Worse,
     /// Not compared: a first run, a run that failed or recorded nothing, a
-    /// command or a workload that changed.
+    /// command or a workload that changed, objects it left before gone with
+    /// nothing in their place.
     Unclear,
 }
 
@@ -1706,6 +1745,7 @@ pub fn verdict(s: Option<&SinceLast>) -> Verdict {
         || !c.same_program
         || c.command_changed.is_some()
         || c.workload_changed.is_some()
+        || c.lost().is_some()
     {
         return Verdict::Unclear;
     }
@@ -1788,6 +1828,14 @@ pub fn unclear_why(s: &SinceLast) -> Option<String> {
         return Some(
             "the run before is another program's: two programs' runs are not judged".into(),
         );
+    }
+    if let Some(why) = c.uncounted(true)
+        && c.command_changed.is_none()
+        && c.workload_changed.is_none()
+    {
+        return Some(format!(
+            "{why}: less work, or output lost; check what it wrote (the next run of this one is told against this run)"
+        ));
     }
     if let Some(why) = c.uncounted(true) {
         return Some(format!(
@@ -2166,4 +2214,20 @@ pub fn said(findings: &[FindingChange], states: &[State]) -> Vec<FindingText> {
             phrases: f.phrases.clone(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::steady;
+
+    #[test]
+    fn a_step_is_two_speeds_and_no_noise() {
+        // (newest first) one slow run after one fast: the fast one's side
+        assert_eq!(steady(&[1400.0, 400.0]), [400.0]);
+        assert_eq!(steady(&[1400.0, 400.0, 410.0]), [400.0, 410.0]);
+        // slow twice: that is its speed now
+        assert_eq!(steady(&[1400.0, 1410.0, 400.0, 405.0]), [1400.0, 1410.0]);
+        // apart by what two runs may be
+        assert_eq!(steady(&[1136.0, 739.0]).len(), 2);
+    }
 }

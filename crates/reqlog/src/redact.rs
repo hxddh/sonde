@@ -319,6 +319,7 @@ fn redact_text_once(text: &str) -> String {
         "SessionToken",
         "SecretAccessKey",
         "Token",
+        "Token-0",
     ] {
         out = replace_element(&out, tag, |_| MASK.to_string());
     }

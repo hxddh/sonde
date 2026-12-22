@@ -41,6 +41,9 @@ and, run again, says what the change did. JSON on stdout, no prompts.
    and `since.findings[].state` (`fixed`, `less`, `more`, `new`, `open`). `since` is null when there is no run
    before; `sinceMissing` says where sonde looked.
 
+Is its data right after a crash, or when two run at once? `sonde run --trial=crash,two-copies -e demo -- …` kills it
+after its writes and runs it again, and runs two together; `trials[]` in `show -f json` says what was left wrong.
+
 ## Exit codes
 
 `run --verdict` (what `verify` runs): 0 better, 1 worse, 3 the same, 5 unclear, 6 the program failed. Every other

@@ -29,7 +29,7 @@ Trial: the command runs 3 more times, each under one scenario.
   | sent no PUT, POST or DELETE | runs |
   | wrote, and the command has `{trial}` (or names `SONDE_TRIAL`) | runs |
   | wrote, and every write names its run (`clean` as a whole word in bucket or key, each key of a `DeleteObjects`): the program reads `SONDE_TRIAL` | runs, each run held to the keys that name it: a write elsewhere is refused as the policy's (`refused`) |
-  | wrote elsewhere | runs there, warned once: every run under a fault writes where the clean run wrote |
+  | wrote elsewhere | runs there, warned once: every run under a fault writes where the clean run wrote; [its data](#its-data-after-a-crash-and-of-two-at-once) is not tried |
 
   The demo store (`--demo`) is sonde's own and is not asked.
 - A clean run that exits non-zero or is interrupted runs no trial.
@@ -101,6 +101,39 @@ those named; duplicates run once.
     WAL (its writer steps past a taken number) nor Hudi's instants.
 - **s3-limits**: a sliding one-second window per prefix (bucket plus up to three folder levels), as the "near S3's
   rate for one prefix" finding.
+
+## Its data, after a crash and of two at once
+
+Two trials are of what the program **leaves**, not of how it retries. `--trial` alone runs them of any program that
+writes; `--trial=crash`, `crash:N`, `two-copies` name them.
+
+```text
+Its data, each time from the same start: killed after each of its 2 writes, one a time, and run again; two copies at once, twice. 10 more runs.
+  broke     crash          killed after each of its 2 writes and run again: not as its clean run after 1
+  survived  two-copies     two copies at once: begun together, then one half-way through the other: the clean run's data (2 objects)
+```
+
+| Trial | What sonde does |
+|---|---|
+| `crash` | Lets the store make one write, kills the program before it hears so, and runs the same command again in the same place. Then again from the start, at another write: 2 to 8 of them in about a minute, or `N` (`crash:20`, at most 100): the first, the last, those written once of their kind, over again or on a condition (a marker, a state, a commit), the rest spread |
+| `two-copies` | Runs the command twice at once in one place, each write held 0.2 s in one and 0.13 s in the other, so that they overlap: begun together, then one begun half-way through the other |
+
+- **Held against its own clean runs.** Two more clean runs (a third when their contents differ) say what is the same
+  each time; only that is compared: which objects stand, and their ETag, or a small text's words without the run's
+  names, ids and times. What varies is counted, and said so. When a clean run fails the second time, or writes where
+  its place is not named, nothing is tried, and why is said.
+- **Each run starts from the same place**: the demo store is put back as it was; on your store each has a place of its
+  own under `{trial}` (`crash-3-xkqd`), and what those runs left there is deleted afterwards (objects and uploads
+  whose key or bucket holds that name). A run whose data was wrong keeps it, to look at. So your store needs
+  `{trial}` (or `SONDE_TRIAL` in every key).
+- **Broke**: an object is missing, or holds something else. **Degraded**: there is more than a clean run leaves, or the
+  data is whole and the program run again fails, or has not ended after ten times its time (a minute at least: a lock
+  its killed run held). **Survived**: the data is a clean run's; of two copies, one may give way.
+- **A table's files** (Delta, Iceberg, Lance) that no commit names are nobody's rows and are not counted: the format's
+  own cleaning takes them. A commit more is *degraded*: right for a job that overwrites, rows twice for one that
+  appends.
+- What is right for your program goes in [`[data]`](configuration.md#sondetoml): keys not to compare, to allow more
+  of, to hold to exactly, or a trial never to run.
 
 ## How results are read
 
@@ -176,7 +209,7 @@ were judged and which were not (refused, met no request).
 
 When the exit differs after the store refused a retried write, the reason says so (*the retried
 CompleteMultipartUpload was answered 404 NoSuchUpload: the upload had completed*). "Survived" claims only what the
-requests show; sonde does not read data back.
+requests show; only [the trials of its data](#its-data-after-a-crash-and-of-two-at-once) look at what is stored.
 
 **What a run leaves** is read from its requests too. Each key is followed to the last change the store made: a write
 sent twice leaves what it leaves sent once; a rename moves it; a delete of one version, or one sonde refused on a lost
@@ -277,6 +310,10 @@ times = 2                  # attempts per request that fail (default 1; 0 = ever
 ## Limits
 
 - Only traffic through the proxy is tried.
+- **crash, two-copies**: a program's own state outside the store (a file, a database, a catalog) is not put back
+  between runs. A crash is after a write, never between two, nor in the middle of one. Two interleavings are two of many. On a versioned
+  bucket what the runs left is deleted as any object is: its versions stay. Contents over 256 KiB
+  that differ from run to run are not compared. A container is not killed: its crash is not tried.
 - `SONDE_TRIAL` names no place sonde can read before a run. Only a `{trial}` place is the run's own to delete from
   under `no-delete`. A program that reads `SONDE_TRIAL` is known by its keys alone (every one must name its run).
 - **cut-body**: sonde sees which bytes are asked for again, not what the program did with the half (a checksum

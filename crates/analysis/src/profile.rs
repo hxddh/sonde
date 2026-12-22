@@ -2122,6 +2122,10 @@ pub struct LeftChange {
     /// Of the fewer, those of a kind this run leaves none of: an output it
     /// no longer writes at all.
     pub absent: usize,
+    /// Fewer, and nothing in their place ([`crate::left::Difference::lost`]):
+    /// less work or output lost, no fix to count, and no verdict is read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
     /// One of them (an absent one first, else a fewer, else a more), its
     /// bucket and key read without what changes from run to run
     /// (`b/out/part-{n}.json`).
@@ -2185,18 +2189,46 @@ impl RunChange {
         if self.command_changed.is_none() {
             self.workload_changed = workload_changed(self.objects, self.freed);
         }
-        if self.command_changed.is_some() || self.workload_changed.is_some() {
+        if self.command_changed.is_some()
+            || self.workload_changed.is_some()
+            || self.lost().is_some()
+        {
             crate::fixloop::by_command(&mut self.findings);
         }
         self
     }
 
+    /// What the run no longer leaves with nothing in its place
+    /// ([`LeftChange::lost`]).
+    pub fn lost(&self) -> Option<&LeftChange> {
+        self.left.as_ref().filter(|l| l.lost)
+    }
+
     /// Why what moved between the runs is not counted as a fix: the command
-    /// changed, or the workload grew or shrank (`whole`: with how much, else
+    /// changed, the workload grew or shrank, or objects it left before are
+    /// not there (`whole`: with how much, else
     /// in a few words, as each finding's line ends).
     pub fn uncounted(&self, whole: bool) -> Option<String> {
         if let Some(c) = &self.command_changed {
             return Some(format!("the command changed ({c})"));
+        }
+        if self.workload_changed.is_none()
+            && let Some(l) = self.lost()
+        {
+            let n = format!(
+                "it leaves {} object{} fewer",
+                sonde_fmt::count(l.fewer as u64),
+                if l.fewer == 1 { "" } else { "s" }
+            );
+            return Some(if whole {
+                let of = l
+                    .key
+                    .as_deref()
+                    .map_or(String::new(), |k| format!(" ({k})"));
+                format!("{n} than the run before{of} and nothing in their place")
+            } else {
+                n
+            });
         }
         self.workload_changed.as_ref().map(|w| {
             let how = if self.objects.1 > self.objects.0 {
@@ -3519,6 +3551,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
             fewer: d.missing,
             more: d.extra,
             absent: d.absent,
+            lost: d.lost,
             key: d.an_absent.or(d.a_missing).or(d.an_extra),
         }),
         calibration: None,

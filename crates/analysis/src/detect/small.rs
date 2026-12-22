@@ -45,10 +45,27 @@ pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         *in_folder.entry((s.0, folder_of(s.1))).or_default() += 1;
         *of_shape.entry((s.0, shape.as_str())).or_default() += 1;
     }
+    // a file of a name of its own beside the many of one shape (a
+    // `_state.json` in a folder of parts) is not one of them
+    let mut shaped: HashMap<(&str, &str, &str), usize> = HashMap::new();
+    for (s, shape) in smalls.iter().zip(&shapes) {
+        *shaped
+            .entry((s.0, folder_of(s.1), shape.as_str()))
+            .or_default() += 1;
+    }
+    let mut mostly: HashSet<(&str, &str)> = HashSet::new();
+    for ((b, folder, _), n) in &shaped {
+        if *n >= least && n * 2 > in_folder[&(*b, *folder)] {
+            mostly.insert((b, folder));
+        }
+    }
     // each in its folder's group when the folder has enough, else its shape's
     let mut groups: std::collections::BTreeMap<(&str, bool, &str), Vec<u32>> = Default::default();
     for (s, shape) in smalls.iter().zip(&shapes) {
         let folder = (s.0, folder_of(s.1));
+        if mostly.contains(&folder) && shaped[&(s.0, folder.1, shape.as_str())] == 1 {
+            continue;
+        }
         if in_folder[&folder] >= least {
             groups.entry((s.0, false, folder.1)).or_default().push(s.2);
         } else if of_shape[&(s.0, shape.as_str())] >= least {

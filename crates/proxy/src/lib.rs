@@ -15,6 +15,7 @@ pub mod callers;
 pub mod chunked;
 pub mod clients;
 pub mod container;
+pub mod crash;
 pub mod fault;
 pub mod jvm;
 pub mod op;
@@ -140,13 +141,20 @@ impl Policy {
     /// (`x-amz-bypass-governance-retention`), on a delete or on a shorter
     /// retention, of the recording's own objects too. Without it the store
     /// itself lets a retention only grow.
+    /// Or that asks MinIO to delete all there is under a bucket or a prefix
+    /// (`x-minio-force-delete`): what others wrote there goes too. The header
+    /// it is refused for.
     pub fn refuses_headers(self, headers: &[(String, String)]) -> Option<&'static str> {
-        (self == Policy::NoDelete
-            && headers.iter().any(|(k, v)| {
-                k.eq_ignore_ascii_case("x-amz-bypass-governance-retention")
-                    && !v.trim().eq_ignore_ascii_case("false")
-            }))
-        .then_some("no-delete")
+        if self != Policy::NoDelete {
+            return None;
+        }
+        ["x-amz-bypass-governance-retention", "x-minio-force-delete"]
+            .into_iter()
+            .find(|name| {
+                headers.iter().any(|(k, v)| {
+                    k.eq_ignore_ascii_case(name) && !v.trim().eq_ignore_ascii_case("false")
+                })
+            })
     }
 }
 
@@ -592,6 +600,8 @@ pub struct ProxyConfig {
     pub tls: Option<Arc<tls::Tls>>,
     /// What the recording made, which no-delete lets it remove.
     pub made: Arc<Made>,
+    /// The write its program is to be ended at (a trial's).
+    pub crash: Option<Arc<crash::Crash>>,
 }
 
 /// A fresh client key and secret: the key names the proxy, the secret is 32
@@ -625,6 +635,7 @@ impl Default for ProxyConfig {
             faults: None,
             tls: None,
             made: Arc::default(),
+            crash: None,
         }
     }
 }
@@ -852,6 +863,11 @@ impl Proxy {
             ("AWS_S3_FORCE_PATH_STYLE", "true"),
             ("AWS_VIRTUAL_HOSTED_STYLE_REQUEST", "false"),
             ("AWS_EC2_METADATA_DISABLED", "true"),
+            // a proxy in the environment (`HTTP_PROXY`) is not asked for
+            // sonde's own address: it would answer for itself, and nothing
+            // be recorded
+            ("NO_PROXY", no_proxy("NO_PROXY").as_str()),
+            ("no_proxy", no_proxy("no_proxy").as_str()),
         ]
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -1700,6 +1716,66 @@ fn full(b: Bytes) -> Out {
 }
 
 /// A request the policy refuses: recorded as refused, answered 403.
+/// The hosts no proxy is asked for, as the environment says them (either
+/// spelling), and this machine's own beside them.
+fn no_proxy(name: &str) -> String {
+    let other = if name == "NO_PROXY" {
+        "no_proxy"
+    } else {
+        "NO_PROXY"
+    };
+    let set = [name, other]
+        .into_iter()
+        .find_map(|n| std::env::var(n).ok().filter(|v| !v.trim().is_empty()));
+    with_loopback(set.as_deref())
+}
+
+fn with_loopback(set: Option<&str>) -> String {
+    let mut hosts: Vec<&str> = set
+        .into_iter()
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .collect();
+    for own in ["127.0.0.1", "localhost", "::1"] {
+        if !hosts.contains(&own) && !hosts.contains(&"*") {
+            hosts.push(own);
+        }
+    }
+    hosts.join(",")
+}
+
+/// Reads what is left of a refused request's body, and lets it go: a client
+/// still sending when the 403 comes and the connection closes sees a reset,
+/// not the refusal. Up to 64 MiB, and while it moves. None of one that asked
+/// first (`Expect: 100-continue`): the refusal is its answer.
+async fn take_in(headers: &http::HeaderMap, mut body: Incoming, idle: std::time::Duration) {
+    if headers.contains_key("expect") {
+        return;
+    }
+    let mut left = 64usize << 20;
+    while let Ok(Some(Ok(frame))) = tokio::time::timeout(idle, body.frame()).await {
+        let n = frame.data_ref().map_or(0, |d| d.len());
+        let Some(rest) = left.checked_sub(n) else {
+            break;
+        };
+        left = rest;
+    }
+}
+
+/// A request that came after the write its program is ended at: read, not
+/// sent on and not answered. It waits for its program to go; read to its
+/// end, or its connection's closing is not seen and the proxy waits for it.
+async fn unanswered(mut body: Incoming) -> Response<Out> {
+    while let Some(frame) = body.frame().await {
+        if frame.is_err() {
+            // (its program went: this goes to nobody)
+            return xml_error(503, "ServiceUnavailable", "the program was ended");
+        }
+    }
+    std::future::pending().await
+}
+
 fn refuse(shared: &Shared, mut record: Record, msg: String) -> Response<Out> {
     record.status = Some(403);
     record.rare_mut().error_body = Some(msg.clone());
@@ -1747,6 +1823,13 @@ async fn handle(
     first: bool,
 ) -> Result<Response<Out>, Infallible> {
     let (parts, body) = req.into_parts();
+    let busy = match &shared.cfg.crash {
+        Some(c) => match c.enter() {
+            None => return Ok(unanswered(body).await),
+            busy => busy,
+        },
+        None => None,
+    };
     let method = parts.method.as_str().to_string();
     let host = parts
         .headers
@@ -1922,13 +2005,20 @@ async fn handle(
         judge_batch = mode == "no-delete" && operation == "DeleteObjects" && !own;
         if !own && !judge_batch {
             let msg = format!("sonde refused {operation}: the proxy runs in {mode} mode");
+            take_in(&parts.headers, body, cfg.timeout).await;
             return Ok(refuse(&shared, record, msg));
         }
     }
-    if let Some(mode) = shared.cfg.policy.refuses_headers(&app_headers) {
+    if let Some(header) = shared.cfg.policy.refuses_headers(&app_headers) {
+        let why = match header {
+            "x-minio-force-delete" => "it deletes all there is under what it names",
+            _ => "it sets a governance retention aside",
+        };
         let msg = format!(
-            "sonde refused {operation}: it sets a governance retention aside (x-amz-bypass-governance-retention), and the proxy runs in {mode} mode"
+            "sonde refused {operation}: {why} ({header}), and the proxy runs in {} mode",
+            shared.cfg.policy.name()
         );
+        take_in(&parts.headers, body, cfg.timeout).await;
         return Ok(refuse(&shared, record, msg));
     }
 
@@ -2095,6 +2185,9 @@ async fn handle(
         let msg = format!(
             "sonde refused {operation}: this run of the trial writes only where its name ({word}) is, and this is elsewhere"
         );
+        if let Some(body) = body.take() {
+            take_in(&parts.headers, body, idle).await;
+        }
         return Ok(refuse(&shared, record, msg));
     }
 
@@ -2374,7 +2467,12 @@ async fn handle(
             );
             signed_with = Some(creds);
         }
-        Ok(None) => {}
+        // not signed (an anonymous endpoint): a body still framed says so
+        Ok(None) => {
+            if payload_hash.starts_with("STREAMING-") {
+                out.push(("x-amz-content-sha256".into(), payload_hash.clone()));
+            }
+        }
         Err(e) => {
             let msg = credentials_failure(&cfg.endpoint_id, &e.message);
             record.rare_mut().transport_error = Some(msg.clone());
@@ -2409,16 +2507,7 @@ async fn handle(
                 rb = rb.header(k.as_str(), v.as_bytes());
             }
         }
-        rb.body(upstream_body).send().await.map_err(|e| {
-            let mut msg = e.to_string();
-            let mut src = std::error::Error::source(&e);
-            while let Some(s) = src {
-                msg.push_str(": ");
-                msg.push_str(&s.to_string());
-                src = s.source();
-            }
-            msg
-        })
+        rb.body(upstream_body).send().await.map_err(|e| said(&e))
     };
     moved.touch();
     let sent = tokio::select! {
@@ -2480,11 +2569,13 @@ async fn handle(
                     rb = rb.header(k.as_str(), v.as_bytes());
                 }
             }
-            if let Ok(r) = rb.body(Bytes::new()).send().await {
-                record.rare_mut().url = url;
-                record.rare_mut().region = Some(moved_to.as_str().into());
-                sent = Ok(r);
-            }
+            record.rare_mut().url = url;
+            record.rare_mut().region = Some(moved_to.as_str().into());
+            sent = match tokio::time::timeout(idle, rb.body(Bytes::new()).send()).await {
+                Ok(Ok(r)) => Ok(r),
+                Ok(Err(e)) => Err(said(&e)),
+                Err(_) => Err(stalled(idle)),
+            };
         }
     }
     record.latency_ms = received.elapsed().saturating_sub(fetched).as_secs_f64() * 1000.0;
@@ -2571,6 +2662,24 @@ async fn handle(
         && let (Some(b), None) = (bucket.as_deref(), key.as_deref())
     {
         shared.cfg.made.bucket(b);
+    }
+    // the write a trial ends its program at: made, recorded, never answered
+    if let Some(c) = &shared.cfg.crash
+        && status.is_success()
+        && matches!(method.as_str(), "PUT" | "POST" | "DELETE")
+        && c.hits(&record)
+    {
+        // (a completion is made once its answer has come whole)
+        let _ = tokio::time::timeout(idle, resp.bytes()).await;
+        if let Some(m) = made_on_answer.take() {
+            m.made(&shared.cfg.made);
+        }
+        record.first_byte_ms = Some(record.latency_ms).into();
+        record.latency_ms = received.elapsed().saturating_sub(fetched).as_secs_f64() * 1000.0;
+        held.push(record);
+        c.fire();
+        drop(busy);
+        return std::future::pending().await;
     }
     // a fault that needed the store's answer first, and cannot be done to
     // this one, was no fault: the answer goes through as the store's own
@@ -2782,14 +2891,14 @@ async fn handle(
                     record.response_bytes = Some(start.len() as u64).into();
                     if !start.is_empty() {
                         record.rare_mut().error_body =
-                            Some(String::from_utf8_lossy(&start).into_owned());
+                            Some(without_token(&start, signed_with.as_ref()));
                     }
                     held.push(record);
                     // the endpoint's key id, which a SignatureDoesNotMatch
                     // echoes, is not the program's to read: it is told the
                     // one it signs with (41.0)
                     let told = match &signed_with {
-                        Some(c) => as_the_programs(start, &c.access_key_id, &shared.cfg.client_key),
+                        Some(c) => as_the_programs(start, c, &shared.cfg.client_key),
                         None => start,
                     };
                     if let Some(h) = builder.headers_mut() {
@@ -2799,7 +2908,13 @@ async fn handle(
                 }
             }
         }
-        record.rare_mut().error_body = Some(String::from_utf8_lossy(&start).into_owned());
+        record.rare_mut().error_body = Some(without_token(&start, signed_with.as_ref()));
+        // (its length went out with the headers: each byte masked, none taken)
+        if let Some(c) = &signed_with {
+            for secret in secrets_of(c) {
+                start = replaced(start, secret.as_bytes(), &vec![b'*'; secret.len()]);
+            }
+        }
     }
     let upstream =
         futures::stream::iter((!start.is_empty()).then(|| Ok(Bytes::from(start)))).chain(upstream);
@@ -2851,12 +2966,67 @@ async fn handle(
         .expect("valid response"))
 }
 
+/// An error and what caused it, in a line.
+fn said(e: &dyn std::error::Error) -> String {
+    let mut msg = e.to_string();
+    let mut src = e.source();
+    while let Some(s) = src {
+        msg.push_str(": ");
+        msg.push_str(&s.to_string());
+        src = s.source();
+    }
+    msg
+}
+
+/// What a store's error body may echo of what sonde signed with, and nobody
+/// but sonde is to read: the session token (`<Token-0>` of an ExpiredToken or
+/// InvalidToken, a signed header in `<CanonicalRequest>`), as it is and as
+/// XML writes it, and the access key id.
+fn secrets_of(c: &s3raw::Credentials) -> Vec<String> {
+    let mut out = tokens_of(c);
+    out.push(c.access_key_id.clone());
+    out
+}
+
+fn tokens_of(c: &s3raw::Credentials) -> Vec<String> {
+    let Some(token) = &c.session_token else {
+        return Vec::new();
+    };
+    let token = token.expose();
+    let escaped = token
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let quoted = escaped.replace('"', "&quot;").replace('\'', "&apos;");
+    let mut out = vec![token.to_string(), escaped, quoted];
+    out.dedup();
+    out
+}
+
+/// A store's error body as a record keeps it: without the session token
+/// sonde signed with, wherever it is (the log's redaction knows it by the
+/// element it is in; this by itself).
+fn without_token(body: &[u8], c: Option<&s3raw::Credentials>) -> String {
+    let mut body = body.to_vec();
+    for token in c.map(tokens_of).unwrap_or_default() {
+        body = replaced(body, token.as_bytes(), "…".as_bytes());
+    }
+    String::from_utf8_lossy(&body).into_owned()
+}
+
 /// A store's error body as the program is given it: the access key id
-/// sonde signed with (`real`), wherever the body echoes it
-/// (`<AWSAccessKeyId>`, a credential in `<StringToSign>` or
-/// `<CanonicalRequest>`), written as the program's own (`own`).
-fn as_the_programs(body: Vec<u8>, real: &str, own: &str) -> Vec<u8> {
-    let real = real.as_bytes();
+/// sonde signed with, wherever the body echoes it (`<AWSAccessKeyId>`, a
+/// credential in `<StringToSign>` or `<CanonicalRequest>`), written as the
+/// program's own (`own`), and no session token: the program has none.
+fn as_the_programs(mut body: Vec<u8>, c: &s3raw::Credentials, own: &str) -> Vec<u8> {
+    for token in tokens_of(c) {
+        body = replaced(body, token.as_bytes(), "…".as_bytes());
+    }
+    replaced(body, c.access_key_id.as_bytes(), own.as_bytes())
+}
+
+/// `body` with `own` in the place of each `real` (four bytes at least).
+fn replaced(body: Vec<u8>, real: &[u8], own: &[u8]) -> Vec<u8> {
     if real.len() < 4 || !body.windows(real.len()).any(|w| w == real) {
         return body;
     }
@@ -2864,7 +3034,7 @@ fn as_the_programs(body: Vec<u8>, real: &str, own: &str) -> Vec<u8> {
     let mut rest = &body[..];
     while let Some(at) = rest.windows(real.len()).position(|w| w == real) {
         out.extend_from_slice(&rest[..at]);
-        out.extend_from_slice(own.as_bytes());
+        out.extend_from_slice(own);
         rest = &rest[at + real.len()..];
     }
     out.extend_from_slice(rest);

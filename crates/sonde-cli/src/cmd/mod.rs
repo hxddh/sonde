@@ -1,5 +1,6 @@
 pub mod bucket;
 pub mod check;
+pub mod data;
 pub mod demo;
 pub mod du;
 pub mod endpoints;

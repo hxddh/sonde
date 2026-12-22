@@ -9,7 +9,10 @@ pub(super) fn listed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     // in between: a listing kept from the first would answer the same (one
     // written between is the program looking for what changed; one not
     // answered, retried, is no listing to keep)
-    let mut lists: HashMap<(&str, &str), Vec<&Record>> = HashMap::new();
+    // One listing is its whole question: with a delimiter, or a page of one
+    // key, it is another
+    type Asks<'a> = (&'a str, &'a str, u64);
+    let mut lists: HashMap<Asks, Vec<&Record>> = HashMap::new();
     for r in records.iter().filter(|r| {
         // a later page (ListObjectsV2's token, ListObjects' marker) is the
         // same listing going on
@@ -19,19 +22,20 @@ pub(super) fn listed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             .entry((
                 r.bucket.as_deref().unwrap_or(""),
                 query(r, "prefix").unwrap_or(""),
+                rest_of(r),
             ))
             .or_default()
             .push(r);
     }
-    let lists: Vec<((&str, &str), Vec<&Record>)> = lists
+    let lists: Vec<(Asks, Vec<&Record>)> = lists
         .into_iter()
-        .filter(|(_, rs)| rs.len() >= ctx.at(5, 2))
+        .filter(|(_, rs)| rs.len() >= ctx.at(5, 2) && !answers_differ(rs))
         .collect();
     // each prefix asked once of the run's writes: written under it between
     // its first listing and its last ([`Writes::under_written_between`])
     let asked: Vec<(&str, &str, Order, Order)> = lists
         .iter()
-        .map(|((b, prefix), rs)| {
+        .map(|((b, prefix, ..), rs)| {
             let first = rs.iter().map(|r| order_of(r)).min();
             let last = rs.iter().map(|r| order_of(r)).max();
             (
@@ -47,9 +51,15 @@ pub(super) fn listed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         .into_iter()
         .zip(written)
         .filter(|(_, written)| !written)
-        .map(|(((b, prefix), rs), _)| (format!("{b}/{prefix}"), rs.iter().map(|r| r.id).collect()))
+        .map(|(((b, prefix, ..), rs), _)| {
+            (format!("{b}/{prefix}"), rs.iter().map(|r| r.id).collect())
+        })
         .collect();
-    repeated.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+    repeated.sort_by(|a, b| {
+        b.1.len()
+            .cmp(&a.1.len())
+            .then_with(|| (&a.0, a.1.first()).cmp(&(&b.0, b.1.first())))
+    });
     for (prefix_name, ids) in repeated.into_iter().take(ctx.most()) {
         let n = ids.len();
         let again = ids[1..].to_vec();
@@ -65,6 +75,37 @@ pub(super) fn listed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             .saving_of(again),
         );
     }
+}
+
+/// What a listing asks beside its prefix (which listing, its delimiter, its
+/// page), as a number: every listing of a run holds one while it is grouped.
+fn rest_of(r: &Record) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut rest: Vec<(&str, &str)> = r
+        .query()
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .filter(|(k, _)| !matches!(*k, "prefix" | "list-type" | "x-id"))
+        .collect();
+    rest.sort_unstable();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (r.kind.as_str(), rest).hash(&mut h);
+    h.finish()
+}
+
+/// Whether listings of one question were answered differently, as far as
+/// their records tell (how many keys, how many bytes): someone else writes
+/// there, and what the program looks for is what changed.
+fn answers_differ(rs: &[&Record]) -> bool {
+    let two = |mut said: Vec<u64>| {
+        said.sort_unstable();
+        said.first() != said.last()
+    };
+    two(rs
+        .iter()
+        .filter_map(|r| r.header(reqlog::KEYS_HEADER)?.parse().ok())
+        .collect())
+        || two(rs.iter().filter_map(|r| r.response_bytes.get()).collect())
 }
 
 /// Many prefixes listed, each once or a few times (`obs.crawl`).

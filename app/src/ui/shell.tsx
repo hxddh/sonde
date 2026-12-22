@@ -257,7 +257,7 @@ function RunningPill() {
           class={`h-7 ${WIDTH.pill} flex-row items-center gap-2 rounded-(--radius) border border-primary/40 bg-primary/10 px-2 hover:bg-primary/15 ${FOCUS}`}
         >
           <View class={`${DOT} ${TONE.live.dot} motion-safe:animate-pulse`} />
-          <Text class="text-small text-primary line-clamp-1">{workName(r())}</Text>
+          <Text class="text-small text-primary-text line-clamp-1">{workName(r())}</Text>
         </BaseButton>
       )}
     </If>
@@ -368,10 +368,16 @@ export function followAccent() {
       return;
     }
     // (the selection a wash of it over the rows, stronger on dark); an accent too faint for text on a mode's surfaces
-    // (yellow on light, below 3:1) leaves that mode its own primary: `text-primary` stays readable
+    // (yellow on light, below 3:1) leaves that mode its own primary, and one too faint for words its own
+    // `primary-text`
     const vars = (mode: "light" | "dark") =>
       (["background", "card"] as const).every((s) => contrast(luminance(a), surfaceLuminance(theme.cssVars[mode][s])) >= 3)
-        ? { primary: a, "primary-foreground": readableOn(a), ring: a }
+        ? {
+            primary: a,
+            "primary-foreground": readableOn(a),
+            ring: a,
+            ...((["background", "card"] as const).every((s) => contrast(luminance(a), surfaceLuminance(theme.cssVars[mode][s])) >= 4.5) ? { "primary-text": a } : {}),
+          }
         : {};
     setTheme({ cssVars: { ...theme.cssVars, light: { ...theme.cssVars.light, ...vars("light"), selection: `${a}29` }, dark: { ...theme.cssVars.dark, ...vars("dark"), selection: `${a}47` } } });
     ours = true;

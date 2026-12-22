@@ -1,0 +1,257 @@
+# What is wrong with each program of this folder, written from what the program does: the answers sonde is held to.
+#
+# finds   the findings that are true of it (none: a right program). A `~` before one: true, and small enough beside
+#         the program's requests that saying it or not is no error.
+# trial   under each scenario tried, how it stands. What the data trials call broke: the store is left with less than
+#         one run leaves, or with other contents; degraded: with more, or a second run fails with the data whole.
+# also    the other languages it is written in (tools/sdk-smoke/*/accuracy).
+# args    flags of `sonde run` it needs.
+# known   sonde answers it wrongly, and why. It counts against sonde; the check fails once it is right.
+#
+# obs.serial is held to the programs about it alone: most loops here are one after another, and whether that costs a
+# tenth of a second depends on the machine.
+
+[config-read-each-time]
+finds = ["obs.hot"]
+also = ["node", "go", "java"]
+
+[config-watched-with-its-etag]
+finds = []
+also = ["node", "go", "java"]
+
+[three-lookups-read-for-every-row]
+finds = ["obs.hot"]
+
+[state-read-after-each-write-of-it]
+finds = []
+
+[exists-asked-again-and-again]
+finds = ["obs.hot"]
+
+[every-version-of-a-key-read-once]
+finds = []
+
+[a-folder-listed-for-every-file]
+finds = ["obs.listed"]
+
+[a-folder-listed-after-each-write-in-it]
+finds = []
+
+[partitions-found-by-listing-each]
+finds = ["obs.crawl"]
+
+[one-listing-read-page-by-page]
+finds = []
+
+[a-footer-read-for-every-query]
+finds = ["obs.rangeagain"]
+
+[the-footer-of-each-file-read-once]
+finds = []
+
+[neighbouring-ranges-one-request-each]
+finds = ["obs.nearranges"]
+
+[a-large-object-downloaded-in-parts]
+finds = []
+
+[files-read-whole-for-a-part-of-them]
+finds = ["obs.wholeread"]
+
+[a-head-before-every-get]
+finds = ["obs.headget"]
+also = ["node", "go", "java"]
+
+[sizes-asked-and-a-few-read]
+finds = []
+also = ["node", "go", "java"]
+
+[a-size-asked-then-the-object-in-ranges]
+finds = []
+
+[one-object-a-record]
+finds = ["obs.small"]
+also = ["node", "go", "java"]
+
+[records-in-one-file]
+finds = []
+also = ["node", "go", "java"]
+
+[thousands-of-small-files-read-one-by-one]
+finds = ["obs.small", "obs.smallreads"]
+
+[a-multipart-upload-for-a-small-file]
+finds = ["obs.small"]
+
+[a-large-file-in-parts]
+finds = []
+
+[deletes-one-at-a-time]
+finds = ["obs.deletes"]
+also = ["node", "go", "java"]
+
+[deletes-in-one-request]
+finds = []
+also = ["node", "go", "java"]
+
+[locks-let-go-on-a-condition]
+finds = []
+
+[a-counter-written-back-blind]
+finds = ["obs.rmw"]
+also = ["node", "go", "java"]
+
+[a-counter-written-back-on-its-etag]
+finds = []
+also = ["node", "go", "java"]
+
+[two-workers-lose-an-update]
+finds = ["obs.rmw"]
+
+[a-result-polled-every-moment]
+finds = ["obs.polled"]
+
+[a-result-looked-for-twice]
+finds = []
+
+[an-upload-never-finished]
+finds = ["obs.unfinished"]
+
+[an-upload-given-up]
+finds = []
+
+[uploads-one-after-another]
+finds = ["obs.serial"]
+
+[uploads-eight-at-once]
+finds = []
+
+[a-client-made-for-each-request]
+finds = ["obs.connections"]
+
+[table-files-never-committed]
+finds = ["obs.orphans"]
+
+[table-files-committed]
+finds = []
+
+# ---- right, and close to a mistake (those with a finding are mistakes)
+
+[a-heartbeat-written-over-itself]
+finds = []
+
+[each-object-names-the-next]
+finds = []
+
+[as-many-uploads-at-once-as-there-are]
+finds = []
+
+[columns-far-apart-in-one-file]
+finds = []
+
+# (its ranges are known before the first is read: nothing makes one wait for another)
+[a-large-object-streamed-in-chunks]
+finds = ["obs.serial"]
+
+[each-input-read-twice]
+finds = []
+
+[names-looked-for-and-then-made]
+finds = []
+
+[one-file-in-one-out]
+finds = []
+
+# (it waits for what a listing kept would never show)
+[a-folder-listed-until-it-has-its-file]
+finds = []
+
+[one-config-read-by-every-worker]
+finds = ["obs.hot"]
+
+# ---- the data
+
+[job-keeps-a-total-and-a-state-apart]
+trial = { crash = "broke", two-copies = "broke" }
+also = ["node", "go", "java"]
+
+[job-keeps-the-total-with-what-it-counts]
+trial = { crash = "survived", two-copies = "survived" }
+also = ["node", "go", "java"]
+
+[job-marks-a-row-done-before-it-is]
+trial = { crash = "broke", two-copies = "survived" }
+also = ["node", "go", "java"]
+
+[job-marks-a-row-done-once-it-is]
+trial = { crash = "survived", two-copies = "survived" }
+
+[job-names-its-outputs-by-chance]
+trial = { crash = "degraded", two-copies = "degraded" }
+
+[job-names-its-outputs-by-chance-and-a-manifest]
+trial = { crash = "survived", two-copies = "survived" }
+config = """
+[data]
+may-repeat = ["out/"]
+"""
+
+[job-names-its-outputs-by-their-input]
+trial = { crash = "survived", two-copies = "survived" }
+also = ["node", "go", "java"]
+
+[job-appends-to-one-object]
+trial = { crash = "broke", two-copies = "broke" }
+
+[job-adds-on-a-condition-and-again]
+trial = { crash = "broke", two-copies = "broke" }
+
+[job-writes-when-it-ran]
+trial = { crash = "survived", two-copies = "survived" }
+
+[job-holds-a-lock-for-ever]
+trial = { crash = "broke", two-copies = "survived" }
+
+[job-writes-then-renames]
+trial = { crash = "survived" }
+
+[job-fails-on-the-input-it-moved]
+args = ["--policy", "allow"]
+trial = { crash = "degraded" }
+
+[job-writes-its-rows-at-once]
+trial = { crash = "survived", two-copies = "survived" }
+
+[job-uploads-in-parts]
+trial = { crash = "survived", two-copies = "survived" }
+
+# ---- under faults
+
+[errors-swallowed]
+trial = { slowdown = "broke", error = "broke" }
+also = ["node", "go", "java"]
+
+[errors-left-to-the-sdk]
+trial = { slowdown = "survived", error = "survived", lost-answer = "survived" }
+also = ["node", "go", "java"]
+
+[errors-retried-by-hand]
+trial = { slowdown = "survived", error = "survived" }
+
+[errors-end-the-program]
+trial = { slowdown = "broke" }
+
+[an-optional-read-given-up]
+trial = { slowdown = "degraded" }
+
+[half-a-download-kept]
+trial = { cut-body = "broke" }
+
+[half-a-download-read-again]
+trial = { cut-body = "survived" }
+
+[a-lost-race-ignored]
+trial = { lost-race = "broke" }
+
+[a-lost-race-run-again]
+trial = { lost-race = "survived" }

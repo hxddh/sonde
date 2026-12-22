@@ -360,7 +360,7 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
               <>
                 <Rule value={(_, i) => (b().edges.includes(i) ? ceiling() : (undefined as unknown as number))} class={`stroke-status-server/70 ${STROKE.hair}`} style={{ strokeDasharray: DASH.mark }} />
                 <If when={![...marked().keys()].some((k) => Math.abs(k - Math.round((b().i + b().j) / 2)) <= Math.max(2, rows().length / 20))}>
-                  <PlotLabel class={LABEL.mark} texts={[{ text: t("failures.peak", { n: count(b().n) }), x: Math.round((b().i + b().j) / 2), y: ceiling(), align: b().i < 2 ? ("left" as const) : b().j > rows().length - 3 ? ("right" as const) : ("center" as const), class: "-translate-y-full pb-1 text-status-server" }]} />
+                  <PlotLabel class={LABEL.mark} texts={[{ text: t("failures.peak", { n: count(b().n) }), x: Math.round((b().i + b().j) / 2), y: ceiling(), align: b().i < 2 ? ("left" as const) : b().j > rows().length - 3 ? ("right" as const) : ("center" as const), class: "-translate-y-full pb-1 text-fail-text" }]} />
                 </If>
               </>
             )}

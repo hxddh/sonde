@@ -1283,7 +1283,9 @@ impl RunFile {
                 && !recent.contains(&r.id)
             {
                 if let Some(calls) = calls.as_deref_mut() {
+                    let tag = content_tag(&r);
                     lean(&mut r);
+                    calls.contents.add(&mut self.records, &mut r, tag);
                     if let Some(h) = take_call(&mut r) {
                         calls.add(&mut self.records, &mut r, h);
                     }
@@ -1369,6 +1371,7 @@ impl RunFile {
             mut records,
             logs,
             calls,
+            tags,
             ..
         } = all;
         // (no room past the last: a million records are 120 MiB)
@@ -1384,7 +1387,8 @@ impl RunFile {
                 r.id = i as u64 + 1;
             }
         }
-        let calls = paired(&mut records, calls, live);
+        let mut calls = paired(&mut records, calls, live);
+        calls.contents = mark_contents(&mut records, &tags, live);
         in_send_order(&mut records);
         let cut = cut.map(|why| {
             format!(
@@ -1419,7 +1423,10 @@ impl RunFile {
 /// their hash: the id (and last-seen index) of the record that had it while
 /// it is its call's only attempt, none once a second put it back.
 #[derive(Default, Debug)]
-pub struct Calls(std::collections::HashMap<u64, Option<(u64, usize)>>);
+pub struct Calls {
+    seen: std::collections::HashMap<u64, Option<(u64, usize)>>,
+    contents: Contents,
+}
 
 /// A call's id where a lean read puts it back: its hash, the same on each
 /// of its attempts (an id is only ever compared), with no id's text held.
@@ -1453,7 +1460,7 @@ fn paired(records: &mut [Record], calls: Vec<Vec<u64>>, live: bool) -> Calls {
         }
         if live {
             // (by record id, with index hint: places may change when sorted)
-            out.0.insert(h, (!paired).then_some((r.id, idx)));
+            out.seen.insert(h, (!paired).then_some((r.id, idx)));
         }
     }
     out
@@ -1472,7 +1479,7 @@ impl Calls {
     /// among `before` that had it alone, when it is its call's second.
     fn add(&mut self, before: &mut [Record], r: &mut Record, hash: u64) {
         let id = &call_of(hash);
-        match self.0.entry(hash) {
+        match self.seen.entry(hash) {
             std::collections::hash_map::Entry::Vacant(v) => {
                 v.insert(Some((r.id, before.len())));
             }
@@ -1498,7 +1505,9 @@ pub fn lean_all(run: &mut RunFile) -> Calls {
     for i in 0..records.len() {
         let (before, rest) = records.split_at_mut(i);
         let r = &mut rest[0];
+        let tag = content_tag(r);
         lean(r);
+        calls.contents.add(before, r, tag);
         if let Some(h) = take_call(r) {
             calls.add(before, r, h);
         }
@@ -1628,6 +1637,167 @@ fn put_call(r: &mut Record, id: &str) {
         .push(reqlog::Header::new(CALL_HEADER, id));
 }
 
+/// The response header a lean record carries in its ETag's place, only where
+/// the object's reads did not all say one ETag: which content the read got
+/// ([`content_of`]). Never written to a run's file.
+pub const CONTENT_HEADER: &str = "x-sonde-content";
+
+/// Which content of its object a read got, where the run tells: its ETag, or
+/// what a lean reading keeps of it. Two reads of one object that say two got
+/// two contents; one that says none cannot be told.
+pub fn content_of(r: &Record) -> Option<&str> {
+    let said = |name: &str| crate::episode::response_header(r, name);
+    said(CONTENT_HEADER).or_else(|| said("etag"))
+}
+
+/// Whether what a record's ETag says is of the object it read.
+fn reads_content(r: &Record) -> bool {
+    matches!(r.method.as_str(), "GET" | "HEAD")
+        && r.key.is_some()
+        && r.status.is_some_and(|s| (200..300).contains(&s))
+}
+
+/// An ETag as a number (never 0: that is none said).
+fn tag_of(etag: &str) -> u32 {
+    (call_hash(etag) as u32).max(1)
+}
+
+fn content_tag(r: &Record) -> u32 {
+    match crate::episode::response_header(r, "etag") {
+        Some(v) if reads_content(r) => tag_of(v),
+        _ => 0,
+    }
+}
+
+/// Marks `r` as a read of its object's `nth` content: a number within the
+/// object, not the ETag's own, so that reads of many objects hold the same.
+fn mark_content(r: &mut Record, nth: u32) {
+    r.lists_mut()
+        .response_headers
+        .push(reqlog::Header::new(CONTENT_HEADER, nth.to_string()));
+    // (reads of one content hold their lists together, D-228)
+    r.share_lists();
+}
+
+/// The object a read is of: its bucket, its key and the version it names.
+fn object_hash(r: &Record) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let version = r.query().iter().find(|(k, _)| k == "versionId");
+    (
+        r.bucket.as_deref(),
+        r.key.as_deref(),
+        version.map(|(_, v)| v.as_str()),
+    )
+        .hash(&mut h);
+    h.finish()
+}
+
+/// An object's contents, by [`tag_of`], in the order first read.
+#[derive(Debug)]
+struct Said {
+    first: u32,
+    /// Each one's number, once there were two.
+    all: Option<std::collections::HashMap<u32, u32>>,
+}
+
+impl Said {
+    fn of(first: u32) -> Said {
+        Said { first, all: None }
+    }
+
+    /// The number of the content `tag`, and whether it is the object's
+    /// second: none while the object has had but one.
+    fn nth(&mut self, tag: u32) -> Option<(u32, bool)> {
+        if self.all.is_none() && tag == self.first {
+            return None;
+        }
+        let second = self.all.is_none();
+        let first = self.first;
+        let all = self.all.get_or_insert_with(|| [(first, 1)].into());
+        let next = all.len() as u32 + 1;
+        Some((*all.entry(tag).or_insert(next), second))
+    }
+}
+
+/// What tells a growing run's reads of an object apart as they come: once an
+/// object has had two contents its reads are marked, those before too.
+#[derive(Debug, Default)]
+struct Contents(std::collections::HashMap<u64, Said>);
+
+impl Contents {
+    fn add(&mut self, before: &mut [Record], r: &mut Record, tag: u32) {
+        if tag == 0 {
+            return;
+        }
+        let object = object_hash(r);
+        let said = self.0.entry(object).or_insert_with(|| Said::of(tag));
+        let Some((nth, second)) = said.nth(tag) else {
+            return;
+        };
+        if second {
+            for was in before.iter_mut() {
+                if was.key == r.key && reads_content(was) && object_hash(was) == object {
+                    mark_content(was, 1);
+                }
+            }
+        }
+        mark_content(r, nth);
+    }
+}
+
+/// Marks the reads of each object whose reads said more than one ETag with
+/// which one each said ([`CONTENT_HEADER`]): the ETags kept, no two objects'
+/// reads would share their headers (D-228). `tags`: each record's [`tag_of`], in
+/// blocks. One sort of the reads' places, four bytes each.
+fn mark_contents(records: &mut [Record], tags: &[Vec<u32>], live: bool) -> Contents {
+    let mut out = Contents::default();
+    let tags: Vec<u32> = tags.concat();
+    let mut reads: Vec<u32> = (0..tags.len() as u32)
+        .filter(|i| tags[*i as usize] != 0)
+        .collect();
+    let object = |i: &u32| {
+        let r = &records[*i as usize];
+        let version = r.query().iter().find(|(k, _)| k == "versionId");
+        (
+            r.key.as_deref(),
+            r.bucket.as_deref(),
+            version.map(|(_, v)| v.as_str()),
+        )
+    };
+    reads.sort_unstable_by(|a, b| object(a).cmp(&object(b)).then(a.cmp(b)));
+    // (each read's own number written over its tag: 0 for an object of one)
+    let mut nth = tags;
+    for of in reads.chunk_by(|a, b| object(a) == object(b)) {
+        let first = nth[of[0] as usize];
+        let differ = of.iter().any(|i| nth[*i as usize] != first);
+        let mut said = Said::of(first);
+        for i in of {
+            let at = &mut nth[*i as usize];
+            *at = if differ {
+                said.nth(*at).map_or(1, |(n, _)| n)
+            } else {
+                0
+            };
+        }
+        if live {
+            out.0.insert(object_hash(&records[of[0] as usize]), said);
+        }
+    }
+    drop(reads);
+    for (r, n) in records.iter_mut().zip(nth).filter(|(_, n)| *n != 0) {
+        mark_content(r, n);
+    }
+    out
+}
+
+/// [`mark_contents`] of a run read whole, before its ETags go (a page that
+/// is handed on).
+pub(crate) fn mark_contents_of(records: &mut [Record]) {
+    let tags = vec![records.iter().map(content_tag).collect()];
+    mark_contents(records, &tags, false);
+}
+
 /// A record as [`Keep::Analysis`] keeps it.
 pub fn lean(r: &mut Record) {
     r.lean(&read_by_analysis);
@@ -1652,6 +1822,8 @@ struct Block {
     /// The hash of each record's call id [`take_call`] took, by its
     /// place (0: none taken).
     calls: Vec<u64>,
+    /// Each record's [`tag_of`], by its place (0: it said none).
+    tags: Vec<u32>,
     logs: Vec<LogChunk>,
     /// How many lines it had, and the first that could not be read (its
     /// place in the block, and why): the lines after it are not read.
@@ -1663,6 +1835,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
     let mut out = Block {
         records: Vec::new(),
         calls: Vec::new(),
+        tags: Vec::new(),
         logs: Vec::new(),
         lines: 0,
         bad: None,
@@ -1696,12 +1869,16 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
         }
         // a lean read's call id is never made: one of its own each, it is
         // hashed from the line and the record holds none ([`take_call`])
-        let mut call = 0;
+        // (nor its ETag: what differs of it is marked, [`mark_contents`])
+        let (mut call, mut tag) = (0, 0);
         let read = if keep.lean() {
             let lean = |n: &str| read_by_analysis(n) && !n.eq_ignore_ascii_case(CALL_HEADER);
             Record::from_line_seen(l, &lean, &mut |n, v| {
                 if n.eq_ignore_ascii_case(CALL_HEADER) && !v.trim().is_empty() {
                     call = call_hash(v);
+                }
+                if n.eq_ignore_ascii_case("etag") {
+                    tag = tag_of(v);
                 }
             })
         } else {
@@ -1712,6 +1889,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
                 if keep.lean() {
                     lean_read(&mut r);
                     out.calls.push(call);
+                    out.tags.push(if reads_content(&r) { tag } else { 0 });
                 }
                 out.records.push(r)
             }
@@ -1720,6 +1898,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
     }
     out.records.shrink_to_fit();
     out.calls.shrink_to_fit();
+    out.tags.shrink_to_fit();
     out
 }
 
@@ -1739,6 +1918,8 @@ struct Gathered {
     /// Each block's [`Block::calls`], in order (one list each, never
     /// grown by copying).
     calls: Vec<Vec<u64>>,
+    /// Each block's [`Block::tags`], likewise.
+    tags: Vec<Vec<u32>>,
 }
 
 impl Gathered {
@@ -1771,6 +1952,7 @@ impl Gathered {
         if !b.calls.is_empty() {
             debug_assert_eq!(b.calls.len(), self.records.len() - base);
             self.calls.push(b.calls);
+            self.tags.push(b.tags);
         }
         self.logs.extend(b.logs);
         Ok(())

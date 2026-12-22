@@ -1245,7 +1245,7 @@ fn the_noise_band_is_not_read_across_times_kept_otherwise() {
     let p = Program {
         recent: vec![
             at(1, 2400.0, None),
-            at(2, 2410.0, None),
+            at(2, 1700.0, None),
             at(3, 1000.0, Some("/w")),
             at(4, 1010.0, Some("/w")),
         ],

@@ -1,12 +1,12 @@
 // An operation's requests in time, and a run in a sentence.
 
-import { signal, View } from "nsh";
+import { computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Area, Bar, Plot, PlotAxis } from "nsh/base/plot";
 import { bytes, count, duration, factor, percent } from "../../format";
 import { t } from "../../i18n";
 import type { Coverage, Profile, RecordSummary } from "../../types";
-import { pressedRow, AXIS_LABEL, CROSS_BAND, CROSS_LINE, ChartNote, ChartTip, GUTTER, GUTTER_CHARS, HEADROOM, INACTIVE, LABEL, Legend, MOTION, STRIP, TICK_ROOM, groupName, pct, rowsHeight, statusTone, tipValue, tones, tail, TimeAxis, BARS, TIP } from "./system";
+import { pressedRow, AXIS_LABEL, CROSS_BAND, CROSS_LINE, ChartNote, ChartTip, GUTTER, GUTTER_CHARS, axisName, HEADROOM, INACTIVE, LABEL, Legend, MOTION, STRIP, TICK_ROOM, groupName, pct, rowsHeight, statusTone, tipValue, tones, tail, TimeAxis, BARS, TIP } from "./system";
 import { TEXT } from "../kit";
 
 /** An operation's requests in time: a bar from each one's start to its end, so waits and overlaps show. */
@@ -63,8 +63,17 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
       // the wait for the first byte, then the body: one bar in two shades
       const first = r.firstByteMs != null && r.firstByteMs < r.latencyMs ? r.firstByteMs : null;
       const late = props.stragglers?.get(r.id);
-      return { id: r.id, op: r.kind, target: r.target, start: s, firstEnd: s + (first ?? Math.max(r.latencyMs, 0.3)), end: s + Math.max(r.latencyMs, 0.3), tone: statusTone(r.status, r.errorIn2xx), status: r.status, ms: r.latencyMs, first, late: late === undefined ? "" : t("waterfall.times", { n: factor(late) }) };
+      return { id: r.id, op: r.kind, target: r.target, start: s, firstEnd: s + (first ?? Math.max(r.latencyMs, 0.3)), end: s + Math.max(r.latencyMs, 0.3), part: r.part, tone: statusTone(r.status, r.errorIn2xx), status: r.status, ms: r.latencyMs, first, late: late === undefined ? "" : t("waterfall.times", { n: factor(late) }) };
     });
+  // a row by its key's end; where two rows would read the same, by both ends of the key, and requests of one object
+  // (an upload's parts) by what each of them is
+  const names = computed(() => {
+    const twice = (of: string[]) => new Set(of.filter((x, i) => of.indexOf(x) !== i));
+    const keys = rows().map((r) => short(r.target));
+    const ends = keys.map((k) => tail(k, GUTTER_CHARS));
+    const [sameKey, sameEnd] = [twice(keys), twice(ends)];
+    return keys.map((k, i) => (sameKey.has(k) ? `${rows()[i].op}${rows()[i].part ? ` ${rows()[i].part}` : ""}` : sameEnd.has(ends[i]) ? axisName(k) : ends[i]));
+  });
   const hovered = signal<number | null>(null);
   const end = () => Math.max(...rows().map((r) => r.end), 1);
   const tip = () => {
@@ -111,7 +120,7 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
           </If>
           {/* (in the face every axis name is in, which the gutter's characters are reckoned for: a mono key outgrew it
               in Chinese, cut at its end as well as its start) */}
-          <PlotAxis placement="left" format={(i) => tail(short(rows()[i]?.target ?? ""), GUTTER_CHARS)} labelClass={AXIS_LABEL} />
+          <PlotAxis placement="left" format={(i) => names()[i] ?? ""} labelClass={AXIS_LABEL} />
           {/* from the operation's first request: lengths of time, on the one axis's ticks */}
           <TimeAxis domain={[0, end()]} lengths />
         </Plot>

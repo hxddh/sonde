@@ -20,8 +20,9 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
     // Found before a key's HEADs asked again (`obs.hot`), which leaves the
     // HEADs paired here to this finding: each HEAD saved once
     let headget = {
-        let mut headed: HashMap<(&str, &str), (u64, chrono::DateTime<chrono::Utc>)> =
-            HashMap::new();
+        let mut read: HashMap<(&str, &str), HashSet<&str>> = HashMap::new();
+        let mut found: Vec<(&Record, &Record)> = Vec::new();
+        let mut headed: HashMap<(&str, &str), &Record> = HashMap::new();
         let mut pairs: Vec<u64> = Vec::new();
         let mut checked = 0usize;
         let mut under: Option<String> = None;
@@ -32,7 +33,7 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
             };
             match r.kind.as_str() {
                 "HeadObject" if !r.is_error() => {
-                    headed.insert((b, k), (r.id, r.time));
+                    headed.insert((b, k), r);
                 }
                 // a ranged or part read after a HEAD is the usual way to read in
                 // parallel (the size first): not a request too many
@@ -44,18 +45,42 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
                     headed.remove(&(b, k));
                 }
                 "GetObject" => {
-                    if let Some((head, at)) = headed.remove(&(b, k))
-                        && (0..=2_000).contains(&(r.time - at).num_milliseconds())
+                    if let Some(head) = headed.remove(&(b, k))
+                        && (0..=2_000).contains(&(r.time - head.time).num_milliseconds())
                     {
-                        pairs.extend([head, r.id]);
-                        checked += 1;
-                        objects.insert((b, k));
-                        // the folder all of them are in: what the finding is about
-                        under = Some(common_folder(under, &format!("{b}/{k}")));
+                        found.push((head, r));
+                        read.entry((b, folder_of(k))).or_default().insert(k);
                     }
                 }
                 _ => {}
             }
+        }
+        // where most of the keys of a folder it HEADs are not then read, the program
+        // asks for what they say (is it new, how large), and those that are
+        // followed by one are the few it goes on with: no HEAD to drop
+        let mut asked: HashMap<(&str, &str), HashSet<&str>> = HashMap::new();
+        for r in records.iter().filter(|r| r.kind == "HeadObject") {
+            let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
+                continue;
+            };
+            let folder = (b, folder_of(k));
+            if !r.is_error() && read.contains_key(&folder) {
+                asked.entry(folder).or_default().insert(k);
+            }
+        }
+        for (head, get) in found {
+            let (Some(b), Some(k)) = (get.bucket.as_deref(), get.key.as_deref()) else {
+                continue;
+            };
+            let folder = (b, folder_of(k));
+            if read[&folder].len() * 2 < asked[&folder].len() {
+                continue;
+            }
+            pairs.extend([head.id, get.id]);
+            checked += 1;
+            objects.insert((b, k));
+            // the folder all of them are in: what the finding is about
+            under = Some(common_folder(under, &format!("{b}/{k}")));
         }
         let object = (objects.len() == 1)
             .then(|| objects.iter().next().map(|(b, k)| format!("{b}/{k}")))

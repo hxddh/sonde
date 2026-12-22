@@ -969,6 +969,8 @@ export interface Trial {
   wroteTwice: number;
   /** The attempts in a row it failed at each request, when asked to press harder than once (`slowdown:3`). */
   times?: number | null;
+  /** A trial of the data (`crash`, `two-copies`): what the store was left with, against what a clean run leaves. */
+  data?: { tried: number; writes: number; objects: number; varying: number; wrong: { missing: number; different: number; extra: number; key?: string }[] };
   /** Why it is not "survived", where and what to change: also said as a finding of the run (`kind` `trial`). */
   finding?: {
     /** Each reason a sentence of phrases (`trial.why.*`). */

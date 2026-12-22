@@ -426,7 +426,7 @@ impl Read<'_> {
         self.record_seen(keep, &mut |_, _| {})
     }
 
-    /// [`Read::record`], each request header `keep` lets go shown to
+    /// [`Read::record`], each header `keep` lets go shown to
     /// `dropped` (its name and value) as it goes, never made.
     fn record_seen(
         mut self,
@@ -434,7 +434,8 @@ impl Read<'_> {
         dropped: &mut dyn FnMut(&str, &str),
     ) -> Record {
         if let Some(keep) = keep {
-            for h in self.request_headers.iter().filter(|h| !keep(&h.name)) {
+            let all = self.request_headers.iter().chain(&self.response_headers);
+            for h in all.filter(|h| !keep(&h.name)) {
                 dropped(&h.name, &h.value);
             }
         }
@@ -595,9 +596,10 @@ impl Record {
         Ok(serde_json::from_str::<Read>(line)?.record(keep))
     }
 
-    /// [`Record::from_line`] with `keep`, each request header it lets go
-    /// shown to `dropped` (its name and value) as it goes: what an
-    /// analysis needs of one header no record holds (a call's id, hashed).
+    /// [`Record::from_line`] with `keep`, each header it lets go shown to
+    /// `dropped` (its name and value) as it goes, the request's first: what
+    /// an analysis needs of one header no record holds (a call's id, an
+    /// ETag, hashed).
     pub fn from_line_seen(
         line: &str,
         keep: &dyn Fn(&str) -> bool,

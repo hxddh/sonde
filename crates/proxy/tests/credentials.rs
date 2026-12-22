@@ -103,3 +103,89 @@ async fn a_program_is_told_sonde_has_no_credentials_and_nothing_the_source_said(
         "sonde has no credentials for prod: `sonde endpoints test prod` says why"
     );
 }
+
+/// A store that answers every request with `body`, a 403.
+async fn answering(body: String) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let body = body.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 64 << 10];
+                let _ = s.read(&mut buf).await;
+                let head = format!(
+                    "HTTP/1.1 403 Forbidden\r\ncontent-type: application/xml\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(head.as_bytes()).await;
+                let _ = s.write_all(body.as_bytes()).await;
+                let _ = s.shutdown().await;
+            });
+        }
+    });
+    url
+}
+
+/// The session token sonde signs with, echoed by the store in an error
+/// (`<Token-0>` of an ExpiredToken): neither the program nor the run's file
+/// is given it (41.0: both were), in a body kept whole or passed through.
+#[tokio::test]
+async fn an_error_that_echoes_the_session_token_gives_it_to_nobody() {
+    let token = "FwoGZXIvYXdzE/real+token&more==";
+    for pad in [0, 200 << 10] {
+        let echoed = token.replace('&', "&amp;");
+        let body = format!(
+            "<Error><Code>ExpiredToken</Code><Message>expired</Message><Token-0>{echoed}</Token-0><CanonicalRequest>x-amz-security-token:{echoed}</CanonicalRequest><Pad>{}</Pad></Error>",
+            "x".repeat(pad)
+        );
+        let sent = body.len();
+        let mut cfg = ClientConfig::new("prod", &answering(body).await, "us-east-1").unwrap();
+        cfg.retry = s3raw::RetryPolicy::none();
+        let target = S3Client::new(
+            cfg,
+            Arc::new(StaticProvider(Some(Credentials::new(
+                "ASIAREALKEYID0000000",
+                "real-secret",
+                Some(token),
+            )))),
+            RequestLog::default(),
+        )
+        .unwrap();
+        let log = RequestLog::default();
+        let proxy = Proxy::start(target, log.clone(), ProxyConfig::default())
+            .await
+            .unwrap();
+        let (key, secret) = proxy.client_keys();
+        let mut cfg = ClientConfig::new("app", &proxy.url(), "us-east-1").unwrap();
+        cfg.retry = s3raw::RetryPolicy::none();
+        let app = S3Client::new(
+            cfg,
+            Arc::new(StaticProvider(Some(Credentials::new(key, secret, None)))),
+            RequestLog::default(),
+        )
+        .unwrap();
+        let r = app
+            .send_raw(
+                S3Request::new("GetObject", http::Method::GET)
+                    .bucket("data")
+                    .key("k"),
+            )
+            .await
+            .unwrap();
+        let text = r.text();
+        assert!(text.contains("<Code>ExpiredToken</Code>"));
+        if pad > 0 {
+            assert_eq!(text.len(), sent, "its length went out before its body");
+        }
+        let kept = format!("{:?}", log.list(&reqlog::Filter::default(), 1)[0]);
+        for said in [&text, &kept] {
+            assert!(
+                !said.contains("real+token"),
+                "{}",
+                &said[..said.len().min(600)]
+            );
+        }
+    }
+}

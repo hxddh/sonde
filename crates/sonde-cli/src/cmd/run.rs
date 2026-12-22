@@ -190,7 +190,7 @@ pub(super) fn note_recorded(s: &Sonde, file: &std::path::Path) {
 /// (SIGTERM). Listened for from the start of a run to its end, so that none
 /// is lost between one run of a trial and the next.
 #[derive(Clone)]
-struct Stop(tokio::sync::watch::Receiver<i32>);
+pub(super) struct Stop(tokio::sync::watch::Receiver<i32>);
 
 impl Stop {
     fn listen() -> Stop {
@@ -239,13 +239,20 @@ impl Stop {
     }
 
     /// The signal received, if one was.
-    fn signal(&self) -> Option<i32> {
+    pub(super) fn signal(&self) -> Option<i32> {
         let n = *self.0.borrow();
         (n != 0).then_some(n)
     }
 
+    /// Waits for a signal not heard yet, those before now apart.
+    pub(super) async fn again(&self) -> i32 {
+        let mut next = self.clone();
+        next.0.borrow_and_update();
+        next.asked().await
+    }
+
     /// Waits for the next signal.
-    async fn asked(&mut self) -> i32 {
+    pub(super) async fn asked(&mut self) -> i32 {
         if self.0.changed().await.is_err() {
             std::future::pending::<()>().await;
         }
@@ -254,18 +261,18 @@ impl Stop {
 }
 
 /// What every run of one `sonde run` shares.
-struct RunCtx {
+pub(super) struct RunCtx {
     /// A trial follows the clean run: `{trial}` and SONDE_TRIAL say which
     /// run each is.
-    trying: bool,
+    pub(super) trying: bool,
     /// The program's name, when it has one.
     name: Option<String>,
     /// What the clean run read on its input, when that is not a terminal
     /// and a trial follows: every run is fed the same.
     input: Option<Arc<std::sync::Mutex<KeptInput>>>,
-    stop: Stop,
+    pub(super) stop: Stop,
     /// How it is recorded: the command line's, and sonde.toml's `[record]`.
-    rec: Recording,
+    pub(super) rec: Recording,
     /// The runs name the code that sent each request: unless
     /// `--no-callers` or `[record] name-callers = false`.
     callers: bool,
@@ -273,6 +280,10 @@ struct RunCtx {
     /// made, under no-delete as under allow.
     made: Arc<sonde_proxy::Made>,
 }
+
+/// How long the requests on their way at the write a crash is at are waited
+/// for before the program is ended.
+const CRASH_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The most of a clean run's input kept in memory for the runs after it:
 /// past it, it is kept in a file.
@@ -350,10 +361,13 @@ impl KeptInput {
             return Again::Lost;
         }
         match &mut self.file {
-            // (runs come one after the other: the place in the file is one run's)
             Some(f) => match f.try_clone().and_then(|mut c| {
                 c.seek(SeekFrom::Start(0))?;
-                Ok(c)
+                // (a copy of its own: two copies of the program read at once)
+                let mut own = tempfile::tempfile()?;
+                std::io::copy(&mut c, &mut own)?;
+                own.seek(SeekFrom::Start(0))?;
+                Ok(own)
             }) {
                 Ok(c) => Again::File(c),
                 Err(_) => Again::Lost,
@@ -364,14 +378,16 @@ impl KeptInput {
 }
 
 /// One run of the command.
-struct Ran {
-    file: PathBuf,
+pub(super) struct Ran {
+    pub(super) file: PathBuf,
     /// The command's exit code.
-    code: i32,
+    pub(super) code: i32,
     /// How long the command ran.
-    wall_ms: f64,
+    pub(super) wall_ms: f64,
     /// The signal sonde was sent while it ran.
-    signal: Option<i32>,
+    pub(super) signal: Option<i32>,
+    /// It ran past its limit and sonde ended it.
+    pub(super) stopped: bool,
     /// Against the program's run before (a run of its own, not a trial's).
     verdict: Option<sonde_analysis::fixloop::Verdict>,
     /// Why the verdict is unclear, when its findings and its time disagree.
@@ -396,7 +412,13 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         && let Some(first) = a.command.first()
     {
         let own = load_project(None).map(|p| p.scenarios).unwrap_or_default();
-        if first.split(',').all(|n| named_scenario(n, &own).is_ok()) {
+        let known = |n: &str| {
+            super::data::Asked::default()
+                .named(n, &own)
+                .unwrap_or(false)
+                || named_scenario(n, &own).is_ok()
+        };
+        if first.split(',').all(known) {
             return Err(super::usage_hint(
                 format!("`{first}` is a scenario, not a program: write `--trial={first}`"),
                 format!("`sonde run --trial={first} -- <command>`"),
@@ -493,7 +515,11 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     let same = |a: &sonde_proxy::fault::Scenario, b: &sonde_proxy::fault::Scenario| {
         a.name == b.name && sonde_proxy::fault::pressed(a) == sonde_proxy::fault::pressed(b)
     };
+    let mut data = super::data::Asked::default();
     for name in a.trial.iter().flatten().filter(|n| !n.is_empty()) {
+        if data.named(name, &project.scenarios)? {
+            continue;
+        }
         let scenario = named_scenario(name, &project.scenarios)?;
         // named twice, run once: the second run would write over the first
         if !asked.iter().any(|s| same(s, &scenario)) {
@@ -521,6 +547,11 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         callers: !a.no_callers && project.file.record.name_callers != Some(false),
         made: Arc::default(),
     };
+    // the demo store as it was: the trials of the data start from it each time
+    let before = (trying && demo)
+        .then(|| sonde_core::demo::builtin_server().map(|d| d.snapshot()))
+        .transpose()
+        .map_err(|e| anyhow::anyhow!(e))?;
     let clean = run_once(s, a, None, &ctx).await?;
     let (file, code) = (clean.file.clone(), clean.code);
     if !trying {
@@ -574,7 +605,8 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     // only a program that writes writes over itself, run after run: before
     // any run under a fault, each must have a place of its own (the demo
     // store is sonde's own, made anew)
-    match sonde_analysis::trial_plan::place(&command, &clean_run.records) {
+    let place = sonde_analysis::trial_plan::place(&command, &clean_run.records);
+    match place {
         Place::Shared if demo => {}
         // (warned, not refused: D-580)
         Place::Shared => eprintln!(
@@ -590,7 +622,17 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         Place::Seen => {}
         Place::Named | Place::Reads => {}
     }
-    let scenarios = if !asked.is_empty() {
+    let data = super::data::plan(
+        &data,
+        asked.is_empty(),
+        &project.file.data,
+        &a.command,
+        &clean_run.records,
+        clean.wall_ms,
+        place,
+        demo,
+    )?;
+    let scenarios = if !asked.is_empty() || data.alone {
         asked
     } else if !project.scenarios.is_empty() {
         project.scenarios
@@ -599,13 +641,11 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     };
     let mut trying = sonde_analysis::trial::Trying::begin(&file, &clean_run.header)?;
     let color = std::io::stderr().is_terminal();
-    eprintln!(
-        "\nTrial: the command runs {}.",
-        match scenarios.len() {
-            1 => "once more, under the scenario".to_string(),
-            n => format!("{n} more times, each under one scenario"),
-        }
-    );
+    match scenarios.len() {
+        0 => {}
+        1 => eprintln!("\nTrial: the command runs once more, under the scenario."),
+        n => eprintln!("\nTrial: the command runs {n} more times, each under one scenario."),
+    }
     let mut interrupted = None;
     // one column for every scenario's name, however long ("slow-first-byte"),
     // with room for a strength (":3")
@@ -619,6 +659,9 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             path: trying.path(&scenario),
             of: trying.of().to_string(),
             scenario,
+            place: None,
+            crash: None,
+            limit: None,
         };
         let ran = run_once(s, a, Some(&under), &ctx).await?;
         if let Some(signal) = ran.signal {
@@ -639,6 +682,20 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         // the command's own time: what a delay costs is not all in requests
         (t.wall_ms, t.clean_wall_ms) = (ran.wall_ms, clean.wall_ms);
         eprintln!("{}", trial_line(t, color, width));
+    }
+    if interrupted.is_none() {
+        interrupted = super::data::run(
+            s,
+            a,
+            &ctx,
+            &data,
+            &clean,
+            &clean_run,
+            before.as_ref(),
+            &mut trying,
+            width,
+        )
+        .await?;
     }
     let (trials, unkept) = trying.finish()?;
     if let Some(e) = unkept {
@@ -716,6 +773,7 @@ fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
         count(Standing::Untested),
     );
     let judged = standings.len() - refused - untested;
+    let degraded = count(Standing::Degraded);
     let mut unjudged = Vec::new();
     if refused > 0 {
         unjudged.push(format!("{refused} refused by the recording policy"));
@@ -729,6 +787,17 @@ fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
             "Nothing was tried: no scenario met a request of the program's.".to_string()
         }
         (0, _) => format!("Nothing was judged: {unjudged}."),
+        // (degraded: it went on, and what it went on without is its user's to look at)
+        (_, 0) if degraded > 0 => {
+            let rest = if unjudged.is_empty() {
+                String::new()
+            } else {
+                format!("; not judged: {unjudged}")
+            };
+            format!(
+                "The program did not break, but was degraded under {degraded} of {judged}: check what it left{rest}."
+            )
+        }
         (_, 0) if unjudged.is_empty() => "The program did not break.".to_string(),
         (_, 0) => {
             format!("The program did not break under the {judged} judged; not judged: {unjudged}.")
@@ -780,6 +849,8 @@ fn named_scenario(
         let known: Vec<String> = sonde_proxy::fault::scenarios()
             .iter()
             .chain(project)
+            .cloned()
+            .chain(super::data::NAMES.iter().filter_map(|n| sonde_proxy::fault::data_scenario(n)))
             .map(|s| format!("  {:<14} {}", s.name, s.about))
             .collect();
         super::usage_hint(
@@ -794,7 +865,7 @@ fn named_scenario(
 
 /// One run of the command, recorded: the run's file and the program's
 /// exit code. Under a scenario, the proxy answers with its faults.
-async fn run_once(
+pub(super) async fn run_once(
     s: &Arc<Sonde>,
     a: &RunArgs,
     under: Option<&Under>,
@@ -858,7 +929,7 @@ async fn run_once(
     // each run a place of its own, if the command asks for one: `{trial}`
     // in the command (and SONDE_TRIAL) is "clean", then the scenario's name.
     // A run that no trial follows is left as it was written.
-    let trial = under.map_or("clean", |u| u.scenario.name.as_str());
+    let trial = under.map_or("clean", |u| u.name());
     // keys under the run's own place are its own to remove
     if ctx.trying {
         for place in sonde_analysis::trial::places(&a.command, trial) {
@@ -1039,9 +1110,37 @@ async fn run_once(
     };
     let mut stop = ctx.stop.clone();
     let mut signal = stop.signal();
+    let crash = under.and_then(|u| u.crash.clone());
+    let limit = under.and_then(|u| u.limit);
+    let (mut ended, mut stopped) = (false, false);
+    let end = |child: &mut tokio::process::Child| {
+        // (Windows: its tree, there being no group)
+        if !((own_group || cfg!(windows)) && signal_group(child, true)) {
+            let _ = child.start_kill();
+        }
+    };
     let status = loop {
         tokio::select! {
             st = child.wait() => break st?,
+            // the write it is to be ended at, made and never answered
+            () = async {
+                match &crash {
+                    Some(c) => c.reached(CRASH_PATIENCE).await,
+                    None => std::future::pending().await,
+                }
+            }, if !ended => {
+                ended = true;
+                end(&mut child);
+            }
+            () = async {
+                match limit {
+                    Some(l) => tokio::time::sleep_until((began + l).into()).await,
+                    None => std::future::pending().await,
+                }
+            }, if !ended => {
+                (ended, stopped) = (true, true);
+                end(&mut child);
+            }
             n = stop.asked() => {
                 signal = Some(n);
                 // Ctrl-C is the clean run's program's to answer: it is
@@ -1050,10 +1149,7 @@ async fn run_once(
                 // ended, and so is any run sonde is told to terminate: the
                 // whole of it, not its first process alone.
                 if under.is_some() || n == 15 {
-                    // (Windows: its tree, there being no group)
-                    if !((own_group || cfg!(windows)) && signal_group(&child, true)) {
-                        let _ = child.start_kill();
-                    }
+                    end(&mut child);
                 } else if own_group {
                     signal_group(&child, false);
                 }
@@ -1254,6 +1350,7 @@ async fn run_once(
         lost,
         wall_ms,
         signal,
+        stopped,
         verdict,
         unclear,
     })
@@ -1587,6 +1684,10 @@ mod tests {
         use sonde_analysis::trial::Standing::*;
         assert_eq!(
             trials_summary(&[Survived, Degraded]),
+            "The program did not break, but was degraded under 1 of 2: check what it left."
+        );
+        assert_eq!(
+            trials_summary(&[Survived, Survived]),
             "The program did not break."
         );
         assert_eq!(
