@@ -101,7 +101,7 @@ fn kill_group(_pid: u32) -> bool {
 }
 
 type Spawned = (
-    mpsc::UnboundedReceiver<Vec<u8>>,
+    mpsc::Receiver<Vec<u8>>,
     oneshot::Receiver<Option<i32>>,
     Running,
 );
@@ -167,14 +167,16 @@ pub fn spawn(
     let mut reader = pair.master.try_clone_reader()?;
     let writer = pair.master.take_writer()?;
     let killer = child.clone_killer();
-    let (out_tx, out_rx) = mpsc::unbounded_channel();
+    // (a program that prints faster than it is shown waits, as at a terminal:
+    // 4 MiB at most is held)
+    let (out_tx, out_rx) = mpsc::channel(256);
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    if out_tx.send(buf[..n].to_vec()).is_err() {
+                    if out_tx.blocking_send(buf[..n].to_vec()).is_err() {
                         break;
                     }
                 }

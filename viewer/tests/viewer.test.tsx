@@ -68,3 +68,18 @@ test("a shared page narrows its operations as the app does: a kind, an answer, a
   await app.press("id:clear-filter");
   expect(app.shows("id:clear-filter")).toBe(false);
 });
+
+test("42: on a phone the inspector lies over the run, and Escape closes it on any screen", async () => {
+  for (const width of [390, 1280]) {
+    const app = await open("../Demo.tsx", { width, height: 800 });
+    await app.waitFor("id:viewer");
+    await app.press("text:/^commit 2/");
+    await app.waitFor("id:operation-detail");
+    // 41.0 split a phone's 390 points between the two: neither could be read
+    const it = app.layout("id:inspector")!;
+    expect(it.width).toBeGreaterThan(300);
+    expect(it.x + it.width).toBeLessThanOrEqual(width + 1);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:operation-detail"), { timeout: 3000 });
+  }
+});

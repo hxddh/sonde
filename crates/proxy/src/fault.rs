@@ -273,6 +273,42 @@ fn status(status: u16, code: &str) -> Effect {
     }
 }
 
+/// The trial of the data a crash leaves: the program ended after a write
+/// ([`crate::crash`]) and run again, once a write tried. No fault: its rules
+/// are none.
+pub const CRASH: &str = "crash";
+
+/// The trial of two copies of the program at once.
+pub const COPIES: &str = "two-copies";
+
+/// How long [`COPIES`] holds each write on its way: what the other copy
+/// does between a read and the write that follows it is done in that time.
+pub const COPIES_HOLD_MS: u64 = 200;
+
+/// The trials of the data: what the store is left with, held against the
+/// clean run's. `sonde run`'s alone (the app plans the faults).
+pub fn data_scenario(name: &str) -> Option<Scenario> {
+    let s = |about: &str, rules| Scenario {
+        name: name.into(),
+        about: about.into(),
+        rules,
+    };
+    Some(match name {
+        CRASH => s(
+            "killed just after a write, then run again: is the data the clean run's?",
+            vec![],
+        ),
+        COPIES => s(
+            "two copies at once: is the data one run's?",
+            vec![Rule {
+                most: 50,
+                ..rule(WRITES, Effect::Delay { ms: COPIES_HOLD_MS }, 1)
+            }],
+        ),
+        _ => return None,
+    })
+}
+
 /// The scenarios sonde knows by name.
 pub fn scenarios() -> Vec<Scenario> {
     let s = |name: &str, about: &str, rules: Vec<Rule>| Scenario {
@@ -608,7 +644,7 @@ pub fn project_scenario(
     }
     // a scenario of the project's is run in a built-in one's place
     // wherever it is named: one name, one meaning
-    if scenario(name).is_some() {
+    if scenario(name).is_some() || data_scenario(name).is_some() {
         return Err(format!(
             "scenario {name}: that is one of sonde's own scenarios; give this one another name"
         ));

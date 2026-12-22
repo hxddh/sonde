@@ -63,6 +63,17 @@ fn batch(keys: &[&str]) -> S3Request {
         .body(Body::from(format!("<Delete>{objects}</Delete>")))
 }
 
+/// A number by chance (an output's name).
+fn rand_u128() -> u128 {
+    use std::hash::{BuildHasher, Hasher};
+    let one = || {
+        std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish() as u128
+    };
+    one() << 64 | one()
+}
+
 async fn program(what: &str) -> i32 {
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     // the key it is given: an argument `E2E_KEY=<key>` after its own (which
@@ -106,6 +117,90 @@ async fn program(what: &str) -> i32 {
     .unwrap();
     // a program that checks what it is told, and one that does not
     let ok = |r: Result<s3raw::S3Response, s3raw::S3Error>| r.is_ok_and(|r| r.status < 300);
+    // the trials of the data: four items to its outputs and their total
+    if let Some(how) = what.strip_prefix("data-") {
+        let at = given();
+        let text = async |k: &str| match app.send(get(&format!("{at}/{k}"))).await {
+            Ok(r) => String::from_utf8_lossy(&r.body).into_owned(),
+            Err(_) => String::new(),
+        };
+        let write = async |k: String, v: String| ok(app.send(put(&format!("{at}/{k}"), &v)).await);
+        let mut done = text("state").await;
+        let mut fine = true;
+        for i in 1..=4 {
+            let me = i.to_string();
+            match how {
+                // each output under its item's name, the total from the input
+                "safe" => fine &= write(format!("out/{i}"), me).await,
+                "slow" => {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    fine &= write(format!("out/{i}"), me).await;
+                }
+                // begins an upload it never sends a part of, and fails where
+                // it is run once more
+                "fails" => {
+                    fine &= write(format!("out/{i}"), me).await;
+                    let begin = s3raw::S3Request::new("CreateMultipartUpload", http::Method::POST)
+                        .bucket("data")
+                        .key(&format!("{at}/big"))
+                        .query("uploads", "");
+                    fine &= ok(app.send(begin).await);
+                    if i == 4 && at.contains("clean-") {
+                        return 4;
+                    }
+                }
+                // adds to its log, too large then to be a small text
+                "grows" => {
+                    if i == 1 {
+                        let id = format!("{:032x}", rand_u128());
+                        let line = format!("{}{id} {}\n", text("log").await, "x".repeat(200 << 10));
+                        fine &= write("log".into(), line).await;
+                    }
+                }
+                // named by chance, added to what is there, then said done
+                "counts" => {
+                    if done.contains(&me) {
+                        continue;
+                    }
+                    let id = format!("{:032x}", rand_u128());
+                    fine &= write(format!("out/{id}"), me.clone()).await;
+                    let was: u32 = text("total").await.parse().unwrap_or(0);
+                    fine &= write("total".into(), (was + i).to_string()).await;
+                    done.push_str(&me);
+                    fine &= write("state".into(), done.clone()).await;
+                }
+                // said done before it is
+                "marks" => {
+                    if !text(&format!("mark/{i}")).await.is_empty() {
+                        continue;
+                    }
+                    fine &= write(format!("mark/{i}"), "done".into()).await;
+                    fine &= write(format!("out/{i}"), me).await;
+                }
+                // finds its own output, and stops
+                "stops" => {
+                    if i == 1 && !text("out/1").await.is_empty() {
+                        for j in 1..=4 {
+                            write(format!("out/{j}"), j.to_string()).await;
+                        }
+                        return 3;
+                    }
+                    fine &= write(format!("out/{i}"), me).await;
+                }
+                _ => return 99,
+            }
+        }
+        if how == "safe" {
+            // (each run's own time: nothing two runs agree on)
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            fine &= write("took".into(), format!("{:x}g", now)).await;
+            fine &= write("total".into(), "10".into()).await;
+        }
+        return if fine { 0 } else { 1 };
+    }
     match what {
         // writes, reads and writes: every request retried
         "retrying" => {
@@ -2782,4 +2877,222 @@ async fn an_upload_under_lost_answers_survives_on_the_demo_store_as_on_s3() {
         o.stderr
     );
     assert!(!o.stderr.contains("refused"), "{}", o.stderr);
+}
+
+/// Keys the store holds under `data`.
+fn keys(b: &Bench) -> Vec<String> {
+    let s = b.store.state.lock();
+    s.buckets["data"].keys().cloned().collect()
+}
+
+/// A program is killed after each of its writes and run again, and run
+/// twice at once: what it leaves is held against what it leaves alone, and
+/// what those runs wrote is removed, but for what they left wrong.
+#[tokio::test]
+async fn a_programs_data_after_a_crash_and_of_two_copies_is_held_against_its_clean_runs() {
+    let run = async |program: &'static str| {
+        let b = Bench::new().await;
+        let o = run_keyed(
+            &b,
+            program,
+            "etl-{trial}",
+            &["run", "--trial=crash,two-copies", "-o", "r.sonde"],
+        )
+        .await;
+        let t = trials(&b.path("r.sonde"));
+        (b, o, t)
+    };
+    let (safe, counts, marks, stops) = tokio::join!(
+        run("data-safe"),
+        run("data-counts"),
+        run("data-marks"),
+        run("data-stops"),
+    );
+    // written again as it was: the same data, one object its own each time
+    let (b, o, t) = safe;
+    assert_eq!(o.code, Some(0), "{}", o.stderr);
+    for s in ["crash", "two-copies"] {
+        let t = trial(&t, s);
+        assert_eq!(t["standing"], "survived", "{t}");
+        assert_eq!(
+            (&t["data"]["objects"], &t["data"]["varying"]),
+            (&6.into(), &1.into()),
+            "{t}"
+        );
+    }
+    assert_eq!(trial(&t, "crash")["data"]["tried"], 6);
+    assert!(
+        o.stderr.contains("killed after each of its 6 writes"),
+        "{}",
+        o.stderr
+    );
+    // only the clean run's own place is left
+    let left = keys(&b);
+    assert!(left.iter().all(|k| k.starts_with("etl-clean/")), "{left:?}");
+
+    // counted twice, and one output more
+    let (b, o, t) = counts;
+    assert_eq!(o.code, Some(1), "{}", o.stderr);
+    let crash = trial(&t, "crash");
+    assert_eq!(crash["standing"], "broke", "{crash}");
+    assert_eq!(
+        (&crash["data"]["tried"], &crash["data"]["writes"]),
+        (&8.into(), &12.into())
+    );
+    let wrong = crash["data"]["wrong"].as_array().unwrap();
+    assert!(
+        wrong.iter().any(|w| w["different"] == 1 && w["extra"] == 1),
+        "{crash}"
+    );
+    assert!(
+        wrong
+            .iter()
+            .all(|w| w["missing"] == 0 && w["after"]["kind"] == "PutObject"),
+        "{crash}"
+    );
+    // (a total both add to may come out right by the way they fall)
+    assert_ne!(trial(&t, "two-copies")["standing"], "survived");
+    assert!(o.stderr.contains("If-Match"), "{}", o.stderr);
+    // kept to look at, and said where
+    assert!(
+        o.stderr.contains("kept to look at, under crash-"),
+        "{}",
+        o.stderr
+    );
+    assert!(keys(&b).iter().any(|k| k.starts_with("etl-crash-")));
+    // tried again as said
+    assert!(
+        o.stderr.contains("--trial=crash,two-copies"),
+        "{}",
+        o.stderr
+    );
+
+    // marked done before it is: never written
+    let (_, _, t) = marks;
+    let crash = trial(&t, "crash");
+    assert_eq!(crash["standing"], "broke", "{crash}");
+    let wrong = crash["data"]["wrong"].as_array().unwrap();
+    assert_eq!(wrong.len(), 4, "{crash}");
+    assert!(
+        wrong
+            .iter()
+            .all(|w| w["missing"] == 1 && w["key"] == "data/etl-{trial}/out/{n}"),
+        "{crash}"
+    );
+
+    // whole, and it fails: degraded
+    let (_, o, t) = stops;
+    let crash = trial(&t, "crash");
+    assert_eq!(crash["standing"], "degraded", "{crash}");
+    assert_eq!(crash["data"]["wrong"][0]["exit"], 3, "{crash}");
+    assert!(o.stderr.contains("degraded under"), "{}", o.stderr);
+}
+
+/// What the trials of the data wrote goes however they end: a clean run
+/// that fails, an upload with no part, a Ctrl-C.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_trials_of_the_data_wrote_is_removed_however_they_end() {
+    let args = ["run", "--trial=crash", "-o", "r.sonde"];
+    let b = Bench::new().await;
+    let o = run_keyed(&b, "data-fails", "etl-{trial}", &args).await;
+    assert!(o.stderr.contains("not tried"), "{}", o.stderr);
+    let left = keys(&b);
+    assert!(left.iter().all(|k| k.starts_with("etl-clean/")), "{left:?}");
+    // (the clean run's own four: the user's)
+    assert_eq!(b.store.state.lock().open_uploads(), 4);
+
+    let b = Bench::new().await;
+    let mut c = b.sonde(Some("data-slow"));
+    c.args(args)
+        .arg("--")
+        .args(the_program_command())
+        .arg("E2E_KEY=etl-{trial}")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = c.spawn().unwrap();
+    for _ in 0..1200 {
+        if keys(&b).iter().any(|k| k.starts_with("etl-crash-1")) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let sent = std::process::Command::new("kill")
+        .args(["-INT", &child.id().unwrap().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let o = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output())
+        .await
+        .expect("sonde ended the trial")
+        .unwrap();
+    assert_eq!(out(o).code, Some(130));
+    let left = keys(&b);
+    assert!(left.iter().all(|k| k.starts_with("etl-clean/")), "{left:?}");
+}
+
+/// A small text that a run again made too large to read is not the clean
+/// run's: never "survived" for want of reading it.
+#[tokio::test]
+async fn a_small_text_grown_past_what_is_read_is_another() {
+    let b = Bench::new().await;
+    let o = run_keyed(
+        &b,
+        "data-grows",
+        "etl-{trial}",
+        &["run", "--trial=crash", "-o", "r.sonde"],
+    )
+    .await;
+    let t = trials(&b.path("r.sonde"));
+    let crash = trial(&t, "crash");
+    assert_eq!(crash["standing"], "broke", "{crash} {}", o.stderr);
+    assert_eq!(crash["data"]["wrong"][0]["different"], 1, "{crash}");
+}
+
+/// Without a place for each run, what one crash left would be the next's
+/// start: refused when asked for, not tried otherwise.
+#[tokio::test]
+async fn a_crash_is_not_tried_where_runs_share_a_place() {
+    let b = Bench::new().await;
+    let o = run_keyed(
+        &b,
+        "data-safe",
+        "etl",
+        &["run", "--trial=crash", "-o", "r.sonde"],
+    )
+    .await;
+    assert_eq!(o.code, Some(64), "{}", o.stderr);
+    assert!(o.stderr.contains("a place of its own"), "{}", o.stderr);
+    let o = run_keyed(&b, "data-safe", "etl", &["run", "--trial", "-o", "r.sonde"]).await;
+    assert!(
+        o.stderr.contains("not tried without a place"),
+        "{}",
+        o.stderr
+    );
+    assert!(
+        trials(&b.path("r.sonde"))
+            .iter()
+            .all(|t| t["data"].is_null())
+    );
+}
+
+/// `[data]` of sonde.toml: where more is right, and what is not tried.
+#[tokio::test]
+async fn a_project_says_what_of_its_data_is_right() {
+    let b = Bench::new().await;
+    std::fs::write(
+        b.path("sonde.toml"),
+        "[data]\ntwo-copies = false\nignore = [\"total\"]\nmay-repeat = [\"out/\"]\n",
+    )
+    .unwrap();
+    let o = run_keyed(
+        &b,
+        "data-counts",
+        "etl-{trial}",
+        &["run", "--trial", "-o", "r.sonde"],
+    )
+    .await;
+    let t = trials(&b.path("r.sonde"));
+    assert_eq!(trial(&t, "crash")["standing"], "survived", "{}", o.stderr);
+    assert!(t.iter().all(|t| t["scenario"] != "two-copies"));
 }

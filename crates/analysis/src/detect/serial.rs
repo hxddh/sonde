@@ -40,7 +40,8 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         fast: f64,
         ids: Vec<u64>,
         waiting: f64,
-        wall: f64,
+        /// When each chain of it ran.
+        ran: Vec<(i64, i64)>,
         first: Option<((i64, u64), &'r Record)>,
         /// delete, read, write: what it asks
         ops: [bool; 3],
@@ -94,7 +95,7 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
                 .max()
                 .unwrap_or(start);
             let l = loops.entry(key).or_default();
-            l.wall += (end - start).max(0) as f64 / 1000.0;
+            l.ran.push((start, end));
             // this chain at once: each level after the one it needs, in
             // waves of the longest ones
             let mut levels: HashMap<u32, Vec<f64>> = HashMap::new();
@@ -155,7 +156,7 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
                 *w += waiting;
                 *f += fast;
                 m.waiting += l.waiting;
-                m.wall += l.wall;
+                m.ran.append(&mut l.ran);
                 m.ids.append(&mut l.ids);
                 if let Some((at, r)) = l.first
                     && m.first.is_none_or(|(f, _)| at < f)
@@ -199,7 +200,7 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         let mut args = vec![
             ("n", n.to_string()),
             ("key", literal(first)),
-            ("time", time(l.wall)),
+            ("time", time(covered(&mut l.ran))),
             ("k", CHAIN_CONCURRENCY.to_string()),
             ("fast", time(fast)),
             ("ops", ops.join("+")),
@@ -289,6 +290,18 @@ fn already_at_once<'a>(
         .collect()
 }
 
+/// How long `spans` (start, end, in µs) cover, in ms: chains side by side
+/// (threads of a loop each) are the time of one, never more than the run's.
+fn covered(spans: &mut [(i64, i64)]) -> f64 {
+    spans.sort_unstable();
+    let (mut sum, mut until) = (0i64, i64::MIN);
+    for &mut (a, b) in spans {
+        sum += (b - a.max(until)).max(0);
+        until = until.max(b);
+    }
+    sum as f64 / 1000.0
+}
+
 /// The most of `spans` (start, end) in flight at once.
 fn peak(spans: &[(i64, i64)]) -> usize {
     let mut edges: Vec<(i64, i32)> = spans
@@ -344,6 +357,12 @@ fn unlined(place: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chains_side_by_side_took_the_time_of_one() {
+        let mut spans = [(10_000, 20_000), (0, 12_000), (30_000, 31_000)];
+        assert_eq!(super::covered(&mut spans), 21.0);
+    }
+
     #[test]
     fn a_place_is_its_file_and_function() {
         assert_eq!(super::unlined("job.py:10 load"), "job.py load");

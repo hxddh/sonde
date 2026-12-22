@@ -40,7 +40,7 @@ inputs:
     description: Fail the step when the check fails.
     default: "true"
   version:
-    description: "The sonde to install: `41.0.0`, `41` (the newest 41.x), `41.0` (the newest 41.0.x), `latest`, or `path` (the one on PATH). Default: this action's tag (`@v41`: the newest 41.x; `@v41.0.0`: that release); at a branch or a commit, the newest release of the major its code is (`latest` is refused there)."
+    description: "The sonde to install: `42.0.0`, `42` (the newest 42.x), `42.0` (the newest 42.0.x), `latest`, or `path` (the one on PATH). Default: this action's tag (`@v42`: the newest 41.x; `@v42.0.0`: that release); at a branch or a commit, the newest release of the major its code is (`latest` is refused there)."
     default: ""
   working-directory:
     description: Where the command runs.

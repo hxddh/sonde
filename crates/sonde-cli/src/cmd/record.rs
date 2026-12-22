@@ -62,6 +62,19 @@ pub(super) struct Under {
     pub(super) scenario: sonde_proxy::fault::Scenario,
     pub(super) of: String,
     pub(super) path: PathBuf,
+    /// Its place (`{trial}`, SONDE_TRIAL): the scenario's name unless said.
+    pub(super) place: Option<String>,
+    /// The write its program is ended at.
+    pub(super) crash: Option<Arc<sonde_proxy::crash::Crash>>,
+    /// The longest its program may run.
+    pub(super) limit: Option<std::time::Duration>,
+}
+
+impl Under {
+    /// The run's name: its place's.
+    pub(super) fn name(&self) -> &str {
+        self.place.as_deref().unwrap_or(&self.scenario.name)
+    }
 }
 
 /// What a recording is of, beside its command: the name the program goes
@@ -222,6 +235,7 @@ pub(super) async fn start_under(
             faults: under.map(|u| Arc::new(sonde_proxy::fault::Faults::new(&u.scenario))),
             tls,
             made,
+            crash: under.and_then(|u| u.crash.clone()),
             ..Default::default()
         },
     )

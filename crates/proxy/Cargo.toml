@@ -28,7 +28,7 @@ http.workspace = true
 percent-encoding.workspace = true
 parking_lot.workspace = true
 hyper = { version = "1", features = ["server", "client", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+hyper-util = { version = "0.1", features = ["tokio", "client-proxy"] }
 http-body-util = "0.1"
 rustls.workspace = true
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }

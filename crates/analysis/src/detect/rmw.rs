@@ -39,7 +39,8 @@ fn sdk_of(agent: &str) -> String {
 /// another, then one write, one after another, is one cycle: the first read
 /// a look (is it there, which version), not a cycle of its own (37.0: a
 /// warning). A PUT, an upload completed onto it and a copy onto it each
-/// write it back.
+/// write it back. A cycle seen to overlap another is found however few (one
+/// lost update is one too many, 42.0); the rest, three or more.
 pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let total = ctx.total;
@@ -159,15 +160,19 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     }
     drop(slot);
     let mut cycles: Vec<(String, Vec<u64>, bool)> = Vec::new();
+    let few = found.len() < ctx.at(3, 1);
     for group in found.chunk_by(|a, b| a.0 == b.0) {
         let i = group[0].0 as usize;
         let Some((b, k)) = names[i] else { continue };
+        if few && keys[i].flags & INTERLEAVED == 0 {
+            continue;
+        }
         let several = keys[i].flags & (INTERLEAVED | WRITERS) != 0;
         let ids = group.iter().flat_map(|c| [c.1, c.2]).collect();
         cycles.push((format!("{b}/{k}"), ids, several));
     }
     let n: usize = cycles.iter().map(|c| c.1.len() / 2).sum();
-    if n >= ctx.at(3, 1) {
+    if n > 0 {
         // the key with more than one writer first, then the most written back
         cycles.sort_by(|a, b| {
             b.2.cmp(&a.2)

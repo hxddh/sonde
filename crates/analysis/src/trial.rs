@@ -102,7 +102,7 @@ pub struct Said {
 }
 
 impl Said {
-    fn new(key: &str, args: &[(&str, String)]) -> Said {
+    pub(crate) fn new(key: &str, args: &[(&str, String)]) -> Said {
         Said {
             key: key.into(),
             args: args
@@ -265,6 +265,9 @@ pub struct Trial {
     /// Not deletes (a delete made twice removed once), nor creates sent
     /// with `If-None-Match: *` (the store was asked not to).
     pub wrote_twice: usize,
+    /// A trial of the data's figures (`crash`, `two-copies`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<crate::data::Data>,
     /// Why it is not "survived", where and what to change: kept with the
     /// verdict, said as a finding of the clean run ([`findings`]), never in
     /// the verdicts a command writes ([`Trial::verdict`]).
@@ -943,7 +946,7 @@ fn callers_of(first: &Record, of: &[&Record]) -> Vec<(String, usize)> {
     out
 }
 
-fn where_of(r: &Record) -> Where {
+pub fn where_of(r: &Record) -> Where {
     Where {
         kind: r.kind.to_string(),
         key: place_of(r),
@@ -1042,6 +1045,32 @@ pub fn judge(
                     && done(x)
                     && more_than_meant.contains(&named(x))
             })
+    };
+    // a write under a name made by chance (a UUID), sent again under a fresh
+    // one, is no request seen before: told by its name's shape. Every one of
+    // a shape the clean run made was made here too, so none was dropped
+    let shape = |r: &Record| -> Option<String> {
+        let key = crate::left::trial_names(r.key.as_deref()?, &[name, CLEAN]);
+        (!crate::profile::id_spans(&key).is_empty())
+            .then(|| format!("{} {}", r.kind, crate::profile::stable(&key)))
+    };
+    let shapes = |rs: &[Record]| {
+        let mut n: HashMap<String, usize> = HashMap::new();
+        for s in rs
+            .iter()
+            .filter(|r| is_write(r) && done(r))
+            .filter_map(shape)
+        {
+            *n.entry(s).or_default() += 1;
+        }
+        n
+    };
+    let (shapes_meant, shapes_made) = (shapes(clean), shapes(run));
+    let made_afresh = |r: &Record| {
+        shape(r).is_some_and(|s| {
+            let meant = shapes_meant.get(&s).copied().unwrap_or(0);
+            meant > 0 && shapes_made.get(&s).copied().unwrap_or(0) >= meant
+        })
     };
     let (mut faults, mut retried, mut not_retryable, mut read_again) = (0, 0, 0, 0);
     let (mut dropped_reads, mut dropped_writes, mut lost_writes) = (0, 0, 0);
@@ -1280,6 +1309,14 @@ pub fn judge(
                 } else if lost_answer(r) && asked_after(r) {
                     // not sent again: looked for, and found
                     checked += 1;
+                } else if want == 0 && made_afresh(r) {
+                    retried += 1;
+                    attempts = attempts.max(streak + 1);
+                    // (made, its answer lost, and made again beside it)
+                    wrote_twice += (lost_answer(r) && r.method != "DELETE") as usize;
+                    if streak == 1 {
+                        outcomes.push((r, None));
+                    }
                 } else {
                     dropped_writes += 1;
                     lost_writes += lost_answer(r) as usize;
@@ -2005,6 +2042,7 @@ pub fn judge(
         clean_wall_ms: span_ms(clean),
         left_uploads,
         wrote_twice,
+        data: None,
         finding: (!why.is_empty()).then(|| TrialFinding {
             why,
             at: turned_on.map(where_of),
@@ -2279,8 +2317,14 @@ impl Trying {
         run: &[Record],
         exit: i32,
     ) -> &mut Trial {
-        let mut t = judge(scenario, clean, clean_exit, run, exit);
-        t.run = file.file_name().map(|n| n.to_string_lossy().into_owned());
+        self.keep(judge(scenario, clean, clean_exit, run, exit), Some(file))
+    }
+
+    /// Takes a verdict, of the run in `file`: with its scenario's so far.
+    pub fn keep(&mut self, mut t: Trial, file: Option<&std::path::Path>) -> &mut Trial {
+        t.run = file
+            .and_then(|f| f.file_name())
+            .map(|n| n.to_string_lossy().into_owned());
         if self.program.is_some() {
             t.history = self.kept.get(&t.asked()).cloned().unwrap_or_default();
             t.history.push(Seen {
@@ -2376,6 +2420,11 @@ fn day(at: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 impl Trial {
+    /// A trial of `scenario` that found nothing yet.
+    pub(crate) fn none(scenario: &sonde_proxy::fault::Scenario) -> Trial {
+        judge(scenario, &[], 0, &[], 0)
+    }
+
     /// The scenario's history in a few words, when there is one: `broke on
     /// 12 Nov, survived since`, or `survived since 10 Nov`.
     pub fn since(&self) -> Option<String> {
@@ -2417,6 +2466,10 @@ impl Trial {
     /// it is not "survived", the request it turns on and what to change.
     pub fn line(&self) -> String {
         let mut parts: Vec<String> = self.since().into_iter().collect();
+        if let Some(d) = &self.data {
+            parts.push(crate::data::line(self, d));
+            return parts.join(" · ");
+        }
         let owed = self.faults.saturating_sub(self.not_retryable);
         if self.faults > 0 {
             let n = format!("{} fault{}", self.faults, plural(self.faults));
@@ -3032,6 +3085,36 @@ mod tests {
             t.line(),
             "1 fault, retried · after 100 ms · 2.0× the requests"
         );
+    }
+
+    #[test]
+    fn a_write_made_again_under_a_fresh_name_is_its_retry() {
+        // a table's writer that names each try's file by a UUID: 41.0 said
+        // its first write was given up
+        let part = |u: u32| format!("t/part-0-6f1d2c3b-0000-4000-8000-{u:012}.parquet");
+        let clean = vec![put(1, 0, &part(1), 200), put(2, 10, &part(2), 200)];
+        let refused = |r| fault(r, "slowdown");
+        let run = vec![
+            refused(put(1, 0, &part(3), 503)),
+            put(2, 105, &part(4), 200),
+            put(3, 120, &part(5), 200),
+        ];
+        let t = judge(&slowdown(), &clean, 0, &run, 0);
+        assert_eq!(t.standing, Standing::Survived, "{:?}", t.reasons());
+        assert_eq!((t.retried, t.dropped_writes), (1, 0));
+        // one fewer made than the clean run makes: that one was given up
+        let t = judge(&slowdown(), &clean, 0, &run[..2], 0);
+        assert_eq!(t.standing, Standing::Broke, "{:?}", t.reasons());
+        assert_eq!(t.dropped_writes, 1);
+        // made, its answer lost, and made again beside it: there twice
+        let lost_answer = sonde_proxy::fault::scenario("lost-answer").unwrap();
+        let run = vec![
+            lost(put(1, 0, &part(3), 200), 200),
+            put(2, 105, &part(4), 200),
+            put(3, 120, &part(5), 200),
+        ];
+        let t = judge(&lost_answer, &clean, 0, &run, 0);
+        assert_eq!((t.retried, t.wrote_twice), (1, 1), "{:?}", t.reasons());
     }
 
     #[test]

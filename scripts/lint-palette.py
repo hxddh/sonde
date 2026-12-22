@@ -126,6 +126,44 @@ for mode in ("light", "dark"):
                 if d < APART:
                     say("app/theme.json", f"{name}: {x} and {y}, {mode}, are {d:.1f} apart under {eye}: under {APART}")
     least_seen.append(f"{mode} {worst[0]:.0f} ({worst[1]})")
+# words: each `-text` token on every surface it is written on and on its own tone's badge (a 12% tint), and what a
+# filled button says on its fill: WCAG's 4.5:1
+READS = 4.5
+FILL = {"primary-text": "primary", "info-text": "info", "warn-text": "warn", "ok-text": "status-ok", "client-text": "status-client", "fail-text": "status-server", "refused-text": "status-refused", "injected-text": "status-injected"}
+
+
+def encoded(c):
+    return [12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055 for x in c]
+
+
+def tinted(fill, under, a=0.12):
+    both = [a * x + (1 - a) * y for x, y in zip(encoded(fill), encoded(under))]
+    return [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in both]
+
+
+def ratio(x, y):
+    lo, hi = sorted(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] for c in (x, y))
+    return (hi + 0.05) / (lo + 0.05)
+
+
+faintest = (math.inf, "")
+for mode in ("light", "dark"):
+    t = theme[mode]
+    for name in [n for n in t if n.endswith("-text")]:
+        if name not in FILL:
+            say("app/theme.json", f"{name}: say in lint-palette.py's FILL which tone it writes")
+    said = [(n, s, colour(mode, n), colour(mode, s)) for n in [*FILL, "muted-foreground"] for s in ("card", "background", "inspector")]
+    said += [(n, f"{f}'s badge on {s}", colour(mode, n), tinted(colour(mode, f), colour(mode, s))) for n, f in FILL.items() for s in ("card", "background")]
+    said += [(f"{b}-foreground", b, colour(mode, f"{b}-foreground"), colour(mode, b)) for b in ("primary", "destructive")]
+    for name, on, a, b in said:
+        r = ratio(a, b)
+        faintest = min(faintest, (r, f"{name} on {on}, {mode}"))
+        if r < READS:
+            say("app/theme.json", f"{name} on {on}, {mode}, is {r:.2f}:1: under {READS}:1")
+for path in sorted((app / "src").rglob("*.tsx")):
+    for i, line in enumerate(path.read_text().split("\n"), 1):
+        for word in re.findall(r"text-(?:primary|info|warn|status-(?:ok|client|server|refused|injected))(?![\w-])", line):
+            say(str(path.relative_to(app.parent)), f"line {i}: {word} writes words in a mark's colour: its `-text` token")
 pairs = sum(len(t) * (len(t) - 1) // 2 for t in sets.values())
-print(f"palette: {len(sets)} sets, {pairs} pairs, each {APART} apart for every eye (normal, deuteranopia, protanopia, tritanopia); closest {'; '.join(least_seen)}: {'failed' if failed else 'ok'}")
+print(f"palette: {len(sets)} sets, {pairs} pairs, each {APART} apart for every eye (normal, deuteranopia, protanopia, tritanopia); closest {'; '.join(least_seen)}; words at {faintest[0]:.1f}:1 or more ({faintest[1]}): {'failed' if failed else 'ok'}")
 sys.exit(1 if failed else 0)

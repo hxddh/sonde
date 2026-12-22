@@ -65,6 +65,14 @@ pub(super) fn finding_lines(
         };
         out.push(paint(&format!("    {whose}"), "2", color));
         out.extend(fix.code.lines().map(|l| format!("      {l}")));
+    } else if o.kind == sonde_analysis::trial::TRIAL
+        && let Some(said) = o.fixes.first().and_then(|f| f.code.lines().next())
+    {
+        // no SDK known to write it for: what to change, in words
+        out.push(format!(
+            "    fix: {}",
+            said.trim_start_matches(['#', '/', ' '])
+        ));
     }
     out
 }
@@ -881,6 +889,7 @@ mod tests {
             fewer,
             more,
             absent,
+            lost: false,
             key: key.map(Into::into),
         };
         assert_eq!(

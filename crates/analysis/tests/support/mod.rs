@@ -127,9 +127,13 @@ fn record(
         Header::new("content-length", down.to_string()),
     ];
     if !failed && matches!(op, "GetObject" | "HeadObject" | "PutObject" | "UploadPart") {
+        // (of the object, as a store says it: the same on each read of it)
+        let of = (key.unwrap_or("").bytes()).fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+        });
         response_headers.push(Header::new(
             "etag",
-            format!("\"{:016x}{:016x}\"", id, id.rotate_left(17)),
+            format!("\"{:016x}{:016x}\"", of, of.rotate_left(17)),
         ));
     }
     if !failed && matches!(op, "GetObject" | "HeadObject") {

@@ -1,0 +1,703 @@
+"""Programs whose mistakes are known, each beside a right one that looks like it.
+
+    python cases.py NAME PREFIX
+
+What sonde should say of each is in cases.toml, written from what the program
+does, never from what sonde said of it.
+"""
+
+import json
+import sys
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+B = "demo"
+s3 = boto3.client("s3", config=Config(max_pool_connections=16))
+CASES = {}
+
+
+def case(f):
+    CASES[f.__name__.replace("_", "-")] = f
+    return f
+
+
+def put(k, body, client=None, **kw):
+    body = body if isinstance(body, bytes) else json.dumps(body).encode()
+    return (client or s3).put_object(Bucket=B, Key=k, Body=body, **kw)
+
+
+def get(k, **kw):
+    return s3.get_object(Bucket=B, Key=k, **kw)["Body"].read()
+
+
+def load(k, default):
+    """A JSON object and its ETag, or `default` and none."""
+    try:
+        r = s3.get_object(Bucket=B, Key=k)
+        return json.loads(r["Body"].read()), r["ETag"]
+    except s3.exceptions.NoSuchKey:
+        return default, None
+
+
+def on(etag):
+    return {"IfMatch": etag} if etag else {"IfNoneMatch": "*"}
+
+
+def many(f, items, n=8):
+    with ThreadPoolExecutor(n) as pool:
+        return list(pool.map(f, items))
+
+
+KB, MB = 1024, 1024 * 1024
+BIG = b"x" * (70 * KB)
+
+# ---------------------------------------------------------------- one key
+
+
+@case
+def config_read_each_time(t):
+    put(t + "conf.json", {"a": 1})
+    for _ in range(40):
+        get(t + "conf.json")
+
+
+@case
+def config_watched_with_its_etag(t):
+    etag = put(t + "conf.json", {"a": 1})["ETag"]
+    for _ in range(40):
+        try:
+            get(t + "conf.json", IfNoneMatch=etag)
+        except ClientError as e:
+            assert e.response["ResponseMetadata"]["HTTPStatusCode"] == 304
+
+
+@case
+def three_lookups_read_for_every_row(t):
+    for n in "abc":
+        put(f"{t}dim/{n}.json", {n: 1})
+    for _ in range(20):
+        for n in "abc":
+            get(f"{t}dim/{n}.json")
+
+
+@case
+def state_read_after_each_write_of_it(t):
+    etag = put(t + "state.json", {"n": 0})["ETag"]
+    for n in range(15):
+        get(t + "state.json")
+        etag = put(t + "state.json", {"n": n + 1}, IfMatch=etag)["ETag"]
+
+
+@case
+def exists_asked_again_and_again(t):
+    put(t + "ready", b"1")
+    for _ in range(40):
+        s3.head_object(Bucket=B, Key=t + "ready")
+
+
+@case
+def every_version_of_a_key_read_once(t):
+    s3.create_bucket(Bucket="versions")
+    s3.put_bucket_versioning(Bucket="versions", VersioningConfiguration={"Status": "Enabled"})
+    ids = [s3.put_object(Bucket="versions", Key="doc", Body=str(n).encode())["VersionId"] for n in range(15)]
+    for v in ids:
+        s3.get_object(Bucket="versions", Key="doc", VersionId=v)["Body"].read()
+
+
+# ---------------------------------------------------------------- listing
+
+
+@case
+def a_folder_listed_for_every_file(t):
+    for n in range(12):
+        put(f"{t}in/{n}.json", {"n": n})
+    for n in range(12):
+        keys = [o["Key"] for o in s3.list_objects_v2(Bucket=B, Prefix=t + "in/")["Contents"]]
+        assert f"{t}in/{n}.json" in keys
+
+
+@case
+def a_folder_listed_after_each_write_in_it(t):
+    for n in range(12):
+        put(f"{t}in/{n}.json", {"n": n})
+        s3.list_objects_v2(Bucket=B, Prefix=t + "in/")
+
+
+@case
+def partitions_found_by_listing_each(t):
+    many(lambda n: put(f"{t}tab/day={n:02}/p.bin", BIG), range(40))
+    for n in range(40):
+        s3.list_objects_v2(Bucket=B, Prefix=f"{t}tab/day={n:02}/")
+
+
+@case
+def one_listing_read_page_by_page(t):
+    many(lambda n: put(f"{t}in/{n:03}", b"x"), range(40))
+    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=B, Prefix=t + "in/", PaginationConfig={"PageSize": 5})
+    assert sum(p["KeyCount"] for p in pages) == 40
+
+
+# ---------------------------------------------------------------- ranges
+
+
+@case
+def a_footer_read_for_every_query(t):
+    put(t + "t.parquet", b"x" * (2 * MB))
+    for _ in range(40):
+        get(t + "t.parquet", Range="bytes=-4096")
+
+
+@case
+def the_footer_of_each_file_read_once(t):
+    many(lambda n: put(f"{t}f/{n:02}.parquet", b"x" * MB), range(30))
+    many(lambda n: get(f"{t}f/{n:02}.parquet", Range="bytes=-4096"), range(30))
+
+
+@case
+def neighbouring_ranges_one_request_each(t):
+    put(t + "col.bin", b"x" * (8 * MB))
+    for n in range(40):
+        get(t + "col.bin", Range=f"bytes={n * 64 * KB}-{(n + 1) * 64 * KB - 1}")
+
+
+@case
+def a_large_object_downloaded_in_parts(t):
+    put(t + "big.bin", b"x" * (32 * MB))
+    many(lambda n: get(t + "big.bin", Range=f"bytes={n * 4 * MB}-{(n + 1) * 4 * MB - 1}"), range(8))
+
+
+@case
+def files_read_whole_for_a_part_of_them(t):
+    many(lambda n: put(f"{t}f/{n}.parquet", b"x" * (12 * MB)), range(3), 3)
+    for n in range(3):
+        get(f"{t}f/{n}.parquet", Range="bytes=-65536")
+        get(f"{t}f/{n}.parquet", Range="bytes=0-1048575")
+    for n in range(3):
+        get(f"{t}f/{n}.parquet")
+
+
+# ---------------------------------------------------------------- HEAD
+
+
+@case
+def a_head_before_every_get(t):
+    many(lambda n: put(f"{t}in/{n}.json", {"n": n}), range(20))
+    for n in range(20):
+        s3.head_object(Bucket=B, Key=f"{t}in/{n}.json")
+        get(f"{t}in/{n}.json")
+
+
+@case
+def sizes_asked_and_a_few_read(t):
+    many(lambda n: put(f"{t}in/{n}.json", {"n": n}), range(40))
+    for n in range(40):
+        s3.head_object(Bucket=B, Key=f"{t}in/{n}.json")
+        if n % 10 == 0:
+            get(f"{t}in/{n}.json")
+
+
+@case
+def a_size_asked_then_the_object_in_ranges(t):
+    many(lambda n: put(f"{t}in/{n}.bin", b"x" * (4 * MB)), range(5), 5)
+    for n in range(5):
+        size = s3.head_object(Bucket=B, Key=f"{t}in/{n}.bin")["ContentLength"]
+        half = size // 2
+        many(lambda r: get(f"{t}in/{n}.bin", Range=r), [f"bytes=0-{half - 1}", f"bytes={half}-{size - 1}"])
+
+
+# ---------------------------------------------------------------- small objects
+
+
+@case
+def one_object_a_record(t):
+    for n in range(120):
+        put(f"{t}events/{n:04}.json", {"n": n, "text": "x" * 200})
+
+
+@case
+def records_in_one_file(t):
+    rows = b"\n".join(json.dumps({"n": n, "text": "x" * 200}).encode() for n in range(120))
+    put(t + "events.jsonl", rows)
+
+
+@case
+def thousands_of_small_files_read_one_by_one(t):
+    many(lambda n: put(f"{t}in/{n:04}.json", {"n": n}), range(600), 16)
+    many(lambda n: get(f"{t}in/{n:04}.json"), range(600), 16)
+
+
+@case
+def a_multipart_upload_for_a_small_file(t):
+    for n in range(5):
+        k = f"{t}out/{n}.bin"
+        u = s3.create_multipart_upload(Bucket=B, Key=k)["UploadId"]
+        p = s3.upload_part(Bucket=B, Key=k, UploadId=u, PartNumber=1, Body=b"x" * 1000)
+        s3.complete_multipart_upload(Bucket=B, Key=k, UploadId=u, MultipartUpload={"Parts": [{"PartNumber": 1, "ETag": p["ETag"]}]})
+
+
+@case
+def a_large_file_in_parts(t):
+    k = t + "out/big.bin"
+    u = s3.create_multipart_upload(Bucket=B, Key=k)["UploadId"]
+    parts = many(
+        lambda n: {"PartNumber": n, "ETag": s3.upload_part(Bucket=B, Key=k, UploadId=u, PartNumber=n, Body=b"x" * (5 * MB))["ETag"]},
+        [1, 2, 3, 4],
+    )
+    s3.complete_multipart_upload(Bucket=B, Key=k, UploadId=u, MultipartUpload={"Parts": parts})
+
+
+# ---------------------------------------------------------------- deletes
+
+
+@case
+def deletes_one_at_a_time(t):
+    many(lambda n: put(f"{t}tmp/{n}", BIG), range(40))
+    for n in range(40):
+        s3.delete_object(Bucket=B, Key=f"{t}tmp/{n}")
+
+
+@case
+def deletes_in_one_request(t):
+    many(lambda n: put(f"{t}tmp/{n}", BIG), range(40))
+    s3.delete_objects(Bucket=B, Delete={"Objects": [{"Key": f"{t}tmp/{n}"} for n in range(40)]})
+
+
+@case
+def locks_let_go_on_a_condition(t):
+    for n in range(25):
+        etag = put(f"{t}lock/{n}", b"me", IfNoneMatch="*")["ETag"]
+        s3.delete_object(Bucket=B, Key=f"{t}lock/{n}", IfMatch=etag)
+
+
+# ---------------------------------------------------------------- writes back
+
+
+@case
+def a_counter_written_back_blind(t):
+    for n in range(6):
+        v, _ = load(t + "count.json", 0)
+        put(t + "count.json", v + 1)
+
+
+@case
+def a_counter_written_back_on_its_etag(t):
+    for n in range(6):
+        v, etag = load(t + "count.json", 0)
+        put(t + "count.json", v + 1, **on(etag))
+
+
+@case
+def two_workers_lose_an_update(t):
+    put(t + "count.json", 0)
+    read = many(lambda _: load(t + "count.json", 0)[0], range(2), 2)
+    for v in read:
+        put(t + "count.json", v + 1)
+
+
+# ---------------------------------------------------------------- waiting
+
+
+@case
+def a_result_polled_every_moment(t):
+    for n in range(60):
+        if n == 50:
+            put(t + "done", b"1")
+        try:
+            get(t + "done")
+            break
+        except s3.exceptions.NoSuchKey:
+            time.sleep(0.02)
+
+
+@case
+def a_result_looked_for_twice(t):
+    for n in range(2):
+        try:
+            get(t + "done")
+        except s3.exceptions.NoSuchKey:
+            put(t + "done", b"1")
+
+
+# ---------------------------------------------------------------- uploads
+
+
+@case
+def an_upload_never_finished(t):
+    k = t + "out/half.bin"
+    u = s3.create_multipart_upload(Bucket=B, Key=k)["UploadId"]
+    s3.upload_part(Bucket=B, Key=k, UploadId=u, PartNumber=1, Body=b"x" * (5 * MB))
+
+
+@case
+def an_upload_given_up(t):
+    k = t + "out/half.bin"
+    u = s3.create_multipart_upload(Bucket=B, Key=k)["UploadId"]
+    s3.upload_part(Bucket=B, Key=k, UploadId=u, PartNumber=1, Body=b"x" * (5 * MB))
+    s3.abort_multipart_upload(Bucket=B, Key=k, UploadId=u)
+
+
+# ---------------------------------------------------------------- at once
+
+
+@case
+def uploads_one_after_another(t):
+    for n in range(250):
+        put(f"{t}out/{n:03}.bin", BIG)
+
+
+@case
+def uploads_eight_at_once(t):
+    many(lambda n: put(f"{t}out/{n:03}.bin", BIG), range(250))
+
+
+@case
+def a_client_made_for_each_request(t):
+    session = boto3.session.Session()
+    for n in range(40):
+        put(f"{t}out/{n}.bin", BIG, session.client("s3"))
+
+
+# ---------------------------------------------------------------- tables
+
+
+def delta(t, commit):
+    log = {"metaData": {"id": "t"}}
+    put(t + "tab/_delta_log/00000000000000000000.json", log, IfNoneMatch="*")
+    parts = [f"part-0000{n}-{uuid.uuid4()}-c000.snappy.parquet" for n in range(4)]
+    many(lambda p: put(t + "tab/" + p, BIG), parts)
+    if commit:
+        body = "\n".join(json.dumps({"add": {"path": p}}) for p in parts).encode()
+        put(t + "tab/_delta_log/00000000000000000001.json", body, IfNoneMatch="*")
+
+
+@case
+def table_files_never_committed(t):
+    delta(t, False)
+
+
+@case
+def table_files_committed(t):
+    delta(t, True)
+
+
+# ---------------------------------------------------------------- right, and close to a mistake
+
+
+@case
+def a_heartbeat_written_over_itself(t):
+    for n in range(80):
+        put(t + "worker-1/alive.json", {"beat": n})
+
+
+@case
+def each_object_names_the_next(t):
+    many(lambda n: put(f"{t}chain/{n:03}", {"next": f"{t}chain/{n + 1:03}", "pad": "x" * MB}), range(250))
+    k = f"{t}chain/000"
+    for _ in range(249):
+        k = json.loads(get(k))["next"]
+
+
+@case
+def as_many_uploads_at_once_as_there_are(t):
+    c = boto3.client("s3", config=Config(max_pool_connections=24))
+    many(lambda n: put(f"{t}out/{n}.bin", BIG, c), range(24), 24)
+
+
+@case
+def columns_far_apart_in_one_file(t):
+    put(t + "t.parquet", b"x" * (48 * MB))
+    many(lambda n: get(t + "t.parquet", Range=f"bytes={n * 4 * MB}-{n * 4 * MB + 64 * KB - 1}"), range(12))
+
+
+@case
+def a_large_object_streamed_in_chunks(t):
+    put(t + "big.bin", b"x" * (32 * MB))
+    for n in range(16):
+        get(t + "big.bin", Range=f"bytes={n * 2 * MB}-{(n + 1) * 2 * MB - 1}")
+
+
+@case
+def each_input_read_twice(t):
+    many(lambda n: put(f"{t}in/{n}.bin", BIG), range(20))
+    for _ in range(2):
+        many(lambda n: get(f"{t}in/{n}.bin"), range(20))
+
+
+@case
+def names_looked_for_and_then_made(t):
+    for n in range(20):
+        try:
+            s3.head_object(Bucket=B, Key=f"{t}out/{n}.bin")
+        except ClientError:
+            put(f"{t}out/{n}.bin", BIG)
+
+
+@case
+def one_file_in_one_out(t):
+    many(lambda n: put(f"{t}in/{n}.bin", BIG), range(30))
+    many(lambda n: put(f"{t}out/{n}.bin", get(f"{t}in/{n}.bin")), range(30))
+
+
+@case
+def a_folder_listed_until_it_has_its_file(t):
+    for n in range(12):
+        r = s3.list_objects_v2(Bucket=B, Prefix=t + "in/")
+        if n == 10:
+            put(t + "in/done", b"1")
+        if r["KeyCount"]:
+            break
+
+
+@case
+def one_config_read_by_every_worker(t):
+    put(t + "conf.json", {"a": 1})
+    many(lambda n: (get(t + "conf.json"), put(f"{t}out/{n}.bin", BIG)), range(40), 8)
+
+
+# ================================================================ the data
+# A job of four rows. What it should leave is what one run of it leaves.
+
+ROWS = [1, 2, 3, 4]
+
+
+@case
+def job_keeps_a_total_and_a_state_apart(t):
+    done, _ = load(t + "state.json", [])
+    for n in ROWS:
+        if n in done:
+            continue
+        put(f"{t}out/{n}.json", {"n": n})
+        total, _ = load(t + "total.json", 0)
+        put(t + "total.json", total + n)
+        done.append(n)
+        put(t + "state.json", done)
+
+
+@case
+def job_keeps_the_total_with_what_it_counts(t):
+    for n in ROWS:
+        put(f"{t}out/{n}.json", {"n": n})
+        while True:
+            state, etag = load(t + "state.json", {"done": [], "total": 0})
+            if n in state["done"]:
+                break
+            state = {"done": sorted(state["done"] + [n]), "total": state["total"] + n}
+            try:
+                put(t + "state.json", state, **on(etag))
+                break
+            except ClientError as e:
+                assert e.response["Error"]["Code"] in ("PreconditionFailed", "ConditionalRequestConflict"), e
+
+
+@case
+def job_marks_a_row_done_before_it_is(t):
+    for n in ROWS:
+        try:
+            put(f"{t}done/{n}", b"", IfNoneMatch="*")
+        except ClientError:
+            continue
+        put(f"{t}out/{n}.json", {"n": n})
+
+
+@case
+def job_marks_a_row_done_once_it_is(t):
+    for n in ROWS:
+        put(f"{t}out/{n}.json", {"n": n})
+        put(f"{t}done/{n}", b"")
+
+
+@case
+def job_names_its_outputs_by_chance(t):
+    for n in ROWS:
+        put(f"{t}out/part-{uuid.uuid4()}.json", {"n": n})
+
+
+@case
+def job_names_its_outputs_by_chance_and_a_manifest(t):
+    keys = [f"{t}out/part-{uuid.uuid4()}.json" for _ in ROWS]
+    for k, n in zip(keys, ROWS):
+        put(k, {"n": n})
+    put(t + "manifest.json", {"files": keys})
+
+
+@case
+def job_names_its_outputs_by_their_input(t):
+    for n in ROWS:
+        put(f"{t}out/part-{n}.json", {"n": n, "square": n * n})
+
+
+@case
+def job_appends_to_one_object(t):
+    for n in ROWS:
+        try:
+            old = get(t + "log.txt")
+        except s3.exceptions.NoSuchKey:
+            old = b""
+        put(t + "log.txt", old + f"row {n}\n".encode())
+
+
+@case
+def job_adds_on_a_condition_and_again(t):
+    for n in ROWS:
+        while True:
+            v, etag = load(t + "sum.json", 0)
+            try:
+                put(t + "sum.json", v + n, **on(etag))
+                break
+            except ClientError:
+                continue
+
+
+@case
+def job_writes_when_it_ran(t):
+    for n in ROWS:
+        put(f"{t}out/{n}.json", {"n": n})
+    put(t + "report.json", {"at": time.time(), "took": time.perf_counter()})
+
+
+@case
+def job_holds_a_lock_for_ever(t):
+    try:
+        put(t + "lock", b"", IfNoneMatch="*")
+    except ClientError:
+        print("another run has it")
+        return
+    for n in ROWS:
+        put(f"{t}out/{n}.json", {"n": n})
+    s3.delete_object(Bucket=B, Key=t + "lock")
+
+
+@case
+def job_writes_then_renames(t):
+    for n in ROWS:
+        put(f"{t}tmp/{n}.json", {"n": n})
+        s3.copy_object(Bucket=B, Key=f"{t}out/{n}.json", CopySource={"Bucket": B, "Key": f"{t}tmp/{n}.json"})
+        s3.delete_object(Bucket=B, Key=f"{t}tmp/{n}.json")
+
+
+@case
+def job_fails_on_the_input_it_moved(t):
+    body = s3.get_object(Bucket=B, Key="README.md")["Body"].read()
+    put(t + "archive/README.md", body)
+    s3.delete_object(Bucket=B, Key="README.md")
+
+
+@case
+def job_writes_its_rows_at_once(t):
+    many(lambda n: put(f"{t}out/{n}.json", {"n": n}), ROWS, 4)
+    put(t + "_SUCCESS", b"")
+
+
+@case
+def job_uploads_in_parts(t):
+    k = t + "out/big.bin"
+    u = s3.create_multipart_upload(Bucket=B, Key=k)["UploadId"]
+    parts = [{"PartNumber": n, "ETag": s3.upload_part(Bucket=B, Key=k, UploadId=u, PartNumber=n, Body=bytes([n]) * (5 * MB))["ETag"]} for n in (1, 2)]
+    s3.complete_multipart_upload(Bucket=B, Key=k, UploadId=u, MultipartUpload={"Parts": parts})
+
+
+# ================================================================ under faults
+
+once = Config(retries={"total_max_attempts": 1})
+
+
+@case
+def errors_swallowed(t):
+    c = boto3.client("s3", config=once)
+    for n in ROWS:
+        try:
+            put(f"{t}out/{n}.json", {"n": n}, c)
+        except ClientError as e:
+            print("skipped", n, e)
+
+
+@case
+def errors_left_to_the_sdk(t):
+    for n in ROWS:
+        put(f"{t}out/{n}.json", {"n": n})
+
+
+@case
+def errors_retried_by_hand(t):
+    c = boto3.client("s3", config=once)
+    for n in ROWS:
+        for wait in (0.05, 0.1, 0.2, 0):
+            try:
+                put(f"{t}out/{n}.json", {"n": n}, c)
+                break
+            except ClientError:
+                if not wait:
+                    raise
+                time.sleep(wait)
+
+
+@case
+def errors_end_the_program(t):
+    c = boto3.client("s3", config=once)
+    for n in ROWS:
+        put(f"{t}out/{n}.json", {"n": n}, c)
+
+
+@case
+def an_optional_read_given_up(t):
+    c = boto3.client("s3", config=once)
+    put(t + "hints.json", {"a": 1})
+    try:
+        c.get_object(Bucket=B, Key=t + "hints.json")["Body"].read()
+    except ClientError:
+        print("no hints")
+    put(t + "out.json", {"n": 1})
+
+
+@case
+def half_a_download_kept(t):
+    put(t + "in.bin", BIG)
+    body = s3.get_object(Bucket=B, Key=t + "in.bin")["Body"]
+    got = b""
+    try:
+        for chunk in body.iter_chunks(4096):
+            got += chunk
+    except Exception as e:  # noqa: BLE001
+        print("the download ended early", e)
+    put(t + "out.bin", got)
+
+
+@case
+def half_a_download_read_again(t):
+    put(t + "in.bin", BIG)
+    for _ in range(3):
+        try:
+            put(t + "out.bin", get(t + "in.bin"))
+            return
+        except Exception as e:  # noqa: BLE001
+            print("again", e)
+    sys.exit(1)
+
+
+@case
+def a_lost_race_ignored(t):
+    put(t + "tab/_delta_log/00000000000000000000.json", {"v": 0}, IfNoneMatch="*")
+    try:
+        put(t + "tab/_delta_log/00000000000000000001.json", {"v": 1}, IfNoneMatch="*")
+    except ClientError as e:
+        print("someone else committed", e)
+
+
+@case
+def a_lost_race_run_again(t):
+    for v in (0, 1):
+        for _ in range(5):
+            try:
+                put(f"{t}tab/_delta_log/{v:020}.json", {"v": v}, IfNoneMatch="*")
+                break
+            except ClientError:
+                s3.list_objects_v2(Bucket=B, Prefix=t + "tab/_delta_log/")
+
+
+if __name__ == "__main__":
+    CASES[sys.argv[1]](sys.argv[2])

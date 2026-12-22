@@ -294,6 +294,9 @@ pub fn write_run_json(
     w.array("operations", &eps)?;
     w.field("format", &"sonde-share")?;
     w.field("header", &header)?;
+    if let Some(l) = &limit {
+        w.field("limit", l)?;
+    }
     w.field("lines", &crate::logs::lines(&s.logs))?;
     w.field("observations", &observations)?;
     w.field("profile", &profile)?;
@@ -749,6 +752,8 @@ mod tests {
                     .eq_ignore_ascii_case("authorization"))
         );
         assert_eq!(run_json(&full, &prices), doc);
+        // and what limits the run, said first in the app (41.0's page left it out)
+        assert!(doc["limit"]["text"].is_string(), "{:?}", doc["limit"]);
         // its findings as the app shows the run's: the plan of diagnoses, where the time went
         let a = crate::view::Analysis::of(&full, &prices);
         assert_eq!(

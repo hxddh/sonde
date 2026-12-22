@@ -200,6 +200,9 @@ pub struct File {
     pub program: Program,
     #[serde(default)]
     pub record: Record,
+    /// What the trials of the data take as right ([`crate::data::Rules`]).
+    #[serde(default)]
+    pub data: crate::data::Rules,
     #[serde(default)]
     pub scenario: Vec<ScenarioTable>,
 }

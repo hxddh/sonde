@@ -12,7 +12,7 @@ import { t } from "../app/src/i18n";
 import { viewOfWhole, wholeOperations } from "../app/src/operations";
 import type { EpisodeRow, LogLine, Profile, RecordSummary, RequestRecord, RunChange, Signals, StatusPick, WholeRun } from "../app/src/types";
 import { RunChangeView } from "../app/src/ui/runchange";
-import { BREAK, Button, Muted, PanelHeader, Segmented, SPLIT_HANDLE, Strong, PANE, SIZES } from "../app/src/ui/kit";
+import { BREAK, Button, Muted, PanelHeader, Segmented, SPLIT_HANDLE, Strong, PANE, SidePanel, SIZES } from "../app/src/ui/kit";
 import { RunShape, SHAPE_STRIP, TICK_ROOM } from "../app/src/ui/plots";
 import { RecordView } from "../app/src/ui/record";
 import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, linesOf, OperationsTable, OperationView, OutputTable, RunHeader } from "../app/src/ui/runview";
@@ -161,8 +161,8 @@ export function RunViewer(props: { data: SharedRun }) {
     return [...by, of].join(" · ");
   };
   const clearFilter = () => batch(() => (filter.set(null), slice.set(null), kind.set(null), failedIn.set(null), status.set(null), latency.set(null), prefix.set(null), caller.set(null)));
-  // Escape lets it all go, where no inspector has it
-  keymap.bind("escape", () => void (untracked(() => filterNote() !== null && !inspecting()) && clearFilter()), { when: "notEditing", passThrough: true, overFocused: true });
+  // Escape closes the inspector, and with none open lets go of what narrows the operations
+  keymap.bind("escape", () => untracked(() => void (inspecting() ? close() : filterNote() !== null && clearFilter())), { when: "notEditing", passThrough: true, overFocused: true });
   /** A press on the Time pane: its operations, on Operations; pressed again (null), let go where it is. */
   const toOperations = <T,>(set: (x: T | null) => void) => (x: T | null) => batch(() => (set(x), x !== null && pane.set("operations")));
   const rows = (e: EpisodeRow): RecordSummary[] => e.records.map((id) => byId.get(id)).filter((r): r is RequestRecord => !!r);
@@ -199,7 +199,7 @@ export function RunViewer(props: { data: SharedRun }) {
       outHighlight.set([]);
     });
 
-  const operations = () => <OperationsTable view={d} source={source} onSelect={chooseOperation} ref={(r) => (opsRef = r)} highlight={opHighlight()} />;
+  const operations = () => <OperationsTable view={d} source={source} onSelect={chooseOperation} ref={(r) => (opsRef = r)} highlight={opHighlight()} inspecting={op() !== null} />;
   const output = () => <OutputTable lines={d.lines} onSelect={chooseLine} ref={(r) => (outRef = r)} highlight={outHighlight()} />;
   // the app's run page, read-only: its header, then what is shown of it (the tabs), then
   // the pane chosen — the shape of the run and what stands out over its operations
@@ -278,23 +278,41 @@ export function RunViewer(props: { data: SharedRun }) {
     </View>
   );
 
+  const inspectorTitle = () => (record() ? t("inspector.request") : episode() ? t("inspector.operation") : t("fix.title"));
+  const inspector = () => (
+    <View testID="inspector" class="flex-1 border-l border-border bg-inspector">
+      <PanelHeader icon={record() ? "radio" : episode() ? "layers" : "sparkles"} title={inspectorTitle()} onClose={close} closeTestID="inspector-close" />
+      <Scroll class="flex-1" contentClass="p-4">
+        <If when={record()} else={<If when={episode()} else={<If when={diagnosis()}>{(x) => <FixDetail view={d} diagnosis={x()} onCaller={chooseCaller} caller={caller()} requesters={requesters} />}</If>}>{(e) => <OperationView episode={e()} shared={d.sharedNotes} rows={rows(e())} onRecord={(id) => rec.set(id)} />}</If>}>
+          {(r) => <RecordView record={r()} onBack={() => rec.set(null)} runStart={d.span?.start} onCaller={chooseCaller} caller={caller()} />}
+        </If>
+      </Scroll>
+    </View>
+  );
+
   return (
     <View class="flex-1 bg-background" testID="viewer" onLayout={(e) => box.set({ w: Math.round(e.bounds.size.width), h: Math.round(e.bounds.size.height) })}>
-      <ResizablePanelGroup axis="horizontal" class="flex-1" handleClass={SPLIT_HANDLE} handleAccessibilityLabel={t("runs.resizeInspector")}>
-        <ResizablePanel minSize={PANE.runLeast}>{main()}</ResizablePanel>
-        <If when={inspecting()}>
-          <ResizablePanel size={PANE.inspector} minSize={PANE.inspectorLeast} maxSize={PANE.inspectorMost}>
-            <View testID="inspector" class="flex-1 border-l border-border bg-inspector">
-              <PanelHeader icon={record() ? "radio" : episode() ? "layers" : "sparkles"} title={record() ? t("inspector.request") : episode() ? t("inspector.operation") : t("fix.title")} onClose={close} closeTestID="inspector-close" />
-              <Scroll class="flex-1" contentClass="p-4">
-                <If when={record()} else={<If when={episode()} else={<If when={diagnosis()}>{(x) => <FixDetail view={d} diagnosis={x()} onCaller={chooseCaller} caller={caller()} requesters={requesters} />}</If>}>{(e) => <OperationView episode={e()} shared={d.sharedNotes} rows={rows(e())} onRecord={(id) => rec.set(id)} />}</If>}>
-                  {(r) => <RecordView record={r()} onBack={() => rec.set(null)} runStart={d.span?.start} onCaller={chooseCaller} caller={caller()} />}
-                </If>
-              </Scroll>
-            </View>
-          </ResizablePanel>
-        </If>
-      </ResizablePanelGroup>
+      {/* beside the run where there is room, over it where there is not (a phone), as the app has it */}
+      <If
+        when={box().w >= BREAK.inspector}
+        else={
+          <View class="flex-1">
+            {main()}
+            <SidePanel open={inspecting()} onClose={close} size="narrow" label={inspectorTitle()}>
+              {inspector()}
+            </SidePanel>
+          </View>
+        }
+      >
+        <ResizablePanelGroup axis="horizontal" class="flex-1" handleClass={SPLIT_HANDLE} handleAccessibilityLabel={t("runs.resizeInspector")}>
+          <ResizablePanel minSize={PANE.runLeast}>{main()}</ResizablePanel>
+          <If when={inspecting()}>
+            <ResizablePanel size={PANE.inspector} minSize={PANE.inspectorLeast} maxSize={PANE.inspectorMost}>
+              {inspector()}
+            </ResizablePanel>
+          </If>
+        </ResizablePanelGroup>
+      </If>
     </View>
   );
 }

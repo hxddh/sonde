@@ -290,6 +290,7 @@ impl Redactor {
             | "x-sonde-error"
             | "x-sonde-delete-errors"
             | "x-sonde-keys"
+            | "x-sonde-content"
             | "x-sonde-given-up"
             | "x-sonde-proxy"
             | "x-sonde-policy"
@@ -356,6 +357,8 @@ fn redact_with(s: &mut RunFile, r: &Redactor) {
         .as_deref()
         .map(|c| crate::program::program_name(c).unwrap_or_default());
     s.logs.clear();
+    // (which reads got another content is told without the ETags)
+    crate::run::mark_contents_of(&mut s.records);
     for rec in &mut s.records {
         rec.bucket = rec.bucket.as_deref().map(|b| r.bucket(b).into());
         rec.key = rec.key.as_deref().map(|k| r.path(k).into());

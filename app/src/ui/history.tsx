@@ -63,6 +63,13 @@ export interface VerdictRow {
  * ([`trialReasons`]). What the verdict does not say (whether the waits were
  * jittered, with too few of them) is left unsaid. */
 export function trialText(x: Trial): string {
+  const d = x.data;
+  if (d) {
+    const p = (key: string, args: Record<string, string> = {}) => say([{ key: `trial.data.${key}`, args }], "");
+    const done = x.scenario === "crash" ? p(d.tried === d.writes ? "crash.all" : "crash", { tried: count(d.tried), writes: count(d.writes) }) : p("copies");
+    const found = d.wrong.length ? (x.scenario === "crash" ? p("wrong", { n: count(d.wrong.length) }) : "") : d.tried ? p("same", { n: count(d.objects) }) : "";
+    return done + found + (d.varying ? p("varying", { n: count(d.varying) }) : "");
+  }
   const parts: string[] = [];
   if (x.faults > 0) parts.push(x.retried === x.faults ? t("trial.allRetried", { n: count(x.faults) }) : t("trial.retried", { n: count(x.faults), m: count(x.retried) }));
   if (x.notRetryable) parts.push(t("trial.notRetryable", { n: count(x.notRetryable) }));
@@ -430,9 +437,9 @@ function CodeChangeDialog(props: { before: string; after: string; onClose: () =>
 
 /** The Runs pane of a run: its program over its runs. */
 /** The scenarios a trial did not survive (broke or degraded): what "Run trials again" ticks, as `sonde run`'s
- * `after a change` names them; none: every scenario. */
+ * `after a change` names them (a trial of the data is `sonde run`'s alone); none: every scenario. */
 export function notSurvived(trials: Trial[]): string[] | undefined {
-  const names = trials.filter((x) => x.standing === "broke" || x.standing === "degraded").map((x) => x.scenario);
+  const names = trials.filter((x) => !x.data && (x.standing === "broke" || x.standing === "degraded")).map((x) => x.scenario);
   return names.length ? names : undefined;
 }
 

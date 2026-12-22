@@ -92,13 +92,14 @@ struct Upload {
 }
 
 /// A part uploaded to this server.
+#[derive(Clone)]
 struct Part {
     data: Vec<u8>,
     etag: String,
     checksum: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Bucket {
     /// `Enabled`, `Suspended`, or never set.
     versioning: Option<&'static str>,
@@ -118,7 +119,7 @@ struct Bucket {
     created: Option<DateTime<Utc>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct State {
     buckets: BTreeMap<String, Bucket>,
     seq: u64,
@@ -308,10 +309,23 @@ impl State {
 /// A running demo server.
 pub struct DemoServer {
     pub addr: SocketAddr,
+    state: Arc<Mutex<State>>,
     _task: tokio::task::JoinHandle<()>,
 }
 
+/// All a store of this kind holds, to be put back ([`DemoServer::restore`]).
+#[derive(Clone)]
+pub struct Snapshot(State);
+
 impl DemoServer {
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot(self.state.lock().clone())
+    }
+
+    pub fn restore(&self, s: &Snapshot) {
+        *self.state.lock() = s.0.clone();
+    }
+
     pub fn url(&self) -> String {
         format!("http://{}", self.addr)
     }
@@ -328,6 +342,7 @@ pub async fn start() -> std::io::Result<DemoServer> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let state = Arc::new(Mutex::new(State::seeded()));
+    let kept = state.clone();
     let task = tokio::spawn(async move {
         const MAX_HEAD: usize = 64 << 10;
         const MAX_BODY: usize = 64 << 20;
@@ -424,7 +439,11 @@ pub async fn start() -> std::io::Result<DemoServer> {
             });
         }
     });
-    Ok(DemoServer { addr, _task: task })
+    Ok(DemoServer {
+        addr,
+        state: kept,
+        _task: task,
+    })
 }
 
 /// A request whose body is past the limit: S3's `EntityTooLarge` (400), and the
@@ -2234,10 +2253,23 @@ pub fn is_builtin(e: &crate::EndpointConfig) -> bool {
 /// [`install`], from code that does not wait: the server starts on a
 /// thread of its own, so nothing here is awaited.
 pub fn builtin(s: &crate::Sonde) -> Result<crate::EndpointView, String> {
+    let server = builtin_server()?;
+    let mut e =
+        crate::EndpointConfig::new(ID, NAME, &server.url(), "us-east-1", crate::Vendor::Other);
+    e.path_style = true;
+    e.credentials = crate::CredentialSource::Static {
+        access_key_id: "AKIADEMODEMODEMO0000".into(),
+        secret_access_key: "demo".into(),
+    };
+    s.add_transient_endpoint(e)
+}
+
+/// The built-in store's server, started by the first who asks.
+pub fn builtin_server() -> Result<&'static DemoServer, String> {
     // The server lives on a thread (and a runtime) of its own: it outlasts
     // whichever runtime asked for it first.
     static SERVER: std::sync::OnceLock<Result<DemoServer, String>> = std::sync::OnceLock::new();
-    let server = SERVER
+    SERVER
         .get_or_init(|| {
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::Builder::new()
@@ -2269,15 +2301,7 @@ pub fn builtin(s: &crate::Sonde) -> Result<crate::EndpointView, String> {
             rx.recv().map_err(|e| e.to_string())?
         })
         .as_ref()
-        .map_err(|e| e.clone())?;
-    let mut e =
-        crate::EndpointConfig::new(ID, NAME, &server.url(), "us-east-1", crate::Vendor::Other);
-    e.path_style = true;
-    e.credentials = crate::CredentialSource::Static {
-        access_key_id: "AKIADEMODEMODEMO0000".into(),
-        secret_access_key: "demo".into(),
-    };
-    s.add_transient_endpoint(e)
+        .map_err(|e| e.clone())
 }
 
 #[cfg(test)]

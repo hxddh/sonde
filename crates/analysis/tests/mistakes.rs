@@ -582,12 +582,13 @@ fn small_writes_count_objects_and_leave_a_key_s_rewrites_out() {
     job.other(20);
     let o = &found(&job.0, "obs.small")[0];
     assert!(
-        o.text.starts_with("62 objects of less than 64 KiB"),
+        o.text.starts_with("61 objects of less than 64 KiB"),
         "{}",
         o.text
     );
-    // one object for all 62: 61 PUTs go, none of the rewrites counted
-    assert_eq!(o.saves_requests, 61);
+    // one object for all 61: 60 PUTs go, and the state beside them is not one
+    // of them (42.0)
+    assert_eq!(o.saves_requests, 60);
 }
 
 /// 24.0 took every read of a key away when a cache and HEAD-before-GET

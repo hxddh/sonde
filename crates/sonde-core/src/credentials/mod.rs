@@ -64,7 +64,11 @@ impl CredentialsProvider for Cached {
 }
 
 fn http() -> reqwest::Client {
-    s3raw::http_client()
+    http_of(s3raw::http_client())
+}
+
+fn http_of(client: reqwest::ClientBuilder) -> reqwest::Client {
+    client
         .timeout(Duration::from_secs(10))
         .connect_timeout(Duration::from_secs(2))
         .redirect(reqwest::redirect::Policy::none())
@@ -340,7 +344,9 @@ impl Source for ContainerSource {
         } else {
             return Ok(None);
         };
-        let mut req = http().get(&url);
+        // (this machine's or its host's own address, and a token to it: no
+        // proxy's to see, whatever `HTTP_PROXY` says)
+        let mut req = http_of(s3raw::http_client().no_proxy()).get(&url);
         let token = std::env::var("AWS_CONTAINER_AUTHORIZATION_TOKEN")
             .ok()
             .or_else(|| {

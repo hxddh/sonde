@@ -76,7 +76,7 @@ export const TEXT = {
   /** the same at its full colour: a secondary line that is read, not glanced at */
   small: "text-small text-foreground",
   /** what is refused, under what refused it */
-  error: "text-small text-status-server",
+  error: "text-small text-fail-text",
   /** metadata: a column's title, a count, a time, a shortcut */
   get meta() {
     return `${captionSize()} text-muted-foreground`;
@@ -178,21 +178,22 @@ export const REVEAL = `opacity-60 group-hover:opacity-100 group-selected:opacity
  * the program's own 4xx, `fail` a failure, `refused` refused by sonde,
  * `injected` a fault scenario's answer. Then `warn`, `info`, `live` (at work
  * now, the primary), `plain` and `quiet`. Colour marks (a dot, an icon, a
- * rule); words in a tone are for a figure that is its tile's point, never a
+ * rule); words in a tone (its own `-text` token, 4.5:1 on every surface and on its
+ * badge: lint-palette) are for a figure that is its tile's point, never a
  * row's whole text. */
 export type Tone = "plain" | "quiet" | "ok" | "miss" | "client" | "fail" | "refused" | "injected" | "warn" | "info" | "live";
 export const TONE: Record<Tone, { text: string; fill: string; dot: string; icon: Tint; badge: string }> = {
   plain: { text: "text-foreground", fill: "bg-muted-foreground", dot: "bg-muted-foreground", icon: "foreground", badge: "bg-muted text-foreground" },
   quiet: { text: "text-muted-foreground", fill: "bg-status-miss", dot: "bg-status-miss", icon: "muted-foreground", badge: "bg-muted text-muted-foreground" },
-  ok: { text: "text-status-ok", fill: "bg-bar", dot: "bg-status-ok", icon: "status-ok", badge: "bg-status-ok/12 text-status-ok" },
+  ok: { text: "text-ok-text", fill: "bg-bar", dot: "bg-status-ok", icon: "status-ok", badge: "bg-status-ok/12 text-ok-text" },
   miss: { text: "text-muted-foreground", fill: "bg-status-miss", dot: "bg-status-miss", icon: "status-miss", badge: "bg-muted text-muted-foreground" },
-  client: { text: "text-status-client", fill: "bg-status-client", dot: "bg-status-client", icon: "status-client", badge: "bg-status-client/12 text-status-client" },
-  fail: { text: "text-status-server", fill: "bg-status-server", dot: "bg-status-server", icon: "status-server", badge: "bg-status-server/12 text-status-server" },
-  refused: { text: "text-status-refused", fill: "bg-status-refused", dot: "bg-status-refused", icon: "status-refused", badge: "bg-status-refused/12 text-status-refused" },
-  injected: { text: "text-status-injected", fill: "bg-status-injected", dot: "bg-status-injected", icon: "status-injected", badge: "bg-status-injected/12 text-status-injected" },
-  warn: { text: "text-warn", fill: "bg-warn", dot: "bg-warn", icon: "warn", badge: "bg-warn/12 text-warn" },
-  info: { text: "text-info", fill: "bg-info", dot: "bg-info", icon: "info", badge: "bg-info/12 text-info" },
-  live: { text: "text-primary", fill: "bg-primary", dot: "bg-primary", icon: "primary", badge: "bg-primary/12 text-primary" },
+  client: { text: "text-client-text", fill: "bg-status-client", dot: "bg-status-client", icon: "status-client", badge: "bg-status-client/12 text-client-text" },
+  fail: { text: "text-fail-text", fill: "bg-status-server", dot: "bg-status-server", icon: "status-server", badge: "bg-status-server/12 text-fail-text" },
+  refused: { text: "text-refused-text", fill: "bg-status-refused", dot: "bg-status-refused", icon: "status-refused", badge: "bg-status-refused/12 text-refused-text" },
+  injected: { text: "text-injected-text", fill: "bg-status-injected", dot: "bg-status-injected", icon: "status-injected", badge: "bg-status-injected/12 text-injected-text" },
+  warn: { text: "text-warn-text", fill: "bg-warn", dot: "bg-warn", icon: "warn", badge: "bg-warn/12 text-warn-text" },
+  info: { text: "text-info-text", fill: "bg-info", dot: "bg-info", icon: "info", badge: "bg-info/12 text-info-text" },
+  live: { text: "text-primary-text", fill: "bg-primary", dot: "bg-primary", icon: "primary", badge: "bg-primary/12 text-primary-text" },
 };
 /** An icon's three sizes, in points, and no others: `small` beside caption
  * text and at a row's end, `default` (what `Icon` draws without a size) in

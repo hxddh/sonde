@@ -120,8 +120,9 @@ in full, and the trial runs' path (`sonde show …/trials/<run>.<scenario>.sonde
 
 - `--trial` alone: the scenarios chosen from what the clean run did (or `sonde.toml`'s). `--trial=S,…` names them:
   `slowdown`, `error`, `skew`, `lost-answer`, `fail-complete`, `complete-500`, `cut-body`, `slow-first-byte`,
-  `lost-race`, `stale-list`, `slow`, `s3-limits`, or a `sonde.toml` scenario. `slowdown:N` and `error:N` (1–5) fail
-  the first N attempts.
+  `lost-race`, `stale-list`, `slow`, `s3-limits`, `crash`, `two-copies`, or a `sonde.toml` scenario. `slowdown:N` and
+  `error:N` (1–5) fail the first N attempts; `crash:N` (1–100) kills after N of the writes. `crash` and `two-copies`
+  look at [the data left](trials.md#its-data-after-a-crash-and-of-two-at-once).
 - `{trial}` in the command and `SONDE_TRIAL` are `clean`, then the scenario. A program that writes with neither (nor
   `SONDE_TRIAL` in every key it wrote) is tried all the same, warned: every run writes to the same place
   ([what runs](trials.md#what-runs)).
@@ -446,12 +447,12 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.smallreads` | 500+ objects under 1 MiB read whole one GET each, a fifth of requests; one a run | pack into larger files (JSONL, tar) |
 | `obs.headget` | HEAD then GET of one object, 3+ times | GET alone |
 | `obs.small` | 50+ objects under 64 KiB of a kind written one PUT each, a fifth of cost; or 3 multipart uploads of one part under 5 MiB; one a run | batch into fewer, larger objects; one PUT |
-| `obs.deletes` | 20+ objects deleted one request each; 1% of requests | `DeleteObjects` (1,000 a request) |
-| `obs.rmw` | a key read and written back with no `If-Match`, 3+ times | a conditional write |
+| `obs.deletes` | 20+ objects deleted one request each, not on a condition; 1% of requests | `DeleteObjects` (1,000 a request) |
+| `obs.rmw` | a key read and written back with no `If-Match`, 3+ times, or once when two of them were seen to overlap | a conditional write |
 | `obs.polled` | a key asked for 5+ times while missing (404); 1% against backing off from 1 s to 1 min | back off, a waiter, an event |
 | `obs.throttled` | requests throttled (503, 429), or a prefix near S3's rate | adaptive retries, jittered backoff; keys over more prefixes |
 | `obs.serial` | requests one after another, one code line and key shape, that 8 at once would finish 100 ms sooner | send them at once, as the operation they are |
-| `obs.connections` | 20+ requests, four in five on a new connection; one a run | one client, made once |
+| `obs.connections` | 20+ requests, four in five on a new connection; one a run | one client, made once; each body read to its end |
 | `obs.checksum` | uploads a non-AWS store refused for a checksum the SDK added unasked; a warning | `when_required`, or `AWS_REQUEST_CHECKSUM_CALCULATION=when_required` |
 | `obs.pool` | the limit is `concurrency` and more at once got more done, or it cannot be told (`obs.pool.untold`) | a pool twice the most at once ([what limits a run](#what-limits-a-run)) |
 | `obs.unfinished` | multipart uploads never completed or aborted | a lifecycle rule |

@@ -122,6 +122,12 @@ policy = "no-delete"      # what the program may do: allow (default; a trial: no
 name-callers = true       # name the code that sent each request (Python, Node.js, Java); false: off
 tls = false               # also serve TLS, with a certificate the program is told to trust
 
+[data]                    # what `crash` and `two-copies` hold what is left to: trials.md
+ignore = ["logs/"]        # not compared
+may-repeat = ["out/*.parquet"]   # more of these than a clean run leaves is right
+exact = ["events/"]       # one more of these is broke, not degraded
+two-copies = false        # never two at once: not tried (`crash = false` likewise)
+
 [[scenario]]              # trials.md
 name = "flaky-wal"
 fault = "503 SlowDown"
@@ -133,4 +139,6 @@ on = ["PutObject"]
 - `[check]`: every key in [cli.md](cli.md#sonde-check).
 - `[record] policy`: what each policy refuses, and which applies, is in
   [recording](recording.md#what-a-recorded-program-may-do).
+- `[data]`: each pattern is a key's, from any folder of it down: `*` within a folder, `**` across, a last `/` all under
+  it ([trials](trials.md#its-data-after-a-crash-and-of-two-at-once)).
 - `[[scenario]]`: [trials](trials.md#a-projects-own-scenarios).

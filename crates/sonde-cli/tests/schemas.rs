@@ -420,6 +420,11 @@ const UNEXERCISED: &[(&str, &str, &str)] = &[
     ),
     (
         "show",
+        "/$defs/change/properties/left/properties/lost",
+        "no program here loses its objects from one run to the next: fixloop.rs's tests hold it",
+    ),
+    (
+        "show",
         "/$defs/runHeader/properties/heldFindings",
         "timed: a run is held to what its program's run before found of its timing alone; fixloop.rs's hysteresis test holds it",
     ),
@@ -926,7 +931,36 @@ async fn every_json_output_is_as_its_schema_says() {
         // and one pressed harder than once (`slowdown:3`)
         let mut pressed = now.clone();
         pressed.times = Some(3);
-        trial::save(&run, &[now.clone(), pressed]).unwrap();
+        // and one of the data
+        let crash = sonde_proxy::fault::data_scenario("crash").unwrap();
+        let at = now.finding.as_ref().and_then(|f| f.at.clone());
+        let mut data = sonde_analysis::data::verdict(
+            &crash,
+            sonde_analysis::data::Data {
+                tried: 8,
+                writes: 12,
+                objects: 7,
+                varying: 1,
+                wrong: vec![sonde_analysis::data::Wrong {
+                    after: at.clone(),
+                    write: Some(3),
+                    missing: 1,
+                    different: 1,
+                    extra: 1,
+                    key: Some("b/{trial}/state".into()),
+                    by: at,
+                    exit: Some(1),
+                    endless: true,
+                    exact: false,
+                    commits: false,
+                }],
+            },
+            (12, 12),
+        );
+        // (a verdict `check` lets pass)
+        data.standing = trial::Standing::Degraded;
+        data.run = Some("tour.crash-1-again.sonde".into());
+        trial::save(&run, &[now.clone(), pressed, data]).unwrap();
         // the line of code its finding names, where the program ran
         let cwd = clean.header.cwd.clone().expect("the tour's folder");
         std::fs::write(

@@ -420,7 +420,7 @@ function SettingPanel(props: { s: EngineSetting; onOpenCode?: (place: string) =>
           <If when={props.onOpenCode}>
             <ListRow label={t("fix.openCode", { place: at() })} onPress={() => props.onOpenCode?.(at())} testID="fix-setting-open">
               <Icon name="file" size={ICON.small} />
-              <Text class="min-w-0 flex-1 font-mono text-small text-primary line-clamp-1">{at()}</Text>
+              <Text class="min-w-0 flex-1 font-mono text-small text-primary-text line-clamp-1">{at()}</Text>
             </ListRow>
           </If>
         )}
@@ -533,7 +533,7 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
         {(v) => (
           <View class="flex-row items-center gap-1">
             <Icon name="trending-down" size={ICON.small} tint="info" />
-            <Text testID="fix-saving" class="min-w-0 flex-1 tabular-nums text-small text-info">{v()}</Text>
+            <Text testID="fix-saving" class="min-w-0 flex-1 tabular-nums text-small text-info-text">{v()}</Text>
           </View>
         )}
       </If>
@@ -559,7 +559,7 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
                     trailing={<Text class={`tabular-nums ${TEXT.meta}`}>{t("run.bandRequests", { n: c().requests })}</Text>}
                   >
                     <Icon name={props.requesters ? "key-round" : "file"} size={ICON.small} />
-                    <Text class={`min-w-0 flex-1 font-mono text-small line-clamp-1 ${props.onOpenCode ? "text-primary" : "text-foreground"}`}>{c().place}</Text>
+                    <Text class={`min-w-0 flex-1 font-mono text-small line-clamp-1 ${props.onOpenCode ? "text-primary-text" : "text-foreground"}`}>{c().place}</Text>
                   </ListRow>
                 </View>
                 <If when={props.onOpenCode && props.onCaller}>
@@ -634,7 +634,7 @@ function MemberFix(props: { view: RunView; o: Observation; onOpenCode?: (place: 
         {(c) => (
           <ListRow label={props.onOpenCode ? t("fix.openCode", { place: c().place }) : c().place} disabled={!props.onOpenCode} onPress={() => props.onOpenCode?.(c().place)} trailing={<Text class={`tabular-nums ${TEXT.meta}`}>{t("run.bandRequests", { n: c().requests })}</Text>}>
             <Icon name="file" size={ICON.small} />
-            <Text class={`min-w-0 flex-1 font-mono text-small line-clamp-1 ${props.onOpenCode ? "text-primary" : "text-foreground"}`}>{c().place}</Text>
+            <Text class={`min-w-0 flex-1 font-mono text-small line-clamp-1 ${props.onOpenCode ? "text-primary-text" : "text-foreground"}`}>{c().place}</Text>
           </ListRow>
         )}
       </Each>
@@ -762,7 +762,7 @@ export function Diagnoses(props: { view: RunView; selected?: number | null; onSe
             {(v) => (
               <View class="shrink-0 flex-row items-center gap-1">
                 <Icon name="trending-down" size={ICON.small} tint="info" />
-                <Text testID={`observation-saving-${i()}`} class="tabular-nums text-small text-info">{v()}</Text>
+                <Text testID={`observation-saving-${i()}`} class="tabular-nums text-small text-info-text">{v()}</Text>
               </View>
             )}
           </If>
@@ -771,7 +771,7 @@ export function Diagnoses(props: { view: RunView; selected?: number | null; onSe
         {/* its number, in its level's tone: where it stands on the run's shape */}
         <View class={`mt-1 size-4 shrink-0 items-center justify-center rounded-full ${warn() ? "bg-warn/15" : "bg-muted"}`}>
           {/* emphasis: the number the shape marks this diagnosis with */}
-          <Text class={`tabular-nums ${TEXT.captionSize} ${EMPHASIS} ${warn() ? "text-warn" : "text-muted-foreground"}`}>{count(i() + 1)}</Text>
+          <Text class={`tabular-nums ${TEXT.captionSize} ${EMPHASIS} ${warn() ? "text-warn-text" : "text-muted-foreground"}`}>{count(i() + 1)}</Text>
         </View>
         <View class="min-w-0 flex-1 gap-1">
           <View class="flex-row items-start gap-2">
@@ -904,6 +904,8 @@ export function OperationsTable(props: {
   ref?: (r: DataTableRef) => void;
   /** The operations marked (chosen, or running when an output line was printed), by index. */
   highlight?: number[];
+  /** Whether the inspector shows an operation: the arrows' row is then the one it shows. */
+  inspecting?: boolean;
   /** A run still being recorded: the table opens at its newest operation and stays at its end as more arrive, until the reader scrolls up (back at the end, it follows again). */
   follow?: boolean;
 }) {
@@ -1103,6 +1105,12 @@ export function OperationsTable(props: {
       onSortChange={({ sort: next }) => sortBy(next)}
       onRowPress={choose}
       onRowActivate={choose}
+      // the arrows, with an operation in the inspector: the row they reach is the one shown, never two rows marked
+      onSelectionChange={({ selection }) => {
+        const row = props.inspecting ? selection?.row : undefined;
+        const e = row == null ? undefined : ep(row);
+        if (e && !props.highlight?.includes(e.index)) props.onSelect(e.index);
+      }}
       onContextMenu={props.onContextMenu ? (e) => { const at = e.row === undefined || e.row === null ? undefined : ep(e.row); if (at) props.onContextMenu?.(at.index); } : undefined}
       empty={<Empty compact text={t("common.empty")} />}
     />

@@ -100,6 +100,9 @@ you would without sonde.
   `AWS_PROFILE` and similar are removed.
 - What it may do is the recording policy, `allow` (default), `no-delete` (a trial's default) or `read-only`
   ([recording](recording.md#what-a-recorded-program-may-do)).
+- A trial of a program's data deletes what its own runs left, and nothing else: objects and uploads whose key or bucket
+  holds the name sonde made for that run (`crash-3-xkqd`), once its verdict is said
+  ([trials](trials.md#its-data-after-a-crash-and-of-two-at-once)).
 - The app's Run keeps the program's output as printed, so printed secrets end up in the run; `sonde run` keeps no
   output. Records stay redacted.
 - The app starts commands only in its own process: no listening socket; the TSX VM reaches it only through

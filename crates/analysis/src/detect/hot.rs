@@ -17,9 +17,16 @@ pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let mut reads: Vec<u32> = (0..records.len() as u32)
         .filter(|i| {
             let r = &records[*i as usize];
-            (r.method == "GET" || r.method == "HEAD") && r.bucket.is_some() && r.key.is_some()
+            (r.method == "GET" || r.method == "HEAD")
+                && r.bucket.is_some()
+                && r.key.is_some()
+                // asked whether it changed and told no (304): what a cache
+                // that checks sends, not a read a cache would save
+                && r.status != Some(304)
         })
         .collect();
+    // (each version named is an object of its own)
+    let place = |i: &u32| (place(i), query(&records[*i as usize], "versionId"));
     reads.sort_by(|a, b| place(a).cmp(&place(b)));
     // each stretch of a key's reads between its writes on its own: a cache
     // the program keeps answers each stretch from its first read (and is
@@ -58,7 +65,7 @@ pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             n >= 10 && ctx.worth(&again)
         };
         if enough {
-            let (Some(b), Some(k)) = place(&group[0]) else {
+            let (Some(b), Some(k)) = place(&group[0]).0 else {
                 continue;
             };
             let firsts: Vec<u64> = stretches
@@ -121,7 +128,8 @@ pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
 /// first read would answer as the store did, each the ids of its reads, of
 /// two reads or more: each read found (no miss), whole (no range or part:
 /// those are the parallel reading of one object), and of one ETag where the
-/// store said it. A miss is not kept by a cache (an exception is not cached;
+/// store said it. Of two in one stretch, someone else writes the key while the
+/// program runs: a copy kept would be wrong, and none of its stretches is one. A miss is not kept by a cache (an exception is not cached;
 /// a key polled for appears), so a stretch with one is none. A read that
 /// failed otherwise (throttled, a 500) said nothing of the key: it is
 /// counted in its stretch and judges nothing (a cache would not have sent
@@ -159,14 +167,14 @@ fn unchanging(records: &[Record], group: &[u32], writes: &Writes) -> Vec<(Vec<u6
                 .iter()
                 .filter(|(_, _, r)| !crate::summary::is_failure(r))
         };
-        let kept = answered().find_map(|(_, _, r)| response_header(r, "etag"));
+        let kept = answered().find_map(|(_, _, r)| crate::run::content_of(r));
+        let other = |r: &Record| crate::run::content_of(r).is_some_and(|c| Some(c) != kept);
+        if answered().any(|(_, _, r)| other(r)) {
+            return Vec::new();
+        }
         let same = answered().next().is_some()
             && answered().all(|(_, _, r)| {
-                let etag = response_header(r, "etag");
-                header(r, "range").is_none()
-                    && query(r, "partNumber").is_none()
-                    && !is_miss(r)
-                    && (etag.is_none() || etag == kept)
+                header(r, "range").is_none() && query(r, "partNumber").is_none() && !is_miss(r)
             });
         if same {
             out.push((stretch.iter().map(|(_, _, r)| r.id).collect(), false));
@@ -181,10 +189,8 @@ fn unchanging(records: &[Record], group: &[u32], writes: &Writes) -> Vec<(Vec<u6
         let size = answered().find_map(|(_, _, r)| size_of(r));
         let heads_alone = answered().any(|(_, _, r)| head(r))
             && answered().all(|(_, _, r)| {
-                let etag = response_header(r, "etag");
                 (head(r) || header(r, "range").is_some() || query(r, "partNumber").is_some())
                     && !is_miss(r)
-                    && (etag.is_none() || etag == kept)
                     && size_of(r).is_none_or(|s| Some(s) == size)
             });
         let heads: Vec<u64> = stretch

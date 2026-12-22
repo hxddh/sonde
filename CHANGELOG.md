@@ -2,6 +2,77 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [42.0.0] - 2026-12-22
+
+Is the data right? A trial now kills your program after a write and runs it again, runs two at once, and holds what is
+left against its own clean runs. And sonde is held to be right itself: its answers on programs whose mistakes are known
+are published with every version ([how often it is right](docs/accuracy.md)). A major for verdicts that were wrong
+([contract](docs/contract.md#breaks)); no other is planned before April 2027.
+
+### Changed
+
+What breaks, and why this is a major:
+
+- **A run that leaves fewer objects, with nothing in their place, is `unclear` (5)**, never `better`: 41.0 passed a job
+  that wrote 75 of its 100 files, and counted the missing ones as requests saved.
+- **`--trial` alone also tries the data** of a program that writes (`crash`, `two-copies`), and exits 1 when it broke.
+- **A slow run fixed is `better`**: the noise band is read from the runs at the program's present speed.
+- **One lost update is a finding** (`obs.rmw`), where two were seen to overlap; before, three.
+
+Also:
+
+- A trial that found nothing wrong says what it looked at, not that the program is sound.
+- The app and the shared page: words in colour have 4.5:1 contrast, held by a lint; the arrow keys and the inspector
+  show the same operation, Escape closes it; the trial dialog says why it cannot start.
+- Chinese: one word each for replay (重放), credentials (凭证) and amortised (分摊).
+
+### Added
+
+- **`run --trial=crash`** (`crash:N`): the program is killed just after a write, before it hears so, and run again; 2 to
+  8 writes, or N. **`run --trial=two-copies`**: two at once, begun together, then one half-way through the other. Broke:
+  objects missing or changed. Degraded: more than a clean run leaves, or a run again that fails. Each run starts from the
+  same place; on your store, what they made is deleted after, wrong data kept ([trials](docs/trials.md#its-data-after-a-crash-and-of-two-at-once)).
+- **`[data]` in `sonde.toml`**: what is right for your program (`ignore`, `may-repeat`, `exact`, `crash`, `two-copies`).
+- **`scripts/accuracy.py`**: 120 programs in Python, JavaScript, Go and Java, in CI. One is answered wrongly now: a loop whose every
+  key comes from the answer before is offered to be sent at once ("if each key is known before").
+- `endpoints test -e NAME`, as every other command names a store.
+
+### Fixed
+
+- **Advice that would have broken a program**: a cache for an object, a listing or a range that changes while it runs.
+- **The store's session token reached the program and the run's file** in an `ExpiredToken` or `InvalidToken` body.
+- **With `HTTP_PROXY` set nothing was recorded**: the program sent its requests to that proxy. Unsigned forwarding now
+  goes through the environment's proxy, as signed does; an instance's own credentials are never asked of one.
+- `no-delete` let MinIO's `x-minio-force-delete` through.
+- Findings said of programs that are right: HEADs to look for a few, versions of a key read once each, a 304, locks let go on
+  a condition, a state file beside small parts; a loop's time counted once a thread.
+- A retry that writes under a fresh name is a retry, not a failure dropped.
+- A refused upload is told so, not cut off; a store that never answers a redirect no longer holds a request for ever.
+- The shared page says what limits the run; on a phone an operation opens over it, not in half of it.
+- A program that prints without end no longer fills the app's memory.
+
+### 中文
+
+数据对不对？试验现在会在一次写入之后杀掉程序再重新运行，也会让两个副本同时运行，并把留下的数据与它自己的正常运行对照。sonde 自己
+对不对也要受检：它对一组「错误已知」的程序的回答，随每个版本公布（[准确率](docs/accuracy.md)）。这是一个大版本，因为改正了错误的结论
+（[契约](docs/contract.md#breaks)）；2027 年 4 月之前不再计划大版本。
+
+- 变更（不兼容）：留下的对象变少、又没有别的对象顶替的运行为「不明确」（5），不再是「更好」：41.0 会放过只写出 100 个文件中 75 个的
+  任务，还把缺少的算作节省的请求。
+- 变更（不兼容）：单独的 `--trial` 对会写入的程序也试数据（`crash`、`two-copies`），数据损坏时退出码为 1。
+- 变更（不兼容）：修好的慢运行判为「更好」：噪声带只取程序当前速度的运行。看到重叠的一次丢失更新即报告（`obs.rmw`），之前要三次。
+- 变更：没有发现问题的试验只说看了什么，不再说程序没问题。应用与分享页中彩色文字的对比度不低于 4.5:1；方向键与检查器显示同一个操作，
+  Esc 关闭它；试验对话框说明为何不能开始。中文统一为「重放」「凭证」「分摊」。
+- 新增：`run --trial=crash`（`crash:N`）在一次写入之后、程序得知之前杀掉它再重新运行，取 2 到 8 次写入或 N 次；`run --trial=two-copies`
+  让两个副本同时运行：一次同时开始，一次在另一个运行到一半时开始。对象缺少或改变为「未通过」；多出对象或再次运行失败为「降级」。每次从同样的
+  起点开始；在你的存储上，它们写的东西事后删除，数据有误的留下。
+- 新增：`sonde.toml` 的 `[data]` 说明什么对你的程序是正确的（`ignore`、`may-repeat`、`exact`、`crash`、`two-copies`）；
+  `scripts/accuracy.py`：Python、JavaScript、Go、Java 共 120 个程序，在 CI 中运行；目前已知答错 1 个（每个键都来自上一个应答的循环，仍被建议并发）；`endpoints test -e NAME`。
+- 修复：照做会弄坏程序的建议：缓存运行中会改变的对象、列表或区间；存储的会话令牌随 `ExpiredToken`、`InvalidToken` 的应答到达程序并写入运行
+  文件；设置了 `HTTP_PROXY` 时录不到请求；`no-delete` 放过 MinIO 的 `x-minio-force-delete`；对正确程序的误报（为找少数对象而发的 HEAD、
+  各读一次的版本、304、带条件释放的锁、小分片旁的状态文件，以及按线程重复计算的循环时间）；换新名字重写的重试被当作放弃；被拒绝的上传
+  连接被切断；重定向无应答时请求一直挂起；分享页缺少「受什么限制」，手机上操作详情只占半屏；程序不停输出时应用占满内存。
+
 ## [41.0.0] - 2026-12-21
 
 Verdicts that hold when the store fails, loops that run where they are pasted, an app that stops a program as a

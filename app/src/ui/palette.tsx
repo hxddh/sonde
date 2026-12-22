@@ -225,7 +225,7 @@ export function Palette() {
                     <Icon name={a?.icon ?? "chevron-right"} tint={a?.checked ? "primary" : "muted-foreground"} />
                     {/* with a hint (a run's when, where and how many), the two share the row: a long label is cut at
                         its half, and the hint that tells two runs of one program apart stays in sight */}
-                    <Text class={`min-w-0 ${a?.hint ? "flex-1" : "shrink"} line-clamp-1 ${a?.command ? "font-mono text-small" : "text-body"} ${a?.checked ? "text-primary" : "text-popover-foreground"}`}>
+                    <Text class={`min-w-0 ${a?.hint ? "flex-1" : "shrink"} line-clamp-1 ${a?.command ? "font-mono text-small" : "text-body"} ${a?.checked ? "text-primary-text" : "text-popover-foreground"}`}>
                       <Marked text={a?.command ? `$ ${entry.label}` : entry.label} />
                     </Text>
                     <If when={a?.hint}>
