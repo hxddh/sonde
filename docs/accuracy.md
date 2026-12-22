@@ -16,8 +16,8 @@ sonde 42.0.0, 120 programs.
 | | |
 |---|---|
 | Mistakes found | 38 of 38 (100%) |
-| Findings said that are so | 38 of 38 (100%) |
-| Right programs left alone | 41 of 41 (100%) |
+| Findings said that are so | 38 of 39 (97%) |
+| Right programs left alone | 40 of 41 (98%) |
 | Trials' verdicts right | 80 of 80 (100%) |
 
 | Finding | Found | Missed | Said, and not so |
@@ -33,7 +33,7 @@ sonde 42.0.0, 120 programs.
 | `obs.polled` | 1 | 0 | 0 |
 | `obs.rangeagain` | 1 | 0 | 0 |
 | `obs.rmw` | 5 | 0 | 0 |
-| `obs.serial` | 2 | 0 | 0 |
+| `obs.serial` | 2 | 0 | 1 |
 | `obs.small` | 6 | 0 | 0 |
 | `obs.smallreads` | 1 | 0 | 0 |
 | `obs.unfinished` | 1 | 0 | 0 |
@@ -51,10 +51,14 @@ sonde 42.0.0, 120 programs.
 
 | Program in | Programs with findings to hold | Found | Missed | Said, and not so |
 |---|---|---|---|---|
-| Python | 48 | 23 | 0 | 0 |
+| Python | 48 | 23 | 0 | 1 |
 | JavaScript | 10 | 5 | 0 | 0 |
 | Go | 10 | 5 | 0 | 0 |
 | Java | 10 | 5 | 0 | 0 |
+
+Wrong now:
+
+- `each-object-names-the-next` (Python): obs.serial said, and is not so. a request does not say that its key came from the last answer: the finding says "if each key is known before", and here none is
 <!-- /figures -->
 
 ## On programs that are not ours

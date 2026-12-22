@@ -396,9 +396,9 @@ def a_heartbeat_written_over_itself(t):
 
 @case
 def each_object_names_the_next(t):
-    many(lambda n: put(f"{t}chain/{n:03}", {"next": f"{t}chain/{n + 1:03}", "pad": "x" * KB * 70}), range(150))
+    many(lambda n: put(f"{t}chain/{n:03}", {"next": f"{t}chain/{n + 1:03}", "pad": "x" * MB}), range(250))
     k = f"{t}chain/000"
-    for _ in range(149):
+    for _ in range(249):
         k = json.loads(get(k))["next"]
 
 

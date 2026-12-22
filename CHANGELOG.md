@@ -33,7 +33,8 @@ Also:
   objects missing or changed. Degraded: more than a clean run leaves, or a run again that fails. Each run starts from the
   same place; on your store, what they made is deleted after, wrong data kept ([trials](docs/trials.md#its-data-after-a-crash-and-of-two-at-once)).
 - **`[data]` in `sonde.toml`**: what is right for your program (`ignore`, `may-repeat`, `exact`, `crash`, `two-copies`).
-- **`scripts/accuracy.py`**: 120 programs in Python, JavaScript, Go and Java, in CI.
+- **`scripts/accuracy.py`**: 120 programs in Python, JavaScript, Go and Java, in CI. One is answered wrongly now: a loop whose every
+  key comes from the answer before is offered to be sent at once ("if each key is known before").
 - `endpoints test -e NAME`, as every other command names a store.
 
 ### Fixed
@@ -66,7 +67,7 @@ Also:
   让两个副本同时运行：一次同时开始，一次在另一个运行到一半时开始。对象缺少或改变为「未通过」；多出对象或再次运行失败为「降级」。每次从同样的
   起点开始；在你的存储上，它们写的东西事后删除，数据有误的留下。
 - 新增：`sonde.toml` 的 `[data]` 说明什么对你的程序是正确的（`ignore`、`may-repeat`、`exact`、`crash`、`two-copies`）；
-  `scripts/accuracy.py`：Python、JavaScript、Go、Java 共 120 个程序，在 CI 中运行；`endpoints test -e NAME`。
+  `scripts/accuracy.py`：Python、JavaScript、Go、Java 共 120 个程序，在 CI 中运行；目前已知答错 1 个（每个键都来自上一个应答的循环，仍被建议并发）；`endpoints test -e NAME`。
 - 修复：照做会弄坏程序的建议：缓存运行中会改变的对象、列表或区间；存储的会话令牌随 `ExpiredToken`、`InvalidToken` 的应答到达程序并写入运行
   文件；设置了 `HTTP_PROXY` 时录不到请求；`no-delete` 放过 MinIO 的 `x-minio-force-delete`；对正确程序的误报（为找少数对象而发的 HEAD、
   各读一次的版本、304、带条件释放的锁、小分片旁的状态文件，以及按线程重复计算的循环时间）；换新名字重写的重试被当作放弃；被拒绝的上传
