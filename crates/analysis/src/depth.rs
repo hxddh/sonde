@@ -307,6 +307,23 @@ fn at_least_ms(records: &[Record], o: &Orders, k: i64) -> f64 {
     out / 1000.0
 }
 
+/// The requests that began once `k` had been in flight at once: those that
+/// may have waited for a place in the client's pool.
+fn began_after_full(records: &[Record], o: &Orders, k: i64) -> usize {
+    let (n, mut e) = (records.len(), 0);
+    let by_start = |i: usize| o.by_start.as_ref().map_or(i, |v| v[i] as usize);
+    for i in 0..n {
+        let s = start_us(&records[by_start(i)]);
+        while e < n && ends_at(&records[o.by_end[e] as usize]) <= s {
+            e += 1;
+        }
+        if i as i64 + 1 - e as i64 >= k {
+            return n - i - 1;
+        }
+    }
+    0
+}
+
 // --- what limits a run ---
 
 /// The run's time by what it went to, in ms: what [`Limit`] chooses among.
@@ -614,10 +631,14 @@ pub(crate) fn limit(
             let held = header.pool_before.as_ref().is_some_and(|b| b.offered);
             let queued_share = if held { QUEUED / 2.0 } else { QUEUED };
             let mut queued = || {
-                peak >= 4 && profile.waiting_ms > 0.0 && {
-                    queued_ms = at_least_ms(records, orders, full);
-                    queued_ms >= queued_share * profile.waiting_ms
-                }
+                // (a pool's worth of requests after it filled: a few sent all at once wait for no place, 43.0)
+                peak >= 4
+                    && profile.waiting_ms > 0.0
+                    && began_after_full(records, orders, full) as i64 >= peak
+                    && {
+                        queued_ms = at_least_ms(records, orders, full);
+                        queued_ms >= queued_share * profile.waiting_ms
+                    }
             };
             if n >= crate::signals::FEW && profile.mean_in_flight < ONE_AT_A_TIME {
                 kind = "roundTrips";
@@ -1663,6 +1684,31 @@ mod tests {
             .collect();
         let one = limit_of(&one, None);
         assert!(one.at_once.is_none() && one.fixes.is_empty(), "{one:?}");
+    }
+
+    /// 43.0: one object downloaded in 8 parts, all sent at once, was told to
+    /// enlarge its pool: none of them had waited for a place in it.
+    #[test]
+    fn a_few_sent_all_at_once_queued_for_no_pool() {
+        let burst = |n: u64| -> Vec<Record> {
+            (0..n)
+                .map(|i| {
+                    rec(
+                        i + 1,
+                        (i / 8) as i64 * 50 + (i % 8) as i64,
+                        48.0,
+                        Some(45.0),
+                    )
+                })
+                .collect()
+        };
+        for n in [8, 10] {
+            let l = limit_of(&burst(n), None);
+            assert_eq!(l.kind, "firstByte", "{n}: {}", l.text);
+            assert!(l.fixes.is_empty() && l.queued_at.is_none(), "{n}: {l:?}");
+        }
+        // as many again took the places the first ones left: queued
+        assert_eq!(limit_of(&burst(16), None).queued_at, Some(8));
     }
 
     /// Waves of 4, 8 and 16 at once, each slower as more are in flight:

@@ -37,6 +37,7 @@ Also:
 ### Fixed
 
 - A release waits for the timed tests and the app's performance test too: 42.0 went out with one red.
+- A larger pool (`obs.pool`) is not offered for a few requests sent all at once: none of them waited for a place.
 - SDKs that sonde's fixes and programs are tested with: boto3 1.45.7, JavaScript 3.1196.0, Go s3 1.119.3, Java 2.60.4,
   object_store 0.14.3.
 
@@ -53,7 +54,7 @@ Also:
 - 新增：应用的「在故障下试验」包含 `crash` 与 `two-copies`，与命令行是同一套引擎；在演示存储上用单独的存储运行，不动你的数据。
 - 新增：准确率程序中加入 17 个开源项目的任务（Delta、Iceberg、Lance、dlt、DuckDB、Polars、pandas、Arrow、Zarr、smart_open），每次改动都运行；
   `since.change.againMs`；读取记录上的 `x-sonde-named-by`（哪次读取的对象写着这个键）。
-- 修复：发布前也要等计时测试和应用性能测试通过：42.0 发布时有一项未通过。测试所用的 SDK 已更新。
+- 修复：一次全部发出的少量请求没有在排连接池，不再建议加大连接池（`obs.pool`）；发布前也要等计时测试和应用性能测试通过：42.0 发布时有一项未通过。测试所用的 SDK 已更新。
 
 ## [42.0.0] - 2026-12-22
 
