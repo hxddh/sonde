@@ -280,9 +280,12 @@ slowdown now`, `· open`, `! new` (in `show`, among `since.findings`); `run` say
   Cancel keeps nothing.
 - Where every run would write to one place, it says so and starts only once *Run it there all the same* is ticked
   (the CLI warns and runs; the demo store is not asked).
+- `crash` and `two-copies` are in the list for a program that wrote something, and run as `run --trial` runs them. On
+  the demo store they have one of their own: what is in yours stays. Quit the app part way and what they had written
+  on your store is left there.
 - Of a run sonde did not record here, it shows the command whole, with its folder, to read before it starts
   ([runs from elsewhere](security.md#runs-from-elsewhere)).
-- Verdicts stay on the run's History, a row per scenario. A row opens its trial run (it cannot be run again, renamed
+- Verdicts stay on the run's History, first on it, a row per scenario. A row opens its trial run (it cannot be run again, renamed
   or made a baseline); what to change is the trial finding's fix, in the inspector.
 - Injected requests are marked "Injected by sonde"; the runs list marks runs whose trial broke.
 

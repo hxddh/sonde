@@ -7,7 +7,7 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 Is the data right? A trial now kills your program after a write and runs it again, runs two at once, and holds what is
 left against its own clean runs. And sonde is held to be right itself: its answers on programs whose mistakes are known
 are published with every version ([how often it is right](docs/accuracy.md)). A major for verdicts that were wrong
-([contract](docs/contract.md#breaks)); no other is planned before April 2027.
+([contract](docs/contract.md#breaks)).
 
 ### Changed
 
@@ -55,7 +55,7 @@ Also:
 
 数据对不对？试验现在会在一次写入之后杀掉程序再重新运行，也会让两个副本同时运行，并把留下的数据与它自己的正常运行对照。sonde 自己
 对不对也要受检：它对一组「错误已知」的程序的回答，随每个版本公布（[准确率](docs/accuracy.md)）。这是一个大版本，因为改正了错误的结论
-（[契约](docs/contract.md#breaks)）；2027 年 4 月之前不再计划大版本。
+（[契约](docs/contract.md#breaks)）。
 
 - 变更（不兼容）：留下的对象变少、又没有别的对象顶替的运行为「不明确」（5），不再是「更好」：41.0 会放过只写出 100 个文件中 75 个的
   任务，还把缺少的算作节省的请求。

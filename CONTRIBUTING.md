@@ -22,7 +22,7 @@ One command: `scripts/check.sh quick` (fmt, clippy and tests of the crates you c
 app's tests) or `full` (all of the below that runs on your machine); its last line says `ok` or `failed`.
 
 What holds a merge and a release is CI's decisive jobs: see `decisive.needs` in `ci.yml`. A pull request runs them
-all but the macOS and Windows unit tests (main's pushes, the nightly and by hand). What they run
+all but the macOS and Windows unit tests, the timed tests and `ui-perf` (main's pushes, the nightly and by hand). What they run
 ([packaging](docs/dev/packaging.md#ci) has the rest):
 
 ```sh

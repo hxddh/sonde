@@ -2714,6 +2714,55 @@ fn a_findings_count_alone_moves_no_verdict() {
     assert_eq!(banded(1080.0, 100.0, 5), fixloop::Verdict::Same);
     // (a band of two runs is no surer than one run's room)
     assert_eq!(banded(1180.0, 100.0, 2), fixloop::Verdict::Unclear);
+    // 43.0: a run whose time alone says something is run again, and judged
+    // by the nearest of its times: a machine busy for a moment is no change
+    let mut busy = since(State::Open, (50, 50));
+    busy.change.as_mut().unwrap().wall_ms = (1000.0, 1500.0);
+    assert!(fixloop::on_time_alone(&busy));
+    let again = |s: &fixloop::SinceLast, now: f64| {
+        let mut s = s.clone();
+        let c = s.change.as_mut().unwrap();
+        c.again_ms = Some(now);
+        s
+    };
+    assert_eq!(v(&again(&busy, 1010.0)), fixloop::Verdict::Same);
+    assert_eq!(v(&again(&busy, 1180.0)), fixloop::Verdict::Unclear);
+    // slow again: it stands, and slower yet says no more
+    let slow = again(&busy, 1490.0);
+    assert_eq!(v(&slow), fixloop::Verdict::Worse);
+    assert!(fixloop::on_time_alone(&slow));
+    assert_eq!(
+        fixloop::nearer(slow.change.as_ref().unwrap(), 1700.0),
+        1490.0
+    );
+    assert_eq!(
+        fixloop::nearer(slow.change.as_ref().unwrap(), 1020.0),
+        1020.0
+    );
+    // and the run before is compared by its own time run again: a run slow
+    // once is not what the next, slow each time, is held to
+    let mut after = since(State::Open, (50, 50));
+    let c = after.change.as_mut().unwrap();
+    c.wall_ms = (1500.0, 1510.0);
+    fixloop::as_confirmed(c, Some(1000.0), Some(1500.0));
+    assert_eq!(c.wall_ms, (1000.0, 1510.0));
+    assert_eq!(v(&after), fixloop::Verdict::Worse);
+    let mut quick = busy.clone();
+    quick.change.as_mut().unwrap().wall_ms = (1800.0, 1000.0);
+    let quick = again(&quick, 1010.0);
+    assert_eq!(v(&quick), fixloop::Verdict::Better);
+    assert_eq!(
+        fixloop::nearer(quick.change.as_ref().unwrap(), 1400.0),
+        1400.0
+    );
+    assert_eq!(fixloop::time_gap(quick.change.as_ref().unwrap()), -790.0);
+    // a finding says it too: running it again would tell nothing
+    let mut found = since(State::New, (50, 60));
+    found.change.as_mut().unwrap().wall_ms = (1000.0, 1500.0);
+    assert!(!fixloop::on_time_alone(&found));
+    assert!(!fixloop::on_time_alone(&since(State::Open, (50, 50))));
+    assert!(!fixloop::another_run(40, 42) && !fixloop::another_run(100, 109));
+    assert!(fixloop::another_run(40, 0) && fixloop::another_run(100, 111));
     // another program's run: not judged
     let mut other = since(State::Open, (50, 50));
     other.change.as_mut().unwrap().same_program = false;

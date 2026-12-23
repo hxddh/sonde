@@ -18,6 +18,7 @@ pub mod container;
 pub mod crash;
 pub mod fault;
 pub mod jvm;
+mod named;
 pub mod op;
 pub mod part;
 pub mod tls;
@@ -649,6 +650,8 @@ struct Shared {
     /// The region each bucket the store said is elsewhere is in
     /// (`x-amz-bucket-region`): its requests are signed for it, as an SDK's.
     regions: parking_lot::Mutex<std::collections::HashMap<String, String>>,
+    /// The objects read last, for the keys they name.
+    answers: named::Answers,
 }
 
 const MIB: usize = 1 << 20;
@@ -745,6 +748,7 @@ impl Proxy {
             cfg,
             buffered,
             regions: Default::default(),
+            answers: Default::default(),
         });
         let (stop, stopping) = tokio::sync::watch::channel(false);
         let (alive, open) = tokio::sync::mpsc::channel::<()>(1);
@@ -2663,6 +2667,12 @@ async fn handle(
     {
         shared.cfg.made.bucket(b);
     }
+    // an object read: which one read before named its key, and what it
+    // names itself, seen as it goes by
+    let object = (operation == "GetObject" && status.is_success())
+        .then(|| bucket.as_deref().zip(key.as_deref()))
+        .flatten();
+    let named_by = object.and_then(|(b, k)| shared.answers.naming(b, k));
     // the write a trial ends its program at: made, recorded, never answered
     if let Some(c) = &shared.cfg.crash
         && status.is_success()
@@ -2941,6 +2951,8 @@ async fn handle(
         read: 0,
         cut: None,
         cutting: cutting.clone(),
+        named_by,
+        names: object.map(|(b, k)| shared.answers.begin(b, k)),
     };
     let body = match cutting {
         Some(c) => cut_short(upstream, c.at).left_stream(),
@@ -3823,6 +3835,9 @@ struct Pending {
     answer: Option<reqlog::AnswerScan>,
     /// The object the request made, once its answer read clean.
     made: Option<MadeOnAnswer>,
+    /// The read that named this one's key, and what this one names.
+    named_by: Option<Arc<named::Answer>>,
+    names: Option<Arc<named::Answer>>,
 }
 
 /// An object a write made, if its 2xx answer does not say it failed.
@@ -3852,6 +3867,9 @@ impl Pending {
         }
         if let Some(a) = &mut self.answer {
             a.feed(piece);
+        }
+        if let Some(n) = &self.names {
+            n.feed(piece);
         }
     }
 
@@ -3910,7 +3928,15 @@ impl Drop for Pending {
                     m.made(&self.log.cfg.made);
                 }
             }
-            self.log.log.push(r);
+            if let Some(id) = self.named_by.take().and_then(|a| a.id()) {
+                r.lists_mut()
+                    .response_headers
+                    .push(Header::new(reqlog::NAMED_HEADER, id.to_string()));
+            }
+            let id = self.log.log.push(r);
+            if let Some(n) = self.names.take() {
+                n.logged(id);
+            }
         }
     }
 }

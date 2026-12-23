@@ -5551,6 +5551,71 @@ fn run_verdict_exits_with_the_change_since_the_run_before() {
     assert_eq!(o.status.code(), Some(64));
 }
 
+/// 43.0: a verdict that rests on the time alone is confirmed: the program
+/// runs again, and one slow run of a busy machine is no change; a program
+/// slow each time is. `--once` judges the one run, as before.
+#[cfg(unix)]
+#[test]
+fn a_verdict_on_the_time_alone_is_confirmed_by_running_again() {
+    let t = tempfile::tempdir().unwrap();
+    demo_run(t.path());
+    std::fs::copy(
+        t.path().join("data/tour/export-fixed.py"),
+        t.path().join("job.py"),
+    )
+    .unwrap();
+    // slow as many times as `slow` has lines
+    let sonde = env!("CARGO_BIN_EXE_sonde");
+    std::fs::write(
+        t.path().join("job.sh"),
+        format!(
+            "echo ran >> ran\n{sonde} demo-job job.py || exit 1\n\
+             if [ -s slow ]; then sed -i.old 1d slow; sleep 4; fi\n"
+        ),
+    )
+    .unwrap();
+    let run = |slow: usize, file: &str, more: &[&str]| {
+        std::fs::write(t.path().join("slow"), "x\n".repeat(slow)).unwrap();
+        std::fs::write(t.path().join("ran"), "").unwrap();
+        let mut args = vec!["run", "--demo", "--verdict", "-o", file];
+        args.extend(more);
+        args.extend(["--", "sh", "job.sh"]);
+        let o = sonde_in(t.path(), t.path(), &args);
+        let ran = std::fs::read_to_string(t.path().join("ran")).unwrap();
+        (o.status.code(), ran.lines().count(), stderr(&o))
+    };
+    let (code, ran, err) = run(0, "a.sonde", &[]);
+    assert_eq!((code, ran), (Some(5), 1), "{err}");
+    // slow the once: run again, and the same
+    let (code, ran, err) = run(1, "b.sonde", &[]);
+    assert_eq!((code, ran), (Some(3), 2), "{err}");
+    assert!(
+        err.contains("only its time says worse: running it again to confirm (--once does not)"),
+        "{err}"
+    );
+    let o = sonde_in(t.path(), t.path(), &["show", "b.sonde", "-f", "json"]);
+    let j: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(j["since"]["verdict"], "same");
+    let again = &j["since"]["change"]["againMs"];
+    assert!(again.is_number(), "{again}");
+    // the runs that confirm are not kept
+    assert!(!t.path().join("trials").exists());
+    // slow each time: worse, said after two more (the run slowed the once
+    // is neither the time to beat nor widens what its runs vary by)
+    let (code, ran, err) = run(3, "c.sonde", &[]);
+    assert_eq!((code, ran), (Some(1), 3), "{err}");
+    assert!(err.contains("running it a last time to confirm"), "{err}");
+    // one run alone
+    let (code, ran, err) = run(1, "d.sonde", &["--since", "a.sonde", "--once"]);
+    assert_eq!((code, ran), (Some(1), 1), "{err}");
+    let o = sonde_in(
+        t.path(),
+        t.path(),
+        &["run", "--demo", "--once", "--", "true"],
+    );
+    assert_eq!(o.status.code(), Some(64), "--once is of --verdict");
+}
+
 /// The pull request's comment carries the report's link at its head, each
 /// finding the change brought with its fix and the command that sees it
 /// work (its verdict the exit), folded; a run better than its baseline is

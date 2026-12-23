@@ -41,6 +41,10 @@ pub struct Entry {
     /// (`probes::relies::Relied`, each).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relies: Option<Value>,
+    /// How long the program took run once more to confirm what its time
+    /// said ([`crate::fixloop::on_time_alone`]), in ms, as runs are compared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again_ms: Option<f64>,
 }
 
 /// What the index keeps of the folder, each by its key.
@@ -79,6 +83,8 @@ pub enum Change {
     Title(Option<String>),
     /// A replay's reliances and their verdicts.
     Relies(Value),
+    /// The time of the run made again to confirm this one's.
+    Again(f64),
     /// The run is gone: nothing of it is kept.
     Gone,
     /// A program's baseline run; none: no baseline.
@@ -156,6 +162,7 @@ fn apply(index: &mut Index, name: &str, change: Change) {
         Change::NoTrials => e.trials = None,
         Change::Title(t) => e.title = t.filter(|t| !t.trim().is_empty()),
         Change::Relies(v) => e.relies = Some(v),
+        Change::Again(ms) => e.again_ms = Some(ms),
         _ => {}
     }
     if *e == Entry::default() {

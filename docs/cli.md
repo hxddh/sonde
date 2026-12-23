@@ -59,7 +59,8 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 | `-e E` | The endpoint (default: `--url`, or the only one configured). |
 | `--demo` | `-e demo`: no account, no secrets (a first run, a CI check of requests and findings). No command: [the tour](#the-tour). |
 | `-o FILE` | The run's file (default `runs/<time>-<name>.sonde`). A file there is refused (64) unless `--force`; a program that failed writes over none: its run goes beside it, said. |
-| `--verdict` | Exit with the [verdict](#the-verdict), not the command's status. |
+| `--verdict` | Exit with the [verdict](#the-verdict), not the command's status. Where the time alone says it, the command runs again, twice at most. |
+| `--once` | With `--verdict`: one run, whatever it says. |
 | `--since RUN` | The run this one is compared with (a run's file, or a name in the runs folder): default the program's newest run before it in the same folder ([counts](#the-fix-loop)). `show`'s `verify` names it. Not with `--trial` or `--listen` (64). |
 | `--policy allow\|no-delete\|read-only` | What the program may do ([which applies](recording.md#what-a-recorded-program-may-do)). |
 | `--tls` | Also serve TLS, with a certificate the program is told to trust (`[record] tls`). |
@@ -100,6 +101,12 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 | 3 | `same` | neither (`obs.pool` new or fixed is neither: the time says whether a larger pool worked) |
 | 5 | `unclear` | a first run; another program's run named; the command or workload changed; nothing recorded; the time past the noise but not clearly ([how](#time-and-noise)). The next line says why. |
 | 6 | | the program failed: `verdict: none, the program failed (exit N); sonde exits 6`; its status is `run.exitCode` |
+
+**Said by the time alone, it is confirmed first** (43.0): the command runs again as it ran, on the same store with the
+same policy, and is judged by the nearer of its times; still so, once more. A machine busy for a moment is no change,
+a program slower each time is. Those runs are not kept; `show` says their time (`run again 505 ms`, `againMs`). Not
+after 5 minutes of a program, nor when it did other work the second time (said); `--once` does not, for a command that
+must run once. How often a verdict is still wrong: [accuracy](accuracy.md#a-program-that-did-not-change).
 
 A finding's count moving while the run's requests do not (more polls in as many requests) moves no verdict. The noise
 is the program's [band](#time-and-noise); on its second run, the room `check` allows one run (`sonde.toml`'s

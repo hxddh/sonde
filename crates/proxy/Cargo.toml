@@ -23,6 +23,7 @@ base64.workspace = true
 tokio = { workspace = true, features = ["net"] }
 futures.workspace = true
 bytes.workspace = true
+memchr = "2"
 reqwest.workspace = true
 http.workspace = true
 percent-encoding.workspace = true

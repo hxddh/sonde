@@ -62,9 +62,9 @@ runs `sonde --version` in `debian:bookworm-slim`.
 
 | Run | `ci.yml` jobs | `build.yml` builds |
 |---|---|---|
-| Pull request, Dependabot's too (a newer push cancels it) | the decisive jobs (`decisive.needs` in `ci.yml`) but the macOS and Windows unit tests | Linux x86_64 (glibc, musl, desktop) |
+| Pull request, Dependabot's too (a newer push cancels it) | the decisive jobs (`decisive.needs` in `ci.yml`) but the macOS and Windows unit tests, `timed` and `ui-perf` | Linux x86_64 (glibc, musl, desktop) |
 | Push to `main` | every decisive job, and Linux's tour (`shots`, `shots-report`) | everything a release ships |
-| Actions › CI › Run workflow | the same, and what informs: every platform's tour and UI tests, `timed`, `ui-perf`, `advisories`, `java` (Maven Central), `minio` | everything a release ships |
+| Actions › CI › Run workflow | the same, and what informs: every platform's tour and UI tests, `advisories`, `java` (Maven Central), `minio` | everything a release ships |
 | Nightly | as by hand; its decisive `build` is a pull request's, and the rest a release ships is built in `build-rest` (`build (nightly)`), which informs: a macOS runner GitHub cannot give is not a red | everything a release ships |
 
 The nightly is rerun once, by `ci-rerun.yml`, when its first attempt is red only because GitHub gave a macOS job

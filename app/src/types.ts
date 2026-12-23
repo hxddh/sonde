@@ -1025,6 +1025,8 @@ export interface HeldBy {
 export interface RunChange {
   requests: [number, number];
   wallMs: [number, number];
+  /** The later run's time run again to confirm it, where it was (`run --verdict`). */
+  againMs?: number;
   waitingMs: [number, number];
   errors: [number, number];
   cost: [number, number];

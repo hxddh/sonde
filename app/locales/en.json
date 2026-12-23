@@ -954,6 +954,7 @@
  "compare.waiting": "Waiting on the store",
  "compare.cost": "Request cost",
  "compare.figures": "%{requests} requests, %{took}",
+ "compare.again": "%{took} (run again: %{again})",
  "compare.costStores": "Request cost: %{a} on %{x} → %{b} on %{y}, each at its store's prices",
  "scenario.cut-body": "A download stops half way",
  "scenario.lost-race": "A conditional write loses its race",

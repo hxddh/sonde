@@ -155,7 +155,7 @@ shared 4 vCPU VM (load 3–6, other builds running), the same binaries alternate
 ## Headless UI
 
 `nsh test --trace` (`scripts/ui-tests.sh perf`), debug host: Browse › demo-large, flat, load all 100 000 rows, scroll
-the table 500 frames down and back, in a 960 × 640 window. CI's nightly `ui-perf` runs it.
+the table 500 frames down and back, in a 960 × 640 window. CI's `ui-perf` runs it on main's pushes, and holds a release.
 
 | Measure | sonde 0.1.0 (terminal host, gone in 29.0) | 32.0, Native Shell `v0.7.0` (three runs) |
 | --- | --- | --- |

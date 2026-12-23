@@ -81,6 +81,11 @@ pub struct RunArgs {
     /// program failed.
     #[arg(long, conflicts_with_all = ["trial", "listen"])]
     verdict: bool,
+    /// With --verdict: judge this run alone. Where only its time says
+    /// better, worse or unclear, sonde runs the command again, twice at
+    /// most, and judges by the nearest of the times: not with this.
+    #[arg(long, requires = "verdict")]
+    once: bool,
     /// The run this one is compared with (its verdict, `since`): a run's
     /// file, or a name in the runs folder. Default: the program's newest run
     /// before it, recorded in the same folder. `show`'s `verify` names the
@@ -389,6 +394,8 @@ pub(super) struct Ran {
     verdict: Option<sonde_analysis::fixloop::Verdict>,
     /// Why the verdict is unclear, when its findings and its time disagree.
     unclear: Option<String>,
+    /// What it says rests on the time alone: worth running again.
+    on_time: bool,
     /// Requests not written (a full disk): the run is not whole.
     lost: u64,
 }
@@ -536,7 +543,8 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     let ctx = RunCtx {
         trying,
         name,
-        input: (trying && !std::io::stdin().is_terminal()).then(Default::default),
+        input: ((trying || a.verdict && !a.once) && !std::io::stdin().is_terminal())
+            .then(Default::default),
         stop: Stop::listen(),
         rec: Recording {
             tls: rec.tls || project.file.record.tls,
@@ -550,8 +558,11 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         .then(|| sonde_core::demo::builtin_server().map(|d| d.snapshot()))
         .transpose()
         .map_err(|e| anyhow::anyhow!(e))?;
-    let clean = run_once(s, a, None, &ctx).await?;
+    let mut clean = run_once(s, a, None, &ctx).await?;
     let (file, code) = (clean.file.clone(), clean.code);
+    if a.verdict && !a.once && clean.on_time && code == 0 && clean.signal.is_none() {
+        confirm(s, a, &ctx, &mut clean).await?;
+    }
     if !trying {
         // the program's own failure first: no verdict is read of it, and
         // `--verdict` says so with a code of its own (36.0: the program's
@@ -664,6 +675,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             place: None,
             crash: None,
             limit: None,
+            again: false,
         };
         let ran = run_once(s, a, Some(&under), &ctx).await?;
         if let Some(signal) = ran.signal {
@@ -773,6 +785,155 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     Ok(if broke > 0 { 1 } else { 0 })
 }
 
+/// The longest a program may have taken to be run again for its verdict:
+/// a job of an hour is its author's to run again.
+const AGAIN_WITHIN_MS: f64 = 5.0 * 60.0 * 1000.0;
+
+/// How often a program is run again at most.
+const AGAIN: usize = 2;
+
+/// Runs the program again while the verdict of the run `was` rests on its
+/// time alone, twice at most, and judges by the nearest of the times
+/// ([`sonde_analysis::fixloop::time_gap`]): a machine busy for a moment
+/// makes one run slow, seldom the next two. Those runs are not kept, the
+/// time is, beside the run it confirms.
+async fn confirm(s: &Arc<Sonde>, a: &RunArgs, ctx: &RunCtx, was: &mut Ran) -> anyhow::Result<()> {
+    use sonde_analysis::fixloop::Verdict;
+    if was.wall_ms > AGAIN_WITHIN_MS {
+        eprintln!(
+            "the verdict rests on one run's time; not run again to confirm it: it took {}",
+            sonde_fmt::duration(was.wall_ms)
+        );
+        return Ok(());
+    }
+    let mut run = RunFile::open_lean(&was.file).map_err(|e| anyhow::anyhow!(e))?;
+    run.header.incomplete = false;
+    let prices = request_prices_for(s, &run.header.endpoint);
+    let analysis = sonde_analysis::view::Analysis::of(&run, &prices);
+    let named = a.since.as_ref().map(|f| super::runs::resolve(s, f));
+    let since = || {
+        super::fixloop::since_named(
+            s,
+            &was.file,
+            &run.header,
+            &run.records,
+            &analysis,
+            named.as_deref(),
+        )
+    };
+    let mut now = since();
+    for n in 0..AGAIN {
+        eprintln!(
+            "{}: running it {} to confirm{}",
+            match sonde_analysis::fixloop::verdict(now.as_ref()) {
+                Verdict::Worse => "only its time says worse",
+                Verdict::Better => "only its time says better",
+                _ => "only its time moved, not clearly",
+            },
+            if n == 0 { "again" } else { "a last time" },
+            if n == 0 { " (--once does not)" } else { "" },
+        );
+        let ms = match again(s, a, ctx, was, run.records.len()).await? {
+            Second::Took(ms) => ms,
+            Second::Other(why) => {
+                eprintln!("not confirmed: run again, {why}");
+                break;
+            }
+            Second::Stopped(signal) => {
+                was.signal = Some(signal);
+                return Ok(());
+            }
+        };
+        let change = now.as_ref().and_then(|s| s.change.as_ref());
+        let ms = change.map_or(ms, |c| sonde_analysis::fixloop::nearer(c, ms));
+        sonde_analysis::index::set(&was.file, sonde_analysis::index::Change::Again(ms));
+        now = since();
+        if let Some(c) = now.as_ref().and_then(|s| s.change.as_ref()) {
+            eprintln!("{}", super::fixloop::time_moved(c));
+        }
+        if !now
+            .as_ref()
+            .is_some_and(sonde_analysis::fixloop::on_time_alone)
+        {
+            break;
+        }
+    }
+    was.verdict = Some(sonde_analysis::fixloop::verdict(now.as_ref()));
+    was.unclear = now.as_ref().and_then(sonde_analysis::fixloop::unclear_why);
+    Ok(())
+}
+
+/// How a run made again ended: its time, as runs are compared; or why it
+/// says nothing of the first's; or the signal that stopped sonde.
+enum Second {
+    Took(f64),
+    Other(String),
+    Stopped(i32),
+}
+
+/// The program of the run `was`, of `requests` requests, once more: its run
+/// is read and let go.
+async fn again(
+    s: &Arc<Sonde>,
+    a: &RunArgs,
+    ctx: &RunCtx,
+    was: &Ran,
+    requests: usize,
+) -> anyhow::Result<Second> {
+    let dir = sonde_analysis::trial::folder_for(&was.file);
+    std::fs::create_dir_all(&dir)?;
+    let stem = was.file.file_stem().unwrap_or_default().to_string_lossy();
+    let under = Under {
+        scenario: sonde_proxy::fault::Scenario {
+            name: "again".into(),
+            about: String::new(),
+            rules: Vec::new(),
+        },
+        of: was
+            .file
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        path: sonde_analysis::run::fresh_path(&dir, &format!("{stem}.again")),
+        place: Some(sonde_analysis::trial_plan::CLEAN.into()),
+        crash: None,
+        // (ten times as long as it took: hung, not slow)
+        limit: Some(std::time::Duration::from_secs_f64(
+            (was.wall_ms / 100.0).max(60.0),
+        )),
+        again: true,
+    };
+    let ran = run_once(s, a, Some(&under), ctx).await;
+    let read = RunFile::open_lean(&under.path);
+    let _ = std::fs::remove_file(&under.path);
+    let _ = std::fs::remove_dir(&dir);
+    let (ran, run) = (ran?, read.map_err(|e| anyhow::anyhow!(e))?);
+    if let Some(signal) = ran.signal {
+        return Ok(Second::Stopped(signal));
+    }
+    if ran.stopped {
+        return Ok(Second::Other("it did not end in ten times its time".into()));
+    }
+    if ran.code != 0 {
+        return Ok(Second::Other(format!("it exited {}", ran.code)));
+    }
+    // (a program that did its work the first time does none the second: its
+    // time is not that run's)
+    let sent = run.records.len();
+    if sonde_analysis::fixloop::another_run(requests, sent) {
+        return Ok(Second::Other(format!(
+            "it sent {sent} requests, not {requests}"
+        )));
+    }
+    Ok(
+        match sonde_analysis::run::compared_ms(&run.header, &run.records) {
+            Some(ms) => Second::Took(ms),
+            None => Second::Other("its time is not known".into()),
+        },
+    )
+}
+
 /// How `sonde run` runs a program for the trials of the data.
 struct Tried<'a> {
     s: &'a Arc<Sonde>,
@@ -799,6 +960,7 @@ impl data_trial::Host for Tried<'_> {
             place: Some(once.place),
             crash: once.crash,
             limit: Some(once.limit),
+            again: false,
         };
         let ran = run_once(self.s, self.a, Some(&under), self.ctx).await?;
         Ok(data_trial::Ended {
@@ -1258,6 +1420,7 @@ pub(super) async fn run_once(
     let lost = started.writer.lost();
     let mut verdict = None;
     let mut unclear = None;
+    let mut on_time = false;
     if under.is_none() {
         // read before it is put in its place: this run's, whatever another does
         let mut run = RunFile::open_lean(&started.path).map_err(|e| anyhow::anyhow!(e))?;
@@ -1349,6 +1512,9 @@ pub(super) async fn run_once(
             })
             .flatten();
         verdict = Some(sonde_analysis::fixloop::verdict(since.as_ref()));
+        on_time = since
+            .as_ref()
+            .is_some_and(sonde_analysis::fixloop::on_time_alone);
         // or why there is nothing to tell it against (36.0)
         unclear = since
             .as_ref()
@@ -1431,6 +1597,7 @@ pub(super) async fn run_once(
         stopped,
         verdict,
         unclear,
+        on_time,
     })
 }
 

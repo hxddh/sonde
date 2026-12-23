@@ -60,7 +60,7 @@ is "a running one is waited for, through an API that fails once" \
   "$(waits "5 queued null" - "5 in_progress null" "in_progress lint" "!" "5 completed success")" "0 6 5"
 # red only where jobs inform: taken, and what they said is said
 told="success lint;success ui (linux, desktop);failure shots (linux);failure shots (macos, 1);cancelled shots (windows, 2)"
-told+=";failure advisories;failure ui (windows);failure timed;skipped ui-perf;success build / macos-aarch64;success decisive"
+told+=";failure advisories;failure ui (windows);failure java (nightly);skipped minio (nightly);success build / macos-aarch64;success decisive"
 is "a run red only in informational jobs is taken" "$(waits "5 completed failure" "$told")" "0 2 5"
 is "it says each, as not holding it" "$(grep -c 'title=Informational job::.*: \(failure\|cancelled\) (it does not hold a release)' "$t/said")" 6
 early="success lint;success unit (macos-26);success decisive;in_progress ui (windows);queued shots (linux);failure java (nightly)"
@@ -139,11 +139,11 @@ for key, job in jobs.items():
         if key not in pats and hit:
             bad.append(f"{key} informs, and its run {n!r} reads as decisive {hit} (give it another name)")
 want = {"lint": "lint", "unit (ubuntu-24.04)": "unit", "unit (macos-26)": "unit-desktops", "build / linux-x86_64": "build",
-        "ui (linux, desktop)": "ui", "ui (linux, screens run)": "ui", "ui (linux, layout viewer)": "ui", "integration (ceph ceph21 rustfs)": "integration", "viewer": "viewer", "decisive": "decisive"}
+        "timed": "timed", "ui-perf": "ui-perf", "ui (linux, desktop)": "ui", "ui (linux, screens run)": "ui", "ui (linux, layout viewer)": "ui", "integration (ceph ceph21 rustfs)": "integration", "viewer": "viewer", "decisive": "decisive"}
 for n, k in want.items():
     if k not in match(n):
         bad.append(f"{n!r} does not read as decisive {k}")
-for n in ["ui (macos)", "ui (windows)", "shots (linux)", "timed", "ui-perf", "advisories", "java (nightly)", "minio (nightly)", "shots (macos)", "build (nightly) / macos-app"]:
+for n in ["ui (macos)", "ui (windows)", "shots (linux)", "advisories", "java (nightly)", "minio (nightly)", "shots (macos)", "build (nightly) / macos-app"]:
     if match(n):
         bad.append(f"{n!r} reads as decisive {match(n)}")
 print("\n".join(bad) or "ok")

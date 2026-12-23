@@ -1309,8 +1309,12 @@ posix("a run opened from a file starts nothing until its command, shown whole, i
   await app.press("id:external-run-start");
   await app.waitFor("id:external-run", { state: "gone", timeout: 5000 });
   await app.waitUntil(() => runs() === before + 1, { timeout: 30000 });
-  await runView(app);
   const newest = api.runs.list().find((r) => r.path !== path && (r.command ?? "").startsWith(command.split(" ")[0]))!.path;
+  // (listed as it starts, before the app has opened it: until it has ended, Run again is the old run's still, and a
+  // press only says that a program is at work)
+  const { lastRun, running } = await import("../src/run");
+  await app.waitUntil(() => running() === null && lastRun()?.path === newest, { timeout: 30000 });
+  await runView(app);
   expect((await api.runs.view(newest)).external ?? false).toBe(false);
   expect(api.runs.trialPlan(newest).external).toBe(false);
   await app.waitFor("id:run-again", { timeout: 10000 });

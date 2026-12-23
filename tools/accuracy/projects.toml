@@ -1,0 +1,80 @@
+# What is true of each job of projects.py, as cases.toml says of its own: written from what the project documents of the
+# call, and from the table or the files read back with the project after two runs of it. Nothing here is a defect of
+# those projects: a job that appends, started again, appends again.
+
+# three commits; run again, the rows are there twice
+[delta-append]
+finds = []
+trial = { crash = "degraded", two-copies = "degraded" }
+
+# run again, a commit more, of the same rows: right for an overwrite (`[data] may-repeat` says so)
+[delta-overwrite]
+finds = []
+trial = { crash = "degraded", two-copies = "degraded" }
+
+# the catalog is a database: what a killed run wrote it never names, so the run after it is the first; two copies both
+# commit, and the rows are there twice
+[iceberg-append]
+finds = ["~obs.small"]
+trial = { crash = "survived", two-copies = "degraded" }
+
+[iceberg-overwrite]
+finds = ["~obs.small"]
+trial = { crash = "survived", two-copies = "survived" }
+
+[lance-overwrite]
+finds = []
+trial = { crash = "degraded", two-copies = "degraded" }
+
+# the data is whole, and its log of loads has one more
+[dlt-replace]
+finds = []
+trial = { crash = "degraded", two-copies = "degraded" }
+
+[dlt-append]
+finds = []
+trial = { crash = "degraded", two-copies = "degraded" }
+
+[duckdb-one-file]
+finds = []
+trial = { crash = "survived", two-copies = "survived" }
+
+# each partition's file has one name: written over
+[duckdb-partitions-overwritten]
+finds = []
+trial = { crash = "survived", two-copies = "survived" }
+
+# each file named by a UUID: run again, there twice
+[duckdb-partitions-appended]
+finds = []
+trial = { crash = "degraded", two-copies = "degraded" }
+
+[polars-one-file]
+finds = []
+trial = { crash = "survived", two-copies = "survived" }
+
+[pandas-one-file]
+finds = []
+trial = { crash = "survived", two-copies = "survived" }
+
+# its default refuses a folder with files in it: after a kill half-way, every later run fails, the partitions not all
+# there. Two copies: one gives way
+[arrow-dataset-as-it-comes]
+finds = ["obs.markers", "~obs.small"]
+trial = { crash = "broke", two-copies = "survived" }
+
+[arrow-dataset-overwritten]
+finds = ["obs.markers", "~obs.small"]
+trial = { crash = "survived", two-copies = "survived" }
+
+[arrow-partitions-replaced]
+finds = ["obs.markers", "~obs.small"]
+trial = { crash = "survived", two-copies = "survived" }
+
+[zarr-array-made-again]
+finds = []
+trial = { crash = "survived", two-copies = "survived" }
+
+[smart-open-lines]
+finds = []
+trial = { crash = "survived", two-copies = "survived" }
