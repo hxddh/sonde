@@ -1,7 +1,8 @@
 //! The trials of the data (`sonde run --trial=crash,two-copies`): what the
 //! program leaves in the store when it is killed just after a write and run
 //! again, and when two of it run at once, held against what it leaves run
-//! once ([`sonde_analysis::data`]).
+//! once ([`crate::data`]). The one course of them for `sonde run --trial` and
+//! the app's Try under faults: each says how it runs its program ([`Host`]).
 //!
 //! Every run starts from the same place: the demo store put back as it was,
 //! or, on a store of the user's, a place no run had before (`{trial}` and
@@ -9,26 +10,76 @@
 //! own is not tried there: the crash of one run would be the start of the
 //! next. Only objects whose key has such a name are removed after.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
 use reqlog::Record;
-use sonde_analysis::data::{self, Baseline, Data, Point, Rules, State, Wrong};
-use sonde_analysis::run::RunFile;
-use sonde_analysis::trial::Trying;
-use sonde_analysis::trial_plan::Place;
-use sonde_core::Sonde;
-use sonde_core::demo::Snapshot;
 use sonde_proxy::crash::Crash;
 use sonde_proxy::fault::{COPIES, COPIES_HOLD_MS, CRASH, Effect, Scenario, data_scenario};
 
-use super::record::Under;
-use super::run::{Ran, RunArgs, RunCtx, run_once};
+use crate::data::{self, Baseline, Data, Point, Rules, State, Wrong};
+use crate::phrase::{Phrase, p};
+use crate::run::RunFile;
+use crate::trial::{Trial, Trying};
+use crate::trial_plan::Place;
 
-pub(super) const NAMES: &[&str] = &[CRASH, COPIES];
+/// How long the requests on their way at the write a crash is at are waited
+/// for before the program is ended.
+pub const CRASH_PATIENCE: Duration = Duration::from_secs(5);
+
+/// One run of the program, as [`Host::run`] is asked for it.
+pub struct Once {
+    /// The run's file.
+    pub path: PathBuf,
+    pub scenario: Scenario,
+    /// `{trial}` and SONDE_TRIAL in it.
+    pub place: String,
+    /// The write its program is ended at.
+    pub crash: Option<Arc<Crash>>,
+    /// The longest its program may run.
+    pub limit: Duration,
+}
+
+/// A run ended.
+pub struct Ended {
+    pub file: PathBuf,
+    pub code: i32,
+    /// It ran past its limit and was ended.
+    pub over: bool,
+    /// The trial was stopped while it ran: half a run.
+    pub cut: bool,
+}
+
+/// What tries a program: how it runs it, is stopped, and says what it finds.
+#[allow(async_fn_in_trait)]
+pub trait Host {
+    type Error;
+    fn error(&self, text: String) -> Self::Error;
+    /// Runs the program once, recorded: two at a time for two copies.
+    async fn run(&self, once: Once) -> Result<Ended, Self::Error>;
+    /// Puts the store back as it was before the clean run, where it can be
+    /// (the demo's).
+    fn restore(&self);
+    /// Whether the trial was asked to stop.
+    fn stopped(&self) -> bool;
+    /// Waits until it is.
+    async fn stop(&self);
+    /// Waits until it is asked once more, while what the runs left is removed.
+    async fn stop_again(&self);
+    /// What will run, before it does.
+    fn plans(&self, _text: &str) {}
+    /// What the person who asked should know, no verdict.
+    fn say(&self, note: Phrase);
+    /// A trial begins.
+    fn begins(&self, _scenario: &Scenario) {}
+    /// A verdict, as it comes.
+    fn judged(&self, trial: &Trial);
+}
+
+pub const NAMES: &[&str] = &[CRASH, COPIES];
 
 /// About how long the tries of a crash may take together, unless their
 /// count is asked for.
@@ -36,7 +87,7 @@ const TRIES_MS: f64 = 60_000.0;
 
 /// The trials of the data asked for by name.
 #[derive(Debug, Default, Clone)]
-pub(super) struct Asked {
+pub struct Asked {
     crash: bool,
     /// `crash:20`: how many writes to try.
     tries: Option<usize>,
@@ -46,7 +97,7 @@ pub(super) struct Asked {
 impl Asked {
     /// Takes `name` when it is one of these (and no scenario of the
     /// project's own).
-    pub(super) fn named(&mut self, name: &str, project: &[Scenario]) -> anyhow::Result<bool> {
+    pub fn named(&mut self, name: &str, project: &[Scenario]) -> Result<bool, String> {
         if project.iter().any(|s| s.name == name) {
             return Ok(false);
         }
@@ -64,10 +115,10 @@ impl Asked {
                         .ok()
                         .filter(|n| (1..=data::TRIES_MAX).contains(n))
                         .ok_or_else(|| {
-                            super::usage(format!(
-                                "--trial={name}: the writes to try a crash after are a count from 1 to {}",
+                            format!(
+                                "{name}: the writes to try a crash after are a count from 1 to {}",
                                 data::TRIES_MAX
-                            ))
+                            )
                         })?,
                 );
             }
@@ -82,10 +133,12 @@ impl Asked {
 }
 
 /// What of the data is tried.
-#[derive(Debug, Default)]
-pub(super) struct Plan {
+#[derive(Debug, Clone, Default)]
+pub struct Plan {
     /// Only this was asked for: no fault is tried.
-    pub(super) alone: bool,
+    pub alone: bool,
+    /// Why some of it is not tried.
+    pub notes: Vec<Phrase>,
     /// The writes a crash is tried after.
     crash: Option<Vec<Point>>,
     writes: usize,
@@ -95,8 +148,28 @@ pub(super) struct Plan {
     own: bool,
 }
 
+/// A trial of the data was asked for by name, and the runs have no place each.
+#[derive(Debug)]
+pub struct NoPlace;
+
+impl NoPlace {
+    pub const WHAT: &str = "a crash or two copies are tried only where each run has a place of its own: what one left would be the start of the next";
+    pub const HOW: &str = "put {trial} in the command (-- python etl.py s3://scratch/etl-{trial}/), or SONDE_TRIAL in every key the program writes";
+}
+
+impl Plan {
+    /// The trials it holds, as the scenarios are named.
+    pub fn scenarios(&self) -> Vec<Scenario> {
+        [(self.crash.is_some(), CRASH), (self.copies, COPIES)]
+            .into_iter()
+            .filter(|(on, _)| *on)
+            .filter_map(|(_, name)| data_scenario(name))
+            .collect()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(super) fn plan(
+pub fn plan(
     asked: &Asked,
     no_fault_asked: bool,
     rules: &Rules,
@@ -105,7 +178,7 @@ pub(super) fn plan(
     wall_ms: f64,
     place: Place,
     demo: bool,
-) -> anyhow::Result<Plan> {
+) -> Result<Plan, NoPlace> {
     let alone = asked.any() && no_fault_asked;
     let mut out = Plan {
         alone,
@@ -128,29 +201,23 @@ pub(super) fn plan(
     let (points, writes) = data::points(clean, most);
     if writes == 0 {
         if asked.any() {
-            eprintln!("\nThe data is not tried: the program changed no object.");
+            out.notes.push(p("trial.note.changedNothing", &[]));
         }
         return Ok(out);
     }
     if place == Place::Shared && !demo {
-        const HOW: &str = "put {trial} in the command (-- python etl.py s3://scratch/etl-{trial}/), or SONDE_TRIAL in every key the program writes";
         if asked.any() {
-            return Err(super::usage_hint(
-                "a crash or two copies are tried only where each run has a place of its own: what one left would be the start of the next",
-                HOW,
-            ));
+            return Err(NoPlace);
         }
-        eprintln!(
-            "note: what a crash or two copies do to the data is not tried without a place for each run."
-        );
+        out.notes.push(p("trial.note.noPlace", &[]));
         return Ok(out);
     }
     // (a container outlives its `docker run` killed: no crash of it)
     if crash && sonde_proxy::container::with_settings(command, &[], &[]).is_some() {
-        eprintln!(
-            "note: a crash is not tried: ending `{}` does not end its container.",
-            command[0]
-        );
+        out.notes.push(p(
+            "trial.note.container",
+            &[("program", command[0].clone())],
+        ));
         crash = false;
     }
     out.crash = crash.then_some(points);
@@ -162,7 +229,7 @@ pub(super) fn plan(
 /// One try of a crash, before it is judged.
 struct Try {
     point: Point,
-    after: Option<sonde_analysis::trial::Where>,
+    after: Option<crate::trial::Where>,
     left: State,
     exit: i32,
     endless: bool,
@@ -191,13 +258,9 @@ fn half_way(writes: usize, clean: &RunFile) -> usize {
     (writes.min(50) / 2).saturating_sub(sooner).max(1)
 }
 
-struct Runs<'a> {
-    s: &'a Arc<Sonde>,
-    a: &'a RunArgs,
-    ctx: &'a RunCtx,
-    before: Option<&'a Snapshot>,
-    of: String,
-    file: PathBuf,
+struct Runs<'a, H: Host> {
+    host: &'a H,
+    of: PathBuf,
     client: s3raw::S3Client,
     /// Four letters no trial before had, in every place's name.
     stamp: String,
@@ -226,16 +289,9 @@ fn stamp() -> String {
         .collect()
 }
 
-impl Runs<'_> {
+impl<H: Host> Runs<'_, H> {
     fn name(&self, of: &str) -> String {
         format!("{of}-{}", self.stamp)
-    }
-
-    /// The start every run has.
-    fn restore(&self) {
-        if let (Some(b), Ok(d)) = (self.before, sonde_core::demo::builtin_server()) {
-            d.restore(b);
-        }
     }
 
     /// Runs the program in the place `place`, its run kept as `<run>.<file>`.
@@ -245,26 +301,22 @@ impl Runs<'_> {
         file: &str,
         place: &str,
         crash: Option<Arc<Crash>>,
-    ) -> anyhow::Result<(Ran, Vec<Record>)> {
-        let stem = sonde_analysis::trial::run_stem(
-            &self.file,
+    ) -> Result<(Ended, Vec<Record>), H::Error> {
+        let stem = crate::trial::run_stem(
+            &self.of,
             &Scenario {
                 name: file.into(),
                 ..scenario.clone()
             },
         );
-        let under = Under {
-            path: sonde_analysis::run::fresh_path(
-                &sonde_analysis::trial::folder_for(&self.file),
-                &stem,
-            ),
-            of: self.of.clone(),
+        let once = Once {
+            path: crate::run::fresh_path(&crate::trial::folder_for(&self.of), &stem),
             scenario: scenario.clone(),
-            place: Some(place.into()),
+            place: place.into(),
             crash,
-            limit: Some(self.limit),
+            limit: self.limit,
         };
-        let ran = run_once(self.s, self.a, Some(&under), self.ctx).await?;
+        let ran = self.host.run(once).await?;
         let run = RunFile::open(&ran.file);
         if let Ok(run) = &run {
             let writes = run
@@ -276,12 +328,12 @@ impl Runs<'_> {
                 .unwrap()
                 .push((place.into(), writes.cloned().collect()));
         }
-        if ran.signal.is_some() {
+        if ran.cut {
             // half a run says nothing of the program
             let _ = std::fs::remove_file(&ran.file);
             return Ok((ran, Vec::new()));
         }
-        Ok((ran, run.map_err(|e| anyhow::anyhow!(e))?.records))
+        Ok((ran, run.map_err(|e| self.host.error(e))?.records))
     }
 
     /// What `records` left in `place`: the store asked where they do not say
@@ -293,13 +345,14 @@ impl Runs<'_> {
         records: &[Record],
         base: Option<&Baseline>,
     ) -> Option<State> {
-        let mut stop = self.ctx.stop.clone();
-        if stop.signal().is_some() {
+        if self.host.stopped() {
             return None;
         }
-        tokio::select! {
-            s = self.read(place, records, base) => Some(s),
-            _ = stop.asked() => None,
+        let read = std::pin::pin!(self.read(place, records, base));
+        let stop = std::pin::pin!(self.host.stop());
+        match futures::future::select(read, stop).await {
+            futures::future::Either::Left((s, _)) => Some(s),
+            futures::future::Either::Right(_) => None,
         }
     }
 
@@ -397,21 +450,21 @@ impl Runs<'_> {
                 }
             }
         };
-        let ended = tokio::select! {
-            () = all => true,
-            _ = self.ctx.stop.again() => false,
+        let ended = {
+            let again = std::pin::pin!(self.host.stop_again());
+            let all = std::pin::pin!(all);
+            matches!(
+                futures::future::select(all, again).await,
+                futures::future::Either::Left(_)
+            )
         };
         if !ended {
             let names: Vec<&str> = places.keys().map(String::as_str).collect();
-            eprintln!(
-                "  stopped before all they left was removed: look under {}",
-                names.join(", ")
-            );
+            self.host
+                .say(p("trial.note.stopped", &[("places", names.join(", "))]));
         } else if !stuck.is_empty() {
-            eprintln!(
-                "  the store would not remove all they left: look under {}",
-                stuck.join(", ")
-            );
+            self.host
+                .say(p("trial.note.stuck", &[("places", stuck.join(", "))]));
         }
     }
 
@@ -433,7 +486,7 @@ impl Runs<'_> {
         // each key's uploads begun, less those ended: an upload's id is in no
         // request until its first part, so the store is asked for them
         let mut open: std::collections::BTreeMap<(&str, &str), i64> = Default::default();
-        for r in records.iter().filter(|r| sonde_analysis::left::made(r)) {
+        for r in records.iter().filter(|r| crate::left::made(r)) {
             let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
                 continue;
             };
@@ -471,38 +524,31 @@ impl Runs<'_> {
     }
 }
 
-/// Tries the data as planned, each trial's verdict kept and printed. The
-/// signal sonde was stopped by, and under what.
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn run(
-    s: &Arc<Sonde>,
-    a: &RunArgs,
-    ctx: &RunCtx,
+/// Tries the data as planned, each trial's verdict kept and said. `file` is
+/// the clean run's, `wall_ms` how long its program took, `client` the store
+/// it was recorded on. Under what it was stopped, if it was.
+pub async fn run<H: Host>(
+    host: &H,
     plan: &Plan,
-    clean: &Ran,
-    clean_run: &RunFile,
-    before: Option<&Snapshot>,
+    client: s3raw::S3Client,
+    file: &Path,
+    clean: &RunFile,
+    wall_ms: f64,
     trying: &mut Trying,
-    width: usize,
-) -> anyhow::Result<Option<(i32, String)>> {
+) -> Result<Option<&'static str>, H::Error> {
     if plan.crash.is_none() && !plan.copies {
         return Ok(None);
     }
-    let ep = super::endpoint_to_record(s, ctx.rec.endpoint.as_deref()).await?;
     let runs = Runs {
-        s,
-        a,
-        ctx,
-        before,
-        of: trying.of().to_string(),
-        file: clean.file.clone(),
-        client: s.client(&ep)?,
+        host,
+        of: file.to_path_buf(),
+        client,
         stamp: stamp(),
-        limit: Duration::from_secs_f64((clean.wall_ms / 1000.0 * 10.0).max(60.0)),
+        limit: Duration::from_secs_f64((wall_ms / 1000.0 * 10.0).max(60.0)),
         wrote: Default::default(),
         unread: AtomicUsize::new(0),
     };
-    let done = tried(&runs, plan, clean, clean_run, trying, width).await;
+    let done = tried(&runs, plan, clean, wall_ms, trying).await;
     if plan.own {
         let kept: &[String] = match &done {
             Ok(Tried::Judged(kept)) => kept,
@@ -510,44 +556,38 @@ pub(super) async fn run(
         };
         runs.clear(kept).await;
         if !kept.is_empty() {
-            eprintln!(
-                "  what they left is kept to look at, under {}",
-                kept.join(", ")
-            );
+            host.say(p("trial.note.kept", &[("places", kept.join(", "))]));
         }
     }
     let unread = runs.unread.load(Ordering::Relaxed);
     if unread > 0 && matches!(done, Ok(Tried::Judged(_))) {
-        eprintln!("  not compared: the contents of {unread} that were not read.");
+        host.say(p("trial.note.unread", &[("n", unread.to_string())]));
     }
     Ok(match done? {
-        Tried::Stopped(n, under) => Some((n, under.into())),
+        Tried::Stopped(under) => Some(under),
         Tried::Judged(_) => None,
     })
 }
 
 enum Tried {
-    /// By a signal, under what.
-    Stopped(i32, &'static str),
+    /// Asked to stop, under what.
+    Stopped(&'static str),
     /// The places whose data was wrong.
     Judged(Vec<String>),
 }
 
 /// [`run`], what the runs left still there.
-async fn tried(
-    runs: &Runs<'_>,
+async fn tried<H: Host>(
+    runs: &Runs<'_, H>,
     plan: &Plan,
-    clean: &Ran,
     clean_run: &RunFile,
+    wall_ms: f64,
     trying: &mut Trying,
-    width: usize,
-) -> anyhow::Result<Tried> {
-    use std::io::IsTerminal;
-    let color = std::io::stderr().is_terminal();
-    let stopped = |under| Ok(Tried::Stopped(runs.ctx.stop.signal().unwrap_or(2), under));
+) -> Result<Tried, H::Error> {
+    let stopped = |under| Ok(Tried::Stopped(under));
     let points = plan.crash.as_deref().unwrap_or(&[]);
-    eprintln!(
-        "\nIts data, each time from the same start: {}. {} more runs.",
+    runs.host.plans(&format!(
+        "Its data, each time from the same start: {}. {} more runs.",
         [
             (!points.is_empty()).then(|| format!(
                 "killed after {} write{}, one a time, and run again",
@@ -565,9 +605,14 @@ async fn tried(
         .join("; "),
         // two with nothing done to them say what is the same from run to run
         2 + 2 * points.len() + 4 * usize::from(plan.copies)
-    );
+    ));
     let crash = data_scenario(CRASH).expect("built in");
     let copies = data_scenario(COPIES).expect("built in");
+    runs.host.begins(if plan.crash.is_some() {
+        &crash
+    } else {
+        &copies
+    });
     let quiet = Scenario {
         rules: Vec::new(),
         ..crash.clone()
@@ -578,10 +623,10 @@ async fn tried(
         .map(|n| runs.name(n))
         .chain([runs.name(&format!("{COPIES}-late"))])
         .chain((1..=points.len()).map(|i| runs.name(&format!("{CRASH}-{i}"))))
-        .chain([sonde_analysis::trial_plan::CLEAN.to_string()])
+        .chain([crate::trial_plan::CLEAN.to_string()])
         .collect();
     let mut controls: Vec<State> = Vec::new();
-    let mut untold: Option<String> = None;
+    let mut untold: Option<Phrase> = None;
     for i in 1..=2 {
         match control(runs, &quiet, i, plan.own).await? {
             Control::Stopped => return stopped(CRASH),
@@ -594,24 +639,22 @@ async fn tried(
     }
     let mut base = Baseline::of(&controls, names.clone(), plan.rules.clone());
     if untold.is_none() && base.unknown {
-        untold = Some(
-            "a batch of its deletes is too large to be kept, and what it left is not known".into(),
-        );
+        untold = Some(p("trial.note.batch", &[]));
     }
     if let Some(why) = untold {
-        eprintln!("  not tried: {why}.");
+        runs.host.say(why);
         return Ok(Tried::Judged(Vec::new()));
     }
     let mut tries: Vec<Try> = Vec::new();
     for (i, point) in points.iter().enumerate() {
         let n = i + 1;
         let place = runs.name(&format!("{CRASH}-{n}"));
-        runs.restore();
+        runs.host.restore();
         let at = Arc::new(Crash::new(data::at_point(point.clone(), place.clone())));
         let (ran, mut records) = runs
             .one(&crash, &format!("{CRASH}-{n}"), &place, Some(at.clone()))
             .await?;
-        if ran.signal.is_some() {
+        if ran.cut {
             return stopped(CRASH);
         }
         // it did not make that write this time: nothing was tried
@@ -623,7 +666,7 @@ async fn tried(
         let (ran, again) = runs
             .one(&quiet, &format!("{CRASH}-{n}-again"), &place, None)
             .await?;
-        if ran.signal.is_some() {
+        if ran.cut {
             return stopped(CRASH);
         }
         let requests = again.len();
@@ -636,12 +679,15 @@ async fn tried(
             after,
             left: state,
             exit: ran.code,
-            endless: ran.stopped,
+            endless: ran.over,
             file: ran.file,
             requests,
         });
     }
     let mut both: Vec<Both> = Vec::new();
+    if plan.copies && plan.crash.is_some() {
+        runs.host.begins(&copies);
+    }
     // begun together, then one begun half-way through the other (a schedule
     // that overlaps itself): what one interleaving leaves right by luck,
     // the other does not
@@ -651,7 +697,7 @@ async fn tried(
         .filter(|_| plan.copies)
     {
         let place = runs.name(&name);
-        runs.restore();
+        runs.host.restore();
         let other = format!("{name}-other");
         // (held for another time: two in step read and write the same at
         // each turn)
@@ -661,37 +707,47 @@ async fn tried(
                 ms: COPIES_HOLD_MS * 2 / 3,
             };
         }
-        let begin = Arc::new(tokio::sync::Notify::new());
+        let (tell, begin) = futures::channel::oneshot::channel::<()>();
+        // (told by the write, or by the first copy ended before it)
+        let tell = Arc::new(std::sync::Mutex::new(Some(tell)));
+        let begins = {
+            let tell = tell.clone();
+            move || {
+                if let Some(t) = tell.lock().unwrap().take() {
+                    let _ = t.send(());
+                }
+            }
+        };
         let at = half_way(plan.writes, clean_run);
         let made = std::sync::atomic::AtomicUsize::new(0);
-        let tell = begin.clone();
+        let at_write = begins.clone();
         // (what watches for a crash, watching for that write: none is made)
         let watch = (i == 1).then(|| {
             Arc::new(Crash::new(move |r| {
                 if data::changes(r)
                     && made.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == at
                 {
-                    tell.notify_one();
+                    at_write();
                 }
                 false
             }))
         });
-        let (one, two) = tokio::join!(
+        let (one, two) = futures::join!(
             async {
                 let ran = runs.one(&copies, &name, &place, watch).await;
                 // (it ended sooner: the other begins after it)
-                begin.notify_one();
+                begins();
                 ran
             },
             async {
                 if i == 1 {
-                    begin.notified().await;
+                    let _ = begin.await;
                 }
                 runs.one(&unlike, &other, &place, None).await
             },
         );
         let ((one, mut records), (two, other)) = (one?, two?);
-        if one.signal.or(two.signal).is_some() {
+        if one.cut || two.cut {
             return stopped(COPIES);
         }
         let requests = records.len();
@@ -704,7 +760,7 @@ async fn tried(
             // one that gives way to the other did right
             exit: if two.code == 0 { 0 } else { one.code },
             // (one that waits for ever is not one that gives way)
-            endless: one.stopped || two.stopped,
+            endless: one.over || two.over,
             file: one.file,
             requests,
         });
@@ -734,10 +790,10 @@ async fn tried(
         wrong,
     };
     let requests = clean_run.records.len();
-    let mut keep = |mut t: sonde_analysis::trial::Trial, file: Option<&PathBuf>| {
-        (t.wall_ms, t.clean_wall_ms) = (clean.wall_ms, clean.wall_ms);
+    let mut keep = |mut t: Trial, file: Option<&PathBuf>| {
+        (t.wall_ms, t.clean_wall_ms) = (wall_ms, wall_ms);
         let t = trying.keep(t, file.map(PathBuf::as_path));
-        eprintln!("{}", super::run::trial_line(t, color, width));
+        runs.host.judged(t);
     };
     let mut wrong_places: Vec<String> = Vec::new();
     if plan.crash.is_some() {
@@ -805,28 +861,28 @@ async fn tried(
 enum Control {
     Ran(State),
     Stopped,
-    Not(String),
+    Not(Phrase),
 }
 
 /// A run with nothing done to it, from the same start.
-async fn control(
-    runs: &Runs<'_>,
+async fn control<H: Host>(
+    runs: &Runs<'_, H>,
     quiet: &Scenario,
     i: usize,
     own: bool,
-) -> anyhow::Result<Control> {
+) -> Result<Control, H::Error> {
     let place = runs.name(&format!("clean-{i}"));
-    runs.restore();
+    runs.host.restore();
     let (ran, records) = runs.one(quiet, &format!("clean-{i}"), &place, None).await?;
-    if ran.signal.is_some() {
+    if ran.cut {
         return Ok(Control::Stopped);
     }
     // (no trial of its own: only what it left is read)
     let _ = std::fs::remove_file(&ran.file);
     if ran.code != 0 {
-        return Ok(Control::Not(format!(
-            "run once more with nothing done to it, the program exited {}",
-            ran.code
+        return Ok(Control::Not(p(
+            "trial.note.exited",
+            &[("code", ran.code.to_string())],
         )));
     }
     let Some(state) = runs.left(&place, &records, None).await else {
@@ -838,9 +894,9 @@ async fn control(
             .iter()
             .find(|o| !o.key.contains(&place) && !o.bucket.contains(&place))
     {
-        return Ok(Control::Not(format!(
-            "{}/{} does not name its run's place, and the next run would start from what this one left",
-            o.bucket, o.key
+        return Ok(Control::Not(p(
+            "trial.note.stray",
+            &[("key", format!("{}/{}", o.bucket, o.key))],
         )));
     }
     Ok(Control::Ran(state))
@@ -867,7 +923,7 @@ mod tests {
             assert_eq!(s.len(), 4);
             let key = format!("b/crash-3-{s}/x.json");
             assert_eq!(
-                sonde_analysis::left::trial_names(&key, &[&format!("crash-3-{s}")]),
+                crate::left::trial_names(&key, &[&format!("crash-3-{s}")]),
                 "b/{trial}/x.json"
             );
         }

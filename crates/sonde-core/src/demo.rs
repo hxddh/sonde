@@ -317,6 +317,33 @@ pub struct DemoServer {
 #[derive(Clone)]
 pub struct Snapshot(State);
 
+impl Snapshot {
+    /// As the store was before `since`, as far as it still knows: `keys`
+    /// (bucket, key) without the versions written from then on, and no
+    /// upload begun since.
+    pub fn before<'a>(
+        mut self,
+        since: DateTime<Utc>,
+        keys: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Snapshot {
+        for (bucket, key) in keys {
+            let Some(b) = self.0.buckets.get_mut(bucket) else {
+                continue;
+            };
+            if let Some(versions) = b.objects.get_mut(key) {
+                versions.retain(|v| v.time < since);
+                if versions.is_empty() {
+                    b.objects.remove(key);
+                }
+            }
+        }
+        for b in self.0.buckets.values_mut() {
+            b.uploads.retain(|u| u.initiated < since);
+        }
+        self
+    }
+}
+
 impl DemoServer {
     pub fn snapshot(&self) -> Snapshot {
         Snapshot(self.state.lock().clone())

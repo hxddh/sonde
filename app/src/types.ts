@@ -1160,9 +1160,11 @@ export interface TrialPlan {
   command: string;
   cwd: string | null;
   /** `maxTimes`: the attempts in a row it may be asked to fail (`name:N`), for the two that take a count. */
-  scenarios: { name: string; about: string; maxTimes?: number | null }[];
+  scenarios: { name: string; about: string; maxTimes?: number | null; /** a trial of what is left in the store (`crash`, `two-copies`): sonde's own, beside a project's */ data?: boolean }[];
   /** The scenarios are sonde.toml's own. */
   project: boolean;
+  /** Why a crash or two copies are not tried (absent before 43.0). */
+  notes?: Phrase[];
   /** The run writes, and neither `{trial}` in its command nor `SONDE_TRIAL` in its keys gives each run a place:
    * the runs would write where the clean run wrote. */
   sharesPlace: boolean;
@@ -1180,6 +1182,8 @@ export interface TrialResult {
   path: string;
   trials: Trial[];
   cancelled: boolean;
+  /** What else there is to know of its data: why it was not tried, where what they left is kept. */
+  notes?: Phrase[];
 }
 
 export interface RunView {

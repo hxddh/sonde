@@ -12,6 +12,7 @@
 
 pub mod code;
 pub mod data;
+pub mod data_trial;
 pub mod depth;
 mod detect;
 pub mod engines;

@@ -10,12 +10,12 @@ import { t } from "../i18n";
 import { say } from "../phrases";
 import { scenarioLabel, trialDone } from "../trials";
 import { running } from "../run";
-import { liveTrial, stopTrial, trialNow, trying } from "./trial";
+import { liveTrial, stopTrial, trialNotes, trialNow, trying } from "./trial";
 import { api, asError } from "../native";
 import { copy, offerCommands, report, runsChanged, runsTick } from "../store";
 import type { CodeChange, GitStamp, HeldBy, ProgramHistory, RunPoint, TomlPlan, Trial } from "../types";
 import { Icon } from "./icon";
-import { ModalBody, Actions, Await, Badge, Button, Card, Choice, CONTROL, Disclosure, Empty, ICON, ListRow, Modal, Muted, Notice, PageHeader, POPUP, POPUP_MOTION, Section, SimpleTable, Title, textual, SIZES, TEXT, WIDTH } from "./kit";
+import { ModalBody, Actions, Await, Badge, Button, Card, Choice, CONTROL, Disclosure, Empty, ICON, ListRow, Modal, Muted, Notice, PageHeader, POPUP, POPUP_MOTION, Prose, Section, SimpleTable, Title, textual, SIZES, TEXT, WIDTH } from "./kit";
 import { cost, RunTrend } from "./plots";
 import { programOf, scrubCommand } from "./runview";
 import { Comparison } from "./compare";
@@ -164,6 +164,7 @@ function Trials(props: { trials: Trial[]; onOpen?: (path: string) => void; path:
     return props.trials.map((x) => ({ scenario: x.scenario, trial: x, state: "done", onOpen: props.onOpen && x.run ? () => props.onOpen!(x.run!) : undefined }));
   };
   const going = () => !!live() && live()!.ended === null;
+  const notes = () => (trialNotes()?.path === props.path ? trialNotes()!.notes : []);
   const progress = () => {
     const l = live()!;
     return t("trial.progress", { n: Math.min(trialDone(l.steps) + 1, l.steps.length), of: l.steps.length });
@@ -194,6 +195,10 @@ function Trials(props: { trials: Trial[]; onOpen?: (path: string) => void; path:
       <Card pad="none" testID="trials">
         <Each of={rows()}>{(r, i) => <VerdictLine row={r()} first={i() === 0} testID={`trial-${r().scenario}`} historyID={`trial-history-${r().scenario}`} />}</Each>
       </Card>
+      {/* what the trial said beside them: its data not tried and why, or where what it left is kept */}
+      <Each of={notes()} key={(x) => x.key}>
+        {(x) => <Prose testID="trial-note-said" class={TEXT.bodyQuiet} text={t("trial.note", { text: say([x()], x().key) })} />}
+      </Each>
     </Section>
   );
 }
@@ -622,6 +627,10 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
           )}
         </If>
       </Await>
+      {/* how it stood under faults and what became of its data, before any chart: the first thing to know of it */}
+      <If when={trials()}>
+        <Trials trials={history()?.trials ?? []} path={props.path} onOpen={props.onOpen} onTrials={props.onTrials} />
+      </If>
       {/* what changed: against the run before (or the baseline, or another run), its charts inline */}
       <If when={props.against}>
         {(b) => (
@@ -642,9 +651,6 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
             </Each>
           </Section>
         )}
-      </If>
-      <If when={trials()}>
-        <Trials trials={history()?.trials ?? []} path={props.path} onOpen={props.onOpen} onTrials={props.onTrials} />
       </If>
       {/* the program over its runs: a trend where there are three or more to draw */}
       <If when={history() && history()!.runs.length >= TREND_LEAST ? history() : null}>

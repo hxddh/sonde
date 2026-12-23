@@ -13,7 +13,8 @@ import { running, stop } from "../run";
 import type { Policy } from "./runparts";
 import { report, runsChanged } from "../store";
 import { foldTrial, scenarioAbout, scenarioLabel, type TrialStep, trialSteps } from "../trials";
-import type { Confirmed, TrialPlan } from "../types";
+import { say } from "../phrases";
+import type { Confirmed, Phrase, TrialPlan } from "../types";
 import { Actions, Button, Card, Check, Labeled, Loading, Modal, ModalBody, Muted, Notice, Options, Path, Prose, Row, Title, TEXT } from "./kit";
 import { ExactCommand } from "./external";
 import { exactText } from "./runview";
@@ -21,6 +22,9 @@ import { exactText } from "./runview";
 /** The trial under way, or the one that just ended, on the run it tries: its scenarios as they go
  * (followed on that run's History), when it started and ended. One at a time, as a program is. */
 export const liveTrial = signal<{ path: string; steps: TrialStep[]; started: number; ended: number | null } | null>(null);
+/** What the last trial of a run said beside its verdicts (its data not tried, or kept to look at), until the next one
+ * starts. */
+export const trialNotes = signal<{ path: string; notes: Phrase[] } | null>(null);
 /** How many trials have ended with their verdicts kept: a run's view is read again (its findings take them in). */
 export const trialsKept = signal(0);
 /** Whether a trial is running. */
@@ -37,7 +41,7 @@ let clock: ReturnType<typeof setInterval> | undefined;
 export function startTrial(path: string, command: string, scenarios: { name: string; about: string }[], asked: string[], policy: Policy, samePlace = false, confirmed: Confirmed | null = null) {
   if (running() || !scenarios.length) return;
   const started = Date.now();
-  batch(() => (running.set({ kind: "trial", command, path }), liveTrial.set({ path, steps: trialSteps(scenarios), started, ended: null }), trialNow.set(started)));
+  batch(() => (running.set({ kind: "trial", command, path }), liveTrial.set({ path, steps: trialSteps(scenarios), started, ended: null }), trialNotes.set(null), trialNow.set(started)));
   clearInterval(clock);
   clock = setInterval(() => trialNow.set(Date.now()), 1000);
   const end = () => {
@@ -59,7 +63,7 @@ export function startTrial(path: string, command: string, scenarios: { name: str
       // the History reads the kept verdicts (and the run its findings) again; until they are in, it shows these.
       // Stopped, nothing was kept: the History shows what it had
       runsChanged();
-      batch(() => (trialNow.set(at), liveTrial.set(r.cancelled || !l ? null : { ...l, ended: at }), !r.cancelled && trialsKept.set(trialsKept() + 1)));
+      batch(() => (trialNow.set(at), liveTrial.set(r.cancelled || !l ? null : { ...l, ended: at }), trialNotes.set(r.notes?.length ? { path, notes: r.notes } : null), !r.cancelled && trialsKept.set(trialsKept() + 1)));
       announce(r.cancelled ? t("trial.cancelled") : t("trial.endedSaid", { t: duration(Math.max(0, at - started)) }));
     })
     .catch((e) => {
@@ -180,11 +184,15 @@ export function TrialDialog(props: {
                       </View>
                       <Text class={`shrink-0 ${TEXT.codeQuiet}`}>{asked(s())}</Text>
                     </View>
-                    <Muted class="pl-6 text-small">{scenarioAbout(s().name, s().about, p().project, pressed(s()))}</Muted>
+                    <Muted class="pl-6 text-small">{scenarioAbout(s().name, s().about, p().project && !s().data, pressed(s()))}</Muted>
                   </Row>
                 )}
               </Each>
             </Card>
+            {/* why its data is not tried, where it is not */}
+            <Each of={p().notes ?? []} key={(x) => x.key}>
+              {(x) => <Prose testID="trial-plan-note" class={TEXT.bodyQuiet} text={t("trial.note", { text: say([x()], x().key) })} />}
+            </Each>
             <If when={p().project}>
               <Prose class={TEXT.bodyQuiet} text={t("trial.project")} />
             </If>

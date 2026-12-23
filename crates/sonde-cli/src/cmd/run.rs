@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Args;
+use sonde_analysis::data_trial;
 use sonde_analysis::run::RunFile;
 use sonde_analysis::trial_plan::Place;
 use sonde_core::Sonde;
@@ -281,10 +282,6 @@ pub(super) struct RunCtx {
     made: Arc<sonde_proxy::Made>,
 }
 
-/// How long the requests on their way at the write a crash is at are waited
-/// for before the program is ended.
-const CRASH_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
-
 /// The most of a clean run's input kept in memory for the runs after it:
 /// past it, it is kept in a file.
 const INPUT_IN_MEMORY: usize = 8 << 20;
@@ -413,9 +410,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     {
         let own = load_project(None).map(|p| p.scenarios).unwrap_or_default();
         let known = |n: &str| {
-            super::data::Asked::default()
-                .named(n, &own)
-                .unwrap_or(false)
+            data_trial::Asked::default().named(n, &own).unwrap_or(false)
                 || named_scenario(n, &own).is_ok()
         };
         if first.split(',').all(known) {
@@ -515,9 +510,12 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
     let same = |a: &sonde_proxy::fault::Scenario, b: &sonde_proxy::fault::Scenario| {
         a.name == b.name && sonde_proxy::fault::pressed(a) == sonde_proxy::fault::pressed(b)
     };
-    let mut data = super::data::Asked::default();
+    let mut data = data_trial::Asked::default();
     for name in a.trial.iter().flatten().filter(|n| !n.is_empty()) {
-        if data.named(name, &project.scenarios)? {
+        if data
+            .named(name, &project.scenarios)
+            .map_err(|e| super::usage(format!("--trial={e}")))?
+        {
             continue;
         }
         let scenario = named_scenario(name, &project.scenarios)?;
@@ -622,7 +620,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         Place::Seen => {}
         Place::Named | Place::Reads => {}
     }
-    let data = super::data::plan(
+    let data = data_trial::plan(
         &data,
         asked.is_empty(),
         &project.file.data,
@@ -631,7 +629,11 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         clean.wall_ms,
         place,
         demo,
-    )?;
+    )
+    .map_err(|_| super::usage_hint(data_trial::NoPlace::WHAT, data_trial::NoPlace::HOW))?;
+    for n in &data.notes {
+        eprintln!("note: {}.", n.en());
+    }
     let scenarios = if !asked.is_empty() || data.alone {
         asked
     } else if !project.scenarios.is_empty() {
@@ -684,18 +686,27 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         eprintln!("{}", trial_line(t, color, width));
     }
     if interrupted.is_none() {
-        interrupted = super::data::run(
+        let ep = super::endpoint_to_record(s, ctx.rec.endpoint.as_deref()).await?;
+        let host = Tried {
             s,
             a,
-            &ctx,
-            &data,
-            &clean,
-            &clean_run,
-            before.as_ref(),
-            &mut trying,
+            ctx: &ctx,
+            before: before.as_ref(),
+            of: trying.of().to_string(),
+            color,
             width,
+        };
+        interrupted = data_trial::run(
+            &host,
+            &data,
+            s.client(&ep)?,
+            &clean.file,
+            &clean_run,
+            clean.wall_ms,
+            &mut trying,
         )
-        .await?;
+        .await?
+        .map(|under| (ctx.stop.signal().unwrap_or(2), under.to_string()));
     }
     let (trials, unkept) = trying.finish()?;
     if let Some(e) = unkept {
@@ -760,6 +771,73 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         );
     }
     Ok(if broke > 0 { 1 } else { 0 })
+}
+
+/// How `sonde run` runs a program for the trials of the data.
+struct Tried<'a> {
+    s: &'a Arc<Sonde>,
+    a: &'a RunArgs,
+    ctx: &'a RunCtx,
+    before: Option<&'a sonde_core::demo::Snapshot>,
+    of: String,
+    color: bool,
+    width: usize,
+}
+
+impl data_trial::Host for Tried<'_> {
+    type Error = anyhow::Error;
+
+    fn error(&self, text: String) -> anyhow::Error {
+        anyhow::anyhow!(text)
+    }
+
+    async fn run(&self, once: data_trial::Once) -> anyhow::Result<data_trial::Ended> {
+        let under = Under {
+            path: once.path,
+            of: self.of.clone(),
+            scenario: once.scenario,
+            place: Some(once.place),
+            crash: once.crash,
+            limit: Some(once.limit),
+        };
+        let ran = run_once(self.s, self.a, Some(&under), self.ctx).await?;
+        Ok(data_trial::Ended {
+            file: ran.file,
+            code: ran.code,
+            over: ran.stopped,
+            cut: ran.signal.is_some(),
+        })
+    }
+
+    fn restore(&self) {
+        if let (Some(b), Ok(d)) = (self.before, sonde_core::demo::builtin_server()) {
+            d.restore(b);
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.ctx.stop.signal().is_some()
+    }
+
+    async fn stop(&self) {
+        self.ctx.stop.clone().asked().await;
+    }
+
+    async fn stop_again(&self) {
+        self.ctx.stop.again().await;
+    }
+
+    fn plans(&self, text: &str) {
+        eprintln!("\n{text}");
+    }
+
+    fn say(&self, note: sonde_analysis::phrase::Phrase) {
+        eprintln!("  {}.", note.en());
+    }
+
+    fn judged(&self, t: &sonde_analysis::trial::Trial) {
+        eprintln!("{}", trial_line(t, self.color, self.width));
+    }
 }
 
 /// What a trial's runs came to, in a sentence: "did not break" only when
@@ -850,7 +928,7 @@ fn named_scenario(
             .iter()
             .chain(project)
             .cloned()
-            .chain(super::data::NAMES.iter().filter_map(|n| sonde_proxy::fault::data_scenario(n)))
+            .chain(data_trial::NAMES.iter().filter_map(|n| sonde_proxy::fault::data_scenario(n)))
             .map(|s| format!("  {:<14} {}", s.name, s.about))
             .collect();
         super::usage_hint(
@@ -1125,7 +1203,7 @@ pub(super) async fn run_once(
             // the write it is to be ended at, made and never answered
             () = async {
                 match &crash {
-                    Some(c) => c.reached(CRASH_PATIENCE).await,
+                    Some(c) => c.reached(data_trial::CRASH_PATIENCE).await,
                     None => std::future::pending().await,
                 }
             }, if !ended => {
