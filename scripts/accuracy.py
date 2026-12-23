@@ -96,8 +96,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sonde-accuracy-") as t:
         tmp = pathlib.Path(t)
         words = {lang: command(lang, tmp) for lang in langs}
+        one = lambda x: ask(sonde, tmp, x[0], words[x[0]], x[1], x[2])  # noqa: E731
+        # (those held to a finding of the time have the machine to themselves: a pause of 10 ms ends a loop)
+        timed = [x for x in todo if any(x[1] in names for names in OWN.values())]
+        first = {id(x): one(x) for x in timed}
         with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-            answers = list(pool.map(lambda x: ask(sonde, tmp, x[0], words[x[0]], x[1], x[2]), todo))
+            rest = [x for x in todo if id(x) not in first]
+            first |= dict(zip(map(id, rest), pool.map(one, rest)))
+        answers = [first[id(x)] for x in todo]
     for (lang, name, case), got in zip(todo, answers):
         if "error" in got:
             print(f"{lang} {name}: could not be asked: {got['error']}")
