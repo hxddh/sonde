@@ -10,6 +10,9 @@
 #
 # obs.serial is held to the programs about it alone: most loops here are one after another, and whether that costs a
 # tenth of a second depends on the machine.
+#
+# obs.pool (requests queued for the client's pool) is `~` where a program sends twice its workers' number or more: they
+# do queue, and whether that is most of its waiting depends on the machine. Of every other program it is wrong.
 
 [config-read-each-time]
 finds = ["obs.hot"]
@@ -38,16 +41,16 @@ finds = ["obs.listed"]
 finds = []
 
 [partitions-found-by-listing-each]
-finds = ["obs.crawl"]
+finds = ["obs.crawl", "~obs.pool"]
 
 [one-listing-read-page-by-page]
-finds = []
+finds = ["~obs.pool"]
 
 [a-footer-read-for-every-query]
 finds = ["obs.rangeagain"]
 
 [the-footer-of-each-file-read-once]
-finds = []
+finds = ["~obs.pool"]
 
 [neighbouring-ranges-one-request-each]
 finds = ["obs.nearranges"]
@@ -59,11 +62,11 @@ finds = []
 finds = ["obs.wholeread"]
 
 [a-head-before-every-get]
-finds = ["obs.headget"]
+finds = ["obs.headget", "~obs.pool"]
 also = ["node", "go", "java"]
 
 [sizes-asked-and-a-few-read]
-finds = []
+finds = ["~obs.pool"]
 also = ["node", "go", "java"]
 
 [a-size-asked-then-the-object-in-ranges]
@@ -78,7 +81,7 @@ finds = []
 also = ["node", "go", "java"]
 
 [thousands-of-small-files-read-one-by-one]
-finds = ["obs.small", "obs.smallreads"]
+finds = ["obs.small", "obs.smallreads", "~obs.pool"]
 
 [a-multipart-upload-for-a-small-file]
 finds = ["obs.small"]
@@ -87,11 +90,11 @@ finds = ["obs.small"]
 finds = []
 
 [deletes-one-at-a-time]
-finds = ["obs.deletes"]
+finds = ["obs.deletes", "~obs.pool"]
 also = ["node", "go", "java"]
 
 [deletes-in-one-request]
-finds = []
+finds = ["~obs.pool"]
 also = ["node", "go", "java"]
 
 [locks-let-go-on-a-condition]
@@ -124,7 +127,7 @@ finds = []
 finds = ["obs.serial"]
 
 [uploads-eight-at-once]
-finds = []
+finds = ["~obs.pool"]
 
 [a-client-made-for-each-request]
 finds = ["obs.connections"]
@@ -141,7 +144,7 @@ finds = []
 finds = []
 
 [each-object-names-the-next]
-finds = []
+finds = ["~obs.pool"]
 
 [as-many-uploads-at-once-as-there-are]
 finds = []
@@ -154,20 +157,20 @@ finds = []
 finds = ["obs.serial"]
 
 [each-input-read-twice]
-finds = []
+finds = ["~obs.pool"]
 
 [names-looked-for-and-then-made]
 finds = []
 
 [one-file-in-one-out]
-finds = []
+finds = ["~obs.pool"]
 
 # (it waits for what a listing kept would never show)
 [a-folder-listed-until-it-has-its-file]
 finds = []
 
 [one-config-read-by-every-worker]
-finds = ["obs.hot"]
+finds = ["obs.hot", "~obs.pool"]
 
 # ---- the data
 

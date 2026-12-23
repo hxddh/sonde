@@ -99,6 +99,8 @@ that does nothing else.
 - A program sonde answers wrongly stays in, marked `known` with why, and counts against it.
 - `obs.serial` is held to the programs about it alone: most loops here are one after another, and whether that costs
   enough to be said depends on the machine.
+- `obs.pool` (requests queued for the client's pool) is neither right nor wrong of the 13 programs that do queue, for the
+  same reason, and wrong of every other.
 - Findings the built-in store cannot bring about (throttling, checksums a store refuses, a pool too small) and
   Hadoop's are held by the tests of `crates/analysis` alone.
 - **Two copies at once** are two interleavings of many. A survived one says that these two left the data right.
