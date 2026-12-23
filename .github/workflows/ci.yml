@@ -4,13 +4,13 @@ name: CI
 # release is said once: the `needs` of the `decisive` job at the end (a
 # release takes main's run of its commit once that job is green:
 # scripts/release-wait.sh). A pull request runs that same set, so main is
-# green by construction, but for the macOS and Windows unit tests (main's
-# pushes, the nightly and by hand) and builds Linux x86_64 alone; main's run
+# green by construction, but for the macOS and Windows unit tests, the timed
+# tests and ui-perf (main's pushes, the nightly and by hand) and builds Linux x86_64 alone; main's run
 # and one by hand build everything a release ships, decisively, and the nightly
 # builds it too, informing (build-rest). What reaches
 # a service that may not answer (the advisory database, Maven Central, MinIO
-# built from its source) and what is too slow for every change (timed,
-# ui-perf, the macOS and Windows UI tests) run on the nightly and by hand, and
+# built from its source) and what is too slow for every change (the macOS and
+# Windows UI tests) run on the nightly and by hand, and
 # inform; so does the tour (its pictures are a record, not a gate), on main's
 # pushes too. A Dependabot update's run is a pull request's like any other.
 #
@@ -247,8 +247,9 @@ jobs:
 
   timed:
     # too slow for every change: the timed tests #[ignore]d in a debug run.
-    # A failure is a regression in speed, seen the next morning.
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    # On main's pushes, and it holds a release (43.0: seen the next morning, a
+    # regression had been released).
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -268,8 +269,9 @@ jobs:
 
   ui-perf:
     # app/tests/perf.test.tsx: 100,000 rows loaded and scrolled (its numbers
-    # go to docs/dev/performance.md); the PERF line is in the job's summary
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    # go to docs/dev/performance.md); the PERF line is in the job's summary.
+    # On main's pushes, and it holds a release (as timed)
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -408,7 +410,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: debug, save-if: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with: { python-version: "3.14", cache: pip, cache-dependency-path: .github/requirements.txt }
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            .github/requirements.txt
+            tools/accuracy/requirements.txt
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "24" }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -418,11 +425,15 @@ jobs:
         run: |
           retry() { for n in 1 2 3; do "$@" && return; echo "::warning::$* failed (try $n of 3)"; sleep $((n * 20)); done; return 1; }
           retry pip install "$(grep '^boto3==' .github/requirements.txt)"
+          # (the projects' in a Python of their own: s3fs holds botocore back)
+          python -m venv "$RUNNER_TEMP/projects"
+          retry "$RUNNER_TEMP/projects/bin/pip" install -r tools/accuracy/requirements.txt
           (cd tools/sdk-smoke/node && retry npm ci)
           (cd tools/sdk-smoke/go && retry go mod download)
       - run: cargo build --locked -p sonde-cli
-      - run: python3 scripts/accuracy.py --sonde target/debug/sonde --lang python,node,go | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: python3 scripts/accuracy.py --sonde target/debug/sonde --lang python,node,go,projects | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
+        env: { ACCURACY_PROJECTS_PYTHON: "${{ runner.temp }}/projects/bin/python" }
 
   minio:
     # MinIO, built from its source (a download and a build that are the network's, not the change's): the nightly
@@ -683,9 +694,9 @@ jobs:
     # What holds a release, said here and nowhere else: the jobs it needs (scripts/decisive-jobs.py reads them for
     # scripts/release-wait.sh, which takes main's run of a commit once this job is green, its other jobs at work or
     # not). It ends once every job it needs has, and is green only when each is green, or skipped on a pull request
-    # by design (unit-desktops runs on main's pushes, the nightly and by hand). A job not named here informs. A
+    # by design (unit-desktops, timed and ui-perf run on main's pushes, the nightly and by hand). A job not named here informs. A
     # matrix's every row is needed: `ui` is its three parts.
-    needs: [lint, msrv, unit, unit-desktops, fixes, budgets, supply, action, integration, accuracy, record, ui, viewer, build]
+    needs: [lint, msrv, unit, unit-desktops, fixes, budgets, timed, ui-perf, supply, action, integration, accuracy, record, ui, viewer, build]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

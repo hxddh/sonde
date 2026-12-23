@@ -171,7 +171,14 @@ Within a major:
   - Findings: `obs.rmw` is said of one overlap; `obs.hot`, `obs.listed` and `obs.ranges` no longer of what changed
     between the reads, `obs.headget` of HEADs mostly not followed by a read, `obs.deletes` of deletes on a condition.
 
-After 42.0 no major is planned before April 2027.
+- **43.0**:
+  - `run --verdict` runs the command again, twice at most, where its time alone says better, worse or unclear, and
+    judges by the nearest of the times; 42.0 judged one run. `--once` is 42.0's. `since.change.againMs` has the time.
+  - Findings: `obs.serial` is no longer said of a loop whose every key is in the object read before it
+    (`x-sonde-named-by` on its record).
+
+A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
+above.
 
 A change to a stable thing updates its documentation and its test in the same commit; a test failing on a change
 means the change needs a major.

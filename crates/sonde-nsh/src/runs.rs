@@ -77,6 +77,8 @@ impl Recording {
 /// When a program started, on the clock and for measuring how long it ran.
 type Began = (chrono::DateTime<chrono::Utc>, std::time::Instant);
 
+mod data;
+
 static RECORDING: Mutex<Option<Recording>> = Mutex::new(None);
 static RUNNING: Mutex<Option<crate::run::Running>> = Mutex::new(None);
 /// A program is being started (its recording begun, not yet in
@@ -372,6 +374,8 @@ struct Under {
     path: PathBuf,
     /// What the clean run made: no-delete lets the trial remove it.
     made: Arc<sonde_proxy::Made>,
+    /// A trial of the data's ([`data`]): the write its program is ended at.
+    crash: Option<Arc<sonde_proxy::crash::Crash>>,
 }
 
 /// A program's run's header as the app's Run writes it (`policy` given):
@@ -424,8 +428,22 @@ async fn begin(
         return Err(busy());
     }
     let _starting = Starting;
+    let client = sonde().client(&endpoint).map_err(crate::state::err)?;
+    let (recording, view) = record(client, endpoint, policy, command, cwd, under).await?;
+    *RECORDING.lock() = Some(recording);
+    Ok(view)
+}
+
+/// A recording begun on `client`, in no one's place yet, and how it is shown.
+async fn record(
+    client: s3raw::S3Client,
+    endpoint: String,
+    policy: String,
+    command: Option<String>,
+    cwd: Option<std::path::PathBuf>,
+    under: Option<Under>,
+) -> Result<(Recording, JsonValue), String> {
     let s = sonde();
-    let client = s.client(&endpoint).map_err(crate::state::err)?;
     // none asked: the project's
     let asked = match policy.as_str() {
         "" => None,
@@ -470,6 +488,7 @@ async fn begin(
         .as_ref()
         .map(|u| Arc::new(sonde_proxy::fault::Faults::new(&u.scenario)));
     let made = under.as_ref().map(|u| u.made.clone()).unwrap_or_default();
+    let crash = under.as_ref().and_then(|u| u.crash.clone());
     // (a convenience: a runs folder that cannot be written to keeps the
     // recording going)
     if let Some(t) = &typed
@@ -492,6 +511,7 @@ async fn begin(
                     policy,
                     faults,
                     made,
+                    crash,
                     ..Default::default()
                 },
             )
@@ -509,15 +529,49 @@ async fn begin(
         "requests": 0,
         "exports": shell_exports(&set, &unset),
     });
-    *RECORDING.lock() = Some(Recording {
+    let recording = Recording {
         bare,
         proxy: started,
         path,
         endpoint,
         log,
         writer,
-    });
-    Ok(view)
+    };
+    Ok((recording, view))
+}
+
+/// What a recorded program's environment is given and what is taken from it:
+/// the endpoint and its keys, the hooks that name its `callers`, and the run
+/// it is of a trial (`place`).
+fn program_env(r: &Recording, callers: bool, place: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let (mut set, unset) = r.proxy.env();
+    // the code that sent each request, when asked (a Python, Node.js
+    // or Java program's)
+    if callers && let Ok(v) = sonde_proxy::callers::caller_env(&sonde().paths().python_hook()) {
+        set.extend(v);
+    }
+    set.push(("SONDE_TRIAL".into(), place.into()));
+    // a Python program that starts Spark reads s3a's endpoint from here
+    let region = set
+        .iter()
+        .find(|(k, _)| k == "AWS_REGION")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    set.push((
+        "PYSPARK_SUBMIT_ARGS".into(),
+        sonde_proxy::jvm::pyspark_submit_args(
+            std::env::var("PYSPARK_SUBMIT_ARGS").ok().as_deref(),
+            &r.proxy.plain_url(),
+            &region,
+        ),
+    ));
+    (set, unset)
+}
+
+/// Whether a run in `dir` names the code that sent each request: unless its
+/// project says not.
+fn names_callers(dir: Option<&Path>) -> Result<bool, String> {
+    Ok(project_in(dir)?.is_none_or(|p| p.file.record.name_callers != Some(false)))
 }
 
 /// A run read and analysed once for as long as its file is unchanged
@@ -1662,7 +1716,7 @@ async fn end_for_quit() -> JsonValue {
         TRIAL_STOPPED.store(true, SeqCst);
     }
     // (a program still starting is ended as it runs)
-    let program = stop_program(true);
+    let program = stop_program(true) | data::stop();
     RUNNING.lock().take();
     let recording = RECORDING.lock().take();
     let mut run = None;
@@ -1673,12 +1727,15 @@ async fn end_for_quit() -> JsonValue {
         if trial {
             // (the run it is a trial of is beside the folder it is in)
             let _ = std::fs::remove_file(&path);
-            let of = TRIAL_OF.lock().take();
-            if let Some(clean) = of {
-                sonde_analysis::trial::remove(&clean);
-            }
         } else {
             run = Some(path.to_string_lossy().into_owned());
+        }
+    }
+    if trial {
+        // (its runs of the data are in no one's place, but in that folder)
+        let of = TRIAL_OF.lock().take();
+        if let Some(clean) = of {
+            sonde_analysis::trial::remove(&clean);
         }
     }
     json!({ "program": program, "trial": trial, "run": run })
@@ -1713,9 +1770,7 @@ async fn run_recorded(
     };
     let trial = under.as_ref().map(|u| u.scenario.name.clone());
     let dir = crate::run::folder(cwd);
-    // the code that sent each request, unless its project says not
-    let callers =
-        project_in(dir.as_deref())?.is_none_or(|p| p.file.record.name_callers != Some(false));
+    let callers = names_callers(dir.as_deref())?;
     let demo = demo_job(command, &endpoint);
     let view = begin(
         endpoint,
@@ -1735,30 +1790,7 @@ async fn run_recorded(
         let Some(r) = g.as_ref() else {
             return Err(err_msg(STOPPED_AS_IT_BEGAN));
         };
-        let (mut set, unset) = r.proxy.env();
-        // the code that sent each request, when asked (a Python, Node.js
-        // or Java program's)
-        if callers && let Ok(v) = sonde_proxy::callers::caller_env(&sonde().paths().python_hook()) {
-            set.extend(v);
-        }
-        set.push((
-            "SONDE_TRIAL".into(),
-            trial.clone().unwrap_or_else(|| "clean".into()),
-        ));
-        // a Python program that starts Spark reads s3a's endpoint from here
-        let region = set
-            .iter()
-            .find(|(k, _)| k == "AWS_REGION")
-            .map(|(_, v)| v.clone())
-            .unwrap_or_default();
-        set.push((
-            "PYSPARK_SUBMIT_ARGS".into(),
-            sonde_proxy::jvm::pyspark_submit_args(
-                std::env::var("PYSPARK_SUBMIT_ARGS").ok().as_deref(),
-                &r.proxy.plain_url(),
-                &region,
-            ),
-        ));
+        let (set, unset) = program_env(r, callers, trial.as_deref().unwrap_or("clean"));
         (
             set,
             unset,
@@ -2273,6 +2305,7 @@ async fn try_under(
     clean_exit: i32,
     plan: &sonde_analysis::trial_plan::Plan,
     chosen: Vec<sonde_proxy::fault::Scenario>,
+    of_data: &sonde_analysis::data_trial::Plan,
     policy: &str,
     same_place: bool,
     cols: f64,
@@ -2332,6 +2365,7 @@ async fn try_under(
             of: of.clone(),
             scenario: scenario.clone(),
             made: made.clone(),
+            crash: None,
         };
         let ran = run_recorded(
             &plan.command,
@@ -2374,10 +2408,28 @@ async fn try_under(
         };
         output.post(trial_event(&scenario.name, Some(&t)));
     }
+    let tried = data::run(
+        data::Tried {
+            file: file.clone(),
+            of,
+            command: plan.command.clone(),
+            cwd: plan.cwd.clone(),
+            policy,
+            words,
+        },
+        of_data,
+        clean,
+        trying,
+        output,
+    )
+    .await?;
+    let Some((trying, notes)) = tried else {
+        return Ok(json!({ "path": path, "trials": [], "cancelled": true }));
+    };
     trying.finish().map_err(err_msg)?;
     // each with what it was before ("broke on 12 Nov, survived since")
     let trials = trials_of(&file);
-    Ok(json!({ "path": path, "trials": trials, "cancelled": false }))
+    Ok(json!({ "path": path, "trials": trials, "cancelled": false, "notes": notes }))
 }
 
 /// The run at `path` as the folder `dir` lists it: one of its own (its
@@ -2872,7 +2924,7 @@ impl Runs {
         if trial {
             TRIAL_STOPPED.store(true, std::sync::atomic::Ordering::SeqCst);
         }
-        stop_program(trial)
+        stop_program(trial) | (trial && data::stop())
     }
 
     /// The budget the run's program has in its project's `sonde.toml`
@@ -2898,8 +2950,10 @@ impl Runs {
     }
 
     /// What trying a run's program under faults would run, said before
-    /// it runs: `{ command, cwd, scenarios: [{ name, about, maxTimes }], project,
-    /// sharesPlace, confirmPlace, cleanExit, external }`. `external`: the run
+    /// it runs: `{ command, cwd, scenarios: [{ name, about, maxTimes, data }], project,
+    /// notes, sharesPlace, confirmPlace, cleanExit, external }`. `data`: a trial of
+    /// what is left in the store (a crash, two copies); `notes` why one is not
+    /// tried, as phrases. `external`: the run
     /// was not recorded here, and [`Runs::trial`] wants its command
     /// confirmed. `project`: the scenarios are the `sonde.toml`'s own;
     /// `sharesPlace`: the run writes, and neither `{trial}` in the command
@@ -2911,6 +2965,8 @@ impl Runs {
     pub fn trial_plan(path: String) -> Result<JsonValue, String> {
         let s = open_run(&path)?;
         let plan = sonde_analysis::trial_plan::of(&s, &sonde().paths().runs()).map_err(err_msg)?;
+        let (data, _) = plan.data(&[], &s, data::on_demo(&s)).map_err(err_msg)?;
+        let of_data = data.scenarios();
         Ok(json!({
             // shown whole, as it runs (the dialog asks before a command
             // from elsewhere starts): as typed when recorded here
@@ -2919,6 +2975,7 @@ impl Runs {
             "scenarios": plan
                 .scenarios
                 .iter()
+                .chain(&of_data)
                 .map(|s| json!({
                     "name": s.name,
                     "about": s.about,
@@ -2926,9 +2983,12 @@ impl Runs {
                     "maxTimes": (!plan.project
                         && sonde_proxy::fault::PRESSED.contains(&s.name.as_str()))
                     .then_some(sonde_proxy::fault::MAX_TIMES),
+                    // a trial of the data: sonde's own, beside a project's
+                    "data": of_data.iter().any(|d| d.name == s.name),
                 }))
                 .collect::<Vec<_>>(),
             "project": plan.project,
+            "notes": data.notes,
             "sharesPlace": plan.shares_place,
             "confirmPlace": shares_place(&plan, &s),
             "cleanExit": sonde_analysis::index::get(Path::new(&path)).exit,
@@ -2943,7 +3003,8 @@ impl Runs {
     /// `trials/<run>.<scenario>.sonde` and judged against the clean run.
     /// Events: `{ scenario, state: "running" }`, the program's output as
     /// `{ data, scenario }`, then `{ scenario, state: "done", trial }`.
-    /// Resolves with `{ path, trials, cancelled }`; [`Runs::kill`]
+    /// Resolves with `{ path, trials, cancelled, notes }` (what else there is
+    /// to know of the data, as phrases); [`Runs::kill`]
     /// cancels, and a cancelled trial keeps nothing. The run's earlier
     /// verdicts are replaced. What the program may do is `policy`'s. A
     /// trial whose runs would all write to one place (the plan's
@@ -2970,7 +3031,9 @@ impl Runs {
         let clean = open_run(&path)?;
         let plan =
             sonde_analysis::trial_plan::of(&clean, &sonde().paths().runs()).map_err(err_msg)?;
-        let chosen = plan.named(&scenarios).map_err(err_msg)?;
+        let (of_data, chosen) = plan
+            .data(&scenarios, &clean, data::on_demo(&clean))
+            .map_err(err_msg)?;
         policy_of(&policy)?;
         may_start(
             origin(&path),
@@ -2983,7 +3046,8 @@ impl Runs {
         }
         let clean_exit = sonde_analysis::index::get(&file).exit.unwrap_or(0);
         try_under(
-            &file, &of, &clean, clean_exit, &plan, chosen, &policy, same_place, cols, rows, &output,
+            &file, &of, &clean, clean_exit, &plan, chosen, &of_data, &policy, same_place, cols,
+            rows, &output,
         )
         .await
     }

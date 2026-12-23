@@ -545,6 +545,8 @@ struct Depends<'a> {
     wrote: Option<u32>,
     /// Each upload in parts, by its id: the level its parts are at.
     parts: std::collections::HashMap<&'a str, u32>,
+    /// Each request's level, by its id: an object read may name the next.
+    ids: std::collections::HashMap<u64, u32>,
 }
 
 impl<'a> Depends<'a> {
@@ -610,12 +612,17 @@ impl<'a> Depends<'a> {
             };
             return written.max(before);
         }
+        // the object read before that named this key
+        let named = r
+            .header(reqlog::NAMED_HEADER)
+            .and_then(|id| self.ids.get(&id.parse().ok()?))
+            .copied();
         // the copy's source, as it was last written
         let source = Self::source(r)
             .and_then(|(b, k)| self.keys.get(&(b, k)))
             .and_then(|&(w, _)| w);
         let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
-            return source;
+            return source.max(named);
         };
         let write = !is_read(r);
         let key = self
@@ -631,7 +638,7 @@ impl<'a> Depends<'a> {
                     .max()
             })
             .flatten();
-        key.max(listed).max(source)
+        key.max(listed).max(source).max(named)
     }
 
     /// Adds `r`, and says its level.
@@ -642,6 +649,7 @@ impl<'a> Depends<'a> {
             Some(&l) => l,
             None => self.on(r).map_or(0, |l| l + 1),
         };
+        self.ids.insert(r.id, level);
         if let Some(id) = part {
             self.parts.insert(id, level);
         }
@@ -2021,6 +2029,10 @@ pub struct RunChange {
     #[serde(skip)]
     pub freed: usize,
     pub wall_ms: (f64, f64),
+    /// The later run's time run again to confirm it, where it was (`run
+    /// --verdict`): it moved by the nearer ([`crate::fixloop::time_gap`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again_ms: Option<f64>,
     pub waiting_ms: (f64, f64),
     pub errors: (usize, usize),
     pub cost: (f64, f64),
@@ -3545,6 +3557,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         noise_ms: None,
         noise_runs: None,
         within_noise: false,
+        again_ms: None,
         tolerance: None,
         waiting_known: true,
         left: b.left.against(&a.left).map(|d| LeftChange {

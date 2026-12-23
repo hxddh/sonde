@@ -61,6 +61,6 @@ updates:
     directory: "/tests/integration/minio"
     schedule: { interval: monthly }
   - package-ecosystem: pip
-    directory: "/.github"
+    directories: ["/.github", "/tools/accuracy"]
     schedule: { interval: monthly }
     groups: { python: { patterns: ["*"] } }

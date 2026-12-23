@@ -64,7 +64,7 @@ FAMILIES = {
     "prefixUse.limit.": "reads writes",
     "saves.basis.": "ms cost requests",
     "scenario.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list slow s3-limits crash two-copies",
-    "scenario.about.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list slow s3-limits",
+    "scenario.about.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list slow s3-limits crash two-copies",
     "settings.path.": "config exports downloads audit",
     "spent.": "program firstByte transfer throttled failed unsplit",
     "split.by.": "kind prefix size caller key",

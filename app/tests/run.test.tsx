@@ -674,11 +674,15 @@ test("a run tried under faults: said before it runs, followed on its History as 
   expect(app.shows("id:trial-scenario-skew")).toBe(false);
   expect(app.shows("id:trial-scenario-lost-answer")).toBe(true);
   expect(app.shows("id:trial-scenario-fail-complete")).toBe(false);
-  expect(app.shows("label:Run 3 trials")).toBe(true);
+  // it writes, and on the demo's store each run starts from the same data: a crash and two copies too
+  expect(app.shows("id:trial-scenario-crash")).toBe(true);
+  expect(app.shows("label:Run 5 trials")).toBe(true);
   // one scenario taken off, the others run (the recording policy is the only limit)
   // the command names no {trial}: the runs write where the clean run wrote
   expect(app.shows("id:trial-shares")).toBe(true);
   await app.press("id:trial-scenario-error");
+  await app.press("id:trial-scenario-crash");
+  await app.press("id:trial-scenario-two-copies");
   await app.waitFor("label:Run 2 trials");
   await app.press("id:trial-start");
   // started, the dialog closes: the run's History follows the trial, how far it is, its Stop
@@ -717,6 +721,32 @@ test("a run tried under faults: said before it runs, followed on its History as 
   await app.waitFor("id:history-trials", { timeout: 10000 });
   expect(app.shows("id:trial-slowdown")).toBe(true);
 }, 120000);
+
+test("a program killed after a write and run again: what it lost is said on its History, before what changed", async () => {
+  const app = await demo();
+  // it goes by its marker, and writes the marker first: ended between the two writes, the run after it does nothing
+  const put = (key: string) => sh.curl(`-X PUT --data hello ${sh.url(`demo/${key}`)} -o ${sh.sink}`);
+  await app.type("id:run-command", `${sh.curl(`-f ${sh.url("demo/crash/done")} -o ${sh.sink}`)} || (${sh.seq(put("crash/done"), put("crash/part"))})`);
+  await app.waitUntil(() => app.enabled("id:run-start"), { timeout: 10000 });
+  await app.press("id:run-start");
+  await runView(app);
+  await app.waitUntil(() => !app.shows("id:run-stop"), { timeout: 20000 });
+  await runAction(app, "Try under faults…");
+  await app.waitFor("id:trial-plan", { timeout: 10000 });
+  // the data's alone
+  for (const name of ["slowdown", "error", "lost-answer"]) await app.press(`id:trial-scenario-${name}`);
+  await app.waitFor("label:Run 2 trials");
+  await app.press("id:trial-start");
+  await app.waitFor("id:trial-dialog", { state: "gone", timeout: 10000 });
+  await app.waitFor("id:history-trials", { timeout: 10000 });
+  await app.waitUntil(() => !app.shows("id:trial-cancel"), { timeout: 90000 });
+  await app.waitUntil(() => pressable(app, "id:trial-crash"), { timeout: 10000 });
+  expect(app.shows("label:/^Broke: Killed after a write, then run again/")).toBe(true);
+  expect(app.shows("id:trial-two-copies")).toBe(true);
+  // its own run opens as any trial's
+  await app.press("id:trial-crash");
+  await app.waitFor("id:trial-note", { timeout: 10000 });
+}, 150000);
 
 test("quitting ends the program being recorded and leaves its run a finished file", async () => {
   const app = await demo();
@@ -803,7 +833,7 @@ test("what broke under faults is a finding of the run, its fix in the inspector;
   const slowdownAlone = async () => {
     await runAction(app, "Try under faults…");
     await app.waitFor("id:trial-plan", { timeout: 10000 });
-    for (const s of ["error", "skew", "lost-answer"]) if (app.shows(`id:trial-scenario-${s}`)) await app.press(`id:trial-scenario-${s}`);
+    for (const s of ["error", "skew", "lost-answer", "crash", "two-copies"]) if (app.shows(`id:trial-scenario-${s}`)) await app.press(`id:trial-scenario-${s}`);
     await app.waitFor("label:Run 1 trial");
     await app.press("id:trial-start");
     await app.waitFor("id:trial-dialog", { state: "gone", timeout: 10000 });
@@ -1279,14 +1309,20 @@ posix("a run opened from a file starts nothing until its command, shown whole, i
   await app.press("id:external-run-start");
   await app.waitFor("id:external-run", { state: "gone", timeout: 5000 });
   await app.waitUntil(() => runs() === before + 1, { timeout: 30000 });
-  await runView(app);
   const newest = api.runs.list().find((r) => r.path !== path && (r.command ?? "").startsWith(command.split(" ")[0]))!.path;
+  // (listed as it starts, before the app has opened it: until it has ended, Run again is the old run's still, and a
+  // press only says that a program is at work)
+  await app.waitUntil(() => api.runs.list().find((r) => r.path === newest)?.live === false, { timeout: 30000 });
+  await runView(app);
   expect((await api.runs.view(newest)).external ?? false).toBe(false);
   expect(api.runs.trialPlan(newest).external).toBe(false);
   await app.waitFor("id:run-again", { timeout: 10000 });
-  await app.press("id:run-again");
-  // (it asks, or it runs: whichever it did)
-  await app.waitUntil(() => app.shows("id:external-run") || runs() === before + 2, { timeout: 30000 });
+  // (it asks, or it runs: whichever it did. Pressed again if the app had yet to hear that the first has ended)
+  const answered = () => app.shows("id:external-run") || runs() === before + 2;
+  for (let n = 0; n < 2 && !answered(); n++) {
+    await app.press("id:run-again");
+    await app.waitUntil(answered, { timeout: 15000 }).catch(() => {});
+  }
   expect(app.shows("id:external-run")).toBe(false);
   await app.waitUntil(() => runs() === before + 2, { timeout: 30000 });
   await runView(app);

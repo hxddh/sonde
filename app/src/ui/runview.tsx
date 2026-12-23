@@ -197,7 +197,11 @@ export function findingsSaid(findings: FindingChange[]): string {
 const pair = (a: string, b: string) => (a === b ? a : `${a} → ${b}`);
 
 /** The two runs' requests and how long each took: "18 → 8 requests, 325 → 185 ms". */
-export const figuresSaid = (c: Pick<RunChange, "requests" | "wallMs">): string => t("compare.figures", { requests: pair(count(c.requests[0]), count(c.requests[1])), took: pair(duration(c.wallMs[0]), duration(c.wallMs[1])) });
+export const figuresSaid = (c: Pick<RunChange, "requests" | "wallMs" | "againMs">): string => {
+  const now = duration(c.wallMs[1]);
+  const took = c.againMs === undefined ? now : t("compare.again", { took: now, again: duration(c.againMs) });
+  return t("compare.figures", { requests: pair(count(c.requests[0]), count(c.requests[1])), took: pair(duration(c.wallMs[0]), took) });
+};
 
 /** Whether anything changed since the run before worth a word: a finding's state, the requests, the errors. */
 function sinceChanged(s: SinceLast): boolean {

@@ -12,6 +12,7 @@ sonde show before.sonde -f json                      # read: diagnoses[0] is the
 # make every diagnoses[0].members[].fix (its setting, or its code) at its at[].file:line
 sonde run --verdict -e demo -o before-2.sonde --force --since before.sonde -- python3 etl.py   # `verify`: 0 better,
                                                      # 1 worse, 3 the same, 5 unclear, 6 the program failed
+                                                     # (may run it again to confirm a time; --once: never)
 sonde show before-2.sonde -f json                    # since.verdict, since.findings[].state: what moved
 ```
 

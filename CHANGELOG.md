@@ -2,12 +2,66 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [43.0.0] - 2026-12-23
+
+A verdict you can act on. Where only a run's time says better or worse, sonde runs the program again before it says so.
+The trials of the data, killed after a write and two at once, run from the app as from the terminal. And how often sonde
+is right is now also measured on jobs of open-source projects, not only on programs of ours ([accuracy](docs/accuracy.md)).
+
+### Changed
+
+What breaks, and why this is a major:
+
+- **`run --verdict` may run the command again**, twice at most, where its time alone says better, worse or unclear, and
+  judges by the nearest of the times. Of an unchanged program 42.0 called 1 to 7 runs in 100 better or worse; now 0 of 665
+  ([measured](docs/accuracy.md#a-program-that-did-not-change)). For a
+  command that must run once: `--once` ([the verdict](docs/cli.md#the-verdict)).
+- **"One after another" (`obs.serial`)** is no longer said of a loop whose every key is in the object read before it.
+
+Also:
+
+- A run slowed once by a busy machine is neither what the next is held to, nor widens what its program's runs vary by.
+- A run's History opens on its trials, above the charts.
+- The README says first what sonde is for: is your data right after a crash?
+- Majors are released when something in the contract has to break; the promise of none before April 2027 is withdrawn.
+
+### Added
+
+- **The app tries the data**: `crash` and `two-copies` are among *Try under faults…*, by the engine the CLI has. On the
+  demo store they run on one of their own, so what is in yours stays.
+- **17 jobs of open-source projects** (Delta, Iceberg, Lance, dlt, DuckDB, Polars, pandas, Arrow, Zarr, smart_open) in the
+  accuracy programs, on every change.
+- `since.change.againMs`; `x-sonde-named-by` on a read's record: which read's object named its key
+  ([run format](docs/dev/run-format.md)).
+
+### Fixed
+
+- A release waits for the timed tests and the app's performance test too: 42.0 went out with one red.
+- A larger pool (`obs.pool`) is not offered for a few requests sent all at once: none of them waited for a place.
+- SDKs that sonde's fixes and programs are tested with: boto3 1.45.7, JavaScript 3.1196.0, Go s3 1.119.3, Java 2.60.4,
+  object_store 0.14.3.
+
+### 中文
+
+结论可以放心照做。只有时间说「更好」或「更差」时，sonde 会先再运行一次程序再下结论。对数据的试验（写入后杀掉、两个副本同时运行）现在也能在
+应用里做。sonde 答得对不对，除了自己写的程序，也用开源项目的任务来检验（[准确率](docs/accuracy.md)）。
+
+- 变更（不兼容）：`run --verdict` 在只有时间说更好、更差或不明确时，会再运行命令，最多两次，并按最接近的时间判断。没有改动的程序，42.0
+  每 100 次会有 1 到 7 次说成更好或更差；现在 665 次中为 0 次（[测量](docs/accuracy.md#a-program-that-did-not-change)）。只能运行一次的命令用 `--once`（[结论](docs/cli.md#the-verdict)）。
+- 变更（不兼容）：每个键都写在上一个读到的对象里的循环，不再报告「逐个请求」（`obs.serial`）。
+- 变更：被繁忙的机器拖慢一次的运行，不再作为下一次运行的比较对象，也不再放宽程序的噪声带；运行的「历史」先显示试验，再显示图表；README
+  先说 sonde 是做什么的：崩溃之后数据对不对；契约中有东西必须改变时就发布大版本，不再承诺某个日期之前不发布。
+- 新增：应用的「在故障下试验」包含 `crash` 与 `two-copies`，与命令行是同一套引擎；在演示存储上用单独的存储运行，不动你的数据。
+- 新增：准确率程序中加入 17 个开源项目的任务（Delta、Iceberg、Lance、dlt、DuckDB、Polars、pandas、Arrow、Zarr、smart_open），每次改动都运行；
+  `since.change.againMs`；读取记录上的 `x-sonde-named-by`（哪次读取的对象写着这个键）。
+- 修复：一次全部发出的少量请求没有在排连接池，不再建议加大连接池（`obs.pool`）；发布前也要等计时测试和应用性能测试通过：42.0 发布时有一项未通过。测试所用的 SDK 已更新。
+
 ## [42.0.0] - 2026-12-22
 
 Is the data right? A trial now kills your program after a write and runs it again, runs two at once, and holds what is
 left against its own clean runs. And sonde is held to be right itself: its answers on programs whose mistakes are known
 are published with every version ([how often it is right](docs/accuracy.md)). A major for verdicts that were wrong
-([contract](docs/contract.md#breaks)); no other is planned before April 2027.
+([contract](docs/contract.md#breaks)).
 
 ### Changed
 
@@ -55,7 +109,7 @@ Also:
 
 数据对不对？试验现在会在一次写入之后杀掉程序再重新运行，也会让两个副本同时运行，并把留下的数据与它自己的正常运行对照。sonde 自己
 对不对也要受检：它对一组「错误已知」的程序的回答，随每个版本公布（[准确率](docs/accuracy.md)）。这是一个大版本，因为改正了错误的结论
-（[契约](docs/contract.md#breaks)）；2027 年 4 月之前不再计划大版本。
+（[契约](docs/contract.md#breaks)）。
 
 - 变更（不兼容）：留下的对象变少、又没有别的对象顶替的运行为「不明确」（5），不再是「更好」：41.0 会放过只写出 100 个文件中 75 个的
   任务，还把缺少的算作节省的请求。

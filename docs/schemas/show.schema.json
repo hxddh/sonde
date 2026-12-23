@@ -1528,6 +1528,10 @@
           ],
           "items": false
         },
+        "againMs": {
+          "type": "number",
+          "description": "The later run's time run again to confirm it, in ms (43.0): `run --verdict` runs a program again, twice at most, where its time alone says better, worse or unclear, and keeps the time nearest the run before's. The time moved only by what the nearer of `wallMs[1]` and this did. Absent when it was not run again. (The run before's own is its `wallMs[0]`.)"
+        },
         "waitingMs": {
           "type": "array",
           "prefixItems": [

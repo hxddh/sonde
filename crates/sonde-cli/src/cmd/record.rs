@@ -68,6 +68,8 @@ pub(super) struct Under {
     pub(super) crash: Option<Arc<sonde_proxy::crash::Crash>>,
     /// The longest its program may run.
     pub(super) limit: Option<std::time::Duration>,
+    /// No trial: the run before it once more, to confirm its time.
+    pub(super) again: bool,
 }
 
 impl Under {
@@ -126,7 +128,7 @@ pub(super) async fn start_under(
     of: &Of<'_>,
 ) -> anyhow::Result<Started> {
     let under = of.under;
-    let policy = r.policy(of.trying || under.is_some())?;
+    let policy = r.policy(of.trying || under.is_some_and(|u| !u.again))?;
     let ep = super::endpoint_to_record(s, r.endpoint.as_deref()).await?;
     let client = s.client(&ep)?;
     let cfg = client.config();

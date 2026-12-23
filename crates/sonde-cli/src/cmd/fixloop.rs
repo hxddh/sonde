@@ -479,6 +479,10 @@ pub(super) fn uncounted_line(why: &str) -> String {
 /// moved by less.
 pub(super) fn time_moved(c: &RunChange) -> String {
     let mut t = format!("time {}", moved(c.wall_ms.0, c.wall_ms.1, ms_text));
+    // run again to confirm the time: judged by the nearer
+    if let Some(ms) = c.again_ms {
+        t.push_str(&format!(" · run again {}", ms_text(ms)));
+    }
     if let Some(band) = c.noise_ms {
         t.push_str(&format!(" · its runs vary by {}", ms_text(band)));
         if c.within_noise {
@@ -791,6 +795,11 @@ pub(super) fn since_other(
         }
         // (with no history kept too: the calibration and the verdict read
         // one band, 37.0)
+        sonde_analysis::fixloop::as_confirmed(
+            &mut c,
+            sonde_analysis::fixloop::again_of(&other),
+            sonde_analysis::fixloop::again_of(path),
+        );
         sonde_analysis::fixloop::within_noise(&mut c, noise);
     } else {
         c = c.of_programs(None, None);

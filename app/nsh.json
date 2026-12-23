@@ -1,8 +1,8 @@
 {
   "name": "sonde",
   "id": "dev.sonde.app",
-  "version": "42.0.0",
-  "build": 33,
+  "version": "43.0.0",
+  "build": 34,
   "nsh": ">=0.10, <0.11",
   "icon": {
     "macos": "assets/icon-macos.png",

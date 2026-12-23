@@ -89,6 +89,7 @@ Headers sonde adds to a record are part of the format:
 | `x-sonde-hidden` | response | a key a stale listing left out, once per key |
 | `x-sonde-given-up` | response | the program stopped waiting for an answer a fault held (closed its connection) |
 | `x-sonde-keys` | response | how many keys a listing listed (its body is not kept) |
+| `x-sonde-named-by` | response | the record (its `id`) of the object read before that named this read's key: it could not go before that answer (43.0; looked for in the last 8 objects read, the first 64 KiB and last 16 of each, as they went, so not in a compressed one; nothing they hold is kept) |
 | `x-sonde-conn: new` | response | the first request its client connection carried (34.6.0; a run before has none) |
 | `x-sonde-error` | response | a 2xx whose body is an `<Error>` (a completion's, a copy's): its `<Code>`; the body is `errorBody`, and the request a failure |
 | `x-sonde-delete-errors` | response | how many keys a DeleteObjects' answer said it did not delete |

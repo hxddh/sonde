@@ -1673,8 +1673,73 @@ pub fn band_ms(c: &RunChange) -> f64 {
 /// How the run's wall time moved against the run before, past its band
 /// ([`band_ms`]): none within it.
 pub fn time_moved(c: &RunChange) -> Option<std::cmp::Ordering> {
-    let (a, b) = c.wall_ms;
-    ((b - a).abs() > band_ms(c)).then(|| b.total_cmp(&a))
+    let gap = time_gap(c);
+    (gap.abs() > band_ms(c)).then(|| gap.total_cmp(&0.0))
+}
+
+/// How far the run's wall time is from the run before's, in ms (above 0:
+/// longer): of a run made again to confirm its time ([`on_time_alone`]),
+/// the nearest of them, and nothing where the run before's lies between. A
+/// burst of another program's work lengthens one run, seldom the next too.
+pub fn time_gap(c: &RunChange) -> f64 {
+    let (before, now) = c.wall_ms;
+    let again = c.again_ms.unwrap_or(now);
+    let (lo, hi) = (now.min(again), now.max(again));
+    if lo > before {
+        lo - before
+    } else if hi < before {
+        hi - before
+    } else {
+        0.0
+    }
+}
+
+/// The run before is compared by its own time run again, where it was: the
+/// time its verdict went by.
+pub fn as_confirmed(c: &mut RunChange, before: Option<f64>, now: Option<f64>) {
+    if let Some(ms) = before {
+        c.wall_ms.0 = ms;
+    }
+    c.again_ms = now;
+}
+
+/// Whether what a run's verdict says rests on its time alone, so that the
+/// program run again could say otherwise (`run --verdict` does then): its
+/// time moved past its band, clearly or not, with no finding that says as
+/// much.
+pub fn on_time_alone(s: &SinceLast) -> bool {
+    let Some(c) = &s.change else { return false };
+    if time_moved(c).is_none() {
+        return false;
+    }
+    // as it would be judged with its time the run before's
+    let mut still = s.clone();
+    let of = still.change.as_mut().expect("compared");
+    of.wall_ms.1 = of.wall_ms.0;
+    of.again_ms = None;
+    verdict(Some(&still)) != verdict(Some(s))
+}
+
+/// Of a run's times run again, the one nearest the run before it: what
+/// [`time_gap`] judges by.
+pub fn nearer(c: &RunChange, ms: f64) -> f64 {
+    match c.again_ms {
+        None => ms,
+        Some(was) if time_gap(c) < 0.0 => ms.max(was),
+        Some(was) => ms.min(was),
+    }
+}
+
+/// Whether a program run once more did other work than the run it is to
+/// confirm: a request in ten more or fewer, and more than two.
+pub fn another_run(was: usize, again: usize) -> bool {
+    let apart = was.abs_diff(again);
+    apart > 2 && apart * 10 > was
+}
+
+/// The time the run in `path` took run once more to confirm it, if it was.
+pub fn again_of(path: &Path) -> Option<f64> {
+    crate::index::get(path).again_ms
 }
 
 /// How many of a program's runs its band must be read from for the time
@@ -1711,8 +1776,8 @@ pub fn clear_ms(c: &RunChange) -> f64 {
 /// How the run's wall time moved against the run before past a clear
 /// margin of its band ([`clear_ms`]): none short of it.
 pub fn time_clearly(c: &RunChange) -> Option<std::cmp::Ordering> {
-    let (a, b) = c.wall_ms;
-    ((b - a).abs() > clear_ms(c)).then(|| b.total_cmp(&a))
+    let gap = time_gap(c);
+    (gap.abs() > clear_ms(c)).then(|| gap.total_cmp(&0.0))
 }
 
 /// The verdict of a run against the program's run before ([`Verdict`]):
@@ -1870,9 +1935,17 @@ pub fn unclear_why(s: &SinceLast) -> Option<String> {
         format!(
             "{first}, {} → {}: past what {band}, not by the {} a verdict needs; run it again",
             sonde_fmt::duration(c.wall_ms.0),
-            sonde_fmt::duration(c.wall_ms.1),
+            with_again(c.wall_ms.1, c.again_ms),
             sonde_fmt::duration(clear_ms(c)),
         )
+    })
+}
+
+/// A run's time, and its time run again: `812 ms (again 505 ms)`.
+pub fn with_again(ms: f64, again: Option<f64>) -> String {
+    let t = sonde_fmt::duration(ms);
+    again.map_or(t.clone(), |a| {
+        format!("{t} (again {})", sonde_fmt::duration(a))
     })
 }
 
@@ -1883,7 +1956,7 @@ pub fn unclear_why(s: &SinceLast) -> Option<String> {
 pub fn within_noise(c: &mut RunChange, noise: Option<(f64, usize)>) {
     c.noise_ms = noise.map(|(band, _)| band);
     c.noise_runs = noise.map(|(_, n)| n);
-    c.within_noise = (c.wall_ms.0 - c.wall_ms.1).abs() <= band_ms(c);
+    c.within_noise = time_gap(c).abs() <= band_ms(c);
 }
 
 /// A run against the program's run before it.
@@ -2108,7 +2181,10 @@ pub fn since_last(
     let recent = Recent {
         run: name.clone(),
         created: created.clone(),
-        wall_ms: run.program_ms.unwrap_or(run.profile.wall_ms),
+        // (run again to confirm its time, by the nearest: a run a busy
+        // machine slowed once says nothing of how its program varies, and
+        // widened the band of the five after it)
+        wall_ms: again_of(path).unwrap_or_else(|| run.program_ms.unwrap_or(run.profile.wall_ms)),
         findings: findings_of(command, &run.observations),
         cwd: header.cwd.clone(),
         pool: run.pool.clone().map(|t| crate::pool::Tried {
@@ -2155,6 +2231,11 @@ pub fn since_last(
     };
     let change = change.map(|mut c| {
         c.tolerance = crate::project::tolerance_of(header);
+        as_confirmed(
+            &mut c,
+            previous.as_deref().and_then(again_of),
+            again_of(path),
+        );
         within_noise(&mut c, noise);
         if c.same_program {
             c.findings = findings.clone();

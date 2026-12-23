@@ -2080,6 +2080,15 @@ async fn every_json_output_is_as_its_schema_says() {
         // read from the three runs before it (38.0)
         assert_eq!(change["noiseRuns"], 3, "{change}");
         assert_eq!(change["withinNoise"], true, "{change}");
+        assert!(change.get("againMs").is_none(), "{change}");
+        // run again to confirm its time (`run --verdict`, 43.0)
+        sonde_analysis::index::set(
+            std::path::Path::new(&steady[3]),
+            sonde_analysis::index::Change::Again(900.0),
+        );
+        let again = b.json(&["show", &steady[3], "-f", "json"], 0).await;
+        holds("show", &again);
+        assert_eq!(again["since"]["change"]["againMs"], 900.0);
         // more than half as many objects again: the workload's doing
         let more = job(5, 30, 0, "job", &endpoint);
         let shown = b.json(&["show", &more, "-f", "json"], 0).await;

@@ -692,6 +692,10 @@ pub fn is_control_operation(op: &str) -> bool {
 /// body is not kept, and a replay compares listings by it.
 pub const KEYS_HEADER: &str = "x-sonde-keys";
 
+/// The header a read's record names the read whose object named its key
+/// in: that record's id. Its key was not known before that answer.
+pub const NAMED_HEADER: &str = "x-sonde-named-by";
+
 /// Whether `op` lists keys (its record gets [`KEYS_HEADER`]).
 pub fn is_listing(op: &str) -> bool {
     matches!(op, "ListObjects" | "ListObjectsV2" | "ListObjectVersions")

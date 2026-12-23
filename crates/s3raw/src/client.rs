@@ -473,6 +473,15 @@ impl S3Client {
         c
     }
 
+    /// A clone that asks another address, as it asks this one.
+    pub fn with_endpoint(&self, endpoint: &str) -> Result<Self, S3Error> {
+        let mut cfg = (*self.cfg).clone();
+        cfg.endpoint = ClientConfig::new(&cfg.endpoint_id, endpoint, &cfg.region)?.endpoint;
+        let mut c = self.clone();
+        c.cfg = Arc::new(cfg);
+        Ok(c)
+    }
+
     /// A clone that records into another log.
     pub fn with_log(&self, log: RequestLog) -> Self {
         let mut c = self.clone();

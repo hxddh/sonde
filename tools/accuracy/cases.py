@@ -346,7 +346,8 @@ def an_upload_given_up(t):
 
 @case
 def uploads_one_after_another(t):
-    for n in range(250):
+    # (three times what a quick machine needs to wait the tenth of a second it is told of)
+    for n in range(750):
         put(f"{t}out/{n:03}.bin", BIG)
 
 

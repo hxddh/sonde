@@ -62,7 +62,9 @@ test("a run of 100 000 operations: its first rows, then scrolled through its pag
   await app.press("id:operations >> text:/f-000001\\.parquet/");
   await app.waitFor("id:inspector", { timeout: 10000 });
   const pressMs = Date.now() - pressStart;
-  await app.keyboard.press("escape");
+  // (scrolled beside the inspector, the window the figures below were measured in. Escape was pressed here to no
+  // effect until 42.0 gave it the inspector to close: the table, wider, then showed more texts, 1,568 against 547)
+  expect(app.shows("id:inspector")).toBe(true);
   const before = app.workCounts();
   const scrollStart = Date.now();
   // 1 500 frames of 10 points: 500 rows of 30, past the first page's margin, so pages arrive while it scrolls

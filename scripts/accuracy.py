@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """How often sonde is right: programs whose mistakes are known (tools/accuracy), run through the real command line.
 
-    scripts/accuracy.py --sonde target/release/sonde [--lang python,node,go,java] [--only NAME …] [--write]
+    scripts/accuracy.py --sonde target/release/sonde [--lang python,node,go,java,projects] [--only NAME …] [--write]
 
 Each program runs on the built-in store, and what sonde says of it is held against tools/accuracy/cases.toml: the
 findings (missed, or said of a program without that mistake) and the trials' verdicts. `--write` puts the figures in
 docs/accuracy.md. The last line is `ok` or `failed`: failed when an answer is wrong that cases.toml does not know as
 wrong, or one it knows is right now.
 
-Python needs boto3; node, go and java the packages of tools/sdk-smoke (`npm ci`, and what go and mvn fetch).
+`projects` are jobs of open-source projects (tools/accuracy/projects.py): programs that are not ours.
+
+Python needs boto3; node, go and java the packages of tools/sdk-smoke (`npm ci`, and what go and mvn fetch); projects
+tools/accuracy/requirements.txt, in the Python ACCURACY_PROJECTS_PYTHON names (s3fs holds botocore back).
 """
 
 import argparse
@@ -25,16 +28,19 @@ import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SMOKE = ROOT / "tools" / "sdk-smoke"
-CASES = tomllib.loads((ROOT / "tools" / "accuracy" / "cases.toml").read_text())
+OURS = tomllib.loads((ROOT / "tools" / "accuracy" / "cases.toml").read_text())
+THEIRS = tomllib.loads((ROOT / "tools" / "accuracy" / "projects.toml").read_text())
 # held to the programs that are about it alone (cases.toml's head says why)
 OWN = {"obs.serial": {"uploads-one-after-another", "uploads-eight-at-once", "each-object-names-the-next", "a-large-object-streamed-in-chunks"}}
-LANGS = {"python": "Python", "node": "JavaScript", "go": "Go", "java": "Java"}
+LANGS = {"python": "Python", "node": "JavaScript", "go": "Go", "java": "Java", "projects": "Open-source projects"}
 
 
 def command(lang, tmp):
     """The words that run a case in `lang`, before its name: what must be built is built once."""
     if lang == "python":
         return [os.environ.get("ACCURACY_PYTHON", sys.executable), str(ROOT / "tools" / "accuracy" / "cases.py")]
+    if lang == "projects":
+        return [os.environ.get("ACCURACY_PROJECTS_PYTHON", sys.executable), str(ROOT / "tools" / "accuracy" / "projects.py")]
     if lang == "node":
         return ["node", str(SMOKE / "node" / "accuracy.mjs")]
     if lang == "go":
@@ -82,7 +88,7 @@ def main():
     p.add_argument("-v", action="store_true", help="print what the runs said")
     a = p.parse_args()
     sonde, langs = str(pathlib.Path(a.sonde).resolve()), a.lang.split(",")
-    todo = [(lang, name, c) for name, c in CASES.items() for lang in ["python", *c.get("also", [])] if lang in langs and (not a.only or name in a.only)]
+    todo = [(lang, name, c) for ours, cases in ((True, OURS), (False, THEIRS)) for name, c in cases.items() for lang in (["python", *c.get("also", [])] if ours else ["projects"]) if lang in langs and (not a.only or name in a.only)]
     kinds = collections.defaultdict(collections.Counter)
     verdicts = collections.defaultdict(collections.Counter)
     by_lang = collections.defaultdict(collections.Counter)
@@ -90,8 +96,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sonde-accuracy-") as t:
         tmp = pathlib.Path(t)
         words = {lang: command(lang, tmp) for lang in langs}
+        one = lambda x: ask(sonde, tmp, x[0], words[x[0]], x[1], x[2])  # noqa: E731
+        # (those held to a finding of the time have the machine to themselves: a pause of 10 ms ends a loop)
+        timed = [x for x in todo if any(x[1] in names for names in OWN.values())]
+        first = {id(x): one(x) for x in timed}
         with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-            answers = list(pool.map(lambda x: ask(sonde, tmp, x[0], words[x[0]], x[1], x[2]), todo))
+            rest = [x for x in todo if id(x) not in first]
+            first |= dict(zip(map(id, rest), pool.map(one, rest)))
+        answers = [first[id(x)] for x in todo]
     for (lang, name, case), got in zip(todo, answers):
         if "error" in got:
             print(f"{lang} {name}: could not be asked: {got['error']}")

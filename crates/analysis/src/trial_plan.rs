@@ -26,6 +26,8 @@ pub struct Plan {
     /// The run writes and nothing gives each run a place of its own
     /// ([`Place::Shared`]): a trial writes where the clean run wrote.
     pub shares_place: bool,
+    /// What the project says of its data (`[data]` in its `sonde.toml`).
+    pub rules: crate::data::Rules,
 }
 
 /// Where the runs of a trial write, as far as the clean run and its
@@ -116,12 +118,14 @@ pub fn of(s: &RunFile, runs: &Path) -> Result<Plan, String> {
     }
     let cwd = s.header.cwd.clone();
     // (a folder on another machine, or none here, names no scenarios)
-    let project = match cwd
+    let (project, rules) = match cwd
         .as_deref()
         .and_then(|d| crate::code::local_dir(Path::new(d)))
     {
-        Some(d) => project_scenarios(&d)?,
-        None => Vec::new(),
+        Some(d) => crate::project::of(&d)?
+            .map(|p| (p.scenarios, p.file.data))
+            .unwrap_or_default(),
+        None => Default::default(),
     };
     let own = !project.is_empty();
     let place = place(&command, &s.records);
@@ -136,10 +140,57 @@ pub fn of(s: &RunFile, runs: &Path) -> Result<Plan, String> {
             crate::trial::choose(&s.records, &s.header.url)
         },
         project: own,
+        rules,
     })
 }
 
 impl Plan {
+    /// What of the run's data a trial tries, of `names` (none: what it tries
+    /// by default), and the faults among them. `demo`: on sonde's own store.
+    pub fn data(
+        &self,
+        names: &[String],
+        clean: &RunFile,
+        demo: bool,
+    ) -> Result<(crate::data_trial::Plan, Vec<Scenario>), String> {
+        let own: &[Scenario] = if self.project { &self.scenarios } else { &[] };
+        let mut asked = crate::data_trial::Asked::default();
+        let mut faults = Vec::new();
+        for n in names {
+            if !asked.named(n, own)? {
+                faults.push(n.clone());
+            }
+        }
+        let words: Vec<String> = self
+            .command
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        let data = crate::data_trial::plan(
+            &asked,
+            faults.is_empty(),
+            &self.rules,
+            &words,
+            &clean.records,
+            clean.header.program_ms.unwrap_or_default(),
+            self.place,
+            demo,
+        )
+        .map_err(|_| {
+            format!(
+                "{}: {}",
+                crate::data_trial::NoPlace::WHAT,
+                crate::data_trial::NoPlace::HOW
+            )
+        })?;
+        let faults = if data.alone {
+            Vec::new()
+        } else {
+            self.named(&faults)?
+        };
+        Ok((data, faults))
+    }
+
     /// The scenarios asked for by name, from the plan's and the built-in
     /// ones (`slowdown:3`: pressed harder, see
     /// [`sonde_proxy::fault::scenario_asked`]); all of the plan's when none is
