@@ -53,40 +53,43 @@ pub(super) fn listed(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
     // one prefix asked two ways again and again (is it a folder, what is in
     // it) is one finding; and with it, the prefix itself asked for as an
     // object that is not there ([`folder_probes`])
-    let mut by_prefix: std::collections::BTreeMap<String, (Vec<u64>, Vec<u64>)> =
-        Default::default();
-    for (((b, prefix, ..), rs), _) in lists
+    // (side by side in one order, not held again by prefix: a run lists
+    // hundreds of thousands of them, and a few are said)
+    drop(asked);
+    let mut lists: Vec<(Asks, Vec<&Record>)> = lists
         .into_iter()
         .zip(written)
-        .filter(|(_, written)| !written)
-    {
-        let (ids, again) = by_prefix.entry(format!("{b}/{prefix}")).or_default();
-        ids.extend(rs.iter().map(|r| r.id));
-        again.extend(rs[1..].iter().map(|r| r.id));
+        .filter_map(|(list, written)| (!written).then_some(list))
+        .collect();
+    fn prefix_of<'a>(l: &(Asks<'a>, Vec<&Record>)) -> (&'a str, &'a str) {
+        (l.0.0, l.0.1)
     }
-    if !by_prefix.is_empty() {
+    lists.sort_unstable_by(|a, b| (prefix_of(a), a.1[0].id).cmp(&(prefix_of(b), b.1[0].id)));
+    let mut probes: HashMap<(&str, &str), Vec<u64>> = HashMap::new();
+    if !lists.is_empty() {
         for i in folder_probes(ctx) {
             let r = &records[i as usize];
             let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
                 continue;
             };
-            if let Some((_, again)) =
-                by_prefix.get_mut(&format!("{b}/{}/", k.trim_end_matches('/')))
-            {
-                again.push(r.id);
+            let folder = format!("{}/", k.trim_end_matches('/'));
+            if let Ok(at) = lists.binary_search_by(|l| prefix_of(l).cmp(&(b, folder.as_str()))) {
+                probes.entry(prefix_of(&lists[at])).or_default().push(r.id);
             }
         }
     }
-    let mut repeated: Vec<(String, Vec<u64>, Vec<u64>)> = by_prefix
-        .into_iter()
-        .map(|(prefix, (ids, again))| (prefix, ids, again))
+    let mut repeated: Vec<&[(Asks, Vec<&Record>)]> = lists
+        .chunk_by(|a, b| prefix_of(a) == prefix_of(b))
         .collect();
-    repeated.sort_by(|a, b| {
-        b.1.len()
-            .cmp(&a.1.len())
-            .then_with(|| (&a.0, a.1.first()).cmp(&(&b.0, b.1.first())))
-    });
-    for (prefix_name, ids, again) in repeated.into_iter().take(ctx.most()) {
+    let listings = |of: &[(Asks, Vec<&Record>)]| of.iter().map(|l| l.1.len()).sum::<usize>();
+    // (in the prefixes' order where as many)
+    repeated.sort_by_key(|of| std::cmp::Reverse(listings(of)));
+    for of in repeated.into_iter().take(ctx.most()) {
+        let (b, prefix) = prefix_of(&of[0]);
+        let prefix_name = format!("{b}/{prefix}");
+        let ids: Vec<u64> = of.iter().flat_map(|l| &l.1).map(|r| r.id).collect();
+        let mut again: Vec<u64> = of.iter().flat_map(|l| &l.1[1..]).map(|r| r.id).collect();
+        again.extend(probes.remove(&(b, prefix)).unwrap_or_default());
         let n = ids.len();
         out.push(
             info(
