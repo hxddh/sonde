@@ -34,6 +34,10 @@ use crate::run::RunHeader;
 pub enum State {
     /// Gone at any threshold.
     Fixed,
+    /// Gone, and so is work of the run before (its command changed, its
+    /// workload did, it leaves less): not told from a fix, so none is said
+    /// (44.0).
+    Gone,
     /// Still there (at any threshold), less of it than in the run before.
     Less,
     /// Not in the run before, at any threshold.
@@ -50,6 +54,7 @@ impl State {
     pub fn label(self) -> &'static str {
         match self {
             State::Fixed => "fixed",
+            State::Gone => "gone",
             State::Less => "less",
             State::More => "more",
             State::New => "new",
@@ -62,6 +67,7 @@ impl State {
         p(
             match self {
                 State::Fixed => "fix.fixed",
+                State::Gone => "fix.gone",
                 State::Less => "fix.less",
                 State::More => "fix.more",
                 State::New => "fix.new",
@@ -1107,7 +1113,9 @@ impl Program {
         let gone: Vec<FindingChange> = self
             .findings
             .iter()
-            .filter(|(id, t)| t.state != State::Fixed && !said.contains(id.as_str()))
+            .filter(|(id, t)| {
+                !matches!(t.state, State::Fixed | State::Gone) && !said.contains(id.as_str())
+            })
             .filter(|(id, _)| !in_b(id) && !a.observations.iter().any(|o| &o.identity == *id))
             .filter_map(|(id, _)| {
                 let was = a.traces.get(id)?;
@@ -2273,7 +2281,8 @@ pub fn since_last(
 
 /// Findings between two runs whose command changed
 /// ([`crate::profile::RunChange::command_changed`]): what is fixed, less or
-/// more is the workload's doing as much as a fix's, so none counts a saving.
+/// more is the workload's doing as much as a fix's, so none counts a saving,
+/// and what is gone is not said fixed ([`State::Gone`]).
 pub fn by_command(findings: &mut [FindingChange]) {
     for f in findings
         .iter_mut()
@@ -2282,6 +2291,9 @@ pub fn by_command(findings: &mut [FindingChange]) {
         f.saved_requests = None;
         f.saved = None;
         f.saved_text = None;
+        if f.state == State::Fixed {
+            f.state = State::Gone;
+        }
     }
 }
 

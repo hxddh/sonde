@@ -431,7 +431,7 @@ jobs:
           (cd tools/sdk-smoke/node && retry npm ci)
           (cd tools/sdk-smoke/go && retry go mod download)
       - run: cargo build --locked -p sonde-cli
-      - run: python3 scripts/accuracy.py --sonde target/debug/sonde --lang python,node,go,projects | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: python3 scripts/accuracy.py --sonde target/debug/sonde --lang python,node,go,projects,mended | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
         env: { ACCURACY_PROJECTS_PYTHON: "${{ runner.temp }}/projects/bin/python" }
 

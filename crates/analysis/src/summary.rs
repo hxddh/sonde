@@ -492,7 +492,7 @@ pub const COUNTED_VERSION: u32 = 5;
 /// raised whenever what they hold changes between versions (a finding, a
 /// warning, how waiting or cost is reckoned). A test reckons the fixtures'
 /// figures and fails, saying so, when they change and this does not.
-pub const ANALYSIS: &str = concat!(env!("CARGO_PKG_VERSION"), "+16");
+pub const ANALYSIS: &str = concat!(env!("CARGO_PKG_VERSION"), "+17");
 pub const SHAPE_BINS: usize = 24;
 
 /// Removes a run's counts: when the run is removed or replaced.
@@ -576,7 +576,10 @@ impl Counter {
         } else {
             self.torn = None;
         }
-        if line.trim_ascii().is_empty() || line.starts_with(b"{\"log\"") {
+        if line.trim_ascii().is_empty()
+            || line.starts_with(b"{\"log\"")
+            || crate::vitals::Line::is(line)
+        {
             return;
         }
         let r = match serde_json::from_slice::<CountedLine>(line) {
@@ -810,18 +813,26 @@ pub fn figures_of(
     let crate::view::Analysis {
         profile,
         observations: findings,
+        why,
+        time,
         ..
     } = crate::view::Analysis::of(s, prices);
+    let own_ms = time.map(|t| t.own_ms);
     Figures {
         analysis: ANALYSIS.to_string(),
         prices: prices.clone(),
-        point: crate::program::run_point(
-            path,
-            &s.header.created.to_rfc3339(),
-            &s.records,
-            &profile,
-            &findings,
-        ),
+        point: crate::program::RunPoint {
+            operations: crate::trend::operations(&why.kinds),
+            again_requests: crate::why::again(&s.records).len(),
+            own_ms,
+            ..crate::program::run_point(
+                path,
+                &s.header.created.to_rfc3339(),
+                &s.records,
+                &profile,
+                &findings,
+            )
+        },
         warnings: findings
             .iter()
             .filter(|o| o.level == "warn")
@@ -1253,7 +1264,7 @@ mod tests {
         }
         // (what they hold is there to change: warnings among them)
         assert!(all.contains("\"warnings\":[\""), "{all}");
-        const FIGURES: u64 = 0xf290_cfe8_5566_a17b;
+        const FIGURES: u64 = 0x7561_aa78_4c3e_9d75;
         assert_eq!(
             h, FIGURES,
             "the figures a run keeps changed: raise the number in `ANALYSIS` (summary.rs) and set FIGURES to {h:#x}"

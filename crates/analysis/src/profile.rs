@@ -2740,6 +2740,8 @@ pub fn kind_of_phrase(key: &str) -> &str {
 /// The kinds of finding, as an identity begins (`obs.hot` of `obs.hot|b/k`):
 /// what `[check.findings]` reason may name.
 pub const FINDING_KINDS: &[&str] = &[
+    "obs.commits",
+    "obs.relog",
     "obs.unfinished",
     "obs.orphans",
     "obs.small",

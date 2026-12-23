@@ -180,6 +180,32 @@ export function runText(n: number, command: string, created: string, throttled =
   return `${lines.join("\n")}\n`;
 }
 
+/** A Python program's run that commits `n` times to a Delta table from one line, reading `log(i)` files of its log
+ * before the `i`th — the text of a `.sonde` file, for `importRun`. */
+export function commitsText(n: number, log: (i: number) => number, created: string): string {
+  const t0 = Date.parse(created);
+  const lines = [JSON.stringify({ format: "sonde-run", version: 2, created, endpoint: "demo", url: "http://127.0.0.1:1/", region: "us-east-1", command: "python commit_orders.py", cwd: "/home/me/job" })];
+  let id = 0;
+  const add = (kind: string, method: string, name: string, bytes: number) => {
+    const key = `orders/${name}`;
+    id += 1;
+    lines.push(
+      JSON.stringify({
+        id, time: new Date(t0 + 6 * id).toISOString(), endpoint: "demo", kind, method, url: `http://127.0.0.1:1/demo/${key}`, bucket: "demo", key, query: [], status: 200, latencyMs: 4, retries: 0, requestId: `C${id}`, hostId: "h",
+        requestHeaders: [{ name: "user-agent", value: "object_store/0.13.2" }, { name: "x-sonde-caller", value: "commit_orders.py:12 save" }],
+        responseHeaders: [{ name: "content-length", value: `${method === "GET" ? bytes : 0}` }], requestBytes: method === "PUT" ? bytes : 0, responseBytes: method === "GET" ? bytes : 0, firstByteMs: 1,
+      }),
+    );
+  };
+  const version = (v: number) => `_delta_log/${`${v}`.padStart(20, "0")}.json`;
+  for (let i = 1; i <= n; i++) {
+    for (let v = 0; v < log(i); v++) add("GetObject", "GET", version(v), 900);
+    add("PutObject", "PUT", `part-${`${i}`.padStart(5, "0")}-6f1d2c3b-0a1b-4c2d-8e3f-${`${i}`.padStart(12, "0")}.snappy.parquet`, 4000);
+    add("PutObject", "PUT", version(20 + i), 900);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 /** Opens a run's text as a file picked in Runs (⌘O) is opened: it joins the runs folder, and its pane shows. */
 export async function importRun(app: App, name: string, text: string) {
   if (!app.shows("id:screen-runs")) await app.press("id:nav-runs");
@@ -208,6 +234,17 @@ export async function language(app: App, to: "zh" | "en") {
   await app.press(to === "zh" ? "text:中文" : "text:English");
   await app.waitFor(to === "zh" ? "text:通用" : "text:General");
   await app.keyboard.press("mod+w");
+}
+
+/** Presses `query` until `then` shows. A run that has just ended is read once more, and what is drawn of it anew: a
+ * press begun on what was there before is no press. (Three at most: what never opens fails.) */
+export async function pressFor(app: App, query: string, then: string) {
+  for (let i = 0; i < 3; i++) {
+    await app.press(query);
+    const shown = await app.waitFor(then, { timeout: 4000 }).then(() => true, () => false);
+    if (shown) return;
+  }
+  await app.waitFor(then);
 }
 
 /** Scrolls the Time pane down until `query` shows: its board builds a chart as it comes into view. */

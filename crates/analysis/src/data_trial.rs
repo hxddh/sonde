@@ -787,6 +787,7 @@ async fn tried<H: Host>(
         writes,
         objects: base.objects(),
         varying: base.varying(),
+        untold: base.untold(),
         wrong,
     };
     let requests = clean_run.records.len();

@@ -1,0 +1,641 @@
+//! What the program itself was doing while it ran: the time its processes
+//! computed and the memory they held, read by sonde a few times a second
+//! ([`Watch`]), and the line of its code it was at, every few milliseconds,
+//! as sonde's Python hook writes it (`crates/proxy/src/callers_hook.py`).
+//!
+//! It answers two things the requests alone cannot. Which line sent a
+//! request of a client underneath C++ or Rust (Arrow, Polars, Delta, Lance),
+//! that names none: the line the program was at as it was sent
+//! ([`Vitals::name_callers`]). And what the program did while no request was
+//! in flight: computed, or waited for something else ([`crate::why`]).
+//!
+//! Both are lines of the run's file beside its requests, written as they are
+//! read (docs/dev/run-format.md).
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use reqlog::{Header, Record};
+use serde::{Deserialize, Serialize};
+use sonde_proxy::callers::{CALLER_BY_HEADER, CALLER_HEADER, LOOKED};
+
+use crate::profile::start_us;
+use crate::run::RunWriter;
+
+/// How the lines of a run's file that hold these begin.
+pub const PLACES: &str = "{\"places\":";
+pub const USAGE: &str = "{\"usage\":";
+
+/// Where a Python process of the program was: `at` is spans of time
+/// (`[from, to, line, call]`, µs after `time`, which is µs of the epoch), in
+/// each of which it was seen at `line` (its main thread's own line) with
+/// `call` the one line inside a call that may send requests (-1 none, -2
+/// several at once; said `… via deltalake` where the call is a package's): both places of the process's `names`, which grow from
+/// line to line of the file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlacesLine {
+    pub pid: u32,
+    pub time: i64,
+    /// How many names the lines before said.
+    #[serde(default)]
+    pub known: usize,
+    #[serde(default)]
+    pub names: Vec<String>,
+    #[serde(default)]
+    pub at: Vec<[i64; 4]>,
+}
+
+/// What the program's processes used, summed: `at` is `[when, cpu,
+/// memory]`, µs after `time`, µs of CPU since it started, KiB held.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UsageLine {
+    pub time: i64,
+    #[serde(default)]
+    pub at: Vec<[i64; 3]>,
+}
+
+/// One line of a run's file, of either kind.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Line {
+    Places(PlacesLine),
+    Usage(UsageLine),
+}
+
+impl Line {
+    /// Whether a run's line is one of these.
+    pub fn is(line: &[u8]) -> bool {
+        line.starts_with(PLACES.as_bytes()) || line.starts_with(USAGE.as_bytes())
+    }
+}
+
+/// A span of time a process was seen at one place, in µs of the epoch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Span {
+    pub from: i64,
+    pub to: i64,
+    line: i32,
+    call: i32,
+}
+
+/// One process's places, in time order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Process {
+    names: Vec<Arc<str>>,
+    pub spans: Vec<Span>,
+}
+
+/// Between a call's line and the package it calls.
+const VIA: &str = " via ";
+/// Several calls at once.
+const SEVERAL: i32 = -2;
+/// What [`CALLER_BY_HEADER`] says once redacted: a library known by name
+/// ([`crate::tools::KNOWN`]), else that sonde looked.
+pub(crate) fn redacted_by(value: &str) -> String {
+    match value.split_once(' ') {
+        Some((_, package)) if crate::tools::KNOWN.contains(&package) => value.into(),
+        _ => LOOKED.into(),
+    }
+}
+/// Two looks at a process this far apart say nothing of between them: the
+/// program held its interpreter, or its machine slept.
+const APART_US: i64 = 1_000_000;
+
+impl Process {
+    fn name(&self, i: i32) -> Option<&Arc<str>> {
+        usize::try_from(i).ok().and_then(|i| self.names.get(i))
+    }
+
+    /// The line its main thread was at in one of its spans.
+    pub fn line_of(&self, s: &Span) -> Option<&str> {
+        self.name(s.line).map(|n| &**n)
+    }
+
+    /// What `of` says at `t`: when the looks before and after it say the
+    /// same. `Err` when they do not, or are too far apart.
+    fn at(&self, t: i64, of: impl Fn(&Span) -> i32) -> Result<i32, ()> {
+        let i = self.spans.partition_point(|s| s.from <= t);
+        let before = i.checked_sub(1).map(|i| &self.spans[i]);
+        match before {
+            Some(s) if t <= s.to => Ok(of(s)),
+            _ => {
+                let (a, b) = (before.ok_or(())?, self.spans.get(i).ok_or(())?);
+                (of(a) == of(b) && b.from - a.to <= APART_US)
+                    .then(|| of(a))
+                    .ok_or(())
+            }
+        }
+    }
+}
+
+/// What a run's file says of its program ([`self`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Vitals {
+    /// Each Python process's places, by its id and when it began to be looked at.
+    pub processes: BTreeMap<(u32, i64), Process>,
+    /// When, the CPU used since the start (both µs), and the memory held (KiB).
+    pub usage: Vec<[i64; 3]>,
+}
+
+impl Vitals {
+    pub fn is_empty(&self) -> bool {
+        self.processes.is_empty() && self.usage.is_empty()
+    }
+
+    /// Adds a line of the file; those of a process come in its order.
+    pub fn add(&mut self, line: Line) {
+        match line {
+            Line::Places(p) => {
+                let of = self.processes.entry((p.pid, p.time)).or_default();
+                // (a line read twice, as a growing file is, says nothing new)
+                let new = of.names.len().saturating_sub(p.known);
+                of.names
+                    .extend(p.names.into_iter().skip(new).map(Arc::from));
+                for [from, to, line, call] in p.at {
+                    let s = Span {
+                        from: p.time.saturating_add(from),
+                        to: p.time.saturating_add(to),
+                        line: line as i32,
+                        call: call as i32,
+                    };
+                    match of.spans.last_mut() {
+                        // (a clock set back: what it says out of order is not used)
+                        Some(l) if s.from < l.to || s.to < s.from => {}
+                        Some(l)
+                            if (l.line, l.call) == (s.line, s.call)
+                                && s.from - l.to <= APART_US =>
+                        {
+                            l.to = s.to;
+                        }
+                        _ => of.spans.push(s),
+                    }
+                }
+            }
+            Line::Usage(u) => {
+                let time = u.time;
+                self.usage.extend(
+                    u.at.into_iter()
+                        .map(|[at, cpu, mem]| [time.saturating_add(at), cpu, mem]),
+                );
+            }
+        }
+    }
+
+    /// Says each place by another name: a run handed on says none of the
+    /// program's (a package known by name stays: [`crate::tools::KNOWN`]).
+    pub(crate) fn rename(&mut self, token: &dyn Fn(&str) -> String) {
+        for p in self.processes.values_mut() {
+            for n in &mut p.names {
+                let (place, package) = match n.rsplit_once(VIA) {
+                    Some((place, p)) => (place, Some(p)),
+                    None => (&**n, None),
+                };
+                let mut said = token(place);
+                if let Some(p) = package.filter(|p| crate::tools::KNOWN.contains(p)) {
+                    said.push_str(VIA);
+                    said.push_str(p);
+                }
+                *n = said.into();
+            }
+        }
+    }
+
+    /// Puts the lines in order once all are read.
+    pub fn settle(&mut self) {
+        self.usage.sort_unstable();
+        self.usage.dedup_by_key(|u| u[0]);
+    }
+
+    /// The program's own line inside a call at `t` (µs of the epoch), when
+    /// its processes say one alone.
+    fn call_at(&self, t: i64) -> Option<&Arc<str>> {
+        let mut one: Option<&Arc<str>> = None;
+        for p in self.processes.values() {
+            let covers = p.spans.first().is_some_and(|s| s.from <= t)
+                && p.spans.last().is_some_and(|s| t <= s.to);
+            if !covers {
+                continue;
+            }
+            match p.at(t, |s| s.call) {
+                Err(()) | Ok(SEVERAL) => return None,
+                Ok(i) => match (p.name(i), one) {
+                    (Some(n), Some(o)) if n != o => return None,
+                    (Some(n), _) => one = Some(n),
+                    (None, _) => {}
+                },
+            }
+        }
+        one
+    }
+
+    /// Names the line that sent each request that names none: the one the
+    /// program was at when it was sent, marked so ([`LOOKED`]).
+    pub fn name_callers(&self, records: &mut [Record]) {
+        if self.processes.values().all(|p| p.spans.is_empty()) {
+            return;
+        }
+        let named = |r: &Record| {
+            r.request_headers()
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case(CALLER_HEADER))
+        };
+        // records share their lists: each list with each line is made once
+        type Lists = Option<Arc<reqlog::Lists>>;
+        let mut made: HashMap<(usize, *const u8), (Lists, Lists)> = HashMap::new();
+        for r in records {
+            if named(r) {
+                continue;
+            }
+            let Some(at) = self.call_at(start_us(r)) else {
+                continue;
+            };
+            let of = r.lists.as_ref().map_or(0, |l| Arc::as_ptr(l) as usize);
+            // (the list it was made from is held, so its address stays its own)
+            let (_, with) = made.entry((of, at.as_ptr())).or_insert_with(|| {
+                let mut one = Record {
+                    lists: r.lists.clone(),
+                    ..Default::default()
+                };
+                let (place, package) = match at.rsplit_once(VIA) {
+                    Some((place, package)) => (place, format!("{LOOKED} {package}")),
+                    None => (&**at, LOOKED.into()),
+                };
+                let headers = &mut one.lists_mut().request_headers;
+                headers.push(Header::new(CALLER_HEADER, place));
+                headers.push(Header::new(CALLER_BY_HEADER, package));
+                (r.lists.clone(), one.lists)
+            });
+            r.lists = with.clone();
+        }
+    }
+}
+
+// --- reading it as the program runs ---
+
+/// How often the program's use is read: this at first, and as it runs
+/// longer a [`PARTS`]th of its time (3,000 readings of the first minute, a
+/// thousand or two for each ten times as long).
+const EVERY: Duration = Duration::from_millis(20);
+const PARTS: u32 = 3000;
+/// How often its processes are looked for, and its hook's files read.
+const LOOK: Duration = Duration::from_millis(250);
+/// The most of a hook's file read at once, and the longest line of one.
+const CHUNK: u64 = 4 << 20;
+
+/// The variable that names the folder a program's hook writes to.
+pub const FOLDER_VAR: &str = "SONDE_PROGRAM";
+
+/// The folder of one run's hooks: its own, removed with it.
+#[derive(Debug)]
+pub struct Folder(PathBuf);
+
+impl Folder {
+    /// Made in `data_dir` (its user's alone); none when it cannot be: the
+    /// run is recorded without it.
+    pub fn make(data_dir: &Path) -> Option<Folder> {
+        static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = data_dir
+            .join("program")
+            .join(format!("{}-{n}", std::process::id()));
+        // (one a killed sonde of the same id left is not this run's)
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.parent()?).ok()?;
+        let mut make = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+        make.create(&dir).ok()?;
+        Some(Folder(dir))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// The program's environment: where its hook writes.
+    pub fn env(&self) -> (String, String) {
+        (FOLDER_VAR.into(), self.0.to_string_lossy().into_owned())
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Reads a program as it runs, into its run's file, on a thread of its own
+/// until [`Watch::end`].
+pub struct Watch {
+    stop: std::sync::mpsc::Sender<()>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Watch {
+    /// The program is process `pid` (and what it starts); its hooks write
+    /// to `folder`.
+    pub fn begin(pid: Option<u32>, folder: Option<Folder>, writer: Arc<RunWriter>) -> Watch {
+        let (stop, asked) = std::sync::mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("sonde-program".into())
+            .spawn(move || watch(pid, folder, &writer, &asked))
+            .ok();
+        Watch { stop, thread }
+    }
+
+    /// The program ended: what its hooks wrote last is read, and written.
+    pub fn end(mut self) {
+        let _ = self.stop.send(());
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn watch(
+    pid: Option<u32>,
+    folder: Option<Folder>,
+    writer: &RunWriter,
+    asked: &std::sync::mpsc::Receiver<()>,
+) {
+    let began = Instant::now();
+    let mut tree = pid.and_then(Tree::of);
+    let mut files = Files::default();
+    let mut usage = UsageLine::default();
+    let mut looked: Option<Instant> = None;
+    loop {
+        let looks = looked.is_none_or(|t| t.elapsed() >= LOOK);
+        if let Some(tree) = &mut tree
+            && let Some((cpu_us, kib)) = tree.read(looks)
+        {
+            let now = chrono::Utc::now().timestamp_micros();
+            if usage.at.is_empty() {
+                usage.time = now;
+            }
+            usage.at.push([now - usage.time, cpu_us, kib]);
+        }
+        if looks {
+            looked = Some(Instant::now());
+            if let Some(f) = &folder {
+                files.read(f.path(), writer);
+            }
+            if !usage.at.is_empty() {
+                writer.write_vitals(Line::Usage(std::mem::take(&mut usage)));
+            }
+        }
+        let every = EVERY.max(began.elapsed() / PARTS);
+        if !matches!(
+            asked.recv_timeout(every),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
+            break;
+        }
+    }
+    if let Some(f) = &folder {
+        files.read(f.path(), writer);
+    }
+    if !usage.at.is_empty() {
+        writer.write_vitals(Line::Usage(usage));
+    }
+}
+
+/// A program's processes and what they used, those that ended included.
+struct Tree {
+    root: sysinfo::Pid,
+    system: sysinfo::System,
+    /// Each process's CPU as last read, in ms.
+    cpu: HashMap<sysinfo::Pid, u64>,
+    pids: Vec<sysinfo::Pid>,
+}
+
+impl Tree {
+    /// None where the system does not say.
+    fn of(pid: u32) -> Option<Tree> {
+        let root = sysinfo::Pid::from_u32(pid);
+        Some(Tree {
+            root,
+            system: sysinfo::System::new().ok()?,
+            cpu: HashMap::new(),
+            pids: vec![root],
+        })
+    }
+
+    /// The CPU they used so far (µs) and the memory they hold (KiB); with
+    /// `look`, the processes started since are looked for first. None once
+    /// all have ended.
+    fn read(&mut self, look: bool) -> Option<(i64, i64)> {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
+        if look {
+            let kind = ProcessRefreshKind::nothing().without_tasks();
+            self.system
+                .refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+            self.pids = vec![self.root];
+            let mut children: HashMap<sysinfo::Pid, Vec<sysinfo::Pid>> = HashMap::new();
+            for (pid, p) in self.system.processes() {
+                if let Some(parent) = p.parent().filter(|_| p.thread_kind().is_none()) {
+                    children.entry(parent).or_default().push(*pid);
+                }
+            }
+            let mut i = 0;
+            while let Some(pid) = self.pids.get(i) {
+                if let Some(of) = children.remove(pid) {
+                    self.pids.extend(of);
+                }
+                i += 1;
+            }
+        }
+        let kind = ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_cpu()
+            .with_memory();
+        self.system
+            .refresh_processes_specifics(ProcessesToUpdate::Some(&self.pids), true, kind);
+        let mut memory = 0;
+        let mut any = false;
+        for pid in &self.pids {
+            if let Some(p) = self.system.process(*pid) {
+                any = true;
+                memory += p.memory();
+                let was = self.cpu.entry(*pid).or_default();
+                *was = (*was).max(p.accumulated_cpu_time());
+            }
+        }
+        any.then(|| {
+            (
+                self.cpu.values().sum::<u64>() as i64 * 1000,
+                (memory / 1024) as i64,
+            )
+        })
+    }
+}
+
+/// The files the program's hooks write, each read on from where it was.
+#[derive(Default)]
+struct Files {
+    read: HashMap<PathBuf, u64>,
+}
+
+impl Files {
+    fn read(&mut self, dir: &Path, writer: &RunWriter) {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "places"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let from = self.read.entry(path.clone()).or_default();
+            let Ok(mut f) = std::fs::File::open(&path) else {
+                continue;
+            };
+            loop {
+                let mut buf = Vec::new();
+                if f.seek(SeekFrom::Start(*from)).is_err()
+                    || (&mut f).take(CHUNK).read_to_end(&mut buf).is_err()
+                {
+                    break;
+                }
+                let Some(end) = buf.iter().rposition(|&b| b == b'\n') else {
+                    break;
+                };
+                for line in buf[..end].split(|&b| b == b'\n') {
+                    // the program may write there too: what is no line of
+                    // the hook's is not the run's
+                    if let Ok(l @ Line::Places(_)) = serde_json::from_slice::<Line>(line) {
+                        writer.write_vitals(l);
+                    }
+                }
+                *from += end as u64 + 1;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{DateTime, Utc};
+
+    fn places(known: usize, names: &[&str], at: &[[i64; 4]]) -> Line {
+        Line::Places(PlacesLine {
+            pid: 7,
+            time: 1_000_000,
+            known,
+            names: names.iter().map(|n| n.to_string()).collect(),
+            at: at.to_vec(),
+        })
+    }
+
+    fn sent(id: u64, at_us: i64) -> Record {
+        Record {
+            id,
+            time: DateTime::<Utc>::from_timestamp_micros(1_000_000 + at_us).unwrap(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_request_is_the_line_the_program_was_at_when_that_is_one_line() {
+        let mut v = Vitals::default();
+        let first = places(
+            0,
+            &["a.py:1 f", "a.py:2 f via deltalake"],
+            &[[0, 100, 0, 0], [200, 300, 1, 1]],
+        );
+        v.add(first.clone());
+        v.add(first); // read again
+        v.add(places(2, &[], &[[310, 400, 1, 1], [410, 500, 1, -2]]));
+        v.add(places(
+            2,
+            &["b.py:9 g"],
+            &[[510, 600, 1, -1], [610, 700, 2, 2]],
+        ));
+        let mut rs: Vec<Record> = [50, 150, 250, 305, 450, 550, 650, 900]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| sent(i as u64, *t))
+            .collect();
+        // one that names its own keeps it
+        rs.push(sent(99, 50));
+        rs[8]
+            .lists_mut()
+            .request_headers
+            .push(Header::new(CALLER_HEADER, "own.py:3 h"));
+        v.name_callers(&mut rs);
+        let named: Vec<Option<String>> = rs.iter().map(sonde_proxy::callers::caller).collect();
+        let said = |s: &str| Some(s.to_string());
+        assert_eq!(
+            named,
+            vec![
+                said("a.py:1 f"),
+                None, // between two lines
+                said("a.py:2 f"),
+                said("a.py:2 f"),
+                None, // several at once
+                None, // in no call
+                said("b.py:9 g"),
+                None, // after the last look
+                said("own.py:3 h"),
+            ]
+        );
+        assert!(sonde_proxy::callers::looked(&rs[0]) && !sonde_proxy::callers::looked(&rs[8]));
+        assert_eq!(sonde_proxy::callers::package(&rs[2]), Some("deltalake"));
+        // the same line is one list, shared
+        assert!(Arc::ptr_eq(
+            rs[2].lists.as_ref().unwrap(),
+            rs[3].lists.as_ref().unwrap()
+        ));
+    }
+
+    #[test]
+    fn two_processes_at_two_lines_name_none() {
+        let mut v = Vitals::default();
+        v.add(places(0, &["a.py:1 f"], &[[0, 100, 0, 0]]));
+        let mut other = PlacesLine {
+            pid: 8,
+            time: 1_000_000,
+            known: 0,
+            names: vec!["a.py:2 g".into()],
+            at: vec![[0, 100, 0, 0]],
+        };
+        v.add(Line::Places(other.clone()));
+        let mut rs = vec![sent(1, 50)];
+        v.name_callers(&mut rs);
+        assert_eq!(sonde_proxy::callers::caller(&rs[0]), None);
+        // at the same line, that one
+        let mut v = Vitals::default();
+        v.add(places(0, &["a.py:1 f"], &[[0, 100, 0, 0]]));
+        other.names = vec!["a.py:1 f".into()];
+        v.add(Line::Places(other));
+        v.name_callers(&mut rs);
+        assert_eq!(
+            sonde_proxy::callers::caller(&rs[0]).as_deref(),
+            Some("a.py:1 f")
+        );
+    }
+
+    #[test]
+    fn a_line_reads_back_as_it_was_written() {
+        let l = Line::Usage(UsageLine {
+            time: 5,
+            at: vec![[1, 2, 3]],
+        });
+        let text = serde_json::to_string(&l).unwrap();
+        assert!(
+            Line::is(text.as_bytes()) && text.starts_with(USAGE),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<Line>(&text).unwrap(), l);
+        let text = serde_json::to_string(&places(0, &["a"], &[])).unwrap();
+        assert!(
+            Line::is(text.as_bytes()) && text.starts_with(PLACES),
+            "{text}"
+        );
+    }
+}

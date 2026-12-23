@@ -1431,7 +1431,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                 match t.standing {
                     Standing::Broke => "31",
                     Standing::Degraded => "33",
-                    Standing::Untested => "2",
+                    Standing::Untested | Standing::Unclear => "2",
                     Standing::Survived => "32",
                     Standing::Refused => "33",
                 },

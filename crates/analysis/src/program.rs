@@ -1029,7 +1029,7 @@ pub fn set_baseline(
 }
 
 /// A run, by the figures that move when the program changes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunPoint {
     pub path: String,
@@ -1061,6 +1061,19 @@ pub struct RunPoint {
     /// why a program that failed did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
+    /// How it did its work ([`crate::trend`]): what its operations took,
+    /// its own time with no request in flight, the requests that read what
+    /// it had read before (44.0; none in figures of one run held to a budget).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operations: Vec<crate::trend::OperationPoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_none_again")]
+    pub again_requests: usize,
+}
+
+fn is_none_again(n: &usize) -> bool {
+    *n == 0
 }
 
 pub fn run_point(
@@ -1095,6 +1108,7 @@ pub fn run_point(
             .iter()
             .find(|r| sonde_proxy::refused_by_policy(r))
             .and_then(|r| r.rare().error_body.clone()),
+        ..Default::default()
     }
 }
 
@@ -1216,7 +1230,7 @@ impl RunFigures {
             throttled: self.throttled,
             warnings: 0,
             findings: 0,
-            refused: None,
+            ..Default::default()
         }
     }
 }
@@ -2320,9 +2334,12 @@ pub fn check_closing(c: &Check, trials: &[crate::trial::Trial]) -> String {
         return NOTHING_REACHED.into();
     }
     let broke = trials.iter().any(|t| t.standing == Standing::Broke);
-    let tried = trials
-        .iter()
-        .any(|t| !matches!(t.standing, Standing::Untested | Standing::Refused));
+    let tried = trials.iter().any(|t| {
+        !matches!(
+            t.standing,
+            Standing::Untested | Standing::Refused | Standing::Unclear
+        )
+    });
     let of = |against: &str| {
         let mut rows = c
             .verdicts
@@ -3373,7 +3390,7 @@ mod tests {
             warnings: 0,
             findings: 0,
             p95_ms: 0.0,
-            refused: None,
+            ..Default::default()
         };
         // every hour, a cent a run: 24 runs a day, $7.20 a month
         let (month, per_day) = monthly_cost(&[pt(0, 0.01), pt(1, 0.01), pt(2, 0.01)]).unwrap();
@@ -3399,7 +3416,7 @@ mod tests {
             warnings: 0,
             findings: 0,
             p95_ms: 0.0,
-            refused: None,
+            ..Default::default()
         };
         let git = |c: &str| {
             Some(crate::run::GitStamp {
@@ -4506,7 +4523,7 @@ mod command_tests {
             warnings: 0,
             findings: 0,
             p95_ms: 0.0,
-            refused: None,
+            ..Default::default()
         };
         assert_eq!(bytes_line(&at(48 << 20), None), None);
         assert_eq!(bytes_line(&at(12 << 20), Some(&at(12 << 20))), None);
@@ -4536,7 +4553,7 @@ mod command_tests {
             warnings: 0,
             findings: 0,
             p95_ms: 0.0,
-            refused: None,
+            ..Default::default()
         };
         assert_eq!(retried_line(&pt(0, 0), None), None);
         assert_eq!(retried_line(&pt(0, 0), Some(&pt(0, 0))), None);

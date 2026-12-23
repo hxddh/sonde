@@ -209,8 +209,9 @@ trial = { crash = "broke", two-copies = "broke" }
 [job-adds-on-a-condition-and-again]
 trial = { crash = "broke", two-copies = "broke" }
 
+# (all is well, and nobody can tell from what it left: its report is another each time)
 [job-writes-when-it-ran]
-trial = { crash = "survived", two-copies = "survived" }
+trial = { crash = "unclear", two-copies = "unclear" }
 
 [job-holds-a-lock-for-ever]
 trial = { crash = "broke", two-copies = "survived" }

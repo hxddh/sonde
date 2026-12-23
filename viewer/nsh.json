@@ -1,7 +1,7 @@
 {
   "name": "sonde-viewer",
   "id": "dev.sonde.viewer",
-  "version": "43.0.0",
+  "version": "44.0.0",
   "nsh": ">=0.10, <0.11",
   "theme": "../app/theme.json",
   "tailwind": {

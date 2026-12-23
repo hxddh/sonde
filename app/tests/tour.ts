@@ -513,6 +513,8 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   if (strip === "id:time-shape") {
     await app.press("id:run-pane-mode-time");
     await app.waitFor("id:time-pane");
+    // (under what the time was spent on and what the program was doing)
+    await reach(app, strip);
   }
   await app.waitFor(strip);
   // (the shape drawn where it will stay: pressed where the picture shows it)

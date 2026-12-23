@@ -258,16 +258,32 @@ impl Chains {
         records: &[Record],
         part: &dyn Fn(usize) -> f64,
     ) -> Option<(f64, f64)> {
-        let one = self.retimed(records, &self.ways[0], part);
+        let took = |i: usize| {
+            let r = &records[i];
+            (ends_at(r) - start_us(r)) as f64 * (1.0 - part(i).clamp(0.0, 1.0))
+        };
+        let one = self.retimed(records, &self.ways[0], &took).max(0.0);
         let two = match self.ways[1].is_empty() {
             true => one,
-            false => self.retimed(records, &self.ways[1], part),
+            false => self.retimed(records, &self.ways[1], &took).max(0.0),
         };
         let (low, high) = (one.min(two), one.max(two));
         (high - low <= (AMBIGUOUS * high).max(1.0)).then_some((low, high))
     }
 
-    fn retimed(&self, records: &[Record], pred: &[u32], part: &dyn Fn(usize) -> f64) -> f64 {
+    /// The run with each request taking `took` (µs) in place of its own
+    /// time, each after the one it follows as it was: what its last answer
+    /// comes later by, in ms (the middle of the two ways).
+    pub(crate) fn longer_by(&self, records: &[Record], took: &dyn Fn(usize) -> f64) -> f64 {
+        let one = self.retimed(records, &self.ways[0], took);
+        let two = match self.ways[1].is_empty() {
+            true => one,
+            false => self.retimed(records, &self.ways[1], took),
+        };
+        -(one + two) / 2.0
+    }
+
+    fn retimed(&self, records: &[Record], pred: &[u32], took: &dyn Fn(usize) -> f64) -> f64 {
         let mut new_end = vec![0f64; records.len()];
         let (mut last_new, mut last_end) = (f64::MIN, i64::MIN);
         for &i in &self.order {
@@ -285,13 +301,13 @@ impl Chains {
                 (false, NONE) => s as f64,
                 (false, f) => new_end[f as usize] + (s - ends_at(&records[f as usize])) as f64,
             };
-            new_end[i] = at + (e - s) as f64 * (1.0 - part(i).clamp(0.0, 1.0));
+            new_end[i] = at + took(i);
             last_new = last_new.max(new_end[i]);
             last_end = last_end.max(e);
         }
         match last_end {
             i64::MIN => 0.0,
-            _ => ((last_end as f64 - last_new) / 1000.0).max(0.0),
+            _ => (last_end as f64 - last_new) / 1000.0,
         }
     }
 }

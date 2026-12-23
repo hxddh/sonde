@@ -941,6 +941,7 @@ async fn every_json_output_is_as_its_schema_says() {
                 writes: 12,
                 objects: 7,
                 varying: 1,
+                untold: 1,
                 wrong: vec![sonde_analysis::data::Wrong {
                     after: at.clone(),
                     write: Some(3),
@@ -952,7 +953,7 @@ async fn every_json_output_is_as_its_schema_says() {
                     exit: Some(1),
                     endless: true,
                     exact: false,
-                    commits: false,
+                    commits: 1,
                 }],
             },
             (12, 12),
@@ -1660,6 +1661,24 @@ async fn every_json_output_is_as_its_schema_says() {
         "{}",
         summary["since"]
     );
+    // a Python program that writes a Delta table (its lines, its processor,
+    // its commits that grow, the run on a store farther away: all of `why`)
+    let table = b
+        .json(
+            &[
+                "show",
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../analysis/tests/fixtures/delta-python.sonde")
+                    .to_str()
+                    .unwrap(),
+                "-f",
+                "json",
+                "--all",
+            ],
+            0,
+        )
+        .await;
+    holds("show", &table);
     // a finding an engine's setting acts on: the setting, and where the
     // program's folder sets it (a SlateDB reader polling its manifest every
     // 100 ms, from the recording in analysis' fixtures)
@@ -1677,6 +1696,7 @@ async fn every_json_output_is_as_its_schema_says() {
             header: fixture.header.clone(),
             records: Vec::new(),
             logs: Vec::new(),
+            vitals: Default::default(),
             afresh: false,
         };
         for i in 0..30u64 {
@@ -2089,8 +2109,36 @@ async fn every_json_output_is_as_its_schema_says() {
         let again = b.json(&["show", &steady[3], "-f", "json"], 0).await;
         holds("show", &again);
         assert_eq!(again["since"]["change"]["againMs"], 900.0);
-        // more than half as many objects again: the workload's doing
+        // more than half as many objects again: the workload's doing, and
+        // more requests since that run (`runs trend`, 44.0); of the last run,
+        // some of them read what was read, and one was refused
         let more = job(5, 30, 0, "job", &endpoint);
+        {
+            let path = std::path::Path::new(&more);
+            let mut f = sonde_analysis::run::RunFile::open(path).unwrap();
+            for i in 20..28 {
+                f.records[i].key = f.records[i - 20].key.clone();
+            }
+            let last = f.records.last_mut().unwrap();
+            last.status = Some(403);
+            last.rare_mut().error_body = Some("sonde refused it: read-only".into());
+            last.lists_mut()
+                .response_headers
+                .push(reqlog::Header::new("x-sonde-policy", "read-only"));
+            sonde_analysis::import::save(&f, path).unwrap();
+            let trend = b.json(&["runs", "trend", &more, "-f", "json"], 0).await;
+            holds("runs-trend", &trend);
+            assert_eq!(trend["runs"].as_array().unwrap().len(), 5, "{trend}");
+            let worse = &trend["trends"][0];
+            assert_eq!(worse["figure"], "count", "{trend}");
+            assert_eq!(
+                (&worse["worse"]["run"], &worse["worse"]["from"]),
+                (&4.into(), &12.0.into()),
+                "{trend}"
+            );
+            let text = worse["text"].as_str().unwrap();
+            assert!(text.contains("12 → 30"), "{trend}");
+        }
         let shown = b.json(&["show", &more, "-f", "json"], 0).await;
         assert!(
             shown["since"]["change"]["workloadChanged"].is_string(),
@@ -2877,6 +2925,7 @@ const CHECKED: &[&str] = &[
     "check",
     "check-init",
     "runs",
+    "runs-trend",
     "replay",
     "replay-stores",
     "replay-plan",

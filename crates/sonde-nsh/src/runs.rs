@@ -1784,13 +1784,19 @@ async fn run_recorded(
         drop(launch);
         return play_demo_job(view, dir.as_deref(), output, trial.as_deref()).await;
     }
+    // where the program is as it runs, as `sonde run` has it (a trial's runs
+    // are read for their requests alone)
+    let folder = (callers && trial.is_none())
+        .then(|| sonde_analysis::vitals::Folder::make(&sonde().paths().data_dir))
+        .flatten();
     let (env_set, env_unset, writer, path) = {
         let g = RECORDING.lock();
         // (stopped, or the app quitting, since it began)
         let Some(r) = g.as_ref() else {
             return Err(err_msg(STOPPED_AS_IT_BEGAN));
         };
-        let (set, unset) = program_env(r, callers, trial.as_deref().unwrap_or("clean"));
+        let (mut set, unset) = program_env(r, callers, trial.as_deref().unwrap_or("clean"));
+        set.extend(folder.as_ref().map(|f| f.env()));
         (
             set,
             unset,
@@ -1817,6 +1823,9 @@ async fn run_recorded(
             return Err(err_msg(format!("cannot start {command}: {e}")));
         }
     };
+    let watch = trial
+        .is_none()
+        .then(|| sonde_analysis::vitals::Watch::begin(handle.pid(), folder, writer.clone()));
     launch.hold(handle);
     match &trial {
         None => output.post(json!({ "started": view })),
@@ -1882,6 +1891,9 @@ async fn run_recorded(
     // how long the program ran: to its exit, not to its recording's end
     let ran = began.1.elapsed();
     RUNNING.lock().take();
+    if let Some(w) = watch {
+        w.end();
+    }
     // its own recording only: the user may have stopped it and begun another
     let own = {
         let mut g = RECORDING.lock();
@@ -3475,6 +3487,8 @@ impl Runs {
                 Some((c, md)) => (Some(c), Some(md)),
                 None => (None, None),
             };
+            // what one of its operations takes, run by run, and since when it is worse
+            let trends = sonde_analysis::trend::trends(&runs);
             // the baseline's own figures, though it be older than the runs shown,
             // and what a run may grow to before `sonde check` fails it
             let base_point = base.as_ref().and_then(|b| run_point(b));
@@ -3508,6 +3522,7 @@ impl Runs {
                 "runs": runs,
                 "commits": commits,
                 "since": since,
+                "trends": trends,
                 "baseline": base.map(|b| b.to_string_lossy().into_owned()),
                 "baselinePoint": base_point,
                 "limits": limits,
@@ -4233,6 +4248,7 @@ mod tests {
                 ..Default::default()
             }],
             logs: Vec::new(),
+            vitals: Default::default(),
             afresh: false,
         };
         let asks = |endpoint: &str, command: &str, method: &str| {

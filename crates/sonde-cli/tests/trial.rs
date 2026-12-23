@@ -2908,15 +2908,20 @@ async fn a_programs_data_after_a_crash_and_of_two_copies_is_held_against_its_cle
         run("data-marks"),
         run("data-stops"),
     );
-    // written again as it was: the same data, one object its own each time
+    // written again as it was: the same data, but for one object that is
+    // another each time, which a lost row would not be told by (44.0)
     let (b, o, t) = safe;
     assert_eq!(o.code, Some(0), "{}", o.stderr);
     for s in ["crash", "two-copies"] {
         let t = trial(&t, s);
-        assert_eq!(t["standing"], "survived", "{t}");
+        assert_eq!(t["standing"], "unclear", "{t}");
         assert_eq!(
-            (&t["data"]["objects"], &t["data"]["varying"]),
-            (&6.into(), &1.into()),
+            (
+                &t["data"]["objects"],
+                &t["data"]["varying"],
+                &t["data"]["untold"]
+            ),
+            (&6.into(), &1.into(), &1.into()),
             "{t}"
         );
     }

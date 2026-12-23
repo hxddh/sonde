@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hxddh/sonde/main/docs/schemas/runs-trend.schema.json",
+  "title": "sonde runs trend -f json",
+  "description": "A program over its runs, up to one of them (30 at most, oldest first): how each did its work, and since which run a figure is worse.",
+  "type": "object",
+  "properties": {
+    "program": {
+      "type": "string"
+    },
+    "runs": {
+      "type": "array",
+      "description": "Those that sent a request.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "created": {
+            "type": "string"
+          },
+          "requests": {
+            "type": "integer"
+          },
+          "waitingMs": {
+            "type": "number",
+            "description": "With a request in flight."
+          },
+          "wallMs": {
+            "type": "number"
+          },
+          "p95Ms": {
+            "type": "number"
+          },
+          "cost": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "bytesOut": {
+            "type": "integer"
+          },
+          "errors": {
+            "type": "integer"
+          },
+          "retries": {
+            "type": "integer"
+          },
+          "throttled": {
+            "type": "integer"
+          },
+          "warnings": {
+            "type": "integer"
+          },
+          "findings": {
+            "type": "integer"
+          },
+          "refused": {
+            "type": "string",
+            "description": "The first request the recording policy refused: sonde's answer."
+          },
+          "operations": {
+            "type": "array",
+            "description": "The kinds of operation that sent most, 6 at most.",
+            "items": {
+              "type": "object",
+              "description": "Operations of one kind on one table or folder, in this run.",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "`commits`, `reads`, `uploads` …, or the kind of request."
+                },
+                "on": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                },
+                "requests": {
+                  "type": "integer"
+                },
+                "medianRequests": {
+                  "type": "integer",
+                  "description": "What one of them takes."
+                }
+              },
+              "required": [
+                "kind",
+                "on",
+                "count",
+                "requests",
+                "medianRequests"
+              ]
+            }
+          },
+          "ownMs": {
+            "type": "number",
+            "description": "With no request in flight: the program's own time. Absent where sonde did not run it."
+          },
+          "againRequests": {
+            "type": "integer",
+            "description": "Requests that read what the run had read before; absent when none."
+          },
+          "git": {
+            "type": "object",
+            "description": "The commit its code was at.",
+            "properties": {
+              "commit": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "dirty": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "commit",
+              "dirty"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "created",
+          "requests",
+          "waitingMs",
+          "wallMs",
+          "p95Ms",
+          "cost",
+          "currency",
+          "bytesOut",
+          "errors",
+          "retries",
+          "throttled",
+          "warnings",
+          "findings"
+        ]
+      }
+    },
+    "trends": {
+      "type": "array",
+      "description": "Of what the newest run did, the ones that are worse first; none with one run.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "figure": {
+            "enum": [
+              "operation",
+              "count",
+              "own",
+              "again"
+            ],
+            "description": "`operation`: the requests one takes (median). `count`: how many a run made, of calls that are one request each. `own`: ms with no request in flight. `again`: the share of requests that read what was read before, in %."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Which, of `operation` and `count`: `commits`, `reads` …, or the kind of request."
+          },
+          "on": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "description": "One for each of `runs`; null where that run has none.",
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "worse": {
+            "type": "object",
+            "description": "Since when: absent when the newest run is no worse.",
+            "properties": {
+              "run": {
+                "type": "integer",
+                "description": "The first run it was worse in, by its place in `runs`."
+              },
+              "from": {
+                "type": "number"
+              },
+              "to": {
+                "type": "number"
+              },
+              "steadily": {
+                "type": "boolean",
+                "description": "A little more every run, rather than from one run on."
+              }
+            },
+            "required": [
+              "run",
+              "from",
+              "to",
+              "steadily"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "description": "Display text, not stable: it in a sentence."
+          }
+        },
+        "required": [
+          "figure",
+          "values",
+          "text"
+        ]
+      }
+    }
+  },
+  "required": [
+    "program",
+    "runs",
+    "trends"
+  ]
+}

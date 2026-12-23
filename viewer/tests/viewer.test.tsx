@@ -28,6 +28,9 @@ test("a shared page has the app's Time pane: its charts, titles and sentences", 
   await app.waitFor("id:chart-timeline");
   expect(app.shows("text:When were requests sent?")).toBe(true);
   expect(app.shows("text:/^49 requests, the most at \\+\\d+\u00a0ms: \\d+ in [\\d.]+\u00a0ms$/")).toBe(true);
+  // (44.0) the program's operations over its requests, in one time
+  for (let i = 0; i < 20 && !app.shows("id:layers"); i++) await app.scroll("id:time-pane", 150);
+  await app.waitFor("id:layers");
   // the board builds a chart as it comes into view
   for (let i = 0; i < 20 && !app.shows("id:latency-heat-chart"); i++) await app.scroll("id:time-pane", 300);
   await app.waitFor("id:latency-heat-chart");

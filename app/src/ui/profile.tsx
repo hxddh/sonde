@@ -22,7 +22,7 @@ import { isFolded, setFolded } from "./sizes";
 import { Icon } from "./icon";
 import { diagnosesOf, findingMarks, headOf, runMs, StatusMark } from "./runview";
 import { observationText, say } from "../phrases";
-import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst } from "./plots";
+import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
 
 /** How far the board scrolls before it is away from its top, and how near the top it is back (points). */
 const AWAY = 48;
@@ -418,6 +418,14 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
   const runCost = () => p().rate.reduce((n, b) => n + (b.requestsCost ?? 0) + (b.transferCost ?? 0), 0);
   // what the run's time was spent on, and its slowest requests' (of the whole run: not reckoned for a stretch)
   const spentRows = computed(() => splitRows(props.view.limit, props.view.tail));
+  // the run as it was and on a store as far as S3 is, its time split in two
+  const atStoreRows = computed(() => atStoreSplit(props.view));
+  // the layer chosen: a line of the program, or a kind of operation
+  const layer = signal<Picked | null>(null);
+  const lineChosen = () => {
+    const x = layer();
+    return x && "line" in x ? (props.view.why?.timeline?.lines[x.line] ?? null) : null;
+  };
   // what fixing each diagnosis saves, numbered as the plan numbers them
   const saving = computed(() => {
     const v = props.view;
@@ -466,6 +474,71 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       legend: () => splitLegend(spentRows()),
       rows: () => ({ columns: ["bar", "program_ms", "first_byte_ms", "transfer_ms", "throttled_ms", "failed_ms", "unsplit_ms"], rows: spentRows().map((r) => [r.name, r.parts.program, r.parts.firstByte, r.parts.transfer, r.parts.throttled, r.parts.failed, r.parts.unsplit]) }),
       body: () => <TimeSplit rows={spentRows()} share />,
+    },
+    {
+      // the same time on a store as far as S3 is, where this one is beside the program (the demo's): modelled
+      id: "atStore",
+      group: "traffic",
+      testID: "at-store-chart",
+      when: () => atStoreRows().length > 0,
+      title: () => t("atStore.title", { ms: duration(props.view.why!.atStore!.firstByteMs) }),
+      text: () => {
+        const x = props.view.why!.atStore!;
+        const said = say(x.phrases, x.text);
+        return said.charAt(0).toUpperCase() + said.slice(1);
+      },
+      how: () => t("atStore.hint"),
+      legend: () => splitLegend(atStoreRows()),
+      body: () => <TimeSplit rows={atStoreRows()} />,
+    },
+    {
+      // the program's lines, its operations, its requests and its processor over one time: what it was doing when
+      id: "layers",
+      group: "traffic",
+      wide: true,
+      zooms: true,
+      testID: "layers-chart",
+      when: () => overTime() && hasLayers(props.view.why),
+      title: () => t("layers.title"),
+      text: () => layersSaid(props.view.why!, layer()),
+      how: () => t("layers.hint"),
+      action: () => (
+        <If when={layer() !== null && lineChosen() && props.onCaller}>
+          <Button small variant="outline" icon="list-filter" label={t("layers.operations")} onPress={() => props.onCaller!(lineChosen()!)} testID="layers-operations" />
+        </If>
+      ),
+      body: () => <Layers why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} domainMs={zoomMs()} focus={focus} />,
+    },
+    {
+      // what one operation of each kind takes: requests, how much of it the table's log, how much read before
+      id: "opKinds",
+      group: "traffic",
+      wide: true,
+      testID: "op-kinds",
+      when: () => tellingKinds(props.view.why).length > 0,
+      title: () => t("kindsTable.title"),
+      text: () => operationsSaid(props.view.why!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("kindsTable.hint"),
+      rows: () => ({ columns: ["operations", "count", "requests", "median_requests", "most_requests", "median_ms", "metadata_requests", "read_before"], rows: props.view.why!.operations.map((k) => [`${k.kind} ${k.on}`, k.count, k.requests, k.medianRequests, k.mostRequests, k.medianMs, k.metadata?.requests ?? null, k.againRequests]) }),
+      body: () => <OperationKinds why={props.view.why!} />,
+    },
+    {
+      // each of them takes more requests than the one before: how it goes, and where it leads
+      id: "growth",
+      group: "traffic",
+      wide: true,
+      testID: "growth-chart",
+      when: () => growing(props.view.why).length > 0,
+      title: () => t("growth.title"),
+      text: () => growing(props.view.why).map(growthSaid).join(" · "),
+      how: () => t("growth.hint"),
+      legend: () => growthLegend(),
+      rows: () => ({ columns: ["operation", "nth", "requests", "bytes", "ms"], rows: growing(props.view.why).flatMap((k) => k.series!.map((x) => [`${k.kind} ${k.on}`, x.n, x.requests, x.bytes, x.ms])) }),
+      body: () => (
+        <View class="gap-4">
+          <Each of={growing(props.view.why).slice(0, 2)} key={(k) => `${k.kind} ${k.on}`}>{(k) => <Growing kind={k()} />}</Each>
+        </View>
+      ),
     },
     {
       // what fixing each finding would save, beside where the time went: two or more that save something

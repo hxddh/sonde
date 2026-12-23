@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
+import { pressFor, commitsText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -744,8 +744,7 @@ test("a program killed after a write and run again: what it lost is said on its 
   expect(app.shows("label:/^Broke: Killed after a write, then run again/")).toBe(true);
   expect(app.shows("id:trial-two-copies")).toBe(true);
   // its own run opens as any trial's
-  await app.press("id:trial-crash");
-  await app.waitFor("id:trial-note", { timeout: 10000 });
+  await pressFor(app, "id:trial-crash", "id:trial-note");
 }, 150000);
 
 test("quitting ends the program being recorded and leaves its run a finished file", async () => {
@@ -813,8 +812,7 @@ test("the fix loop: a finding fixed by the next run is said fixed, with what it 
   // (the one fixed, named: what it was, then what it saved)
   expect(app.shows("label:/^Since the run before: fixed: demo\\/README\\.md was read 10 times.* — [^·]*(attributed|within noise)\\)? · Requests\\s10\\s→\\s1/")).toBe(true);
   // pressed: the run's History, where the two are compared: the finding fixed with its measured saving
-  await app.press("id:since-run");
-  await app.waitFor("id:history-pane", { timeout: slow(10000) });
+  await pressFor(app, "id:since-run", "id:history-pane");
   await app.waitFor("id:run-change", { timeout: 10000 });
   await app.waitFor("id:compare-finding-0");
   expect(app.shows("id:compare-saved-0")).toBe(true);
@@ -1036,6 +1034,40 @@ test("a count of thousands is grouped in the sidebar, in English and Chinese (1,
   } finally {
     await language(app, "en");
   }
+}, 120000);
+
+test("the Time pane lays the program's lines and its operations over its requests, and says how one of them grows", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "commits.sonde", commitsText(9, (i) => 2 * i, "2026-01-03T10:00:00Z"));
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:layers", { timeout: 10000 });
+  const said = (text: string) => app.texts().some((x) => x.includes(text));
+  // a line of the program, and the operations it did, over one time
+  expect(app.shows("label:/commit_orders.py:12 save/") || said("commit_orders.py:12 save")).toBe(true);
+  const reach = async (id: string) => {
+    for (let i = 0; i < 20 && !app.shows(id); i++) await app.scroll("id:time-pane", 250);
+    await app.waitFor(id, { timeout: 5000 });
+  };
+  await reach("id:op-kinds");
+  expect(said("9 commits to demo/orders")).toBe(true);
+  // each reads two files more of the log than the one before
+  await reach("id:growing");
+  expect(said("each takes more requests than the one before")).toBe(true);
+}, 120000);
+
+test("History says since which run one commit takes more, and draws it over the runs", async () => {
+  const app = await open("../App.tsx", desktop);
+  const runs = [2, 2, 14, 14];
+  for (const [k, log] of runs.entries()) await importRun(app, `worse${k}.sonde`, commitsText(4, () => log, `2026-02-0${k + 1}T10:00:00Z`));
+  await app.press("id:run-pane-mode-runs");
+  await app.waitFor("id:history-worse", { timeout: 10000 });
+  expect(app.texts().some((x) => x.includes("1 commit to demo/orders: 4 → 16, worse since 1 run ago"))).toBe(true);
+  for (let i = 0; i < 20 && !app.shows("id:trend-trend-0"); i++) await app.scroll("id:history-pane", 250);
+  await app.waitFor("id:trend-trend-0", { timeout: 5000 });
+  // that run, opened from there
+  for (let i = 0; i < 20 && !app.shows("id:history-worse-open"); i++) await app.scroll("id:history-pane", -400);
+  await app.press("id:history-worse-open >> nth=0");
+  await app.waitUntil(() => !app.shows("id:history-worse-open") || app.texts().some((x) => x.includes("worse since this run")), { timeout: 10000 });
 }, 120000);
 
 test("a run with output keeps its strip on Operations; its Output lines the output up beside the operations", async () => {

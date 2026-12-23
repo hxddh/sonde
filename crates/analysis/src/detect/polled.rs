@@ -6,6 +6,8 @@ pub(super) fn polled(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let any = ctx.any;
     let total = ctx.total;
     let place = |i: &u32| ctx.place(i);
+    // a folder asked for by its name as an object is no marker waited for
+    let folders: HashSet<_> = listed::folder_probes(ctx).iter().map(place).collect();
     // a key asked for again and again while it is not there: a loop polling
     // for a marker (`_SUCCESS`, `_DONE`). Backing off (a second, doubling to a minute) asks as
     // often over the same time as [`backoff_tries`] says
@@ -16,6 +18,7 @@ pub(super) fn polled(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             // (SlateDB's newest manifest, its GC boundaries): not a loop
             // the program can back off from
             is_miss(r)
+                && !folders.contains(&place(i))
                 && r.bucket.is_some()
                 && r.key.as_deref().is_some_and(|k| part_of(k).is_none())
         })

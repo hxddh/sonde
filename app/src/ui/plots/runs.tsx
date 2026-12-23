@@ -6,7 +6,7 @@ import { Button as BaseButton } from "nsh/base";
 import { Area, Dot, Grid, Line, Plot, PlotAxis, PlotLabel, Rule, Treemap } from "nsh/base/plot";
 import { change, clock, count, day, duration, factor, hm, percent } from "../../format";
 import { t } from "../../i18n";
-import type { LatencyChange, ProgramHistory, RunChange, Profile } from "../../types";
+import type { LatencyChange, ProgramHistory, RunChange, Profile, RunPoint } from "../../types";
 import { areasWithRoom, AXIS_LABEL, CROSS_BAND, CROSS_LINE, Chart, ChartTip, DASH, GUTTER, GUTTER_SCALE, HEADROOM, HOVER, INACTIVE, LABEL, Legend, type LegendItem, MOTION, PLOT, TICK_ROOM, TREEMAP, axisName, decades, groupName, log10, rowsHeight, tipValue, BARS, GRID, STRIP, STROKE, TIP, TimeAxis, ValueAxis, runSpan, sinceTick, ROW_FIGURE, Budget, budgetTop, runsOf, inRun } from "./system";
 import { prefixNames } from "./where";
 import { Figure, textual, SimpleTable, SURFACE, TONE } from "../kit";
@@ -360,12 +360,13 @@ export function trendSaid(runs: { created: string; v: number }[], base: number |
 export const when = (s: string | undefined, other: string | undefined): string => (!s || !other || day(s) !== day(other) ? day(s) : hm(s) !== hm(other) ? hm(s) : clock(s, "s"));
 
 /** One figure of a program over its runs: a line through them, the baseline dashed, the latest run labelled. */
-export function RunTrend(props: { history: ProgramHistory; measure: Measure; title: string; format: (v: number) => string; /** the figures' unit where the format does not say it (a cost's): in the sentence, not the title */ unit?: string; onOpen?: (path: string) => void; /** the project's own limit on this measure (sonde.toml's `max-waiting`): its line */ budget?: number | null }) {
+export function RunTrend(props: { history: ProgramHistory; measure: Measure | `trend-${number}`; /** its figure of a run, where it is none of a run's own ([`Trend`]) */ of?: (r: RunPoint) => number | null | undefined; title: string; format: (v: number) => string; /** the figures' unit where the format does not say it (a cost's): in the sentence, not the title */ unit?: string; onOpen?: (path: string) => void; /** the project's own limit on this measure (sonde.toml's `max-waiting`): its line */ budget?: number | null }) {
+  const at = (r: RunPoint): number => (props.of ? props.of(r) : (r[props.measure as Measure] as number | undefined)) ?? 0;
   const runs = () => props.history.runs;
-  const values = () => runs().map((r) => (r[props.measure] as number | undefined) ?? 0);
+  const values = () => runs().map((r) => at(r));
   const base = () => {
     const b = props.history.baselinePoint ?? runs().find((r) => r.path === props.history.baseline);
-    return b ? ((b[props.measure] as number | undefined) ?? 0) : null;
+    return b && (!props.of || typeof props.of(b) === "number") ? at(b) : null;
   };
   // what a run may grow to before sonde check fails it (no band for warnings)
   const limit = () => {
@@ -380,13 +381,13 @@ export function RunTrend(props: { history: ProgramHistory; measure: Measure; tit
   // the run under the pointer: when it ran, its figure, and the baseline's beside it
   const tip = () => {
     const r = hovered() === null ? null : runs()[hovered()!];
-    return r ? { title: day(r.created), lines: [props.format((r[props.measure] as number | undefined) ?? 0), ...(base() !== null ? [t("trend.baseline", { v: props.format(base()!) })] : [])] } : null;
+    return r ? { title: day(r.created), lines: [props.format(at(r)), ...(base() !== null ? [t("trend.baseline", { v: props.format(base()!) })] : [])] } : null;
   };
   const label = () => `${props.title}: ${values().map(props.format).join(", ")}`;
-  const said = () => [trendSaid(runs().map((r) => ({ created: r.created, v: (r[props.measure] as number | undefined) ?? 0 })), base(), props.format), props.unit ? t("trend.unit", { unit: props.unit }) : ""].filter(Boolean).join(" · ");
+  const said = () => [trendSaid(runs().map((r) => ({ created: r.created, v: at(r) })), base(), props.format), props.unit ? t("trend.unit", { unit: props.unit }) : ""].filter(Boolean).join(" · ");
   return (
     // the latest run's figure (or the one under the pointer) where a chart's control is
-    <Chart testID={`trend-${props.measure}`} class={`${SURFACE.trend} flex-1`} title={props.title} text={said()} figure={<Figure value={props.format((shown()[props.measure] as number | undefined) ?? 0)} label={day(shown().created)} />}>
+    <Chart testID={`trend-${props.measure}`} class={`${SURFACE.trend} flex-1`} title={props.title} text={said()} figure={<Figure value={props.format(at(shown()))} label={day(shown().created)} />}>
       <BaseButton
         accessibilityLabel={label()}
         disabled={!props.onOpen}
@@ -397,7 +398,7 @@ export function RunTrend(props: { history: ProgramHistory; measure: Measure; tit
         }}
       >
         <Plot
-          data={runs().map((r, i) => ({ v: (r[props.measure] as number | undefined) ?? 0, i }))}
+          data={runs().map((r, i) => ({ v: at(r), i }))}
           y="v"
           yScale={{ type: "linear", domain: [0, hi()] }}
           accessibilityLabel={label()}

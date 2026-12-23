@@ -42,6 +42,11 @@ a few pieces (8–64 KiB) waited ~40 ms on Nagle and the program's delayed ACK, 
 through 29.0, "your program's own 1.5–1.6 s"; 2.9–3.2 s through 30.0, own 0.2–0.3 s; ~3.0 s direct (3.3–3.6 s less
 Python's 0.5 s start).
 
+**What the program does between requests (44.0)** is looked at from outside (the CPU and memory of its processes) and, in
+Python, by a thread every 2 ms. 1,500 GETs one after another by boto3 on the demo store, five runs of each, taken in turn:
+the median request 2.00 ms under 43.0, 2.02 ms under 44.0, 1.87 ms with `--no-callers`; a loop that computes, no
+slower past what its runs vary by. The run's file: 130 KiB and 133 KiB.
+
 ## Large runs
 
 **A million requests take about 350 MiB of memory** to read and analyse, in 9 s; `show --since` of two, about 500 MiB
@@ -65,6 +70,10 @@ a million requests, 170 MiB gzipped, 1.6 GiB of JSON lines.
 Budgets (`crates/analysis/tests/budgets.rs`): CI runs each test optimised in a process of its own and fails it past
 its peak memory (what is measured and about an eighth more), which moves by a few percent from run to run. Time
 moves with a shared runner: it is said in the job's summary and fails only past several times what it takes.
+
+44.0's timeline and operations are worked out of the same million: on one machine, 386 MiB and 20.8 s under 43.0, 391 MiB
+and 19.1 s under 44.0 (that machine takes twice the times below). They hold nothing a request long but its answer's time,
+and are worked out once the run held again for its savings is let go.
 
 | Budget | Measured | Peak memory, held at | Time, held at |
 | --- | --- | --- | --- |

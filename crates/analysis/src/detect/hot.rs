@@ -1,7 +1,10 @@
 use super::*;
 
+/// The keys of one folder, each read again, said as one finding.
+const MANY_KEYS: usize = 4;
+
 /// The same key read again and again, the same each time (`obs.hot`, `obs.hot.head`).
-pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let any = ctx.any;
     let total = ctx.total;
@@ -23,6 +26,7 @@ pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
                 // asked whether it changed and told no (304): what a cache
                 // that checks sends, not a read a cache would save
                 && r.status != Some(304)
+                && !claims.table.contains(&r.id)
         })
         .collect();
     // (each version named is an object of its own)
@@ -77,6 +81,56 @@ pub(super) fn hot(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     }
     drop(reads);
     hot.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+    // many keys of one folder and shape, each read again (an array's
+    // chunks, read by the row): one finding, as one change is its fix
+    let mut alike: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
+    for (i, (k, ..)) in hot.iter().enumerate() {
+        let folder = &k[..k.rfind('/').map_or(0, |at| at + 1)];
+        let folder = match folder.trim_end_matches('/').rsplit_once('/') {
+            // (chunks under a folder of numbers: `c/0/1`)
+            Some((above, last)) if last.bytes().all(|b| b.is_ascii_digit()) => {
+                format!("{above}/")
+            }
+            _ => folder.to_string(),
+        };
+        alike.entry(folder).or_default().push(i);
+    }
+    let mut joined: HashSet<usize> = HashSet::new();
+    for (folder, of) in alike.into_iter().filter(|(_, of)| of.len() >= MANY_KEYS) {
+        let part = |f: fn(&(String, Vec<u64>, Vec<u64>, Vec<u64>, bool)) -> &Vec<u64>| -> Vec<u64> {
+            of.iter()
+                .flat_map(|i| f(&hot[*i]).iter().copied())
+                .collect()
+        };
+        let (ids, again, firsts) = (part(|h| &h.1), part(|h| &h.2), part(|h| &h.3));
+        let n = ids.len();
+        out.push(
+            info(
+                p(
+                    "obs.hot.many",
+                    &[
+                        ("prefix", folder),
+                        ("keys", of.len().to_string()),
+                        ("n", n.to_string()),
+                        ("pct", share_pct(n, total).to_string()),
+                    ],
+                ),
+                ctx.of_records(&mut ids.into_iter()),
+            )
+            .weigh(n, again.len(), total)
+            .saving_of(again)
+            .keeping(firsts),
+        );
+        joined.extend(of);
+    }
+    // (at any threshold each key is one too: what a finding of one key
+    // before is told apart from)
+    let hot: Vec<_> = hot
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| any || !joined.contains(i))
+        .map(|(_, h)| h)
+        .collect();
     for (k, ids, again, firsts, heads) in hot.into_iter().take(ctx.most()) {
         let n = ids.len();
         // read, checked with HEAD, or both: each said as what it was

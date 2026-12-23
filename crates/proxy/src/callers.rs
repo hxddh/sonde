@@ -13,6 +13,27 @@ use serde::Serialize;
 /// it and never forwards it to the store.
 pub const CALLER_HEADER: &str = "x-sonde-caller";
 
+/// How sonde came to know a [`CALLER_HEADER`] it added itself: [`LOOKED`],
+/// by where the program was as the request was sent; then the Python
+/// package the program's line called, when it was inside one (`looked
+/// deltalake`).
+pub const CALLER_BY_HEADER: &str = "x-sonde-caller-by";
+pub const LOOKED: &str = "looked";
+
+/// Whether `r`'s place in the code is where the program was seen to be as
+/// it was sent, not what its client said.
+pub fn looked(r: &Record) -> bool {
+    header(r, CALLER_BY_HEADER).is_some_and(|v| v.starts_with(LOOKED))
+}
+
+/// The Python package the program's own line called when `r` was sent
+/// (`pandas`, `deltalake`), where sonde looked.
+pub fn package(r: &Record) -> Option<&str> {
+    header(r, CALLER_BY_HEADER)?
+        .strip_prefix(LOOKED)?
+        .strip_prefix(' ')
+}
+
 fn header<'a>(r: &'a Record, name: &str) -> Option<&'a str> {
     r.request_headers()
         .iter()
@@ -402,6 +423,10 @@ pub struct Caller {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub function: Option<String>,
     pub requests: usize,
+    /// `looked`: the line the program was at when the requests were sent
+    /// (a client that names none itself); none where the client said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<&'static str>,
     /// The line of code itself, when its file is program source inside the
     /// folder the run ran in and there to read (`show`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -427,6 +452,7 @@ impl Caller {
             line,
             function,
             requests,
+            by: None,
             code: None,
         }
     }
@@ -445,7 +471,11 @@ pub fn of_at(records: &[&Record], repeated: bool) -> (Vec<Caller>, Option<String
     let mut places: HashMap<String, usize> = HashMap::new();
     let mut wrappers: HashMap<String, usize> = HashMap::new();
     let mut sdks: HashMap<String, usize> = HashMap::new();
+    let mut seen: std::collections::HashSet<String> = Default::default();
     for r in records {
+        if looked(r) {
+            seen.extend(frames(r));
+        }
         match (repeated, outer(r)) {
             (true, Some(o)) => {
                 *places.entry(o).or_default() += 1;
@@ -466,7 +496,10 @@ pub fn of_at(records: &[&Record], repeated: bool) -> (Vec<Caller>, Option<String
     let sorted = |m: HashMap<String, usize>| {
         let mut v: Vec<Caller> = m
             .into_iter()
-            .map(|(place, requests)| Caller::at(place, requests))
+            .map(|(place, requests)| Caller {
+                by: seen.contains(&place).then_some(LOOKED),
+                ..Caller::at(place, requests)
+            })
             .collect();
         v.sort_by(|a, b| b.requests.cmp(&a.requests).then(a.place.cmp(&b.place)));
         v

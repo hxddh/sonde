@@ -15,7 +15,7 @@ services:
     # probes' verdicts on it are held (crates/probes/tests/live-verdicts.json). Its demo images ended with Squid, so
     # ceph/demo.sh makes the same one-node cluster (a monitor, an OSD in memory, the gateway, the user below). To move
     # it, take the tag and digest of the new image, then rewrite the verdicts (SONDE_IT_VERDICTS=update)
-    image: quay.io/ceph/ceph:v20.2.5@sha256:4337ac8ac81d40df136e5eac92ca53bb52360a5e039f3d1f7935e729eb5ef42c
+    image: quay.io/ceph/ceph:v20.2.6@sha256:63c595a2a5f2734e809a4581fe797e0415e1c868888bc78fcd4c80ac2cc1909b
     entrypoint: ["/demo.sh"]
     volumes: ["./ceph/demo.sh:/demo.sh:ro"]
     environment: &ceph-env

@@ -16,7 +16,7 @@ use super::*;
 /// taken as each needing the one before, and never sent at once. Each loop
 /// is a finding of its own (`obs.serial|b/in/{n}.json|read|job.py load`, by
 /// its file and function: D-587), so fixing one reads fixed, not less.
-pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let any = ctx.any;
     let by_id = &ctx.by_id;
@@ -64,7 +64,7 @@ pub(super) fn serial(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             let poll = r.status == Some(404) && !asked.insert(place);
             let conditional = is_write(r)
                 && (header(r, "if-none-match").is_some() || header(r, "if-match").is_some());
-            if poll || conditional || paired.contains(&r.id) {
+            if poll || conditional || paired.contains(&r.id) || claims.table.contains(&r.id) {
                 continue;
             }
             asked.insert(place);

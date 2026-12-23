@@ -498,7 +498,31 @@ pub fn apply(
     let Some(said) = o.phrases.first() else {
         return;
     };
-    let own = fix_for(said, engine, rs, records);
+    let library = crate::tools::library(rs);
+    let at = said
+        .args
+        .get("prefix")
+        .map(|p| format!("s3://{}", p.trim_end_matches('/')))
+        .unwrap_or_default();
+    // a loop over objects of one folder: what reads them at once is the folder's
+    let one_folder = || {
+        let folder = crate::profile::folder_of(rs.first()?);
+        rs.iter()
+            .all(|r| crate::profile::is_read(r) && crate::profile::folder_of(r) == folder)
+            .then(|| format!("s3://{}", folder.trim_end_matches('/')))
+    };
+    let own = library
+        .and_then(|l| match said.key {
+            "obs.serial" => crate::tools::fix_for("obs.serial.reads", l, &one_folder()?),
+            key => crate::tools::fix_for(key, l, &at),
+        })
+        .or_else(|| fix_for(said, engine, rs, records));
+    if library.is_some() {
+        // a setting of the store's or a general one is still a fix; an
+        // SDK's code is none, nor is the SDKs' setting beside the
+        // library's own way
+        o.fixes.retain(|f| f.sdk == "config" && own.is_none());
+    }
     if engine.is_some() {
         // the program calls no SDK itself: an SDK's code is no fix
         o.fixes.retain(|f| f.sdk == "config");

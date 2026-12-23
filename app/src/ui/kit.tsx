@@ -426,6 +426,8 @@ export const WIDTH = {
   status: "w-12",
   /** a size, at its column's end */
   size: "w-20",
+  /** a figure under its title, at its column's end ("Log and metadata") */
+  figure: "w-28",
   /** a standing's badge */
   badge: "w-24",
   /** the title bar: the endpoint switcher at most (as wide as its name), wide and tight; the search field's stand-in; the running program's pill at most */

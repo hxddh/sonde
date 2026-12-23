@@ -1,7 +1,7 @@
 use super::*;
 
 /// The same prefix listed again and again (`obs.listed`).
-pub(super) fn listed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+pub(super) fn listed(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let total = ctx.total;
     let writes = ctx.writes();
@@ -16,7 +16,10 @@ pub(super) fn listed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     for r in records.iter().filter(|r| {
         // a later page (ListObjectsV2's token, ListObjects' marker) is the
         // same listing going on
-        r.kind.starts_with("ListObjects") && !r.is_error() && !later_page(r)
+        r.kind.starts_with("ListObjects")
+            && !r.is_error()
+            && !later_page(r)
+            && !claims.table.contains(&r.id)
     }) {
         lists
             .entry((
@@ -47,22 +50,47 @@ pub(super) fn listed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         })
         .collect();
     let written = writes.under_written_between(&asked);
-    let mut repeated: Vec<(String, Vec<u64>)> = lists
+    // one prefix asked two ways again and again (is it a folder, what is in
+    // it) is one finding; and with it, the prefix itself asked for as an
+    // object that is not there ([`folder_probes`])
+    // (side by side in one order, not held again by prefix: a run lists
+    // hundreds of thousands of them, and a few are said)
+    drop(asked);
+    let mut lists: Vec<(Asks, Vec<&Record>)> = lists
         .into_iter()
         .zip(written)
-        .filter(|(_, written)| !written)
-        .map(|(((b, prefix, ..), rs), _)| {
-            (format!("{b}/{prefix}"), rs.iter().map(|r| r.id).collect())
-        })
+        .filter_map(|(list, written)| (!written).then_some(list))
         .collect();
-    repeated.sort_by(|a, b| {
-        b.1.len()
-            .cmp(&a.1.len())
-            .then_with(|| (&a.0, a.1.first()).cmp(&(&b.0, b.1.first())))
-    });
-    for (prefix_name, ids) in repeated.into_iter().take(ctx.most()) {
+    fn prefix_of<'a>(l: &(Asks<'a>, Vec<&Record>)) -> (&'a str, &'a str) {
+        (l.0.0, l.0.1)
+    }
+    lists.sort_unstable_by(|a, b| (prefix_of(a), a.1[0].id).cmp(&(prefix_of(b), b.1[0].id)));
+    let mut probes: HashMap<(&str, &str), Vec<u64>> = HashMap::new();
+    if !lists.is_empty() {
+        for i in folder_probes(ctx) {
+            let r = &records[i as usize];
+            let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
+                continue;
+            };
+            let folder = format!("{}/", k.trim_end_matches('/'));
+            if let Ok(at) = lists.binary_search_by(|l| prefix_of(l).cmp(&(b, folder.as_str()))) {
+                probes.entry(prefix_of(&lists[at])).or_default().push(r.id);
+            }
+        }
+    }
+    let mut repeated: Vec<&[(Asks, Vec<&Record>)]> = lists
+        .chunk_by(|a, b| prefix_of(a) == prefix_of(b))
+        .collect();
+    let listings = |of: &[(Asks, Vec<&Record>)]| of.iter().map(|l| l.1.len()).sum::<usize>();
+    // (in the prefixes' order where as many)
+    repeated.sort_by_key(|of| std::cmp::Reverse(listings(of)));
+    for of in repeated.into_iter().take(ctx.most()) {
+        let (b, prefix) = prefix_of(&of[0]);
+        let prefix_name = format!("{b}/{prefix}");
+        let ids: Vec<u64> = of.iter().flat_map(|l| &l.1).map(|r| r.id).collect();
+        let mut again: Vec<u64> = of.iter().flat_map(|l| &l.1[1..]).map(|r| r.id).collect();
+        again.extend(probes.remove(&(b, prefix)).unwrap_or_default());
         let n = ids.len();
-        let again = ids[1..].to_vec();
         out.push(
             info(
                 p(
@@ -71,10 +99,47 @@ pub(super) fn listed(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
                 ),
                 ctx.of_records(&mut ids.into_iter()),
             )
-            .weigh(n, n - 1, total)
+            .weigh(n, again.len(), total)
             .saving_of(again),
         );
     }
+}
+
+/// The requests for an object that is not there, by a name that is a folder
+/// of others of the run: a library asking which it is (Arrow's, Hadoop's),
+/// no wait for the object to appear. Each past the first of its name.
+pub(super) fn folder_probes(ctx: &Ctx) -> Vec<u32> {
+    let records = ctx.records;
+    // asked for twice or more, by its name with no slash after
+    let mut asked: HashMap<(&str, &str), (bool, Vec<u32>)> = HashMap::new();
+    for (i, r) in records.iter().enumerate().filter(|(_, r)| is_miss(r)) {
+        if let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) {
+            let of = asked.entry((b, k.trim_end_matches('/'))).or_default();
+            of.1.push(i as u32);
+        }
+    }
+    asked.retain(|_, of| of.1.len() > 1);
+    if asked.is_empty() {
+        return Vec::new();
+    }
+    // the folders of what is there
+    for r in records.iter().filter(|r| !is_miss(r) && !r.is_error()) {
+        let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
+            continue;
+        };
+        for (at, _) in k.match_indices('/') {
+            if let Some(of) = asked.get_mut(&(b, &k[..at])) {
+                of.0 = true;
+            }
+        }
+    }
+    let mut out: Vec<u32> = asked
+        .into_values()
+        .filter(|of| of.0)
+        .flat_map(|of| of.1.into_iter().skip(1))
+        .collect();
+    out.sort_unstable();
+    out
 }
 
 /// What a listing asks beside its prefix (which listing, its delimiter, its
@@ -109,7 +174,7 @@ fn answers_differ(rs: &[&Record]) -> bool {
 }
 
 /// Many prefixes listed, each once or a few times (`obs.crawl`).
-pub(super) fn crawl(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+pub(super) fn crawl(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let any = ctx.any;
     let total = ctx.total;
@@ -120,10 +185,9 @@ pub(super) fn crawl(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     // what is there in one read (a prefix listed again and again is
     // `obs.listed`'s)
     let mut by_prefix: HashMap<(&str, &str), Vec<u64>> = HashMap::new();
-    for r in records
-        .iter()
-        .filter(|r| r.kind.starts_with("ListObjects") && !r.is_error())
-    {
+    for r in records.iter().filter(|r| {
+        r.kind.starts_with("ListObjects") && !r.is_error() && !claims.table.contains(&r.id)
+    }) {
         by_prefix
             .entry((
                 r.bucket.as_deref().unwrap_or(""),

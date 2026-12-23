@@ -1,22 +1,24 @@
 # sonde
 
-**Is your data right after a crash?** sonde kills your program just after a write to S3, runs it again, and holds what
-is left against a clean run. It does the same with two copies at once, and with a store that throttles, loses answers
-or cuts downloads. No change to the program, no account needed to try:
+**See what your software does to S3, and make it do less.** Run your program under sonde: each request is recorded and
+read as what it was for (a commit to a Delta table, a read of one, an upload), with the line of code that sent it, what is
+slow or costly about it, and the change to make. Run it again, and sonde says whether the change worked. No change
+to the program, no account needed to try:
 
 ```console
-$ sonde run -e demo --trial -- python orders.py
-  degraded  crash          killed after each of its 2 writes and run again: not as its clean run after 2
-· degraded under crash: … 1 object more (demo/orders-{trial}/day={v}/{uuid}.json)
-    at orders.py:4 <module>
-    fix: name each output for its input, not by a UUID or the time, so that a run started again writes over it; …
+$ sonde run -e demo -- python etl.py
+391 requests (15 operations) from object_store 0.13 to demo in 1.24 s
+  of the 881 ms with no request in flight your program computed for 840 ms (95%) and waited or slept for 41 ms (5%)
+  on a store that answers in 25 ms, as S3 does, this run takes about 5.09 s, 83% of it waiting for the store (modelled)
+· 12 commits to demo/events added 21.4 KiB in all: 237 requests, 21 a commit, and more each time (11 at first, 31 at the last)
+    at etl.py:11 load
+    fix: # one commit for the rows at hand, not one each
+         write_deltalake("s3://demo/events", pa.concat_tables(batches), mode="append")
 ```
 
-And it says **what your software does to S3**: a local endpoint records each request, and reads them as operations (an
-Iceberg commit, a multipart upload) with what is slow or costly, the line of code that sent it, and the fix.
-
-It is held to be right itself: [its answers](docs/accuracy.md) on programs whose mistakes are known, and on jobs of
-Delta, Iceberg, Lance, dlt, DuckDB, Polars and others, are published with every version.
+It is held to be right itself: on jobs of Delta, Iceberg, Lance, Polars, pandas, Arrow, s3fs and Zarr, from the problem to
+the change to the requests really gone, and on programs whose mistakes are known, [its answers](docs/accuracy.md) are
+published with every version.
 
 ![A run's plan: its first diagnosis chosen, and in the inspector the line of code that sent the requests, the change for the program's SDK, and Apply and run again](docs/images/fix.png)
 
@@ -24,13 +26,14 @@ Delta, Iceberg, Lance, dlt, DuckDB, Polars and others, are published with every 
 
 | | |
 |---|---|
-| **Try the data, and faults** | `--trial` kills the program after a write and runs it again, runs two at once, and holds the data left against a clean run's; then sonde answers 503s, lost answers, cut downloads, clock skew, stale listings… and says whether it **survived**, **degraded** or **broke**, and what to change. What did not survive is a finding, fixed once it does. From the app too ([trials](docs/trials.md)). |
 | **Record** | `sonde run -- <command>` records every S3 request the program makes. |
-| **Read** | Requests become operations: multipart uploads, retries, listings, the commits of Iceberg, Delta, Hudi, Paimon, SlateDB and Lance. A table per operation (count, errors, p50/p95/p99) and charts over time. |
+| **Understand** | Requests become operations: the commits and reads of Iceberg, Delta, Hudi, Paimon, SlateDB and Lance, multipart uploads, retries, listings. One timeline lays the line of code, the operation and the requests over each other, with the processor under them: what the program computed, what it waited for. What **one** commit or read takes, how much of it is the table's own log, how much was read before, whether each takes more than the last and where that leads. And what the run would take on a store as far as S3 is. |
 | **Find and fix** | Hot keys, small files, deletes one at a time, writes back with no `If-Match`, a missing key polled, HEAD before GET, throttling, orphaned files, rename-based commits, requests one after another, a checksum a store refuses — each with what fixing it saves, a fix for your SDK and the line that sent it. Run again: the run's time against its own noise, and each finding **fixed** (with the requests saved and the time predicted), **less**, **more** or **new**. |
-| **Gate CI** | `sonde check` fails a job over its budget or its baseline; the GitHub Action (`hxddh/sonde@v43`) keeps one PR comment with what changed and a link to the report ([ci](docs/ci.md)). |
+| **Over its runs** | `sonde runs trend` and the app's History: what one commit or one read took in each run, and since which run, at which commit, it is worse. |
+| **Gate CI** | `sonde check` fails a job over its budget or its baseline; the GitHub Action (`hxddh/sonde@v44`) keeps one PR comment with what changed and a link to the report ([ci](docs/ci.md)). |
 | **Why slow, why costly** | `show --by kind\|prefix\|size\|caller\|key` splits the table and says where the slow and costly requests are. |
 | **Compare and replay** | `show --since` another run, or `replay` a run on another store to see where answers differ. |
+| **Try faults, and its data** | `--trial` kills the program after a write and runs it again, runs two at once, and holds the data left against a clean run's; then sonde answers 503s, lost answers, cut downloads, clock skew, stale listings… and says whether it **survived**, **degraded** or **broke** (or that it cannot tell), and what to change. What did not survive is a finding, fixed once it does. From the app too ([trials](docs/trials.md)). |
 | **Import** | S3 access logs, CloudTrail, HAR files and OpenTelemetry traces read the same way. |
 | **Look at stores** | Browse buckets (in the app), find incomplete uploads, run 54 compatibility probes on an endpoint (`endpoints test --probes`). Each on a built-in store too, no account needed: `-e demo`. |
 
@@ -44,10 +47,11 @@ A desktop app (macOS on Apple silicon, Linux, Windows), in English and Chinese, 
 
 ## Where it helps
 
-- **Before production**: is the data right when a job is killed and started again, or runs twice? Does it retry, back off and
-  finish its commits when the store fails?
-- **Building on S3**: what a lake engine or SDK really sends, and why it is slow or costly.
+- **A job is slow or costly on S3**: what it really sends, from which line, and what to change.
+- **Building on S3**: what a lake engine or SDK does for one commit or one read, and how that grows.
 - **In CI**: catch a change that doubles requests or latency before it ships.
+- **Before production**: does it retry, back off and finish its commits when the store fails? Is the data right when a job is
+  killed and started again, or runs twice?
 - **Choosing a store**: how another store answers your traffic, against AWS's behaviour (CI runs the probes and replays against RustFS and Ceph).
 - **After an incident**: read production access logs as operations.
 
