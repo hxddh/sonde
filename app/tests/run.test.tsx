@@ -833,7 +833,7 @@ test("what broke under faults is a finding of the run, its fix in the inspector;
   const slowdownAlone = async () => {
     await runAction(app, "Try under faults…");
     await app.waitFor("id:trial-plan", { timeout: 10000 });
-    for (const s of ["error", "skew", "lost-answer"]) if (app.shows(`id:trial-scenario-${s}`)) await app.press(`id:trial-scenario-${s}`);
+    for (const s of ["error", "skew", "lost-answer", "crash", "two-copies"]) if (app.shows(`id:trial-scenario-${s}`)) await app.press(`id:trial-scenario-${s}`);
     await app.waitFor("label:Run 1 trial");
     await app.press("id:trial-start");
     await app.waitFor("id:trial-dialog", { state: "gone", timeout: 10000 });
@@ -1312,15 +1312,17 @@ posix("a run opened from a file starts nothing until its command, shown whole, i
   const newest = api.runs.list().find((r) => r.path !== path && (r.command ?? "").startsWith(command.split(" ")[0]))!.path;
   // (listed as it starts, before the app has opened it: until it has ended, Run again is the old run's still, and a
   // press only says that a program is at work)
-  const { lastRun, running } = await import("../src/run");
-  await app.waitUntil(() => running() === null && lastRun()?.path === newest, { timeout: 30000 });
+  await app.waitUntil(() => api.runs.list().find((r) => r.path === newest)?.live === false, { timeout: 30000 });
   await runView(app);
   expect((await api.runs.view(newest)).external ?? false).toBe(false);
   expect(api.runs.trialPlan(newest).external).toBe(false);
   await app.waitFor("id:run-again", { timeout: 10000 });
-  await app.press("id:run-again");
-  // (it asks, or it runs: whichever it did)
-  await app.waitUntil(() => app.shows("id:external-run") || runs() === before + 2, { timeout: 30000 });
+  // (it asks, or it runs: whichever it did. Pressed again if the app had yet to hear that the first has ended)
+  const answered = () => app.shows("id:external-run") || runs() === before + 2;
+  for (let n = 0; n < 2 && !answered(); n++) {
+    await app.press("id:run-again");
+    await app.waitUntil(answered, { timeout: 15000 }).catch(() => {});
+  }
   expect(app.shows("id:external-run")).toBe(false);
   await app.waitUntil(() => runs() === before + 2, { timeout: 30000 });
   await runView(app);
