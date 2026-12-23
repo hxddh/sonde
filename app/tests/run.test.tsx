@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
+import { commitsText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -1036,6 +1036,40 @@ test("a count of thousands is grouped in the sidebar, in English and Chinese (1,
   } finally {
     await language(app, "en");
   }
+}, 120000);
+
+test("the Time pane lays the program's lines and its operations over its requests, and says how one of them grows", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "commits.sonde", commitsText(9, (i) => 2 * i, "2026-01-03T10:00:00Z"));
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:layers", { timeout: 10000 });
+  const said = (text: string) => app.texts().some((x) => x.includes(text));
+  // a line of the program, and the operations it did, over one time
+  expect(app.shows("label:/commit_orders.py:12 save/") || said("commit_orders.py:12 save")).toBe(true);
+  const reach = async (id: string) => {
+    for (let i = 0; i < 20 && !app.shows(id); i++) await app.scroll("id:time-pane", 250);
+    await app.waitFor(id, { timeout: 5000 });
+  };
+  await reach("id:op-kinds");
+  expect(said("9 commits to demo/orders")).toBe(true);
+  // each reads two files more of the log than the one before
+  await reach("id:growing");
+  expect(said("each takes more requests than the one before")).toBe(true);
+}, 120000);
+
+test("History says since which run one commit takes more, and draws it over the runs", async () => {
+  const app = await open("../App.tsx", desktop);
+  const runs = [2, 2, 14, 14];
+  for (const [k, log] of runs.entries()) await importRun(app, `worse${k}.sonde`, commitsText(4, () => log, `2026-02-0${k + 1}T10:00:00Z`));
+  await app.press("id:run-pane-mode-runs");
+  await app.waitFor("id:history-worse", { timeout: 10000 });
+  expect(app.texts().some((x) => x.includes("1 commit to demo/orders: 4 → 16, worse since 1 run ago"))).toBe(true);
+  for (let i = 0; i < 20 && !app.shows("id:trend-trend-0"); i++) await app.scroll("id:history-pane", 250);
+  await app.waitFor("id:trend-trend-0", { timeout: 5000 });
+  // that run, opened from there
+  for (let i = 0; i < 20 && !app.shows("id:history-worse-open"); i++) await app.scroll("id:history-pane", -400);
+  await app.press("id:history-worse-open >> nth=0");
+  await app.waitUntil(() => !app.shows("id:history-worse-open") || app.texts().some((x) => x.includes("worse since this run")), { timeout: 10000 });
 }, 120000);
 
 test("a run with output keeps its strip on Operations; its Output lines the output up beside the operations", async () => {

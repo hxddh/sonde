@@ -68,6 +68,10 @@ The proxy (`sonde-proxy`) re-signs each request, answers in the store's place un
 | `trial_plan.rs` | what a trial of a recorded run would try, said before it runs (the app's plan) |
 | `episode.rs` | requests → operations, and the findings' shape |
 | `detect/` | the findings: one detector per family, run in one order (`DETECTORS`) over what is read once (`Ctx`) |
+| `vitals.rs` | the program's processes as the system says of them (CPU, memory), and the line each Python one is at, as its hook writes it; kept in the run, read as time computing and at which line |
+| `why.rs` | what the program was doing: its operations, each kind's growth, its own time, the timeline, the run at a store's latency |
+| `trend.rs` | what one operation took over a program's runs, and since which it is worse |
+| `tools.rs` | the change in a Python data tool's own calls, by finding and library |
 | `signals.rs` | rate, errors, latency, bytes, in flight, in one pass |
 | `depth.rs` | what limits a run, the slowest requests' time split, a busy prefix's headroom, the ledger by caller, a run replayed without some requests (its chains of requests timed again: `Chains`), a prediction against what was measured; each figure's `basis` |
 | `program.rs` | a run's figures against a budget (`sonde.toml`) or a baseline: `sonde check`, the app's history |
@@ -109,6 +113,15 @@ bytes are still read, its part up to its first byte); the run is shorter by what
 Which free chain a request follows is read two ways (the one answered last, the one free longest): `low` and `high`.
 Apart by more than half, the chains cannot be told. Requests one after another sent 8 at once: at least the waiting
 less twice the 8-at-once time (half the concurrency won).
+
+**At a store's latency** (`why.rs`, `FIRST_BYTE_MS`). The same chains, each request's time to its first byte put up to 25 ms
+where it was less, its body's time as it was. The first change's saving is that run's time less the time of the one
+without its requests. Said only of a
+store whose median first byte came within 5 ms. Modelled, and the near end: S3's documentation says 100–200 ms.
+
+**More at each** (`growth`). Of six operations of a kind or more, the first left out (it opens or makes the table), a line through what each
+took: said when it explains four fifths of what they vary by, and its end is half as much again as its start, and 4 requests more. The
+hundredth (or thousandth) is read off the line, to two figures.
 
 **What waits for what** (`obs.serial`). A request reading, writing or listing what one before it wrote waits for that
 one only: those that need it go at once after it, the others around them. A listing's next page waits for the page

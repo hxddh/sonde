@@ -1,0 +1,54 @@
+# What is true of each job of mended.py, and what sonde has to say of it for its user to end up with the job mended:
+#   root    the root cause: the finding that heads its first diagnosis, or its second
+#   line    what the line of the job it names holds
+#   change  what the code it gives holds: the call the mended job makes
+#   left    of the requests before, the most the mended job may send, as a share
+# and, of the mended job, that the root cause is no longer found.
+
+[polars-files]
+root = "obs.small"
+line = "write_parquet("
+change = "pl.concat(frames).write_parquet("
+left = 0.05
+
+[pandas-files]
+root = "obs.small"
+line = "FRAME.to_parquet("
+change = "pd.concat(frames).to_parquet("
+left = 0.05
+
+[delta-commits]
+root = "obs.commits"
+line = "write_deltalake("
+change = "pa.concat_tables(batches)"
+left = 0.05
+
+[iceberg-commits]
+root = "obs.commits"
+line = "table.append("
+change = "table.append(pa.concat_tables(batches))"
+left = 0.1
+
+[lance-versions]
+root = "obs.commits"
+line = "lance.write_dataset("
+change = "lance.write_dataset(pa.concat_tables(batches)"
+left = 0.15
+
+[s3fs-exists]
+root = "obs.headget"
+line = "fs."
+change = "fs.cat_file(path)"
+left = 0.7
+
+[arrow-listed]
+root = "obs.listed"
+line = "ds.dataset("
+change = "# before the loop"
+left = 0.6
+
+[zarr-chunks]
+root = "obs.small"
+line = "a[:] = "
+change = "block = a[start:stop]"
+left = 0.05

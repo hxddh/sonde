@@ -459,6 +459,21 @@ impl Baseline {
             .sum()
     }
 
+    /// Of those not compared, the ones nothing else tells of: a table's
+    /// files are told by its commits, which are counted.
+    pub fn untold(&self) -> usize {
+        let of_table = |k: &(String, String)| {
+            self.tables
+                .keys()
+                .any(|(b, root)| *b == k.0 && k.1.starts_with(root.as_str()))
+        };
+        self.kinds
+            .iter()
+            .filter(|(k, v)| v.by == By::Count && !of_table(k))
+            .map(|(_, v)| v.most)
+            .sum()
+    }
+
     pub fn objects(&self) -> usize {
         self.kinds.values().map(|k| k.most).sum()
     }
@@ -534,7 +549,9 @@ impl Baseline {
                         commits.get_mut(&(k.0.clone(), stable_key(root, &names)))
                     })
                     .map_or(0, std::mem::take);
-                w.commits |= extra > 0 && !Rules::any(&self.rules.may_repeat, &k.1);
+                if !Rules::any(&self.rules.may_repeat, &k.1) {
+                    w.commits += extra;
+                }
             }
             if extra > 0 && !Rules::any(&self.rules.may_repeat, &k.1) {
                 w.extra += extra;
@@ -652,9 +669,9 @@ pub struct Wrong {
     /// Extra ones are where `[data] exact` says none may be.
     #[serde(skip)]
     pub exact: bool,
-    /// Extra ones are a table's commits.
+    /// How many of the extra ones are a table's commits.
     #[serde(skip)]
-    pub commits: bool,
+    pub commits: usize,
 }
 
 /// A trial of the data, in figures.
@@ -670,9 +687,18 @@ pub struct Data {
     pub objects: usize,
     #[serde(default)]
     pub varying: usize,
+    /// Of `varying`, those nothing else tells of (a table's files are told
+    /// by its commits): with any, "survived" is not known (44.0).
+    #[serde(default)]
+    pub untold: usize,
     /// The tries that left other data, or did not end well.
     #[serde(default)]
     pub wrong: Vec<Wrong>,
+}
+
+/// Whether all a try left more than a clean run does are a table's commits.
+fn commits_alone(w: &Wrong) -> bool {
+    rank(w) == 2 && w.commits == w.extra && w.exit.is_none() && !w.endless
 }
 
 /// How bad: data missing, then changed, then more of it, then an end alone.
@@ -687,7 +713,10 @@ pub fn rank(w: &Wrong) -> u8 {
 
 /// The verdict of a trial of the data: broke when data is lost or changed,
 /// or a run after a crash fails with its data short; degraded when there is
-/// more of it, or the data is whole and the program run again fails.
+/// more of it, or the data is whole and the program run again fails;
+/// unclear when all there is more of is a table's commits (right for a
+/// program that overwrites, its rows twice for one that appends), or when
+/// contents that could not be compared are all that is left to doubt.
 pub fn verdict(
     scenario: &sonde_proxy::fault::Scenario,
     data: Data,
@@ -697,6 +726,7 @@ pub fn verdict(
     let worst = data.wrong.iter().min_by_key(|w| rank(w));
     let standing = match worst {
         None if data.tried == 0 => Standing::Untested,
+        None if data.untold > 0 => Standing::Unclear,
         None => Standing::Survived,
         Some(_)
             if data
@@ -706,83 +736,99 @@ pub fn verdict(
         {
             Standing::Broke
         }
+        Some(_) if data.wrong.iter().all(commits_alone) => Standing::Unclear,
         Some(_) => Standing::Degraded,
     };
     let s = |n: usize| if n == 1 { "" } else { "s" }.to_string();
-    let finding = worst.map(|w| {
-        let mut why = vec![if crash {
-            Said::new(
-                "trial.why.data.crash",
-                &[
-                    ("wrong", data.wrong.len().to_string()),
-                    ("tried", data.tried.to_string()),
-                ],
-            )
-        } else {
-            Said::new("trial.why.data.copies", &[])
-        }];
-        let key = w.key.clone().unwrap_or_default();
-        for (n, which) in [
-            (w.missing, "trial.why.data.missing"),
-            (w.different, "trial.why.data.different"),
-            (w.extra, "trial.why.data.extra"),
-        ] {
-            if n > 0 {
+    let none = Wrong::default();
+    let finding = worst
+        .or_else(|| (standing == Standing::Unclear).then_some(&none))
+        .map(|w| {
+            if w == &none {
+                return TrialFinding {
+                    why: vec![vec![Said::new(
+                        "trial.why.data.untold",
+                        &[("n", data.untold.to_string()), ("s", s(data.untold))],
+                    )]],
+                    at: None,
+                    sdk: None,
+                    advice: Some(Said::new("trial.advice.data.untold", &[])),
+                    callers: Vec::new(),
+                };
+            }
+            let mut why = vec![if crash {
+                Said::new(
+                    "trial.why.data.crash",
+                    &[
+                        ("wrong", data.wrong.len().to_string()),
+                        ("tried", data.tried.to_string()),
+                    ],
+                )
+            } else {
+                Said::new("trial.why.data.copies", &[])
+            }];
+            let key = w.key.clone().unwrap_or_default();
+            for (n, which) in [
+                (w.missing, "trial.why.data.missing"),
+                (w.different, "trial.why.data.different"),
+                (w.extra, "trial.why.data.extra"),
+            ] {
+                if n > 0 {
+                    if why.len() > 1 {
+                        why.push(Said::new("trial.why.data.and", &[]));
+                    }
+                    why.push(Said::new(which, &[("n", n.to_string()), ("s", s(n))]));
+                }
+            }
+            if !key.is_empty() {
+                why.push(Said::new("trial.why.data.key", &[("key", key)]));
+            }
+            let end = match w.exit {
+                _ if w.endless => Some(Said::new("trial.why.data.endless", &[])),
+                Some(x) => Some(Said::new("trial.why.data.exit", &[("exit", x.to_string())])),
+                None => None,
+            };
+            if let Some(end) = end {
                 if why.len() > 1 {
                     why.push(Said::new("trial.why.data.and", &[]));
                 }
-                why.push(Said::new(which, &[("n", n.to_string()), ("s", s(n))]));
+                why.push(end);
             }
-        }
-        if !key.is_empty() {
-            why.push(Said::new("trial.why.data.key", &[("key", key)]));
-        }
-        let end = match w.exit {
-            _ if w.endless => Some(Said::new("trial.why.data.endless", &[])),
-            Some(x) => Some(Said::new("trial.why.data.exit", &[("exit", x.to_string())])),
-            None => None,
-        };
-        if let Some(end) = end {
-            if why.len() > 1 {
-                why.push(Said::new("trial.why.data.and", &[]));
-            }
-            why.push(end);
-        }
-        let advice = match (crash, rank(w)) {
-            (_, 2) if w.commits => "trial.advice.data.commits",
-            (false, 0..=2) => "trial.advice.data.copies",
-            (_, 0) => "trial.advice.data.missing",
-            (_, 1) => "trial.advice.data.different",
-            (_, 2) => "trial.advice.data.extra",
-            _ => "trial.advice.data.exit",
-        };
-        // the line to change is the write that left the wrong object, else
-        // the one the program was ended after
-        let at = w.by.clone().or_else(|| w.after.clone());
-        let mut callers: Vec<(String, usize)> = Vec::new();
-        for w in at
-            .iter()
-            .chain(data.wrong.iter().filter_map(|w| w.by.as_ref()))
-        {
-            if let Some(c) = &w.caller {
-                match callers.iter_mut().find(|(x, _)| x == c) {
-                    Some((_, n)) => *n += 1,
-                    None => callers.push((c.clone(), 0)),
+            let advice = match (crash, rank(w)) {
+                (_, 2) if w.commits > 0 => "trial.advice.data.commits",
+                (false, 0..=2) => "trial.advice.data.copies",
+                (_, 0) => "trial.advice.data.missing",
+                (_, 1) => "trial.advice.data.different",
+                (_, 2) => "trial.advice.data.extra",
+                _ => "trial.advice.data.exit",
+            };
+            // the line to change is the write that left the wrong object, else
+            // the one the program was ended after
+            let at = w.by.clone().or_else(|| w.after.clone());
+            let mut callers: Vec<(String, usize)> = Vec::new();
+            for w in at
+                .iter()
+                .chain(data.wrong.iter().filter_map(|w| w.by.as_ref()))
+            {
+                if let Some(c) = &w.caller {
+                    match callers.iter_mut().find(|(x, _)| x == c) {
+                        Some((_, n)) => *n += 1,
+                        None => callers.push((c.clone(), 0)),
+                    }
                 }
             }
-        }
-        for c in &mut callers {
-            c.1 = c.1.max(1);
-        }
-        TrialFinding {
-            why: vec![why],
-            at,
-            // (what to change is the program's order of writes, no SDK's setting)
-            sdk: None,
-            advice: Some(Said::new(advice, &[])),
-            callers,
-        }
-    });
+            for c in &mut callers {
+                c.1 = c.1.max(1);
+            }
+            TrialFinding {
+                why: vec![why],
+                at,
+                // (what to change is the program's order of writes, no SDK's setting)
+                sdk: None,
+                advice: Some(Said::new(advice, &[])),
+                callers,
+            }
+        });
     Trial {
         standing,
         // (the last run of the try the verdict turns on)
@@ -814,13 +860,20 @@ pub fn line(t: &Trial, d: &Data) -> String {
     } else {
         p("trial.data.copies", &[]).en()
     };
-    if d.wrong.is_empty() && d.tried > 0 {
+    if d.wrong.is_empty() && d.tried > 0 && t.standing != Standing::Unclear {
         out.push_str(&p("trial.data.same", &[("n", d.objects.to_string())]).en());
     }
     if crash && !d.wrong.is_empty() {
         out.push_str(&p("trial.data.wrong", &[("n", d.wrong.len().to_string())]).en());
     }
-    if d.varying > 0 {
+    // (no finding says why it cannot be told: said here)
+    if t.standing == Standing::Unclear {
+        for said in t.reasons().into_iter().chain(t.advice().map(|a| a.en())) {
+            out.push_str(" · ");
+            out.push_str(&said);
+        }
+    }
+    if d.varying > 0 && t.standing != Standing::Unclear {
         out.push_str(&p("trial.data.varying", &[("n", d.varying.to_string())]).en());
     }
     out
@@ -848,6 +901,40 @@ mod tests {
             .response_headers
             .push(reqlog::Header::new("etag", etag));
         r
+    }
+
+    #[test]
+    fn what_was_not_compared_or_is_a_commit_more_is_unclear_not_survived() {
+        let crash = sonde_proxy::fault::data_scenario("crash").unwrap();
+        let of = |data: Data| verdict(&crash, data, (10, 10));
+        let data = |untold: usize, wrong: Vec<Wrong>| Data {
+            tried: 2,
+            writes: 2,
+            objects: 3,
+            varying: untold,
+            untold,
+            wrong,
+        };
+        assert_eq!(of(data(0, vec![])).standing, Standing::Survived);
+        let t = of(data(1, vec![]));
+        assert_eq!(t.standing, Standing::Unclear);
+        assert!(t.line().contains("would not be seen"), "{}", t.line());
+        // a commit more alone: its rows twice, or the same ones written over
+        let more = |extra: usize, commits: usize| Wrong {
+            extra,
+            commits,
+            ..Default::default()
+        };
+        assert_eq!(of(data(0, vec![more(1, 1)])).standing, Standing::Unclear);
+        assert_eq!(of(data(0, vec![more(2, 1)])).standing, Standing::Degraded);
+        let short = Wrong {
+            missing: 1,
+            ..more(1, 1)
+        };
+        assert_eq!(
+            of(data(1, vec![more(1, 1), short])).standing,
+            Standing::Broke
+        );
     }
 
     /// What a run of a table's writer leaves: data files by UUID, and commits.
@@ -882,10 +969,7 @@ mod tests {
         // killed after its commit: it commits again
         let twice = table("crash-1", 2, &[&log(0), &log(1)]);
         let w = base.against(&twice).unwrap();
-        assert_eq!(
-            (w.missing, w.different, w.extra, w.commits),
-            (0, 0, 1, true)
-        );
+        assert_eq!((w.missing, w.different, w.extra, w.commits), (0, 0, 1, 1));
         assert_eq!(w.key.as_deref(), Some("b/{trial}/t/_delta_log/{n}.json"));
         // as the project may say it is right to, or that no file may be over
         let may = Rules {

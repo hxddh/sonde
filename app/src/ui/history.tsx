@@ -13,18 +13,18 @@ import { running } from "../run";
 import { liveTrial, stopTrial, trialNotes, trialNow, trying } from "./trial";
 import { api, asError } from "../native";
 import { copy, offerCommands, report, runsChanged, runsTick } from "../store";
-import type { CodeChange, GitStamp, HeldBy, ProgramHistory, RunPoint, TomlPlan, Trial } from "../types";
+import type { CodeChange, GitStamp, HeldBy, ProgramHistory, RunPoint, TomlPlan, Trend, Trial } from "../types";
 import { Icon } from "./icon";
 import { ModalBody, Actions, Await, Badge, Button, Card, Choice, CONTROL, Disclosure, Empty, ICON, ListRow, Modal, Muted, Notice, PageHeader, POPUP, POPUP_MOTION, Prose, Section, SimpleTable, Title, textual, SIZES, TEXT, WIDTH } from "./kit";
 import { cost, RunTrend } from "./plots";
-import { programOf, scrubCommand } from "./runview";
+import { capital, programOf, scrubCommand } from "./runview";
 import { Comparison } from "./compare";
 import { runName } from "./manage";
 
 export { scenarioLabel };
 
 
-export const STANDING = { survived: "ok", degraded: "warn", broke: "fail", untested: "quiet", refused: "refused" } as const;
+export const STANDING = { survived: "ok", degraded: "warn", broke: "fail", untested: "quiet", unclear: "quiet", refused: "refused" } as const;
 
 /** When a verdict was given: its time of day where that is today, else its day and time. */
 const moment = (at: string) => {
@@ -67,8 +67,8 @@ export function trialText(x: Trial): string {
   if (d) {
     const p = (key: string, args: Record<string, string> = {}) => say([{ key: `trial.data.${key}`, args }], "");
     const done = x.scenario === "crash" ? p(d.tried === d.writes ? "crash.all" : "crash", { tried: count(d.tried), writes: count(d.writes) }) : p("copies");
-    const found = d.wrong.length ? (x.scenario === "crash" ? p("wrong", { n: count(d.wrong.length) }) : "") : d.tried ? p("same", { n: count(d.objects) }) : "";
-    return done + found + (d.varying ? p("varying", { n: count(d.varying) }) : "");
+    const found = d.wrong.length ? (x.scenario === "crash" ? p("wrong", { n: count(d.wrong.length) }) : "") : d.tried && x.standing !== "unclear" ? p("same", { n: count(d.objects) }) : "";
+    return done + found + (d.varying && x.standing !== "unclear" ? p("varying", { n: count(d.varying) }) : "");
   }
   const parts: string[] = [];
   if (x.faults > 0) parts.push(x.retried === x.faults ? t("trial.allRetried", { n: count(x.faults) }) : t("trial.retried", { n: count(x.faults), m: count(x.retried) }));
@@ -386,6 +386,53 @@ function SinceRow(props: { h: ProgramHistory }) {
   );
 }
 
+/** The trends drawn, 4 at most: the runs that have the figure, three or more, and how it is read of one. */
+function workTrends(h: ProgramHistory): { trend: Trend; history: ProgramHistory; of: (r: RunPoint) => number | null }[] {
+  return (h.trends ?? [])
+    .map((trend) => {
+      const of = (r: RunPoint): number | null => {
+        if (trend.figure === "own") return r.ownMs ?? null;
+        if (trend.figure === "again") return r.operations?.length ? ((r.againRequests ?? 0) * 100) / Math.max(1, r.requests) : null;
+        const o = r.operations?.find((k) => k.kind === trend.kind && k.on === trend.on);
+        return o ? (trend.figure === "count" ? o.count : o.medianRequests) : null;
+      };
+      return { trend, of, history: { ...h, limits: null, runs: h.runs.filter((r) => of(r) !== null) } };
+    })
+    .filter((w) => w.history.runs.length > 2)
+    .slice(0, 4);
+}
+
+/** What a trend's figure is, as a title: "Requests for 1 commit to demo/orders". */
+const trendOf = (x: Trend) => capital(say(x.phrases.slice(0, -1), x.text));
+const trendValue = (x: Trend) => (v: number) => (x.figure === "own" ? duration(v) : x.figure === "again" ? `${Math.round(v)}%` : count(Math.round(v)));
+
+/** What the program does worse than it did, each with the run it began at: one line a figure, a press opens that run. */
+function WorseRows(props: { h: ProgramHistory; onOpen?: (path: string) => void }) {
+  // (more calls may be more work, and are the comparison's to say)
+  const rows = () => (props.h.trends ?? []).filter((x) => x.worse && x.figure !== "count");
+  return (
+    <If when={rows().length}>
+      <View testID="history-worse" class="gap-1">
+        <Each of={rows()} key={(x) => trendOf(x)}>
+          {(x) => {
+            const at = () => (x().worse!.steadily ? undefined : props.h.runs[x().worse!.run]);
+            const commit = () => commitText(props.h.commits?.[x().worse!.run] ?? undefined);
+            return (
+              <View class="flex-row items-center gap-2">
+                <Icon name="arrow-up" tint="warn" />
+                <Text class={`min-w-0 flex-1 tabular-nums ${TEXT.small}`}>{[capital(say(x().phrases, x().text)), at() ? commit() : ""].filter(Boolean).join(" · ")}</Text>
+                <If when={at() && props.onOpen}>
+                  <Button small variant="outline" label={t("history.openWorse")} onPress={() => props.onOpen?.(at()!.path)} testID="history-worse-open" />
+                </If>
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+    </If>
+  );
+}
+
 /** The code between two runs, file by file (the ones whose lines sent the
  * later run's findings' requests first), those findings on their lines. */
 function CodeChangeDialog(props: { before: string; after: string; onClose: () => void }) {
@@ -623,6 +670,7 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
               <If when={x().since}>
                 <SinceRow h={x()} />
               </If>
+              <WorseRows h={x()} onOpen={props.onOpen} />
             </View>
           )}
         </If>
@@ -662,6 +710,10 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
                 else={<SimpleTable columns={[t("column.time"), t("figure.requests"), t("profile.waiting"), t("profile.cost")]} rows={shown(x()).runs.map((r) => [date(r.created), n(r.requests), duration(r.waitingMs), cost(r.cost, r.currency)])} />}
               >
                 <View class="flex-row flex-wrap gap-3">
+                  {/* what one operation takes, before the run's totals: those move with how much work it was given */}
+                  <Each of={workTrends(shown(x()))} key={(w) => trendOf(w.trend)}>
+                    {(w, i) => <RunTrend history={w().history} measure={`trend-${i()}`} of={w().of} title={trendOf(w().trend)} format={trendValue(w().trend)} onOpen={props.onOpen} />}
+                  </Each>
                   {/* each named as a tile is (a capital, the thing counted); the cost's unit in its sentence, so its figure is short */}
                   <RunTrend history={shown(x())} measure="requests" title={t("trend.requests")} format={n} onOpen={props.onOpen} budget={budget()?.maxRequests} />
                   {/* the project's own limit on the waiting (sonde.toml's max-waiting), as a line */}

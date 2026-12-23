@@ -17,7 +17,7 @@ import { Chart, cost, DistributionCompare, PrefixChangeMap, RunBars, TrialOverCl
 
 /** The findings that tell what changed: fixed first, then less, new, more (open ones say nothing new). */
 export const changedFindings = (findings: FindingChange[]): FindingChange[] => {
-  const rank: Record<FindingState, number> = { fixed: 0, less: 1, new: 2, more: 3, open: 4 };
+  const rank: Record<FindingState, number> = { fixed: 0, gone: 1, less: 2, new: 3, more: 4, open: 5 };
   return findings.filter((f) => f.state !== "open").sort((a, b) => rank[a.state] - rank[b.state]);
 };
 

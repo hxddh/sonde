@@ -163,6 +163,97 @@ impl Tables {
             .map(|(p, root)| (p.format(), root))
     }
 
+    /// Whether a request reads the data of a table, not its log.
+    fn reads_data(&self, r: &Record) -> bool {
+        r.method == "GET"
+            && !r.is_error()
+            && !is_miss(r)
+            && self.part(r).is_some_and(|p| {
+                p.is_data() || matches!(p, Part::LanceData | Part::LanceIndex | Part::LanceDeletion)
+            })
+    }
+
+    /// Where each read of the table begins among a format's requests, in
+    /// time order: a look at the head of its log (its newest version, its
+    /// first file) after the data the read before it asked for came whole.
+    /// The first begins at 0; none when they read no data.
+    fn reads_of(&self, f: Format, rs: &[&Record]) -> Vec<usize> {
+        let head = |r: &Record| match r.key.as_deref().and_then(part_of) {
+            Some(p) => matches!(
+                p,
+                Part::DeltaCommit(_)
+                    | Part::DeltaLastCheckpoint
+                    | Part::DeltaCheckpoint
+                    | Part::IcebergMetadata(_)
+                    | Part::IcebergVersionHint
+                    | Part::IcebergManifestList
+                    | Part::LanceManifest(_)
+                    | Part::HudiInstant { .. }
+                    | Part::HudiProperties
+                    | Part::PaimonSnapshot(_)
+                    | Part::PaimonHint
+            ),
+            None => r.key.is_none(),
+        };
+        if f == Format::SlateDB {
+            return Vec::new();
+        }
+        let mut from = Vec::new();
+        // when the data read so far has all come
+        let mut came: Option<DateTime<Utc>> = None;
+        for (i, r) in rs.iter().enumerate() {
+            if self.reads_data(r) {
+                if from.is_empty() {
+                    from.push(0);
+                }
+                came = came.max(Some(end_of(r)));
+            } else if came.is_some_and(|t| r.time >= t) && head(r) {
+                from.push(i);
+                came = None;
+            }
+        }
+        from
+    }
+
+    /// What a read of a table read: its data files, and the requests its
+    /// log took. None when it read no data (Lance's says its version).
+    fn read_title(&self, f: Format, rs: &[&Record]) -> Option<Vec<Phrase>> {
+        if f == Format::SlateDB {
+            return None;
+        }
+        let data: Vec<&&Record> = rs.iter().filter(|r| self.reads_data(r)).collect();
+        let mut files: Vec<&str> = data.iter().filter_map(|r| r.key.as_deref()).collect();
+        files.sort_unstable();
+        files.dedup();
+        if files.is_empty() {
+            return None;
+        }
+        let of_data = rs
+            .iter()
+            .filter(|r| {
+                r.key
+                    .as_deref()
+                    .is_some_and(|k| files.binary_search(&k).is_ok())
+            })
+            .count();
+        let bytes = data
+            .iter()
+            .map(|r| r.response_bytes.get().unwrap_or(0))
+            .sum();
+        let mut title = vec![p(
+            "read.table",
+            &[
+                ("n", files.len().to_string()),
+                ("s", plural(files.len())),
+                ("size", human(bytes)),
+            ],
+        )];
+        if rs.len() > of_data {
+            title.push(p("read.log", &[("n", (rs.len() - of_data).to_string())]));
+        }
+        Some(title)
+    }
+
     /// The format of a request ([`Tables::table_of`]).
     fn format_of(&self, r: &Record) -> Option<Format> {
         self.table_of(r).map(|t| t.0)
@@ -340,6 +431,14 @@ impl Serialize for Episode {
 }
 
 impl Episode {
+    /// The key of its title's first phrase.
+    pub(crate) fn title_key(&self) -> &'static str {
+        match &self.said {
+            Said::Request { .. } => "",
+            Said::More(m) => m.title.first().map_or("", |t| t.key),
+        }
+    }
+
     /// Its title, as phrases.
     pub fn title_text(&self) -> Vec<Phrase> {
         match &self.said {
@@ -660,7 +759,7 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
         // a unit's last record stands for it: the Complete of an upload
         let r = *unit.last().expect("units are not empty");
         // idle buffers flush before anything newer is placed
-        flush_idle(&mut buffers, r.time, &mut out);
+        flush_idle(&mut buffers, r.time, &tables, &mut out);
         if !probe.is_empty() && (r.time - probe.last().unwrap().time).num_milliseconds() > BURST {
             out.extend(flush_probe(std::mem::take(&mut probe)));
         }
@@ -677,7 +776,7 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
             buffers[pos].1.extend(unit.iter());
             if is_write(r) && part.as_ref().is_some_and(Part::commits) {
                 let (_, rs) = buffers.remove(pos);
-                out.extend(step(f, rs));
+                out.extend(step(f, rs, &tables));
             }
             continue;
         }
@@ -704,7 +803,7 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
     }
     out.extend(alone.iter().map(|r| single(r)));
     for ((f, ..), rs) in buffers {
-        out.push(loose(f, rs));
+        out.extend(loose(f, rs, &tables));
     }
     if !probe.is_empty() {
         out.extend(flush_probe(probe));
@@ -724,6 +823,7 @@ type Table<'a> = (Format, Option<&'a str>, &'a str);
 fn flush_idle<'a>(
     buffers: &mut Vec<(Table<'a>, Vec<&'a Record>)>,
     now: DateTime<Utc>,
+    tables: &Tables,
     out: &mut Vec<Episode>,
 ) {
     let mut i = 0;
@@ -731,7 +831,7 @@ fn flush_idle<'a>(
         let last = buffers[i].1.last().map(|r| r.time).unwrap_or(now);
         if (now - last).num_milliseconds() > IDLE {
             let ((f, ..), rs) = buffers.remove(i);
-            out.push(loose(f, rs));
+            out.extend(loose(f, rs, tables));
         } else {
             i += 1;
         }
@@ -1233,7 +1333,18 @@ fn dir_of(r: &Record) -> String {
 /// A commit point with what led to it. Bursts of lookups in another
 /// directory (SlateDB probing for the newest WAL while writing a manifest)
 /// are steps of their own.
-fn step(f: Format, rs: Vec<&Record>) -> Vec<Episode> {
+fn step(f: Format, mut rs: Vec<&Record>, tables: &Tables) -> Vec<Episode> {
+    let mut out = Vec::new();
+    // reads of the table one after another before it are operations of their
+    // own; the last may be what the commit is made of (a merge)
+    let from = tables.reads_of(f, &rs);
+    if let [.., last, _] = from[..]
+        && last > 0
+    {
+        let commits = rs.split_off(last);
+        out.extend(loose(f, rs, tables));
+        rs = commits;
+    }
     let commit = *rs.last().expect("a step has its commit");
     let home = dir_of(commit);
     let mut by_dir: Vec<(String, Vec<&Record>)> = Vec::new();
@@ -1244,7 +1355,6 @@ fn step(f: Format, rs: Vec<&Record>) -> Vec<Episode> {
             None => by_dir.push((d, vec![r])),
         }
     }
-    let mut out = Vec::new();
     let mut kept: Vec<&Record> = Vec::new();
     for (d, group) in by_dir {
         // a search: misses on 3+ different numbered files (WAL ids, commits)
@@ -1259,7 +1369,7 @@ fn step(f: Format, rs: Vec<&Record>) -> Vec<Episode> {
         ids.sort_unstable();
         ids.dedup();
         if d != home && ids.len() >= 3 && group.iter().all(|r| !is_write(r)) {
-            out.push(loose(f, group));
+            out.extend(loose(f, group, tables));
         } else {
             kept.extend(group);
         }
@@ -1456,8 +1566,31 @@ fn commit_step(f: Format, mut rs: Vec<&Record>) -> Episode {
     e
 }
 
-/// A format's requests with no commit point: reads, or files left uncommitted.
-fn loose(f: Format, rs: Vec<&Record>) -> Episode {
+/// A format's requests with no commit point: each read of the table one
+/// operation ([`Tables::reads_of`]), or files left uncommitted.
+fn loose(f: Format, mut rs: Vec<&Record>, tables: &Tables) -> Vec<Episode> {
+    let mut from = match rs.iter().any(|r| is_write(r)) {
+        true => Vec::new(),
+        false => tables.reads_of(f, &rs),
+    };
+    // a last look at the log that reads nothing after it is no read
+    if from
+        .last()
+        .is_some_and(|at| !rs[*at..].iter().any(|r| tables.reads_data(r)))
+    {
+        from.pop();
+    }
+    let mut out = Vec::new();
+    for at in from.into_iter().rev() {
+        out.push(loose_one(f, rs.split_off(at), tables));
+    }
+    if !rs.is_empty() {
+        out.push(loose_one(f, rs, tables));
+    }
+    out
+}
+
+fn loose_one(f: Format, rs: Vec<&Record>, tables: &Tables) -> Episode {
     let (writes, bytes) = written(&rs, None);
     if !writes.is_empty() {
         return build(
@@ -1554,6 +1687,8 @@ fn loose(f: Format, rs: Vec<&Record>) -> Episode {
             "slate.walprobe",
             &[("lo", lo.to_string()), ("hi", hi.to_string())],
         )]
+    } else if let Some(t) = tables.read_title(f, &rs) {
+        t
     } else if let Some(r) = rs
         .iter()
         .rev()

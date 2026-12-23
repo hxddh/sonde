@@ -133,6 +133,9 @@ pub struct Analysis {
     pub headroom: Vec<crate::depth::Headroom>,
     /// What each caller sent and cost ([`crate::depth::ledger`]).
     pub ledger: Option<crate::depth::Ledger>,
+    /// What one operation of each kind takes, what the program did itself,
+    /// and the run at a store's distance ([`crate::why`]).
+    pub why: crate::why::Why,
     /// Which operation each request belongs to.
     owner: crate::episode::Owners,
     /// The kinds of request each operation sent, as bits of `kind_names`
@@ -289,14 +292,24 @@ impl Analysis {
     }
 
     pub fn of(s: &RunFile, prices: &RequestPrices) -> Analysis {
-        Analysis::of_records(&s.header, &s.records, prices)
+        Analysis::with(&s.header, &s.records, &s.vitals, prices)
+    }
+
+    /// [`Analysis::with`] of requests alone.
+    pub fn of_records(
+        header: &crate::run::RunHeader,
+        records: &[reqlog::Record],
+        prices: &RequestPrices,
+    ) -> Analysis {
+        Analysis::with(header, records, &Default::default(), prices)
     }
 
     /// Everything a run amounts to, worked out once: its counts, its
     /// signals, where its time went, its operations and its findings.
-    pub fn of_records(
+    pub fn with(
         header: &crate::run::RunHeader,
         records: &[reqlog::Record],
+        vitals: &crate::vitals::Vitals,
         prices: &RequestPrices,
     ) -> Analysis {
         // (one after another: what each lets go the next uses, where threads
@@ -304,6 +317,8 @@ impl Analysis {
         let summary = crate::summary::summarize_run(records, header);
         let signals = crate::signals::of_run(records, prices, header);
         let profile = crate::profile::profile(records, prices);
+        // (while little is held: what it takes to tell them is let go)
+        let repeated = crate::why::again(records);
         let episodes = episodes(records);
         let mut observations = observations_of(header, records, &episodes);
         // (an imported log's times are to the second: its waiting is not known)
@@ -323,6 +338,7 @@ impl Analysis {
         );
         let mut diagnoses =
             crate::fixes::diagnose(&mut observations, &episodes, &reckoning, month.as_ref());
+        let at_store = crate::why::at_store(header, &reckoning, &observations, &diagnoses);
         // the kinds each operation sent, a bit a kind; the answers it got, the
         // latency buckets its requests fell in, and the folders they went to
         let mut kind_names: Vec<String> = Vec::new();
@@ -388,6 +404,7 @@ impl Analysis {
         drop(folder_of);
         let (mut limit, pool) = crate::pool::of_run(records, &reckoning, &summary, header);
         drop(reckoning);
+        let why = crate::why::why(records, &repeated, &episodes, vitals, header, at_store);
         // queued for the client's pool: a diagnosis of its own, so the plan
         // leads to its settings (38.0)
         if let Some(f) = pool {
@@ -437,6 +454,7 @@ impl Analysis {
             tail,
             headroom,
             ledger,
+            why,
             span,
             order: Mutex::new(None),
         }
@@ -736,6 +754,7 @@ impl Analysis {
         if let Some(l) = &self.ledger {
             v.insert("ledger".into(), to(l));
         }
+        v.insert("why".into(), to(&self.why));
         v.insert("injected".into(), json!(self.injected));
         v.insert("sdk".into(), json!(self.sdk));
         if self.requesters {
@@ -789,6 +808,7 @@ mod tests {
             header: crate::run::RunHeader::new("e", "https://e", "r", None),
             records,
             logs: Vec::new(),
+            vitals: Default::default(),
             afresh: false,
         }
     }

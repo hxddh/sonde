@@ -38,6 +38,7 @@ pub(super) fn again(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
     // by each lookup. The same bytes, however they were asked: a footer
     // found by its suffix (`bytes=-8`) and read again by its offsets
     let mut ranges: Vec<(&str, &str, Option<&str>, Asked, u32)> = gets(records)
+        .filter(|(_, r)| !claims.table.contains(&r.id))
         .filter_map(|(i, r)| {
             let (b, k) = place_of(r);
             Some((b, k, query(r, "versionId"), asked(r)?, i as u32))

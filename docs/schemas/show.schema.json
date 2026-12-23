@@ -170,6 +170,9 @@
         }
       ]
     },
+    "why": {
+      "$ref": "#/$defs/why"
+    },
     "tail": {
       "$ref": "#/$defs/tail",
       "description": "With `--all` (36.0: in every output)."
@@ -196,6 +199,7 @@
   "required": [
     "run",
     "summary",
+    "why",
     "diagnoses",
     "verify",
     "trials"
@@ -424,6 +428,8 @@
         "kind": {
           "type": "string",
           "enum": [
+            "obs.commits",
+            "obs.relog",
             "obs.unfinished",
             "obs.orphans",
             "obs.small",
@@ -853,6 +859,7 @@
             "degraded",
             "broke",
             "untested",
+            "unclear",
             "refused"
           ],
           "description": "`refused`: the recording policy refused what the program did under the scenario (and not in its clean run): not judged, never `broke`."
@@ -986,7 +993,11 @@
           "description": "The retry mode the program's SDK says in its user agent (`cfg/retry-mode#standard`), lower case: `standard`, `adaptive`, `legacy`. Absent when it does not say (38.0)."
         },
         "retriesStopped": {
-          "enum": ["off", "quota", "attempts"],
+          "enum": [
+            "off",
+            "quota",
+            "attempts"
+          ],
           "description": "Why failed requests stopped being sent again, where the requests tell it: `off` (none was), `quota` (the first were and, partway through, nearly none after: an SDK's retry quota ran out), `attempts` (each given up after the same number of attempts). Absent otherwise (38.0)."
         },
         "retryAfterMs": {
@@ -1045,6 +1056,10 @@
               "type": "integer",
               "description": "Of `objects`, the ones whose contents differ from one clean run to the next: counted, their contents not compared."
             },
+            "untold": {
+              "type": "integer",
+              "description": "Of `varying`, those nothing else tells of (a table's files are told by its commits): with any, the verdict is `unclear`, never `survived`."
+            },
             "wrong": {
               "type": "array",
               "description": "The tries that left other data, or whose program did not end well.",
@@ -1055,11 +1070,20 @@
                     "type": "object",
                     "description": "The write the program was killed after (`crash`).",
                     "properties": {
-                      "kind": { "type": "string" },
-                      "key": { "type": "string" },
-                      "caller": { "type": "string" }
+                      "kind": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "caller": {
+                        "type": "string"
+                      }
                     },
-                    "required": ["kind", "key"]
+                    "required": [
+                      "kind",
+                      "key"
+                    ]
                   },
                   "write": {
                     "type": "integer",
@@ -1085,11 +1109,20 @@
                     "type": "object",
                     "description": "The write that left it, when it is there.",
                     "properties": {
-                      "kind": { "type": "string" },
-                      "key": { "type": "string" },
-                      "caller": { "type": "string" }
+                      "kind": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "caller": {
+                        "type": "string"
+                      }
                     },
-                    "required": ["kind", "key"]
+                    "required": [
+                      "kind",
+                      "key"
+                    ]
                   },
                   "exit": {
                     "type": "integer",
@@ -1100,11 +1133,22 @@
                     "description": "Present (true) when it had not ended after ten times the clean run's time (60 s at least), and sonde ended it."
                   }
                 },
-                "required": ["missing", "different", "extra"]
+                "required": [
+                  "missing",
+                  "different",
+                  "extra"
+                ]
               }
             }
           },
-          "required": ["tried", "writes", "objects", "varying", "wrong"]
+          "required": [
+            "tried",
+            "writes",
+            "objects",
+            "varying",
+            "untold",
+            "wrong"
+          ]
         },
         "run": {
           "type": "string",
@@ -1127,6 +1171,7 @@
                   "degraded",
                   "broke",
                   "untested",
+                  "unclear",
                   "refused"
                 ]
               },
@@ -2090,6 +2135,13 @@
         "code": {
           "type": "string",
           "description": "The line of code itself, when its file is program source inside the folder the program ran in (`run.cwd`) and there to read."
+        },
+        "by": {
+          "type": "string",
+          "enum": [
+            "looked"
+          ],
+          "description": "`looked` (44.0): the line the program was seen at when the requests were sent, looked at every 2 ms, for a client that does not say it (Rust, C++). Absent where the client said it."
         }
       },
       "required": [
@@ -2948,7 +3000,7 @@
         },
         "findings": {
           "type": "array",
-          "description": "Each finding of either run, where it stands: fixed first, then less, new, more, open; then each kind of failure whose count moved (`obs.errors|500 InternalError`: of the requests the program gave up on, a transient failure retried into a success none, since 35.0); a count moved only past chance, as a count and against the run's other requests (35.0: before, exactly under 100 and past a hundredth from there); a trial's finding against the program's trial before.",
+          "description": "Each finding of either run, where it stands: fixed first, then gone, less, new, more, open; then each kind of failure whose count moved (`obs.errors|500 InternalError`: of the requests the program gave up on, a transient failure retried into a success none, since 35.0); a count moved only past chance, as a count and against the run's other requests (35.0: before, exactly under 100 and past a hundredth from there); a trial's finding against the program's trial before.",
           "items": {
             "type": "object",
             "properties": {
@@ -2959,12 +3011,13 @@
               "state": {
                 "enum": [
                   "fixed",
+                  "gone",
                   "less",
                   "more",
                   "new",
                   "open"
                 ],
-                "description": "Judged by its count alone (`counts`), never by a share of the run: fixed: gone at any threshold; less and more: still there at any threshold, its count fallen or grown; new: none of it in the run before, at any threshold; open: as much in both. A count under 100 is exact; from 100, within a hundredth of the count before (rounded down) is as much (33.0: before, exact at any size)."
+                "description": "Judged by its count alone (`counts`), never by a share of the run: fixed: gone at any threshold; less and more: still there at any threshold, its count fallen or grown; new: none of it in the run before, at any threshold; open: as much in both. A count under 100 is exact; from 100, within a hundredth of the count before (rounded down) is as much (33.0: before, exact at any size). `gone` (44.0): not in this run, whose work is not the run before's (its command changed, its workload did, it leaves less): not said fixed."
               },
               "text": {
                 "type": "string",
@@ -3043,6 +3096,368 @@
         "unclear"
       ],
       "description": "The comparison in a word, as `sonde run --verdict` exits with it (34.9.0; 0, 3, 1, 5) and `check --baseline` says it of the run against its baseline (36.0): better (a finding fixed or less, or the time down clearly past the program's noise; nothing worse), worse (a finding new or more, a kind of failure too, or the time up clearly past the noise; a count moved only past chance, and a failure retried into a success is none: 35.0), same, or unclear (nothing compared: a run that failed or recorded nothing, the command or the workload changed; or the time moved past the noise but not clearly, `noiseRuns`: run it again, 38.0)."
+    },
+    "why": {
+      "type": "object",
+      "description": "What the requests alone do not say (44.0): what an operation of each kind takes and how that grows, the program's own time, the run at a store's distance.",
+      "properties": {
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "`commits`, `reads` (of a table), `steps`, `uploads` (in parts), `walFlushes`, `sstFlushes`, `manifestWrites`, or the kind of request."
+              },
+              "on": {
+                "type": "string",
+                "description": "The table or folder, what changes between folders taken out (`demo/ar/day={v}`)."
+              },
+              "text": {
+                "type": "string",
+                "description": "Display text, not stable."
+              },
+              "count": {
+                "type": "integer"
+              },
+              "requests": {
+                "type": "integer",
+                "description": "Of all of them."
+              },
+              "medianRequests": {
+                "type": "integer",
+                "description": "Of one."
+              },
+              "mostRequests": {
+                "type": "integer",
+                "description": "Of one."
+              },
+              "medianMs": {
+                "type": "number",
+                "description": "Of one."
+              },
+              "bytesDown": {
+                "type": "integer"
+              },
+              "bytesUp": {
+                "type": "integer"
+              },
+              "metadata": {
+                "type": "object",
+                "description": "Of a table format's: what went to its log and metadata, not its data.",
+                "properties": {
+                  "requests": {
+                    "type": "integer"
+                  },
+                  "bytes": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "requests",
+                  "bytes"
+                ]
+              },
+              "againRequests": {
+                "type": "integer",
+                "description": "Reads of what the run had read before, unwritten between."
+              },
+              "againBytes": {
+                "type": "integer"
+              },
+              "growth": {
+                "type": "object",
+                "description": "Each takes more requests than the one before, near a line; absent otherwise.",
+                "properties": {
+                  "first": {
+                    "type": "integer",
+                    "description": "Requests of the second one (the first may make the table)."
+                  },
+                  "last": {
+                    "type": "integer"
+                  },
+                  "each": {
+                    "type": "number",
+                    "description": "Requests more, each than the one before."
+                  },
+                  "at": {
+                    "type": "integer",
+                    "description": "The one projected to."
+                  },
+                  "then": {
+                    "type": "integer",
+                    "description": "What it would take, going on so."
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "measured",
+                      "derived",
+                      "modelled"
+                    ],
+                    "description": "What it rests on."
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "Display text, not stable."
+                  }
+                },
+                "required": [
+                  "first",
+                  "last",
+                  "each",
+                  "at",
+                  "then",
+                  "basis",
+                  "text"
+                ]
+              },
+              "series": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "n": {
+                      "type": "integer",
+                      "description": "Which it is, from 1."
+                    },
+                    "requests": {
+                      "type": "integer"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "ms": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "n",
+                    "requests",
+                    "bytes",
+                    "ms"
+                  ]
+                },
+                "description": "With `--all`: each in the order they ran, 120 at most; of operations of more than one request."
+              },
+              "basis": {
+                "type": "string",
+                "enum": [
+                  "measured",
+                  "derived",
+                  "modelled"
+                ],
+                "description": "What it rests on."
+              },
+              "first": {
+                "type": "integer",
+                "description": "The first of them, its place among the run's operations."
+              }
+            },
+            "required": [
+              "kind",
+              "on",
+              "text",
+              "count",
+              "requests",
+              "medianRequests",
+              "mostRequests",
+              "medianMs",
+              "bytesDown",
+              "bytesUp",
+              "againRequests",
+              "againBytes",
+              "basis",
+              "first"
+            ]
+          },
+          "description": "Its operations by what they are, the most requests first, 12 at most."
+        },
+        "own": {
+          "type": "object",
+          "description": "The program's own time. Absent where its processes were not seen (an import, a container).",
+          "properties": {
+            "ms": {
+              "type": "number",
+              "description": "No request in flight."
+            },
+            "computingMs": {
+              "type": "number",
+              "description": "Of it, its processes used the CPU for this much, at most."
+            },
+            "waitingMs": {
+              "type": "number",
+              "description": "The rest: asleep, or waiting for something that is not this store."
+            },
+            "cpuMs": {
+              "type": "number",
+              "description": "CPU time in all, of every core."
+            },
+            "peakBytes": {
+              "type": "integer",
+              "description": "The most memory its processes held."
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "measured",
+                "derived",
+                "modelled"
+              ],
+              "description": "What it rests on."
+            },
+            "text": {
+              "type": "string",
+              "description": "Display text, not stable."
+            }
+          },
+          "required": [
+            "ms",
+            "basis",
+            "text"
+          ]
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "place": {
+                "type": "string",
+                "description": "`file:line function`."
+              },
+              "ms": {
+                "type": "number",
+                "description": "The main thread was at it."
+              },
+              "ownMs": {
+                "type": "number",
+                "description": "Of it, with no request in flight."
+              },
+              "requests": {
+                "type": "integer",
+                "description": "Sent from it."
+              }
+            },
+            "required": [
+              "place",
+              "ms",
+              "ownMs",
+              "requests"
+            ]
+          },
+          "description": "The lines of a Python program most of its time passed at, 8 at most."
+        },
+        "atStore": {
+          "type": "object",
+          "description": "The run timed again as on a store in the program's region: only where its own answered in under 5 ms (the demo store, one on the machine).",
+          "properties": {
+            "firstByteMs": {
+              "type": "number",
+              "description": "The first byte each request waits for at least."
+            },
+            "wallMs": {
+              "type": "number"
+            },
+            "waitingMs": {
+              "type": "number"
+            },
+            "saves": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "number"
+              },
+              "description": "By a diagnosis's `id`, the time it saves there."
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "measured",
+                "derived",
+                "modelled"
+              ],
+              "description": "What it rests on."
+            },
+            "text": {
+              "type": "string",
+              "description": "Display text, not stable."
+            }
+          },
+          "required": [
+            "firstByteMs",
+            "wallMs",
+            "waitingMs",
+            "saves",
+            "basis",
+            "text"
+          ]
+        },
+        "timeline": {
+          "type": "object",
+          "description": "With `--all`: the run in even slices of its time, each layer beside the others.",
+          "properties": {
+            "fromMs": {
+              "type": "number",
+              "description": "The first slice's start, from the first request: under 0 where the program had begun."
+            },
+            "sliceMs": {
+              "type": "number"
+            },
+            "slices": {
+              "type": "integer"
+            },
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The lines requests were sent from, or the program was at the longest; 8 at most."
+            },
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "description": "A Python program's: the place in `lines` it was at the longest, slice by slice (-1: another)."
+            },
+            "cells": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "description": "What was in flight: `[slice, line, operation, requests sent in it, ms in flight, failed]`, the line and the operation by their place in `lines` and `operations` (-1: another)."
+            },
+            "cpu": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "description": "Processors kept busy, slice by slice (1: one, all of it)."
+            },
+            "memory": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "description": "Bytes the program's processes held, slice by slice."
+            }
+          },
+          "required": [
+            "fromMs",
+            "sliceMs",
+            "slices",
+            "lines",
+            "cells"
+          ]
+        }
+      },
+      "required": [
+        "operations"
+      ]
     }
   }
 }

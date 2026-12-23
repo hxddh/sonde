@@ -2847,7 +2847,7 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
         assert!(first.contains(said), "no {said:?} in:\n{first}");
     }
     // findings first, then one table: no other table by default
-    assert!(first.find("saving:").unwrap() < first.find("kind ").unwrap());
+    assert!(first.find("saving:").unwrap() < first.find("operations  ").unwrap());
     assert!(
         // (the time line's "waiting on the store" alone: no comparison's)
         !first.contains("first byte") && first.matches("waiting on").count() == 1,
@@ -5962,6 +5962,7 @@ fn check_init_of_a_command_with_a_line_break_or_of_no_command_writes_a_file_chec
             header,
             records: text.records.clone(),
             logs: Vec::new(),
+            vitals: Default::default(),
             afresh: false,
         },
         &proxy,

@@ -26,6 +26,7 @@ schema, and every property a schema names is in an output or listed there with w
 | `sonde check -f json` | [check](schemas/check.schema.json) |
 | `sonde check --init -f json` | [check-init](schemas/check-init.schema.json) |
 | `sonde runs -f json` | [runs](schemas/runs.schema.json) |
+| `sonde runs trend -f json` | [runs-trend](schemas/runs-trend.schema.json) |
 | `sonde replay RUN -e E -f json` | [replay](schemas/replay.schema.json) |
 | `sonde replay RUN -e A -e B … -f json` | [replay-stores](schemas/replay-stores.schema.json) |
 | `sonde replay RUN -e E … -f json` without `--yes` (the dry run, exit 4) | [replay-plan](schemas/replay-plan.schema.json) |
@@ -59,8 +60,8 @@ Within a major:
 
 - JSON objects may gain fields; read the ones you know (schemas leave objects open). A field added is in its schema
   in the same release: the test reads the schemas as closed. An `enum` gains values only in a minor that says so.
-- A run's file may gain fields within its version. sonde reads its own format version and refuses any other by
-  name.
+- A run's file may gain fields within its version. sonde reads its own format version, and from 44.0 the one before, and
+  refuses any other by name.
 - `sonde.toml` may gain keys. An older sonde refuses an unknown key (exit 64) rather than half-reading the file.
 - An exit code keeps its meaning across commands: 1 is worse than asked (`check` past its budget, `run --verdict`
   worse, `replay` on a store the program won't run on), 2 is only different ([cli.md](cli.md#exit-codes)). A check
@@ -176,6 +177,16 @@ Within a major:
     judges by the nearest of the times; 42.0 judged one run. `--once` is 42.0's. `since.change.againMs` has the time.
   - Findings: `obs.serial` is no longer said of a loop whose every key is in the object read before it
     (`x-sonde-named-by` on its record).
+
+- **44.0**:
+  - Run files are format 3: also what the program's processes used and which line of a Python program ran. 43.0 and
+    older refuse them; 44.0 reads 2 and 3.
+  - `trials[].standing` may be `unclear`: a trial of the data whose contents could not be compared, or that left only a
+    table's commits more. 43.0 said `survived` of the first and `degraded` of the second. `data.untold` counts them.
+  - `since.findings[].state` may be `gone`: not found, and the run did other work. 43.0 said `fixed`.
+  - Findings: `obs.commits` and `obs.relog` are new; `obs.hot` of 4 keys or more of one folder is one
+    finding, `obs.hot|<bucket>/<folder>/`; `obs.small` also counts
+    small uploads of one part, and is said from 30 small Parquet, ORC, Avro or Arrow files; a budget of findings (`[check.findings]`) may need them.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

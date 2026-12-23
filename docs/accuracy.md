@@ -5,7 +5,7 @@ mistakes are known: small ones in Python, JavaScript, Go and Java ([tools/accura
 `tools/sdk-smoke/*/accuracy`), most beside a right one that looks like it (a counter written back blind, and on its
 ETag), and [jobs of open-source projects](#on-programs-that-are-not-ours). What is true of each is written in
 [cases.toml](../tools/accuracy/cases.toml) and [projects.toml](../tools/accuracy/projects.toml) from what the program
-does, and the real command line is asked. CI runs them on every change (Java's each night); a new wrong answer fails it.
+does, and the real command line is asked. Of eight more, [the whole way](#from-the-problem-to-its-end) is held. CI runs them on every change (Java's each night); a new wrong answer fails it.
 
 ```sh
 scripts/accuracy.py --sonde target/release/sonde            # the figures below; --only NAME -v for one, in full
@@ -60,6 +60,14 @@ sonde 43.0.0, 137 programs.
 | Open-source projects | 17 | 3 | 0 | 0 |
 <!-- /figures -->
 
+## From the problem to its end
+
+Eight programs of data tools, each with one mistake people make ([mended.py](../tools/accuracy/mended.py)): a Delta or
+Iceberg table committed to row by row, a Lance dataset opened at each step, many small files read one by one by Arrow, pandas, Polars and
+s3fs, a Zarr array read by the row. Of each, four things have to be so ([mended.toml](../tools/accuracy/mended.toml)):
+sonde's first diagnosis names the cause; at the program's own line; with a change in that tool's calls; and the same
+program with that change made sends a fraction of the requests, and sonde reads the finding gone.
+
 ## On programs that are not ours
 
 17 small jobs of open-source projects ([projects.py](../tools/accuracy/projects.py), versions in its
@@ -68,9 +76,11 @@ and `two-copies`. They are among the figures above, on every change.
 
 | Job | `crash` | `two-copies` | What it is |
 |---|---|---|---|
-| Delta, 3 appends; dlt, `append`; DuckDB, partitions with `APPEND` | degraded | degraded | so: run again, the rows are there twice |
-| Delta, Lance, `overwrite`; dlt, `replace` | degraded | degraded | the data is whole, with a commit (dlt: a row in its log of loads) more: right for an overwrite, and [`may-repeat`](configuration.md#sondetoml) says so |
-| Iceberg, `append`, its catalog a database | survived | degraded | a killed run never reached the catalog; two copies both commit: the rows are there twice |
+| Delta, 3 appends | unclear | unclear | commits more and nothing else: the rows are there twice, which the table's data would say |
+| dlt, `append`; DuckDB, partitions with `APPEND` | degraded | degraded | so: run again, the rows are there twice |
+| Delta, Lance, `overwrite` | unclear | unclear | a commit more and nothing else: right for an overwrite |
+| dlt, `replace` | degraded | degraded | the data is whole, with a row in its log of loads more: right, and [`may-repeat`](configuration.md#sondetoml) says so |
+| Iceberg, `append`, its catalog a database | survived | unclear | a killed run never reached the catalog; two copies both commit: the rows are there twice |
 | Iceberg, `overwrite` | survived | survived | |
 | Arrow, a dataset written with its defaults | broke | survived | so: it refuses a folder with files in it, so after a kill part way every later run fails, partitions missing |
 | Arrow, `overwrite_or_ignore`, `delete_matching`; DuckDB, partitions with `OVERWRITE_OR_IGNORE`; one Parquet file by DuckDB, Polars and pandas; a Zarr array; lines by smart_open | survived | survived | each output has one name: written over |

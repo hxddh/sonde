@@ -11,5 +11,6 @@ export * from "./where";
 export * from "./runs";
 export * from "./operation";
 export * from "./spent";
+export * from "./layers";
 export { cost } from "../../format";
 export * from "./answers";

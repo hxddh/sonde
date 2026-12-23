@@ -597,7 +597,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const fixState = (d: Diagnosis) => {
     const id = headOf(view()!, d)?.identity;
     const f = id ? statesOf(since())[id] : undefined;
-    return f && f.state !== "open" && f.state !== "fixed" ? f.state : null;
+    return f && f.state !== "open" && f.state !== "fixed" && f.state !== "gone" ? f.state : null;
   };
   const fix = (d: () => Diagnosis) => (
     <FixDetail

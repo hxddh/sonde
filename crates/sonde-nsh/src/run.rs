@@ -46,6 +46,11 @@ impl Running {
         self.serial
     }
 
+    /// The process id of its shell.
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
     /// Interrupts the program as Ctrl-C in its own terminal does, and as
     /// `sonde run` does when it is interrupted: SIGINT to its whole group,
     /// so its handlers, `finally` and `atexit` run and what they send is

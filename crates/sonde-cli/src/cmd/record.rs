@@ -777,6 +777,12 @@ pub(super) fn print_summary_of(
     if let Some(t) = time {
         say(format!("  {}", t.text));
     }
+    // what the program did itself, and the run at a store's distance
+    if says == Says::Plan || all {
+        for line in why_lines(a) {
+            say(format!("  {line}"));
+        }
+    }
     if says == Says::Plan {
         for line in notable_lines(a) {
             say(format!("  {line}"));
@@ -850,7 +856,13 @@ pub(super) fn print_summary_of(
             .is_some_and(|m| m.cost >= sonde_analysis::program::CENT);
     // a handful of requests: the head line says them, a table of a
     // percentile of each kind's two or three is no help ([`FEW_KINDS`])
-    if all || s.requests >= FEW_KINDS {
+    let grouped = a.why.kinds.iter().any(|k| k.requests > k.count);
+    if grouped && (all || s.requests >= FEW_KINDS) {
+        for line in operations_table(&a.why) {
+            say(line);
+        }
+    }
+    if all || (s.requests >= FEW_KINDS && !grouped) {
         for line in kinds_table(p, all, header.whole_seconds, priced) {
             say(line);
         }
@@ -921,6 +933,88 @@ pub(super) fn print_summary_of(
         };
         say(paint(&next, "2", color));
     }
+}
+
+/// What of a run its requests alone do not say ([`sonde_analysis::why`]):
+/// its own time as computing and waiting, the lines most of it passed at,
+/// the run at a store's distance.
+fn why_lines(a: &Analysis) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(o) = &a.why.own {
+        let mut line = o.text.clone();
+        let mut lines: Vec<_> = a.why.lines.iter().collect();
+        lines.sort_by(|x, y| y.own_ms.total_cmp(&x.own_ms));
+        let at: Vec<String> = lines
+            .iter()
+            .filter(|l| l.own_ms * 10.0 >= o.ms)
+            .take(2)
+            .map(|l| format!("{} ({})", l.place, output::duration(l.own_ms)))
+            .collect();
+        if !at.is_empty() {
+            line.push_str(&format!(" · at {}", at.join(", ")));
+        }
+        out.push(line);
+    }
+    if let Some(s) = &a.why.at_store {
+        out.push(format!("{} (modelled)", s.text));
+    }
+    out
+}
+
+/// The operations the default table has.
+const MOST_OPERATIONS: usize = 5;
+
+/// The run's operations by what they are, each a line: how many, what one
+/// takes, how much of it is its table's log and how much was read before;
+/// then how one grows.
+fn operations_table(w: &sonde_analysis::why::Why) -> Vec<String> {
+    let kinds = &w.kinds[..w.kinds.len().min(MOST_OPERATIONS)];
+    let share = |n: usize, of: usize| match n {
+        0 => String::new(),
+        n => sonde_fmt::percent(n as f64 / of.max(1) as f64),
+    };
+    let rows: Vec<Vec<String>> = kinds
+        .iter()
+        .map(|k| {
+            vec![
+                k.text.clone(),
+                output::grouped(k.requests as u64),
+                match &k.growth {
+                    Some(g) => format!("{} → {}", g.first, g.last),
+                    None if k.most_requests > k.median_requests => {
+                        format!("{} (most {})", k.median_requests, k.most_requests)
+                    }
+                    None => k.median_requests.to_string(),
+                },
+                output::duration(k.median_ms),
+                k.metadata
+                    .map(|m| share(m.requests, k.requests))
+                    .unwrap_or_default(),
+                share(k.again_requests, k.requests),
+            ]
+        })
+        .collect();
+    let mut heads = vec!["operations", "requests", "each", "median time"];
+    heads.extend(["log and metadata", "read before"]);
+    // (a column nothing is in is left out)
+    let keep: Vec<usize> = (0..heads.len())
+        .filter(|c| rows.iter().any(|r| !r[*c].is_empty()))
+        .collect();
+    let of = |r: &[String]| keep.iter().map(|c| r[*c].clone()).collect::<Vec<_>>();
+    let heads: Vec<&str> = keep.iter().map(|c| heads[*c]).collect();
+    let rows: Vec<Vec<String>> = rows.iter().map(|r| of(r)).collect();
+    let mut out: Vec<String> = output::table(&heads, &rows)
+        .lines()
+        .map(String::from)
+        .collect();
+    out.extend(kinds.iter().filter_map(|k| {
+        Some(format!(
+            "  {}: {} (modelled)",
+            k.text,
+            k.growth.as_ref()?.text
+        ))
+    }));
+    out
 }
 
 /// The run's ledger by caller ([`sonde_analysis::depth::Ledger`]) as a

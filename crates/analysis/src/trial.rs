@@ -45,6 +45,10 @@ pub enum Standing {
     Degraded,
     /// It exited with an error, or dropped a write and said nothing.
     Broke,
+    /// What it left could not be held against the clean run's: contents
+    /// that differ from run to run, or a table's commit more, which is right
+    /// for a program that overwrites and wrong for one that appends (44.0).
+    Unclear,
     /// The scenario met no request (nothing to complete, nothing to write).
     Untested,
     /// The recording policy refused what the program did under the
@@ -60,9 +64,10 @@ impl Standing {
         let worse = |s: Standing| match s {
             Standing::Survived => 0,
             Standing::Untested => 1,
-            Standing::Degraded => 2,
-            Standing::Broke => 3,
-            Standing::Refused => 4,
+            Standing::Unclear => 2,
+            Standing::Degraded => 3,
+            Standing::Broke => 4,
+            Standing::Refused => 5,
         };
         if worse(to) > worse(*self) {
             *self = to;
@@ -74,6 +79,7 @@ impl Standing {
             Standing::Survived => "survived",
             Standing::Degraded => "degraded",
             Standing::Broke => "broke",
+            Standing::Unclear => "unclear",
             Standing::Untested => "untested",
             Standing::Refused => "refused",
         }
@@ -1864,7 +1870,7 @@ pub fn judge(
     if blocked > 0
         && matches!(
             standing,
-            Standing::Broke | Standing::Degraded | Standing::Untested
+            Standing::Broke | Standing::Degraded | Standing::Untested | Standing::Unclear
         )
     {
         standing = Standing::Refused;
@@ -2163,12 +2169,13 @@ pub fn load(run: &std::path::Path) -> Vec<Trial> {
 }
 
 /// A run's trials in a word: the worst standing among them (broke, then
-/// degraded, then survived; untested when none met a request).
+/// degraded, refused, unclear, then survived; untested when none met a request).
 pub fn worst(trials: &[Trial]) -> Option<Standing> {
     [
         Standing::Broke,
         Standing::Degraded,
         Standing::Refused,
+        Standing::Unclear,
         Standing::Survived,
         Standing::Untested,
     ]

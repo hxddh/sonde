@@ -180,6 +180,19 @@ command, cut in the middle); the client from its user agents (`boto3`, `Lance`, 
 errors; exit code (blank when unknown: `run --listen`, a replay, an import; `incomplete` for a run that did not end
 whole: [why](recording.md#a-runs-file)); worst trial verdict.
 
+`sonde runs trend [RUN] [-f json]` ([schema](schemas/runs-trend.schema.json)) reads a program over its runs, 30 at most
+up to RUN (else [the newest of this folder's](#which-run)): the requests **one** commit, one read of a table, one
+upload takes, how many a run made of calls that are one request each, the program's own time, the share of requests
+that read what was read before. A run's totals move with how much work it was given; these move when the program, or
+its data, does. `!` is worse, with the run and commit it began at: every run since is past all five before it (by a
+fifth and 2 requests; own time by half and 100 ms), or a little more every run. `+` is more calls, which may be more work.
+
+```text
+! requests for 1 commit to demo/orders: 12 → 31, worse since 3 runs ago
+    from runs/20261220-091502-etl.sonde at 4be1f0a
+· the program's own time: 545 ms, no worse
+```
+
 `sonde runs prune --keep N [--yes]` deletes all but each program's newest N (by when the file was written; an
 incomplete, failed or empty run counts for none), each with its trials (`with trials/NAME`) and the app's shared
 page; baselines are kept.
@@ -197,10 +210,13 @@ Exit 4 when the dry run would delete any.
    program's own, the round trips (count, median), the bytes when moving them took most. A trial's requests sonde
    held or answered are apart. Not for an import or `--listen`, nor when the program's own work is what limits the
    run (1. says it).
+   What that own time was, computing or waiting, and at which lines; and what the run would take on a store that
+   answers in 25 ms, as S3 does from its own region ([how](#what-the-program-was-doing)).
 4. The [diagnoses](#diagnoses): the first in full, the others a line each; with two or more, `in all (N findings):
    …`.
 5. A table by kind: requests, errors, p95, waiting and share, cost share. `*`: under 20 requests when others have
    more. None under 10 requests, but with `--all`.
+   Then a table by what the requests were for ([operations](#what-the-program-was-doing)).
 6. The change since the program's run before.
 7. With `--all`: the slowest requests and a table by caller.
 
@@ -229,6 +245,23 @@ saving (time; money from a cent, a month's too) and one fix.
 - In full: its saving, each finding with its first code line (`at file:line`) and its fix for the detected SDK.
 - `in all (N findings)`: the run recomputed without their requests (findings naming none are left out, said).
 
+#### What the program was doing
+
+- **Its own time.** Every few hundredths of a second sonde reads the CPU and memory of the program's processes, and a Python program says
+  which of its lines it is at. So the time with no request in flight is split into computing and waiting (a sleep, a lock, another
+  service) and put on lines. Not of a program in a container, an import or `--listen`.
+- **Its operations.** A commit to a table, a read of one (its log, its files' footers, its data, as one), an upload, or
+  requests of one kind under one folder: how many, the requests each took, the median time, the part that went to the
+  table's log and metadata rather than its data, the part that read what the run had read before. Where each takes more
+  than the one before (six or more, near a line, by half at least), that is said with where it leads: `11 at first, 31 at
+  the last of 12; the 100th would take about 210 (modelled)`.
+- **At a store's latency.** The run's requests timed again as if each first byte took 25 ms, what waits for what kept
+  ([replayed](dev/architecture.md#how-the-figures-are-reckoned)), and what the first change saves there. Modelled: it is
+  what the demo store's own times cannot say; not said of a store already 5 ms away or more.
+- `-f json`: `why` (`own`, `lines`, `operations`, `atStore`; with `--all`, `timeline`, the run in 120 slices by line and operation, and
+  each operation's `series`). The app's and the shared page's *Time* draw it as one timeline: press a line or an operation and the
+  rest shows what is its.
+
 #### Split by
 
 `--by` splits the requests by `kind`, `prefix`, `size`, `caller` or `key`. Sizes: `0 B`, `< 64 KiB`,
@@ -243,7 +276,7 @@ concentrate: `80% of the slow requests (over 120 ms) are under b/wal/, over 8 Mi
 
 What an agent acts on, not growing with the run ([the fields](agents.md#the-fields),
 [schema](schemas/show.schema.json)): `run`, `summary`, `limit`, `diagnoses`, `since` (null on a first run, with
-`sinceMissing`), `verify` (`-o` under the next name, `--force`: run again, it writes over the run it wrote; null
+`sinceMissing`), [`why`](#what-the-program-was-doing), `verify` (`-o` under the next name, `--force`: run again, it writes over the run it wrote; null
 with `verifyMissing` for a run from elsewhere whose command hides a value), `trials`. Display phrases (English, not stable) only in `text`, `savedText` and `since.change.calibration.text`;
 times to 0.1 ms, other figures to 6 significant digits. A trial's run says first that its faults were sonde's.
 
@@ -446,6 +479,8 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | Kind | Found when | Fix |
 |---|---|---|
 | `obs.hot` | a key read 10+ times between writes, answered the same (found, whole, one ETag); 1% | keep what was read (for the run, or until the program writes it) |
+| `obs.commits` | 8+ commits to one table that add under 1 MiB each; a twentieth of requests | one commit for the rows at hand; compaction |
+| `obs.relog` | a table's log or metadata read again each time the table is opened | open it once, and pass it on |
 | `obs.listed` | a prefix listed 5+ times, nothing written under it between | list once |
 | `obs.crawl` | 20+ prefixes each listed under 5 times (partition discovery, a tree walk); 1%; one a run | a manifest, or the table format's metadata |
 | `obs.rangeagain` | the same bytes read 10+ times past the first, nothing written between (a Parquet footer per query); 1%; one a run | keep each range read (until the program writes it) |
@@ -453,7 +488,7 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.wholeread` | objects of 1 MiB+ read whole that are also read by range, 16 MiB+ past their ranges and a tenth of bytes out; one a run | read the ranges used |
 | `obs.smallreads` | 500+ objects under 1 MiB read whole one GET each, a fifth of requests; one a run | pack into larger files (JSONL, tar) |
 | `obs.headget` | HEAD then GET of one object, 3+ times | GET alone |
-| `obs.small` | 50+ objects under 64 KiB of a kind written one PUT each, a fifth of cost; or 3 multipart uploads of one part under 5 MiB; one a run | batch into fewer, larger objects; one PUT |
+| `obs.small` | objects under 64 KiB of a kind, each written alone, in 50+ requests (50 PUTs, 17 uploads of one part), or 30+ of a table's files (Parquet, ORC, Avro, Arrow), a fifth of cost; or 3 multipart uploads of one part under 5 MiB; one a run | batch into fewer, larger objects; one PUT |
 | `obs.deletes` | 20+ objects deleted one request each, not on a condition; 1% of requests | `DeleteObjects` (1,000 a request) |
 | `obs.rmw` | a key read and written back with no `If-Match`, 3+ times, or once when two of them were seen to overlap | a conditional write |
 | `obs.polled` | a key asked for 5+ times while missing (404); 1% against backing off from 1 s to 1 min | back off, a waiter, an event |
@@ -467,6 +502,7 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.rename`, `obs.markers` | Hadoop s3a: commits by rename, directory markers deleted | the magic committer; keep markers |
 | `trial` | a fault scenario not survived (`trial\|cut-body`; broke: a warning): why, the request, its line ([trials](trials.md)); no saving | the SDK's retries, a per-attempt timeout, a body read to its end, or the rule |
 
+- `obs.hot` of 4+ keys of one folder is one finding, the folder's (a chunked array read row by row).
 - `obs.hot`: of a key read by range (one ETag and size), its HEADs asked again; the fix keeps what HEAD said
   (DuckDB: `enable_http_metadata_cache`). A HEAD paired with its GET is `obs.headget`'s. The fix drops its copy when
   the program writes the key.
@@ -520,7 +556,10 @@ program that does not call the SDK.
 | Hadoop s3a (Spark too) | commits by rename; markers deleted | `fs.s3a.committer.name = magic`; `fs.s3a.directory.marker.retention = keep` (default from 3.4.0) |
 | Delta, Lance, Iceberg | orphans | `vacuum` (delta-rs; `VACUUM` in Spark), `cleanup_old_versions`, `remove_orphan_files`, on the table's path |
 
-Polars, pyiceberg, delta-rs (but `vacuum`), Hudi and Paimon have no setting for these findings yet.
+**A Python data tool** (pandas, Polars, pyarrow, deltalake, pyiceberg, Lance, s3fs, Zarr) is told what to change in its
+own calls, not in an SDK the program does not call: one commit for the batches, `DeltaTable` opened once and passed on,
+`pl.scan_parquet` of the folder, `allow_delayed_open`. Each was made in a program of that tool, and its requests counted
+([how often it is right](accuracy.md#from-the-problem-to-its-end)).
 
 The CLI edits nothing: an agent sets `key` to `value` at `where`, and `run --verdict` says whether it worked. The
 app's *Change FILE:LINE…* shows the edit as a diff and writes that line alone on confirm, with Undo; Run again says

@@ -19,7 +19,10 @@ use serde::{Deserialize, Serialize};
 
 pub const FORMAT: &str = "sonde-run";
 /// The format's version: what this sonde writes, and the only one it reads.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
+/// The oldest format it reads too: 2 is 3 without what a run says of its
+/// program ([`crate::vitals`]), a line an older reader could not pass over.
+pub const OLDEST: u32 = 2;
 
 /// The first line of a run file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -201,14 +204,14 @@ impl RunHeader {
         }
     }
 
-    /// Whether this sonde reads the file: its format, at this sonde's
-    /// version. Any other version is refused by name, never read as far as
+    /// Whether this sonde reads the file: its format, at a version from
+    /// [`OLDEST`] to [`VERSION`]. Any other is refused by name, never read as far as
     /// it goes: a field whose meaning changed would be read in its old one.
     pub fn readable(&self) -> Result<(), String> {
         if self.format != FORMAT {
             return Err(format!("not a sonde run (format {:?})", self.format));
         }
-        if self.version != VERSION {
+        if !(OLDEST..=VERSION).contains(&self.version) {
             let by = self
                 .sonde
                 .as_deref()
@@ -219,7 +222,7 @@ impl RunHeader {
                 ""
             };
             return Err(format!(
-                "written by {by}, format {}; this sonde ({}) reads format {VERSION}{then}",
+                "written by {by}, format {}; this sonde ({}) reads formats {OLDEST} and {VERSION}{then}",
                 self.version,
                 env!("CARGO_PKG_VERSION")
             ));
@@ -301,6 +304,7 @@ const QUEUED: usize = 2 * BATCH_LINES;
 enum Job {
     Record(Box<Record>),
     Log(LogLine),
+    Vitals(crate::vitals::Line),
     /// Write all sent before it and flush, then say how the flush went.
     Flush(std::sync::mpsc::SyncSender<std::io::Result<()>>),
 }
@@ -514,6 +518,7 @@ fn write_batches(queue: Arc<Queue>, out: Arc<Mutex<Out>>) {
                 Job::Record(r) if r.is_redacted() => batch.add(&r, true),
                 Job::Record(r) => batch.add(&r.redacted(), true),
                 Job::Log(l) => batch.add(&l, false),
+                Job::Vitals(l) => batch.add(&l, false),
                 Job::Flush(ack) => {
                     let mut out = out.lock();
                     out.write(&mut batch);
@@ -632,6 +637,11 @@ impl RunWriter {
                 text: text.to_string(),
             },
         }));
+    }
+
+    /// Appends what the program was doing ([`crate::vitals`]).
+    pub fn write_vitals(&self, line: crate::vitals::Line) {
+        self.send(Job::Vitals(line));
     }
 
     /// Writes all sent before it, and flushes the file.
@@ -1187,6 +1197,8 @@ pub struct RunFile {
     pub records: Vec<Record>,
     /// The recorded program's output, when sonde ran it in a terminal.
     pub logs: Vec<LogChunk>,
+    /// What the program was doing, when sonde ran it ([`crate::vitals`]).
+    pub vitals: crate::vitals::Vitals,
     /// Its file repeats ids (two recordings joined): each record's id is its
     /// place in the file, from 1, not the file's ([`crate::share::each_record`]).
     pub afresh: bool,
@@ -1278,6 +1290,11 @@ impl RunFile {
                 {
                     self.logs.push(x.log);
                 }
+            } else if crate::vitals::Line::is(l.as_bytes()) {
+                // (`from` may lag: what is held already is not added again)
+                if let Ok(x) = serde_json::from_str::<crate::vitals::Line>(l) {
+                    self.vitals.add(x);
+                }
             } else if let Ok(mut r) = serde_json::from_str::<Record>(l)
                 && r.id > floor
                 && !recent.contains(&r.id)
@@ -1294,6 +1311,8 @@ impl RunFile {
             }
         }
         in_send_order(&mut self.records);
+        self.vitals.settle();
+        self.vitals.name_callers(&mut self.records);
         Ok(from + end as u64 + 1)
     }
 
@@ -1372,6 +1391,7 @@ impl RunFile {
             logs,
             calls,
             tags,
+            mut vitals,
             ..
         } = all;
         // (no room past the last: a million records are 120 MiB)
@@ -1390,6 +1410,8 @@ impl RunFile {
         let mut calls = paired(&mut records, calls, live);
         calls.contents = mark_contents(&mut records, &tags, live);
         in_send_order(&mut records);
+        vitals.settle();
+        vitals.name_callers(&mut records);
         let cut = cut.map(|why| {
             format!(
                 "its compressed text stops short ({why}): read up to there, {} requests",
@@ -1402,6 +1424,7 @@ impl RunFile {
                     header,
                     records,
                     logs,
+                    vitals,
                     afresh,
                 },
                 cut,
@@ -1825,6 +1848,7 @@ struct Block {
     /// Each record's [`tag_of`], by its place (0: it said none).
     tags: Vec<u32>,
     logs: Vec<LogChunk>,
+    vitals: Vec<crate::vitals::Line>,
     /// How many lines it had, and the first that could not be read (its
     /// place in the block, and why): the lines after it are not read.
     lines: usize,
@@ -1837,6 +1861,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
         calls: Vec::new(),
         tags: Vec::new(),
         logs: Vec::new(),
+        vitals: Vec::new(),
         lines: 0,
         bad: None,
     };
@@ -1863,6 +1888,13 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
                 // read either way (a line that is none is not a run's), kept when asked for
                 Ok(_) if keep == Keep::Analysis => {}
                 Ok(x) => out.logs.push(x.log),
+                Err(e) => out.bad = Some((i, e.to_string())),
+            }
+            continue;
+        }
+        if crate::vitals::Line::is(l.as_bytes()) {
+            match serde_json::from_str(l) {
+                Ok(x) => out.vitals.push(x),
                 Err(e) => out.bad = Some((i, e.to_string())),
             }
             continue;
@@ -1907,6 +1939,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
 struct Gathered {
     records: Vec<Record>,
     logs: Vec<LogChunk>,
+    vitals: crate::vitals::Vitals,
     /// Each key read so far, once: the records that name it share it (a
     /// key a thousand characters long, read a thousand times, is held once).
     keys: std::collections::HashSet<reqlog::Text>,
@@ -1955,6 +1988,9 @@ impl Gathered {
             self.tags.push(b.tags);
         }
         self.logs.extend(b.logs);
+        for l in b.vitals {
+            self.vitals.add(l);
+        }
         Ok(())
     }
 }
@@ -2437,22 +2473,34 @@ mod tests {
             (Some("GetObject"), None)
         );
         // newer: refused, by name
-        let newer = least.replacen(r#""version":2,"#, r#""version":3,"sonde":"21.0.0","#, 1);
+        let newer = least.replacen(r#""version":2,"#, r#""version":4,"sonde":"21.0.0","#, 1);
         std::fs::write(&path, &newer).unwrap();
         let e = RunFile::open(&path).unwrap_err();
         assert!(
-            e.contains("written by sonde 21.0.0, format 3;")
-                && e.contains("reads format 2: update sonde"),
+            e.contains("written by sonde 21.0.0, format 4;")
+                && e.contains("reads formats 2 and 3: update sonde"),
             "{e}"
         );
-        std::fs::write(&path, least.replacen(r#""version":2"#, r#""version":4"#, 1)).unwrap();
+        std::fs::write(&path, least.replacen(r#""version":2"#, r#""version":5"#, 1)).unwrap();
         let e = RunFile::open(&path).unwrap_err();
-        assert!(e.contains("written by another sonde, format 4"), "{e}");
+        assert!(e.contains("written by another sonde, format 5"), "{e}");
+        // format 3: where the program was and what it used, in lines a
+        // reader of its requests may skip
+        let three = format!(
+            "{}{}\n{}\n",
+            least.replacen(r#""version":2"#, r#""version":3"#, 1),
+            r#"{"places":{"pid":7,"time":1000,"known":0,"names":["a.py:1 f"],"at":[[0,10,0,0]]}}"#,
+            r#"{"usage":{"time":1000,"at":[[0,0,2048],[20000,10000,4096]]}}"#
+        );
+        std::fs::write(&path, &three).unwrap();
+        let s = RunFile::open(&path).unwrap();
+        assert_eq!((s.records.len(), s.vitals.usage.len()), (1, 2));
+        assert_eq!(s.vitals.processes.len(), 1);
         // older: refused too, never read in part
         std::fs::write(&path, least.replacen(r#""version":2"#, r#""version":1"#, 1)).unwrap();
         let e = RunFile::open(&path).unwrap_err();
         assert!(
-            e.contains("format 1; this sonde") && e.ends_with("reads format 2"),
+            e.contains("format 1; this sonde") && e.ends_with("reads formats 2 and 3"),
             "{e}"
         );
         std::fs::write(&path, least.replacen("sonde-run", "har", 1)).unwrap();

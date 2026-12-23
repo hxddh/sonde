@@ -425,6 +425,21 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 });
             }
             field(&mut w, "limit", limit)?;
+            // its operations by what they are and how each grows, its own
+            // time, the run at a store's distance (44.0); the points and the
+            // timeline with --all
+            let mut why = json!(analysis.why);
+            if !a.all {
+                if let Some(m) = why.as_object_mut() {
+                    m.remove("timeline");
+                }
+                for k in why["operations"].as_array_mut().into_iter().flatten() {
+                    if let Some(m) = k.as_object_mut() {
+                        m.remove("series");
+                    }
+                }
+            }
+            field(&mut w, "why", why)?;
             if a.all {
                 if let Some(t) = &analysis.tail {
                     field(&mut w, "tail", json!(t))?;

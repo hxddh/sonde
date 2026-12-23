@@ -271,6 +271,7 @@ impl Parts {
                 header,
                 records,
                 logs: Vec::new(),
+                vitals: Default::default(),
                 afresh: false,
             },
             malformed: self.malformed,

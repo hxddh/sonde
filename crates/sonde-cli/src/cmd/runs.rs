@@ -32,6 +32,20 @@ struct ListArgs {
 
 #[derive(Subcommand)]
 enum Action {
+    /// A program over its runs: what one commit, one read of a table takes, and since which run it is worse.
+    Trend {
+        /// The run it is up to (without one: the newest of this folder's program).
+        run: Option<PathBuf>,
+        /// The format written: text or json.
+        #[arg(
+            long,
+            short = 'f',
+            value_enum,
+            default_value_t,
+            hide_possible_values = true
+        )]
+        format: Format,
+    },
     /// Delete all but the newest N of each program (baselines are kept): a dry run, unless --yes.
     Prune {
         /// How many of each program's newest runs to keep (one incomplete, failed or empty counts for none).
@@ -267,6 +281,140 @@ pub fn open_lean(
     Ok((file, run))
 }
 
+#[derive(serde::Serialize)]
+struct TrendRun {
+    #[serde(flatten)]
+    point: sonde_analysis::program::RunPoint,
+    /// The commit its code was at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    git: Option<sonde_analysis::run::GitStamp>,
+}
+
+/// `sonde runs trend`: a program's runs up to one (30 at most, as `check`
+/// and the app reckon them), each with what one of its operations took, and
+/// since which run a figure is worse.
+fn trend(s: &Sonde, run: Option<&PathBuf>, format: Format) -> anyhow::Result<i32> {
+    use sonde_analysis::program;
+    let file = match run {
+        Some(f) => {
+            let file = resolve(s, f);
+            if !file.exists() {
+                return Err(no_such_run(s, f));
+            }
+            file
+        }
+        None => super::record::which_run(s, super::record::project_name().as_deref())?.0,
+    };
+    let header = sonde_analysis::run::read_header(&file)
+        .ok_or_else(|| super::bad_data(format!("{} is not a run", file.display())))?;
+    let Some(key) = program::key_of(&header) else {
+        return Err(super::usage_as(
+            "no-program",
+            format!(
+                "{} is a run of no program (an import, a replay or a proxy's): it has no runs before it",
+                file.display()
+            ),
+            Some("name a run of a program (`sonde runs` lists them)"),
+        ));
+    };
+    let prices = super::record::request_prices_for(s, &header.endpoint);
+    let runs: Vec<TrendRun> = program::runs_upto(&s.paths().runs(), &key, &file, header.created)
+        .iter()
+        .filter_map(|p| {
+            let point = sonde_analysis::summary::figures(p, &prices)?.1.point;
+            // (a run that sent nothing says nothing of how it does its work)
+            (point.requests > 0).then(|| TrendRun {
+                point,
+                git: sonde_analysis::run::read_header(p).and_then(|h| h.git),
+            })
+        })
+        .collect();
+    let points: Vec<_> = runs.iter().map(|r| r.point.clone()).collect();
+    let trends = sonde_analysis::trend::trends(&points);
+    if matches!(format, Format::Json) {
+        let mut trends = serde_json::to_value(&trends)?;
+        // (its sentence is `text`: the phrases are the app's)
+        for t in trends.as_array_mut().into_iter().flatten() {
+            t.as_object_mut().map(|t| t.remove("phrases"));
+        }
+        output::print_json(&serde_json::json!({
+            "program": key,
+            "runs": runs,
+            "trends": trends,
+        }));
+        return Ok(0);
+    }
+    eprintln!("{key}: {}", sonde_fmt::counted(runs.len() as u64, "run"));
+    if trends.is_empty() {
+        eprintln!("one run so far: a trend takes two or more");
+        return Ok(0);
+    }
+    for t in &trends {
+        let mark = match (t.worse.is_some(), t.figure) {
+            (true, "count") => "+",
+            (true, _) => "!",
+            _ => "·",
+        };
+        println!("{mark} {}", t.text);
+        // (named by the run and its commit: where to look)
+        if let Some(w) = t.worse.as_ref().filter(|w| !w.steadily) {
+            let r = &runs[w.run];
+            let commit = r.git.as_ref().map_or(String::new(), |g| {
+                format!(
+                    " at {}{}",
+                    &g.commit[..g.commit.len().min(7)],
+                    if g.dirty { " with changes" } else { "" }
+                )
+            });
+            println!(
+                "    from {}{commit}",
+                output::path_said(std::path::Path::new(&r.point.path))
+            );
+        }
+    }
+    let mut heads = vec!["recorded".to_string(), "requests".into(), "waiting".into()];
+    let said = |t: &sonde_analysis::trend::Trend| match t.figure {
+        "own" => "own time".to_string(),
+        "again" => "read before".to_string(),
+        "count" => sonde_analysis::phrase::en(&t.phrases[..1])
+            .trim_end_matches(" in a run")
+            .to_string(),
+        _ => sonde_analysis::phrase::en(&t.phrases[1..t.phrases.len() - 1])
+            .trim_start_matches("1 ")
+            .to_string(),
+    };
+    heads.extend(trends.iter().map(said));
+    let rows: Vec<Vec<String>> = runs
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let at = chrono::DateTime::parse_from_rfc3339(&r.point.created)
+                .map(|d| {
+                    d.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            let mut row = vec![
+                at,
+                output::grouped(r.point.requests as u64),
+                output::duration(r.point.waiting_ms),
+            ];
+            row.extend(trends.iter().map(|t| match (t.values[i], t.figure) {
+                (None, _) => String::new(),
+                (Some(v), "own") => output::duration(v),
+                (Some(v), "again") => format!("{v:.0}%"),
+                (Some(v), _) => output::grouped(v as u64),
+            }));
+            row
+        })
+        .collect();
+    println!();
+    let heads: Vec<&str> = heads.iter().map(String::as_str).collect();
+    output::print(&heads, &rows);
+    Ok(0)
+}
+
 pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
     let format = a.list.format;
     // the commands kept as typed of runs no longer there go (a secret is
@@ -379,6 +527,7 @@ pub async fn run(s: &Arc<Sonde>, a: &RunsArgs) -> anyhow::Result<i32> {
             }
             Ok(0)
         }
+        Some(Action::Trend { run, format }) => trend(s, run.as_ref(), *format),
         Some(Action::Prune { keep, yes }) => {
             let dir = s.paths().runs();
             let baselines: std::collections::HashSet<String> =

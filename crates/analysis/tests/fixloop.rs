@@ -570,7 +570,8 @@ fn a_changed_command_is_said_and_saves_nothing() {
         .iter()
         .find(|f| f.identity.starts_with("obs.hot"))
         .unwrap();
-    assert_eq!(f.state, State::Fixed);
+    // (gone, but the runs did other work: not said to be fixed, 44.0)
+    assert_eq!(f.state, State::Gone);
     assert!(f.saved_requests.is_none() && f.saved.is_none(), "{f:#?}");
     // the same command again: a fix is counted as before
     let again = at(4, 1, &hot(1));
@@ -599,7 +600,8 @@ fn a_workload_that_grew_is_said_and_saves_nothing() {
         .iter()
         .find(|f| f.identity.starts_with("obs.hot"))
         .unwrap();
-    assert_eq!(f.state, State::Fixed);
+    // (gone, but the runs did other work: not said to be fixed, 44.0)
+    assert_eq!(f.state, State::Gone);
     assert!(f.saved_requests.is_none() && f.saved.is_none(), "{f:#?}");
     // a real fix, fewer requests: counted
     ran(dir.path(), 3, &hot(30), Some(0));
@@ -803,7 +805,7 @@ fn an_unchanged_job_over_real_layouts_reads_no_change() {
     let expected = [
         "obs.hot|b/in/year={v}/month={v}/day={v}/hour={v}/conf.json",
         "obs.hot|b/ev/dt={v}/manifest.json",
-        "obs.hot|b/t/_delta_log/{n}.json",
+        "obs.relog|b/t",
         "obs.hot|b/t/metadata/{n}-{uuid}.metadata.json",
         "obs.hot|b/t/metadata/snap-{n}-{n}-{uuid}.avro",
         "obs.hot|b/o/part-{n}-{uuid}-c{n}.snappy.parquet",

@@ -39,6 +39,7 @@ mod rename;
 mod rmw;
 mod serial;
 mod small;
+mod table;
 mod throttled;
 mod unfinished;
 
@@ -51,11 +52,15 @@ pub(crate) type Detect = fn(&Ctx, &mut Claims, &mut Vec<Observation>);
 
 /// Every detector, by the name of what it finds, in the order they run.
 /// The order holds: findings that weigh the same stay in it, and
+/// - `commits` and `relog` claim a table's requests, which `small`, `hot`,
+///   `listed`, `rangeagain`, `crawl` and `serial` leave out;
 /// - `hot` leaves out the HEADs `headget` pairs with a GET (found first,
 ///   by [`Ctx::headget`], whatever the place of `headget` here);
 /// - `rangeagain` claims the reads it counts, which `nearranges` leaves out;
 /// - `deletes` leaves out the deletes of `rename` ([`Ctx::renamed`]).
 pub(crate) const DETECTORS: &[(&str, Detect)] = &[
+    ("commits", table::commits),
+    ("relog", table::relog),
     ("unfinished", unfinished::unfinished),
     ("orphans", unfinished::orphans),
     ("small", small::puts),
@@ -89,9 +94,13 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
 pub(crate) const TRACES: usize = 1000;
 
 /// What a detector leaves to another after it: the reads `obs.rangeagain`
-/// counts (those it saves, and the first of each range it keeps).
+/// counts (those it saves, and the first of each range it keeps), a
+/// table's requests.
 #[derive(Default)]
 pub(crate) struct Claims {
+    /// The requests of a table committed to a little at a time, or whose
+    /// log is read again: what is wrong with them is that.
+    pub table: HashSet<u64>,
     pub ranges: HashSet<u64>,
 }
 
@@ -463,14 +472,16 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
             // what is read again and written by the program itself after
             // its first read: its copy is kept until the write, not for
             // the run (a copy kept past it answers what the write replaced)
-            let rewritten = matches!(first.key, "obs.hot" | "obs.hot.mixed" | "obs.rangeagain")
-                && written_after_first_read(
-                    o.kept_ids
-                        .iter()
-                        .chain(&o.saved_ids)
-                        .filter_map(|id| by_id.get(id)),
-                    ctx.writes(),
-                );
+            let rewritten = matches!(
+                first.key,
+                "obs.hot" | "obs.hot.mixed" | "obs.hot.many" | "obs.rangeagain"
+            ) && written_after_first_read(
+                o.kept_ids
+                    .iter()
+                    .chain(&o.saved_ids)
+                    .filter_map(|id| by_id.get(id)),
+                ctx.writes(),
+            );
             o.fixes = crate::fixes::for_finding(first.key, of, rewritten);
         }
         // of requests made again and again, where to change it first: the

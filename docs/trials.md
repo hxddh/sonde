@@ -128,10 +128,11 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
   `{trial}` (or `SONDE_TRIAL` in every key).
 - **Broke**: an object is missing, or holds something else. **Degraded**: there is more than a clean run leaves, or the
   data is whole and the program run again fails, or has not ended after ten times its time (a minute at least: a lock
-  its killed run held). **Survived**: the data is a clean run's; of two copies, one may give way.
+  its killed run held). **Unclear** (44.0): all it left more is a table's commits (right for a job that overwrites; for one
+  that appends, its rows twice); or the objects are the clean run's, and the contents of some differ from run to run: a
+  row lost or doubled in them would not be seen. **Survived**: the data is a clean run's; of two copies, one may give way.
 - **A table's files** (Delta, Iceberg, Lance) that no commit names are nobody's rows and are not counted: the format's
-  own cleaning takes them. A commit more is *degraded*: right for a job that overwrites, rows twice for one that
-  appends.
+  own cleaning takes them. A commit more alone is *unclear*.
 - What is right for your program goes in [`[data]`](configuration.md#sondetoml): keys not to compare, to allow more
   of, to hold to exactly, or a trial never to run.
 
@@ -202,10 +203,11 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
 | **degraded** | finished, but gave up a read, left an upload unfinished, waited out a stall, re-uploaded a completed upload, rewrote a hidden key, or after a lost race left extra objects or resent the same `If-Match` |
 | **broke** | another exit; a failed write never resent with exit 0; half a body taken as whole; a lost race never run again with the clean exit; a lost commit made twice; the contested key overwritten unconditionally; a hidden key never read |
 | **untested** | no request met the fault, or hidden keys mattered to nothing. Only untested: exit 0, *Nothing was tried* |
-| **refused** | the recording policy refused more of the trial's requests than of the clean run's, and the verdict would be degraded, broke or untested: *refused by the recording policy*, advice to give each run its place (or, when the refused key has it already, `--policy allow`). Not judged; never broke |
+| **unclear** | [its data](#its-data-after-a-crash-and-of-two-at-once) could not be held against the clean run's: said with what to look at |
+| **refused** | the recording policy refused more of the trial's requests than of the clean run's, and the verdict would be degraded, broke, unclear or untested: *refused by the recording policy*, advice to give each run its place (or, when the refused key has it already, `--policy allow`). Not judged; never broke |
 
 The last line says *The program did not break* only when every scenario was judged; otherwise it says how many
-were judged and which were not (refused, met no request).
+were judged and which were not (refused, met no request, cannot be told).
 
 When the exit differs after the store refused a retried write, the reason says so (*the retried
 CompleteMultipartUpload was answered 404 NoSuchUpload: the upload had completed*). "Survived" claims only what the

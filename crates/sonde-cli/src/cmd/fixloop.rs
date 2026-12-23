@@ -362,6 +362,7 @@ pub(super) fn comparable(since: &SinceLast) -> bool {
 pub(super) fn change_line(f: &FindingChange, color: bool) -> String {
     let (mark, tone) = match f.state {
         State::Fixed => ("✓", "32"),
+        State::Gone => ("·", "2"),
         State::Less => ("↓", "36"),
         State::More => ("↑", "33"),
         State::New => ("!", "33"),
@@ -628,9 +629,30 @@ pub(super) fn since_lines(
     if asked {
         out.extend(kinds_moved(c));
     }
+    // what went with the work the run no longer does is counted, never said
+    // fixed; what another command brings is its own, above
+    let gone = |f: &&FindingChange| f.state == State::Gone;
+    let n = since.findings.iter().filter(gone).count();
+    if n > 0 {
+        out.push(paint(
+            &format!(
+                "  {} of the run before not in this one: its work is not the same, so none is said fixed",
+                output::count(n, "finding")
+            ),
+            "2",
+            color,
+        ));
+    }
+    let other = c.command_changed.is_some() && again.is_none();
+    let findings: Vec<FindingChange> = since
+        .findings
+        .iter()
+        .filter(|f| !gone(f) && !(other && f.state == State::New))
+        .cloned()
+        .collect();
     out.extend(match again {
-        Some(a) => changed_lines(a, &since.findings, color),
-        None => change_lines(&since.findings, color),
+        Some(a) => changed_lines(a, &findings, color),
+        None => change_lines(&findings, color),
     });
     out
 }

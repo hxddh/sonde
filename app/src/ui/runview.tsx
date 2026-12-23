@@ -28,7 +28,7 @@ const time = (iso: string) => new Date(iso).getTime();
 
 /** Where a finding stands against its program's run before (crates/analysis/src/fixloop.rs). */
 export type FindingState = FindingChange["state"];
-const STATE_TONE: Record<FindingState, Tone> = { fixed: "ok", less: "info", more: "warn", new: "info", open: "quiet" };
+const STATE_TONE: Record<FindingState, Tone> = { fixed: "ok", less: "info", more: "warn", new: "info", open: "quiet", gone: "quiet" };
 /** A state as the reader's language says it ("Fixed", "又出现"). */
 export const stateLabel = (s: FindingState): string => {
   const w = say([{ key: "fix." + s, args: {} }], s);
@@ -166,14 +166,14 @@ export function runTime(v: Pick<RunView, "summary" | "time"> & Partial<Pick<RunV
 /** The time account's phrases said in its tooltip, not its line: where most of the time went (the program's own, or
  * moving bytes), the demo's times are indicative. */
 const ASIDE = ["time.program", "time.bytes", "time.indicative", "time.before"];
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** What acting on a finding saved, measured, against the predicted ("saved 40 requests (predicted 42)"); null when nothing was measured. */
 export const savedText = (f: FindingChange): string | null => (f.saved ? say([f.saved], f.savedText ?? "") : (f.savedText ?? null));
 
 /** The findings of a state, counted, in words ("1 finding smaller", "2 new"). */
-const COUNTED = { fixed: "fix.fixedN", less: "fix.lessN", more: "fix.moreN", new: "fix.newN" } as const;
-const STATES = ["fixed", "less", "more", "new"] as const;
+const COUNTED = { fixed: "fix.fixedN", gone: "fix.goneN", less: "fix.lessN", more: "fix.moreN", new: "fix.newN" } as const;
+const STATES = ["fixed", "gone", "less", "more", "new"] as const;
 
 /** What the findings did since the run before: fixed, less, more, new (open ones say nothing new), each counted
  * ("1 finding smaller"), but the one named — the one fixed, else the first that is new (several: each on History) —
@@ -541,6 +541,10 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
           </View>
         )}
       </If>
+      {/* on a store as far as S3 is, where the run's own is beside the program: modelled */}
+      <If when={props.view.why?.atStore?.saves[props.diagnosis.id]}>
+        {(ms) => <Text testID="fix-at-store" class={`tabular-nums ${TEXT.note}`}>{t("fix.atStore", { ms: duration(props.view.why!.atStore!.firstByteMs), saved: duration(ms()) })}</Text>}
+      </If>
       {/* what the run replayed without them would take: modelled, beside the time attributed */}
       <If when={saving() && replayedText(props.view, props.diagnosis.simulated)}>{(r) => <Text testID="fix-replayed" class={`tabular-nums ${TEXT.note}`}>{r()}</Text>}</If>
       <Each of={alsoOf(props.view, props.diagnosis)}>{(x) => <Text class={TEXT.note}>{x()}</Text>}</Each>
@@ -738,7 +742,7 @@ export function Diagnoses(props: { view: RunView; selected?: number | null; onSe
   const state = (d: Diagnosis) => {
     const id = headOf(props.view, d)?.identity;
     const f = id ? props.states?.[id] : undefined;
-    return f && f.state !== "open" && f.state !== "fixed" ? f.state : null;
+    return f && f.state !== "open" && f.state !== "fixed" && f.state !== "gone" ? f.state : null;
   };
   // the open plan, and what acting on all of it saves when more than one diagnosis saves something
   const open = signal(true);

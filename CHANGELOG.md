@@ -2,6 +2,63 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [44.0.0] - 2026-12-23
+
+See what your software does to S3, all of it: which line, for which commit or read, and what the program did between
+its requests. What sonde finds is now named in the words of the tool that caused it, with a change that was tried.
+
+### Changed
+
+What breaks, and why this is a major ([contract](docs/contract.md#breaks)):
+
+- **Run files are format 3**: 43.0 and older cannot read one of 44.0; 44.0 reads both.
+- **A trial that cannot tell says `unclear`**: contents that differ from run to run were not compared, and read
+  `survived`; a table's commit more, `degraded`. Neither was known.
+- **A finding gone because the run did other work is `gone`**, not `fixed`.
+- **New findings** (`obs.commits`, `obs.relog`; `obs.small` of small uploads of one part too) may need a place in `[check.findings]`.
+
+Also:
+
+- The README and the app open on what sonde is for, once more: what your software does to S3. Trials come after.
+
+### Added
+
+- **One timeline** (*Time*; the shared page too): the program's lines, its operations and its requests over each other. Press one, and the rest
+  shows what is its.
+- **The program's own time, opened**: computing or waiting, how much memory, and at which lines (Python).
+- **What one operation takes**: requests of one commit, one read of a table, one upload; how much of it is the table's
+  log and metadata, how much was read before; whether each takes more than the last, and what the 100th would.
+- **A read of a table is one operation**: its log, its footers, its data.
+- **At a store's latency**: what the run, and its first change, come to on a store 25 ms away, from a run on the demo store.
+- **`sonde runs trend`** and *History*: since which run, and which commit, one operation takes more.
+- **Fixes in the tool's own calls**: Delta, Iceberg, Lance, Polars, pandas, Arrow, s3fs, Zarr. Each was made in a program, and
+  its requests went down (Delta 1,751 → 40, Zarr 506 → 9, Polars 120 → 3).
+- [Accuracy](docs/accuracy.md#from-the-problem-to-its-end) is held from the cause to the line, the change, and the
+  requests gone, on every change to sonde.
+
+### Fixed
+
+- A finding of a Python data tool names your line, not the library's.
+- One mistake is one finding: a table committed to row by row was five.
+- Polars reading many small files was not found; Arrow looking whether a directory exists was called polling.
+
+### 中文
+
+看清你的软件对 S3 做了什么：哪一行代码，为了哪一次提交或读取，以及请求之间程序在做什么。发现的问题现在用你所用工具的说法来讲，给出的改法都实际试过。
+
+- 变更（不兼容，[契约](docs/contract.md#breaks)）：运行文件为格式 3，43.0 及更早版本读不了 44.0 的文件，44.0 两种都能读；数据试验中无法比较内容的，以及只多出表提交的，结论为
+  `unclear`（无法判断），不再说「经受住」或「有退化」；因为运行做了别的工作而消失的问题为 `gone`，不再说「已修复」；新增发现（`obs.commits`、`obs.relog`，
+  `obs.small` 也计入只有一段的小上传）可能需要写进 `[check.findings]`。
+- 变更：README 回到主线：你的软件对 S3 做了什么；故障与数据试验在其后。
+- 新增：一条时间线（「时间」页与分享网页）：代码行、操作、请求上下对齐，点其中一层，其余层显示对应部分。
+- 新增：程序自身的时间分为计算与等待，附内存，以及所在的代码行（Python）。
+- 新增：一次操作的用量：一次提交、一次读表、一次上传各用多少请求，其中多少是表的日志与元数据，多少是重复读取，是否一次比一次多，第 100 次会是多少（推算）；读一次表算一次操作。
+- 新增：在演示存储上运行，也能估算在 25 毫秒延迟的存储上需要多久，第一项修改省多少。
+- 新增：`sonde runs trend` 与「历史」：从哪次运行、哪个提交起，一次操作用得更多。
+- 新增：用工具自己的写法给出改法：Delta、Iceberg、Lance、Polars、pandas、Arrow、s3fs、Zarr；每一条都在程序里改过并数过请求（Delta 1,751 → 40，Zarr 506 → 9，Polars 120 → 3）。
+- 新增：[准确率](docs/accuracy.md#from-the-problem-to-its-end)从根因、代码行、改法一直检验到请求真的减少，每次改动都运行。
+- 修复：Python 数据工具的问题指向你的代码行，而不是库里的；一个错误只报一个发现（逐行提交的表以前报五个）；能发现 Polars 读大量小文件；Arrow 检查目录是否存在不再说成轮询。
+
 ## [43.0.0] - 2026-12-23
 
 A verdict you can act on. Where only a run's time says better or worse, sonde runs the program again before it says so.

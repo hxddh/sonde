@@ -5,8 +5,21 @@ use super::*;
 /// or of one shape of key.
 const SMALL_KIND: usize = 10;
 
+/// How many requests writing them, of every kind, make a finding: 50 PUTs,
+/// or 17 uploads of one part (three requests each).
+const SMALL_LEAST: usize = 50;
+
+/// … or as many of a table's files: whoever reads the table opens each.
+const TABLE_FILES: usize = 30;
+
+fn of_table(key: &str) -> bool {
+    [".parquet", ".orc", ".avro", ".arrow", ".feather"]
+        .iter()
+        .any(|x| key.ends_with(x))
+}
+
 /// Small objects written one PUT each, many of a kind (`obs.small`).
-pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+pub(super) fn puts(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let any = ctx.any;
     let total = ctx.total;
@@ -23,6 +36,7 @@ pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         .enumerate()
         .filter(|(_, r)| {
             r.kind == "PutObject"
+                && !claims.table.contains(&r.id)
                 && !r.is_error()
                 && r.request_bytes.get().is_some_and(|b| b < SMALL)
         })
@@ -30,6 +44,24 @@ pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         // a directory marker is its own finding
         .filter(|(_, k, _)| !k.ends_with('/'))
         .collect();
+    // one uploaded in parts, in one part of as little (Arrow's writers): its
+    // part stands for it, its other requests beside
+    let mut beside: HashMap<u64, Vec<u64>> = HashMap::new();
+    for (parts, bytes, done, ids) in uploads(ctx) {
+        if done && parts == 1 && bytes < SMALL && !ids.iter().any(|id| claims.table.contains(id)) {
+            let part = |id: &&u64| ctx.by_id.get(id).is_some_and(|r| r.kind == "UploadPart");
+            if let Some(at) = ids.iter().rev().find(part) {
+                beside.insert(*at, ids.iter().copied().filter(|id| id != at).collect());
+            }
+        }
+    }
+    smalls.extend(
+        records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| beside.contains_key(&r.id))
+            .filter_map(|(i, r)| Some((r.bucket.as_deref()?, r.key.as_deref()?, i as u32))),
+    );
     smalls.sort_unstable();
     // each key's first write: the finding counts objects, not PUTs
     smalls.dedup_by(|a, b| (a.0, a.1) == (b.0, b.1));
@@ -76,6 +108,8 @@ pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         }
     }
     let (mut put_ids, mut put_saved, mut put_bytes) = (Vec::new(), Vec::new(), 0u64);
+    let mut put_objects = 0usize;
+    let mut table_files = 0usize;
     let mut written_to: Option<String> = None;
     let mut put_buckets: Vec<&str> = Vec::new();
     for ((b, _, _), mut firsts) in groups {
@@ -90,7 +124,19 @@ pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             continue;
         }
         let ids: Vec<u64> = firsts.iter().map(|i| records[*i as usize].id).collect();
+        put_objects += ids.len();
+        table_files += firsts
+            .iter()
+            .filter(|i| of_table(records[**i as usize].key.as_deref().unwrap_or("")))
+            .count();
         put_saved.extend_from_slice(&ids[keep..]);
+        for (i, id) in ids.iter().enumerate() {
+            let with = beside.get(id).into_iter().flatten().copied();
+            if i >= keep {
+                put_saved.extend(with.clone());
+            }
+            put_ids.extend(with);
+        }
         put_ids.extend(ids);
         put_bytes += bytes;
         for i in &firsts {
@@ -106,7 +152,9 @@ pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let puts_found = if any {
         !put_saved.is_empty()
     } else {
-        put_ids.len() >= 50 && ctx.cost_of(&put_ids) * 5.0 >= run_cost && ctx.worth(&put_saved)
+        (put_ids.len() >= SMALL_LEAST || table_files >= TABLE_FILES)
+            && ctx.cost_of(&put_ids) * 5.0 >= run_cost
+            && ctx.worth(&put_saved)
     };
     // two findings of one kind: each is fixed on its own
     if puts_found {
@@ -114,7 +162,7 @@ pub(super) fn puts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             p(
                 "obs.small",
                 &[
-                    ("n", put_ids.len().to_string()),
+                    ("n", put_objects.to_string()),
                     ("size", human(put_bytes)),
                     (
                         "prefix",
@@ -213,10 +261,10 @@ fn tiered(ctx: &Ctx, ids: &[u64]) -> Option<&'static str> {
     })
 }
 
-/// Small files uploaded in parts (`obs.small.parts`).
-pub(super) fn parts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+/// The run's uploads in parts: how many parts each stored, its bytes,
+/// whether it completed, its requests.
+fn uploads(ctx: &Ctx) -> Vec<(usize, u64, bool, Vec<u64>)> {
     let records = ctx.records;
-    let total = ctx.total;
     let by_id = &ctx.by_id;
     // the uploads in parts, each by its upload id: its parts stored (a part
     // retried is one part, its bytes those of its last answered upload),
@@ -287,9 +335,18 @@ pub(super) fn parts(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             }
         }
     }
+    uploads
+}
+
+/// Small files uploaded in parts (`obs.small.parts`).
+pub(super) fn parts(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
+    let total = ctx.total;
+    let by_id = &ctx.by_id;
+    let uploads = uploads(ctx);
     let small: Vec<&(usize, u64, bool, Vec<u64>)> = uploads
         .iter()
         .filter(|(parts, bytes, done, _)| *done && *parts == 1 && *bytes < 5 * 1024 * 1024)
+        .filter(|u| !u.3.iter().any(|id| claims.table.contains(id)))
         .collect();
     // small files uploaded in parts: 3 requests where 1 PUT would do
     let parts_found = small.len() >= ctx.at(3, 1);

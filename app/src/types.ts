@@ -865,6 +865,23 @@ export interface RunPoint {
   findings: number;
   /** How long 95% of its requests took at most (0 when unknown). */
   p95Ms: number;
+  /** How it did its work: what its kinds of operation took, its time with no request in flight, and the requests that
+   * read what it had read before (absent before 44.0). */
+  operations?: { kind: string; on: string; count: number; requests: number; medianRequests: number }[];
+  ownMs?: number;
+  againRequests?: number;
+}
+
+/** One figure of a program over its runs, and since which run it is worse. */
+export interface Trend {
+  figure: "operation" | "count" | "own" | "again";
+  kind?: string;
+  on?: string;
+  /** One for each run, oldest first; null where that run has none. */
+  values: (number | null)[];
+  worse?: { run: number; from: number; to: number; steadily: boolean };
+  phrases: Phrase[];
+  text: string;
 }
 
 /** What a run cost: its requests, its bytes out (in `amount` when `egress` is `charged`), and apart what it left
@@ -936,7 +953,7 @@ export interface CodeChange {
 export interface Trial {
   scenario: string;
   about: string;
-  standing: "survived" | "degraded" | "broke" | "untested" | "refused";
+  standing: "survived" | "degraded" | "broke" | "untested" | "refused" | "unclear";
   exit: number;
   cleanExit: number;
   faults: number;
@@ -970,7 +987,7 @@ export interface Trial {
   /** The attempts in a row it failed at each request, when asked to press harder than once (`slowdown:3`). */
   times?: number | null;
   /** A trial of the data (`crash`, `two-copies`): what the store was left with, against what a clean run leaves. */
-  data?: { tried: number; writes: number; objects: number; varying: number; wrong: { missing: number; different: number; extra: number; key?: string }[] };
+  data?: { tried: number; writes: number; objects: number; varying: number; /** of them, those nothing else tells of (absent before 44.0) */ untold?: number; wrong: { missing: number; different: number; extra: number; key?: string }[] };
   /** Why it is not "survived", where and what to change: also said as a finding of the run (`kind` `trial`). */
   finding?: {
     /** Each reason a sentence of phrases (`trial.why.*`). */
@@ -995,6 +1012,8 @@ export interface ProgramHistory {
   /** Each run's commit, as `runs`. */
   commits?: (GitStamp | null)[];
   since?: Since | null;
+  /** What one of its operations takes over its runs, the worse first (absent before 44.0). */
+  trends?: Trend[];
   baseline: string | null;
   baselinePoint?: RunPoint | null;
   limits?: BaselineLimits | null;
@@ -1068,7 +1087,8 @@ export interface ProgramInfo {
 /** A finding between two runs of a program: fixed (gone at any threshold), less or more (by its count), new or open. */
 export interface FindingChange {
   identity: string;
-  state: "fixed" | "less" | "more" | "new" | "open";
+  /** `gone`: not there any more, but this run did other work, so not said to be fixed (44.0). */
+  state: "fixed" | "less" | "more" | "new" | "open" | "gone";
   level: "warn" | "info";
   text: string;
   phrases: Phrase[];
@@ -1237,7 +1257,60 @@ export interface RunView {
   tail?: Tail;
   headroom?: Headroom[];
   ledger?: Ledger;
+  /** What one operation of each kind takes, what the program did itself, and the run at a store's distance (absent before 44.0). */
+  why?: Why;
   sharedNotes: string[];
+}
+
+/** Operations of one kind on one table or folder, and what one of them takes (crates/analysis/src/why.rs). */
+export interface OperationKind {
+  /** `commits`, `reads`, or the kind of request. */
+  kind: string;
+  on: string;
+  phrases?: Phrase[];
+  text: string;
+  count: number;
+  requests: number;
+  medianRequests: number;
+  mostRequests: number;
+  medianMs: number;
+  bytesDown: number;
+  bytesUp: number;
+  /** To the table's own log and metadata, of a table format's. */
+  metadata?: { requests: number; bytes: number };
+  againRequests: number;
+  againBytes: number;
+  /** Each takes more requests than the one before. */
+  growth?: { first: number; last: number; each: number; at: number; then: number; phrases?: Phrase[]; text: string };
+  series?: { n: number; requests: number; bytes: number; ms: number }[];
+  /** The first of them, among the run's operations. */
+  first: number;
+}
+
+/** The run in even slices, each layer beside the others. */
+export interface RunTimeline {
+  /** The first slice's start, from the first request: under 0 where the program had begun. */
+  fromMs: number;
+  sliceMs: number;
+  slices: number;
+  lines: string[];
+  /** The line the program was at the longest, slice by slice (-1: another). */
+  at?: number[];
+  /** `[slice, line, operation, requests sent in it, ms in flight, failed]`, by place (-1: another). */
+  cells: [number, number, number, number, number, number][];
+  /** Processors kept busy, and bytes held, slice by slice. */
+  cpu?: number[];
+  memory?: number[];
+}
+
+export interface Why {
+  operations: OperationKind[];
+  /** The time no request was in flight, by what the program did. */
+  own?: { ms: number; computingMs?: number; waitingMs?: number; peakBytes?: number; cpuMs?: number; phrases?: Phrase[]; text: string };
+  lines?: { place: string; ms: number; ownMs: number; requests: number }[];
+  timeline?: RunTimeline;
+  /** The run on a store as far as S3 is, modelled: `saves` by diagnosis. */
+  atStore?: { firstByteMs: number; wallMs: number; waitingMs: number; saves: Record<string, number>; phrases?: Phrase[]; text: string };
 }
 
 /** Findings with one root cause and one fix: what acting on them all saves, said once. */

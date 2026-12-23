@@ -1007,12 +1007,13 @@ impl data_trial::Host for Tried<'_> {
 fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
     use sonde_analysis::trial::Standing;
     let count = |s: Standing| standings.iter().filter(|t| **t == s).count();
-    let (broke, refused, untested) = (
+    let (broke, refused, untested, unclear) = (
         count(Standing::Broke),
         count(Standing::Refused),
         count(Standing::Untested),
+        count(Standing::Unclear),
     );
-    let judged = standings.len() - refused - untested;
+    let judged = standings.len() - refused - untested - unclear;
     let degraded = count(Standing::Degraded);
     let mut unjudged = Vec::new();
     if refused > 0 {
@@ -1021,9 +1022,12 @@ fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
     if untested > 0 {
         unjudged.push(format!("{untested} met no request of the program's"));
     }
+    if unclear > 0 {
+        unjudged.push(format!("{unclear} cannot be told from what it left"));
+    }
     let unjudged = unjudged.join(", ");
     match (judged, broke) {
-        (0, _) if refused == 0 => {
+        (0, _) if refused + unclear == 0 => {
             "Nothing was tried: no scenario met a request of the program's.".to_string()
         }
         (0, _) => format!("Nothing was judged: {unjudged}."),
@@ -1056,7 +1060,7 @@ pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool, width: usize) -
         Standing::Survived => "32",
         Standing::Degraded => "33",
         Standing::Broke => "31",
-        Standing::Untested => "2",
+        Standing::Untested | Standing::Unclear => "2",
         Standing::Refused => "33",
     };
     format!(
@@ -1166,6 +1170,12 @@ pub(super) async fn run_once(
     if ctx.callers {
         set.extend(sonde_proxy::callers::caller_env(&s.paths().python_hook())?);
     }
+    // where the program is as it runs: written by its hook, read below (a
+    // trial's runs are read for their requests alone)
+    let folder = (ctx.callers && under.is_none())
+        .then(|| sonde_analysis::vitals::Folder::make(&s.paths().data_dir))
+        .flatten();
+    set.extend(folder.as_ref().map(|f| f.env()));
     // each run a place of its own, if the command asks for one: `{trial}`
     // in the command (and SONDE_TRIAL) is "clean", then the scenario's name.
     // A run that no trial follows is left as it was written.
@@ -1300,6 +1310,9 @@ pub(super) async fn run_once(
         }
     };
     guard.watch(child.id(), own_group, std::env::current_exe().ok());
+    let watch = under
+        .is_none()
+        .then(|| sonde_analysis::vitals::Watch::begin(child.id(), folder, started.writer.clone()));
     let feeder = match (&ctx.input, child.stdin.take()) {
         (Some(kept), Some(mut to)) if under.is_none() => {
             // sonde's input, to the program and kept: read on a thread of
@@ -1398,6 +1411,9 @@ pub(super) async fn run_once(
     };
     let wall_ms = began.elapsed().as_secs_f64() * 1000.0;
     guard.release();
+    if let Some(w) = watch {
+        w.end();
+    }
     if let Some(f) = feeder {
         f.abort();
     }

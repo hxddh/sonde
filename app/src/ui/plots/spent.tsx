@@ -7,7 +7,7 @@ import { Bar, Dot, Line, Plot, PlotAxis, PlotLabel, Rule } from "nsh/base/plot";
 import { cost, count, duration, percent, rate } from "../../format";
 import { t } from "../../i18n";
 import { bytesRate } from "../../signals";
-import type { Limit, Parts, Profile, Tail } from "../../types";
+import type { Limit, Parts, Profile, RunView, Tail } from "../../types";
 import { textual, SimpleTable } from "../kit";
 import { pressedRow, AXIS_LABEL, axisName, BARS, ChartTip, CROSS_BAND, DASH, type Focus, FOCUS_RULE, GUTTER, HEADROOM, INACTIVE, LABEL, Legend, type LegendItem, MOTION, nearest, PLOT, ROW_FIGURE, rowsHeight, SPLIT_TONE, STROKE, TICK_ROOM, TIP, tipValue, ValueAxis } from "./system";
 
@@ -55,6 +55,17 @@ export function changeSplitRows(limit: [Parts, Parts]): SplitRow[] {
     const total = SPLIT_KEYS.reduce((n, k) => n + parts[k], 0);
     return { name: t(i === 0 ? "profile.before" : "profile.after"), parts, total, figure: duration(total) };
   });
+}
+
+/** The run as it was, and as it would be on a store as far as S3 is (`why.atStore`, modelled), on one scale of ms: the
+ * program's own time, and waiting for the store. None where the store was as far already. */
+export function atStoreSplit(v: Pick<RunView, "why" | "limit">): SplitRow[] {
+  const far = v.why?.atStore;
+  if (!far) return [];
+  const own = Math.max(0, far.wallMs - far.waitingMs);
+  const row = (name: string, waiting: number): SplitRow => ({ name, parts: { ...none(), program: own, firstByte: waiting }, total: own + waiting, figure: duration(own + waiting) });
+  const here = v.limit?.wallMs ? [row(t("atStore.here"), Math.max(0, v.limit.wallMs - own))] : [];
+  return [...here, row(t("atStore.there", { ms: duration(far.firstByteMs) }), far.waitingMs)];
 }
 
 /** A bar's largest part, and its share. */

@@ -246,6 +246,7 @@ mod tests {
             header,
             records: vec![rec(1, "PUT", "PutObject"), rec(2, "GET", "GetObject")],
             logs: Vec::new(),
+            vitals: Default::default(),
             afresh: false,
         }
     }

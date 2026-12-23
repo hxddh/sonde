@@ -182,7 +182,7 @@ pub fn each_record(
     // the header
     lines.line()?;
     while let Some(raw) = lines.line()? {
-        if !raw.starts_with(b"{") || raw.starts_with(b"{\"log\":") {
+        if !raw.starts_with(b"{") || raw.starts_with(b"{\"log\":") || crate::vitals::Line::is(raw) {
             continue;
         }
         let text = String::from_utf8_lossy(raw);
@@ -282,7 +282,11 @@ pub fn write_run_json(
         &summary,
         &s.header,
     );
+    // what the program did and when: its layers, its kinds of operation
+    let at_store = crate::why::at_store(&s.header, &reckoning, &observations, &diagnoses);
     drop(reckoning);
+    let again = crate::why::again(&s.records);
+    let why = crate::why::why(&s.records, &again, &eps, &s.vitals, &s.header, at_store);
     let mut time = crate::summary::time_account(&s.records, &summary, &profile, &s.header);
     crate::summary::said_once(&mut time, &mut limit);
     let mut w = JsonOut::new(out, false);
@@ -325,6 +329,7 @@ pub fn write_run_json(
     w.field("summary", &summary)?;
     w.field("time", &time)?;
     w.field("version", &2)?;
+    w.field("why", &why)?;
     w.end_object()?;
     w.finish()?;
     Ok(())
@@ -761,6 +766,7 @@ mod tests {
             serde_json::to_value(&a.diagnoses).unwrap()
         );
         assert_eq!(doc["time"], serde_json::to_value(&a.time).unwrap());
+        assert_eq!(doc["why"], serde_json::to_value(&a.why).unwrap());
         assert_eq!(
             doc["observations"],
             serde_json::to_value(&a.observations).unwrap()
@@ -797,6 +803,7 @@ mod tests {
             },
             records: vec![],
             logs: vec![],
+            vitals: Default::default(),
             afresh: false,
         };
         let doc = super::run_json(&s, &Default::default()).to_string();

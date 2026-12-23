@@ -341,6 +341,7 @@
             "degraded",
             "broke",
             "untested",
+            "unclear",
             "refused"
           ],
           "description": "`refused`: the recording policy refused what the program did under the scenario (and not in its clean run): not judged, never `broke`."
@@ -533,6 +534,10 @@
               "type": "integer",
               "description": "Of `objects`, the ones whose contents differ from one clean run to the next: counted, their contents not compared."
             },
+            "untold": {
+              "type": "integer",
+              "description": "Of `varying`, those nothing else tells of (a table's files are told by its commits): with any, the verdict is `unclear`, never `survived`."
+            },
             "wrong": {
               "type": "array",
               "description": "The tries that left other data, or whose program did not end well.",
@@ -592,7 +597,7 @@
               }
             }
           },
-          "required": ["tried", "writes", "objects", "varying", "wrong"]
+          "required": ["tried", "writes", "objects", "varying", "untold", "wrong"]
         },
         "run": {
           "type": "string",
@@ -615,6 +620,7 @@
                   "degraded",
                   "broke",
                   "untested",
+                  "unclear",
                   "refused"
                 ]
               },

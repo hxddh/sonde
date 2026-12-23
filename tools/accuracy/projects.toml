@@ -2,21 +2,21 @@
 # call, and from the table or the files read back with the project after two runs of it. Nothing here is a defect of
 # those projects: a job that appends, started again, appends again.
 
-# three commits; run again, the rows are there twice
+# three commits; run again, the rows are there twice. Of a commit more alone sonde cannot tell that from an overwrite
 [delta-append]
 finds = []
-trial = { crash = "degraded", two-copies = "degraded" }
+trial = { crash = "unclear", two-copies = "unclear" }
 
-# run again, a commit more, of the same rows: right for an overwrite (`[data] may-repeat` says so)
+# run again, a commit more, of the same rows: right for an overwrite, and sonde cannot tell it from an append
 [delta-overwrite]
 finds = []
-trial = { crash = "degraded", two-copies = "degraded" }
+trial = { crash = "unclear", two-copies = "unclear" }
 
 # the catalog is a database: what a killed run wrote it never names, so the run after it is the first; two copies both
 # commit, and the rows are there twice
 [iceberg-append]
 finds = ["~obs.small"]
-trial = { crash = "survived", two-copies = "degraded" }
+trial = { crash = "survived", two-copies = "unclear" }
 
 [iceberg-overwrite]
 finds = ["~obs.small"]
@@ -24,7 +24,7 @@ trial = { crash = "survived", two-copies = "survived" }
 
 [lance-overwrite]
 finds = []
-trial = { crash = "degraded", two-copies = "degraded" }
+trial = { crash = "unclear", two-copies = "unclear" }
 
 # the data is whole, and its log of loads has one more
 [dlt-replace]

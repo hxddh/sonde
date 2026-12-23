@@ -145,7 +145,7 @@ pub fn more_attempts(sdk: &str, n: u32) -> Option<String> {
 /// The changes that act on a finding, by its phrase key.
 pub fn for_key(key: &str) -> Vec<Fix> {
     match key {
-        "obs.hot" | "obs.hot.mixed" => cached(false, false),
+        "obs.hot" | "obs.hot.mixed" | "obs.hot.many" => cached(false, false),
         "obs.rangeagain" => cached(true, false),
         "obs.small" => packed(true, false),
         "obs.smallreads" => packed(false, true),
@@ -561,7 +561,7 @@ let manifest = s3.get_object().bucket(b).key(format!("{prefix}_manifest.json")).
 /// [`for_key`] for the rest.
 pub fn for_finding(key: &str, rs: &[&Record], rewritten: bool) -> Vec<Fix> {
     match key {
-        "obs.hot" | "obs.hot.mixed" => cached(false, rewritten),
+        "obs.hot" | "obs.hot.mixed" | "obs.hot.many" => cached(false, rewritten),
         "obs.rangeagain" => cached(true, rewritten),
         "obs.small" => packed(true, media(rs)),
         "obs.smallreads" => packed(false, media(rs)),
@@ -1185,7 +1185,7 @@ pub fn catalogue() -> Vec<Snippet> {
     keys.sort_unstable();
     for key in keys {
         match key {
-            "obs.hot" | "obs.hot.mixed" | "obs.rangeagain" => {
+            "obs.hot" | "obs.hot.mixed" | "obs.hot.many" | "obs.rangeagain" => {
                 add(key.into(), cached(key == "obs.rangeagain", false));
                 add(
                     format!("{key}[rewritten]"),
@@ -1328,6 +1328,16 @@ impl<'a> Reckoning<'a> {
                 .map_or(0.0, |at| gone[at].1 as f64)
         };
         chains.replayed(self.records, &part)
+    }
+
+    /// How much longer the run is with request `i` taking `took(i)` ms
+    /// ([`crate::depth::Chains::longer_by`]).
+    pub(crate) fn longer_by(&self, took: &dyn Fn(usize) -> f64) -> Option<f64> {
+        let orders = self.orders.as_ref()?;
+        let chains = self
+            .chains
+            .get_or_init(|| crate::depth::Chains::of(self.records, orders));
+        Some(chains.longer_by(self.records, &|i| took(i) * 1000.0))
     }
 
     /// The time the run saves without these requests: their parts of its
@@ -1615,6 +1625,15 @@ pub fn diagnose(
         match home {
             Some(g) => groups[g].push(i),
             None => groups.push(vec![i]),
+        }
+    }
+    // a table's log read again at each commit of a few rows: the commits are
+    // the cause, however near the two are in what they save (44.0)
+    for g in &mut groups {
+        if key(&findings[g[0]]) == "obs.relog"
+            && let Some(i) = g.iter().position(|&i| key(&findings[i]) == "obs.commits")
+        {
+            g[..=i].rotate_right(1);
         }
     }
     // requests one after another: with the diagnosis that owns most of
@@ -2322,6 +2341,7 @@ impl WhatIf {
 fn kind_name(key: &str) -> &'static str {
     match key {
         "obs.hot" => "a key read again and again",
+        "obs.hot.many" => "a folder's objects read again and again",
         "obs.hot.mixed" => "a key read and checked again and again",
         "obs.hot.head" => "a key asked with HEAD again and again",
         "obs.nearranges" => "near ranges read one by one",
@@ -2331,6 +2351,8 @@ fn kind_name(key: &str) -> &'static str {
         "obs.rangeagain" => "a range read again",
         "obs.wholeread" => "objects read whole",
         "obs.smallreads" => "small objects read one by one",
+        "obs.commits" => "a table committed to a little at a time",
+        "obs.relog" => "a table's log read again and again",
         "obs.crawl" => "prefixes listed one by one",
         "obs.headget" | "obs.headget.one" => "HEAD before GET",
         "obs.small" | "obs.small.parts" => "small files",

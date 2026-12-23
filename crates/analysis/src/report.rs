@@ -285,6 +285,8 @@ impl Redactor {
                     value.to_string()
                 }
             }
+            // (a package the reader knows; the user's own is its name)
+            "x-sonde-caller-by" => crate::vitals::redacted_by(value),
             // known safe sonde metadata headers; any unknown x-sonde-* is tokenized
             "x-sonde-conn"
             | "x-sonde-error"
@@ -357,6 +359,7 @@ fn redact_with(s: &mut RunFile, r: &Redactor) {
         .as_deref()
         .map(|c| crate::program::program_name(c).unwrap_or_default());
     s.logs.clear();
+    s.vitals.rename(&|place| r.token(place));
     // (which reads got another content is told without the ETags)
     crate::run::mark_contents_of(&mut s.records);
     for rec in &mut s.records {
@@ -450,6 +453,7 @@ mod tests {
                 rec(3, "tables/t/_delta_log/00000000000000000010.json"),
             ],
             logs: vec![],
+            vitals: Default::default(),
             afresh: false,
         }
     }

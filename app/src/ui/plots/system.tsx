@@ -21,13 +21,13 @@ export const pct = percent;
 /** The chart components: each draws its `Plot`s as the body of a `Chart`
  * frame. lint-charts fails a `Plot` outside these, and one of these used
  * outside a frame. */
-export const CHARTS = ["Lanes", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation", "PrefixLatency"] as const;
+export const CHARTS = ["Lanes", "Layers", "Growing", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation", "PrefixLatency"] as const;
 /** The charts drawn over time: each has the one time axis (`TimeAxis`), so
  * they name the same moments at the same places. lint-charts fails one
  * without it, and a time axis made any other way. */
-export const OVER_TIME = ["Lanes", "RunShape", "LatencyBand", "LatencyHeat", "Chains", "Waterfall", "Heat", "RequestScatter", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "TrialOverClean", "KindsOverTime", "CostOverTime", "PrefixLatency"] as const;
+export const OVER_TIME = ["Lanes", "Layers", "RunShape", "LatencyBand", "LatencyHeat", "Chains", "Waterfall", "Heat", "RequestScatter", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "TrialOverClean", "KindsOverTime", "CostOverTime", "PrefixLatency"] as const;
 /** The charts of counts: each has the one value scale (`ValueAxis`: zero and the peak, with its unit). */
-export const COUNTS = ["RunShape", "Distribution", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "Sizes", "TrialOverClean", "CostOverTime"] as const;
+export const COUNTS = ["RunShape", "Layers", "Growing", "Distribution", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "Sizes", "TrialOverClean", "CostOverTime"] as const;
 /** Marks that are not charts and stand in no frame: a run's requests a
  * few points high in its row, and the shape of a run as the strip under
  * its header (`RunShape strip`). */
@@ -221,8 +221,8 @@ export const HALF = "min-w-[420px] flex-1";
 
 /** A moment on a time axis, read from the run's start: `+230 ms`. The one
  * form of every moment (a length of time — a latency, how long a chain took
- * — is `duration` alone). */
-export const sinceTick = (ms: number) => `+${duration(ms)}`;
+ * — is `duration` alone); before it (the program had begun), `−120 ms`. */
+export const sinceTick = (ms: number) => (ms < 0 ? `−${duration(-ms)}` : `+${duration(ms)}`);
 
 /** The whole of a run on a time axis, in ms: its slices' extent (never
  * less than its wall time), the one stretch every chart over a run shows
@@ -355,6 +355,8 @@ export const SIDE_BY_SIDE = {
   saves: ["chart-1", "muted-foreground/60"],
   // a run's requests and its egress when it is not known whether that is charged (drawn quiet: what it would be)
   costIf: ["chart-1", "chart-4/40"],
+  // a run's layers: requests in flight, the program at a line with none, one that failed
+  layers: ["chart-1", "heat-low", "status-server"],
 } as const;
 /** Where a run's time went, each part's fill and its legend's swatch (lint-palette.py reads the fills): the
  * program's own (none in flight), waiting for first bytes, moving bodies, throttled, failed, and a tail's time whose
@@ -372,6 +374,9 @@ export const toneOf = (x: { id?: number; status?: number | null; errorIn2xx?: bo
 /** The legend's entry for requests a scenario answered, when a run has any. */
 export const injectedLegend = (ids?: number[]): LegendItem[] => (ids?.length ? [{ label: t("plots.injected"), swatch: TONE.injected.fill }] : []);
 export const tones = () => ({ type: "ordinal" as const, domain: [...OUTCOME_TONES, "dim"], range: [...OUTCOME_TONES.map((x) => token(OUTCOME_TOKEN[x] as never) as unknown as string), token("bar-track" as never) as unknown as string] });
+
+/** The layers' cells: `SIDE_BY_SIDE.layers`, over each row's track. */
+export const layerTones = () => ({ type: "ordinal" as const, domain: ["busy", "own", "failed", "track"], range: [...SIDE_BY_SIDE.layers, "bar-track"].map((x) => token(x as never) as unknown as string) });
 
 export type ChartTipText = { title: string; lines: string[] };
 

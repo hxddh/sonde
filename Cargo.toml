@@ -23,7 +23,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "43.0.0"
+version = "44.0.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.97"
@@ -86,6 +86,8 @@ rand = "0.10"
 flate2 = { version = "1", features = ["zlib-rs"] }
 async-trait = "0.1"
 tempfile = "3"
+# the time a recorded program computes and the memory it holds, on every system
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 # Native Shell, pinned to one commit of longbridge/nsh (docs/dev/decisions.md D-207): its tag
 # v0.10.1 (b799cb0). The one place for the pin: CI reads nsh-core's (.github/actions/nsh).
