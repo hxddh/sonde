@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { commitsText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
+import { pressFor, commitsText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -744,8 +744,7 @@ test("a program killed after a write and run again: what it lost is said on its 
   expect(app.shows("label:/^Broke: Killed after a write, then run again/")).toBe(true);
   expect(app.shows("id:trial-two-copies")).toBe(true);
   // its own run opens as any trial's
-  await app.press("id:trial-crash");
-  await app.waitFor("id:trial-note", { timeout: 10000 });
+  await pressFor(app, "id:trial-crash", "id:trial-note");
 }, 150000);
 
 test("quitting ends the program being recorded and leaves its run a finished file", async () => {
@@ -813,8 +812,7 @@ test("the fix loop: a finding fixed by the next run is said fixed, with what it 
   // (the one fixed, named: what it was, then what it saved)
   expect(app.shows("label:/^Since the run before: fixed: demo\\/README\\.md was read 10 times.* — [^·]*(attributed|within noise)\\)? · Requests\\s10\\s→\\s1/")).toBe(true);
   // pressed: the run's History, where the two are compared: the finding fixed with its measured saving
-  await app.press("id:since-run");
-  await app.waitFor("id:history-pane", { timeout: slow(10000) });
+  await pressFor(app, "id:since-run", "id:history-pane");
   await app.waitFor("id:run-change", { timeout: 10000 });
   await app.waitFor("id:compare-finding-0");
   expect(app.shows("id:compare-saved-0")).toBe(true);

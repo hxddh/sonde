@@ -832,4 +832,40 @@ mod tests {
         }
         assert_eq!(s.records[0].header("x-sonde-keys"), Some("42"));
     }
+
+    #[test]
+    fn redaction_leaves_no_line_of_the_program_in_what_it_was_doing() {
+        use crate::vitals::{Line, PlacesLine};
+        let mut s = run();
+        let start = s.records[0].time.timestamp_micros() - 50_000;
+        s.header.program_start = chrono::DateTime::from_timestamp_micros(start);
+        s.header.program_ms = Some(60_000.0);
+        s.vitals.add(Line::Places(PlacesLine {
+            pid: 1,
+            time: start,
+            known: 0,
+            names: vec!["acme_payroll/salaries.py:7 pay_everyone".into()],
+            at: vec![[0, 59_000_000, 0, -1]],
+        }));
+        s.vitals.settle();
+        s.vitals.name_callers(&mut s.records);
+        let doc = |s: &RunFile| {
+            serde_json::to_string(&crate::share::run_json(s, &RequestPrices::default())).unwrap()
+        };
+        let why = |d: &str| {
+            serde_json::from_str::<serde_json::Value>(d).unwrap()["why"]["timeline"]["lines"]
+                .as_array()
+                .map_or(0, Vec::len)
+        };
+        let open = doc(&s);
+        assert!(open.contains("salaries.py:7"));
+        assert_eq!(why(&open), 1);
+        redact(&mut s);
+        let shut = doc(&s);
+        for secret in ["acme_payroll", "salaries", "pay_everyone"] {
+            assert!(!shut.contains(secret), "{secret} leaked");
+        }
+        // the line is still one, by a token
+        assert_eq!(why(&shut), 1);
+    }
 }

@@ -8,6 +8,6 @@
     "@smithy/node-http-handler": "4.14.2",
     "@types/node": "26.6.12",
     "p-limit": "7.3.3",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }

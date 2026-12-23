@@ -236,6 +236,17 @@ export async function language(app: App, to: "zh" | "en") {
   await app.keyboard.press("mod+w");
 }
 
+/** Presses `query` until `then` shows. A run that has just ended is read once more, and what is drawn of it anew: a
+ * press begun on what was there before is no press. (Three at most: what never opens fails.) */
+export async function pressFor(app: App, query: string, then: string) {
+  for (let i = 0; i < 3; i++) {
+    await app.press(query);
+    const shown = await app.waitFor(then, { timeout: 4000 }).then(() => true, () => false);
+    if (shown) return;
+  }
+  await app.waitFor(then);
+}
+
 /** Scrolls the Time pane down until `query` shows: its board builds a chart as it comes into view. */
 export async function reach(app: App, query: string) {
   for (let i = 0; i < 40 && !app.shows(query); i++) {
