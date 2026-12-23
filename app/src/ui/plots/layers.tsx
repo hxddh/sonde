@@ -8,7 +8,7 @@ import { bytes, count, decimal, duration, percent } from "../../format";
 import { t } from "../../i18n";
 import { say } from "../../phrases";
 import type { OperationKind, RunTimeline, Why } from "../../types";
-import { Button, SimpleTable, TEXT, textual } from "../kit";
+import { BREAK, Button, SimpleTable, TEXT, textual, WIDTH } from "../kit";
 import { AXIS_LABEL, axisName, BARS, CELLS, ChartTip, CROSS_BAND, CROSS_LINE, DASH, type Focus, GRID, GUTTER, HEADROOM, HOVER, INACTIVE, LABEL, layerTones, Legend, type LegendItem, MOTION, PLOT, pressedRow, rowsHeight, STRIP, STROKE, TICK_ROOM, TimeAxis, TIP, tipValue, ValueAxis } from "./system";
 
 /** What of a layer is chosen: a line of the program, or a kind of operation, by its place. */
@@ -235,20 +235,34 @@ export function operationsSaid(w: Why): string {
 /** The kinds of operation as a table: how many, what one takes, how much of it is the table's log, how much was read
  * before. */
 export function OperationKinds(props: { why: Why }) {
+  const columns = () => [t("kindsTable.operations"), t("column.requests"), t("kindsTable.each"), t("kindsTable.metadata"), t("kindsTable.again"), t("kindsTable.median")];
+  const rows = () =>
+    props.why.operations.map((k) => [
+      kindName(k),
+      count(k.requests),
+      eachOf(k),
+      k.metadata ? percent(k.metadata.requests / Math.max(1, k.requests)) : "—",
+      k.againRequests ? percent(k.againRequests / Math.max(1, k.requests)) : "—",
+      duration(k.medianMs),
+    ]);
+  const width = signal(0);
+  // the last ones go where there is no room for them
+  const shown = () => (width() > 0 && width() < BREAK.inspector ? 4 : 6);
+  // (rows of its own: a data table takes the wheel, and the board stops under the pointer, docs/dev/nsh-issues.md)
+  const line = (cells: () => string[], title: boolean) => (
+    <View class={`flex-row items-center gap-3 py-1 ${title ? "" : "border-t border-border"}`}>
+      <Each of={cells().slice(0, shown())}>
+        {(x, i) => <Text class={`${i() ? `tabular-nums text-right ${WIDTH.figure}` : "min-w-0 flex-1"} line-clamp-1 ${title ? TEXT.note : TEXT.small}`}>{x()}</Text>}
+      </Each>
+    </View>
+  );
   return (
-    <SimpleTable
-      columns={[t("kindsTable.operations"), t("column.requests"), t("kindsTable.each"), t("kindsTable.median"), t("kindsTable.metadata"), t("kindsTable.again")]}
-      end={[1, 2, 3, 4, 5]}
-      fill={0}
-      rows={props.why.operations.map((k) => [
-        kindName(k),
-        count(k.requests),
-        eachOf(k),
-        duration(k.medianMs),
-        k.metadata ? percent(k.metadata.requests / Math.max(1, k.requests)) : "—",
-        k.againRequests ? percent(k.againRequests / Math.max(1, k.requests)) : "—",
-      ])}
-    />
+    <If when={!textual()} else={<SimpleTable columns={columns()} end={[1, 2, 3, 4, 5]} rows={rows()} />}>
+      <View onLayout={({ bounds }) => width.set(Math.round(bounds.size.width))}>
+        {line(columns, true)}
+        <Each of={rows()}>{(r) => line(r, false)}</Each>
+      </View>
+    </If>
   );
 }
 
