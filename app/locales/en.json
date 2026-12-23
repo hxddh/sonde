@@ -1254,7 +1254,7 @@
  "phrase.why.kind.wal": "%{n} WAL flush%{es} to %{on}",
  "phrase.why.kind.sst": "%{n} SST flush%{es} to %{on}",
  "phrase.why.kind.manifests": "%{n} manifest write%{s} to %{on}",
- "phrase.why.kind.steps": "%{n} other step%{s} on %{on}",
+ "phrase.why.kind.steps": "%{n} step%{s} on %{on}",
  "phrase.why.kind.requests": "%{n} %{op} under %{on}/",
  "phrase.why.grows": "each takes more requests than the one before: %{first} at first, %{last} at the last of %{of}; the %{at}th would take about %{then}",
  "phrase.why.own": "of the %{time} with no request in flight your program computed for %{computing} (%{pct}%) and waited or slept for %{idle} (%{idlePct}%)",

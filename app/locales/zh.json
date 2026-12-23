@@ -1254,7 +1254,7 @@
  "phrase.why.kind.wal": "向 %{on} 刷写 WAL %{n} 次",
  "phrase.why.kind.sst": "向 %{on} 刷写 SST %{n} 次",
  "phrase.why.kind.manifests": "向 %{on} 写入 manifest %{n} 次",
- "phrase.why.kind.steps": "%{on} 上的其他步骤 %{n} 次",
+ "phrase.why.kind.steps": "%{on} 上的步骤 %{n} 次",
  "phrase.why.kind.requests": "%{on}/ 下 %{n} 个 %{op}",
  "phrase.why.grows": "每次都比上一次多发请求：开始时 %{first} 个，第 %{of} 次时 %{last} 个；照此到第 %{at} 次约 %{then} 个",
  "phrase.why.own": "没有请求在途的 %{time} 里，程序在计算 %{computing}（%{pct}%），在等待或休眠 %{idle}（%{idlePct}%）",
