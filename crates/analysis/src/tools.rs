@@ -50,7 +50,9 @@ pub(crate) const KNOWN: &[&str] = &[
 /// The library most of `rs` were sent by, as the line of the program that
 /// sent them called it; none for an SDK, or where the run does not say. A
 /// request that names no line (a call shorter than the look at the program)
-/// speaks for no other library: a quarter that do is enough.
+/// speaks for no other library: a tenth that do are enough (Arrow's are sent
+/// from threads of its own, and a busy machine looks at fewer of them), as
+/// the finding's line is said of the same ones.
 pub fn library<'a>(rs: &[&'a Record]) -> Option<&'a str> {
     let mut n: Vec<(&str, usize)> = Vec::new();
     for p in rs.iter().filter_map(|r| sonde_proxy::callers::package(r)) {
@@ -62,7 +64,7 @@ pub fn library<'a>(rs: &[&'a Record]) -> Option<&'a str> {
     let named: usize = n.iter().map(|e| e.1).sum();
     n.into_iter()
         .max_by_key(|e| e.1)
-        .filter(|(p, k)| k * 2 >= named && k * 4 >= rs.len().max(1) && !SDKS.contains(p))
+        .filter(|(p, k)| k * 2 >= named && k * 10 >= rs.len().max(1) && !SDKS.contains(p))
         .map(|(p, _)| p)
 }
 

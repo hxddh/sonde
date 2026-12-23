@@ -284,7 +284,7 @@
  "time.hours": "%{n} h",
  "time.days": "%{n} d",
  "welcome.title": "See what your software does to S3",
- "welcome.text": "sonde runs a program, signs its requests with your endpoint's credentials and reads them as operations — multipart uploads, retries, SlateDB, Iceberg, Delta and Lance steps. A run can then be tried under faults: the same command with the store slowing down, failing or losing an answer.",
+ "welcome.text": "sonde runs your program, reads its S3 requests as what they were for — a commit to a table, a read of one, an upload — and names the line of code behind what is slow or costly, with the change to make. Run it again to see that it worked.",
  "welcome.demo": "Try the demo",
  "welcome.demoText": "A small export job runs on a local S3 server: its finding opens with the line of code that sent it and the fix — apply it and see what it saved. Nothing leaves this machine.",
  "welcome.importFound": "Import %{n} profiles from ~/.aws",

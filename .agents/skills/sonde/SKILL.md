@@ -29,6 +29,9 @@ and, run again, says what the change did. JSON on stdout, no prompts.
    its diagnosis's `expected` names: the project keeps it on purpose. A fix out of your reach (the input's layout,
    another team's service, the store's setting): leave it, say so in your report, and take the next diagnosis.
 
+   No diagnosis, or still slow? `why` says what the run was doing: `why.operations[]` what one commit, read or upload
+   takes and whether that grows, `why.own` the program's own time as computing or waiting, `why.lines[]` at which lines.
+
 3. Run the `verify` command `show` gave, as it is written, in the folder the run ran in (`run.cwd`) (it carries
    sonde's path when `sonde` is not on PATH, the store, `--verdict`, `-o` beside the run, `--since` the run it is
    of, and `--data-dir` when needed):
@@ -38,11 +41,12 @@ and, run again, says what the change did. JSON on stdout, no prompts.
    ```
 
 4. Read the result: `sonde show r-2.sonde -f json`, then `since.verdict` (`better`, `same`, `worse`, `unclear`)
-   and `since.findings[].state` (`fixed`, `less`, `more`, `new`, `open`). `since` is null when there is no run
-   before; `sinceMissing` says where sonde looked.
+   and `since.findings[].state` (`fixed`, `less`, `more`, `new`, `open`, `gone`: not found, but the run did
+   other work). `since` is null when there is no run before; `sinceMissing` says where sonde looked.
 
 Is its data right after a crash, or when two run at once? `sonde run --trial=crash,two-copies -e demo -- …` kills it
-after its writes and runs it again, and runs two together; `trials[]` in `show -f json` says what was left wrong.
+after its writes and runs it again, and runs two together; `trials[]` in `show -f json` says what was left
+wrong; a `standing` of `unclear` is no pass: it could not be compared.
 
 ## Exit codes
 

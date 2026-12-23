@@ -12,7 +12,7 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 43.0.0, 137 programs.
+sonde 44.0.0, 145 programs.
 
 | | |
 |---|---|
@@ -20,6 +20,8 @@ sonde 43.0.0, 137 programs.
 | Findings said that are so | 41 of 41 (100%) |
 | Right programs left alone | 55 of 55 (100%) |
 | Trials' verdicts right | 114 of 114 (100%) |
+| … and of all, `unclear`: it says it cannot tell | 9 of 114 (8%) |
+| Mended by what sonde says, start to end | 8 of 8 (100%) |
 
 | Finding | Found | Missed | Said, and not so |
 |---|---|---|---|
@@ -58,6 +60,17 @@ sonde 43.0.0, 137 programs.
 | Go | 10 | 5 | 0 | 0 |
 | Java | 10 | 5 | 0 | 0 |
 | Open-source projects | 17 | 3 | 0 | 0 |
+
+| Data tool's job | Root cause | Its line | The change | Requests | Then gone |
+|---|---|---|---|---|---|
+| `polars-files` | `obs.small`: yes | yes | yes | 120 → 3 | yes |
+| `pandas-files` | `obs.small`: yes | yes | yes | 320 → 8 | yes |
+| `delta-commits` | `obs.commits`: yes | yes | yes | 1,751 → 40 | yes |
+| `iceberg-commits` | `obs.commits`: yes | yes | yes | 717 → 52 | yes |
+| `lance-versions` | `obs.commits`: yes | yes | yes | 179 → 25 | yes |
+| `s3fs-exists` | `obs.headget`: yes | yes | yes | 160 → 80 | yes |
+| `arrow-listed` | `obs.listed`: yes | yes | yes | 140 → 64 | yes |
+| `zarr-chunks` | `obs.small`: yes | yes | yes | 506 → 9 | yes |
 <!-- /figures -->
 
 ## From the problem to its end
