@@ -9,6 +9,8 @@ pub enum Category {
     ConditionalWrites,
     Consistency,
     Checksums,
+    /// How an upload's body is framed and signed.
+    Framing,
     Multipart,
     Range,
     Presign,
@@ -20,6 +22,8 @@ pub enum Category {
     ObjectLock,
     Encryption,
     Express,
+    /// What S3 refuses, and the error it refuses it with.
+    Refusals,
 }
 
 impl Category {
@@ -28,6 +32,7 @@ impl Category {
             Category::ConditionalWrites => "Conditional writes",
             Category::Consistency => "Consistency",
             Category::Checksums => "Checksums",
+            Category::Framing => "Upload framing",
             Category::Multipart => "Multipart",
             Category::Range => "Range GET",
             Category::Presign => "Presigned URLs",
@@ -39,6 +44,7 @@ impl Category {
             Category::ObjectLock => "Object Lock",
             Category::Encryption => "Encryption",
             Category::Express => "S3 Express",
+            Category::Refusals => "Refusals",
         }
     }
 }

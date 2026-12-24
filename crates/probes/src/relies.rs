@@ -63,6 +63,20 @@ fn features(r: &Record) -> Vec<(String, Phrase)> {
     let kind = r.kind.as_str();
     // checksums: a single object's, a trailing one, a multipart upload's
     if kind == "PutObject" || kind == "UploadPart" {
+        // how the body is framed and signed: only the framing it was sent in
+        if let Some(v) = header(r, "x-amz-content-sha256") {
+            let id = match v {
+                s3raw::sigv4::STREAMING_SIGNED if kind == "UploadPart" => "framing.part",
+                s3raw::sigv4::STREAMING_SIGNED => "framing.signed-chunks",
+                s3raw::sigv4::STREAMING_SIGNED_TRAILER => "framing.signed-trailer",
+                s3raw::sigv4::UNSIGNED_PAYLOAD => "framing.unsigned",
+                _ => "",
+            };
+            // (an unsigned body with a trailer is the trailing checksum's)
+            if !id.is_empty() {
+                add(id.into(), raw(format!("x-amz-content-sha256: {v}")));
+            }
+        }
         if let Some(t) = header(r, "x-amz-trailer") {
             add(
                 "checksum.trailing".into(),

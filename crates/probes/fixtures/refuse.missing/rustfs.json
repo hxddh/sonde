@@ -1,0 +1,59 @@
+{
+  "probe": "refuse.missing",
+  "vendor": "rustfs",
+  "expect": "pass",
+  "note": "recorded from RustFS 1.1.0",
+  "steps": [
+    {
+      "label": "no-key",
+      "status": 404,
+      "code": "NoSuchKey",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "236"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message><RequestId>9bdc7836-c5bc-4fff-97ca-a47956ecc4f9</RequestId><HostId>8D9484BC75F3785B840ED3FE38A4D8E9</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "no-bucket",
+      "status": 404,
+      "code": "NoSuchBucket",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "241"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist</Message><RequestId>99c81b6e-a965-4704-b16e-d1294b9c0c50</RequestId><HostId>75AC1A2E6E37FB1CB35361459552F947</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "no-upload",
+      "status": 404,
+      "code": "NoSuchUpload",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "346"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>NoSuchUpload</Code><Message>The specified multipart upload does not exist. The upload ID might be invalid, or the multipart upload might have been aborted or completed.</Message><RequestId>2f3c506f-4bec-4484-aeac-5252d1ada3f1</RequestId><HostId>1B28E2CC02FE01FA0B1D68B69BE93DE8</HostId></Error>",
+      "recordId": null
+    }
+  ]
+}

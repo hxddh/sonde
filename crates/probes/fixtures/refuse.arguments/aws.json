@@ -1,0 +1,40 @@
+{
+  "probe": "refuse.arguments",
+  "vendor": "aws",
+  "expect": "pass",
+  "note": "written from AWS's documented error responses",
+  "steps": [
+    {
+      "label": "max-keys",
+      "status": 400,
+      "code": "InvalidArgument",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "create",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "part-number",
+      "status": 400,
+      "code": "InvalidArgument",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "malformed-xml",
+      "status": 400,
+      "code": "MalformedXML",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

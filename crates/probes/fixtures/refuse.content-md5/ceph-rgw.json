@@ -1,0 +1,76 @@
+{
+  "probe": "refuse.content-md5",
+  "vendor": "ceph-rgw",
+  "expect": "differs",
+  "note": "recorded from Ceph 21.2.1",
+  "steps": [
+    {
+      "label": "another-md5",
+      "status": 400,
+      "code": "BadDigest",
+      "headers": [
+        [
+          "content-length",
+          "249"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>BadDigest</Code><Message></Message><BucketName>sonde-it-probe-93949f6b</BucketName><RequestId>tx000005c60464d77cf6040-006b2ccfd7-4116-default</RequestId><HostId>4116-default-default</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "another-md5-after",
+      "status": 404,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "249"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "malformed-md5",
+      "status": 403,
+      "code": "AccessDenied",
+      "headers": [
+        [
+          "content-length",
+          "204"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>AccessDenied</Code><Message></Message><RequestId>tx0000059acadb848d10369-006b2ccfd7-4116-default</RequestId><HostId>4116-default-default</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "malformed-md5-after",
+      "status": 404,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "249"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

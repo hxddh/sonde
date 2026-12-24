@@ -284,9 +284,8 @@ impl Probe for Trailing {
             .key(&k)
             .body(s3raw::Body::Chunked(s3raw::Chunked {
                 data: body,
-                chunk: 0,
-                signed: false,
                 trailer: Some(("x-amz-checksum-crc32".into(), crc.clone())),
+                ..Default::default()
             }));
         cx.send("put", req).await;
         cx.head("head", &k, &[("x-amz-checksum-mode", "ENABLED")])

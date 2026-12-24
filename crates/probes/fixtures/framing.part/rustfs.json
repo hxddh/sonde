@@ -1,0 +1,88 @@
+{
+  "probe": "framing.part",
+  "vendor": "rustfs",
+  "expect": "pass",
+  "note": "recorded from RustFS 1.1.0",
+  "steps": [
+    {
+      "label": "create",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "398"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><InitiateMultipartUploadResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Bucket>sonde-it-probe-b7eb5c05</Bucket><Key>sonde-probe/20261224T075504Z-fe142e/framing.part/part</Key><UploadId>NDgzMzU2ZDEtMjdjZC00YmEyLTgyZWEtMGY0N2UxYzJiZjdhLmFkM2M0MTg0LTc3ZDQtNDNkOC1hMzYzLWI4OTMyMzU4YWE0NngxNzk4MDk4OTExNjUzMDg2NzE4</UploadId></InitiateMultipartUploadResult>",
+      "recordId": null
+    },
+    {
+      "label": "part",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"b431711283cc8737d83c5ce75a8bdbf3\""
+        ],
+        [
+          "content-length",
+          "0"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "complete",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "422"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><CompleteMultipartUploadResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Bucket>sonde-it-probe-b7eb5c05</Bucket><ETag>\"6035924ba68f750cd2e07ff8300acfa9-1\"</ETag><Key>sonde-probe/20261224T075504Z-fe142e/framing.part/part</Key><Location>http://127.0.0.1:9100/sonde-it-probe-b7eb5c05/sonde-probe/20261224T075504Z-fe142e/framing.part/part</Location></CompleteMultipartUploadResult>",
+      "recordId": null
+    },
+    {
+      "label": "part-get",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "66536"
+        ],
+        [
+          "content-type",
+          "binary/octet-stream"
+        ],
+        [
+          "etag",
+          "\"6035924ba68f750cd2e07ff8300acfa9-1\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "part-stored",
+      "status": null,
+      "code": null,
+      "headers": [],
+      "body": "same",
+      "recordId": null
+    }
+  ]
+}

@@ -1,0 +1,238 @@
+{
+  "probe": "framing.chunk-size",
+  "vendor": "rustfs",
+  "expect": "pass",
+  "note": "recorded from RustFS 1.1.0",
+  "steps": [
+    {
+      "label": "chunk-65536",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"6d073f90e10be91ea45c61ae5d070004\""
+        ],
+        [
+          "content-length",
+          "0"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "chunk-65536-get",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "131172"
+        ],
+        [
+          "content-type",
+          "application/octet-stream"
+        ],
+        [
+          "etag",
+          "\"6d073f90e10be91ea45c61ae5d070004\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "chunk-65536-stored",
+      "status": null,
+      "code": null,
+      "headers": [],
+      "body": "same",
+      "recordId": null
+    },
+    {
+      "label": "chunk-16384",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"e5031cef73ad521e633171d89339540e\""
+        ],
+        [
+          "content-length",
+          "0"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "chunk-16384-get",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "32868"
+        ],
+        [
+          "content-type",
+          "application/octet-stream"
+        ],
+        [
+          "etag",
+          "\"e5031cef73ad521e633171d89339540e\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "chunk-16384-stored",
+      "status": null,
+      "code": null,
+      "headers": [],
+      "body": "same",
+      "recordId": null
+    },
+    {
+      "label": "chunk-8192",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"3529e80438d19cae4b116b08cde701c1\""
+        ],
+        [
+          "content-length",
+          "0"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "chunk-8192-get",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "16484"
+        ],
+        [
+          "content-type",
+          "application/octet-stream"
+        ],
+        [
+          "etag",
+          "\"3529e80438d19cae4b116b08cde701c1\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "chunk-8192-stored",
+      "status": null,
+      "code": null,
+      "headers": [],
+      "body": "same",
+      "recordId": null
+    },
+    {
+      "label": "chunk-4096",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"95df087f91eb73e275adb62e401050a6\""
+        ],
+        [
+          "content-length",
+          "0"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "chunk-4096-get",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "8292"
+        ],
+        [
+          "content-type",
+          "application/octet-stream"
+        ],
+        [
+          "etag",
+          "\"95df087f91eb73e275adb62e401050a6\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "chunk-4096-stored",
+      "status": null,
+      "code": null,
+      "headers": [],
+      "body": "same",
+      "recordId": null
+    },
+    {
+      "label": "chunk-1024",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"23c3c0e4d81343797d0af07f1440f2dd\""
+        ],
+        [
+          "content-length",
+          "0"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "chunk-1024-get",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "2148"
+        ],
+        [
+          "content-type",
+          "application/octet-stream"
+        ],
+        [
+          "etag",
+          "\"23c3c0e4d81343797d0af07f1440f2dd\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "chunk-1024-stored",
+      "status": null,
+      "code": null,
+      "headers": [],
+      "body": "same",
+      "recordId": null
+    }
+  ]
+}

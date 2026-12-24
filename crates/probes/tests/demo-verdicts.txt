@@ -31,6 +31,12 @@ checksum.xxhash3.mpu-composite     pass
 checksum.xxhash128.single          pass
 checksum.xxhash128.mpu-composite   pass
 checksum.trailing                  pass
+framing.unsigned                   pass
+framing.signed-chunks              pass
+framing.signed-trailer             pass
+framing.empty                      pass
+framing.chunk-size                 pass
+framing.part                       pass
 mpu.min-part-size                  pass
 mpu.out-of-order                   pass
 mpu.duplicate-complete             pass
@@ -52,3 +58,10 @@ lock.retention                     pass
 sse-c                              differs
 express.append                     unsupported
 express.rename                     unsupported
+refuse.credentials                 pass
+refuse.payload-hash                pass
+refuse.content-md5                 pass
+refuse.chunk-signature             pass
+refuse.trailing-checksum           pass
+refuse.missing                     pass
+refuse.arguments                   pass

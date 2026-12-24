@@ -1,0 +1,88 @@
+{
+  "probe": "framing.part",
+  "vendor": "ceph-rgw",
+  "expect": "pass",
+  "note": "recorded from Ceph 21.2.1",
+  "steps": [
+    {
+      "label": "create",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "307"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><InitiateMultipartUploadResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Bucket>sonde-it-probe-93949f6b</Bucket><Key>sonde-probe/20261224T075424Z-a39bd4/framing.part/part</Key><UploadId>2~9krPwl8dHGk5CjT4RZOh3INeO0ioYjM</UploadId></InitiateMultipartUploadResult>",
+      "recordId": null
+    },
+    {
+      "label": "part",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "0"
+        ],
+        [
+          "etag",
+          "\"b431711283cc8737d83c5ce75a8bdbf3\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "complete",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "432"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><CompleteMultipartUploadResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Location>http://127.0.0.1:7481/sonde-it-probe-93949f6b/sonde-probe/20261224T075424Z-a39bd4/framing.part/part</Location><Bucket>sonde-it-probe-93949f6b</Bucket><Key>sonde-probe/20261224T075424Z-a39bd4/framing.part/part</Key><ETag>&quot;6035924ba68f750cd2e07ff8300acfa9-1&quot;</ETag></CompleteMultipartUploadResult>",
+      "recordId": null
+    },
+    {
+      "label": "part-get",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "66536"
+        ],
+        [
+          "etag",
+          "\"6035924ba68f750cd2e07ff8300acfa9-1\""
+        ],
+        [
+          "content-type",
+          "binary/octet-stream"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "part-stored",
+      "status": null,
+      "code": null,
+      "headers": [],
+      "body": "same",
+      "recordId": null
+    }
+  ]
+}

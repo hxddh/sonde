@@ -25,6 +25,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Utc};
 use parking_lot::Mutex;
 use s3raw::checksum::Algorithm;
+use s3raw::sigv4;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -430,6 +431,7 @@ pub async fn start() -> std::io::Result<DemoServer> {
                         }
                     }
                     let mut body = buf[head_end + 4..total].to_vec();
+                    let refused = authentic(&request_line, &headers, &body);
                     if headers
                         .iter()
                         .any(|(k, v)| k == "x-amz-content-sha256" && v.starts_with("STREAMING-"))
@@ -440,7 +442,8 @@ pub async fn start() -> std::io::Result<DemoServer> {
                     }
                     buf.drain(..total);
                     let read = tokio::time::Instant::now();
-                    let (status, extra, payload) = handle(&state, &request_line, &headers, body);
+                    let (status, extra, payload) =
+                        refused.unwrap_or_else(|| handle(&state, &request_line, &headers, body));
                     if let Some(t) = tour_time(&request_line, &headers) {
                         until(read + t).await;
                     }
@@ -644,6 +647,156 @@ fn unchunk(body: &[u8]) -> (Vec<u8>, Vec<(String, String)>) {
     (payload, trailer)
 }
 
+/// Refuses what S3 refuses of a signed request, before anything is read of
+/// it: a key the store does not know, a signature that is not the
+/// request's, a body that is not the one its hash names, a chunk under
+/// another's signature. A request with no signature is let in: the demo's
+/// buckets are public.
+fn authentic(line: &str, headers: &[(String, String)], body: &[u8]) -> Option<Resp> {
+    let header = |n: &str| {
+        let found = headers.iter().find(|(k, _)| k == n);
+        found.map_or("", |(_, v)| v.as_str())
+    };
+    let mut parts = line.split(' ');
+    let (method, target) = (parts.next()?, parts.next()?);
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let mut query: Vec<(String, String)> = query
+        .split('&')
+        .filter(|s| !s.is_empty())
+        .map(|p| p.split_once('=').unwrap_or((p, "")))
+        .map(|(k, v)| (decode(k), decode(v)))
+        .collect();
+    let auth = header("authorization").to_string();
+    let field = |name: &str| {
+        let mut parts = auth.split([',', ' ']);
+        let found = parts.find_map(|p| p.trim().strip_prefix(name));
+        found.unwrap_or("").to_string()
+    };
+    let asked = |name: &str| {
+        let found = query.iter().find(|(k, _)| k == name);
+        found.map(|(_, v)| v.clone())
+    };
+    let presigned = asked("X-Amz-Signature");
+    let (credential, signed, signature, date, hash) = match &presigned {
+        Some(sig) => (
+            asked("X-Amz-Credential").unwrap_or_default(),
+            asked("X-Amz-SignedHeaders").unwrap_or_default(),
+            sig.clone(),
+            asked("X-Amz-Date").unwrap_or_default(),
+            sigv4::UNSIGNED_PAYLOAD,
+        ),
+        None if auth.starts_with(sigv4::ALGORITHM) => (
+            field("Credential="),
+            field("SignedHeaders="),
+            field("Signature="),
+            header("x-amz-date").to_string(),
+            match header("x-amz-content-sha256") {
+                "" => sigv4::UNSIGNED_PAYLOAD,
+                v => v,
+            },
+        ),
+        None => return None,
+    };
+    query.retain(|(k, _)| k != "X-Amz-Signature");
+    let scope: Vec<&str> = credential.split('/').collect();
+    let (key, region) = (scope[0], scope.get(2).copied().unwrap_or(""));
+    let service = scope.get(3).copied().unwrap_or("s3");
+    if key != KEY_ID {
+        return Some(err(
+            403,
+            "InvalidAccessKeyId",
+            "The AWS Access Key Id you provided does not exist in our records.",
+        ));
+    }
+    let time = chrono::NaiveDateTime::parse_from_str(&date, "%Y%m%dT%H%M%SZ").ok();
+    let Some(time) = time.map(|t| t.and_utc()) else {
+        return Some(err(
+            403,
+            "AccessDenied",
+            "AWS authentication requires a valid Date or x-amz-date header",
+        ));
+    };
+    let headers: Vec<(String, String)> = signed
+        .split(';')
+        .map(|n| {
+            let all = headers.iter().filter(|(k, _)| k == n);
+            let all: Vec<&str> = all.map(|(_, v)| v.as_str()).collect();
+            (n.to_string(), all.join(","))
+        })
+        .collect();
+    let creds = s3raw::Credentials::new(KEY_ID, SECRET, None);
+    let own = sigv4::sign(
+        &sigv4::SignInput {
+            method,
+            canonical_uri: path,
+            query: &query,
+            headers: &headers,
+            payload_hash: hash,
+            region,
+            service,
+            time,
+        },
+        &creds,
+    );
+    let unlike = || {
+        err(
+            403,
+            "SignatureDoesNotMatch",
+            "The request signature we calculated does not match the signature you provided. Check your key and signing method.",
+        )
+    };
+    if own.signature != signature {
+        return Some(unlike());
+    }
+    if hash.starts_with("STREAMING-AWS4-HMAC-SHA256") {
+        let signer = sigv4::ChunkSigner::new(&own, region, service, time, &creds);
+        return (!chunks_signed(body, signer)).then(unlike);
+    }
+    let named = hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+    (named && !hash.eq_ignore_ascii_case(&sigv4::sha256_hex(body))).then(|| {
+        err(
+            400,
+            "XAmzContentSHA256Mismatch",
+            "The provided 'x-amz-content-sha256' header does not match what was computed.",
+        )
+    })
+}
+
+/// Whether each chunk of an `aws-chunked` body (and its trailer) is under
+/// its own signature, each reckoned from the one before.
+fn chunks_signed(body: &[u8], mut signer: sigv4::ChunkSigner) -> bool {
+    let mut rest = body;
+    while let Some(eol) = rest.windows(2).position(|w| w == b"\r\n") {
+        let head = String::from_utf8_lossy(&rest[..eol]).to_string();
+        let (size, sig) = head.split_once(";chunk-signature=").unwrap_or((&head, ""));
+        let data = &rest[eol + 2..];
+        let Some(piece) = usize::from_str_radix(size.trim(), 16)
+            .ok()
+            .and_then(|n| data.get(..n))
+        else {
+            return false;
+        };
+        if signer.chunk(piece) != sig.trim() {
+            return false;
+        }
+        rest = &data[piece.len()..];
+        if !piece.is_empty() {
+            rest = rest.strip_prefix(b"\r\n").unwrap_or(rest);
+            continue;
+        }
+        let text = String::from_utf8_lossy(rest).to_string();
+        let mut lines = text.split("\r\n").filter_map(|l| l.split_once(':'));
+        let Some((name, value)) = lines.next() else {
+            return true;
+        };
+        let own = signer.trailer(&name.trim().to_ascii_lowercase(), value.trim());
+        return lines.any(|(k, v)| {
+            k.trim().eq_ignore_ascii_case("x-amz-trailer-signature") && v.trim() == own
+        });
+    }
+    false
+}
+
 /// How far a signed request's time may be from the store's: S3's 15 minutes.
 const SKEW: i64 = 15 * 60;
 /// The longest a presigned URL may live: a week.
@@ -651,7 +804,6 @@ const WEEK: i64 = 604_800;
 
 /// Refuses a request S3 would not let in on its time: one signed too far
 /// from now, a presigned URL expired or meant to live over a week.
-/// Signatures themselves are not checked.
 fn timely(headers: &[(String, String)], q: &BTreeMap<String, String>) -> Option<Resp> {
     let now = Utc::now();
     let parse = |t: &str| {
@@ -2108,11 +2260,17 @@ fn list(bucket: &str, b: &Bucket, q: &BTreeMap<String, String>) -> Resp {
     let v2 = q.get("list-type").is_some_and(|t| t == "2");
     let prefix = q.get("prefix").cloned().unwrap_or_default();
     let delim = q.get("delimiter").cloned().filter(|d| !d.is_empty());
-    let max: usize = q
-        .get("max-keys")
-        .and_then(|m| m.parse().ok())
-        .unwrap_or(1000)
-        .min(1000);
+    let max: usize = match q.get("max-keys").map(|m| m.parse::<i32>()) {
+        None => 1000,
+        Some(Ok(n)) if n >= 0 => (n as usize).min(1000),
+        Some(_) => {
+            return err(
+                400,
+                "InvalidArgument",
+                "Provided max-keys not an integer or within integer range",
+            );
+        }
+    };
     let start = if v2 {
         q.get("continuation-token")
             .cloned()
@@ -2269,6 +2427,10 @@ pub async fn install(s: &crate::Sonde) -> Result<crate::EndpointView, String> {
     builtin(s)
 }
 
+/// The one key the store knows, and its secret.
+const KEY_ID: &str = "AKIADEMODEMODEMO0000";
+const SECRET: &str = "demo";
+
 /// The built-in store's name, as endpoints list it.
 const NAME: &str = "Demo (built-in)";
 
@@ -2285,8 +2447,8 @@ pub fn builtin(s: &crate::Sonde) -> Result<crate::EndpointView, String> {
         crate::EndpointConfig::new(ID, NAME, &server.url(), "us-east-1", crate::Vendor::Other);
     e.path_style = true;
     e.credentials = crate::CredentialSource::Static {
-        access_key_id: "AKIADEMODEMODEMO0000".into(),
-        secret_access_key: "demo".into(),
+        access_key_id: KEY_ID.into(),
+        secret_access_key: SECRET.into(),
     };
     s.add_transient_endpoint(e)
 }

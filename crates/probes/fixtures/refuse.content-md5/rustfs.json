@@ -1,0 +1,68 @@
+{
+  "probe": "refuse.content-md5",
+  "vendor": "rustfs",
+  "expect": "pass",
+  "note": "recorded from RustFS 1.1.0",
+  "steps": [
+    {
+      "label": "another-md5",
+      "status": 400,
+      "code": "BadDigest",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "264"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>BadDigest</Code><Message>The Content-Md5 you specified did not match what we received.</Message><RequestId>4ca5f51d-8ab4-431c-abc4-8297dbd8a2ec</RequestId><HostId>CBAA42D245769694DB3DC1D25D1BFF24</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "another-md5-after",
+      "status": 404,
+      "code": null,
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "malformed-md5",
+      "status": 400,
+      "code": "InvalidDigest",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "249"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>InvalidDigest</Code><Message>The Content-MD5 you specified is not valid</Message><RequestId>6091df6a-f39a-4840-9a9c-eab01988a75b</RequestId><HostId>A16FB0218E654D6379C01D2B58A8C034</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "malformed-md5-after",
+      "status": 404,
+      "code": null,
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "probe": "refuse.payload-hash",
+  "vendor": "ceph-rgw",
+  "expect": "pass",
+  "note": "recorded from Ceph 21.2.1",
+  "steps": [
+    {
+      "label": "another-hash",
+      "status": 400,
+      "code": "XAmzContentSHA256Mismatch",
+      "headers": [
+        [
+          "content-length",
+          "265"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>XAmzContentSHA256Mismatch</Code><Message></Message><BucketName>sonde-it-probe-93949f6b</BucketName><RequestId>tx000006f42507e985dba6e-006b2ccfd6-4116-default</RequestId><HostId>4116-default-default</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "another-hash-after",
+      "status": 404,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "249"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

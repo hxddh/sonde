@@ -1,0 +1,59 @@
+{
+  "probe": "refuse.credentials",
+  "vendor": "ceph-rgw",
+  "expect": "pass",
+  "note": "recorded from Ceph 21.2.1",
+  "steps": [
+    {
+      "label": "put",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "0"
+        ],
+        [
+          "etag",
+          "\"9dd4e461268c8034f5c8564e155c67a6\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "wrong-secret",
+      "status": 403,
+      "code": "SignatureDoesNotMatch",
+      "headers": [
+        [
+          "content-length",
+          "213"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>SignatureDoesNotMatch</Code><Message></Message><RequestId>tx000006d3b52a4ee720afb-006b2ccfd6-4116-default</RequestId><HostId>4116-default-default</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "unknown-key",
+      "status": 403,
+      "code": "InvalidAccessKeyId",
+      "headers": [
+        [
+          "content-length",
+          "210"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidAccessKeyId</Code><Message></Message><RequestId>tx00000abbbfb51d5f4590c-006b2ccfd6-4116-default</RequestId><HostId>4116-default-default</HostId></Error>",
+      "recordId": null
+    }
+  ]
+}

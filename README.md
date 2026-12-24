@@ -36,7 +36,7 @@ published with every version.
 | **Compare and replay** | `show --since` another run, or `replay` a run on another store to see where answers differ. |
 | **Try faults, and its data** | `--trial` kills the program after a write and runs it again, runs two at once, and holds the data left against a clean run's; then sonde answers 503s, lost answers, cut downloads, clock skew, stale listings… and says whether it **survived**, **degraded** or **broke** (or that it cannot tell), and what to change. What did not survive is a finding, fixed once it does. From the app too ([trials](docs/trials.md)). |
 | **Import** | S3 access logs, CloudTrail, HAR files and OpenTelemetry traces read the same way. |
-| **Look at stores** | Browse buckets (in the app), find incomplete uploads, run 54 compatibility probes on an endpoint (`endpoints test --probes`). Each on a built-in store too, no account needed: `-e demo`. |
+| **Look at stores** | Browse buckets (in the app), find incomplete uploads, run 67 compatibility probes on an endpoint (`endpoints test --probes`). Each on a built-in store too, no account needed: `-e demo`. |
 
 A desktop app (macOS on Apple silicon, Linux, Windows), in English and Chinese, and a CLI, in English.
 

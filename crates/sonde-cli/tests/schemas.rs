@@ -808,7 +808,10 @@ async fn every_json_output_is_as_its_schema_says() {
             "{}{}{}{}{}",
             endpoint("a", &b.store.url),
             endpoint("b", &other.url),
-            endpoint("d", &demo_store.url()),
+            // (the demo store knows one key)
+            endpoint("d", &demo_store.url())
+                .replace("\"k\"", "\"AKIADEMODEMODEMO0000\"")
+                .replace("\"s\"", "\"demo\""),
             endpoint("x", &refusing),
             endpoint("c", "https://store.example").replace(
                 "path-style = true",

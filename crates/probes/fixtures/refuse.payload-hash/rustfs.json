@@ -1,0 +1,38 @@
+{
+  "probe": "refuse.payload-hash",
+  "vendor": "rustfs",
+  "expect": "pass",
+  "note": "recorded from RustFS 1.1.0",
+  "steps": [
+    {
+      "label": "another-hash",
+      "status": 400,
+      "code": "XAmzContentSHA256Mismatch",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "305"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>XAmzContentSHA256Mismatch</Code><Message>The provided &apos;x-amz-content-sha256&apos; header does not match what was computed.</Message><RequestId>d4349b49-75f5-49dd-854c-f1fb4bde3bc1</RequestId><HostId>56874B777BC36E8C071A1CFB8E92318C</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "another-hash-after",
+      "status": 404,
+      "code": null,
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

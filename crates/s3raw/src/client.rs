@@ -122,11 +122,14 @@ pub enum Body {
     Unsigned(Bytes),
     /// Framed as `aws-chunked`.
     Chunked(Chunked),
+    /// Sent whole under a hash that is another body's: what a probe asks a
+    /// store to refuse.
+    Misnamed(Bytes),
 }
 
 /// An `aws-chunked` body: its payload in chunks of `chunk` bytes (the last
 /// may be shorter), each signed or none, and a checksum after them.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Chunked {
     pub data: Bytes,
     /// Bytes of payload a chunk; 0 is one chunk of all of it.
@@ -136,6 +139,9 @@ pub struct Chunked {
     /// The trailing checksum's header and value. S3 knows no unsigned
     /// framing without one.
     pub trailer: Option<(String, String)>,
+    /// Its first chunk under a signature that is not its own: what a probe
+    /// asks a store to refuse.
+    pub forged: bool,
 }
 
 impl Chunked {
@@ -170,10 +176,21 @@ impl Chunked {
             self.chunk
         };
         let mut out = Vec::with_capacity(self.data.len() + 256);
-        for piece in self.data.chunks(size).chain(std::iter::once(&[][..])) {
+        for (i, piece) in self
+            .data
+            .chunks(size)
+            .chain(std::iter::once(&[][..]))
+            .enumerate()
+        {
             out.extend_from_slice(format!("{:x}", piece.len()).as_bytes());
             if let Some(s) = &mut signer {
-                out.extend_from_slice(format!(";chunk-signature={}", s.chunk(piece)).as_bytes());
+                let own = s.chunk(piece);
+                let sig = if self.forged && i == 0 {
+                    sigv4::sha256_hex(own.as_bytes())
+                } else {
+                    own
+                };
+                out.extend_from_slice(format!(";chunk-signature={sig}").as_bytes());
             }
             out.extend_from_slice(b"\r\n");
             if !piece.is_empty() {
@@ -198,7 +215,7 @@ impl Body {
     pub fn len(&self) -> u64 {
         match self {
             Body::Empty => 0,
-            Body::Bytes(b) | Body::Unsigned(b) => b.len() as u64,
+            Body::Bytes(b) | Body::Unsigned(b) | Body::Misnamed(b) => b.len() as u64,
             Body::Chunked(c) => c.data.len() as u64,
         }
     }
@@ -571,6 +588,13 @@ impl S3Client {
         cfg.addressing = addressing;
         let mut c = self.clone();
         c.cfg = Arc::new(cfg);
+        c
+    }
+
+    /// A clone that signs with `creds` (probes of what a store refuses).
+    pub fn with_credentials(&self, creds: Arc<dyn CredentialsProvider>) -> Self {
+        let mut c = self.clone();
+        c.creds = creds;
         c
     }
 
@@ -1039,6 +1063,10 @@ impl S3Client {
                     (h, b.clone(), vec![])
                 }
                 Body::Unsigned(b) => (sigv4::UNSIGNED_PAYLOAD.to_string(), b.clone(), vec![]),
+                Body::Misnamed(b) => {
+                    let another = sigv4::sha256_hex(sigv4::sha256_hex(b).as_bytes());
+                    (another, b.clone(), vec![])
+                }
                 // framed below: its chunks are signed from the request's signature
                 Body::Chunked(c) => (c.payload_hash().to_string(), Bytes::new(), c.headers()),
             };

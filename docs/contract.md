@@ -193,6 +193,14 @@ Within a major:
   - `why.own.computingMs` of a Python or Node.js program is what its hook saw, not its CPU: a process started for a moment
     counted for more than it computed.
   - `run -e demo --latency MS`: that run's times are a store's, so its findings of time alone warn.
+- **46.0**:
+  - `replay`'s `fit` is always there, and says what was tried, not that the program fits: `untried` is new, for a replay
+    with no answer to compare. 45.0 said `fits` of a run none of whose requests could be sent. `tried` says how each upload was framed
+    and what was left out. The exit codes are as they were.
+  - A replay sends an upload framed as the program framed it; 45.0 sent every one whole, its checksum dropped. A store that takes
+    no signed chunks now answers otherwise.
+  - `endpoints test --probes`: 13 probes more, of how uploads are framed and what is refused, so a store that passed may differ.
+  - The demo store knows one key and checks signatures.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

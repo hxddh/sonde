@@ -1,0 +1,32 @@
+{
+  "probe": "refuse.missing",
+  "vendor": "aws",
+  "expect": "pass",
+  "note": "written from AWS's documented error responses",
+  "steps": [
+    {
+      "label": "no-key",
+      "status": 404,
+      "code": "NoSuchKey",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "no-bucket",
+      "status": 404,
+      "code": "NoSuchBucket",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "no-upload",
+      "status": 404,
+      "code": "NoSuchUpload",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

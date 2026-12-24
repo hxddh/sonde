@@ -635,6 +635,7 @@ fn framed(mut req: S3Request, r: &Record, data: Bytes, signs: bool) -> S3Request
             chunk,
             signed,
             trailer,
+            ..Default::default()
         })
     };
     let how = Shape::of(r);

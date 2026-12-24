@@ -3,10 +3,12 @@
 pub mod checksums;
 pub mod conditional;
 pub mod consistency;
+pub mod framing;
 pub mod listing;
 pub mod misc;
 pub mod multipart;
 pub mod range;
+pub mod refusals;
 
 use crate::Probe;
 use crate::model::{Category, Judgement, Needs, ProbeMeta, Steps, Verdict};
@@ -73,9 +75,11 @@ pub fn all() -> Vec<Box<dyn Probe>> {
     v.extend(conditional::probes());
     v.extend(consistency::probes());
     v.extend(checksums::probes());
+    v.extend(framing::probes());
     v.extend(multipart::probes());
     v.extend(range::probes());
     v.extend(listing::probes());
     v.extend(misc::probes());
+    v.extend(refusals::probes());
     v
 }

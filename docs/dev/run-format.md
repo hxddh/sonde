@@ -94,6 +94,8 @@ Headers sonde adds to a record are part of the format:
 | `x-sonde-error` | response | a 2xx whose body is an `<Error>` (a completion's, a copy's): its `<Code>`; the body is `errorBody`, and the request a failure |
 | `x-sonde-delete-errors` | response | how many keys a DeleteObjects' answer said it did not delete |
 | `x-sonde-not-deleted` | response | one of those keys, once per key, the first 100 |
+| `x-sonde-chunk` | request | how many bytes of payload each chunk of an `aws-chunked` upload held as the program sent it; 0: one chunk of all of it (46.0) |
+| `x-sonde-sent` | request | the `x-amz-content-sha256` the store was sent, where it is not the program's: signed chunks go on unsigned (46.0) |
 | `x-sonde-note` | request | what sonde did to it (`presigned URL, re-signed by sonde`) |
 | `x-sonde-body-sha256` | request | the hash of a control request's body as sent (the kept body is cut and redacted) |
 | `x-sonde-caller` | request | the place in the program's code that sent it (`file:line function`), from the program or sonde's hook; then ` < ` and its caller when in another file (a wrapper's), or its caller in its own file then ` < ` the first frame in another file, only said |

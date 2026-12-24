@@ -1,0 +1,32 @@
+{
+  "probe": "framing.signed-chunks",
+  "vendor": "other",
+  "expect": "fail",
+  "note": "a store that keeps the chunk framing (written, not recorded)",
+  "steps": [
+    {
+      "label": "put",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "put-get",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "put-stored",
+      "status": null,
+      "code": null,
+      "headers": [],
+      "body": "66719",
+      "recordId": null
+    }
+  ]
+}

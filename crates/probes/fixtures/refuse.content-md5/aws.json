@@ -1,0 +1,40 @@
+{
+  "probe": "refuse.content-md5",
+  "vendor": "aws",
+  "expect": "pass",
+  "note": "written from AWS's documented error responses",
+  "steps": [
+    {
+      "label": "another-md5",
+      "status": 400,
+      "code": "BadDigest",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "another-md5-after",
+      "status": 404,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "malformed-md5",
+      "status": 400,
+      "code": "InvalidDigest",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "malformed-md5-after",
+      "status": 404,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}
