@@ -23,12 +23,12 @@ export function coverageSaid(c: StoresTried): string {
   const all = c.stores.flatMap((s) => c.relies.map((on) => answerOf(s, on)?.verdict));
   const n = (of: (v: Verdict | undefined) => boolean) => all.filter(of).length;
   const parts = [
-    ["coverage.pass", n((v) => v === "pass")],
-    ["coverage.differs", n((v) => v === "differs")],
-    ["coverage.fails", n((v) => v === "fail" || v === "unsupported")],
-    ["coverage.untried", n((v) => !tried(v))],
+    ["stores.pass", n((v) => v === "pass")],
+    ["stores.differs", n((v) => v === "differs")],
+    ["stores.fails", n((v) => v === "fail" || v === "unsupported")],
+    ["stores.untried", n((v) => !tried(v))],
   ] as const;
-  return [t("coverage.said", { n: count(c.relies.length), stores: count(c.stores.length) }), ...parts.filter(([, k]) => k > 0).map(([key, k]) => t(key, { n: count(k) }))].join(" · ");
+  return [t("stores.said", { n: count(c.relies.length), stores: count(c.stores.length) }), ...parts.filter(([, k]) => k > 0).map(([key, k]) => t(key, { n: count(k) }))].join(" · ");
 }
 
 export function StoreCoverage(props: { coverage: StoresTried; program: string; onOpen?: (path: string) => void }) {
@@ -41,21 +41,21 @@ export function StoreCoverage(props: { coverage: StoresTried; program: string; o
       // (a replay kept before 46.0 says not how many were answered otherwise)
       const known = s.compared != null && s.differ != null;
       const verdict: Verdict = !known || s.compared === 0 ? "skipped" : s.differ! > 0 ? "differs" : "pass";
-      return { verdict, says: known ? t("coverage.requests", { n: count(s.compared! - s.differ!), of: count(s.compared!) }) : t("coverage.requestsUnknown") };
+      return { verdict, says: known ? t("stores.requests", { n: count(s.compared! - s.differ!), of: count(s.compared!) }) : t("stores.requestsUnknown") };
     }
     const a = answerOf(s, c().relies[row]);
-    return { verdict: a?.verdict ?? ("skipped" as Verdict), says: a && a.verdict !== "skipped" ? core(a.summaryText, a.summary) : t("coverage.notTried") };
+    return { verdict: a?.verdict ?? ("skipped" as Verdict), says: a && a.verdict !== "skipped" ? core(a.summaryText, a.summary) : t("stores.notTried") };
   };
-  const rowName = (row: number) => (row < 0 ? t("coverage.replayed") : core(c().relies[row].titleText, c().relies[row].title));
+  const rowName = (row: number) => (row < 0 ? t("stores.replayed") : core(c().relies[row].titleText, c().relies[row].title));
   const rows = () => [-1, ...c().relies.map((_, i) => i)];
-  const word = (v: Verdict) => (tried(v) ? verdictLabel(v) : t("coverage.none"));
+  const word = (v: Verdict) => (tried(v) ? verdictLabel(v) : t("stores.none"));
   return (
-    <Section testID="history-coverage" title={t("coverage.title", { program: props.program })} description={coverageSaid(c())} plain>
-      <If when={!textual()} else={<SimpleTable columns={[t("coverage.relies"), ...c().stores.map((s) => storeName(s.endpoint))]} rows={rows().map((r) => [rowName(r), ...c().stores.map((_, i) => word(cell(i, r).verdict))])} />}>
+    <Section testID="history-stores" title={t("stores.title", { program: props.program })} description={coverageSaid(c())} plain>
+      <If when={!textual()} else={<SimpleTable columns={[t("stores.relies"), ...c().stores.map((s) => storeName(s.endpoint))]} rows={rows().map((r) => [rowName(r), ...c().stores.map((_, i) => word(cell(i, r).verdict))])} />}>
         <Card>
-          <View testID="coverage" class="gap-1">
+          <View testID="stores" class="gap-1">
             <View class="flex-row items-end gap-1">
-              <Text class={`min-w-0 flex-1 ${TEXT.note}`}>{t("coverage.relies")}</Text>
+              <Text class={`min-w-0 flex-1 ${TEXT.note}`}>{t("stores.relies")}</Text>
               <Each of={c().stores} key={(s) => s.endpoint}>{(s) => <Text class={`${WIDTH.figure} text-center line-clamp-2 ${TEXT.small}`}>{storeName(s().endpoint)}</Text>}</Each>
             </View>
             <Each of={rows()}>
@@ -70,7 +70,7 @@ export function StoreCoverage(props: { coverage: StoresTried; program: string; o
                       const on = () => chosen()?.store === i() && chosen()?.row === row();
                       return (
                         <BaseButton
-                          testID={`coverage-${i()}-${row()}`}
+                          testID={`stores-${i()}-${row()}`}
                           accessibilityLabel={`${rowName(row())}, ${storeName(s().endpoint)}: ${word(x().verdict)}`}
                           accessibilityState={{ selected: on() }}
                           onPress={() => chosen.set(on() ? null : { store: i(), row: row() })}
@@ -93,19 +93,19 @@ export function StoreCoverage(props: { coverage: StoresTried; program: string; o
               const x = () => cell(at().store, at().row);
               const on = () => c().relies[at().row];
               return (
-                <View testID="coverage-evidence" class="mt-3 gap-2 border-t border-border pt-3">
+                <View testID="stores-evidence" class="mt-3 gap-2 border-t border-border pt-3">
                   <View class="flex-row flex-wrap items-center gap-2">
                     <Badge label={word(x().verdict)} tone={verdictTone(x().verdict)} />
                     <Text class={`min-w-0 flex-1 ${TEXT.body}`}>{`${rowName(at().row)} · ${storeName(s().endpoint)}`}</Text>
                     <If when={props.onOpen}>
-                      <Button small variant="outline" label={t("coverage.open")} onPress={() => props.onOpen!(s().run)} testID="coverage-open" />
+                      <Button small variant="outline" label={t("stores.open")} onPress={() => props.onOpen!(s().run)} testID="stores-open" />
                     </If>
                   </View>
                   <Text class={TEXT.small}>{x().says}</Text>
                   <If when={on()}>
-                    <Muted class="text-small">{t("coverage.need", { kind: on().kind, n: on().requests, seen: core(on().seenText, on().seen) })}</Muted>
+                    <Muted class="text-small">{t("stores.need", { kind: on().kind, n: on().requests, seen: core(on().seenText, on().seen) })}</Muted>
                   </If>
-                  <Muted class="text-small">{t("coverage.replay", { at: date(s().created) })}</Muted>
+                  <Muted class="text-small">{t("stores.replay", { at: date(s().created) })}</Muted>
                 </View>
               );
             }}

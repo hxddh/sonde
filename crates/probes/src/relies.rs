@@ -412,6 +412,12 @@ pub fn fit(relied: &[Relied], store: &str, asked: Asked) -> Fit {
             requests = asked.requests,
             of = of
         ),
+        Fits::Caveats if of == 0 => ph!(
+            "fit.caveats.requests",
+            store = store,
+            differ = asked.differ,
+            compared = asked.compared
+        ),
         Fits::Caveats => ph!(
             "fit.caveats",
             store = store,
@@ -419,6 +425,11 @@ pub fn fit(relied: &[Relied], store: &str, asked: Asked) -> Fit {
             compared = asked.compared,
             held = held,
             of = of
+        ),
+        Fits::Untried if of == 0 => ph!(
+            "fit.untried.requests",
+            store = store,
+            requests = asked.requests
         ),
         Fits::Untried => ph!(
             "fit.untried",

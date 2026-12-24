@@ -316,11 +316,11 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
   expect(app.shows("id:store-latency")).toBe(true);
   expect(app.shows("text:Were the same requests slower on one store?")).toBe(true);
   // where else it runs as it is: a store's answer to each thing relied on, and what that rests on
-  for (let i = 0; i < 20 && !app.shows("id:coverage"); i++) await app.scroll("id:history-pane", 300);
-  await app.waitFor("id:coverage", { timeout: 5000 });
+  for (let i = 0; i < 20 && !app.shows("id:stores"); i++) await app.scroll("id:history-pane", 300);
+  await app.waitFor("id:stores", { timeout: 5000 });
   expect(app.shows("label:/^Its own requests, replayed, .*: pass$/i")).toBe(true);
-  await app.press("id:coverage-0-0");
-  await app.waitFor("id:coverage-evidence");
+  await app.press("id:stores-0-0");
+  await app.waitFor("id:stores-evidence");
   expect(app.shows("text:/^The program needs it: PutObject ×1, /")).toBe(true);
 }, 120000);
 

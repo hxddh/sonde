@@ -248,7 +248,7 @@ function usedOf(tl: RunTimeline): Used[] {
   const rate = (v: number[] | undefined) => (v ?? []).map((b) => (b * 1000) / Math.max(1e-9, tl.sliceMs));
   const speed = (v: number) => t("used.rate", { v: bytes(Math.round(v)) });
   const all: Used[] = [
-    { id: "flight", name: t("layers.requests"), tone: "busy", values: flight, say: (v) => t("layers.atOnce", { n: decimal(v, v < 10 ? 1 : 0) }) },
+    { id: "flight", name: t("layers.requests"), tone: "busy", values: flight, say: (v) => t("layers.atOnce", { n: decimal(v, v < 10 && v % 1 ? 1 : 0) }) },
     { id: "down", name: t("used.down"), tone: "waiting", values: rate(tl.down), say: speed },
     { id: "up", name: t("used.up"), tone: "busy", values: rate(tl.up), say: speed },
     { id: "cpu", name: t("layers.cpu"), tone: "computing", values: tl.cpu ?? [], say: (v) => t("layers.busy", { n: decimal(v, 2) }) },

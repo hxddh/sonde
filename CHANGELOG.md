@@ -38,6 +38,11 @@ What breaks, and why this is a major ([contract](docs/contract.md#breaks)):
   what the answer rests on (*History*).
 - **Java**: what the program was doing with no request in flight, at which line, and the functions that led to each request.
 
+### Fixed
+
+- A saving at a line whose package works on a thread of its own (s3fs) counts that work each time; 45.0 did by chance, and said
+  0.4 to 1.3 times what was saved.
+
 ### 中文
 
 只说测过的：上传在另一个存储上以什么分帧方式发送，存储拒绝什么、如何拒绝，哪些没有测、为什么。时间的变化也看得清：是什么决定了一次运行用多久，重新发送花了多少代价，期间用了什么资源，哪个提交改变了它。
@@ -54,6 +59,7 @@ What breaks, and why this is a major ([contract](docs/contract.md#breaks)):
 - 新增：每次运行的时间花在哪里，以及哪个提交改变了它（「历史」页）；`runs trend` 会说明整次运行从哪一次起变长。
 - 新增：程序还能在哪些存储上照样运行：它依赖的行为，对照每个重放过的存储如何应答；按一下即可看到依据（「历史」页）。
 - 新增：Java：没有请求时程序在做什么、在哪一行，以及通向每个请求的函数。
+- 修复：在自己的线程里干活的库（s3fs），其工作现在每次都计入预计节省的时间；45.0 时有时无，报出的数是实际节省的 0.4 到 1.3 倍。
 
 ## [45.0.0] - 2026-12-24
 

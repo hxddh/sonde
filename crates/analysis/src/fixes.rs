@@ -1914,9 +1914,9 @@ pub fn diagnose(
 /// The work that goes with its requests ([`add_work`]) is told by the line
 /// they were sent from, and what a change really takes away is between
 /// these parts of it: of the eight jobs `scripts/accuracy.py` runs as they
-/// are and mended, each several times over, from 0.65 to 1.7 (46.0; the
+/// are and mended, each several times over, on two machines, from 0.65 to 1.8 (46.0; the
 /// range before ended at the figure itself, and held two of the eight).
-const WORK: (f64, f64) = (0.6, 1.75);
+const WORK: (f64, f64) = (0.6, 2.0);
 
 /// A range of time saved, with `ms` of the program's work beside it.
 fn with_work(waits: crate::depth::Range, ms: f64, wall_ms: f64) -> crate::depth::Range {

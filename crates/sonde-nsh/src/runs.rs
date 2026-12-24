@@ -2244,9 +2244,11 @@ fn coverage_of(header: &RunHeader, records: &[reqlog::Record], dir: &Path) -> Js
     let mut stores: std::collections::BTreeMap<String, (RunHeader, PathBuf, JsonValue)> =
         Default::default();
     for (name, entry) in &index.runs {
-        let Some(relies) = &entry.relies else {
+        // (a program that relies on nothing beyond its requests has no
+        // `relies`: those are what the replay tried)
+        if entry.relies.is_none() && entry.tried.is_none() {
             continue;
-        };
+        }
         let path = dir.join(name);
         let Some(h) = header_of(&path) else { continue };
         if key(&h).as_deref() != Some(program.as_str())
@@ -2256,8 +2258,9 @@ fn coverage_of(header: &RunHeader, records: &[reqlog::Record], dir: &Path) -> Js
         {
             continue;
         }
-        let relied: Vec<probes::relies::Relied> =
-            serde_json::from_value(relies.clone()).unwrap_or_default();
+        let relied: Vec<probes::relies::Relied> = (entry.relies.clone())
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
         let number = |k: &str| {
             entry
                 .tried
@@ -4087,7 +4090,6 @@ mod tests {
             h.created = format!("2026-03-{day:02}T10:00:00Z").parse().unwrap();
             let path = dir.join(name);
             std::fs::write(&path, serde_json::to_string(&h).unwrap() + "\n").unwrap();
-            set(&path, Change::Relies(json!([])));
             set(&path, Change::Tried(tried));
         };
         let all = json!({"requests": 5, "compared": 5, "differ": 0});
