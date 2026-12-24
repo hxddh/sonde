@@ -7,6 +7,7 @@
 use sonde_analysis::profile::{RequestPrices, Run, compare_runs};
 use sonde_analysis::run::RunFile;
 use sonde_analysis::view::Analysis;
+use sonde_analysis::vitals::Doing;
 use sonde_analysis::whole::State;
 
 fn recorded() -> RunFile {
@@ -165,4 +166,34 @@ fn a_run_still_going_ends_where_its_program_was_last_seen() {
     assert_eq!(quiet.state, State::Sleeping);
     assert_eq!(quiet.place.as_deref(), Some("etl.py:13 main"));
     assert!((quiet.ms - 1200.0).abs() < 30.0, "{}", quiet.ms);
+}
+
+/// 44.0's hook said where a program was, not what it did there: its CPU
+/// tells that, as it did in 44.0, at the lines it was seen at.
+#[test]
+fn a_run_of_44_is_said_by_its_cpu() {
+    let mut s = recorded();
+    for p in s.vitals.processes.values_mut() {
+        for x in &mut p.spans {
+            x.doing = Doing::Unsaid;
+        }
+    }
+    let a = Analysis::of(&s, &RequestPrices::default());
+    let whole = a.why.whole.unwrap();
+    let ms = |st: State| {
+        whole
+            .parts
+            .iter()
+            .find(|p| p.state == st)
+            .map_or(0.0, |p| p.ms)
+    };
+    assert!(ms(State::Computing) > 0.0, "{:?}", whole.parts);
+    let lines = whole.parts.iter().find(|p| p.state == State::Computing);
+    assert!(!lines.unwrap().lines.is_empty());
+    // and `own` is what its CPU says, as of a program with no hook at all
+    let own = a.why.own.unwrap().computing_ms;
+    s.vitals.processes.clear();
+    let bare = Analysis::of(&s, &RequestPrices::default());
+    assert!(own.unwrap() > 0.0);
+    assert_eq!(own, bare.why.own.unwrap().computing_ms);
 }

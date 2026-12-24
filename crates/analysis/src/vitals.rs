@@ -217,6 +217,13 @@ impl Vitals {
         self.processes.is_empty() && self.usage.is_empty()
     }
 
+    /// Whether its hooks said what it did, not only where it was (44.0's
+    /// said no more than that): else its CPU is all that tells.
+    pub fn says_doing(&self) -> bool {
+        let mut spans = self.processes.values().flat_map(|p| &p.spans);
+        spans.any(|s| s.doing != Doing::Unsaid)
+    }
+
     /// When the program was last seen, in µs of the epoch.
     pub fn seen_us(&self) -> Option<i64> {
         let places = self.processes.values().filter_map(|p| p.spans.last());

@@ -119,15 +119,19 @@ def _sonde_hook():
         return getattr(local, "place", None)
 
     def path(f=None):
-        # every own frame, innermost first; of a deep recursion the
-        # innermost and the outermost
+        # every own frame, innermost first, a worker thread's then those
+        # that handed it the work; of a deep recursion the innermost and
+        # the outermost
         f, frames = f or sys._getframe(1), []
         while f is not None:
             if own(f):
                 frames.append(shown_of(f))
             f = f.f_back
+        by = getattr(local, "path", None)
+        if by:
+            frames += by.split(" < ")
         if not frames:
-            return getattr(local, "path", None)
+            return None
         if len(frames) > 24:
             frames = frames[:12] + frames[-12:]
         return " < ".join(frames)

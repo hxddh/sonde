@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import boto3
 
@@ -41,11 +42,18 @@ def users():
         fetch("known/a")
 
 
+def pooled():
+    # (the helper itself handed to a pool: its threads have it alone on their stacks)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(fetch, ["known/a"] * 20))
+
+
 def who_sent_it():
     s3.put_object(Bucket=B, Key="known/a", Body=b"x" * 1000)
     orders()
     users()
-    truth.update({"orders": 30, "users": 10})
+    pooled()
+    truth.update({"orders": 30, "users": 10, "pooled": 20})
 
 
 def nap():

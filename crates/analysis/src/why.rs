@@ -1080,7 +1080,7 @@ pub(crate) fn why(
         episodes,
         &by_id,
     );
-    let told = (!vitals.processes.is_empty()).then(|| walked.worked());
+    let told = vitals.says_doing().then(|| walked.worked());
     drop(walked);
     let own = header
         .program_ms

@@ -357,9 +357,10 @@ impl<'a> Walked<'a> {
         }
         changes.sort_unstable();
         let looked = changes.first().zip(changes.last()).map(|(a, b)| (a.0, b.0));
-        let usage = match looked {
-            None => by_usage(vitals),
-            Some(_) => Vec::new(),
+        let says = vitals.says_doing();
+        let usage = match says {
+            false => by_usage(vitals),
+            true => Vec::new(),
         };
         let last_sent = gaps.last().filter(|g| g.1 >= to).map_or(to, |g| g.0);
         let mut now: Vec<Option<&'a Span>> = vec![None; of.len()];
@@ -377,25 +378,32 @@ impl<'a> Walked<'a> {
                     break;
                 }
                 let mut next = changes.get(c).map_or(b, |x| x.0.min(b));
+                let mut used = || {
+                    while u < usage.len() && usage[u].0 <= t {
+                        u += 1;
+                    }
+                    let (end, state) = usage.get(u).copied().unwrap_or((next, Unknown));
+                    next = next.min(end);
+                    state
+                };
                 let s = match (told(&now, &of), looked) {
-                    (Some((i, s)), _) => Stretch {
-                        from: t,
-                        to: next,
-                        state: State::of(s.doing),
-                        path: of[i].0.path_of(s),
-                        via: of[i].0.in_package(s),
-                    },
+                    (Some((i, s)), _) => {
+                        let state = if says { State::of(s.doing) } else { used() };
+                        Stretch {
+                            from: t,
+                            to: next,
+                            state,
+                            path: of[i].0.path_of(s),
+                            via: of[i].0.in_package(s),
+                        }
+                    }
                     (None, Some((first, _))) if t < first => plain(t, next, Starting),
                     (None, Some((_, last))) if t >= last && t >= last_sent => {
                         plain(t, next, Ending)
                     }
                     (None, Some(_)) => plain(t, next, Unknown),
                     (None, None) => {
-                        while u < usage.len() && usage[u].0 <= t {
-                            u += 1;
-                        }
-                        let (end, state) = usage.get(u).copied().unwrap_or((next, Unknown));
-                        next = next.min(end);
+                        let state = used();
                         plain(t, next, state)
                     }
                 };

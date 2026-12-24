@@ -173,7 +173,17 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     await stops.settle();
     const strip = () => app.layout("id:board-strip")?.height ?? 0;
     // (moved: where the board's headings and charts built now stand)
-    const where = () => JSON.stringify(MARKS.map((m) => app.layout(`id:${m}`)?.y ?? null));
+    // (one of them, the one found last asked first: all forty asked in one call took over its 2 s on Windows)
+    let seen = "";
+    const where = () => {
+      for (const m of [seen, ...MARKS]) {
+        const y = m ? app.layout(`id:${m}`)?.y : undefined;
+        if (y === undefined) continue;
+        seen = m;
+        return `${m} ${y}`;
+      }
+      return "";
+    };
     const below = () => {
       const at = app.layout(chart);
       const pane = app.layout("id:time-pane");
