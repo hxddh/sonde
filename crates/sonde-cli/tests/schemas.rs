@@ -395,6 +395,11 @@ fn holds(name: &str, doc: &Value) {
 const UNEXERCISED: &[(&str, &str, &str)] = &[
     (
         "show",
+        "/$defs/whole/properties/moreProcesses",
+        "of a program of more processes than are listed: no recording here has so many",
+    ),
+    (
+        "show",
         "/$defs/caller/properties/place",
         "a caller that is no place in code (an imported log's requester) is said only of a finding of an imported log, and no log imported here has one; callers.rs's tests read such a place",
     ),
@@ -1679,6 +1684,21 @@ async fn every_json_output_is_as_its_schema_says() {
         )
         .await;
     holds("show", &table);
+    // a program of several functions and processes (its whole time, the ways
+    // to its requests, each process; 45.0)
+    {
+        let ways = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../analysis/tests/fixtures/python-paths.sonde");
+        let ways = ways.to_str().unwrap();
+        for all in [&["--all"][..], &[]] {
+            let args = [&["show", ways, "-f", "json"], all].concat();
+            holds("show", &b.json(&args, 0).await);
+        }
+        for by in ["path", "state"] {
+            let args = ["show", ways, "--by", by, "-f", "json"];
+            holds("show-by", &b.json(&args, 0).await);
+        }
+    }
     // a finding an engine's setting acts on: the setting, and where the
     // program's folder sets it (a SlateDB reader polling its manifest every
     // 100 ms, from the recording in analysis' fixtures)

@@ -54,7 +54,7 @@ jobs:
             echo "Not rerun: no job but \`decisive\` is red (the run's own red is to be read there)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if cut -f3 red.tsv | grep -qv '^true$'; then
+          if grep -qv '^true$' <<<"$(cut -f3 red.tsv)"; then
             echo "Not rerun: a job is red for another reason than a macOS runner GitHub never gave." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi

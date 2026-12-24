@@ -917,6 +917,7 @@ mod tests {
             cmd.arg("callers_check.mjs")
                 .current_dir(&support)
                 .env("AWS_ENDPOINT_URL", "http://127.0.0.1:9")
+                .env("SONDE_PROGRAM", dir.path())
                 .env_remove("NODE_OPTIONS");
             if let Some(o) = options {
                 cmd.env("NODE_OPTIONS", o);
@@ -931,7 +932,7 @@ mod tests {
         };
         let text = run(Some(options));
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(lines.len(), 4, "{text}");
         assert!(lines[0].starts_with("import callers_check.mjs:"), "{text}");
         assert!(lines[1].starts_with("require callers_check.mjs:"), "{text}");
         // a function called by another of its module: it, that one, then
@@ -943,8 +944,17 @@ mod tests {
                 && lines[2].ends_with(" wrapped"),
             "{text}"
         );
+        assert_eq!(lines[3], "process true");
+        // what it computed between them, at the function that did
+        let looked = std::fs::read_dir(dir.path()).unwrap().flatten();
+        let looked = looked
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "places"));
+        let said = std::fs::read_to_string(looked.expect("its places")).unwrap();
+        assert!(said.contains(" crunch\""), "{said}");
+        assert!(said.contains("\"turns\":true"), "{said}");
         // without the hook nothing is named
-        assert_eq!(run(None), "import -\nrequire -\nwrapped -\n");
+        assert_eq!(run(None), "import -\nrequire -\nwrapped -\nprocess -\n");
     }
 
     #[test]

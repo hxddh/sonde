@@ -2,6 +2,63 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [45.0.0] - 2026-12-24
+
+Where a run's time went, all of it, from its start to its exit: what the program did, which function each request was for,
+what each of its processes did, where it is stuck, and which step the change moved. And the time a change is said to save is
+near the time it saves.
+
+### Changed
+
+What breaks, and why this is a major ([contract](docs/contract.md#breaks)):
+
+- **A saving in time counts the program's own work beside the requests it saves** (`savesMs`; `workMs` of it): larger than
+  44.0's. On eight jobs of data tools mended as told, 44.0 said a tenth to a half of what was saved; 45.0 says 0.6 to 1.2 times.
+- `why.own.computingMs` of a Python or Node.js program is what it was seen doing, no longer its CPU.
+
+Also:
+
+- *Time* opens on five charts, in the order one asks: where the time went, the run over time, what sent the requests, which step moved, what the
+  changes would save. Press a part, a function, a process or a problem, and the others show what is its. Every other chart is
+  under them, for a closer look.
+- `sonde run` prints the run as a bar.
+
+### Added
+
+- **The whole time, named**: starting, loading, computing, waiting for the store, a thread, a process or the network, sleeping, exiting, each at
+  its lines (`show --by state`). What cannot be told is said so.
+- **What sent the requests**: every function of yours that led to one, with its time, requests, bytes and cost, a shared
+  helper's under each of its callers (`show --by path`).
+- **Each process** of a program of several, over one time.
+- **Where it is stuck**: ten seconds with nothing done, and `run` says at which line, waiting for what. `--live` says all along what it is at.
+- **Two runs, step by step**: each operation, and each part of the program's own time, faster, slower, new or gone.
+- **Node.js**: what computed or loaded, at which line, and the functions that led to each request.
+- **`run -e demo --latency 25`**: the demo store answers as late as S3 does, so its times mean something. What a run is said to take there
+  has two figures where its requests go at once.
+- [Accuracy](docs/accuracy.md#of-a-program-that-knows) is held of all of this, on every change to sonde.
+
+### Fixed
+
+- The app's list counted what the program was doing as requests, of a run in progress or imported (44.0).
+
+### 中文
+
+一次运行的时间去了哪里，从启动到退出全部说清：程序当时在做什么，每个请求为哪个函数而发，每个进程在做什么，卡在哪里，改动让哪一步变快。预计能省的时间，也接近真正省下的时间。
+
+- 变更（不兼容，[契约](docs/contract.md#breaks)）：预计节省的时间（`savesMs`）计入随请求一起省去的程序自身工作（其中 `workMs`），数值比 44.0 大；在八个按建议改好的数据工具作业上，44.0
+  只报出实际节省的一成到一半，45.0 为 0.6 到 1.2 倍。Python 与 Node.js 程序的 `why.own.computingMs` 按实际所见计算，不再取 CPU 时间。
+- 变更：「时间」页先展示五张图：时间去哪了、运行全景、请求是谁触发的、哪一步变了、改动能省多少；点其中一段、一个函数、一个进程或一个问题，其余图显示对应部分。原有图表都保留在其后的「深入查看」。`sonde run`
+  也会打印这条时间条。
+- 新增：整段时间都有名目：启动、加载、计算、等待存储、等待线程或进程、网络、休眠、退出，并附代码行（`show --by state`）；说不清的如实说明。
+- 新增：请求是谁触发的：通向每个请求的各层函数，及其时间、请求数、字节与费用；共用函数的请求分别记在各调用者名下（`show --by path`）。
+- 新增：多进程程序，每个进程一行，共用一条时间轴。
+- 新增：十秒毫无进展时，`run` 会说明停在哪一行、在等什么；`--live` 全程显示当前状态。
+- 新增：两次运行逐步对照：每个操作、程序自身的每一部分，变快、变慢、新增或消失。
+- 新增：Node.js：在哪一行计算或加载，以及通向每个请求的函数。
+- 新增：`run -e demo --latency 25`：演示存储按 S3 的延迟应答，得到的时间才有意义；并发请求的推算给出两个数。
+- 新增：以上都纳入[准确率](docs/accuracy.md#of-a-program-that-knows)检验，每次改动都运行。
+- 修复：应用列表把程序状态的记录也算成请求（进行中或导入的运行，44.0）。
+
 ## [44.0.0] - 2026-12-23
 
 See what your software does to S3, all of it: which line, for which commit or read, and what the program did between

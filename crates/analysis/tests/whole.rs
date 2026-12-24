@@ -1,0 +1,105 @@
+//! A run's whole time, the ways through its program and each of its
+//! processes, of a recorded Python program whose own are known
+//! (`fixtures/python-paths.sonde`: 60 objects written, read by `orders` and
+//! 20 of them by `customers`, a sleep of 1.5 s, then 3 processes that write
+//! 15 each).
+
+use sonde_analysis::profile::{RequestPrices, Run, compare_runs};
+use sonde_analysis::run::RunFile;
+use sonde_analysis::view::Analysis;
+use sonde_analysis::whole::State;
+
+fn recorded() -> RunFile {
+    let at = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/python-paths.sonde"
+    );
+    RunFile::open(at.as_ref()).unwrap()
+}
+
+#[test]
+fn the_parts_of_a_run_add_up_to_it_and_name_what_it_did() {
+    let s = recorded();
+    let a = Analysis::of(&s, &RequestPrices::default());
+    let w = a.why.whole.expect("a program's whole time");
+    let all: f64 = w.parts.iter().map(|p| p.ms).sum();
+    assert!((all - w.ms).abs() < 1.0, "{all} of {}", w.ms);
+    assert_eq!(Some(w.ms), s.header.program_ms);
+    let part = |s: State| w.parts.iter().find(|p| p.state == s).unwrap();
+    let nap = part(State::Sleeping);
+    assert!((nap.ms - 1500.0).abs() < 25.0, "{nap:?}");
+    assert_eq!(nap.lines[0].place, "etl.py:13 main");
+    assert!(part(State::Store).ms > 1000.0);
+    let quiet = w.quiet.expect("a stretch with nothing done");
+    assert_eq!(
+        (quiet.state, quiet.place.as_deref()),
+        (State::Sleeping, Some("etl.py:13 main"))
+    );
+    // the pool's three, and what began them
+    let sent: Vec<usize> = w.processes.iter().map(|p| p.requests).collect();
+    assert_eq!(sent, [140, 15, 15, 15]);
+    assert!(w.processes[1..].iter().all(|p| p.from_ms > 2500.0));
+}
+
+#[test]
+fn a_shared_helpers_requests_are_its_callers() {
+    let s = recorded();
+    let a = Analysis::of(&s, &RequestPrices::default());
+    let p = a.why.paths.expect("its ways");
+    assert_eq!(
+        p.text,
+        "shared.py:3 fetch sent 80 of the 185 requests, 60 of them for etl.py:5 orders"
+    );
+    let under = |caller: &str| {
+        let n = p.nodes.iter().find(|n| {
+            n.place == "shared.py:3 fetch" && p.nodes[n.parent as usize].place.ends_with(caller)
+        });
+        n.unwrap().requests
+    };
+    assert_eq!((under(" orders"), under(" customers")), (60, 20));
+    // a caller counts what it led to, and comes before it
+    for (i, n) in p.nodes.iter().enumerate() {
+        assert!(n.parent < i as i32);
+        if n.parent >= 0 {
+            assert!(p.nodes[n.parent as usize].requests >= n.requests);
+        }
+    }
+    let (all, few) = (p.nodes.len(), p.clone().heaviest(5));
+    assert_eq!((few.nodes.len(), few.more), (5, p.more + all - 5));
+    for (i, n) in few.nodes.iter().enumerate() {
+        let was = p.nodes.iter().find(|m| m.place == n.place).unwrap();
+        assert!(n.parent < i as i32);
+        let place = |of: &[sonde_analysis::whole::Node], at: i32| {
+            usize::try_from(at).ok().map(|i| of[i].place.clone())
+        };
+        assert_eq!(place(&few.nodes, n.parent), place(&p.nodes, was.parent));
+    }
+}
+
+#[test]
+fn two_runs_are_held_against_each_other_step_by_step() {
+    let s = recorded();
+    let prices = RequestPrices::default();
+    let before = Run::analysed(&s.header, &s.records, &s.vitals, &prices);
+    let same = compare_runs(&before, &before);
+    assert!(same.steps.iter().all(|s| s.moved == "same" && s.ms == 0.0));
+    // the same without what `customers` read, and with a sleep half as long
+    let mut after = before.clone();
+    let was = before.went.iter().find(|w| w.kind == "sleeping").unwrap();
+    for w in &mut after.went {
+        if w.kind == "sleeping" {
+            w.ms /= 2.0;
+        }
+    }
+    after.went.retain(|w| w.kind != "loading");
+    let c = compare_runs(&before, &after);
+    let step = |kind: &str| c.steps.iter().find(|s| s.kind == kind).unwrap();
+    assert_eq!(step("sleeping").moved, "faster");
+    assert!((step("sleeping").ms + was.ms / 2.0).abs() < 0.2);
+    assert_eq!(
+        (step("loading").moved, &step("loading").after),
+        ("gone", &None)
+    );
+    // what moved the most is first
+    assert!(c.steps.windows(2).all(|w| w[0].ms.abs() >= w[1].ms.abs()));
+}

@@ -207,6 +207,31 @@ export function commitsText(n: number, log: (i: number) => number, created: stri
 }
 
 /** Opens a run's text as a file picked in Runs (⌘O) is opened: it joins the runs folder, and its pane shows. */
+/** A run of a program sonde started and looked at from inside (45.0): it loads for 0.1 s, `fetch` reads 20 objects for
+ * `orders` and 10 for `users`, it sleeps for `nap` ms and computes for 0.2 s in a process of its own. */
+export function pathsText(nap: number, created: string): string {
+  const t0 = Date.parse(created);
+  const [first, sent] = [100, 30];
+  const slept = first + sent * 10;
+  const end = slept + nap + 200;
+  const lines = [
+    JSON.stringify({ format: "sonde-run", version: 3, created, endpoint: "demo", url: "http://127.0.0.1:1/", region: "us-east-1", command: "python walk_paths.py", cwd: "/home/me/job", programStart: created, programMs: end + 20, exitCode: 0 }),
+    JSON.stringify({ places: { pid: 7, time: t0 * 1000, known: 0, names: ["walk.py:1 <module>", "walk.py:20 nap", "walk.py:30 main"], paths: ["", "walk.py:20 nap < walk.py:9 main", ""], at: [[0, first * 1000, 0, -1], [first * 1000, slept * 1000, -1, -1], [slept * 1000, (slept + nap) * 1000, 1, -1], [(slept + nap) * 1000, end * 1000, 2, -1]], doing: [2, 0, 3, 6] } }),
+    JSON.stringify({ places: { pid: 8, time: (t0 + slept + nap) * 1000, known: 0, names: ["walk.py:40 crunch"], paths: [""], at: [[0, 200000, 0, -1]], doing: [1] } }),
+  ];
+  for (let i = 0; i < sent; i++) {
+    const key = `walk/${i}`;
+    const from = i < 20 ? "walk.py:5 orders" : "walk.py:6 users";
+    const headers = { "user-agent": "Boto3/1.45.0 md/Botocore#1.45.0 lang/python#3.13", "x-sonde-caller": `walk.py:3 fetch < ${from}`, "x-sonde-path": `walk.py:3 fetch < ${from} < walk.py:9 main`, "x-sonde-pid": "7" };
+    lines.push(
+      JSON.stringify({
+        id: i + 1, time: new Date(t0 + first + i * 10).toISOString(), endpoint: "demo", kind: "GetObject", method: "GET", url: `http://127.0.0.1:1/demo/${key}`, bucket: "demo", key, query: [], status: 200, latencyMs: 9, retries: 0, requestId: `W${i}`, hostId: "h",
+        requestHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })), responseHeaders: [{ name: "content-length", value: "900" }], requestBytes: 0, responseBytes: 900, firstByteMs: 8,
+      }),
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
 export async function importRun(app: App, name: string, text: string) {
   if (!app.shows("id:screen-runs")) await app.press("id:nav-runs");
   app.onPick((p) => (p.filters[0]?.extensions.includes("sonde") ? [{ name, data: new TextEncoder().encode(text) }] : null));

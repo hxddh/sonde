@@ -27,11 +27,11 @@ published with every version.
 | | |
 |---|---|
 | **Record** | `sonde run -- <command>` records every S3 request the program makes. |
-| **Understand** | Requests become operations: the commits and reads of Iceberg, Delta, Hudi, Paimon, SlateDB and Lance, multipart uploads, retries, listings. One timeline lays the line of code, the operation and the requests over each other, with the processor under them: what the program computed, what it waited for. What **one** commit or read takes, how much of it is the table's own log, how much was read before, whether each takes more than the last and where that leads. And what the run would take on a store as far as S3 is. |
-| **Find and fix** | Hot keys, small files, deletes one at a time, writes back with no `If-Match`, a missing key polled, HEAD before GET, throttling, orphaned files, rename-based commits, requests one after another, a checksum a store refuses — each with what fixing it saves, a fix for your SDK and the line that sent it. Run again: the run's time against its own noise, and each finding **fixed** (with the requests saved and the time predicted), **less**, **more** or **new**. |
+| **Understand** | Requests become operations: the commits and reads of Iceberg, Delta, Hudi, Paimon, SlateDB and Lance, multipart uploads, retries, listings. The run's **whole time** is named, from its start to its exit: computing, loading, waiting for the store, a thread or a process, each at its line; and each request is put to the functions that led to it, a shared helper's under each caller. While it runs, sonde says where it is stuck. What **one** commit or read takes, how much of it is the table's own log, how much was read before, whether each takes more than the last and where that leads. And what the run would take on a store as far as S3 is. |
+| **Find and fix** | Hot keys, small files, deletes one at a time, writes back with no `If-Match`, a missing key polled, HEAD before GET, throttling, orphaned files, rename-based commits, requests one after another, a checksum a store refuses — each with what fixing it saves, a fix for your SDK and the line that sent it. Run again: the run's time against its own noise, which step got faster, and each finding **fixed** (with the requests saved and the time predicted), **less**, **more** or **new**. |
 | **Over its runs** | `sonde runs trend` and the app's History: what one commit or one read took in each run, and since which run, at which commit, it is worse. |
-| **Gate CI** | `sonde check` fails a job over its budget or its baseline; the GitHub Action (`hxddh/sonde@v44`) keeps one PR comment with what changed and a link to the report ([ci](docs/ci.md)). |
-| **Why slow, why costly** | `show --by kind\|prefix\|size\|caller\|key` splits the table and says where the slow and costly requests are. |
+| **Gate CI** | `sonde check` fails a job over its budget or its baseline; the GitHub Action (`hxddh/sonde@v45`) keeps one PR comment with what changed and a link to the report ([ci](docs/ci.md)). |
+| **Why slow, why costly** | `show --by state` and `--by path`: its time, and what sent its requests; `--by kind\|prefix\|size\|caller\|key` splits the table and says where the slow and costly requests are. |
 | **Compare and replay** | `show --since` another run, or `replay` a run on another store to see where answers differ. |
 | **Try faults, and its data** | `--trial` kills the program after a write and runs it again, runs two at once, and holds the data left against a clean run's; then sonde answers 503s, lost answers, cut downloads, clock skew, stale listings… and says whether it **survived**, **degraded** or **broke** (or that it cannot tell), and what to change. What did not survive is a finding, fixed once it does. From the app too ([trials](docs/trials.md)). |
 | **Import** | S3 access logs, CloudTrail, HAR files and OpenTelemetry traces read the same way. |
@@ -42,7 +42,7 @@ A desktop app (macOS on Apple silicon, Linux, Windows), in English and Chinese, 
 | | |
 |---|---|
 | ![A run's Operations: its figures, the strip of its time, what stands out, operations](docs/images/run-view.png) | ![A trial on the run's History: a row per fault, how the program stood under it](docs/images/trial.png) |
-| ![Time: one timeline, each chart in its frame](docs/images/time.png) | ![Buckets: objects and their details](docs/images/store.png) |
+| ![Time: where the run's time went, and the run over time: its processes, lines, operations and requests](docs/images/time.png) | ![Buckets: objects and their details](docs/images/store.png) |
 | ![A run's Output: the program's output beside its S3 requests, as operations](docs/images/run.png) | ![Compare: a program's run beside the one before, what changed and by how much](docs/images/compare.png) |
 
 ## Where it helps

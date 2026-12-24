@@ -111,6 +111,7 @@ pub(super) fn print(
             "run": super::show::run_json(header, file, a.summary.requests == 0, true),
         });
         doc[name] = v;
+        super::show::lean(&mut doc[name]);
         output::rounded(&mut doc[name], name);
         output::print_json(&doc);
         return Ok(0);

@@ -186,7 +186,7 @@ export function CallPaths(props: { why: Why; currency: string; picked: Picked | 
                           accessibilityLabel={`${n().place}, ${said(n()).join(", ")}`}
                           tooltip={<ChartTip tip={{ title: n().place, lines: said(n()) }} />}
                           onPress={() => props.onPick(props.picked && "place" in props.picked && props.picked.place === n().place ? null : { place: n().place })}
-                          class={`h-full w-full flex-row items-center gap-2 overflow-hidden rounded-(--radius-sm) px-2 ${FOCUS} ${n().requests > 0 ? "bg-chart-1/20 hover:bg-chart-1/30" : "bg-chart-2/20 hover:bg-chart-2/30"} ${props.picked && lit() ? "border border-foreground" : ""} ${props.picked && !lit() ? "opacity-40" : ""}`}
+                          class={`h-full w-full flex-row items-center gap-2 overflow-hidden rounded-(--radius-sm) ${f().w > 0.06 ? "px-2" : ""} ${FOCUS} ${n().requests > 0 ? "bg-chart-1/20 hover:bg-chart-1/30" : "bg-chart-2/20 hover:bg-chart-2/30"} ${props.picked && lit() ? "border border-foreground" : ""} ${props.picked && !lit() ? "opacity-40" : ""}`}
                         >
                           <If when={f().w > 0.06}>
                             <Text class={`min-w-0 flex-1 line-clamp-1 ${TEXT.small}`}>{n().place}</Text>

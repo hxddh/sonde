@@ -106,6 +106,10 @@ impl Progress {
             output::duration(quiet * 1000.0)
         );
         match at.now {
+            // (V8's samples come out between two turns: none does)
+            Some(n) if n.turns && n.silent_s() > SILENT_S => {
+                line.push_str(": a call holds the program's thread, and its event loop with it");
+            }
             Some(n) if n.silent_s() > SILENT_S => {
                 line.push_str(": the program's last line has run, and it has not exited");
             }

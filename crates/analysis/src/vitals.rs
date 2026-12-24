@@ -54,6 +54,10 @@ pub struct PlacesLine {
     /// Beside each of `at`, what the process was doing ([`Doing`], 45.0).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub doing: Vec<u8>,
+    /// Written between the turns of an event loop (Node.js), so not while
+    /// one goes on (45.0).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turns: bool,
 }
 
 /// What a process of the program was doing, as its hook saw it.
@@ -430,6 +434,8 @@ pub struct Now {
     pub cpu_us: i64,
     /// When its hook last said so: none of a program without one.
     looked: Option<Instant>,
+    /// Its hook says it between the turns of its event loop alone.
+    pub turns: bool,
 }
 
 impl Now {
@@ -440,6 +446,7 @@ impl Now {
             place: None,
             cpu_us: 0,
             looked: None,
+            turns: false,
         }
     }
 
@@ -528,8 +535,9 @@ fn watch(
                 let cpu = usage.at.last().map(|u| u[1]);
                 let said = now.get_or_insert_with(Now::new);
                 said.cpu_us = cpu.unwrap_or(said.cpu_us);
-                if let Some((doing, place, when)) = files.now.clone() {
+                if let Some((doing, place, when, turns)) = files.now.clone() {
                     (said.doing, said.place, said.looked) = (doing, place, Some(when));
+                    said.turns = turns;
                 }
             }
             if !usage.at.is_empty() {
@@ -635,7 +643,7 @@ struct Files {
     /// The file of the process that began it, its names so far, and where
     /// it said it was last, and when that was read.
     first: Option<(PathBuf, Vec<String>)>,
-    now: Option<(Doing, Option<String>, Instant)>,
+    now: Option<(Doing, Option<String>, Instant, bool)>,
 }
 
 impl Files {
@@ -653,7 +661,7 @@ impl Files {
         // (a comprehension's callers are said of it elsewhere)
         let place = place.and_then(|n| n.split(FRAMES).next());
         let doing = Doing::of(p.doing.last().copied().unwrap_or(0));
-        self.now = Some((doing, place.map(str::to_string), Instant::now()));
+        self.now = Some((doing, place.map(str::to_string), Instant::now(), p.turns));
     }
 
     fn read(&mut self, dir: &Path, writer: &RunWriter) {

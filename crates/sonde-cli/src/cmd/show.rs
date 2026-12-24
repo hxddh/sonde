@@ -459,7 +459,12 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 if let Some(w) = why.get_mut("whole").and_then(Value::as_object_mut) {
                     w.remove("strip");
                     w.remove("states");
-                    for p in w["processes"].as_array_mut().into_iter().flatten() {
+                    for p in w
+                        .get_mut("processes")
+                        .and_then(Value::as_array_mut)
+                        .into_iter()
+                        .flatten()
+                    {
                         if let Some(p) = p.as_object_mut() {
                             p.remove("strip");
                         }
@@ -808,7 +813,7 @@ const RECORDED_HOW: [&str; 12] = [
 ];
 
 /// `v` without [`LEFT_OUT`], at any depth.
-fn lean(v: &mut serde_json::Value) {
+pub(super) fn lean(v: &mut serde_json::Value) {
     match v {
         serde_json::Value::Object(m) => {
             for k in LEFT_OUT {

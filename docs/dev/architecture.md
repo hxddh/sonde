@@ -68,7 +68,8 @@ The proxy (`sonde-proxy`) re-signs each request, answers in the store's place un
 | `trial_plan.rs` | what a trial of a recorded run would try, said before it runs (the app's plan) |
 | `episode.rs` | requests → operations, and the findings' shape |
 | `detect/` | the findings: one detector per family, run in one order (`DETECTORS`) over what is read once (`Ctx`) |
-| `vitals.rs` | the program's processes as the system says of them (CPU, memory), and the line each Python one is at, as its hook writes it; kept in the run, read as time computing and at which line |
+| `vitals.rs` | the program's processes as the system says of them (CPU, memory), the line each Python or Node.js one is at and what it does there, as its hook writes it; kept in the run |
+| `whole.rs` | the run's every moment by what the program was doing (its hook's word, its CPU, the requests in flight), each process, the ways through the program to its requests, two runs step by step |
 | `why.rs` | what the program was doing: its operations, each kind's growth, its own time, the timeline, the run at a store's latency |
 | `trend.rs` | what one operation took over a program's runs, and since which it is worse |
 | `tools.rs` | the change in a Python data tool's own calls, by finding and library |
@@ -118,6 +119,16 @@ less twice the 8-at-once time (half the concurrency won).
 where it was less, its body's time as it was. The first change's saving is that run's time less the time of the one
 without its requests. Said only of a
 store whose median first byte came within 5 ms. Modelled, and the near end: S3's documentation says 100–200 ms.
+
+A run with requests at once has a second, lesser time: its own work and all its requests' time over the most it had out. An asynchronous
+client keeps to it (Zarr: 2.6 s said, 2.6 taken), one of chains to the first.
+
+**The program's own work saved** (`fixes.rs`, `add_work`). A request saved takes with it what its line does in a package between requests
+(the client's call, the file encoded for it): that line's such time, by its share of the line's requests. Of small files packed into
+one, the run's own reads of them go too. Each request and each reading is counted for the first diagnosis alone.
+
+**The whole time** (`whole.rs`). A request in flight: the store's. Else what the main process does; where it waits for its processes, what
+the busiest of them does. Before the hook's first look, starting; after its last, exiting; a gap in what it says, not known.
 
 **More at each** (`growth`). Of six operations of a kind or more, the first left out (it opens or makes the table), a line through what each
 took: said when it explains four fifths of what they vary by, and its end is half as much again as its start, and 4 requests more. The

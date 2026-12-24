@@ -115,13 +115,16 @@ def mended(sonde, tmp, words, name, case):
 def job(sonde, home, words, name, args=(), env=None):
     """One run of a program, and what `show` says of it; its own words, and sonde's."""
     home.mkdir(exist_ok=True)
-    script = home / pathlib.Path(words[1]).name
-    script.write_text(pathlib.Path(words[1]).read_text())
+    script = pathlib.Path(words[1])
+    if script.suffix == ".py":
+        # (in the folder it runs in, as a user's script is)
+        (home / script.name).write_text(script.read_text())
+        script = script.name
     for left in home.glob("*.db"):
         left.unlink()
     n = len(list(home.glob("run-*.sonde")))
     run, data = home / f"run-{n}.sonde", ["--data-dir", str(home / "data")]
-    done = subprocess.run([sonde, "run", *data, "-e", "demo", *args, "-o", str(run), "--", words[0], script.name, name, "time/"], cwd=home, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300, env={**os.environ, **(env or {})})
+    done = subprocess.run([sonde, "run", *data, "-e", "demo", *args, "-o", str(run), "--", words[0], str(script), name, "time/"], cwd=home, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300, env={**os.environ, **(env or {})})
     if done.returncode not in (0, 1) or not run.exists():
         raise RuntimeError(f"exit {done.returncode}\n{done.stdout[-1500:]}\n{done.stderr[-2500:]}")
     shown = subprocess.run([sonde, "show", *data, str(run), "-f", "json", "--all"], cwd=home, capture_output=True, text=True, timeout=60)
@@ -174,16 +177,19 @@ def who_sent_it(ask):
     v, true, _ = ask()
     nodes = v["why"]["paths"]["nodes"]
     way = lambda n: [n["place"].split()[-1], *(way(nodes[n["parent"]]) if n["parent"] >= 0 else [])]  # noqa: E731
-    led = {w[1]: n["requests"] for n in nodes for w in [way(n)] if w[0] == "fetch"}
-    return led == true, f"{led}, and is {true}"
+    led = collections.Counter()
+    for n in nodes:
+        if way(n)[0] == "fetch":
+            led[way(n)[1]] += n["requests"]
+    return led == true, f"{dict(led)}, and is {true}"
 
 
 def with_no_request(ask):
     v, true, _ = ask()
     parts = {p["state"]: p for p in v["why"]["whole"]["parts"]}
-    lines = {"sleeping": "nap", "computing": "crunch", "children": "child", "threads": "join"}
-    # (computing: what boto3 computed is in its state, not in the program's own clock: that line's time is held)
-    said = {s: next((x["ms"] for x in parts.get(s, {}).get("lines", []) if x["place"].endswith(f) or s == "computing" and "crunch" in x["place"]), 0) for s, f in lines.items()}
+    lines = {s: f for s, f in {"sleeping": "nap", "computing": "crunch", "children": "child", "threads": "join"}.items() if s in true}
+    # (the function's own lines: what the SDK computed is in the same state)
+    said = {s: sum(x["ms"] for x in parts.get(s, {}).get("lines", []) if x["place"].endswith(f" {f}")) for s, f in lines.items()}
     whole = sum(p["ms"] for p in parts.values())
     ok = all(near(said[s], true[s]) for s in lines) and abs(whole - v["run"]["programMs"]) < 2
     return ok, f"{ {s: round(x) for s, x in said.items()} }, and is { {s: round(x) for s, x in true.items()} }; {whole:.0f} of {v['run']['programMs']:.0f} ms said"
@@ -217,12 +223,18 @@ KNOWN = {
     "each-process": ("What each process sent", each_process),
     "where-it-is-stuck": ("Where it is while nothing happens", where_it_is_stuck),
     "which-step-moved": ("Which step of two runs got faster, and by how much", which_step_moved),
+    "node-who-sent-it": ("Node.js: which function led to the requests of one it shares", who_sent_it),
+    "node-with-no-request": ("Node.js: what it computed and waited for with no request in flight, and at which line", with_no_request),
 }
 
 
 def answer(sonde, tmp, words, name):
+    script = words[1]
+    if name.startswith("node-"):
+        script, words = SMOKE / "node" / "known.mjs", ["node"]
+
     def ask(env=None):
-        v, done = job(sonde, tmp / f"known-{name}", words, name, env=env)
+        v, done = job(sonde, tmp / f"known-{name}", [words[0], str(script)], name.removeprefix("node-"), env=env)
         return v, json.loads(done.stdout.strip().splitlines()[-1]), done
 
     right, said = KNOWN[name][1](ask)

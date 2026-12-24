@@ -6,8 +6,17 @@
 // <file>:<line> <function>, the first frame of the program's own code (not
 // Node's, not an installed package's), then ` < ` and the own frame that
 // called it (a wrapper's caller when in another file; when in its own, then
-// ` < ` and the first own frame further out in another file). sonde reads it
-// and never forwards it to the store. A program in CommonJS (require) or in ES modules (import) is
+// ` < ` and the first own frame further out in another file). Two more say
+// the whole way to it (x-sonde-path: every own frame, innermost first) and
+// which of the program's processes sent it (x-sonde-pid). sonde reads them
+// and never forwards them to the store.
+//
+// Where the program is between its requests is read from V8's own CPU
+// profile, taken a second at a time or longer and written, as the Python
+// hook writes it, to the file sonde names in SONDE_PROGRAM. It says what
+// computed and at which line, what was loading and which call waited for a
+// child process; of the time the event loop slept, not what for: V8 does not
+// know. A program in CommonJS (require) or in ES modules (import) is
 // named; nothing else changes, and nothing here may stop the program.
 "use strict";
 
@@ -60,12 +69,19 @@
   // that one and then the first own frame further out in another file, only
   // said (the place stays the first: a loop over it is in its file)
   function place() {
-    const lines = String(new Error().stack || "").split("\n").slice(1);
+    const frames = String(new Error().stack || "")
+      .split("\n")
+      .slice(1)
+      .map(frame)
+      .filter((f) => f && own(f.file));
+    const at = named(frames);
+    return at && { at, way: frames.map(shownOf).join(" < ").slice(0, 4000) };
+  }
+
+  function named(frames) {
     let first = null;
     let next = null;
-    for (const line of lines) {
-      const f = frame(line);
-      if (!f || !own(f.file)) continue;
+    for (const f of frames) {
       if (!first) {
         first = f;
         continue;
@@ -96,7 +112,11 @@
     try {
       const p = at.getStore();
       const req = args && args.request;
-      if (p && req && req.headers && toSonde(req)) req.headers["x-sonde-caller"] = p;
+      if (p && req && req.headers && toSonde(req)) {
+        req.headers["x-sonde-caller"] = p.at;
+        req.headers["x-sonde-pid"] = String(process.pid);
+        if (p.way !== p.at) req.headers["x-sonde-path"] = p.way;
+      }
     } catch {
       // the request goes as it was
     }
@@ -140,4 +160,138 @@
     }
     return done;
   };
+
+  try {
+    look();
+  } catch {
+    // the program runs unlooked at
+  }
+
+  function look() {
+    const folder = process.env.SONDE_PROGRAM;
+    if (!folder || !require("node:worker_threads").isMainThread) return;
+    const fs = require("node:fs");
+    const { Session } = require("node:inspector");
+    const EVERY = 4000; // µs
+    const [SHORTEST, SHARE, LONGEST] = [1000, 50, 64 << 20];
+    const [UNSAID, COMPUTING, LOADING, THREADS, CHILDREN] = [0, 1, 2, 4, 6];
+    const session = new Session();
+    session.connect();
+    const ask = (method, params) => {
+      let said;
+      session.post(method, params, (e, v) => {
+        said = e ? null : v;
+      });
+      return said;
+    };
+    ask("Profiler.enable");
+    ask("Profiler.setSamplingInterval", { interval: EVERY });
+    const base = Date.now();
+    const file = path.join(folder, `${process.pid}-${base.toString(16)}.places`);
+    const names = new Map();
+    let [size, began, out] = [0, 0, null];
+
+    const fileOf = (url) => {
+      try {
+        return url.startsWith("file://") ? fileURLToPath(url) : url;
+      } catch {
+        return url;
+      }
+    };
+    // what a sample's node is: what the process did there, and the
+    // program's own frames that led there. (V8 knows the line a function is
+    // at of the innermost alone: the others are named by where they begin.)
+    function read(node, up) {
+      const leaf = node.callFrame;
+      if (leaf.functionName === "(idle)") return [null, UNSAID];
+      let does = COMPUTING;
+      const frames = [];
+      for (let n = node; n; n = up.get(n.id)) {
+        const c = n.callFrame;
+        const file = fileOf(c.url);
+        if (own(file)) {
+          const line = n === node && n.positionTicks ? n.positionTicks.reduce((a, b) => (b.ticks > a.ticks ? b : a)).line : c.lineNumber + 1;
+          frames.push({ file, line, fn: c.functionName });
+        } else if (does === COMPUTING && !frames.length) {
+          if (/^node:internal\/(?:modules|vm)\//.test(c.url)) does = LOADING;
+          else if (c.url === "node:child_process" || c.url === "node:internal/child_process") does = CHILDREN;
+        }
+      }
+      if (leaf.functionName === "wait" && !leaf.url) does = THREADS;
+      // (a package's module as it is first run is loaded; the program's own
+      // is run)
+      if (does === COMPUTING && !frames.length) {
+        for (let n = node; n; n = up.get(n.id)) if (n.callFrame.url.startsWith("node:internal/modules/")) does = LOADING;
+      }
+      return [frames.length ? frames.map(shownOf) : null, does];
+    }
+
+    function write(profile, from) {
+      const up = new Map();
+      const by = new Map(profile.nodes.map((n) => [n.id, n]));
+      for (const n of profile.nodes) for (const c of n.children || []) up.set(c, n);
+      const seen = new Map();
+      const known = names.size;
+      const fresh = [];
+      const [at, doing] = [[], []];
+      let t = from;
+      profile.samples.forEach((id, i) => {
+        const end = t + Math.max(0, (i + 1 < profile.timeDeltas.length ? profile.timeDeltas[i + 1] : EVERY) | 0);
+        if (!seen.has(id)) {
+          const [way, does] = read(by.get(id), up);
+          let name = -1;
+          if (way) {
+            const said = way.slice(0, 24).join(" < ");
+            if (!names.has(said)) {
+              names.set(said, names.size);
+              fresh.push([way[0], said]);
+            }
+            name = names.get(said);
+          }
+          seen.set(id, [name, does]);
+        }
+        const [name, does] = seen.get(id);
+        const last = at[at.length - 1];
+        if (last && last[2] === name && doing[doing.length - 1] === does) last[1] = end;
+        else {
+          at.push([t, end, name, -1]);
+          doing.push(does);
+        }
+        t = end;
+      });
+      if (!at.length) return;
+      if (out === null) out = fs.openSync(file, "a", 0o600);
+      const places = { pid: process.pid, time: base * 1000, known, names: fresh.map((f) => f[0]), paths: fresh.map((f) => (f[0] === f[1] ? "" : f[1])), at, doing, turns: true };
+      const line = `${JSON.stringify({ places })}\n`;
+      size += fs.writeSync(out, line);
+    }
+
+    const start = () => {
+      ask("Profiler.start");
+      began = Date.now();
+    };
+    // a second's samples written, and the next begun: put off so long that
+    // it takes no more than one part in SHARE of the time
+    function turn(last) {
+      const a = performance.now();
+      const said = ask("Profiler.stop");
+      const from = (began - base) * 1000;
+      if (!last && size < LONGEST) start();
+      if (said) write(said.profile, from + ((said.profile.timeDeltas[0] | 0) || 0));
+      return performance.now() - a;
+    }
+    const again = (took) => {
+      if (size < LONGEST) setTimeout(() => again(guarded(false)), Math.max(SHORTEST, took * SHARE)).unref();
+    };
+    function guarded(last) {
+      try {
+        return turn(last);
+      } catch {
+        return 0;
+      }
+    }
+    start();
+    process.on("exit", () => guarded(true));
+    again(0);
+  }
 })();

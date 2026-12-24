@@ -788,7 +788,13 @@ pub(super) fn print_summary_of(
     }
     // what the program did itself, and the run at a store's distance
     if says == Says::Plan || all {
-        for line in why_lines(a) {
+        for line in why_lines(a, color) {
+            say(format!("  {line}"));
+        }
+    } else if let Some(w) = &a.why.whole {
+        // (after a run, its bar and what is in it: the rest is `show`'s)
+        let lines = super::whole::lines(w, color);
+        for line in lines.into_iter().skip(1) {
             say(format!("  {line}"));
         }
     }
@@ -947,10 +953,10 @@ pub(super) fn print_summary_of(
 /// What of a run its requests alone do not say ([`sonde_analysis::why`]):
 /// its own time as computing and waiting, the lines most of it passed at,
 /// the run at a store's distance.
-fn why_lines(a: &Analysis) -> Vec<String> {
+fn why_lines(a: &Analysis, color: bool) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(w) = &a.why.whole {
-        out.extend(super::whole::lines(w, std::io::stdout().is_terminal()));
+        out.extend(super::whole::lines(w, color));
     } else if let Some(o) = &a.why.own {
         let mut line = o.text.clone();
         let mut lines: Vec<_> = a.why.lines.iter().collect();

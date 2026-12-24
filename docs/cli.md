@@ -66,6 +66,8 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 | `--tls` | Also serve TLS, with a certificate the program is told to trust (`[record] tls`). |
 | `--no-callers` | Do not name the [code line](recording.md#which-code-sent-a-request) that sent each request. |
 | `--name N` | The [program](#common)'s name. |
+| `--live` | Say as it runs what it is at: its requests, how many a second, the last one, the line it is at. Without it, only that nothing has happened for 10 s, and [where it is stuck](#what-the-program-was-doing). |
+| `--latency MS` | With `-e demo`: the demo store answers each request after MS (S3 in its own region: about 25), so the run's times are ones a store gives. |
 
 - A program's first run prints the summary, as `show` does. A run again says what changed
   ([fix loop](#the-fix-loop)): the head line, where the time went, the figures that moved, each finding fixed and
@@ -210,8 +212,8 @@ Exit 4 when the dry run would delete any.
    program's own, the round trips (count, median), the bytes when moving them took most. A trial's requests sonde
    held or answered are apart. Not for an import or `--listen`, nor when the program's own work is what limits the
    run (1. says it).
-   What that own time was, computing or waiting, and at which lines; and what the run would take on a store that
-   answers in 25 ms, as S3 does from its own region ([how](#what-the-program-was-doing)).
+   The run from its start to its exit as one bar, each part named, and which functions its requests were for; what the
+   run would take on a store that answers in 25 ms, as S3 does from its own region ([how](#what-the-program-was-doing)).
 4. The [diagnoses](#diagnoses): the first in full, the others a line each; with two or more, `in all (N findings):
    …`.
 5. A table by kind: requests, errors, p95, waiting and share, cost share. `*`: under 20 requests when others have
@@ -226,7 +228,9 @@ Exit 4 when the dry run would delete any.
 | `--requests` | Each request, then the summary. Past 2,000 lines: the first and last hundred (`--all`: all). |
 | `--errors` | Only the operations (or requests) that failed, no summary. |
 | `--since RUN` | The change since RUN, in place of the run before: requests, waiting, cost, each kind that moved (the others counted), each finding fixed, less, more or new. |
-| `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Not with `--errors`, `--requests`, `--all` or `--since`. |
+| `--by path` | The ways through the program that led to its requests, from its entry: each function's requests, time, bytes and cost. |
+| `--by state` | The whole of its time by what it was doing, at which lines, and each of its processes. |
+| `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Like `path` and `state`, not with `--errors`, `--requests`, `--all` or `--since`. |
 | `-f json` | What an agent acts on ([below](#show--f-json)). |
 
 `--since` only reads: kept findings do not change. Runs of different programs, or a run that failed or recorded
@@ -240,6 +244,8 @@ saving (time; money from a cent, a month's too) and one fix.
 - Order: what is wrong (a warning that saves nothing: a lost update, a broken trial), then time, money, requests
   saved. On the demo store, money then requests, and requests one after another are no warning.
 - Each saving is what it adds after those above (`after the changes above`), so they add up.
+- A saving in time counts the program's own work beside those requests (45.0): the client's call, the file written for it. How near that
+  comes is [measured](accuracy.md#from-the-problem-to-its-end).
 - Requests one after another join the diagnosis that owns them (`and send the other N requests 8 at once`), unless
   that saves more than its headline.
 - In full: its saving, each finding with its first code line (`at file:line`) and its fix for the detected SDK.
@@ -247,9 +253,19 @@ saving (time; money from a cent, a month's too) and one fix.
 
 #### What the program was doing
 
-- **Its own time.** Every few hundredths of a second sonde reads the CPU and memory of the program's processes, and a Python program says
-  which of its lines it is at. So the time with no request in flight is split into computing and waiting (a sleep, a lock, another
-  service) and put on lines. Not of a program in a container, an import or `--listen`.
+- **Its whole time** (45.0). From its start to its exit, every moment is one of: starting, loading modules, computing,
+  waiting for the store, for a thread or an event, sleeping, waiting for its processes, on the network outside its requests,
+  waiting for what is not known, exiting, not known. They add up to the run; the lines each was at are beside it, and a second or more
+  with nothing done is said. What cannot be told is said so, never guessed. A run of several processes has each on its own.
+- **Which programs.** Python (any library) in full. Node.js: computing, loading, a synchronous child process, by V8's own
+  profile, read a second at a time or longer; what its event loop waited for V8 does not know. Any other: computing or waiting, by its
+  processes' CPU. Not of a program in a container, an import or `--listen`.
+- **Who sent the requests** (45.0). Python's boto3 and the AWS SDK for JavaScript v3 say every function of yours that led to a request; the
+  others of Python the line and its callers when it was sent. A helper's requests are each caller's own.
+- **While it runs.** After 10 s with no request, no line passed and nothing computed: `nothing has happened for 10.0 s: the program
+  is waiting for a thread or an event at etl.py:5 join`. `--live` says it all along.
+- **Two runs, step by step** (45.0). Against the run before (or `--since`), each operation and each part of the program's own time:
+  faster, slower, new, gone, by how much.
 - **Its operations.** A commit to a table, a read of one (its log, its files' footers, its data, as one), an upload, or
   requests of one kind under one folder: how many, the requests each took, the median time, the part that went to the
   table's log and metadata rather than its data, the part that read what the run had read before. Where each takes more
@@ -257,10 +273,12 @@ saving (time; money from a cent, a month's too) and one fix.
   the last of 12; the 100th would take about 210 (modelled)`.
 - **At a store's latency.** The run's requests timed again as if each first byte took 25 ms, what waits for what kept
   ([replayed](dev/architecture.md#how-the-figures-are-reckoned)), and what the first change saves there. Modelled: it is
-  what the demo store's own times cannot say; not said of a store already 5 ms away or more.
-- `-f json`: `why` (`own`, `lines`, `operations`, `atStore`; with `--all`, `timeline`, the run in 120 slices by line and operation, and
-  each operation's `series`). The app's and the shared page's *Time* draw it as one timeline: press a line or an operation and the
-  rest shows what is its.
+  what the demo store's own times cannot say; not said of a store already 5 ms away or more. Of a run with requests at once, two
+  figures: each waiting for those it waited for here, or as many at once all through as at its most. `--latency 25` measures it.
+- `-f json`: `why` (`whole`, `paths`, `own`, `lines`, `operations`, `atStore`; with `--all`, `timeline`, the run in 120 slices by line and
+  operation, and each operation's `series`), `since.change.steps`. The app's and the shared page's *Time* open on them: where the time
+  went, the run over time, who sent the requests, which step moved, what the changes would save. Press a part, a line or a function
+  and the rest shows what is its.
 
 #### Split by
 
@@ -677,7 +695,7 @@ one that only reads differently should leave the same.
 
 The wall time is said once, on the `since` line (`time 4.51 s → 3.64 s (-19%)`), never as a finding's saving. It is
 from the first request to the program's end (`wallMs` in `show`, `check` and `since`), so a hook's or an
-interpreter's start does not count. The
+interpreter's start does not count; the whole of it is said after (`970 ms → 1.35 s in all`, `programMs`). The
 program's noise comes from its earlier runs in the same folder alike in command and findings (up to 5, no fix between; counts of 100+
 alike to two digits): `its runs vary by 120 ms` (`noiseMs`). It is the band two runs differ within 19 times in 20
 ([how](dev/architecture.md#how-the-figures-are-reckoned)). A change within it is `within noise` (`withinNoise`): no
