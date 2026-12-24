@@ -22,7 +22,7 @@ import { isFolded, setFolded } from "./sizes";
 import { Icon } from "./icon";
 import { diagnosesOf, findingMarks, headOf, runMs, StatusMark } from "./runview";
 import { observationText, say } from "../phrases";
-import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
+import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
 
 /** How far the board scrolls before it is away from its top, and how near the top it is back (points). */
 const AWAY = 48;
@@ -500,6 +500,20 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       body: () => <Layers why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} domainMs={zoomMs()} focus={focus} problemName={problemName} />,
     },
     {
+      // of all its requests, those that decided how long it took, over its time
+      id: "critical",
+      group: "whole",
+      wide: true,
+      testID: "critical-chart",
+      when: () => hasCritical(props.view.why),
+      title: () => t("critical.title"),
+      text: () => criticalSaid(props.view.why!.critical!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("critical.hint"),
+      legend: () => criticalLegend(props.view.why!.critical!),
+      rows: () => ({ columns: ["kind", "on", "place", "requests", "ms", "share", "own_ms"], rows: props.view.why!.critical!.groups.map((g) => [g.kind, g.on, g.place ?? "", g.requests, g.ms, g.share, g.ownMs]) }),
+      body: () => <CriticalPath why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} focus={focus} />,
+    },
+    {
       // what called what, down to the lines that sent the requests
       id: "paths",
       group: "whole",
@@ -507,7 +521,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       testID: "paths-chart",
       when: () => hasPaths(props.view.why),
       title: () => t("paths.title"),
-      text: () => pathsSaid(props.view.why!.paths!),
+      text: () => pathsSaid(props.view.why!.paths!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
       how: () => t("paths.hint"),
       rows: () => ({ columns: ["place", "caller", "requests", "failed", "bytes", "cost", "store_ms", "own_ms"], rows: props.view.why!.paths!.nodes.map((n) => [n.place, props.view.why!.paths!.nodes[n.parent]?.place ?? "", n.requests, n.failed, n.bytes, n.cost, n.storeMs, n.ownMs]) }),
       body: () => <CallPaths why={props.view.why!} currency={p().cost.currency} picked={layer()} onPick={(x) => layer.set(x)} />,
@@ -657,6 +671,19 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       text: () => `${lanesSaid(zp(), zoomMs(), fine() ? null : sig())}${overlapped() ? sampled() : ""}`,
       how: () => t("lanes.hint"),
       body: () => (overlapped() ? <Lanes profile={zp()} domainMs={zoomMs()} onRequest={props.onRequest} focus={focus} injected={props.view.injected} /> : <View testID="lanes-apart" />),
+    },
+    {
+      // requests, bytes, processors and memory on one time
+      id: "resources",
+      group: "traffic",
+      wide: true,
+      zooms: true,
+      testID: "resources-chart",
+      when: () => overTime() && hasUsed(props.view.why),
+      title: () => t("used.title"),
+      text: () => usedSaid(props.view.why!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("used.hint"),
+      body: () => <Resources why={props.view.why!} picked={layer()} domainMs={zoomMs()} focus={focus} />,
     },
     {
       // did more at once get more done: a dot a slice, its mean in flight against what it got done (exact: every
@@ -850,6 +877,21 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       legend: () => failureLegend(zs()),
       rows: () => ({ columns: ["ms", "client", "server", "throttled", "transport", "injected", "retries"], rows: zs().errors.series.map((_, i) => [slotMs(zs(), i), zs().errors.client[i] ?? 0, zs().errors.server[i] ?? 0, zs().errors.throttled[i] ?? 0, zs().errors.transport[i] ?? 0, zs().errors.injected[i] ?? 0, zs().errors.retries[i] ?? 0]) }),
       body: () => <ErrorsOverTime signals={zs()} range={zr()} focus={focus} onFailures={props.onFailures ? (ms) => props.onFailures!(ms) : undefined} />,
+    },
+    {
+      // each call that was sent again, first failure to last answer, and what each line lost to it
+      id: "retries",
+      group: "errors",
+      wide: true,
+      zooms: true,
+      testID: "retries-chart",
+      when: () => hasRetries(props.view.why),
+      title: () => t("retries.title"),
+      text: () => retriesSaid(props.view.why!.retries!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("retries.hint"),
+      legend: () => retriesLegend(props.view.why!.retries!),
+      rows: () => ({ columns: ["kind", "on", "place", "failed", "calls", "again", "gave_up", "lost_ms", "failed_ms", "wait_ms", "cost"], rows: props.view.why!.retries!.groups.map((g) => [g.kind, g.on, g.place ?? "", g.failed, g.calls, g.again, g.gaveUp, g.lostMs, g.failedMs, g.waitMs, g.cost]) }),
+      body: () => <RetryChains why={props.view.why!} currency={p().cost.currency} picked={layer()} onPick={(x) => layer.set(x)} onRequest={props.onRequest} domainMs={zoomMs()} />,
     },
     {
       // the rate beside the counts: the share of each slice's requests that failed

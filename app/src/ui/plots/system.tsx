@@ -21,13 +21,13 @@ export const pct = percent;
 /** The chart components: each draws its `Plot`s as the body of a `Chart`
  * frame. lint-charts fails a `Plot` outside these, and one of these used
  * outside a frame. */
-export const CHARTS = ["WholeRun", "CallPaths", "StepByStep", "Expected", "Lanes", "Layers", "Growing", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation", "PrefixLatency"] as const;
+export const CHARTS = ["WholeRun", "CallPaths", "StepByStep", "Expected", "Lanes", "Layers", "Growing", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation", "PrefixLatency", "CriticalPath", "RetryChains", "Resources", "RunMakeup"] as const;
 /** The charts drawn over time: each has the one time axis (`TimeAxis`), so
  * they name the same moments at the same places. lint-charts fails one
  * without it, and a time axis made any other way. */
-export const OVER_TIME = ["WholeRun", "Lanes", "Layers", "RunShape", "LatencyBand", "LatencyHeat", "Chains", "Waterfall", "Heat", "RequestScatter", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "TrialOverClean", "KindsOverTime", "CostOverTime", "PrefixLatency"] as const;
+export const OVER_TIME = ["WholeRun", "Lanes", "Layers", "RunShape", "LatencyBand", "LatencyHeat", "Chains", "Waterfall", "Heat", "RequestScatter", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "TrialOverClean", "KindsOverTime", "CostOverTime", "PrefixLatency", "CriticalPath", "RetryChains", "Resources"] as const;
 /** The charts of counts: each has the one value scale (`ValueAxis`: zero and the peak, with its unit). */
-export const COUNTS = ["RunShape", "Layers", "Growing", "Distribution", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "Sizes", "TrialOverClean", "CostOverTime"] as const;
+export const COUNTS = ["RunShape", "Layers", "Growing", "Distribution", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "Sizes", "TrialOverClean", "CostOverTime", "Resources", "RunMakeup"] as const;
 /** Marks that are not charts and stand in no frame: a run's requests a
  * few points high in its row, and the shape of a run as the strip under
  * its header (`RunShape strip`). */
@@ -50,6 +50,8 @@ export const GUTTER_BOTH = "mx-44";
 export const GUTTER_SCALE = "ml-14";
 /** The same at the far edge: a second scale's ticks (the share done by then). */
 export const GUTTER_SCALE_END = "mr-10";
+/** The room right of a chart of rows for each row's figures ("4.50 s · 92%"), where its marks fill the plot to its end. */
+export const GUTTER_FIGURES = "mr-28";
 /** A row's name in that room: right-aligned; `axisName` cuts what does not fit, in its middle. */
 export const AXIS_LABEL = `w-44 pr-3 text-right line-clamp-1 ${TEXT.small}`;
 /** The same name beside a plot that has no axis of names (small charts in rows). */
@@ -387,6 +389,9 @@ const FAMILY: Record<RunState, StateFamily | null> = { starting: "around", loadi
 /** The family a state is of, or the empty track (not known). */
 export const familyOf = (s: RunState | undefined): StateFamily | "track" => (s && FAMILY[s]) || "track";
 export const FAMILY_SWATCH: Record<StateFamily | "track", string> = { around: "bg-state-around", computing: "bg-chart-2", store: "bg-chart-1", waiting: "bg-chart-4", track: "bg-bar-track" };
+
+/** The same as a bar's fill. */
+export const FAMILY_FILL: Record<StateFamily | "track", string> = { around: "fill-state-around", computing: "fill-chart-2", store: "fill-chart-1", waiting: "fill-chart-4", track: "fill-bar-track" };
 
 export type ChartTipText = { title: string; lines: string[] };
 

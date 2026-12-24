@@ -167,6 +167,8 @@ export const api = {
     compare: async (a: string, b: string) => await Runs.compare(a, b),
     history: async (path: string) => (await Runs.history(path)) as T.ProgramHistory | null,
     setBaseline: (path: string, on: boolean) => Runs.setBaseline(path, on) as boolean,
+    /** What the run's program relies on, and how each store it was replayed on answered; null where it was replayed on none. */
+    coverage: async (path: string) => (await Runs.coverage(path)) as T.StoresTried | null,
     compareRuns: async (before: string, after: string) => (await Runs.compareRuns(before, after)) as T.RunChange,
     /** A run against its program's run before it: its findings with their state and measured savings; null for no run of a program. */
     sinceLast: async (path: string) => (await Runs.sinceLast(path)) as T.SinceLast | null,

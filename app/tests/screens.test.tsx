@@ -226,7 +226,9 @@ test("sonde:// links keep a stretch of time: a run opens on its Time pane over i
   const held = await api.runs.stretch(example!.path, 0, 200);
   expect(held.summary.requests).toBeGreaterThan(0);
   expect(held.summary.requests).toBeLessThan(172);
-  await app.waitFor("text:/ · in \\+.* – \\+200\u00a0ms$/", { timeout: 5000 });
+  const reckoned = "text:/ · in \\+.* – \\+200\u00a0ms$/";
+  for (let i = 0; i < 20 && !app.shows(reckoned); i++) await app.scroll("id:time-pane", 300);
+  await app.waitFor(reckoned, { timeout: 5000 });
 });
 
 test("language: Chinese strings", async () => {

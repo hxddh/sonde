@@ -16,3 +16,4 @@ export { placeOf } from "./picked";
 export * from "./whole";
 export { cost } from "../../format";
 export * from "./answers";
+export * from "./decided";
