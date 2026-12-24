@@ -179,8 +179,9 @@ def who_sent_it(ask):
     way = lambda n: [n["place"].split()[-1], *(way(nodes[n["parent"]]) if n["parent"] >= 0 else [])]  # noqa: E731
     led = collections.Counter()
     for n in nodes:
-        if way(n)[0] == "fetch":
-            led[way(n)[1]] += n["requests"]
+        # (where it only computed, after an await say, has no request to be led to)
+        if way(n)[0] == "fetch" and n["requests"]:
+            led[(way(n) + ["nothing"])[1]] += n["requests"]
     return led == true, f"{dict(led)}, and is {true}"
 
 

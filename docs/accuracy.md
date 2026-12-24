@@ -12,7 +12,7 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 44.0.0, 145 programs.
+sonde 45.0.0, 152 programs.
 
 | | |
 |---|---|
@@ -71,6 +71,27 @@ sonde 44.0.0, 145 programs.
 | `s3fs-exists` | `obs.headget`: yes | yes | yes | 160 → 80 | yes |
 | `arrow-listed` | `obs.listed`: yes | yes | yes | 140 → 64 | yes |
 | `zarr-chunks` | `obs.small`: yes | yes | yes | 506 → 9 | yes |
+
+| Data tool's job | Took | Mended | Saved | Said to save | At 25 ms, said | Took there |
+|---|---|---|---|---|---|---|
+| `polars-files` | 0.61 s | 0.45 s | 0.17 s | 0.17 s | 3.59 s | 4.03 s |
+| `pandas-files` | 0.83 s | 0.40 s | 0.43 s | 0.53 s | 8.72 s | 9.60 s |
+| `delta-commits` | 1.40 s | 0.45 s | 0.95 s | 0.77 s | 2.58 s to 13.25 s | 12.98 s |
+| `iceberg-commits` | 2.23 s | 1.19 s | 1.04 s | 0.91 s | 4.53 s to 15.89 s | 13.41 s |
+| `lance-versions` | 0.73 s | 0.44 s | 0.29 s | 0.29 s | 5.16 s | 5.53 s |
+| `s3fs-exists` | 1.03 s | 0.86 s | 0.17 s | 0.14 s | 4.99 s | 5.48 s |
+| `arrow-listed` | 0.57 s | 0.49 s | 0.08 s | 0.08 s | 4.03 s | 4.38 s |
+| `zarr-chunks` | 1.53 s | 0.78 s | 0.75 s | 0.64 s | 2.56 s to 11.95 s | 2.76 s |
+
+| Asked of a program that knows | |
+|---|---|
+| Which function led to the requests of one it shares | right |
+| What it did with no request in flight, and at which line | right |
+| What each process sent | right |
+| Where it is while nothing happens | right |
+| Which step of two runs got faster, and by how much | right |
+| Node.js: which function led to the requests of one it shares | right |
+| Node.js: what it computed and waited for with no request in flight, and at which line | right |
 <!-- /figures -->
 
 ## From the problem to its end

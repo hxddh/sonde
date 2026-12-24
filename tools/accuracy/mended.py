@@ -5,6 +5,7 @@
 What is true of each (the root cause, its line, what the change is, how many requests are left) is in mended.toml.
 """
 
+import atexit
 import os
 import pathlib
 import sys
@@ -213,3 +214,8 @@ def zarr_chunks_mended(t):
 
 if __name__ == "__main__":
     JOBS[sys.argv[1]](sys.argv[2])
+    # The work is done and what is to run at exit has: end here. One run in fifty of delta-rs's hangs in the
+    # interpreter's own end, with sonde or without it
+    atexit._run_exitfuncs()
+    sys.stdout.flush()
+    os._exit(0)
