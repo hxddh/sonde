@@ -10,6 +10,7 @@ import os
 import pathlib
 import sys
 import tempfile
+import time
 
 import pyarrow as pa
 
@@ -56,7 +57,12 @@ def iceberg(t, how):
     at = {"s3.endpoint": URL, "s3.access-key-id": KEY, "s3.secret-access-key": SECRET, "s3.region": "us-east-1"}
     c = SqlCatalog("c", uri=f"sqlite:///{db}", warehouse=B + t + "wh", **at)
     c.create_namespace_if_not_exists("n")
-    getattr(c.create_table_if_not_exists("n.t", rows().schema), how)(rows())
+    with c.create_table_if_not_exists("n.t", rows().schema).transaction() as change:
+        getattr(change, how)(rows())
+        # each copy takes seconds to import the project, and one is begun half-way through the other: this one commits
+        # once the other has read the table, or they would be two runs one after the other, not two at once
+        if "two-copies" in t:
+            time.sleep(6)
 
 
 @job

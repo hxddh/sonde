@@ -9,7 +9,7 @@ import { say } from "../phrases";
 import type { FindingChange, Profile, RunChange } from "../types";
 import { Icon } from "./icon";
 import { Card, Empty, Heading, ICON, Notice, Row, WIDTH, TEXT } from "./kit";
-import { figuresSaid, type FindingState, savedText, StateBadge } from "./runview";
+import { figuresSaid, type FindingState, savedText, StateBadge, timesOf } from "./runview";
 
 export { figuresSaid, savedText };
 import { Chart, Expected, expectedRows, expectedSaid, movedSteps, StepByStep, stepsSaid, cost, DistributionCompare, PrefixChangeMap, RunBars, TrialOverClean, trialLegend, kindChangeSaid, prefixChangeSaid, latencyChangeSaid, TimeSplit, changeSplitRows, splitLegend, splitSaid } from "./plots";
@@ -38,7 +38,8 @@ export function restSaid(c: RunChange): string {
 export function fixedRows(c: RunChange) {
   if (!c.sameProgram) return [];
   const fixed = c.findings.filter((f) => f.state === "fixed" && (f.predicted?.ms ?? 0) > 0);
-  return expectedRows(c.wallMs[0], fixed.map((f) => ({ name: say(f.phrases, f.text), ms: f.predicted!.ms })), c.wallMs[1]);
+  const [before, now] = timesOf(c);
+  return expectedRows(before, fixed.map((f) => ({ name: say(f.phrases, f.text), ms: f.predicted!.ms })), now);
 }
 
 export function RunChangeView(props: { change: RunChange; inline?: boolean; /** both runs' profiles, when they are read: the two over time */ profiles?: [Profile, Profile] | null }) {

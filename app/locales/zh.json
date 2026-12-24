@@ -956,6 +956,7 @@
  "compare.cost": "请求费用",
  "compare.figures": "%{requests} 个请求，%{took}",
  "compare.again": "%{took}（再次运行：%{again}）",
+ "compare.fromFirst": "%{said}（从首个请求起）",
  "compare.costStores": "请求费用：%{x} 上 %{a} → %{y} 上 %{b}，各按其存储的价格",
  "scenario.cut-body": "下载中途中断",
  "scenario.lost-race": "条件写入竞争失败",

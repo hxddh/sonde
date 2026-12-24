@@ -13,7 +13,7 @@ near the time it saves.
 What breaks, and why this is a major ([contract](docs/contract.md#breaks)):
 
 - **A saving in time counts the program's own work beside the requests it saves** (`savesMs`; `workMs` of it): larger than
-  44.0's. On eight jobs of data tools mended as told, 44.0 said a tenth to a half of what was saved; 45.0 says 0.8 to 1.2 times.
+  44.0's. On eight jobs of data tools mended as told, 44.0 said a tenth to a half of what was saved; 45.0 says 0.6 to 1.4 times it, by the machine.
 - `why.own.computingMs` of a Python or Node.js program is what it was seen doing, no longer its CPU.
 
 Also:
@@ -41,6 +41,7 @@ Also:
 
 - An object asked for with HEAD twice and then read (s3fs's `exists`, then `cat`) saves both, not one.
 - A million requests take no more memory for it all: what a replay holds is let go first.
+- The app says one length of a run, start to exit, in its head and against the run before it.
 - The app's list counted what the program was doing as requests, of a run in progress or imported (44.0).
 
 ### 中文
@@ -48,7 +49,7 @@ Also:
 一次运行的时间去了哪里，从启动到退出全部说清：程序当时在做什么，每个请求为哪个函数而发，每个进程在做什么，卡在哪里，改动让哪一步变快。预计能省的时间，也接近真正省下的时间。
 
 - 变更（不兼容，[契约](docs/contract.md#breaks)）：预计节省的时间（`savesMs`）计入随请求一起省去的程序自身工作（其中 `workMs`），数值比 44.0 大；在八个按建议改好的数据工具作业上，44.0
-  只报出实际节省的一成到一半，45.0 为 0.8 到 1.2 倍。Python 与 Node.js 程序的 `why.own.computingMs` 按实际所见计算，不再取 CPU 时间。
+  只报出实际节省的一成到一半，45.0 为 0.6 到 1.4 倍（因机器而异）。Python 与 Node.js 程序的 `why.own.computingMs` 按实际所见计算，不再取 CPU 时间。
 - 变更：「时间」页先展示五张图：时间去哪了、运行全景、请求是谁触发的、哪一步变了、改动能省多少；点其中一段、一个函数、一个进程或一个问题，其余图显示对应部分。原有图表都保留在其后的「深入查看」。`sonde run`
   也会打印这条时间条。
 - 新增：整段时间都有名目：启动、加载、计算、等待存储、等待线程或进程、网络、休眠、退出，并附代码行（`show --by state`）；说不清的如实说明。
@@ -60,6 +61,7 @@ Also:
 - 新增：`run -e demo --latency 25`：演示存储按 S3 的延迟应答，得到的时间才有意义；并发请求的推算给出两个数。
 - 新增：以上都纳入[准确率](docs/accuracy.md#of-a-program-that-knows)检验，每次改动都运行。
 - 修复：读取之前连发两次 HEAD 的对象（s3fs 的 `exists` 再 `cat`），两次都算作可省，以前只算一次。
+- 修复：应用里一次运行的时长只有一个说法（从启动到退出），标题与前后对比一致。
 - 修复：应用列表把程序状态的记录也算成请求（进行中或导入的运行，44.0）。
 
 ## [44.0.0] - 2026-12-23
