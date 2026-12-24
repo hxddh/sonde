@@ -3127,7 +3127,7 @@ impl Runs {
             let relied = match &bucket {
                 Some(b) => probes::relies::answer(&s, &target, b, &relies)
                     .await
-                    .unwrap_or_default(),
+                    .unwrap_or_else(|_| probes::relies::unasked(&relies)),
                 None => Vec::new(),
             };
             if !relied.is_empty() {
@@ -3167,9 +3167,21 @@ impl Runs {
                 .find_map(|p| sonde_analysis::index::get(Path::new(p)).relies)
                 .unwrap_or_else(|| json!([]));
             // and whether it fits that store, in a line
-            let fit = serde_json::from_value::<Vec<probes::relies::Relied>>(relies.clone())
-                .ok()
-                .and_then(|r| probes::relies::fit(&r, &sb.header.endpoint));
+            let comparison = replay::compare(&sa.records, &sb.records, &[]);
+            let replayed = replay::is_replay(&sb.records);
+            let fit = replayed.then(|| {
+                let relied: Vec<probes::relies::Relied> =
+                    serde_json::from_value(relies.clone()).unwrap_or_default();
+                let asked = probes::relies::Asked {
+                    requests: sa.records.len(),
+                    compared: comparison.compared,
+                    differ: comparison.differ(),
+                };
+                probes::relies::fit(&relied, &sb.header.endpoint, asked)
+            });
+            let tried = replayed
+                .then(|| sonde_analysis::index::get(Path::new(&b)).tried)
+                .flatten();
             let cost = |s: &RunFile| {
                 let c = sonde_analysis::profile::profile(&s.records, &price(s)).cost;
                 json!({ "endpoint": s.header.endpoint, "amount": c.amount, "currency": c.currency })
@@ -3180,7 +3192,8 @@ impl Runs {
                 "relies": relies,
                 "fit": fit,
                 "cost": [cost(&sa), cost(&sb)],
-                "comparison": replay::compare(&sa.records, &sb.records, &[]),
+                "tried": tried,
+                "comparison": comparison,
                 "a": replay::transcript(&sa.records),
                 "b": replay::transcript(&sb.records),
             }))

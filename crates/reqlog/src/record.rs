@@ -692,6 +692,16 @@ pub fn is_control_operation(op: &str) -> bool {
 /// body is not kept, and a replay compares listings by it.
 pub const KEYS_HEADER: &str = "x-sonde-keys";
 
+/// The request header of an `aws-chunked` upload: the payload each of its
+/// chunks held, in bytes (its first; the last may be shorter), or 0 for one
+/// chunk of all of it (a value for all such: records share their headers).
+pub const CHUNK_HEADER: &str = "x-sonde-chunk";
+
+/// The request header of an upload the store was sent framed otherwise than
+/// the program framed it: how (`UNSIGNED-PAYLOAD`, `SHA256`, or a
+/// `STREAMING-…` word). Chunks signed by the program cannot be signed again.
+pub const SENT_HEADER: &str = "x-sonde-sent";
+
 /// The header a read's record names the read whose object named its key
 /// in: that record's id. Its key was not known before that answer.
 pub const NAMED_HEADER: &str = "x-sonde-named-by";

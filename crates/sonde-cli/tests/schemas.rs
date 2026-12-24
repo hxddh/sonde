@@ -2679,10 +2679,21 @@ async fn every_json_output_is_as_its_schema_says() {
         let mut cond = sonde_analysis::run::RunFile::open(&run).unwrap();
         for r in cond.records.iter_mut().filter(|r| r.kind == "PutObject") {
             let mut v = serde_json::to_value(&*r).unwrap();
-            v["requestHeaders"]
-                .as_array_mut()
-                .unwrap()
-                .push(serde_json::json!({ "name": "if-none-match", "value": "*" }));
+            // (sent in signed chunks, with a header a replay leaves out)
+            let headers = v["requestHeaders"].as_array_mut().unwrap();
+            headers.retain(|h| {
+                let name = h["name"].as_str().unwrap();
+                !name.eq_ignore_ascii_case("x-amz-content-sha256")
+            });
+            for (name, value) in [
+                ("if-none-match", "*"),
+                ("x-amz-content-sha256", "STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+                ("x-sonde-chunk", "8192"),
+                ("x-sonde-sent", "UNSIGNED-PAYLOAD"),
+                ("x-amz-acl", "private"),
+            ] {
+                headers.push(serde_json::json!({ "name": name, "value": value }));
+            }
             v["status"] = 412.into();
             v["errorBody"] = "<Error><Code>PreconditionFailed</Code><Message>At least one of the pre-conditions you specified did not hold</Message></Error>".into();
             *r = serde_json::from_value(v).unwrap();
@@ -2727,6 +2738,13 @@ async fn every_json_output_is_as_its_schema_says() {
             "{}",
             one["relies"]
         );
+        // sent there as the program sends it, signed chunk by chunk, where
+        // the recording's store had it unsigned (45.0: whole, and not said)
+        let framed = &one["tried"]["framing"][0];
+        assert_eq!(framed["replayed"], "signedChunks", "{framed}");
+        assert_eq!(framed["recorded"], "unsigned", "{framed}");
+        assert_eq!(framed["asProgram"], true, "{framed}");
+        assert_eq!(one["fit"]["fit"], "caveats", "{}", one["fit"]);
         holds("replay", &one);
         let two = b
             .json(

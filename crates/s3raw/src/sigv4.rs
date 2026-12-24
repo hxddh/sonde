@@ -16,6 +16,8 @@ type HmacSha256 = Hmac<Sha256>;
 pub const ALGORITHM: &str = "AWS4-HMAC-SHA256";
 pub const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
 pub const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+pub const STREAMING_SIGNED: &str = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD";
+pub const STREAMING_SIGNED_TRAILER: &str = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER";
 pub const STREAMING_UNSIGNED_TRAILER: &str = "STREAMING-UNSIGNED-PAYLOAD-TRAILER";
 
 /// RFC 3986 percent-encoding as SigV4 wants it: unreserved characters stay,
@@ -261,6 +263,54 @@ pub fn sign_headers(
     sig
 }
 
+/// Signs an `aws-chunked` body's chunks, each from the signature before it,
+/// the first from the request's own.
+#[derive(Clone)]
+pub struct ChunkSigner {
+    key: Vec<u8>,
+    /// The date and scope every chunk's string to sign holds.
+    dated: String,
+    last: String,
+}
+
+impl ChunkSigner {
+    pub fn new(
+        seed: &Signature,
+        region: &str,
+        service: &str,
+        time: DateTime<Utc>,
+        creds: &Credentials,
+    ) -> ChunkSigner {
+        let date = time.format("%Y%m%d").to_string();
+        ChunkSigner {
+            key: signing_key(creds.secret_access_key.expose(), &date, region, service),
+            dated: format!("{}\n{}", seed.amz_date, seed.scope),
+            last: seed.signature.clone(),
+        }
+    }
+
+    fn next(&mut self, kind: &str, hashes: &str) -> String {
+        let to_sign = format!(
+            "{ALGORITHM}-{kind}\n{}\n{}\n{hashes}",
+            self.dated, self.last
+        );
+        self.last = hex::encode(hmac(&self.key, to_sign.as_bytes()));
+        self.last.clone()
+    }
+
+    /// The signature of the next chunk (the last holds nothing).
+    pub fn chunk(&mut self, data: &[u8]) -> String {
+        let hashes = format!("{EMPTY_SHA256}\n{}", sha256_hex(data));
+        self.next("PAYLOAD", &hashes)
+    }
+
+    /// The signature of the trailing header after the last chunk.
+    pub fn trailer(&mut self, name: &str, value: &str) -> String {
+        let hash = sha256_hex(format!("{name}:{value}\n").as_bytes());
+        self.next("TRAILER", &hash)
+    }
+}
+
 /// Presigns: returns the query to append (already including the signature).
 /// `extra_query` holds the operation's own parameters.
 #[allow(clippy::too_many_arguments)]
@@ -331,6 +381,46 @@ mod tests {
             "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
             None,
         )
+    }
+
+    /// AWS's worked examples of a chunked upload: 66,560 `a`s in chunks of
+    /// 64 KiB, without and with a trailing checksum.
+    #[test]
+    fn chunks_are_signed_as_awss_examples() {
+        let time = Utc.with_ymd_and_hms(2013, 5, 24, 0, 0, 0).unwrap();
+        let begin = |seed: &str| {
+            let sig = Signature {
+                canonical_request: String::new(),
+                string_to_sign: String::new(),
+                signed_headers: String::new(),
+                scope: "20130524/us-east-1/s3/aws4_request".into(),
+                signature: seed.into(),
+                amz_date: "20130524T000000Z".into(),
+            };
+            ChunkSigner::new(&sig, "us-east-1", "s3", time, &s3_creds())
+        };
+        let data = vec![b'a'; 66_560];
+        let mut s = begin("4f232c4386841ef735655705268965c44a0e4690baa4adea153f7db9fa80a0a9");
+        assert_eq!(
+            s.chunk(&data[..65_536]),
+            "ad80c730a21e5b8d04586a2213dd63b9a0e99e0e2307b0ade35a65485a288648"
+        );
+        assert_eq!(
+            s.chunk(&data[65_536..]),
+            "0055627c9e194cb4542bae2aa5492e3c1575bbb81b612b7d234b86a503ef5497"
+        );
+        assert_eq!(
+            s.chunk(&[]),
+            "b6c6ea8a5354eaf15b3cb7646744f4275b71ea724fed81ceb9323e279d449df9"
+        );
+        let mut s = begin("106e2a8a18243abcf37539882f36619c00e2dfc72633413f02d3b74544bfeb8e");
+        for piece in [&data[..65_536], &data[65_536..], &[]] {
+            s.chunk(piece);
+        }
+        assert_eq!(
+            s.trailer("x-amz-checksum-crc32c", "sOO8/Q=="),
+            "d81f82fc3505edab99d459891051a732e8730629a2e4a59689829ca17fe2e435"
+        );
     }
 
     fn suite_time() -> DateTime<Utc> {

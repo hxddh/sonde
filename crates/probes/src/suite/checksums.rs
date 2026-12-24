@@ -282,11 +282,12 @@ impl Probe for Trailing {
         let req = s3raw::S3Request::new("PutObject", http::Method::PUT)
             .bucket(&cx.bucket)
             .key(&k)
-            .body(s3raw::Body::ChunkedTrailer {
+            .body(s3raw::Body::Chunked(s3raw::Chunked {
                 data: body,
-                trailer_name: "x-amz-checksum-crc32".into(),
-                trailer_value: crc.clone(),
-            });
+                chunk: 0,
+                signed: false,
+                trailer: Some(("x-amz-checksum-crc32".into(), crc.clone())),
+            }));
         cx.send("put", req).await;
         cx.head("head", &k, &[("x-amz-checksum-mode", "ENABLED")])
             .await;

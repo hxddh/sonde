@@ -11,7 +11,7 @@ use reqlog::Record;
 use serde::{Deserialize, Serialize};
 use sonde_core::Sonde;
 
-use crate::model::{ProbeMeta, Run, Verdict};
+use crate::model::{ProbeMeta, ProbeResult, Run, Verdict};
 use crate::phrase::{Phrase, en, ph, raw};
 use crate::runner::RunOptions;
 
@@ -257,17 +257,22 @@ pub async fn answer(
     let id = crate::runner::spawn(s, endpoint, opts);
     let v = s.jobs().wait(&id).await.map_err(|e| e.message)?;
     let run: Run = serde_json::from_value(v).map_err(|e| e.to_string())?;
-    Ok(verdicts(relies, &run, &crate::catalog()))
+    Ok(verdicts(relies, &run.results, &crate::catalog()))
+}
+
+/// `relies` where the probes could not be run at all: not one is checked.
+pub fn unasked(relies: &[Reliance]) -> Vec<Relied> {
+    verdicts(relies, &[], &crate::catalog())
 }
 
 /// Each reliance with its probe's result in `run` (one that did not run is
 /// skipped).
-fn verdicts(relies: &[Reliance], run: &Run, catalog: &[ProbeMeta]) -> Vec<Relied> {
+fn verdicts(relies: &[Reliance], results: &[ProbeResult], catalog: &[ProbeMeta]) -> Vec<Relied> {
     relies
         .iter()
         .map(|on| {
             let meta = catalog.iter().find(|m| m.id == on.probe);
-            let result = run.results.iter().find(|x| x.id == on.probe);
+            let result = results.iter().find(|x| x.id == on.probe);
             Relied {
                 on: on.clone(),
                 title: meta.map(|m| m.title.clone()).unwrap_or_default(),
@@ -280,15 +285,26 @@ fn verdicts(relies: &[Reliance], run: &Run, catalog: &[ProbeMeta]) -> Vec<Relied
         .collect()
 }
 
-/// Whether a program fits a store, by what it relies on: everything holds,
-/// it runs with caveats (a feature answered otherwise, or not checked), or
-/// it will not run as it is (a feature fails or is not there).
+/// What a replay asked of a store: the run's requests, those sent there and
+/// compared, and those answered otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Asked {
+    pub requests: usize,
+    pub compared: usize,
+    pub differ: usize,
+}
+
+/// Whether a program fits a store, by what was tried there: all of it
+/// holds, it runs with caveats (something answered otherwise, or a check
+/// that could not run), it will not run as it is (a feature fails or is not
+/// there), or nothing was tried that could tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Fits {
     Fits,
     Caveats,
     Breaks,
+    Untried,
 }
 
 /// The verdict on a store in a line, and the reasons for it: a reliance
@@ -340,16 +356,13 @@ fn unenforced(r: &Relied) -> bool {
     })
 }
 
-/// Whether the program fits `store`, by its [`Relied`]: none when it relies
-/// on nothing a probe checks. It will not run as it is when the store
-/// refuses what it sends or answers it otherwise (a condition ignored, a
-/// feature missing); a check the store does not make, an answer that differs
-/// in what the program does not read, or a probe that could not tell, are
-/// caveats.
-pub fn fit(relied: &[Relied], store: &str) -> Option<Fit> {
-    if relied.is_empty() {
-        return None;
-    }
+/// Whether the program fits `store`, by the requests replayed there and its
+/// [`Relied`]. It will not run as it is when the store refuses what it sends
+/// or answers it otherwise (a condition ignored, a feature missing); a check
+/// the store does not make, an answer that differs in what the program does
+/// not read, a replayed answer that differs, or a probe that could not tell,
+/// are caveats. The line says how much was tried: no more is held to be so.
+pub fn fit(relied: &[Relied], store: &str, asked: Asked) -> Fit {
     let rank = |r: &Relied| match r.verdict {
         Verdict::Fail if unenforced(r) => 1,
         Verdict::Fail | Verdict::Unsupported => 0,
@@ -363,14 +376,43 @@ pub fn fit(relied: &[Relied], store: &str) -> Option<Fit> {
         .collect();
     not.sort_by_key(|r| rank(r));
     let fits = match not.first().map(|r| rank(r)) {
-        None => Fits::Fits,
         Some(0) => Fits::Breaks,
-        Some(_) => Fits::Caveats,
+        // no answer to compare: checks alone do not say the program runs
+        _ if asked.compared == 0 => Fits::Untried,
+        None if asked.differ == 0 => Fits::Fits,
+        _ => Fits::Caveats,
     };
     let of = relied.len();
+    let held = relied.iter().filter(|r| r.verdict == Verdict::Pass).count();
     let line = match fits {
-        Fits::Fits => ph!("fit.fits", store = store),
-        Fits::Caveats => ph!("fit.caveats", store = store, n = not.len(), of = of),
+        Fits::Fits if of == 0 => ph!(
+            "fit.fits.requests",
+            store = store,
+            compared = asked.compared,
+            requests = asked.requests
+        ),
+        Fits::Fits => ph!(
+            "fit.fits",
+            store = store,
+            compared = asked.compared,
+            requests = asked.requests,
+            of = of
+        ),
+        Fits::Caveats => ph!(
+            "fit.caveats",
+            store = store,
+            differ = asked.differ,
+            compared = asked.compared,
+            held = held,
+            of = of
+        ),
+        Fits::Untried => ph!(
+            "fit.untried",
+            store = store,
+            requests = asked.requests,
+            held = held,
+            of = of
+        ),
         Fits::Breaks => ph!(
             "fit.breaks",
             store = store,
@@ -411,17 +453,23 @@ pub fn fit(relied: &[Relied], store: &str) -> Option<Fit> {
             }
         })
         .collect();
-    Some(Fit {
+    Fit {
         fit: fits,
         says: en(std::slice::from_ref(&line)),
         says_text: vec![line],
         reasons,
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ALIKE: Asked = Asked {
+        requests: 10,
+        compared: 9,
+        differ: 0,
+    };
 
     fn relied(probe: &str, verdict: Verdict) -> Relied {
         Relied {
@@ -442,8 +490,22 @@ mod tests {
 
     #[test]
     fn a_store_fits_breaks_or_has_caveats_by_the_worst_of_what_the_program_relies_on() {
-        assert_eq!(fit(&[], "r2"), None);
-        let all = fit(&[relied("range.bounds", Verdict::Pass)], "r2").unwrap();
+        // nothing was sent there: whatever the checks say, nothing is known
+        // of the program (45.0: "Fits: everything … holds there")
+        let none = fit(
+            &[relied("range.bounds", Verdict::Pass)],
+            "r2",
+            Asked::default(),
+        );
+        assert_eq!(none.fit, Fits::Untried);
+        assert!(none.says.starts_with("Not tried on r2"), "{}", none.says);
+        let bare = fit(&[], "r2", ALIKE);
+        assert_eq!(bare.fit, Fits::Fits);
+        assert!(bare.says.contains("9 of the run's 10"), "{}", bare.says);
+        // an answer that differs is a caveat, whatever the checks say
+        let differ = Asked { differ: 1, ..ALIKE };
+        assert_eq!(fit(&[], "r2", differ).fit, Fits::Caveats);
+        let all = fit(&[relied("range.bounds", Verdict::Pass)], "r2", ALIKE);
         assert_eq!((all.fit, all.reasons.len()), (Fits::Fits, 0));
         assert!(all.says.contains("r2"), "{}", all.says);
         let some = fit(
@@ -453,13 +515,13 @@ mod tests {
                 relied("range.multi", Verdict::Pass),
             ],
             "r2",
-        )
-        .unwrap();
+            ALIKE,
+        );
         assert_eq!(some.fit, Fits::Caveats);
         // the worst first: what differs, then what was not checked
         let ids: Vec<&str> = some.reasons.iter().map(|r| r.probe.as_str()).collect();
         assert_eq!(ids, ["list.start-after", "range.bounds"]);
-        assert!(some.says.contains("2 of the 3"), "{}", some.says);
+        assert!(some.says.contains("1 of 3 checks"), "{}", some.says);
         assert!(
             some.reasons[0].says.contains("answered 501"),
             "{}",
@@ -473,8 +535,8 @@ mod tests {
                 relied("range.bounds", Verdict::Differs),
             ],
             "gcs",
-        )
-        .unwrap();
+            ALIKE,
+        );
         assert_eq!(bad.fit, Fits::Breaks);
         assert!(bad.says.contains("2 of the 3"), "{}", bad.says);
         let says = |id: &str| &bad.reasons.iter().find(|r| r.probe == id).unwrap().says;
@@ -493,8 +555,8 @@ mod tests {
         let lax = fit(
             &[unverified, relied("range.bounds", Verdict::Pass)],
             "minio",
-        )
-        .unwrap();
+            ALIKE,
+        );
         assert_eq!(lax.fit, Fits::Caveats, "{}", lax.says);
         assert!(
             lax.reasons[0].says.contains("not verified"),

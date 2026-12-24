@@ -368,10 +368,18 @@ export interface Relied {
 /** Whether a program fits a store, by what it relies on: the verdict in a line, and each reliance that does not pass
  * (a replay's `fit`). */
 export interface StoreFit {
-  fit: "fits" | "caveats" | "breaks";
+  fit: "fits" | "caveats" | "breaks" | "untried";
   says: string;
   saysText?: CorePhrase[];
   reasons: { probe: string; verdict: Verdict; says: string; saysText?: CorePhrase[] }[];
+}
+
+/** What of a run a replay tried on its store, and what it did not (a replay's `tried`). */
+export interface Tried {
+  requests: number;
+  compared: number;
+  framing: { kind: string; requests: number; program: string; recorded: string; replayed: string; chunkBytes?: number; asProgram: boolean; says: string; saysText?: CorePhrase[] }[];
+  untried: { what: "requests" | "framing" | "headers" | "concurrency"; requests: number; says: string; saysText?: CorePhrase[] }[];
 }
 
 export interface AuditEntry {

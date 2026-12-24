@@ -44,6 +44,7 @@ pub mod tools;
 pub mod trend;
 pub mod trial;
 pub mod trial_plan;
+pub mod tried;
 pub mod typed;
 pub mod view;
 pub mod vitals;

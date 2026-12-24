@@ -22,10 +22,12 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use bytes::Bytes;
 use reqlog::Record;
-use s3raw::{Body, S3Client, S3Request, S3Response};
+use s3raw::checksum::Algorithm;
+use s3raw::{Body, Chunked, S3Client, S3Request, S3Response};
 use serde::Serialize;
 
 use crate::summary::is_miss;
+use crate::tried::Shape;
 
 /// How to replay.
 #[derive(Debug, Clone, Default)]
@@ -542,8 +544,9 @@ pub fn synthetic(n: u64, seed: &str) -> Bytes {
 }
 
 /// Request headers replay keeps: what changes the meaning of a request.
-/// Signatures, lengths, checksums of the original data and SDK chatter go.
-fn keep_header(name: &str) -> bool {
+/// Signatures, lengths and SDK chatter go; a checksum of the original data
+/// is reckoned again of what is sent ([`checksum_of`]).
+pub(crate) fn keep_header(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.starts_with("if-")
         || n.starts_with("x-amz-meta-")
@@ -568,17 +571,106 @@ fn keep_header(name: &str) -> bool {
                 | "x-amz-object-lock-retain-until-date"
                 | "x-amz-object-lock-legal-hold"
                 | "x-amz-write-offset-bytes"
+                | "x-amz-checksum-algorithm"
+                | "x-amz-checksum-type"
+                | "x-amz-checksum-mode"
         )
+}
+
+/// A part as the replay sent it.
+#[derive(Debug, Clone)]
+struct Part {
+    etag: String,
+    /// The checksum it was sent with: an upload begun with an algorithm is
+    /// completed by its parts' checksums.
+    checksum: Option<(Algorithm, String)>,
+}
+
+/// The checksum an upload carried, in a header or after its body.
+fn checksum_of(r: &Record) -> Option<Algorithm> {
+    if let Some(t) = r.request_headers().iter().find_map(|h| {
+        h.name
+            .eq_ignore_ascii_case("x-amz-trailer")
+            .then(|| {
+                h.value
+                    .split(',')
+                    .find_map(|n| Algorithm::from_header(n.trim()))
+            })
+            .flatten()
+    }) {
+        return Some(t);
+    }
+    r.request_headers()
+        .iter()
+        .find_map(|h| Algorithm::from_header(&h.name))
+}
+
+/// The checksum a request carries, as it is sent.
+fn checksum_sent(req: &S3Request) -> Option<(Algorithm, String)> {
+    let named = |(k, v): (&String, &String)| Some((Algorithm::from_header(k)?, v.clone()));
+    if let Body::Chunked(Chunked {
+        trailer: Some((k, v)),
+        ..
+    }) = &req.body
+    {
+        return named((k, v));
+    }
+    req.headers.iter().find_map(|(k, v)| named((k, v)))
+}
+
+/// An upload's payload, sent as the program framed it, with the checksum it
+/// sent: chunks of the size it cut them, signed again where it signed them.
+fn framed(mut req: S3Request, r: &Record, data: Bytes, signs: bool) -> S3Request {
+    let sum = checksum_of(r).map(|a| (a.header(), a.compute(&data)));
+    let chunk = r
+        .request_headers()
+        .iter()
+        .find(|h| h.name == reqlog::CHUNK_HEADER)
+        .and_then(|h| h.value.parse().ok())
+        // (one recorded before 46.0: what the AWS SDKs cut by)
+        .unwrap_or(64 << 10);
+    let chunked = |signed, trailer| {
+        Body::Chunked(Chunked {
+            data: data.clone(),
+            chunk,
+            signed,
+            trailer,
+        })
+    };
+    let how = Shape::of(r);
+    match (how, sum) {
+        (Shape::SignedChunks, sum) if signs => {
+            if let Some((k, v)) = sum {
+                req = req.header(&k, v);
+            }
+            req.body(chunked(true, None))
+        }
+        (Shape::SignedTrailer, Some(sum)) if signs => req.body(chunked(true, Some(sum))),
+        (Shape::UnsignedTrailer | Shape::SignedTrailer, Some(sum)) => {
+            req.body(chunked(false, Some(sum)))
+        }
+        (how, sum) => {
+            if let Some((k, v)) = sum {
+                req = req.header(&k, v);
+            }
+            req.body(match how {
+                Shape::Unsigned => Body::Unsigned(data),
+                _ => Body::Bytes(data),
+            })
+        }
+    }
 }
 
 #[derive(Default)]
 struct State {
+    /// Whether the store's requests are signed: without a key no chunk is.
+    signs: bool,
     /// original upload id → replay upload id
     uploads: HashMap<String, String>,
     /// uploads created in the replay, waiting for the original id to be seen
     pending: HashMap<(String, String), VecDeque<String>>,
     /// replay upload id → part number → ETag
-    parts: HashMap<String, BTreeMap<u32, String>>,
+    parts: HashMap<String, BTreeMap<u32, Part>>,
     /// original ETag → replay ETag
     etags: HashMap<String, String>,
     /// (bucket, original prefix) → the replay's next continuation token
@@ -732,10 +824,21 @@ impl State {
                 })
                 .unwrap_or_default();
             let mut xml = String::from("<CompleteMultipartUpload>");
-            for (n, etag) in &parts {
+            // (each part's checksum where the program said them)
+            let summed = r
+                .rare()
+                .request_body
+                .as_deref()
+                .is_some_and(|b| b.contains("<Checksum"));
+            for (n, part) in &parts {
                 if wanted.is_empty() || wanted.contains(n) {
+                    let sum = match &part.checksum {
+                        Some((a, v)) if summed => format!("<{0}>{v}</{0}>", a.element()),
+                        _ => String::new(),
+                    };
                     xml.push_str(&format!(
-                        "<Part><PartNumber>{n}</PartNumber><ETag>{etag}</ETag></Part>"
+                        "<Part><PartNumber>{n}</PartNumber><ETag>{}</ETag>{sum}</Part>",
+                        part.etag
                     ));
                 }
             }
@@ -751,11 +854,16 @@ impl State {
             // one on DeleteObjects and on several settings' documents
             let md5 = s3raw::checksum::Algorithm::Md5.compute(body.as_bytes());
             req = req.header("content-md5", md5).body(Body::from(body));
-        } else if let Some(n) = r.request_bytes.get().filter(|n| *n > 0) {
+        } else if let Some(n) = r
+            .request_bytes
+            .get()
+            // (an empty upload has a framing too)
+            .filter(|n| *n > 0 || crate::tried::uploads(r))
+        {
             if n > 1 << 30 {
                 return Err("a body over 1 GiB".into());
             }
-            req = req.body(Body::Bytes(synthetic(n, &seed)));
+            req = framed(req, r, synthetic(n, &seed), self.signs);
         }
         Ok(req)
     }
@@ -785,7 +893,9 @@ impl State {
                 let etag = etag_of(&resp.headers)
                     .or_else(|| tags(&resp.text(), "ETag").first().map(|s| s.to_string()));
                 if let (Some(u), Some(n), Some(e)) = (upload, n, etag) {
-                    self.parts.entry(u).or_default().insert(n, e);
+                    let checksum = checksum_sent(req);
+                    let part = Part { etag: e, checksum };
+                    self.parts.entry(u).or_default().insert(n, part);
                 }
             }
             "ListObjectsV2" => {
@@ -881,6 +991,7 @@ pub async fn replay_seeded(
     sorted.sort_by_key(|r| (r.time, r.id));
     let mut state = State {
         etags,
+        signs: matches!(client.credentials().await, Ok(Some(_))),
         ..State::default()
     };
     let mut out = Vec::with_capacity(sorted.len());
@@ -1181,6 +1292,8 @@ pub struct ReplayRun {
     pub path: std::path::PathBuf,
     pub plan: Plan,
     pub comparison: Comparison,
+    /// What of the run it tried there, and what it did not.
+    pub tried: crate::tried::Tried,
     /// Objects deleted afterwards (under the prefix).
     pub removed: usize,
     /// Versions and delete markers deleted with them, where the bucket
@@ -1438,10 +1551,16 @@ pub async fn replay_to_file(
     }
     let replayed = crate::run::RunFile::open(out)?;
     let comparison = compare(&original.records, &replayed.records, &done);
+    let tried = crate::tried::tried(&original.records, &replayed.records, &comparison);
+    // kept with the replay: read back, its run may be read lean, and the
+    // reasons a request was left out are known now alone
+    let kept = serde_json::to_value(&tried).unwrap_or_default();
+    crate::index::set(out, crate::index::Change::Tried(kept));
     Ok(ReplayRun {
         path: out.to_path_buf(),
         plan,
         comparison,
+        tried,
         removed,
         removed_versions,
         remaining: left_objects + left_versions + left_markers,
@@ -1693,6 +1812,66 @@ mod tests {
             state.build(&page(Some("t1")), &opts).unwrap_err(),
             "asks for a further page of a listing that had ended on this store"
         );
+    }
+
+    /// 45.0 sent every body whole and dropped its checksum: a store that
+    /// takes no signed chunks was said to answer the program alike.
+    #[test]
+    fn an_upload_is_sent_framed_as_the_program_framed_it() {
+        let build = |headers: &[(&str, &str)], signs| {
+            let mut r = Record {
+                method: "PUT".into(),
+                kind: "PutObject".into(),
+                bucket: Some("b".into()),
+                key: Some("k".into()),
+                request_bytes: Some(20_000).into(),
+                ..Default::default()
+            };
+            r.lists_mut().request_headers = headers
+                .iter()
+                .map(|(k, v)| reqlog::Header::new(k, v))
+                .collect();
+            let mut state = State {
+                signs,
+                ..State::default()
+            };
+            let opts = ReplayOptions::default();
+            state.build(&r, &opts).unwrap()
+        };
+        let sha = "x-amz-content-sha256";
+        let crc = Algorithm::Crc32.compute(&synthetic(20_000, "b/k"));
+        let signed = [
+            (sha, "STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+            (reqlog::CHUNK_HEADER, "8192"),
+        ];
+        let Body::Chunked(c) = build(&signed, true).body else {
+            panic!("not chunked")
+        };
+        assert_eq!((c.chunk, c.signed, c.trailer), (8192, true, None));
+        // an endpoint with no key signs nothing
+        assert!(matches!(build(&signed, false).body, Body::Bytes(_)));
+        let trailed = [
+            (sha, "STREAMING-UNSIGNED-PAYLOAD-TRAILER"),
+            ("x-amz-trailer", "x-amz-checksum-crc32"),
+        ];
+        let Body::Chunked(c) = build(&trailed, true).body else {
+            panic!("not chunked")
+        };
+        assert!(!c.signed);
+        assert_eq!(
+            c.trailer,
+            Some(("x-amz-checksum-crc32".into(), crc.clone()))
+        );
+        // the checksum of what is sent, not of what was
+        let whole = build(&[(sha, "abc"), ("x-amz-checksum-crc32", "AAAA")], true);
+        assert!(matches!(whole.body, Body::Bytes(_)));
+        assert!(
+            whole
+                .headers
+                .contains(&("x-amz-checksum-crc32".into(), crc))
+        );
+        let unsigned = build(&[(sha, "UNSIGNED-PAYLOAD")], true);
+        assert!(matches!(unsigned.body, Body::Unsigned(_)));
     }
 
     #[test]

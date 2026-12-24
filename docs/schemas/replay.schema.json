@@ -54,6 +54,9 @@
       "items": {
         "$ref": "#/$defs/cost"
       }
+    },
+    "tried": {
+      "$ref": "#/$defs/tried"
     }
   },
   "required": [
@@ -68,7 +71,9 @@
     "remainingMarkers",
     "unabortedUploads",
     "relies",
-    "cost"
+    "cost",
+    "tried",
+    "fit"
   ],
   "$defs": {
     "comparison": {
@@ -165,16 +170,17 @@
     },
     "fit": {
       "type": "object",
-      "description": "Whether the program fits the store, by what it relies on (absent when it relies on nothing a probe checks): a verdict line and the reasons for it.",
+      "description": "Whether the program fits the store, by what was tried there (`tried`, `relies`): a verdict line and the reasons for it.",
       "properties": {
         "fit": {
           "type": "string",
           "enum": [
             "fits",
             "caveats",
-            "breaks"
+            "breaks",
+            "untried"
           ],
-          "description": "fits: everything holds; caveats: a feature is answered otherwise or was not checked; breaks: a feature fails or is not supported (it will not run as it is)."
+          "description": "fits: all that was tried holds; caveats: a request or a feature is answered otherwise, or a check could not run; breaks: a feature fails or is not supported (it will not run as it is); untried: no request could be compared."
         },
         "says": {
           "type": "string",
@@ -356,6 +362,134 @@
         "title",
         "verdict",
         "summary"
+      ]
+    },
+    "tried": {
+      "type": "object",
+      "description": "What of the run was tried on the store, and what was not: the fit says no more than this.",
+      "properties": {
+        "requests": {
+          "type": "integer",
+          "description": "The run's requests."
+        },
+        "compared": {
+          "type": "integer",
+          "description": "Those sent there, their answers compared."
+        },
+        "framing": {
+          "type": "array",
+          "description": "How the uploads' bodies were framed: by the program, to the recording's store, and here.",
+          "items": {
+            "$ref": "#/$defs/framed"
+          }
+        },
+        "untried": {
+          "type": "array",
+          "description": "What of the program's was not tried there, and why.",
+          "items": {
+            "$ref": "#/$defs/untried"
+          }
+        }
+      },
+      "required": [
+        "requests",
+        "compared",
+        "framing",
+        "untried"
+      ]
+    },
+    "framed": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "requests": {
+          "type": "integer"
+        },
+        "program": {
+          "$ref": "#/$defs/shape",
+          "description": "As the program sent them."
+        },
+        "recorded": {
+          "$ref": "#/$defs/shape",
+          "description": "As the recording's store was sent them (sonde cannot sign a program's chunks again)."
+        },
+        "replayed": {
+          "$ref": "#/$defs/shape",
+          "description": "As this store was sent them."
+        },
+        "chunkBytes": {
+          "type": "integer",
+          "description": "The payload a chunk held, 0 for one chunk of all of it; absent when not chunked, or recorded before 46.0."
+        },
+        "asProgram": {
+          "type": "boolean",
+          "description": "Whether this store was asked as the program asks."
+        },
+        "says": {
+          "type": "string"
+        },
+        "saysText": {
+          "type": "array",
+          "description": "Display text, not stable.",
+          "items": {
+            "$ref": "#/$defs/phrase"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "requests",
+        "program",
+        "recorded",
+        "replayed",
+        "asProgram",
+        "says"
+      ]
+    },
+    "shape": {
+      "type": "string",
+      "enum": [
+        "whole",
+        "unsigned",
+        "signedChunks",
+        "signedTrailer",
+        "unsignedTrailer",
+        "unknown"
+      ],
+      "description": "whole: its hash signed; unsigned: UNSIGNED-PAYLOAD; signedChunks, signedTrailer, unsignedTrailer: aws-chunked; unknown: not recorded."
+    },
+    "untried": {
+      "type": "object",
+      "properties": {
+        "what": {
+          "type": "string",
+          "enum": [
+            "requests",
+            "framing",
+            "headers",
+            "concurrency"
+          ]
+        },
+        "requests": {
+          "type": "integer"
+        },
+        "says": {
+          "type": "string"
+        },
+        "saysText": {
+          "type": "array",
+          "description": "Display text, not stable.",
+          "items": {
+            "$ref": "#/$defs/phrase"
+          }
+        }
+      },
+      "required": [
+        "what",
+        "requests",
+        "says"
       ]
     }
   }

@@ -303,7 +303,7 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
   expect(app.shows("text:/^What curl relies on, and how .* answers$/")).toBe(true);
   // and whether it fits that store, in a line
   await app.waitFor("id:compare-fit");
-  expect(app.shows("text:/^(Fits|Runs on|Won't run as it is on) .+/")).toBe(true);
+  expect(app.shows("text:/^(What was tried holds on|Runs on) .+/")).toBe(true);
   expect(app.shows("text:/^Request cost: \\S+ USD.* on .+ → \\S+ USD/")).toBe(true);
   // one view: the answers, before and after, and the transcripts on demand
   await app.waitFor("id:run-change", { timeout: 10000 });
