@@ -3197,8 +3197,9 @@ impl Runs {
             let run = |path: &str, against: Option<&sonde_analysis::profile::Run>| {
                 let s = open_run(path)?;
                 let prices = crate::state::request_prices_for(&s.header.endpoint);
-                let mut run =
-                    sonde_analysis::profile::Run::analysed(&s.header, &s.records, &prices);
+                let mut run = sonde_analysis::profile::Run::analysed(
+                    &s.header, &s.records, &s.vitals, &prices,
+                );
                 if let Some(a) = against {
                     run.measure(&s.records, a);
                 }

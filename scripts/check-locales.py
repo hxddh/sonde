@@ -48,7 +48,7 @@ for f in sorted(root.glob("*.json")):
 # value in the template can be. A new member is added here with its words.
 FAMILIES = {
     "audit.action.": "abortUploads deleteVersions restoreObject deleteObjects putLifecycle runProbes",
-    "board.": "traffic latency errors where",
+    "board.": "whole traffic latency errors where",
     "byGroup.": "prefix size caller key",
     "costBy.": "write list read free",
     "endpoints.failed.": "credentials unreachable keysRefused other",
@@ -66,6 +66,9 @@ FAMILIES = {
     "scenario.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list slow s3-limits crash two-copies",
     "scenario.about.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list slow s3-limits crash two-copies",
     "settings.path.": "config exports downloads audit",
+    "state.": "starting loading computing store threads sleeping children network waiting ending unknown",
+    "family.": "around computing store waiting",
+    "paths.by.": "time requests bytes cost",
     "spent.": "program firstByte transfer throttled failed unsplit",
     "split.by.": "kind prefix size caller key",
     "trial.": "survived degraded broke untested refused unclear",

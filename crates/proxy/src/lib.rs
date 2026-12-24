@@ -603,6 +603,9 @@ pub struct ProxyConfig {
     pub made: Arc<Made>,
     /// The write its program is to be ended at (a trial's).
     pub crash: Option<Arc<crash::Crash>>,
+    /// Each request held this long before it is sent on: a store in memory
+    /// answering as far away as one in a region.
+    pub latency: Option<std::time::Duration>,
 }
 
 /// A fresh client key and secret: the key names the proxy, the secret is 32
@@ -637,6 +640,7 @@ impl Default for ProxyConfig {
             tls: None,
             made: Arc::default(),
             crash: None,
+            latency: None,
         }
     }
 }
@@ -1424,6 +1428,8 @@ fn constant_eq(a: &[u8], b: &[u8]) -> bool {
 const DROP_REQUEST: &[&str] = &[
     // where in the program a request came from: sonde's to read, not the store's
     callers::CALLER_HEADER,
+    callers::PATH_HEADER,
+    callers::PID_HEADER,
     // sonde's own name for a control body: one a program sends is not it
     fault::BODY_HASH_HEADER,
     "host",
@@ -2193,6 +2199,10 @@ async fn handle(
             take_in(&parts.headers, body, idle).await;
         }
         return Ok(refuse(&shared, record, msg));
+    }
+
+    if let Some(d) = shared.cfg.latency {
+        tokio::time::sleep(d).await;
     }
 
     // a trial's faults: answered here, delayed, or sent on with the answer

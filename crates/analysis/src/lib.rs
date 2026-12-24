@@ -47,4 +47,5 @@ pub mod trial_plan;
 pub mod typed;
 pub mod view;
 pub mod vitals;
+pub mod whole;
 pub mod why;

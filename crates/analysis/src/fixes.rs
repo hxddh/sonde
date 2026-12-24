@@ -4,6 +4,7 @@
 //! comes first where its requests are an engine's ([`crate::engines`]).
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use reqlog::Record;
 use serde::Serialize;
@@ -1250,6 +1251,27 @@ pub struct WhatIf {
     /// its chains cannot be told.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub simulated: Option<crate::depth::Range>,
+    /// The program's own work beside those requests, which goes with them
+    /// ([`add_work`], 45.0): in `simulated`'s most.
+    #[serde(skip_serializing_if = "is_zero_ms")]
+    pub work_ms: f64,
+}
+
+impl WhatIf {
+    /// Counts what its diagnoses' requests took of the program's own.
+    pub(crate) fn add_work(&mut self, diagnoses: &[Diagnosis], wall_ms: f64) {
+        let ms: f64 = diagnoses.iter().map(|d| d.work_ms).sum();
+        if ms > 0.0
+            && let Some((was, now)) = self.waiting_ms
+        {
+            let waits = was - now;
+            let s = self
+                .simulated
+                .unwrap_or(crate::depth::Range::ms(waits, waits));
+            self.work_ms = ms;
+            self.simulated = Some(crate::depth::Range::ms(s.low, (s.high + ms).min(wall_ms)));
+        }
+    }
 }
 
 /// A run's requests as its findings are weighed against them, worked out
@@ -1506,6 +1528,10 @@ pub struct Diagnosis {
     /// said, 0 too (37.0: left out at 0, and an agent's `d["savesCost"]`
     /// failed).
     pub saves_ms: f64,
+    /// Of `saves_ms`, the program's own work that goes with its requests
+    /// ([`add_work`], 45.0); the rest is waiting for the store.
+    #[serde(skip_serializing_if = "is_zero_ms")]
+    pub work_ms: f64,
     pub saves_cost: f64,
     pub saves_requests: usize,
     /// What they rest on: the run's requests counted, its waiting
@@ -1530,6 +1556,10 @@ pub struct Diagnosis {
     /// once, and the time that saves on its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at_once: Option<AtOnce>,
+}
+
+fn is_zero_ms(v: &f64) -> bool {
+    *v == 0.0
 }
 
 /// Requests sent at once that went one after another ([`Diagnosis::at_once`]):
@@ -1771,6 +1801,7 @@ pub fn diagnose(
                 serial,
                 moot: serial.is_some() && !at_once_left,
                 saves_ms: ms,
+                work_ms: 0.0,
                 saves_cost: cost,
                 saves_requests: requests,
                 basis: (ms > 0.0 || cost > 0.0 || requests > 0).then_some(crate::depth::DERIVED),
@@ -1877,6 +1908,122 @@ pub fn diagnose(
     let out = in_order(out, findings);
     share_out(&out, findings);
     out
+}
+
+/// Adds to each diagnosis's saving the program's own work that goes with
+/// its requests (45.0): what its packages computed at the lines that sent
+/// them ([`crate::why::work`]), by the part of those lines' requests it
+/// takes away. It was a tenth of what a change saved without it: a small
+/// request is signed, sent and read in more time than a near store takes.
+pub(crate) fn add_work(
+    diagnoses: &mut [Diagnosis],
+    findings: &mut [Observation],
+    r: &Reckoning,
+    work: &HashMap<String, f64>,
+    month: Option<&crate::month::Month>,
+) {
+    if work.is_empty() || !r.timed {
+        return;
+    }
+    let line =
+        |i: usize| sonde_proxy::callers::caller(&r.records[i]).filter(|c| work.contains_key(c));
+    let mut sent: HashMap<String, usize> = HashMap::new();
+    for l in (0..r.records.len()).filter_map(line) {
+        *sent.entry(l).or_default() += 1;
+    }
+    let mut taken: HashSet<usize> = HashSet::new();
+    for d in diagnoses.iter_mut() {
+        let of = || {
+            d.findings
+                .iter()
+                .filter_map(|&i| findings.get(i))
+                .filter(|o| saves_time(o))
+        };
+        let kept: HashSet<u64> = of().flat_map(|o| o.kept_ids.iter().copied()).collect();
+        let gone: Vec<usize> = of()
+            .flat_map(|o| &o.saved_ids)
+            .filter(|id| !kept.contains(id))
+            .filter_map(|id| r.by_id.place(id))
+            .filter(|i| taken.insert(*i))
+            .collect();
+        // small files packed into one are read as one: this run's own reads
+        // of those that would not be there
+        let packed: HashSet<(&str, &str)> = of()
+            .filter(|o| o.phrases.first().is_some_and(|p| p.key == "obs.small"))
+            .flat_map(|o| &o.saved_ids)
+            .filter_map(|id| r.by_id.place(id))
+            .filter_map(|i| {
+                Some((
+                    r.records[i].bucket.as_deref()?,
+                    r.records[i].key.as_deref()?,
+                ))
+            })
+            .collect();
+        let read: Vec<usize> = (0..if packed.is_empty() {
+            0
+        } else {
+            r.records.len()
+        })
+            .filter(|&i| {
+                let x = &r.records[i];
+                matches!(x.kind.as_str(), "GetObject" | "HeadObject")
+                    && x.bucket
+                        .as_deref()
+                        .zip(x.key.as_deref())
+                        .is_some_and(|k| packed.contains(&k))
+            })
+            .filter(|i| taken.insert(*i))
+            .collect();
+        let read_ms = waited(&read, r);
+        let mut by: HashMap<String, usize> = HashMap::new();
+        for l in gone.into_iter().chain(read).filter_map(line) {
+            *by.entry(l).or_default() += 1;
+        }
+        let ms: f64 = by
+            .iter()
+            .map(|(l, n)| work[l] * *n as f64 / sent[l].max(1) as f64)
+            .sum::<f64>()
+            + read_ms;
+        if ms < 0.1 {
+            continue;
+        }
+        let waits = d
+            .simulated
+            .unwrap_or(crate::depth::Range::ms(d.saves_ms, d.saves_ms));
+        d.work_ms = (ms * 10.0).round() / 10.0;
+        d.saves_ms = (((d.saves_ms + ms).min(r.wall_ms)) * 10.0).round() / 10.0;
+        d.simulated = Some(crate::depth::Range::ms(
+            waits.low,
+            (waits.high + ms).min(r.wall_ms),
+        ));
+        if let Some(&head) = d.findings.first() {
+            let after = d.saving.iter().any(|p| p.key == "obs.savesAfter");
+            d.saving = saving_of(d, &findings[head], r, month, r.records.len());
+            if after && !d.saving.is_empty() {
+                d.saving.push(crate::phrase::p("obs.savesAfter", &[]));
+            }
+            d.saving_text = crate::phrase::en(&d.saving);
+        }
+    }
+    share_out(diagnoses, findings);
+}
+
+/// How long at least one of these requests was out, in ms.
+fn waited(of: &[usize], r: &Reckoning) -> f64 {
+    let mut spans: Vec<(i64, i64)> = of
+        .iter()
+        .map(|&i| {
+            let at = r.records[i].time.timestamp_micros();
+            (at, at + (r.records[i].latency_ms * 1000.0) as i64)
+        })
+        .collect();
+    spans.sort_unstable();
+    let (mut us, mut end) = (0, i64::MIN);
+    for (a, b) in spans {
+        us += (b - a.max(end)).max(0);
+        end = end.max(b);
+    }
+    us as f64 / 1000.0
 }
 
 /// Shares each diagnosis's saving (`saves_ms` and its replayed range, said
@@ -2259,6 +2406,7 @@ fn what_if_of(r: &Reckoning, findings: &[&Observation], of: usize) -> Option<Wha
         .map(|(low, high)| crate::depth::Range::ms(low, high));
     Some(WhatIf {
         simulated,
+        work_ms: 0.0,
         basis: crate::depth::DERIVED,
         requests: (records.len(), left().count()),
         bytes_out: (

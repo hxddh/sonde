@@ -1176,12 +1176,11 @@ fn a_flag_that_would_do_nothing_is_a_usage_error() {
         &["share", "--serve"],
         &["import", "s3://b/p", "--follow"],
         &["runs", "prune", "--keep", "1", "--confirm", "1"],
-        // nor what 29.0 took out: sonde's own pace, a request printed as it
+        // nor what 29.0 took out: sonde's own pace, a cached scan, the link a
         // happens (`show --requests` lists them), a cached scan, the link a
         // comment ends with (SONDE_REPORT_URL)
         &["--rate", "5", "runs"],
         &["--concurrency", "2", "runs"],
-        &["run", "--demo", "--live"],
         &["bucket", "size", "-b", "b", "--cached"],
         &["bucket", "size", "-b", "b", "--no-multipart"],
         &["check", "--max-requests", "1", "--report-url", "https://x"],

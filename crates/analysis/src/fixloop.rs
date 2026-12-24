@@ -2128,7 +2128,12 @@ pub fn since_last(
         .unwrap_or_default();
     let before = previous.as_ref().and_then(|p| {
         let s = crate::run::RunFile::open_lean(p).ok()?;
-        let mut run = Run::analysed(&s.header, &s.records, &prices(&s.header.endpoint));
+        let mut run = Run::analysed(
+            &s.header,
+            &s.records,
+            &s.vitals,
+            &prices(&s.header.endpoint),
+        );
         run.take_kept_names(&kept);
         let other = crate::program::key_of(&s.header);
         Some((

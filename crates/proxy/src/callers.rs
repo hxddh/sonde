@@ -20,6 +20,30 @@ pub const CALLER_HEADER: &str = "x-sonde-caller";
 pub const CALLER_BY_HEADER: &str = "x-sonde-caller-by";
 pub const LOOKED: &str = "looked";
 
+/// Every frame of the program's own that led to a request, innermost first
+/// ([`FRAMES`]): sent only where it says more than [`CALLER_HEADER`] does.
+pub const PATH_HEADER: &str = "x-sonde-path";
+/// The process of the program's that sent it.
+pub const PID_HEADER: &str = "x-sonde-pid";
+
+/// The frames that led to `r`, innermost first: its whole path, else what
+/// its caller says of it.
+pub fn path(r: &Record) -> Vec<String> {
+    match header(r, PATH_HEADER) {
+        Some(v) => unescape(v)
+            .split(FRAMES)
+            .map(|f| f.trim().to_string())
+            .filter(|f| !f.is_empty())
+            .collect(),
+        None => frames(r),
+    }
+}
+
+/// The process that sent `r`, when it said.
+pub fn pid(r: &Record) -> Option<u32> {
+    header(r, PID_HEADER)?.parse().ok()
+}
+
 /// Whether `r`'s place in the code is where the program was seen to be as
 /// it was sent, not what its client said.
 pub fn looked(r: &Record) -> bool {
@@ -109,7 +133,7 @@ pub fn edit_place(r: &Record) -> Option<String> {
 
 /// A header is ASCII: the hook writes other characters of a path or a
 /// function name as `\uXXXX` (or `\xXX`, `\UXXXXXXXX`); they read as written.
-fn unescape(v: &str) -> String {
+pub fn unescape(v: &str) -> String {
     let mut out = String::with_capacity(v.len());
     let mut rest = v;
     while let Some(i) = rest.find('\\') {

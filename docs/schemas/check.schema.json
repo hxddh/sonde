@@ -475,7 +475,11 @@
           "description": "The retry mode the program's SDK says in its user agent (`cfg/retry-mode#standard`), lower case: `standard`, `adaptive`, `legacy`. Absent when it does not say (38.0)."
         },
         "retriesStopped": {
-          "enum": ["off", "quota", "attempts"],
+          "enum": [
+            "off",
+            "quota",
+            "attempts"
+          ],
           "description": "Why failed requests stopped being sent again, where the requests tell it: `off` (none was), `quota` (the first were and, partway through, nearly none after: an SDK's retry quota ran out), `attempts` (each given up after the same number of attempts). Absent otherwise (38.0)."
         },
         "retryAfterMs": {
@@ -548,11 +552,20 @@
                     "type": "object",
                     "description": "The write the program was killed after (`crash`).",
                     "properties": {
-                      "kind": { "type": "string" },
-                      "key": { "type": "string" },
-                      "caller": { "type": "string" }
+                      "kind": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "caller": {
+                        "type": "string"
+                      }
                     },
-                    "required": ["kind", "key"]
+                    "required": [
+                      "kind",
+                      "key"
+                    ]
                   },
                   "write": {
                     "type": "integer",
@@ -578,11 +591,20 @@
                     "type": "object",
                     "description": "The write that left it, when it is there.",
                     "properties": {
-                      "kind": { "type": "string" },
-                      "key": { "type": "string" },
-                      "caller": { "type": "string" }
+                      "kind": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "caller": {
+                        "type": "string"
+                      }
                     },
-                    "required": ["kind", "key"]
+                    "required": [
+                      "kind",
+                      "key"
+                    ]
                   },
                   "exit": {
                     "type": "integer",
@@ -593,11 +615,22 @@
                     "description": "Present (true) when it had not ended after ten times the clean run's time (60 s at least), and sonde ended it."
                   }
                 },
-                "required": ["missing", "different", "extra"]
+                "required": [
+                  "missing",
+                  "different",
+                  "extra"
+                ]
               }
             }
           },
-          "required": ["tried", "writes", "objects", "varying", "untold", "wrong"]
+          "required": [
+            "tried",
+            "writes",
+            "objects",
+            "varying",
+            "untold",
+            "wrong"
+          ]
         },
         "run": {
           "type": "string",

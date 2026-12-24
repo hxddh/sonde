@@ -90,6 +90,8 @@ pub(super) struct Of<'a> {
     pub(super) made: Option<Arc<sonde_proxy::Made>>,
     /// A trial follows (or this is one of its runs): no-delete by default.
     pub(super) trying: bool,
+    /// Each request held so long (`--latency`).
+    pub(super) latency_ms: Option<f64>,
 }
 
 impl Recording {
@@ -174,6 +176,7 @@ pub(super) async fn start_under(
         });
     }
     header.tls = r.tls;
+    header.latency_ms = of.latency_ms;
     header.policy = Some(policy.name().into());
     // a run recorded again starts with no verdict of its last recording
     if under.is_none() {
@@ -238,6 +241,9 @@ pub(super) async fn start_under(
             tls,
             made,
             crash: under.and_then(|u| u.crash.clone()),
+            latency: of
+                .latency_ms
+                .map(|ms| std::time::Duration::from_secs_f64(ms / 1000.0)),
             ..Default::default()
         },
     )
@@ -528,6 +534,9 @@ pub(super) fn kinds_table(
 /// out; with `--path-style` and `--ca-file FILE` when it was reached so),
 /// else `-e NAME`. None for a run of no endpoint (an import).
 pub(super) fn store_args(h: &RunHeader) -> Option<String> {
+    if let Some(ms) = h.latency_ms {
+        return Some(format!("-e {} --latency {ms}", h.endpoint));
+    }
     match h.endpoint.as_str() {
         "" => None,
         // where the AWS default chain went, nothing configured: its URL,
@@ -831,7 +840,7 @@ pub(super) fn print_summary_of(
         say(paint(&w.line(a.month.as_ref()), "32", color));
         if let Some(line) = super::fixloop::replayed(
             w.simulated.as_ref(),
-            w.waiting_ms.map(|(was, now)| was - now),
+            w.waiting_ms.map(|(was, now)| was - now + w.work_ms),
             a,
         ) {
             say(paint(&format!("  {line}"), "2", color));
@@ -940,7 +949,9 @@ pub(super) fn print_summary_of(
 /// the run at a store's distance.
 fn why_lines(a: &Analysis) -> Vec<String> {
     let mut out = Vec::new();
-    if let Some(o) = &a.why.own {
+    if let Some(w) = &a.why.whole {
+        out.extend(super::whole::lines(w, std::io::stdout().is_terminal()));
+    } else if let Some(o) = &a.why.own {
         let mut line = o.text.clone();
         let mut lines: Vec<_> = a.why.lines.iter().collect();
         lines.sort_by(|x, y| y.own_ms.total_cmp(&x.own_ms));
@@ -954,6 +965,9 @@ fn why_lines(a: &Analysis) -> Vec<String> {
             line.push_str(&format!(" · at {}", at.join(", ")));
         }
         out.push(line);
+    }
+    if let Some(p) = a.why.paths.as_ref().filter(|p| p.phrases.len() > 1) {
+        out.push(p.text.clone());
     }
     if let Some(s) = &a.why.at_store {
         out.push(format!("{} (modelled)", s.text));

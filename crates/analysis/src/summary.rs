@@ -103,11 +103,12 @@ fn is_zero_ms(v: &f64) -> bool {
 }
 
 /// Whether a run's times say little: the built-in demo store's, in sonde's
-/// own process (`run --demo` says they are not meaningful). Its findings of
+/// own process (`run --demo` says they are not meaningful), but not where
+/// each answer was held as long as a region's (`--latency`). Its findings of
 /// time alone are no warnings, and its plan is not ranked by time
 /// ([`crate::fixes::Reckoning::on`]).
 pub fn indicative(header: &crate::run::RunHeader) -> bool {
-    header.endpoint == "demo"
+    header.endpoint == "demo" && header.latency_ms.is_none()
 }
 
 /// What a run's time account and what limits it ([`crate::depth::limit`])

@@ -87,11 +87,285 @@
         "text",
         "phrases"
       ]
+    },
+    "whole": {
+      "type": "object",
+      "description": "`--by state` (45.0): as `show`'s `why.whole` with `--all`, in place of `split`.",
+      "properties": {
+        "fromMs": {
+          "type": "number",
+          "description": "The program's start, from its first request: under 0."
+        },
+        "ms": {
+          "type": "number",
+          "description": "From its start to its exit."
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "starting",
+                  "loading",
+                  "computing",
+                  "store",
+                  "threads",
+                  "sleeping",
+                  "children",
+                  "network",
+                  "waiting",
+                  "ending",
+                  "unknown"
+                ],
+                "description": "`starting` (the interpreter, before the program's first line), `loading` its modules, `computing`, waiting for the `store` (a request in flight), for `threads` (a lock, a join, an event), `sleeping`, for its `children`, for the `network` past the store, `waiting` (not computing, for what is not known), `ending` (after its last line), `unknown` (not looked at)."
+              },
+              "ms": {
+                "type": "number"
+              },
+              "share": {
+                "type": "number",
+                "description": "Of the whole, 0 to 1."
+              },
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "place": {
+                      "type": "string",
+                      "description": "`file:line function`."
+                    },
+                    "ms": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "place",
+                    "ms"
+                  ]
+                },
+                "description": "The program's lines it was at the longest, where its hook said (Python)."
+              }
+            },
+            "required": [
+              "state",
+              "ms",
+              "share"
+            ]
+          },
+          "description": "They add up to `ms`; the longest first."
+        },
+        "strip": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "With `--all`: what most of each slice went to, as places in the whole's `states`; the slices are the timeline's."
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "With `--all`: the states by their place."
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pid": {
+                "type": "integer"
+              },
+              "fromMs": {
+                "type": "number"
+              },
+              "toMs": {
+                "type": "number"
+              },
+              "requests": {
+                "type": "integer"
+              },
+              "computingMs": {
+                "type": "number"
+              },
+              "storeMs": {
+                "type": "number"
+              },
+              "strip": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "description": "With `--all`: what most of each slice went to, as places in the whole's `states`; the slices are the timeline's."
+              }
+            },
+            "required": [
+              "pid",
+              "fromMs",
+              "toMs",
+              "requests",
+              "computingMs",
+              "storeMs"
+            ]
+          },
+          "description": "Of a program of more than one process, each looked at from inside (Python)."
+        },
+        "moreProcesses": {
+          "type": "integer",
+          "description": "Processes past those listed."
+        },
+        "quiet": {
+          "type": "object",
+          "description": "Its longest stretch with nothing done: not computing, no request in flight.",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "starting",
+                "loading",
+                "computing",
+                "store",
+                "threads",
+                "sleeping",
+                "children",
+                "network",
+                "waiting",
+                "ending",
+                "unknown"
+              ],
+              "description": "`starting` (the interpreter, before the program's first line), `loading` its modules, `computing`, waiting for the `store` (a request in flight), for `threads` (a lock, a join, an event), `sleeping`, for its `children`, for the `network` past the store, `waiting` (not computing, for what is not known), `ending` (after its last line), `unknown` (not looked at)."
+            },
+            "fromMs": {
+              "type": "number"
+            },
+            "ms": {
+              "type": "number"
+            },
+            "place": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "description": "Display text, not stable."
+            }
+          },
+          "required": [
+            "state",
+            "fromMs",
+            "ms",
+            "text"
+          ]
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "fromMs",
+        "ms",
+        "parts",
+        "basis",
+        "text"
+      ]
+    },
+    "paths": {
+      "type": "object",
+      "description": "`--by path` (45.0): as `show`'s `why.paths` with `--all`, in place of `split`.",
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "place": {
+                "type": "string",
+                "description": "`file:line function`."
+              },
+              "parent": {
+                "type": "integer",
+                "description": "Its caller's place in `nodes`; -1: where the program begins."
+              },
+              "requests": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "bytes": {
+                "type": "integer",
+                "description": "Sent and received."
+              },
+              "cost": {
+                "type": "number"
+              },
+              "storeMs": {
+                "type": "number",
+                "description": "Its requests' part of the time one was in flight."
+              },
+              "ownMs": {
+                "type": "number",
+                "description": "The program's own time there, with none in flight."
+              }
+            },
+            "required": [
+              "place",
+              "parent",
+              "requests",
+              "failed",
+              "bytes",
+              "cost",
+              "storeMs",
+              "ownMs"
+            ]
+          },
+          "description": "Each after its caller; its figures are its own and those of all it led to. The 12 that took the longest, with `--all` 200."
+        },
+        "unnamed": {
+          "type": "integer",
+          "description": "Requests whose caller nothing said."
+        },
+        "more": {
+          "type": "integer",
+          "description": "The nodes left out."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "nodes",
+        "unnamed",
+        "basis",
+        "text"
+      ]
     }
   },
   "required": [
-    "run",
-    "split"
+    "run"
   ],
   "$defs": {
     "row": {
@@ -116,15 +390,24 @@
           "type": "number"
         },
         "p50Ms": {
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "description": "Null when the run's requests are not timed (a CloudTrail file's)."
         },
         "p95Ms": {
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "description": "Null when the run's requests are not timed (a CloudTrail file's)."
         },
         "p99Ms": {
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "description": "Null when the run's requests are not timed (a CloudTrail file's)."
         },
         "waitedMs": {
@@ -293,6 +576,10 @@
         "empty": {
           "type": "boolean",
           "description": "Nothing reached sonde: the run recorded no request. Absent otherwise (36.0)."
+        },
+        "latencyMs": {
+          "type": "number",
+          "description": "The demo store answered each request after this long (`run --latency`, 45.0)."
         }
       },
       "required": [
@@ -324,5 +611,22 @@
         "dirty"
       ]
     }
-  }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "split"
+      ]
+    },
+    {
+      "required": [
+        "whole"
+      ]
+    },
+    {
+      "required": [
+        "paths"
+      ]
+    }
+  ]
 }

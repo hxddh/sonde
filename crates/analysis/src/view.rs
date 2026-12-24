@@ -219,6 +219,7 @@ impl Analysis {
                     level: "info",
                     serial: None,
                     moot: false,
+                    work_ms: 0.0,
                     saves_ms: 0.0,
                     saves_cost: 0.0,
                     saves_requests: 0,
@@ -288,6 +289,7 @@ impl Analysis {
         run.of_header(header, records);
         // what its pool was offered: its program's next run is judged by it
         run.pool = crate::pool::tried(self.limit.as_ref(), &self.observations);
+        run.went = self.why.went.clone();
         crate::fixloop::since_last(dir, path, header, records, run, prices, named)
     }
 
@@ -329,7 +331,7 @@ impl Analysis {
             .into_iter()
             .map(|(_, n, _, _)| n)
             .collect();
-        let what_if = crate::fixes::what_if(&reckoning, &observations);
+        let mut what_if = crate::fixes::what_if(&reckoning, &observations);
         let month = crate::month::month(
             header,
             summary.seconds,
@@ -338,6 +340,17 @@ impl Analysis {
         );
         let mut diagnoses =
             crate::fixes::diagnose(&mut observations, &episodes, &reckoning, month.as_ref());
+        let work = crate::why::work(records, vitals, header);
+        crate::fixes::add_work(
+            &mut diagnoses,
+            &mut observations,
+            &reckoning,
+            &work,
+            month.as_ref(),
+        );
+        if let Some(w) = &mut what_if {
+            w.add_work(&diagnoses, reckoning.wall_ms);
+        }
         let at_store = crate::why::at_store(header, &reckoning, &observations, &diagnoses);
         // the kinds each operation sent, a bit a kind; the answers it got, the
         // latency buckets its requests fell in, and the folders they went to
@@ -403,8 +416,19 @@ impl Analysis {
         folder_at.push(folder_ids.len() as u32);
         drop(folder_of);
         let (mut limit, pool) = crate::pool::of_run(records, &reckoning, &summary, header);
-        drop(reckoning);
-        let why = crate::why::why(records, &repeated, &episodes, vitals, header, at_store);
+        let waits = reckoning.waits;
+        let mut why = crate::why::why(
+            records, &repeated, &episodes, vitals, header, &waits, prices, at_store,
+        );
+        crate::why::mark(
+            &mut why,
+            records,
+            &reckoning.by_id,
+            header,
+            &diagnoses,
+            &observations,
+        );
+        drop(waits);
         // queued for the client's pool: a diagnosis of its own, so the plan
         // leads to its settings (38.0)
         if let Some(f) = pool {

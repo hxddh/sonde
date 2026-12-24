@@ -6,12 +6,14 @@ pub mod endpoints;
 pub mod fixloop;
 pub mod logs;
 pub mod mpu;
+mod progress;
 pub mod record;
 pub mod replay;
 pub mod run;
 pub mod runs;
 pub mod share;
 pub mod show;
+mod whole;
 
 use std::sync::Arc;
 

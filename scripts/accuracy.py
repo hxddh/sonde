@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How often sonde is right: programs whose mistakes are known (tools/accuracy), run through the real command line.
 
-    scripts/accuracy.py --sonde target/release/sonde [--lang python,node,go,java,projects,mended] [--only NAME …] [--write]
+    scripts/accuracy.py --sonde target/release/sonde [--lang python,node,go,java,projects,mended,known] [--only NAME …] [--write]
 
 Each program runs on the built-in store, and what sonde says of it is held against tools/accuracy/cases.toml: the
 findings (missed, or said of a program without that mistake) and the trials' verdicts. `--write` puts the figures in
@@ -10,7 +10,10 @@ wrong, or one it knows is right now.
 
 `projects` are jobs of open-source projects (tools/accuracy/projects.py): programs that are not ours. `mended` are jobs
 of data tools with a mistake, each run as it is and with sonde's change made (tools/accuracy/mended.py): is the root
-cause named, at its line, with a change that ends it?
+cause named, at its line, with a change that ends it? And is the time said to be saved the time it saves, and the time
+said of a store further off the time it takes there? `known` are programs that know where their own time goes
+(tools/accuracy/known.py): who sent the requests, what it did with none, what each process did, where it is stuck, which
+step moved.
 
 Python needs boto3; node, go and java the packages of tools/sdk-smoke (`npm ci`, and what go and mvn fetch); projects and
 mended tools/accuracy/requirements.txt, in the Python ACCURACY_PROJECTS_PYTHON names (s3fs holds botocore back).
@@ -35,13 +38,13 @@ THEIRS = tomllib.loads((ROOT / "tools" / "accuracy" / "projects.toml").read_text
 MENDED = tomllib.loads((ROOT / "tools" / "accuracy" / "mended.toml").read_text())
 # held to the programs that are about it alone (cases.toml's head says why)
 OWN = {"obs.serial": {"uploads-one-after-another", "uploads-eight-at-once", "each-object-names-the-next", "a-large-object-streamed-in-chunks"}}
-LANGS = {"python": "Python", "node": "JavaScript", "go": "Go", "java": "Java", "projects": "Open-source projects", "mended": "Data tools, mended"}
+LANGS = {"python": "Python", "node": "JavaScript", "go": "Go", "java": "Java", "projects": "Open-source projects", "mended": "Data tools, mended", "known": "Where the time went"}
 
 
 def command(lang, tmp):
     """The words that run a case in `lang`, before its name: what must be built is built once."""
-    if lang == "python":
-        return [os.environ.get("ACCURACY_PYTHON", sys.executable), str(ROOT / "tools" / "accuracy" / "cases.py")]
+    if lang in ("python", "known"):
+        return [os.environ.get("ACCURACY_PYTHON", sys.executable), str(ROOT / "tools" / "accuracy" / ("known.py" if lang == "known" else "cases.py"))]
     if lang in ("projects", "mended"):
         return [os.environ.get("ACCURACY_PROJECTS_PYTHON", sys.executable), str(ROOT / "tools" / "accuracy" / f"{lang}.py")]
     if lang == "node":
@@ -109,6 +112,130 @@ def mended(sonde, tmp, words, name, case):
     }
 
 
+def job(sonde, home, words, name, args=(), env=None):
+    """One run of a program, and what `show` says of it; its own words, and sonde's."""
+    home.mkdir(exist_ok=True)
+    script = home / pathlib.Path(words[1]).name
+    script.write_text(pathlib.Path(words[1]).read_text())
+    for left in home.glob("*.db"):
+        left.unlink()
+    n = len(list(home.glob("run-*.sonde")))
+    run, data = home / f"run-{n}.sonde", ["--data-dir", str(home / "data")]
+    done = subprocess.run([sonde, "run", *data, "-e", "demo", *args, "-o", str(run), "--", words[0], script.name, name, "time/"], cwd=home, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300, env={**os.environ, **(env or {})})
+    if done.returncode not in (0, 1) or not run.exists():
+        raise RuntimeError(f"exit {done.returncode}\n{done.stdout[-1500:]}\n{done.stderr[-2500:]}")
+    shown = subprocess.run([sonde, "show", *data, str(run), "-f", "json", "--all"], cwd=home, capture_output=True, text=True, timeout=60)
+    if shown.returncode:
+        raise RuntimeError(f"show: {shown.stderr[-1500:]}")
+    return json.loads(shown.stdout), done
+
+
+def worked_ms(v):
+    """The program's time, but for what it took to exit once its work was done (delta-rs under Python 3.13 hangs there)."""
+    ending = sum(p["ms"] for p in v["why"]["whole"]["parts"] if p["state"] == "ending")
+    return v["run"]["programMs"] - ending
+
+
+def there(sonde, tmp, words, name):
+    """The time a job of mended.py takes on a store that answers after 25 ms."""
+    return worked_ms(job(sonde, tmp / f"far-{name}", words, name, ["--latency", "25"])[0])
+
+
+def saved(sonde, tmp, words, name, there):
+    """Of a job of mended.py: the time sonde says its changes save, held to the time the mended job does save (each run
+    three times, the middle one kept); and the time it says of a store 25 ms off, to the time it takes on one."""
+    home = tmp / f"time-{name}"
+    runs = [[job(sonde, home, words, n)[0] for n in (name, f"{name}-mended")] for _ in range(3)]
+    before = sorted((r[0] for r in runs), key=worked_ms)[1]
+    after = sorted((r[1] for r in runs), key=worked_ms)[1]
+    was, now = worked_ms(before), worked_ms(after)
+    said = sum(d["savesMs"] for d in before["diagnoses"])
+    far = before["why"].get("atStore") or {}
+    most = far.get("wallMs", 0)
+    least = far.get("leastMs", most)
+    return {
+        "was": was,
+        "now": now,
+        "said": said,
+        "far": (least, most, there),
+        "steps": {
+            # within twice, or a tenth of the run: a run of half a second is not timed closer than that
+            "time saved": (was - now) / 2 <= said <= (was - now) * 2 or abs(said - (was - now)) <= was / 10,
+            "time at 25 ms": least * 0.75 <= there <= most * 1.25,
+        },
+    }
+
+
+def near(said, true):
+    return abs(said - true) <= max(80, true * 0.15)
+
+
+def who_sent_it(ask):
+    v, true, _ = ask()
+    nodes = v["why"]["paths"]["nodes"]
+    way = lambda n: [n["place"].split()[-1], *(way(nodes[n["parent"]]) if n["parent"] >= 0 else [])]  # noqa: E731
+    led = {w[1]: n["requests"] for n in nodes for w in [way(n)] if w[0] == "fetch"}
+    return led == true, f"{led}, and is {true}"
+
+
+def with_no_request(ask):
+    v, true, _ = ask()
+    parts = {p["state"]: p for p in v["why"]["whole"]["parts"]}
+    lines = {"sleeping": "nap", "computing": "crunch", "children": "child", "threads": "join"}
+    # (computing: what boto3 computed is in its state, not in the program's own clock: that line's time is held)
+    said = {s: next((x["ms"] for x in parts.get(s, {}).get("lines", []) if x["place"].endswith(f) or s == "computing" and "crunch" in x["place"]), 0) for s, f in lines.items()}
+    whole = sum(p["ms"] for p in parts.values())
+    ok = all(near(said[s], true[s]) for s in lines) and abs(whole - v["run"]["programMs"]) < 2
+    return ok, f"{ {s: round(x) for s, x in said.items()} }, and is { {s: round(x) for s, x in true.items()} }; {whole:.0f} of {v['run']['programMs']:.0f} ms said"
+
+
+def each_process(ask):
+    v, true, _ = ask()
+    sent = sorted((p["requests"] for p in v["why"]["whole"]["processes"]), reverse=True)
+    want = [true["requests"]] * true["processes"]
+    return sent[: true["processes"]] == want and not sum(sent[true["processes"] :]), f"{sent} requests by process, and is {want}"
+
+
+def where_it_is_stuck(ask):
+    _, _, done = ask()
+    line = next((x for x in done.stderr.splitlines() if "nothing has happened" in x), "")
+    return "a thread or an event" in line and " held" in line, line or "nothing said"
+
+
+def which_step_moved(ask):
+    _, was, _ = ask({"KNOWN_NAP": "0.9"})
+    v, now, _ = ask({"KNOWN_NAP": "0.3"})
+    steps = v["since"]["change"]["steps"]
+    first, moved = steps[0], now["sleeping"] - was["sleeping"]
+    ok = (first["kind"], first["moved"]) == ("sleeping", "faster") and near(-first["ms"], -moved)
+    return ok, f"{first['kind']} {first['moved']} by {first['ms']:.0f} ms, and is sleeping, by {moved:.0f}"
+
+
+KNOWN = {
+    "who-sent-it": ("Which function led to the requests of one it shares", who_sent_it),
+    "with-no-request": ("What it did with no request in flight, and at which line", with_no_request),
+    "each-process": ("What each process sent", each_process),
+    "where-it-is-stuck": ("Where it is while nothing happens", where_it_is_stuck),
+    "which-step-moved": ("Which step of two runs got faster, and by how much", which_step_moved),
+}
+
+
+def answer(sonde, tmp, words, name):
+    def ask(env=None):
+        v, done = job(sonde, tmp / f"known-{name}", words, name, env=env)
+        return v, json.loads(done.stdout.strip().splitlines()[-1]), done
+
+    right, said = KNOWN[name][1](ask)
+    return {"right": right, "said": said}
+
+
+def tried(f, *args):
+    try:
+        return f(*args)
+    except (RuntimeError, KeyError, IndexError, ValueError, subprocess.TimeoutExpired) as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--sonde", required=True)
@@ -121,6 +248,7 @@ def main():
     sonde, langs = str(pathlib.Path(a.sonde).resolve()), a.lang.split(",")
     todo = [(lang, name, c) for ours, cases in ((True, OURS), (False, THEIRS)) for name, c in cases.items() for lang in (["python", *c.get("also", [])] if ours else ["projects"]) if lang in langs and (not a.only or name in a.only)]
     ways = [(n, c) for n, c in MENDED.items() if "mended" in langs and (not a.only or n in a.only)]
+    asked = [n for n in KNOWN if "known" in langs and (not a.only or n in a.only)]
     kinds = collections.defaultdict(collections.Counter)
     verdicts = collections.defaultdict(collections.Counter)
     by_lang = collections.defaultdict(collections.Counter)
@@ -137,6 +265,31 @@ def main():
             first |= dict(zip(map(id, rest), pool.map(one, rest)))
             ended = list(pool.map(lambda x: mended(sonde, tmp, words["mended"], *x), ways))
         answers = [first[id(x)] for x in todo]
+        # (the time is what these are asked: each has the machine to itself,
+        # or waits for its store, 25 ms a request)
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            far = list(pool.map(lambda w: tried(there, sonde, tmp, words["mended"], w[0]), ways))
+        times = [t if isinstance(t, dict) else tried(saved, sonde, tmp, words["mended"], n, t) for (n, _), t in zip(ways, far)]
+        answered = [tried(answer, sonde, tmp, words["known"], n) for n in asked]
+    for name, got in zip(asked, answered):
+        if not got.get("right"):
+            o = got.get("error") or got["said"]
+            wrong.append((LANGS["known"], name, o, None))
+            print(f"known {name}: {o}")
+            failed = True
+        elif a.v:
+            print(f"known {name}: {got['said']}")
+    for (name, case), got in zip(ways, times):
+        if "error" in got:
+            print(f"mended {name}: could not be timed: {got['error']}")
+            failed = True
+            continue
+        for step, right in got["steps"].items():
+            if not right:
+                o = f"{step}: said {got['said']:.0f} ms, saved {got['was'] - got['now']:.0f}; at 25 ms said {got['far'][0]:.0f} to {got['far'][1]:.0f}, took {got['far'][2]:.0f}"
+                wrong.append((LANGS["mended"], name, o, case.get("known")))
+                print(f"mended {name}: {o}")
+                failed |= not case.get("known")
     for (name, case), got in zip(ways, ended):
         if "error" in got:
             print(f"mended {name}: could not be asked: {got['error']}")
@@ -188,13 +341,13 @@ def main():
             print(f"{lang} {name}: right now, and cases.toml says it is known as wrong: take `known` out")
             failed = True
     done = [(n, c, g) for (n, c), g in zip(ways, ended) if "error" not in g]
-    text = report(kinds, verdicts, by_lang, wrong, version(sonde), len(todo) + len(ways), done)
+    text = report(kinds, verdicts, by_lang, wrong, version(sonde), len(todo) + len(ways) + len(asked), done, [(n, g) for (n, _), g in zip(ways, times) if "error" not in g], list(zip(asked, answered)))
     if a.write and not a.only:
         page = ROOT / "docs" / "accuracy.md"
         old = page.read_text()
         page.write_text(re.sub(r"(<!-- figures -->\n).*?(<!-- /figures -->)", lambda m: m[1] + text + m[2], old, flags=re.S))
     print(text)
-    print(f"accuracy: {len(todo) + len(ways)} programs, {len(wrong)} wrong answers: {'failed' if failed else 'ok'}")
+    print(f"accuracy: {len(todo) + len(ways) + len(asked)} programs, {len(wrong)} wrong answers: {'failed' if failed else 'ok'}")
     return 1 if failed else 0
 
 
@@ -206,7 +359,7 @@ def share(n, of):
     return f"{n} of {of} ({100 * n / of:.0f}%)" if of else "—"
 
 
-def report(kinds, verdicts, by_lang, wrong, v, n, ways):
+def report(kinds, verdicts, by_lang, wrong, v, n, ways, times, answered):
     all_kinds = sum(kinds.values(), collections.Counter())
     langs = sum(by_lang.values(), collections.Counter())
     tried = sum(verdicts.values(), collections.Counter())
@@ -242,6 +395,16 @@ def report(kinds, verdicts, by_lang, wrong, v, n, ways):
             *(f"| `{n}` | `{c['root']}`: {yes(g, 'root cause')} | {yes(g, 'line')} | {yes(g, 'change')} | {g['requests'][0]:,} → {g['requests'][1]:,} | {yes(g, 'gone')} |" for n, c, g in ways),
             "",
         ]
+    if times:
+        s = lambda ms: f"{ms / 1000:.2f} s"  # noqa: E731
+        out += [
+            "| Data tool's job | Took | Mended | Saved | Said to save | At 25 ms, said | Took there |",
+            "|---|---|---|---|---|---|---|",
+            *(f"| `{n}` | {s(g['was'])} | {s(g['now'])} | {s(g['was'] - g['now'])} | {s(g['said'])} | {'' if g['far'][0] == g['far'][1] else s(g['far'][0]) + ' to '}{s(g['far'][1])} | {s(g['far'][2])} |" for n, g in times),
+            "",
+        ]
+    if answered:
+        out += ["| Asked of a program that knows | |", "|---|---|", *(f"| {KNOWN[n][0]} | {'right' if g.get('right') else '**wrong**'} |" for n, g in answered), ""]
     if wrong:
         out += ["Wrong now:\n", *(f"- `{name}` ({lang}): {o}. {known or 'New.'}" for lang, name, o, known in wrong), ""]
     return "\n".join(out)

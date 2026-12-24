@@ -12,5 +12,7 @@ export * from "./runs";
 export * from "./operation";
 export * from "./spent";
 export * from "./layers";
+export { placeOf } from "./picked";
+export * from "./whole";
 export { cost } from "../../format";
 export * from "./answers";

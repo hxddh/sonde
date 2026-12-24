@@ -265,7 +265,6 @@ impl Redactor {
             "x-amz-version-id"
             | "x-amz-copy-source-version-id"
             | "amz-sdk-invocation-id"
-            | "x-sonde-caller"
             | "x-sonde-body-sha256" => self.token(value),
             // a condition on an ETag: `*` says create, any other is an id
             _ if (n.starts_with("if-") || n.starts_with("x-amz-copy-source-if-"))
@@ -285,6 +284,9 @@ impl Redactor {
                     value.to_string()
                 }
             }
+            // frame by frame: a line of one path is the same line of another
+            "x-sonde-caller" | "x-sonde-path" => crate::vitals::by_frame(value, &|f| self.token(f)),
+            "x-sonde-pid" => value.to_string(),
             // (a package the reader knows; the user's own is its name)
             "x-sonde-caller-by" => crate::vitals::redacted_by(value),
             // known safe sonde metadata headers; any unknown x-sonde-* is tokenized
@@ -846,6 +848,7 @@ mod tests {
             known: 0,
             names: vec!["acme_payroll/salaries.py:7 pay_everyone".into()],
             at: vec![[0, 59_000_000, 0, -1]],
+            ..Default::default()
         }));
         s.vitals.settle();
         s.vitals.name_callers(&mut s.records);

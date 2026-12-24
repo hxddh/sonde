@@ -174,7 +174,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
                 sonde_analysis::report::redact_all(&mut [&mut before, &mut run]);
             }
             let run_of = |x: &sonde_analysis::run::RunFile| {
-                sonde_analysis::profile::Run::analysed(&x.header, &x.records, &prices)
+                sonde_analysis::profile::Run::analysed(&x.header, &x.records, &x.vitals, &prices)
             };
             let change = sonde_analysis::profile::compare_runs(&run_of(&before), &run_of(&run))
                 .of_programs(

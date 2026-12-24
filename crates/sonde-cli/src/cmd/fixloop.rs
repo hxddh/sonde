@@ -480,6 +480,14 @@ pub(super) fn uncounted_line(why: &str) -> String {
 /// moved by less.
 pub(super) fn time_moved(c: &RunChange) -> String {
     let mut t = format!("time {}", moved(c.wall_ms.0, c.wall_ms.1, ms_text));
+    // (judged from the first request on; what `show` says is the whole run)
+    if let Some((a, b)) = c.program_ms {
+        t.push_str(&format!(
+            " from its first request, {} → {} in all",
+            ms_text(a),
+            ms_text(b)
+        ));
+    }
     // run again to confirm the time: judged by the nearer
     if let Some(ms) = c.again_ms {
         t.push_str(&format!(" · run again {}", ms_text(ms)));
@@ -626,6 +634,7 @@ pub(super) fn since_lines(
     if let Some(l) = &c.left {
         out.push(paint(&format!("  {}", left_line(l)), "33", color));
     }
+    out.extend(steps_moved(c, if asked { 10 } else { 3 }));
     if asked {
         out.extend(kinds_moved(c));
     }
@@ -664,6 +673,39 @@ pub(super) fn sdk_line(d: &sonde_analysis::profile::SdkChange) -> String {
         Some(fix) => format!("{}; should the store refuse it: {fix}", d.said),
         None => d.said.clone(),
     }
+}
+
+/// What the two runs' time went to, step by step, what moved the most
+/// first: a table of `most`, of steps that moved.
+fn steps_moved(c: &RunChange, most: usize) -> Vec<String> {
+    let moved = || c.steps.iter().filter(|s| s.moved != "same");
+    let ms = |w: &Option<sonde_analysis::whole::Went>| {
+        w.as_ref().map_or("—".to_string(), |w| ms_text(w.ms))
+    };
+    let rows: Vec<Vec<String>> = moved()
+        .take(most)
+        .map(|s| {
+            vec![
+                s.text.clone(),
+                ms(&s.before),
+                ms(&s.after),
+                format!(
+                    "{}{}",
+                    if s.ms < 0.0 { "-" } else { "+" },
+                    ms_text(s.ms.abs())
+                ),
+                s.moved.to_string(),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    output::table(&["step", "before", "now", "moved by", ""], &rows)
+        .to_string()
+        .lines()
+        .map(|l| format!("  {}", l.trim_end()))
+        .collect()
 }
 
 /// The kinds of request that moved between two runs, the largest change
@@ -747,7 +789,12 @@ impl Other {
     pub(super) fn read(s: &Sonde, path: &Path) -> anyhow::Result<Other> {
         let (_, opened) = super::runs::open_lean(s, &path.to_path_buf())?;
         let prices = request_prices_for(s, &opened.header.endpoint);
-        let run = sonde_analysis::profile::Run::analysed(&opened.header, &opened.records, &prices);
+        let run = sonde_analysis::profile::Run::analysed(
+            &opened.header,
+            &opened.records,
+            &opened.vitals,
+            &prices,
+        );
         Ok(Other {
             path: path.to_path_buf(),
             header: opened.header,
@@ -781,8 +828,9 @@ pub(super) fn since_other(
         a.observations.clone(),
         traces,
     );
+    after.of_header(header, records);
+    after.went = a.why.went.clone();
     after.measure(records, &before);
-    after.aws = Some(sonde_analysis::profile::is_aws(&header.url));
     let (kb, ka) = (
         sonde_analysis::program::key_of(&hb),
         sonde_analysis::program::key_of(header),

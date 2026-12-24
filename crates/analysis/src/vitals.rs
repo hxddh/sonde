@@ -14,12 +14,14 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use reqlog::{Header, Record};
 use serde::{Deserialize, Serialize};
-use sonde_proxy::callers::{CALLER_BY_HEADER, CALLER_HEADER, LOOKED};
+use sonde_proxy::callers::{
+    CALLER_BY_HEADER, CALLER_HEADER, FRAMES, LOOKED, PATH_HEADER, PID_HEADER, unescape,
+};
 
 use crate::profile::start_us;
 use crate::run::RunWriter;
@@ -43,8 +45,45 @@ pub struct PlacesLine {
     pub known: usize,
     #[serde(default)]
     pub names: Vec<String>,
+    /// Beside each of `names`, every frame of the program's own that led
+    /// there, innermost first (45.0; empty: the name says it all).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
     #[serde(default)]
     pub at: Vec<[i64; 4]>,
+    /// Beside each of `at`, what the process was doing ([`Doing`], 45.0).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub doing: Vec<u8>,
+}
+
+/// What a process of the program was doing, as its hook saw it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Doing {
+    /// Not computing, and nothing says what it waited for.
+    #[default]
+    Unsaid,
+    Computing,
+    /// Loading its modules.
+    Loading,
+    Sleeping,
+    /// Waiting for another thread, a lock or an event loop.
+    Threads,
+    /// In a call of the network.
+    Network,
+    /// Waiting for a process it started.
+    Children,
+}
+
+impl Doing {
+    fn of(code: u8) -> Doing {
+        use Doing::*;
+        [
+            Unsaid, Computing, Loading, Sleeping, Threads, Network, Children,
+        ]
+        .get(code as usize)
+        .copied()
+        .unwrap_or_default()
+    }
 }
 
 /// What the program's processes used, summed: `at` is `[when, cpu,
@@ -78,17 +117,34 @@ pub struct Span {
     pub to: i64,
     line: i32,
     call: i32,
+    pub doing: Doing,
 }
 
 /// One process's places, in time order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Process {
     names: Vec<Arc<str>>,
+    /// Beside each name, its whole path (empty: the name says it all).
+    paths: Vec<Arc<str>>,
     pub spans: Vec<Span>,
 }
 
 /// Between a call's line and the package it calls.
 const VIA: &str = " via ";
+/// A line a request was called from, the path to it, and the process.
+#[derive(Clone, Copy)]
+struct Called<'a> {
+    at: &'a Arc<str>,
+    path: Option<&'a Arc<str>>,
+    pid: Option<u32>,
+}
+
+/// Each frame of a caller or a path by another name.
+pub(crate) fn by_frame(said: &str, token: &dyn Fn(&str) -> String) -> String {
+    let frames: Vec<String> = said.split(FRAMES).map(token).collect();
+    frames.join(FRAMES)
+}
+
 /// Several calls at once.
 const SEVERAL: i32 = -2;
 /// What [`CALLER_BY_HEADER`] says once redacted: a library known by name
@@ -111,6 +167,19 @@ impl Process {
     /// The line its main thread was at in one of its spans.
     pub fn line_of(&self, s: &Span) -> Option<&str> {
         self.name(s.line).map(|n| &**n)
+    }
+
+    /// The frames that led to it, innermost first.
+    pub fn path_of(&self, s: &Span) -> Option<&str> {
+        let i = usize::try_from(s.line).ok()?;
+        let way = self.paths.get(i).filter(|p| !p.is_empty());
+        way.or(self.names.get(i)).map(|n| &**n)
+    }
+
+    /// Whether it was inside a package's call in one of its spans, or in
+    /// the standard library's.
+    pub fn in_package(&self, s: &Span) -> bool {
+        self.name(s.call).is_some_and(|n| n.contains(VIA))
     }
 
     /// What `of` says at `t`: when the looks before and after it say the
@@ -152,19 +221,24 @@ impl Vitals {
                 // (a line read twice, as a growing file is, says nothing new)
                 let new = of.names.len().saturating_sub(p.known);
                 of.names
-                    .extend(p.names.into_iter().skip(new).map(Arc::from));
-                for [from, to, line, call] in p.at {
+                    .extend(p.names.iter().skip(new).map(|n| unescape(n).into()));
+                let ways = of.paths.len().saturating_sub(p.known);
+                of.paths
+                    .extend(p.paths.iter().skip(ways).map(|n| unescape(n).into()));
+                let doing = p.doing;
+                for (i, [from, to, line, call]) in p.at.into_iter().enumerate() {
                     let s = Span {
                         from: p.time.saturating_add(from),
                         to: p.time.saturating_add(to),
                         line: line as i32,
                         call: call as i32,
+                        doing: Doing::of(doing.get(i).copied().unwrap_or(0)),
                     };
                     match of.spans.last_mut() {
                         // (a clock set back: what it says out of order is not used)
                         Some(l) if s.from < l.to || s.to < s.from => {}
                         Some(l)
-                            if (l.line, l.call) == (s.line, s.call)
+                            if (l.line, l.call, l.doing) == (s.line, s.call, s.doing)
                                 && s.from - l.to <= APART_US =>
                         {
                             l.to = s.to;
@@ -192,12 +266,15 @@ impl Vitals {
                     Some((place, p)) => (place, Some(p)),
                     None => (&**n, None),
                 };
-                let mut said = token(place);
+                let mut said = by_frame(place, token);
                 if let Some(p) = package.filter(|p| crate::tools::KNOWN.contains(p)) {
                     said.push_str(VIA);
                     said.push_str(p);
                 }
                 *n = said.into();
+            }
+            for w in p.paths.iter_mut().filter(|w| !w.is_empty()) {
+                *w = by_frame(w, token).into();
             }
         }
     }
@@ -209,10 +286,11 @@ impl Vitals {
     }
 
     /// The program's own line inside a call at `t` (µs of the epoch), when
-    /// its processes say one alone.
-    fn call_at(&self, t: i64) -> Option<&Arc<str>> {
-        let mut one: Option<&Arc<str>> = None;
-        for p in self.processes.values() {
+    /// its processes say one alone; the path to it, and the process, when
+    /// it is one.
+    fn call_at(&self, t: i64) -> Option<Called<'_>> {
+        let mut one: Option<Called> = None;
+        for ((pid, _), p) in &self.processes {
             let covers = p.spans.first().is_some_and(|s| s.from <= t)
                 && p.spans.last().is_some_and(|s| t <= s.to);
             if !covers {
@@ -221,8 +299,18 @@ impl Vitals {
             match p.at(t, |s| s.call) {
                 Err(()) | Ok(SEVERAL) => return None,
                 Ok(i) => match (p.name(i), one) {
-                    (Some(n), Some(o)) if n != o => return None,
-                    (Some(n), _) => one = Some(n),
+                    (Some(n), Some(o)) if n != o.at => return None,
+                    (Some(_), Some(mut o)) => {
+                        o.pid = None;
+                        one = Some(o);
+                    }
+                    (Some(at), None) => {
+                        one = Some(Called {
+                            at,
+                            path: p.paths.get(i as usize).filter(|w| !w.is_empty()),
+                            pid: Some(*pid),
+                        });
+                    }
                     (None, _) => {}
                 },
             }
@@ -252,6 +340,7 @@ impl Vitals {
                 continue;
             };
             let of = r.lists.as_ref().map_or(0, |l| Arc::as_ptr(l) as usize);
+            let Called { at, path, pid } = at;
             // (the list it was made from is held, so its address stays its own)
             let (_, with) = made.entry((of, at.as_ptr())).or_insert_with(|| {
                 let mut one = Record {
@@ -265,6 +354,12 @@ impl Vitals {
                 let headers = &mut one.lists_mut().request_headers;
                 headers.push(Header::new(CALLER_HEADER, place));
                 headers.push(Header::new(CALLER_BY_HEADER, package));
+                if let Some(path) = path {
+                    headers.push(Header::new(PATH_HEADER, &**path));
+                }
+                if let Some(pid) = pid {
+                    headers.push(Header::new(PID_HEADER, pid.to_string()));
+                }
                 (r.lists.clone(), one.lists)
             });
             r.lists = with.clone();
@@ -326,9 +421,38 @@ impl Drop for Folder {
     }
 }
 
+/// Where a running program is.
+#[derive(Debug, Clone)]
+pub struct Now {
+    pub doing: Doing,
+    pub place: Option<String>,
+    /// The CPU its processes used since it began, in µs.
+    pub cpu_us: i64,
+    /// When its hook last said so: none of a program without one.
+    looked: Option<Instant>,
+}
+
+impl Now {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Now {
+        Now {
+            doing: Doing::Unsaid,
+            place: None,
+            cpu_us: 0,
+            looked: None,
+        }
+    }
+
+    /// How long its hook has said nothing, in seconds.
+    pub fn silent_s(&self) -> f64 {
+        self.looked.map_or(0.0, |t| t.elapsed().as_secs_f64())
+    }
+}
+
 /// Reads a program as it runs, into its run's file, on a thread of its own
 /// until [`Watch::end`].
 pub struct Watch {
+    now: Arc<Mutex<Option<Now>>>,
     stop: std::sync::mpsc::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -338,11 +462,18 @@ impl Watch {
     /// to `folder`.
     pub fn begin(pid: Option<u32>, folder: Option<Folder>, writer: Arc<RunWriter>) -> Watch {
         let (stop, asked) = std::sync::mpsc::channel();
+        let now: Arc<Mutex<Option<Now>>> = Arc::default();
+        let says = now.clone();
         let thread = std::thread::Builder::new()
             .name("sonde-program".into())
-            .spawn(move || watch(pid, folder, &writer, &asked))
+            .spawn(move || watch(pid, folder, &writer, &asked, &says))
             .ok();
-        Watch { stop, thread }
+        Watch { now, stop, thread }
+    }
+
+    /// Where the program is, as last read.
+    pub fn now(&self) -> Option<Now> {
+        self.now.lock().ok()?.clone()
     }
 
     /// The program ended: what its hooks wrote last is read, and written.
@@ -359,6 +490,7 @@ fn watch(
     folder: Option<Folder>,
     writer: &RunWriter,
     asked: &std::sync::mpsc::Receiver<()>,
+    now: &Mutex<Option<Now>>,
 ) {
     let began = Instant::now();
     let mut tree = pid.and_then(Tree::of);
@@ -368,18 +500,37 @@ fn watch(
     loop {
         let looks = looked.is_none_or(|t| t.elapsed() >= LOOK);
         if let Some(tree) = &mut tree
-            && let Some((cpu_us, kib)) = tree.read(looks)
+            && let Some((cpu_us, kib, found)) = tree.read(looks)
         {
             let now = chrono::Utc::now().timestamp_micros();
             if usage.at.is_empty() {
                 usage.time = now;
             }
-            usage.at.push([now - usage.time, cpu_us, kib]);
+            let now = now - usage.time;
+            // processes found only now used theirs since they were last
+            // looked for: over that time, not in one moment
+            if found > 0
+                && let Some(&[from, ..]) = usage.at.first()
+            {
+                for u in &mut usage.at {
+                    let part = (u[0] - from) as f64 / (now - from).max(1) as f64;
+                    u[1] += (found as f64 * part) as i64;
+                }
+            }
+            usage.at.push([now, cpu_us, kib]);
         }
         if looks {
             looked = Some(Instant::now());
             if let Some(f) = &folder {
                 files.read(f.path(), writer);
+            }
+            if let Ok(mut now) = now.lock() {
+                let cpu = usage.at.last().map(|u| u[1]);
+                let said = now.get_or_insert_with(Now::new);
+                said.cpu_us = cpu.unwrap_or(said.cpu_us);
+                if let Some((doing, place, when)) = files.now.clone() {
+                    (said.doing, said.place, said.looked) = (doing, place, Some(when));
+                }
             }
             if !usage.at.is_empty() {
                 writer.write_vitals(Line::Usage(std::mem::take(&mut usage)));
@@ -424,8 +575,9 @@ impl Tree {
 
     /// The CPU they used so far (µs) and the memory they hold (KiB); with
     /// `look`, the processes started since are looked for first. None once
-    /// all have ended.
-    fn read(&mut self, look: bool) -> Option<(i64, i64)> {
+    /// all have ended. And of the CPU, that of the processes found just now.
+    fn read(&mut self, look: bool) -> Option<(i64, i64, i64)> {
+        let first = self.cpu.is_empty();
         use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
         if look {
             let kind = ProcessRefreshKind::nothing().without_tasks();
@@ -454,10 +606,14 @@ impl Tree {
             .refresh_processes_specifics(ProcessesToUpdate::Some(&self.pids), true, kind);
         let mut memory = 0;
         let mut any = false;
+        let mut found = 0;
         for pid in &self.pids {
             if let Some(p) = self.system.process(*pid) {
                 any = true;
                 memory += p.memory();
+                if !first && !self.cpu.contains_key(pid) {
+                    found += p.accumulated_cpu_time();
+                }
                 let was = self.cpu.entry(*pid).or_default();
                 *was = (*was).max(p.accumulated_cpu_time());
             }
@@ -466,6 +622,7 @@ impl Tree {
             (
                 self.cpu.values().sum::<u64>() as i64 * 1000,
                 (memory / 1024) as i64,
+                found as i64 * 1000,
             )
         })
     }
@@ -475,9 +632,30 @@ impl Tree {
 #[derive(Default)]
 struct Files {
     read: HashMap<PathBuf, u64>,
+    /// The file of the process that began it, its names so far, and where
+    /// it said it was last, and when that was read.
+    first: Option<(PathBuf, Vec<String>)>,
+    now: Option<(Doing, Option<String>, Instant)>,
 }
 
 impl Files {
+    fn last(&mut self, path: &Path, line: &Line) {
+        let Line::Places(p) = line else { return };
+        let (first, names) = self
+            .first
+            .get_or_insert_with(|| (path.to_path_buf(), Vec::new()));
+        if first != path {
+            return;
+        }
+        names.extend(p.names.iter().map(|n| unescape(n)));
+        let Some(at) = p.at.last() else { return };
+        let place = usize::try_from(at[2]).ok().and_then(|i| names.get(i));
+        // (a comprehension's callers are said of it elsewhere)
+        let place = place.and_then(|n| n.split(FRAMES).next());
+        let doing = Doing::of(p.doing.last().copied().unwrap_or(0));
+        self.now = Some((doing, place.map(str::to_string), Instant::now()));
+    }
+
     fn read(&mut self, dir: &Path, writer: &RunWriter) {
         use std::io::{Read, Seek, SeekFrom};
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -490,13 +668,13 @@ impl Files {
             .collect();
         paths.sort();
         for path in paths {
-            let from = self.read.entry(path.clone()).or_default();
+            let mut from = self.read.get(&path).copied().unwrap_or_default();
             let Ok(mut f) = std::fs::File::open(&path) else {
                 continue;
             };
             loop {
                 let mut buf = Vec::new();
-                if f.seek(SeekFrom::Start(*from)).is_err()
+                if f.seek(SeekFrom::Start(from)).is_err()
                     || (&mut f).take(CHUNK).read_to_end(&mut buf).is_err()
                 {
                     break;
@@ -508,11 +686,13 @@ impl Files {
                     // the program may write there too: what is no line of
                     // the hook's is not the run's
                     if let Ok(l @ Line::Places(_)) = serde_json::from_slice::<Line>(line) {
+                        self.last(&path, &l);
                         writer.write_vitals(l);
                     }
                 }
-                *from += end as u64 + 1;
+                from += end as u64 + 1;
             }
+            self.read.insert(path, from);
         }
     }
 }
@@ -529,6 +709,7 @@ mod tests {
             known,
             names: names.iter().map(|n| n.to_string()).collect(),
             at: at.to_vec(),
+            ..Default::default()
         })
     }
 
@@ -603,6 +784,7 @@ mod tests {
             known: 0,
             names: vec!["a.py:2 g".into()],
             at: vec![[0, 100, 0, 0]],
+            ..Default::default()
         };
         v.add(Line::Places(other.clone()));
         let mut rs = vec![sent(1, 50)];
