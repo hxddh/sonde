@@ -70,17 +70,20 @@ fn path(records: &[Record]) -> Vec<u32> {
     let of = |i: u32| &records[i as usize];
     let mut by_end: Vec<u32> = (0..records.len() as u32).collect();
     by_end.sort_unstable_by_key(|&i| (end_us(of(i)), start_us(of(i)), i));
-    let mut out = Vec::new();
+    // (kept at the list's own end, past what is still looked at: of a
+    // million requests, no second list)
     let mut at = by_end.len();
+    let mut kept = at;
     while at > 0 {
         let i = by_end[at - 1];
-        out.push(i);
+        kept -= 1;
+        by_end[kept] = i;
         let sent = start_us(of(i));
         // (one of no length sent as another was answered comes before it once)
         at = by_end[..at - 1].partition_point(|&j| end_us(of(j)) <= sent);
     }
-    out.reverse();
-    out
+    by_end.drain(..kept);
+    by_end
 }
 
 fn ms(us: i64) -> f64 {
@@ -127,8 +130,9 @@ pub(crate) fn critical(
         }
         let place = |us: i64| (us - from) as f64 / slice;
         let (a, b) = (place(a), place(b));
-        for s in a as usize..(b.ceil() as usize).min(SLICES) {
-            *slices[s].entry(g).or_default() += b.min(s as f64 + 1.0) - a.max(s as f64);
+        let of = a as usize..(b.ceil() as usize).min(SLICES);
+        for (s, slice) in slices.iter_mut().enumerate().take(of.end).skip(of.start) {
+            *slice.entry(g).or_default() += b.min(s as f64 + 1.0) - a.max(s as f64);
         }
     };
     let mut t = from;

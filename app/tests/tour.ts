@@ -433,9 +433,6 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
   await stops.at("02j-trial-time", { charts: true });
-  // what sending its throttled requests again cost it
-  await boardTo("id:retries-chart", "errors");
-  await stops.at("02l-retries", { charts: true });
   await app.press("id:trial-open-clean");
   await app.waitFor("id:trial-note", { state: "gone", timeout: 20000 });
   await app.waitFor("id:run-summary", { timeout: 10000 });

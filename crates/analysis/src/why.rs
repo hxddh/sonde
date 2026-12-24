@@ -1107,19 +1107,6 @@ pub(crate) fn why(
         .program_ms
         .and_then(|_| own(&gaps, vitals, from, to, told))
         .filter(|o| o.computing_ms.is_some());
-    let mut kind_at = vec![-1; records.len()];
-    for (e, kind) in episodes.iter().zip(&kind_of) {
-        for r in e.records.iter().filter_map(|id| by_id.get(id)) {
-            // (`by_id` holds records of this very list)
-            let at = (std::ptr::from_ref(r) as usize - records.as_ptr() as usize)
-                / std::mem::size_of::<Record>();
-            kind_at[at] = *kind;
-        }
-    }
-    let critical = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
-    let wall_ms = (to - from) as f64 / 1000.0;
-    let retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
-    drop(kind_at);
     let (lines, spans) = lines(records, &gaps, vitals);
     let timeline = timeline(
         records,
@@ -1131,6 +1118,21 @@ pub(crate) fn why(
         &spans,
         vitals,
     );
+    let mut kind_at = vec![-1; records.len()];
+    for (e, kind) in episodes.iter().zip(&kind_of) {
+        for r in e.records.iter().filter_map(|id| by_id.get(id)) {
+            // (`by_id` holds records of this very list)
+            let at = (std::ptr::from_ref(r) as usize - records.as_ptr() as usize)
+                / std::mem::size_of::<Record>();
+            kind_at[at] = *kind;
+        }
+    }
+    // (let go first: of a million requests, what the path needs is no more
+    // than what the steps before held)
+    drop((by_id, spans, gaps));
+    let critical = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
+    let wall_ms = (to - from) as f64 / 1000.0;
+    let retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
     Why {
         kinds,
         own,

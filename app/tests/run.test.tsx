@@ -205,7 +205,7 @@ test("an example run reads as operations, each opening on its requests", async (
   const example = api.runs.list().find((s) => (s.command ?? "").includes("gen-slatedb"))!;
   await app.openWithUrl(`sonde://run/${encodeURIComponent(example.path.split(/[\\/]/).pop()!)}?range=0-200`);
   await app.waitFor("id:time-pane", { timeout: 10000 });
-  await app.waitFor("text:/ · in \\+.* – \\+200\u00a0ms$/", { timeout: 5000 });
+  await reach(app, "text:/ · in \\+.* – \\+200\u00a0ms$/");
   await app.press("id:run-pane-mode-operations");
   await app.waitFor("id:operations");
   await app.waitFor("text:/^\\+.* – \\+.* · \\d+ of 34 operations$/", { timeout: 5000 });
@@ -500,8 +500,8 @@ test("a run's time: where it went, and two runs before and after", async () => {
   await app.waitFor("id:time-pane");
   expect(app.shows("id:run-headline")).toBe(true);
   // the board in its groups, each chart in the one frame
-  expect(app.shows("id:board-traffic")).toBe(true);
-  expect(app.shows("id:time-shape")).toBe(true);
+  await reach(app, "id:board-traffic");
+  await reach(app, "id:time-shape");
   // where the time went, first: the run's own bar and its slowest requests', each split into its parts
   await reach(app, "id:spent-chart");
   expect(app.shows("id:time-split")).toBe(true);
@@ -1144,7 +1144,7 @@ test("the Time pane says what decided how long a run took, what sending again co
 test("History draws what each run's time went to, and says which commit changed it", async () => {
   const app = await open("../App.tsx", desktop);
   const runs: [number, string][] = [[200, "aaaaaaa1"], [200, "aaaaaaa1"], [900, "bbbbbbb2"], [900, "bbbbbbb2"]];
-  for (const [k, [nap, commit]] of runs.entries()) await importRun(app, `makeup${k}.sonde`, pathsText(nap, `2026-03-0${k + 1}T10:00:00Z`, commit));
+  for (const [k, [nap, commit]] of runs.entries()) await importRun(app, `makeup${k}.sonde`, pathsText(nap, `2026-03-0${k + 1}T10:00:00Z`, commit).replace("walk_paths.py", "walk_history.py"));
   await app.press("id:run-pane-mode-runs");
   for (let i = 0; i < 20 && !app.shows("id:makeup"); i++) await app.scroll("id:history-pane", 250);
   await app.waitFor("id:makeup", { timeout: 10000 });
