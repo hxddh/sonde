@@ -121,6 +121,39 @@ fn a_saving_counts_the_programs_work_beside_the_requests_and_is_no_more_than_the
 }
 
 #[test]
+fn what_lies_between_requests_a_package_sent_at_once_goes_with_them() {
+    let mut s = recorded();
+    s.records.sort_by_key(|r| r.time);
+    // three of every four still out as the next is sent, as an event loop
+    // sends them; after the fourth, the program's own work
+    for i in (0..s.records.len() - 1).filter(|i| i % 4 != 3) {
+        let next = s.records[i + 1].time - s.records[i].time;
+        let ms = next.num_microseconds().unwrap() as f64 / 1000.0;
+        if ms < 50.0 {
+            s.records[i].latency_ms = s.records[i].latency_ms.max(ms + 0.5);
+            // (its answer began as it ended)
+            s.records[i].first_byte_ms = Some(s.records[i].latency_ms).into();
+        }
+    }
+    let a = Analysis::of(&s, &RequestPrices::default());
+    let d = a.diagnoses.iter().find(|d| d.work_ms > 0.0).unwrap();
+    // the whole of these requests' time is waited no more, not what a chain
+    // of them, each kept as long after the last as it was, is shorter by
+    let gone = |id: &u64| (d.findings.iter()).any(|&i| a.observations[i].saved_ids.contains(id));
+    let out: f64 = (s.records.windows(2).filter(|w| gone(&w[0].id)))
+        .map(|w| {
+            let next = (w[1].time - w[0].time).num_microseconds().unwrap() as f64 / 1000.0;
+            w[0].latency_ms.min(next)
+        })
+        .sum();
+    let waits = d.saves_ms - d.work_ms;
+    // (a few are of the pool, which no look saw at work beside them)
+    assert!(waits > out * 0.7 && waits < out * 1.05, "{waits} of {out}");
+    let most = d.simulated.unwrap().high;
+    assert!(most >= d.saves_ms, "{most} {}", d.saves_ms);
+}
+
+#[test]
 fn a_run_with_requests_at_once_is_said_two_ways_on_a_farther_store() {
     let mut s = recorded();
     for r in &mut s.records {

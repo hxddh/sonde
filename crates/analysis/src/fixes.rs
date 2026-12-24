@@ -1266,9 +1266,9 @@ impl WhatIf {
             && let Some((was, now)) = self.waiting_ms
         {
             let waits = was - now;
-            let s = self
-                .simulated
-                .unwrap_or(crate::depth::Range::ms(waits, waits));
+            let s = (self.simulated).map_or(crate::depth::Range::ms(waits, waits), |s| {
+                crate::depth::Range::ms(s.low, s.high.max(waits))
+            });
             self.work_ms = ms;
             self.simulated = Some(with_work(s, ms, wall_ms));
         }
@@ -1991,6 +1991,24 @@ pub(crate) fn add_work(
             .filter(|i| taken.insert(*i))
             .collect();
         let read_ms = waited(&read, r);
+        // The replay ([`crate::depth::Chains`]) keeps what lies between one
+        // request and the next of its chain as the program's own. A package
+        // that sends several at once (an event loop) spends that beside
+        // others in flight: with those gone too it goes, so the most is their
+        // whole part of the waiting (46.0: on a busy machine half of what
+        // zarr's reads took was left out)
+        let bytes_read_still: HashSet<u64> = of()
+            .filter(|o| o.keeps_bytes)
+            .flat_map(|o| o.saved_ids.iter().copied())
+            .collect();
+        let in_flight: f64 = gone
+            .iter()
+            .filter(|&&i| line(i).is_some())
+            .map(|&i| match bytes_read_still.contains(&r.records[i].id) {
+                true => r.round_trip(i),
+                false => r.waits.get(i).copied().unwrap_or(0.0),
+            })
+            .sum();
         let mut by: HashMap<String, usize> = HashMap::new();
         for l in gone.into_iter().chain(read).filter_map(line) {
             *by.entry(l).or_default() += 1;
@@ -2006,6 +2024,8 @@ pub(crate) fn add_work(
         let waits = d
             .simulated
             .unwrap_or(crate::depth::Range::ms(d.saves_ms, d.saves_ms));
+        let waits = crate::depth::Range::ms(waits.low, waits.high.max(in_flight));
+        d.saves_ms = d.saves_ms.max(in_flight);
         d.work_ms = (ms * 10.0).round() / 10.0;
         d.saves_ms = (((d.saves_ms + ms).min(r.wall_ms)) * 10.0).round() / 10.0;
         d.simulated = Some(with_work(waits, ms, r.wall_ms));
