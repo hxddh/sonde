@@ -298,7 +298,10 @@ impl<'a> Walked<'a> {
         *t = (t.0 + took, t.1, s.to);
         if let Some(path) = s.path {
             *self.at.entry((path, s.state)).or_default() += took;
-            if s.via && matches!(s.state, Computing | Network | Waiting) {
+            // (a package whose own thread does the work, as fsspec's event
+            // loop: the caller waits for that thread, and a look tells the
+            // two apart by chance)
+            if s.via && matches!(s.state, Computing | Network | Waiting | Threads) {
                 *self.via.entry(path).or_default() += took;
             }
         }
