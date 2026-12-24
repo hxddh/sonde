@@ -18,7 +18,7 @@ it. This page is its contract ([contract.md](../contract.md)); `crates/analysis/
 ## The header
 
 ```json
-{"format":"sonde-run","version":3,"sonde":"44.0.0","created":"2026-11-12T10:00:00.123Z","endpoint":"prod","url":"https://s3.eu-west-1.amazonaws.com/","region":"eu-west-1","command":"python etl.py","cwd":"/home/me/etl","git":{"commit":"4f1c2e9…","branch":"main","dirty":false}}
+{"format":"sonde-run","version":3,"sonde":"45.0.0","created":"2026-11-12T10:00:00.123Z","endpoint":"prod","url":"https://s3.eu-west-1.amazonaws.com/","region":"eu-west-1","command":"python etl.py","cwd":"/home/me/etl","git":{"commit":"4f1c2e9…","branch":"main","dirty":false}}
 ```
 
 | Field | | |
@@ -97,6 +97,8 @@ Headers sonde adds to a record are part of the format:
 | `x-sonde-note` | request | what sonde did to it (`presigned URL, re-signed by sonde`) |
 | `x-sonde-body-sha256` | request | the hash of a control request's body as sent (the kept body is cut and redacted) |
 | `x-sonde-caller` | request | the place in the program's code that sent it (`file:line function`), from the program or sonde's hook; then ` < ` and its caller when in another file (a wrapper's), or its caller in its own file then ` < ` the first frame in another file, only said |
+| `x-sonde-path` | request | every function of the program's own that led to it, innermost first, where it is more than `x-sonde-caller` (45.0) |
+| `x-sonde-pid` | request | the program's process that sent it (45.0) |
 | `x-sonde-caller-by` | request | `looked`, then the package called: `x-sonde-caller` is where the program was seen when the request was sent, not what its client said. Added on reading, never written |
 
 ## Where the program was, what it used
@@ -104,15 +106,19 @@ Headers sonde adds to a record are part of the format:
 Written since format 3 for a program `sonde run` started; an imported run, a trial and a container's have none.
 
 ```json
-{"places":{"pid":4711,"time":1795514400123456,"known":0,"names":["etl.py:25 process","etl.py:9 load via pandas"],"at":[[0,41200,0,1],[41300,90000,0,-1]]}}
+{"places":{"pid":4711,"time":1795514400123456,"known":0,"names":["etl.py:25 process","etl.py:9 load via pandas"],"paths":["etl.py:25 process < etl.py:40 main","etl.py:9 load < etl.py:40 main"],"at":[[0,41200,0,1],[41300,90000,0,-1]],"doing":[0,1]}}
 {"usage":{"time":1795514400100000,"at":[[0,0,20480],[20000,11000,31744]]}}
 ```
 
-- `places`: a Python process's lines, looked at every 2 ms (seldom where a look takes long). `time` is µs since 1970;
+- `places`: a Python process's lines, looked at every 2 ms (seldom where a look takes long), or a Node.js one's, from V8's CPU
+  profile (every 4 ms; `turns`: written between two turns of its event loop alone, 45.0). `time` is µs since 1970;
   each of `at` is `[from, to, line, call]`: µs from `time`, the line of the program its main thread was at and the one
   line some thread of it was calling a library from, both places in `names` (`-1`: none; `-2`: several at once).
   `names` are numbered through the process's lines, `known` of them named before. ` via pandas`: the package called.
   A request with no `x-sonde-caller` gets the line called from when it was sent, and `x-sonde-caller-by`, on reading.
+  Beside each of `names`, `paths` (45.0): every function of the program's own that led there, innermost first (empty: the name says
+  it all). Beside each of `at`, `doing` (45.0): 0 not said, 1 computing, 2 loading a module, 3 asleep, 4 waiting for a thread, 5 on the
+  network, 6 waiting for a process of its own.
 - `usage`: the program's processes together: each of `at` is `[µs from time, µs of CPU since it began, KiB held]`.
 
 ## A log line
@@ -132,7 +138,7 @@ A piece of the program's output (escape codes included) and when it arrived. A l
 - **A new version** comes only with a change an older reader would misread (a field removed, renamed or redefined,
   a line kind it cannot skip, another encoding), in a major release ([contract.md](../contract.md)).
 - A sonde refuses a version it does not read by name, never partially:
-  `written by sonde 52.0.0, format 4; this sonde (44.0.0) reads formats 2 and 3: update sonde to read it`
+  `written by sonde 52.0.0, format 4; this sonde (45.0.0) reads formats 2 and 3: update sonde to read it`
   (`another sonde` when the header has no `sonde`; an older format is refused the same, without the advice).
 - A runs folder's `.index.jsonl` (each run's counts, exit code, trial verdicts with where each broke, `where`: `kind`,
   `key`, `caller`, and its `advice`: `key`, `args`) is sonde's cache and state, not part of this contract; an

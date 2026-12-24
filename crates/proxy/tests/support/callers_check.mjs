@@ -24,3 +24,14 @@ async function wrapped() {
 console.log("import", await imported());
 console.log("require", await required());
 console.log("wrapped", await wrapped());
+// the whole way to one, the process it is of, and a computation: what the
+// hook writes of a program between its requests (SONDE_PROGRAM)
+const headers = await new Imported().send((stack) => stack.resolve(async (args) => args.request.headers)({ request: request() }));
+console.log("process", headers["x-sonde-pid"] ? headers["x-sonde-pid"] === String(process.pid) : "-");
+function crunch() {
+  const until = performance.now() + 300;
+  let n = 0;
+  while (performance.now() < until) n = (n * 31 + 7) % 1000003;
+  return n;
+}
+crunch();

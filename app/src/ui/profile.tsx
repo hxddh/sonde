@@ -16,13 +16,13 @@ import { bytes, costColumn, count, duration, percent } from "../format";
 import { FEW, handful, kindStats, type SignalId, signalsOf } from "../signals";
 import { type Range, slicesOf } from "../range";
 import type { ChartRows } from "../csv";
-import type { Ledger, ProjectBudget, RunView, Signals, Split, SplitBy, StatusPick, Stretch } from "../types";
+import type { Ledger, ProjectBudget, RunChange, RunView, Signals, Split, SplitBy, StatusPick, Stretch } from "../types";
 import { Await, Button, DOT, Heading, ICON, Notice, Options, popupMenu, Pressable, Segmented, Title, EMPHASIS, SimpleTable, TEXT, TONE, TRANSITION } from "./kit";
 import { isFolded, setFolded } from "./sizes";
 import { Icon } from "./icon";
 import { diagnosesOf, findingMarks, headOf, runMs, StatusMark } from "./runview";
 import { observationText, say } from "../phrases";
-import { BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
+import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
 
 /** How far the board scrolls before it is away from its top, and how near the top it is back (points). */
 const AWAY = 48;
@@ -31,8 +31,8 @@ const BACK = 8;
 /** A cent of the run's currency: under it, a run's cost has no shape over time worth a chart. */
 const CENT = 0.01;
 
-/** The board's groups, in order: never more than these four. */
-const GROUPS = ["traffic", "latency", "errors", "where"] as const;
+/** The board's groups, in order: the whole run first, then the four a closer look is in. */
+const GROUPS = ["whole", "traffic", "latency", "errors", "where"] as const;
 type Group = (typeof GROUPS)[number];
 
 /** A chart of the pane: its group, when it has anything to show, its frame's
@@ -300,7 +300,7 @@ export const callerOfRow = (s: Split, name: string | null): string | null => {
 export const statusWords = (s: StatusPick) => [s.status === null ? t("statuses.noAnswer") : `${s.status}`, s.code].filter(Boolean).join(" ");
 
 /** The Time pane of a run. */
-export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** a split of the requests by a dimension (the app's bridge): with it, the by-kind table's title chooses what it is by */ splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the program's run before this one, when it is read: its median over this one's (before → after) */ before?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch>; /** the run is still recorded: a chart once shown keeps its place until it ends, so the board does not jump as the run grows */ live?: boolean; /** Group by caller: a row pressed, that caller's operations */ onCaller?: (place: string) => void; /** a saving's bar pressed: its finding (by its place in the plan), in the inspector */ onFinding?: (index: number) => void; /** the board scrolled away from its top (true) or back to it: what holds the pane may fold its header */ onAway?: (away: boolean) => void; /** the room a fold of that header gives the board, at most (its height open) */ foldRoom?: number }) {
+export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** a split of the requests by a dimension (the app's bridge): with it, the by-kind table's title chooses what it is by */ splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the run against its program's run before it: the two step by step */ change?: RunChange | null; /** the program's run before this one, when it is read: its median over this one's (before → after) */ before?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch>; /** the run is still recorded: a chart once shown keeps its place until it ends, so the board does not jump as the run grows */ live?: boolean; /** Group by caller: a row pressed, that caller's operations */ onCaller?: (place: string) => void; /** a saving's bar pressed: its finding (by its place in the plan), in the inspector */ onFinding?: (index: number) => void; /** the board scrolled away from its top (true) or back to it: what holds the pane may fold its header */ onAway?: (away: boolean) => void; /** the room a fold of that header gives the board, at most (its height open) */ foldRoom?: number }) {
   const p = () => props.view.profile;
   // the four signals, as Rust counted them (an older share: what its profile holds of them)
   const sig = () => signalsOf(props.view)!;
@@ -422,9 +422,12 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
   const atStoreRows = computed(() => atStoreSplit(props.view));
   // the layer chosen: a line of the program, or a kind of operation
   const layer = signal<Picked | null>(null);
+  // (a line that sent requests: its operations are there to be listed)
   const lineChosen = () => {
-    const x = layer();
-    return x && "line" in x ? (props.view.why?.timeline?.lines[x.line] ?? null) : null;
+    const w = props.view.why;
+    const place = placeOf(layer(), w);
+    const at = place === null ? -1 : (w?.timeline?.lines.indexOf(place) ?? -1);
+    return at >= 0 && w!.timeline!.cells.some((c) => c[1] === at) ? place : null;
   };
   // what fixing each diagnosis saves, numbered as the plan numbers them
   const saving = computed(() => {
@@ -434,8 +437,19 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       return { index: i, name: `${count(i + 1)}. ${o ? observationText(o) : d.id}`, savesMs: d.savesMs ?? o?.savesMs, savesCost: d.savesCost ?? o?.savesCost, savesRequests: d.savesRequests ?? o?.savesRequests, simulated: d.simulated };
     });
     const w = v.whatIf;
-    const all = w ? { ms: w.waitingMs ? w.waitingMs[0] - w.waitingMs[1] : undefined, cost: w.cost[0] - w.cost[1], requests: w.requests[0] - w.requests[1], simulated: w.simulated } : null;
+    const all = w ? { ms: w.waitingMs ? w.waitingMs[0] - w.waitingMs[1] + (w.workMs ?? 0) : undefined, cost: w.cost[0] - w.cost[1], requests: w.requests[0] - w.requests[1], simulated: w.simulated } : null;
     return savingRows(ds, runMs(v), timed(p()), p().cost.currency, all);
+  });
+  const problemName = (id: string) => {
+    const at = diagnosesOf(props.view).findIndex((d) => d.id === id);
+    const o = at < 0 ? null : headOf(props.view, diagnosesOf(props.view)[at]);
+    return o ? `${count(at + 1)}. ${observationText(o)}` : t("layers.problem");
+  };
+  // the run less what each change saves, where its times are known
+  const expected = computed(() => {
+    if (saving().measure !== "ms") return [];
+    const all = saving().rows.find((r) => r.all);
+    return expectedRows(runMs(props.view), saving().rows.filter((r) => !r.all).map((r) => ({ name: r.name, ms: r.value, low: r.low, high: r.high, index: r.index })), null, all);
   });
   // what more at once bought, slice by slice (bytes where moving bodies limits the run)
   const saturation = computed(() => saturationOf(zp(), props.view.limit?.kind === "transfer"));
@@ -448,6 +462,80 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
   const BUDGET_SAID = { errors: ["budget.errors", "budget.errors.over"] } as const;
   const budgetSaid = (what: keyof typeof BUDGET_SAID, over: boolean, vars: Record<string, string>) => ` ${t(BUDGET_SAID[what][over ? 1 : 0], vars)}`;
   const charts: ChartSpec[] = [
+    // --- the whole run: what its time went to, everything it did at once, what called what, what moved, what is next
+    {
+      id: "whole",
+      group: "whole",
+      wide: true,
+      testID: "whole-chart",
+      when: () => !!props.view.why?.whole?.strip.length,
+      title: () => t("whole.title"),
+      text: () => wholeSaid(props.view.why!.whole!),
+      how: () => t("whole.hint"),
+      action: () => (
+        <If when={layer()}>
+          {(x) => <Button small variant="outline" icon="x" label={t("whole.clear", { what: pickedName(props.view.why!, x()) })} onPress={() => layer.set(null)} testID="whole-clear" />}
+        </If>
+      ),
+      legend: () => stateLegend(props.view.why!.whole!.states.map(familyOf)),
+      rows: () => ({ columns: ["state", "ms", "share"], rows: props.view.why!.whole!.parts.map((x) => [x.state, x.ms, x.share]) }),
+      body: () => <WholeRun why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} focus={focus} />,
+    },
+    {
+      // the program's lines, its operations, its requests and its processor over one time: what it was doing when
+      id: "layers",
+      group: "whole",
+      wide: true,
+      zooms: true,
+      testID: "layers-chart",
+      when: () => overTime() && hasLayers(props.view.why),
+      title: () => t("layers.title"),
+      text: () => layersSaid(props.view.why!, layer()),
+      how: () => t("layers.hint"),
+      action: () => (
+        <If when={lineChosen() && props.onCaller}>
+          <Button small variant="outline" icon="list-filter" label={t("layers.operations")} onPress={() => props.onCaller!(lineChosen()!)} testID="layers-operations" />
+        </If>
+      ),
+      body: () => <Layers why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} domainMs={zoomMs()} focus={focus} problemName={problemName} />,
+    },
+    {
+      // what called what, down to the lines that sent the requests
+      id: "paths",
+      group: "whole",
+      wide: true,
+      testID: "paths-chart",
+      when: () => hasPaths(props.view.why),
+      title: () => t("paths.title"),
+      text: () => pathsSaid(props.view.why!.paths!),
+      how: () => t("paths.hint"),
+      rows: () => ({ columns: ["place", "caller", "requests", "failed", "bytes", "cost", "store_ms", "own_ms"], rows: props.view.why!.paths!.nodes.map((n) => [n.place, props.view.why!.paths!.nodes[n.parent]?.place ?? "", n.requests, n.failed, n.bytes, n.cost, n.storeMs, n.ownMs]) }),
+      body: () => <CallPaths why={props.view.why!} currency={p().cost.currency} picked={layer()} onPick={(x) => layer.set(x)} />,
+    },
+    {
+      // the run before and this one, step by step
+      id: "steps",
+      group: "whole",
+      wide: true,
+      testID: "steps-chart",
+      when: () => movedSteps(props.change?.steps).length > 0,
+      title: () => t("steps.title"),
+      text: () => stepsSaid(props.change!.steps!),
+      how: () => t("steps.hint"),
+      body: () => <StepByStep steps={props.change!.steps!} />,
+    },
+    {
+      // the run less what each change saves
+      id: "expected",
+      group: "whole",
+      wide: true,
+      testID: "expected-chart",
+      when: () => expected().length > 0,
+      title: () => t("expected.title"),
+      text: () => expectedSaid(expected()),
+      how: () => t("expected.hint"),
+      body: () => <Expected rows={expected()} onOpen={props.onFinding} />,
+    },
     // --- traffic: when, how many at once, how much
     {
       // a trial's run: the run itself over the clean run it is judged against, the faults' moments marked
@@ -490,24 +578,6 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       how: () => t("atStore.hint"),
       legend: () => splitLegend(atStoreRows()),
       body: () => <TimeSplit rows={atStoreRows()} />,
-    },
-    {
-      // the program's lines, its operations, its requests and its processor over one time: what it was doing when
-      id: "layers",
-      group: "traffic",
-      wide: true,
-      zooms: true,
-      testID: "layers-chart",
-      when: () => overTime() && hasLayers(props.view.why),
-      title: () => t("layers.title"),
-      text: () => layersSaid(props.view.why!, layer()),
-      how: () => t("layers.hint"),
-      action: () => (
-        <If when={layer() !== null && lineChosen() && props.onCaller}>
-          <Button small variant="outline" icon="list-filter" label={t("layers.operations")} onPress={() => props.onCaller!(lineChosen()!)} testID="layers-operations" />
-        </If>
-      ),
-      body: () => <Layers why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} domainMs={zoomMs()} focus={focus} />,
     },
     {
       // what one operation of each kind takes: requests, how much of it the table's log, how much read before
@@ -1024,6 +1094,10 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
             <View testID={`board-${r().group}`} class={`gap-3 ${r().index > 0 ? "pt-6" : ""}`}>
               <If when={r().index > 0}>
                 <View class="h-px bg-border" />
+              </If>
+              {/* past the whole run, a closer look: every chart of one side of it */}
+              <If when={r().index === 1 && board()[0]?.group === "whole"}>
+                <Text testID="board-closer" class={TEXT.note}>{t("board.closer")}</Text>
               </If>
               {/* its name folds it and opens it again (kept as left); folded, how many charts it holds */}
               <View class="flex-row items-center gap-2">

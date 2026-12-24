@@ -4,6 +4,7 @@ use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tokio::sync::broadcast::error::TryRecvError;
 
 use clap::Args;
 use sonde_analysis::data_trial;
@@ -44,6 +45,16 @@ pub struct RunArgs {
     /// says its line. Also `[record] name-callers = false` in sonde.toml.
     #[arg(long)]
     no_callers: bool,
+    /// With the demo store: hold each request this many milliseconds before
+    /// it is answered, so that the run takes the time it would on a store
+    /// that far away (`--latency 25`: S3 from its own region).
+    #[arg(long, value_name = "MS", value_parser = latency_ms, conflicts_with = "listen")]
+    latency: Option<f64>,
+    /// As it runs, say where the program is and what it has sent: a line
+    /// written over on a terminal, else one every five seconds. Without it,
+    /// sonde says so only when nothing has happened for ten seconds.
+    #[arg(long, conflicts_with = "listen")]
+    live: bool,
     /// Then run the command again under faults, and say whether it survived
     /// each. `--trial` alone: the faults chosen from what it did (a 503 on
     /// each distinct request's first attempt, a skewed clock if it signs, a lost
@@ -400,6 +411,15 @@ pub(super) struct Ran {
     lost: u64,
 }
 
+/// `--latency`'s milliseconds (`25`, `25ms`).
+fn latency_ms(v: &str) -> Result<f64, String> {
+    let ms = v.trim().trim_end_matches("ms").trim_end().parse::<f64>();
+    match ms {
+        Ok(ms) if (0.0..=10_000.0).contains(&ms) && ms > 0.0 => Ok(ms),
+        _ => Err("milliseconds, from above 0 to 10000 (`25`)".into()),
+    }
+}
+
 pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> {
     if let Some(f) = &a.fault {
         let s = if f.is_empty() { "S" } else { f };
@@ -451,6 +471,12 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         return Err(super::usage_hint(
             "the demo store and --url name two stores: give one",
             "--demo, or --url URL: not both",
+        ));
+    }
+    if a.latency.is_some() && !demo {
+        return Err(super::usage_hint(
+            "--latency is for the demo store: a store of yours answers in its own time",
+            "`sonde run -e demo --latency 25 -- <command>`",
         ));
     }
     let mut rec = a.rec.clone();
@@ -1154,6 +1180,7 @@ pub(super) async fn run_once(
             under,
             made: Some(ctx.made.clone()),
             trying: ctx.trying,
+            latency_ms: a.latency,
         },
     )
     .await?;
@@ -1363,6 +1390,12 @@ pub(super) async fn run_once(
     };
     let mut stop = ctx.stop.clone();
     let mut signal = stop.signal();
+    // where it is as it goes, once a second
+    let mut progress = super::progress::Progress::default();
+    let mut sent = started.log.subscribe();
+    let (mut requests, mut over) = (0u64, false);
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+    let terminal = std::io::stderr().is_terminal();
     let crash = under.and_then(|u| u.crash.clone());
     let limit = under.and_then(|u| u.limit);
     let (mut ended, mut stopped) = (false, false);
@@ -1375,6 +1408,36 @@ pub(super) async fn run_once(
     let status = loop {
         tokio::select! {
             st = child.wait() => break st?,
+            _ = tick.tick(), if watch.is_some() => {
+                while let Ok(id) | Err(TryRecvError::Lagged(id)) = sent.try_recv() {
+                    requests = requests.max(id);
+                }
+                let now = watch.as_ref().and_then(|w| w.now());
+                let last = a.live.then(|| started.log.get(requests)).flatten();
+                let said = progress.tick(&super::progress::At {
+                    s: began.elapsed().as_secs_f64(),
+                    requests,
+                    last: last.map(|r| {
+                        let of = [r.bucket.as_deref(), r.key.as_deref()];
+                        let of: Vec<&str> = of.into_iter().flatten().collect();
+                        format!("{} {}", r.kind, of.join("/"))
+                    }),
+                    now: now.as_ref(),
+                    live: a.live,
+                    terminal,
+                });
+                match said {
+                    Some(super::progress::Say::Over(l)) => {
+                        eprint!("\r\x1b[2K{l}");
+                        over = true;
+                    }
+                    Some(super::progress::Say::Line(l)) => {
+                        eprintln!("{}{l}", if over { "\r\x1b[2K" } else { "" });
+                        over = false;
+                    }
+                    None => {}
+                }
+            }
             // the write it is to be ended at, made and never answered
             () = async {
                 match &crash {
@@ -1410,6 +1473,9 @@ pub(super) async fn run_once(
         }
     };
     let wall_ms = began.elapsed().as_secs_f64() * 1000.0;
+    if over {
+        eprint!("\r\x1b[2K");
+    }
     guard.release();
     if let Some(w) = watch {
         w.end();

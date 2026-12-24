@@ -2029,6 +2029,10 @@ pub struct RunChange {
     #[serde(skip)]
     pub freed: usize,
     pub wall_ms: (f64, f64),
+    /// The programs' times from their start (`wall_ms` is from their first
+    /// request, by which runs are judged), where sonde ran both (45.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_ms: Option<(f64, f64)>,
     /// The later run's time run again to confirm it, where it was (`run
     /// --verdict`): it moved by the nearer ([`crate::fixloop::time_gap`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2111,6 +2115,10 @@ pub struct RunChange {
     /// fewer on purpose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left: Option<LeftChange>,
+    /// The two runs step by step: each kind of operation and each other thing
+    /// their time went to, what moved the most first (45.0).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<crate::whole::Step>,
     /// How the time the findings fixed were predicted to save compares
     /// with what the run's time moved by ([`crate::depth::calibrate`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3048,6 +3056,11 @@ pub struct Run {
     /// ([`crate::pool::tried`]): kept with its program for its next run.
     /// Set by [`crate::view::Analysis::since`] alone.
     pub pool: Option<crate::pool::Tried>,
+    /// What its time went to: its states, and its operations by what they
+    /// are ([`crate::whole::went`]).
+    pub went: Vec<crate::whole::Went>,
+    /// Its program's time from its start to its exit.
+    pub whole_ms: Option<f64>,
 }
 
 impl Run {
@@ -3184,6 +3197,8 @@ impl Run {
             counts: HashMap::new(),
             measured: false,
             left: crate::left::left(records, &[]),
+            went: Vec::new(),
+            whole_ms: None,
             program_ms: None,
             sdk: sonde_proxy::callers::sdk_of(records),
             checksums: checksums_sent(records),
@@ -3199,6 +3214,7 @@ impl Run {
     /// store is AWS.
     pub fn of_header(&mut self, header: &crate::run::RunHeader, records: &[Record]) {
         self.program_ms = crate::run::compared_ms(header, records);
+        self.whole_ms = header.program_ms;
         self.aws = Some(is_aws(&header.url));
         self.parts = crate::depth::compared_parts(records, &self.profile, header);
     }
@@ -3263,6 +3279,7 @@ impl Run {
     pub fn analysed(
         header: &crate::run::RunHeader,
         records: &[Record],
+        vitals: &crate::vitals::Vitals,
         prices: &RequestPrices,
     ) -> Run {
         // (one after another, as [`crate::view::Analysis::of_records`])
@@ -3283,11 +3300,13 @@ impl Run {
             observations.push(o);
         }
         drop(summary);
+        let went = crate::why::went(records, &episodes, vitals, header, &reckoning.waits);
         drop(reckoning);
         let traces = crate::episode::traces_of(header, records, &episodes);
         drop(episodes);
         let mut run = Run::with(records, profile, observations, traces);
         run.of_header(header, records);
+        run.went = went;
         run
     }
 }
@@ -3540,6 +3559,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
             (Some(x), Some(y)) => (x, y),
             _ => (pa.wall_ms, pb.wall_ms),
         },
+        program_ms: a.whole_ms.zip(b.whole_ms),
         waiting_ms: (pa.waiting_ms, pb.waiting_ms),
         errors: (a.errors, b.errors),
         cost: (pa.cost.amount, pb.cost.amount),
@@ -3562,6 +3582,10 @@ pub fn compare_runs(a: &Run, b: &Run) -> RunChange {
         again_ms: None,
         tolerance: None,
         waiting_known: true,
+        steps: match a.went.is_empty() || b.went.is_empty() {
+            true => Vec::new(),
+            false => crate::whole::steps(&a.went, &b.went),
+        },
         left: b.left.against(&a.left).map(|d| LeftChange {
             fewer: d.missing,
             more: d.extra,

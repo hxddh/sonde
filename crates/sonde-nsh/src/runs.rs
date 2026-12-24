@@ -2089,7 +2089,9 @@ fn count_records(path: &Path) -> usize {
             lines.next();
         }
         n += lines
-            .filter(|l| !l.is_empty() && l.starts_with(b"{") && !l.starts_with(b"{\"log\""))
+            .filter(|l| l.starts_with(b"{") && !l.starts_with(b"{\"log\""))
+            // (nor what the program was doing: 44.0 counted those)
+            .filter(|l| !sonde_analysis::vitals::Line::is(l))
             .count();
         from += end as u64;
         COUNTS.lock().insert(path.to_path_buf(), (from, n, header));
@@ -3197,8 +3199,9 @@ impl Runs {
             let run = |path: &str, against: Option<&sonde_analysis::profile::Run>| {
                 let s = open_run(path)?;
                 let prices = crate::state::request_prices_for(&s.header.endpoint);
-                let mut run =
-                    sonde_analysis::profile::Run::analysed(&s.header, &s.records, &prices);
+                let mut run = sonde_analysis::profile::Run::analysed(
+                    &s.header, &s.records, &s.vitals, &prices,
+                );
                 if let Some(a) = against {
                     run.measure(&s.records, a);
                 }
@@ -4567,6 +4570,9 @@ mod tests {
         assert_eq!(count_records(&path), 2);
         writeln!(f, "}}").unwrap();
         writeln!(f, "{{\"log\":{{\"text\":\"bye\"}}}}").unwrap();
+        // what the program was doing, looked at from inside, is no request
+        writeln!(f, "{{\"usage\":{{\"time\":1,\"at\":[[0,0,1]]}}}}").unwrap();
+        writeln!(f, "{{\"places\":{{\"pid\":1,\"time\":1}}}}").unwrap();
         f.flush().unwrap();
         assert_eq!(count_records(&path), 3);
         // a record written by another tool, its keys in another order

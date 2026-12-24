@@ -9,13 +9,18 @@
 # the first own frame further out in another file). A request sent from a
 # worker thread (boto3's transfer manager) is named by the place that
 # handed the work to the pool.
-# sonde reads the header and never forwards it to the store.
+# Two more say the whole way to it, where it is longer than that
+# (x-sonde-path: every own frame, innermost first), and which of the
+# program's processes sent it (x-sonde-pid).
+# sonde reads the headers and never forwards them to the store.
 #
 # For any other client (one underneath C++ or Rust: Arrow, Polars, Delta,
 # Lance), it looks at where the program is every few milliseconds
 # (`_sonde_look`) and writes it to the file sonde names in SONDE_PROGRAM:
-# the program's own line, and the one inside a package's call. sonde puts a
-# request to the line the program was at when it was sent. It takes 2% of
+# the program's own line, the one inside a package's call, the frames that
+# led to each, and what the process was doing: computing, loading a module,
+# asleep, or waiting for a thread, a child process or another network. sonde
+# puts a request to the line the program was at when it was sent. It takes 2% of
 # the program's time at most, starts when the program first imports
 # something of its own or a package's, and never runs without sonde.
 #
@@ -32,6 +37,7 @@ def _sonde_hook():
     here = os.path.dirname(os.path.abspath(__file__)).replace("\\", "/")
     local = threading.local()
     lib = []
+    shown = {}
 
     def libs():
         if lib:
@@ -56,16 +62,27 @@ def _sonde_hook():
         return lib[0]
 
     def shown_of(f):
-        p = f.f_code.co_filename.replace("\\", "/")
+        # (said once for each line: a run asks it of the same few)
+        key = (f.f_code, f.f_lineno)
+        at = shown.get(key)
+        if at is None:
+            at = said_of(*key)
+            if len(shown) >= 8192:
+                shown.clear()
+            shown[key] = at
+        return at
+
+    def said_of(code, line):
+        p = code.co_filename.replace("\\", "/")
         try:
-            shown = os.path.relpath(p)
+            file = os.path.relpath(p)
         except ValueError:
-            shown = p
-        if shown.startswith(".."):
-            shown = p
+            file = p
+        if file.startswith(".."):
+            file = p
         # one separator on every system (Windows' relpath gives backslashes)
-        shown = shown.replace("\\", "/")
-        at = "%s:%d %s" % (shown, f.f_lineno, f.f_code.co_name)
+        file = file.replace("\\", "/")
+        at = "%s:%d %s" % (file, line or 0, code.co_name)
         # a header is printable ASCII: control characters become '?' and non-ASCII escapes
         at = "".join(c if ord(c) >= 0x20 and ord(c) != 0x7F else "?" for c in at)
         return at.encode("ascii", "backslashreplace").decode("ascii")[:200]
@@ -101,6 +118,24 @@ def _sonde_hook():
         # a worker thread: the place that handed it the work
         return getattr(local, "place", None)
 
+    def path(f=None):
+        # every own frame, innermost first, a worker thread's then those
+        # that handed it the work; of a deep recursion the innermost and
+        # the outermost
+        f, frames = f or sys._getframe(1), []
+        while f is not None:
+            if own(f):
+                frames.append(shown_of(f))
+            f = f.f_back
+        by = getattr(local, "path", None)
+        if by:
+            frames += by.split(" < ")
+        if not frames:
+            return None
+        if len(frames) > 24:
+            frames = frames[:12] + frames[-12:]
+        return " < ".join(frames)
+
     # only requests to sonde carry the header: never one to another store
     def to_sonde(url):
         from urllib.parse import urlsplit
@@ -124,6 +159,10 @@ def _sonde_hook():
             at = place()
             if at:
                 request.headers["x-sonde-caller"] = at[:606]
+                request.headers["x-sonde-pid"] = str(os.getpid())
+                way = path()
+                if way and way != at:
+                    request.headers["x-sonde-path"] = way[:4000]
         except Exception:
             return
 
@@ -142,19 +181,19 @@ def _sonde_hook():
 
         def sonde_submit(self, fn, *args, **kwargs):
             try:
-                at = place()
+                at, way = place(), path()
             except Exception:
-                at = None
+                at = way = None
             if at is None:
                 return submit(self, fn, *args, **kwargs)
 
             def under(*a, **k):
-                before = getattr(local, "place", None)
-                local.place = at
+                before = getattr(local, "place", None), getattr(local, "path", None)
+                local.place, local.path = at, way
                 try:
                     return fn(*a, **k)
                 finally:
-                    local.place = before
+                    local.place, local.path = before
 
             return submit(self, under, *args, **kwargs)
 
@@ -200,10 +239,10 @@ def _sonde_hook():
     sys.meta_path.insert(0, Finder())
     folder = os.environ.get("SONDE_PROGRAM")
     if folder and hasattr(sys, "_current_frames") and hasattr(sys, "stdlib_module_names"):
-        _sonde_look(folder, own, place)
+        _sonde_look(folder, own, place, path)
 
 
-def _sonde_look(folder, own, place):
+def _sonde_look(folder, own, place, path):
     import _thread
     import time
 
@@ -212,56 +251,102 @@ def _sonde_look(folder, own, place):
     EVERY, SHARE, WRITE, LONGEST = 0.002, 50, 0.1, 64 << 20
     ASLEEP = ("asyncio/", "selectors.py", "threading.py", "queue.py", "concurrent/")
     CALLS = ("subprocess.py", "http/", "urllib/", "socket.py", "ssl.py")
+    CHILD = ("subprocess.py", "multiprocessing/")
+    NET = ("http/", "urllib/", "socket.py", "ssl.py")
+    # what the process does (docs/dev/run-format.md)
+    UNSAID, COMPUTING, LOADING, SLEEPING, THREADS, NETWORK, CHILDREN = range(7)
     main = get_ident()
-    kinds = {}
+    kinds, sleeps = {}, {}
 
     def kind_of(f):
         # 0 the program's own, 1 a package's, 2 a call out of the standard
         # library's, 3 its waiting for another thread, 4 the rest of it;
-        # and the package's name
+        # the package's name; and what being there is
         code = f.f_code
         k = kinds.get(code)
         if k is None:
             p = code.co_filename.replace("\\", "/")
             if own(f):
-                k = (0, None)
+                k = (0, None, UNSAID)
             elif "site-packages/" in p or "dist-packages/" in p:
-                k = (1, p.rpartition("-packages/")[2].partition("/")[0].partition(".")[0])
+                k = (1, p.rpartition("-packages/")[2].partition("/")[0].partition(".")[0], UNSAID)
+            elif p.startswith("<frozen importlib"):
+                k = (4, None, LOADING)
             else:
                 here = os.path.dirname(os.__file__).replace("\\", "/") + "/"
                 rest = p[len(here) :] if p.startswith(here) else p
-                k = (2 if rest.startswith(CALLS) else 3 if rest.startswith(ASLEEP) else 4, None)
+                does = CHILDREN if rest.startswith(CHILD) else NETWORK if rest.startswith(NET) else THREADS if rest.startswith(ASLEEP) else UNSAID
+                k = (2 if rest.startswith(CALLS) else 3 if rest.startswith(ASLEEP) else 4, None, does)
             kinds[code] = k
         return k
 
+    def asleep(f):
+        # whether the call a frame is in is one of `sleep`: read once for
+        # each place, from the source
+        code, i = f.f_code, f.f_lasti
+        said = sleeps.get((code, i))
+        if said is None:
+            said = False
+            try:
+                import linecache
+
+                line, a, b = f.f_lineno, 0, None
+                if hasattr(code, "co_positions"):
+                    line, _, a, b = list(code.co_positions())[i // 2]
+                text = linecache.getline(code.co_filename, line).encode()[a:b]
+                said = text.partition(b"(")[0].strip().endswith(b"sleep") or (b is None and b"sleep(" in text)
+            except Exception:
+                pass
+            if len(sleeps) >= 4096:
+                sleeps.clear()
+            sleeps[(code, i)] = said
+        return said
+
     def look(me):
-        # the main thread's own line, and the lines inside a call that may
-        # be sending: a package's or the standard library's first, else a
-        # line that is itself running (a call straight into C looks so)
-        at, inside, running = None, set(), set()
-        for thread, f in sys._current_frames().items():
+        # the main thread's own line and what it does there, and the lines
+        # inside a call that may be sending: a package's or the standard
+        # library's first, else a line that is itself running (a call
+        # straight into C looks so)
+        at, does, inside, running = None, UNSAID, set(), set()
+        for thread, top in sys._current_frames().items():
             if thread == me:
                 continue
-            first, deep, package = None, 0, None
+            f, first, deep, package, doing = top, None, 0, None, UNSAID
             while f is not None and deep < 400:
-                k, name = kind_of(f)
+                k, name, is_ = kind_of(f)
                 package = name or package
                 if k == 0:
                     break
+                # (loading a module is that whatever its code calls; a
+                # pool's wait for a thread is one for its processes)
+                if is_ == LOADING or (is_ > doing and doing != LOADING):
+                    doing = is_
                 # a package's call that waits for its own thread is its call
                 if first is None or k == 1 or (k == 2 and first != 1):
                     first = k
                 f, deep = f.f_back, deep + 1
-            else:
-                continue
-            said = place(f)
             if thread == main:
-                at = said
+                does = SLEEPING if doing == UNSAID and asleep(top) else doing
+            if f is None or deep >= 400:
+                continue
+            said, way = place(f), path(f)
+            if thread == main:
+                at = (said, way)
             if first in (1, 2):
-                inside.add(said + " via " + package if package else said)
+                inside.add((said + " via " + package if package else said, way))
             elif first is None:
-                running.add(said)
-        return at, inside or running
+                running.add((said, way))
+        return at, does, inside or running
+
+    # the processor's time of every thread but the one that looks: what is
+    # used of a stretch says whether the program computed in it (where the
+    # clock is coarse, of a longer one)
+    own_clock = getattr(time, "thread_time", None) or (lambda: 0.0)
+
+    def used():
+        return time.process_time() - own_clock()
+
+    COARSE = 2 * time.get_clock_info("process_time").resolution
 
     class State:
         thread = None
@@ -273,6 +358,7 @@ def _sonde_look(folder, own, place):
         look(me)  # what it reads once, before it is timed
         names, fresh, spans = {}, [], []
         out, base, last, wrote, size = None, now(), None, clock(), 0
+        doing = []
 
         def index(said):
             if said not in names:
@@ -280,41 +366,61 @@ def _sonde_look(folder, own, place):
                 fresh.append(said)
             return names[said]
 
+        def span(a, b, seen):
+            spans.append([a, b, seen[0], seen[1]])
+            doing.append(seen[2])
+
         def quoted(said):
             return '"' + said.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
         def write():
-            nonlocal out, fresh, spans, base, size
+            nonlocal out, fresh, spans, doing, base, size
             if not spans:
                 return
             if out is None:
                 path = os.path.join(folder, "%d-%x.places" % (os.getpid(), int(base * 1e6)))
                 out = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
-            line = '{"places":{"pid":%d,"time":%d,"known":%d,"names":[%s],"at":[%s]}}\n' % (
+            line = '{"places":{"pid":%d,"time":%d,"known":%d,"names":[%s],"paths":[%s],"at":[%s],"doing":[%s]}}\n' % (
                 os.getpid(),
                 int(base * 1e6),
                 len(names) - len(fresh),
-                ",".join(quoted(n) for n in fresh),
+                ",".join(quoted(n) for n, _ in fresh),
+                ",".join('""' if w is None or n.partition(" via ")[0] == w else quoted(w) for n, w in fresh),
                 ",".join("[%d,%d,%d,%d]" % tuple(s) for s in spans),
+                ",".join("%d" % d for d in doing),
             )
             line = line.encode("ascii", "replace")
             os.write(out, line)
             size += len(line)
-            fresh, spans = [], []
+            fresh, spans, doing = [], [], []
 
+        cpu, since, busy, before = used(), clock(), False, 0
         try:
             while size < LONGEST:
                 a = clock()
                 t = int((now() - base) * 1e6)
-                at, calls = look(me)
+                # half its time or more on a processor is computing
+                if a - since >= COARSE:
+                    c = used()
+                    busy, cpu, since = (c - cpu) * 2 >= a - since > 0, c, a
+                # (it held its interpreter, and could not be looked at: at
+                # the line it was)
+                if busy and last and last[2] not in (COMPUTING, LOADING) and t - before > 50000:
+                    last = last[:2] + (COMPUTING,)
+                    span(before, t, last)
+                before = t
+                at, does, calls = look(me)
+                # (one line reached in two ways is one)
+                calls = {c[0]: c for c in calls}
                 seen = (
                     -1 if at is None else index(at),
-                    -1 if not calls else -2 if len(calls) > 1 else index(next(iter(calls))),
+                    -1 if not calls else -2 if len(calls) > 1 else index(next(iter(calls.values()))),
+                    COMPUTING if busy and does != LOADING else does,
                 )
                 if seen == last and spans:
                     spans[-1][1] = t
                 else:
-                    spans.append([t, t, seen[0], seen[1]])
+                    span(t, t, seen)
                     last = seen
                 b = clock()
                 if b - wrote >= (WRITE if len(spans) > 1 else 20 * WRITE):

@@ -178,7 +178,7 @@ fn two_runs_of_a_million_requests_compare_within_what_one_costs() {
     let started = Instant::now();
     let run = |p: &std::path::Path| {
         let s = RunFile::open_lean(p).expect("the run opens");
-        Run::analysed(&s.header, &s.records, &RequestPrices::default())
+        Run::analysed(&s.header, &s.records, &s.vitals, &RequestPrices::default())
     };
     let (ra, rb) = (run(&a), run(&b));
     let c = compare_runs(&ra, &rb);
@@ -830,7 +830,7 @@ fn a_run_of_prefixes_each_listed_twice_is_reckoned_within_its_memory() {
     peak_from_now();
     let started = Instant::now();
     let s = RunFile::open_lean(&path).expect("the run opens");
-    let run = Run::analysed(&s.header, &s.records, &RequestPrices::default());
+    let run = Run::analysed(&s.header, &s.records, &s.vitals, &RequestPrices::default());
     let took = started.elapsed();
     assert_eq!(s.records.len(), 400_000);
     let listed = run

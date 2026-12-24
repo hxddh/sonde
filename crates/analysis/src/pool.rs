@@ -427,6 +427,7 @@ pub fn finding(
         level: "info",
         serial: None,
         moot: false,
+        work_ms: 0.0,
         saves_ms,
         saves_cost: 0.0,
         saves_requests: 0,

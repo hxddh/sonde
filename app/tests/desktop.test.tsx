@@ -1589,3 +1589,15 @@ test("a sampled scatter rings its slowest; a scatter of every request rings none
   expect(ringed.has(0)).toBe(false);
   expect(slowestOf({ samples, rate: [{ ok: 1000, miss: 0, client: 0, server: 0 }] } as never)).toBe(null);
 });
+
+test("two runs' times are each run's own, start to exit, as its head says it; one run again, both from the first request, and said so", async () => {
+  const { figuresSaid } = await import("../src/ui/runview");
+  const c = { requests: [185, 165] as [number, number], wallMs: [3920, 2900] as [number, number] };
+  expect(figuresSaid({ ...c, programMs: [4210, 3220] })).toBe("185 → 165 requests, 4.21 s → 3.22 s".replace(/ s\b/g, "\u00a0s"));
+  // a run sonde did not start has the one length
+  expect(figuresSaid(c)).toContain("3.92");
+  const again = figuresSaid({ ...c, programMs: [4210, 3220], againMs: 3000 });
+  expect(again).toContain("2.90");
+  expect(again).toContain("from the first request");
+  expect(again.includes("4.21")).toBe(false);
+});

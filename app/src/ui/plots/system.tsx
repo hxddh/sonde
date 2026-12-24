@@ -6,7 +6,7 @@ import { type JSX, signal, Text, token, View } from "nsh";
 import { Grid, PlotAxis } from "nsh/base/plot";
 import { count, duration, middle, percent } from "../../format";
 import { t } from "../../i18n";
-import type { ProfileGroup } from "../../types";
+import type { ProfileGroup, RunState } from "../../types";
 import { Card, EMPHASIS, Empty, Heading, HowTitle, IconButton, LEADING, POPUP, SPRING, TEXT, TONE, TYPE, REVEAL } from "../kit";
 
 /** A kind of request as people say it: "HeadObject" or "HeadObject, not found". */
@@ -21,11 +21,11 @@ export const pct = percent;
 /** The chart components: each draws its `Plot`s as the body of a `Chart`
  * frame. lint-charts fails a `Plot` outside these, and one of these used
  * outside a frame. */
-export const CHARTS = ["Lanes", "Layers", "Growing", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation", "PrefixLatency"] as const;
+export const CHARTS = ["WholeRun", "CallPaths", "StepByStep", "Expected", "Lanes", "Layers", "Growing", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation", "PrefixLatency"] as const;
 /** The charts drawn over time: each has the one time axis (`TimeAxis`), so
  * they name the same moments at the same places. lint-charts fails one
  * without it, and a time axis made any other way. */
-export const OVER_TIME = ["Lanes", "Layers", "RunShape", "LatencyBand", "LatencyHeat", "Chains", "Waterfall", "Heat", "RequestScatter", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "TrialOverClean", "KindsOverTime", "CostOverTime", "PrefixLatency"] as const;
+export const OVER_TIME = ["WholeRun", "Lanes", "Layers", "RunShape", "LatencyBand", "LatencyHeat", "Chains", "Waterfall", "Heat", "RequestScatter", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "TrialOverClean", "KindsOverTime", "CostOverTime", "PrefixLatency"] as const;
 /** The charts of counts: each has the one value scale (`ValueAxis`: zero and the peak, with its unit). */
 export const COUNTS = ["RunShape", "Layers", "Growing", "Distribution", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "Sizes", "TrialOverClean", "CostOverTime"] as const;
 /** Marks that are not charts and stand in no frame: a run's requests a
@@ -336,7 +336,7 @@ export const MOTION = {
  * a grid (the moment the pointer rests on, a finding's place), a line of
  * data, a run's trend (the one line of its chart), a dumbbell's bar between
  * two dots. */
-export const STROKE = { hair: "stroke-1", line: "stroke-[1.5]", trend: "stroke-2", link: "stroke-[2.5]" } as const;
+export const STROKE = { hair: "stroke-1", line: "stroke-[1.5]", trend: "stroke-2", link: "stroke-[2.5]", /** a piece of a run drawn on a line */ piece: "stroke-[14]" } as const;
 /** The dashes of a line that is not data: a reference (a p95, a baseline, a budget, a share done), a mark (a finding's place). */
 export const DASH = { reference: "3 3", mark: "2 2" } as const;
 
@@ -357,6 +357,8 @@ export const SIDE_BY_SIDE = {
   costIf: ["chart-1", "chart-4/40"],
   // a run's layers: requests in flight, the program at a line with none, one that failed
   layers: ["chart-1", "heat-low", "status-server"],
+  // what a whole run's time went to: starting and exiting, computing, waiting for the store, waiting for anything else
+  states: ["state-around", "chart-2", "chart-1", "chart-4"],
 } as const;
 /** Where a run's time went, each part's fill and its legend's swatch (lint-palette.py reads the fills): the
  * program's own (none in flight), waiting for first bytes, moving bodies, throttled, failed, and a tail's time whose
@@ -376,7 +378,15 @@ export const injectedLegend = (ids?: number[]): LegendItem[] => (ids?.length ? [
 export const tones = () => ({ type: "ordinal" as const, domain: [...OUTCOME_TONES, "dim"], range: [...OUTCOME_TONES.map((x) => token(OUTCOME_TOKEN[x] as never) as unknown as string), token("bar-track" as never) as unknown as string] });
 
 /** The layers' cells: `SIDE_BY_SIDE.layers`, over each row's track. */
-export const layerTones = () => ({ type: "ordinal" as const, domain: ["busy", "own", "failed", "track"], range: [...SIDE_BY_SIDE.layers, "bar-track"].map((x) => token(x as never) as unknown as string) });
+export const layerTones = () => ({ type: "ordinal" as const, domain: ["busy", "own", "failed", "track", "problem", ...STATE_FAMILIES], range: [...SIDE_BY_SIDE.layers, "bar-track", "foreground", ...SIDE_BY_SIDE.states].map((x) => token(x as never) as unknown as string) });
+
+/** The four things a run's time goes to, as charts colour them everywhere (`SIDE_BY_SIDE.states`, in this order). */
+export const STATE_FAMILIES = ["around", "computing", "store", "waiting"] as const;
+export type StateFamily = (typeof STATE_FAMILIES)[number];
+const FAMILY: Record<RunState, StateFamily | null> = { starting: "around", loading: "around", ending: "around", computing: "computing", store: "store", threads: "waiting", sleeping: "waiting", children: "waiting", network: "waiting", waiting: "waiting", unknown: null };
+/** The family a state is of, or the empty track (not known). */
+export const familyOf = (s: RunState | undefined): StateFamily | "track" => (s && FAMILY[s]) || "track";
+export const FAMILY_SWATCH: Record<StateFamily | "track", string> = { around: "bg-state-around", computing: "bg-chart-2", store: "bg-chart-1", waiting: "bg-chart-4", track: "bg-bar-track" };
 
 export type ChartTipText = { title: string; lines: string[] };
 

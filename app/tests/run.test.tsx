@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { pressFor, commitsText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
+import { pressFor, commitsText, pathsText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -919,18 +919,18 @@ test("a short pane's header folds only for a board that, given its room, still s
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
   // a group's name: a heading holding the button that folds it
-  expect(app.accessibility("id:board-traffic >> role:header >> nth=0")?.level).toBe(2);
-  expect(app.accessibility("id:board-fold-traffic")?.expanded).toBe(true);
+  expect(app.accessibility("id:board-whole >> role:header >> nth=0")?.level).toBe(2);
+  expect(app.accessibility("id:board-fold-whole")?.expanded).toBe(true);
   // scrolled down, the header folds to its command; the strip's first group is the board's top, and the figures are back
   await app.scroll("id:time-pane", 1200);
   await app.waitUntil(() => !app.shows("id:run-headline"));
-  await app.press("id:board-groups-traffic");
+  await app.press("id:board-groups-whole");
   await app.waitFor("id:run-headline");
-  // every group folded: the board its strip and four names
-  for (let pass = 0; pass < 3; pass++)
-    for (const g of ["traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`) === false && app.shows(`id:board-fold-${g}`)) await app.press(`id:board-fold-${g}`);
+  // every group folded: the board its strip and five names
+  for (let pass = 0; pass < 4; pass++)
+    for (const g of ["whole", "traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`) === false && app.shows(`id:board-fold-${g}`)) await app.press(`id:board-fold-${g}`);
   // the window made so that the board overflows its pane by 60 points, less than the header gives back when it folds
-  const last = ["where", "errors", "latency", "traffic"].find((g) => app.shows(`id:board-${g}`))!;
+  const last = ["where", "errors", "latency", "traffic", "whole"].find((g) => app.shows(`id:board-${g}`))!;
   const over = () => app.layout(`id:board-${last}`)!.y + app.layout(`id:board-${last}`)!.height + 16 - (app.layout("id:time-pane")!.y + app.layout("id:time-pane")!.height);
   await app.setViewport(900, 560 + Math.round(over()) - 60);
   expect(Math.abs(over() - 60)).toBeLessThan(8);
@@ -944,7 +944,7 @@ test("a short pane's header folds only for a board that, given its room, still s
   }
   expect(seen.every((x) => x)).toBe(true);
   // (the groups opened again: what is folded is kept)
-  for (const g of ["traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`)) await app.press(`id:board-fold-${g}`);
+  for (const g of ["whole", "traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`)) await app.press(`id:board-fold-${g}`);
 });
 
 test("a program's newest run past its baseline says so in the sidebar", async () => {
@@ -1053,6 +1053,61 @@ test("the Time pane lays the program's lines and its operations over its request
   // each reads two files more of the log than the one before
   await reach("id:growing");
   expect(said("each takes more requests than the one before")).toBe(true);
+}, 120000);
+
+test("the Time pane opens on the whole run and what sent its requests, one choice in all of it, and says which step moved", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "paths-1.sonde", pathsText(800, "2026-01-05T10:00:00Z"));
+  await app.press("id:run-pane-mode-time");
+  const said = (text: string) => app.texts().some((x) => x.includes(text));
+  // from its start to its exit, each part named
+  await app.waitFor("id:whole", { timeout: 10000 });
+  expect(said("Sleeping took 56% of the run (800\u00a0ms), most of it at walk.py:20 nap")).toBe(true);
+  // (and what the hook wrote of it is no request: 44.0's list counted those lines)
+  expect(said("30 requests · demo")).toBe(true);
+  for (const s of ["sleeping", "store", "computing", "loading"]) expect(app.shows(`id:whole-${s}`)).toBe(true);
+  // a part pressed: its lines, and the charts under it keep to it; pressed again, let go
+  await app.press("id:whole-sleeping");
+  await app.waitFor("id:whole-lines", { timeout: 3000 });
+  expect(app.shows("id:whole-lines >> text:walk.py:20 nap")).toBe(true);
+  await app.press("id:whole-sleeping");
+  await app.waitUntil(() => !app.shows("id:whole-lines"), { timeout: 3000 });
+  await reach(app, "id:layers");
+  expect(said("Process 7") && said("Process 8")).toBe(true);
+  // the helper's requests, its callers'
+  await reach(app, "id:paths");
+  expect(said("walk.py:3 fetch sent 30 of the 30 requests, 20 of them for walk.py:5 orders")).toBe(true);
+  expect(app.shows("label:/^walk.py:5 orders, 20 requests/")).toBe(true);
+  await app.press("id:paths-measure >> text:Requests");
+  // the same program again, its sleep shorter: which step moved
+  await importRun(app, "paths-2.sonde", pathsText(300, "2026-01-05T11:00:00Z"));
+  await app.press("id:run-pane-mode-time");
+  await reach(app, "id:steps");
+  expect(said("Sleeping: 500\u00a0ms less")).toBe(true);
+}, 120000);
+
+// (a Python that says its lines, by sh: Windows' tests have no curl of this form)
+posix("a program that stops getting on says where while it is still there: its line, on the Time pane, live", async () => {
+  const app = await demo();
+  const get = sh.get("README.md");
+  // (its nap in a module of its own: a program of the standard library alone is not looked into)
+  const twice = `${get}; ${get}`;
+  const write = (name: string, lines: string[]) => `printf '%s\\n' ${lines.map((l) => `'${l}'`).join(" ")} > "$SONDE_DATA_DIR/${name}"`;
+  await app.type("id:run-command", [write("stuck.py", ["import time", "def nap():", "    time.sleep(600)"]), write("stuck_job.py", ["import stuck", "stuck.nap()"]), twice, `exec python3 "$SONDE_DATA_DIR/stuck_job.py"`].join("; "));
+  await runCommand(app);
+  await app.waitFor("id:run-pane", { timeout: slow(15000) });
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:whole", { timeout: slow(20000) });
+  // no request more comes: what it is at does all the same, and grows
+  await app.waitFor("text:/nothing got done for .*the program slept/i", { timeout: slow(20000) });
+  expect(app.shows("id:running-pill")).toBe(true);
+  await app.press("id:whole-sleeping");
+  await app.waitFor("id:whole-lines");
+  expect(app.shows("text:/stuck\\.py:3 nap/")).toBe(true);
+  await app.press("id:running-pill");
+  await app.waitFor("id:run-stop");
+  await app.press("id:run-stop");
+  await app.waitFor("id:running-pill", { state: "gone", timeout: slow(10000) });
 }, 120000);
 
 test("History says since which run one commit takes more, and draws it over the runs", async () => {

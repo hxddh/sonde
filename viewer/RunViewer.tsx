@@ -218,7 +218,7 @@ export function RunViewer(props: { data: SharedRun }) {
           <RunChangeView change={c.change} profiles={c.profiles} />
         </View>
       );
-    if (pane() === "time" && d.profile) return <TimePane view={d} onRequest={(id) => rec.set(id)} reveal={reveal()} range={hashRange} onRange={keepRange} kind={kind()} onKind={toOperations(kind.set)} onFailures={toOperations(failedIn.set)} status={status()} onStatus={toOperations(status.set)} latency={latency()} onLatency={toOperations(latency.set)} prefix={prefix()} onPrefix={toOperations(prefix.set)} onCaller={chooseCaller} />;
+    if (pane() === "time" && d.profile) return <TimePane view={d} change={props.data.compare?.change ?? null} onRequest={(id) => rec.set(id)} reveal={reveal()} range={hashRange} onRange={keepRange} kind={kind()} onKind={toOperations(kind.set)} onFailures={toOperations(failedIn.set)} status={status()} onStatus={toOperations(status.set)} latency={latency()} onLatency={toOperations(latency.set)} prefix={prefix()} onPrefix={toOperations(prefix.set)} onCaller={chooseCaller} />;
     // Output: the output beside the operations, each lighting up the other
     if (pane() === "output" && d.lines.length)
       return (

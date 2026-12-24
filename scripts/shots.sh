@@ -116,8 +116,8 @@ zh-03-run run-view-zh
 wide-03b-operation operation
 wide-03d-filtered filtered
 wide-03f-slice slice
-wide-03g-time time
-dark-03g-time time-dark
+wide-03r-whole time
+dark-03r-whole time-dark
 wide-03i-distribution spread
 wide-03l-flows flows
 dark-03l-flows flows-dark

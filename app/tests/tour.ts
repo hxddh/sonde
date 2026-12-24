@@ -163,8 +163,8 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // chart — upwards from the group after it where there is one, so a gesture never begins over the table that opens
   // Latency (a wheel over a table is the table's: docs/dev/nsh-issues.md) — and placed just under the strip: each stop
   // shows what it is named for at every size. (A chart the run does not draw: refused, with what the pane showed)
-  const GROUPS = ["traffic", "latency", "errors", "where"];
-  const MARKS = [...GROUPS.map((g) => `board-${g}`), ...["timeline", "bytes", "sizes", "throughput", "operations", "latency", "kinds", "scatter", "spent", "distribution", "firstByte", "chains", "errors", "errorRate", "statuses", "prefixes", "cost", "heat"].map((c) => `chart-${c}`), "spent-chart", "saves-chart", "lanes-chart", "saturation-chart", "latency-heat-chart", "scatter-size-chart", "cost-time-chart", "flows-chart"];
+  const GROUPS = ["whole", "traffic", "latency", "errors", "where"];
+  const MARKS = [...GROUPS.map((g) => `board-${g}`), ...["timeline", "bytes", "sizes", "throughput", "operations", "latency", "kinds", "scatter", "spent", "distribution", "firstByte", "chains", "errors", "errorRate", "statuses", "prefixes", "cost", "heat"].map((c) => `chart-${c}`), "paths-chart", "steps-chart", "expected-chart", "spent-chart", "saves-chart", "lanes-chart", "saturation-chart", "latency-heat-chart", "scatter-size-chart", "cost-time-chart", "flows-chart"];
   // (`until`: a chart further down the board; once it shows, `chart` is not on it: a run without a cost has no cost
   // chart, and the walk to the board's end, a pause at each step, took minutes on macOS)
   const boardTo = async (chart: string, group: string, until?: string) => {
@@ -173,7 +173,17 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     await stops.settle();
     const strip = () => app.layout("id:board-strip")?.height ?? 0;
     // (moved: where the board's headings and charts built now stand)
-    const where = () => JSON.stringify(MARKS.map((m) => app.layout(`id:${m}`)?.y ?? null));
+    // (one of them, the one found last asked first: all forty asked in one call took over its 2 s on Windows)
+    let seen = "";
+    const where = () => {
+      for (const m of [seen, ...MARKS]) {
+        const y = m ? app.layout(`id:${m}`)?.y : undefined;
+        if (y === undefined) continue;
+        seen = m;
+        return `${m} ${y}`;
+      }
+      return "";
+    };
     const below = () => {
       const at = app.layout(chart);
       const pane = app.layout("id:time-pane");
@@ -607,6 +617,18 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await stops.at("03q-replay-plan");
   await app.press("id:replay-cancel");
   await app.waitFor("id:replay-plan", { state: "gone" });
+
+  // a Python program's run whose own time is known (two committed ones, the later with a shorter sleep): where the
+  // time went and the run over time, what sent the requests, which step moved, what the changes would save
+  await openRow("etl.py", "etl.py");
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  await stops.at("03r-whole", { charts: true });
+  await boardTo("id:paths-chart", "whole");
+  await stops.at("03s-paths", { charts: true });
+  await boardTo("id:steps-chart", "whole");
+  await stops.at("03t-steps", { charts: true });
+  await app.press("id:run-pane-mode-operations");
 
   await go("store");
   // the buckets are listed from the store: there when the listing is in

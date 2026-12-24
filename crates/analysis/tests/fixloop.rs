@@ -30,7 +30,12 @@ const RUNS: [&str; 5] = [
 /// A run as `sonde show --since` reads it, counted against `before` when given.
 fn run(name: &str, before: Option<&Run>) -> Run {
     let s = RunFile::open_lean(&fixture(name)).expect("the fixture opens");
-    let mut r = Run::analysed(&s.header, &s.records, &RequestPrices::default());
+    let mut r = Run::analysed(
+        &s.header,
+        &s.records,
+        &Default::default(),
+        &RequestPrices::default(),
+    );
     if let Some(b) = before {
         r.measure(&s.records, b);
     }
@@ -121,7 +126,12 @@ fn a_programs_findings_are_kept_open_fixed_and_new_again_over_its_runs() {
     let since = |name: &str| {
         let path = dir.path().join(name);
         let s = RunFile::open_lean(&path).unwrap();
-        let r = Run::analysed(&s.header, &s.records, &RequestPrices::default());
+        let r = Run::analysed(
+            &s.header,
+            &s.records,
+            &Default::default(),
+            &RequestPrices::default(),
+        );
         fixloop::since_last(dir.path(), &path, &s.header, &s.records, r, &prices, None)
             .expect("a run of a program")
     };
@@ -2192,7 +2202,12 @@ fn calibration_on_a_second_run_has_no_noise() {
     for n in names {
         let path = dir.path().join(n);
         let s = RunFile::open_lean(&path).unwrap();
-        let r = Run::analysed(&s.header, &s.records, &RequestPrices::default());
+        let r = Run::analysed(
+            &s.header,
+            &s.records,
+            &Default::default(),
+            &RequestPrices::default(),
+        );
         last = fixloop::since_last(dir.path(), &path, &s.header, &s.records, r, &prices, None);
     }
     let c = last.unwrap().change.unwrap();
@@ -2234,8 +2249,8 @@ fn one_retried_500_makes_the_verdict_no_worse() {
         sonde_analysis::run::RunHeader::new("e", "http://e", "", Some("python etl.py".into()));
     h.name = Some("etl".into());
     let verdict = |a: &[Record], b: &[Record]| {
-        let a = Run::analysed(&h, a, &RequestPrices::default());
-        let b = Run::analysed(&h, b, &RequestPrices::default());
+        let a = Run::analysed(&h, a, &Default::default(), &RequestPrices::default());
+        let b = Run::analysed(&h, b, &Default::default(), &RequestPrices::default());
         let c = compare_runs(&a, &b);
         assert!(
             !c.findings
@@ -2638,7 +2653,7 @@ fn a_request_gone_is_credited_to_one_finding() {
 fn a_findings_count_alone_moves_no_verdict() {
     let h = sonde_analysis::run::RunHeader::new("e", "http://e", "", Some("python etl.py".into()));
     let rs: Vec<Record> = (0..50u64).map(|i| get(i + 1, &format!("d/{i}"))).collect();
-    let a = Run::analysed(&h, &rs, &RequestPrices::default());
+    let a = Run::analysed(&h, &rs, &Default::default(), &RequestPrices::default());
     let since = |state: State, requests: (usize, usize)| {
         let mut c = compare_runs(&a, &a);
         c.requests = requests;
@@ -2890,7 +2905,12 @@ fn a_fix_is_predicted_to_save_what_its_plan_said_once() {
         let (path, header) = job(dir.path(), minute);
         write_run(&path, &header, records);
         sonde_analysis::index::set(&path, sonde_analysis::index::Change::Exit(0));
-        let r = Run::analysed(&header, records, &RequestPrices::default());
+        let r = Run::analysed(
+            &header,
+            records,
+            &Default::default(),
+            &RequestPrices::default(),
+        );
         fixloop::since_last(dir.path(), &path, &header, records, r, &prices, None).unwrap()
     };
     let (_, h) = job(dir.path(), 1);

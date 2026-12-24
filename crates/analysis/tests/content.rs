@@ -207,6 +207,19 @@ fn what_is_not_one_of_many_is_not_told_to_be_batched_or_dropped() {
         job.found("obs.headget").len()
     };
     assert_eq!((headget(20), headget(4)), (1, 0));
+    // a library's own check after the program's (s3fs's `exists`, then `cat`): both go with the GET; a key asked
+    // again and again before one read is `obs.hot`'s
+    let saved = |heads: u32| {
+        let mut job = Job(Vec::new());
+        for i in 0..20 {
+            for _ in 0..heads {
+                job.add("HeadObject", &format!("in/{i}"));
+            }
+            job.add("GetObject", &format!("in/{i}"));
+        }
+        job.found("obs.headget")[0].saved_ids.len()
+    };
+    assert_eq!((saved(1), saved(2), saved(6)), (20, 40, 20));
 }
 
 /// The verdict of a run of `after` against one of `before`.

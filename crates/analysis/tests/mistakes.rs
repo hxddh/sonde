@@ -75,7 +75,12 @@ fn found(rs: &[Record], kind: &str) -> Vec<Observation> {
 }
 
 fn run(rs: &[Record], before: Option<&Run>) -> Run {
-    let mut r = Run::analysed(&header(false), rs, &RequestPrices::default());
+    let mut r = Run::analysed(
+        &header(false),
+        rs,
+        &Default::default(),
+        &RequestPrices::default(),
+    );
     if let Some(b) = before {
         r.measure(rs, b);
     }

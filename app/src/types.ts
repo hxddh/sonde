@@ -689,6 +689,8 @@ export interface WhatIf {
   basis?: Basis;
   /** What the run replayed without the findings' requests is shorter by, modelled (34.9). */
   simulated?: ModelRange;
+  /** The program's own work that goes with those requests. */
+  workMs?: number;
 }
 
 /** What a figure rests on: counted or timed, reckoned from those by a rule, or a model of what would happen. */
@@ -1043,7 +1045,12 @@ export interface HeldBy {
 /** Two runs of a program compared, before and after. */
 export interface RunChange {
   requests: [number, number];
+  /** From each run's first request to its end: what they are judged by. */
   wallMs: [number, number];
+  /** From each program's start to its exit. */
+  programMs?: [number, number];
+  /** The two runs step by step, what moved the most first. */
+  steps?: RunStep[];
   /** The later run's time run again to confirm it, where it was (`run --verdict`). */
   againMs?: number;
   waitingMs: [number, number];
@@ -1301,6 +1308,49 @@ export interface RunTimeline {
   /** Processors kept busy, and bytes held, slice by slice. */
   cpu?: number[];
   memory?: number[];
+  /** Where the first diagnoses' requests were sent, slice by slice (45.0). */
+  problems?: { diagnosis: string; slices: number[] }[];
+}
+
+/** What a run's time went to, by name (`WholeTime.states`). */
+export type RunState = "starting" | "loading" | "computing" | "store" | "threads" | "sleeping" | "children" | "network" | "waiting" | "ending" | "unknown";
+
+/** The whole of a run, from its start to its exit, and what each part went to. */
+export interface WholeTime {
+  fromMs: number;
+  ms: number;
+  parts: { state: RunState; ms: number; share: number; lines?: { place: string; ms: number }[] }[];
+  /** What most of each slice went to, as places in `states`; the slices are the timeline's. */
+  strip: number[];
+  states: RunState[];
+  /** Each process, where there was more than one. */
+  processes?: { pid: number; fromMs: number; toMs: number; requests: number; computingMs: number; storeMs: number; strip: number[] }[];
+  moreProcesses?: number;
+  /** The longest stretch in which nothing got done. */
+  quiet?: { state: RunState; fromMs: number; ms: number; place?: string; phrases?: Phrase[]; text: string };
+  phrases?: Phrase[];
+  text: string;
+}
+
+/** What called what, down to the lines that sent requests: each figure its own and that of all it led to. */
+export interface CallPaths {
+  nodes: { place: string; parent: number; requests: number; failed: number; bytes: number; cost: number; storeMs: number; ownMs: number }[];
+  unnamed: number;
+  more?: number;
+  phrases?: Phrase[];
+  text: string;
+}
+
+/** One thing two runs spent time on, and what it moved by. */
+export interface RunStep {
+  kind: string;
+  on?: string;
+  before?: { ms: number; requests: number; count: number } | null;
+  after?: { ms: number; requests: number; count: number } | null;
+  ms: number;
+  moved: "faster" | "slower" | "same" | "new" | "gone";
+  phrases?: Phrase[];
+  text: string;
 }
 
 export interface Why {
@@ -1309,8 +1359,10 @@ export interface Why {
   own?: { ms: number; computingMs?: number; waitingMs?: number; peakBytes?: number; cpuMs?: number; phrases?: Phrase[]; text: string };
   lines?: { place: string; ms: number; ownMs: number; requests: number }[];
   timeline?: RunTimeline;
+  whole?: WholeTime;
+  paths?: CallPaths;
   /** The run on a store as far as S3 is, modelled: `saves` by diagnosis. */
-  atStore?: { firstByteMs: number; wallMs: number; waitingMs: number; saves: Record<string, number>; phrases?: Phrase[]; text: string };
+  atStore?: { firstByteMs: number; wallMs: number; /** the least it takes, its requests as many at once all through as at its most */ leastMs?: number; waitingMs: number; saves: Record<string, number>; phrases?: Phrase[]; text: string };
 }
 
 /** Findings with one root cause and one fix: what acting on them all saves, said once. */

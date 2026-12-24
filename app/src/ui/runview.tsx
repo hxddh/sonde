@@ -196,11 +196,16 @@ export function findingsSaid(findings: FindingChange[]): string {
 /** A figure in two runs: "18 → 8", or one figure where both are the same (never "8 → 8"). */
 const pair = (a: string, b: string) => (a === b ? a : `${a} → ${b}`);
 
+/** What two runs' times are said by: each whole, start to exit, as the run's own head says it. A time run again is
+ * known from its first request alone: then both are from there, and said so. */
+export const timesOf = (c: Pick<RunChange, "wallMs" | "programMs" | "againMs">): [number, number] => (c.againMs === undefined && c.programMs) || c.wallMs;
+
 /** The two runs' requests and how long each took: "18 → 8 requests, 325 → 185 ms". */
-export const figuresSaid = (c: Pick<RunChange, "requests" | "wallMs" | "againMs">): string => {
-  const now = duration(c.wallMs[1]);
-  const took = c.againMs === undefined ? now : t("compare.again", { took: now, again: duration(c.againMs) });
-  return t("compare.figures", { requests: pair(count(c.requests[0]), count(c.requests[1])), took: pair(duration(c.wallMs[0]), took) });
+export const figuresSaid = (c: Pick<RunChange, "requests" | "wallMs" | "programMs" | "againMs">): string => {
+  const [before, now] = timesOf(c).map((ms) => duration(ms)) as [string, string];
+  const took = c.againMs === undefined ? pair(before, now) : pair(before, t("compare.again", { took: now, again: duration(c.againMs) }));
+  const said = t("compare.figures", { requests: pair(count(c.requests[0]), count(c.requests[1])), took });
+  return c.againMs !== undefined && c.programMs ? t("compare.fromFirst", { said }) : said;
 };
 
 /** Whether anything changed since the run before worth a word: a finding's state, the requests, the errors. */

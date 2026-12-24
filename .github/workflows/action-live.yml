@@ -105,6 +105,6 @@ jobs:
           url=$(bash action/read-output.sh url "$RUNNER_TEMP/comment.out")
           [ -n "$url" ] || { echo "::error::no comment written on #$issue"; exit 1; }
           body=$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/${url##*-}" --jq .body)
-          head -n 1 <<<"$body" | grep -qx '<!-- sonde: sonde-live -->'
+          grep -qx '<!-- sonde: sonde-live -->' <<<"${body%%$'\n'*}"
           grep -q '^### sonde:' <<<"$body"
           echo "$url"

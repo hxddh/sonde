@@ -25,13 +25,14 @@ use crate::episode::{Episode, RecordsById, Shape};
 use crate::phrase::{Phrase, p, plural};
 use crate::profile::{end_us, start_us};
 use crate::vitals::Vitals;
+use crate::whole::Walked;
 
 /// The kinds of operation said, and the points of one's series.
 pub const KINDS: usize = 12;
 pub const POINTS: usize = 120;
 /// The lines of the program said, and the slices of the timeline.
 const LINES: usize = 8;
-const SLICES: usize = 120;
+pub(crate) const SLICES: usize = 120;
 
 fn tenth(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
@@ -430,7 +431,7 @@ pub(crate) fn kinds(
     (out, of_each)
 }
 
-fn name_of(kind: &str, on: &str, n: usize) -> Vec<Phrase> {
+pub(crate) fn name_of(kind: &str, on: &str, n: usize) -> Vec<Phrase> {
     let key = match kind {
         "commits" => "why.kind.commits",
         "reads" => "why.kind.reads",
@@ -576,7 +577,14 @@ fn gaps(records: &[Record], from: i64, to: i64) -> Vec<(i64, i64)> {
     out
 }
 
-pub fn own(gaps: &[(i64, i64)], vitals: &Vitals, from: i64, to: i64) -> Option<Own> {
+/// `told`: how long of it the program computed, where its hook said.
+pub fn own(
+    gaps: &[(i64, i64)],
+    vitals: &Vitals,
+    from: i64,
+    to: i64,
+    told: Option<i64>,
+) -> Option<Own> {
     let total: i64 = gaps.iter().map(|(a, b)| b - a).sum();
     if total <= 0 {
         return None;
@@ -607,7 +615,7 @@ pub fn own(gaps: &[(i64, i64)], vitals: &Vitals, from: i64, to: i64) -> Option<O
             sum += idle.min(u[1] - cpu);
             (a, cpu) = (b, u[1]);
         }
-        computing = Some((sum.clamp(0, total), last[1]));
+        computing = Some((told.unwrap_or(sum).clamp(0, total), last[1]));
     }
     let ms = |us: i64| tenth(us as f64 / 1000.0);
     let peak = use_.iter().map(|u| u[2]).max().filter(|m| *m > 0);
@@ -768,6 +776,51 @@ pub struct Timeline {
     pub cpu: Vec<f64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub memory: Vec<u64>,
+    /// Where each of the first diagnoses' requests were sent (45.0).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<Problem>,
+}
+
+/// The slices a diagnosis's requests were sent in.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Problem {
+    pub diagnosis: String,
+    pub slices: Vec<usize>,
+}
+
+/// The diagnoses a timeline marks.
+const PROBLEMS: usize = 3;
+
+/// Marks on a run's timeline where the requests its diagnoses would save
+/// were sent.
+pub(crate) fn mark(
+    why: &mut Why,
+    records: &[Record],
+    by_id: &RecordsById,
+    header: &crate::run::RunHeader,
+    diagnoses: &[crate::fixes::Diagnosis],
+    findings: &[crate::episode::Observation],
+) {
+    let Some(t) = &mut why.timeline else { return };
+    let (from, _, _) = span(records, header, &Vitals::default());
+    for d in diagnoses.iter().take(PROBLEMS) {
+        let ids = d.findings.iter().filter_map(|&i| findings.get(i));
+        let mut slices: Vec<usize> = ids
+            .flat_map(|o| &o.saved_ids)
+            .filter_map(|id| by_id.get(id))
+            .map(|r| ((start_us(r) - from).max(0) as f64 / 1000.0 / t.slice_ms) as usize)
+            .map(|i| i.min(t.slices - 1))
+            .collect();
+        slices.sort_unstable();
+        slices.dedup();
+        if !slices.is_empty() {
+            t.problems.push(Problem {
+                diagnosis: d.id.clone(),
+                slices,
+            });
+        }
+    }
 }
 
 /// `[slice, line, operation, requests sent in it, ms in flight, failed]`.
@@ -930,6 +983,7 @@ fn timeline(
             .collect(),
         cpu,
         memory,
+        problems: Vec::new(),
     })
 }
 
@@ -952,6 +1006,12 @@ const NEAR_MS: f64 = 5.0;
 pub struct AtStore {
     pub first_byte_ms: f64,
     pub wall_ms: f64,
+    /// The least it takes, of a run that had more than one request out at
+    /// once: its requests as many at once all through as it had at its
+    /// most. An asynchronous client is nearer this than `wall_ms`, whose
+    /// requests wait for those they waited for here (45.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub least_ms: Option<f64>,
     /// Of it, waiting for the store.
     pub waiting_ms: f64,
     /// What each diagnosis saves there, by its id.
@@ -974,6 +1034,15 @@ pub struct Why {
     pub lines: Vec<LineTime>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeline: Option<Timeline>,
+    /// The whole of its time, by what the program was doing (45.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub whole: Option<crate::whole::Whole>,
+    /// The ways through the program that led to its requests (45.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paths: Option<crate::whole::Paths>,
+    /// What its time went to, to be held against another run's (45.0).
+    #[serde(skip)]
+    pub went: Vec<crate::whole::Went>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at_store: Option<AtStore>,
 }
@@ -985,6 +1054,8 @@ pub(crate) fn why(
     episodes: &[Episode],
     vitals: &Vitals,
     header: &crate::run::RunHeader,
+    waits: &[f64],
+    prices: &crate::profile::RequestPrices,
     at_store: Option<AtStore>,
 ) -> Why {
     let by_id = RecordsById::of(records);
@@ -996,18 +1067,24 @@ pub(crate) fn why(
             ..Default::default()
         };
     }
-    let start = records.iter().map(start_us).min().unwrap_or(0);
-    let end = records.iter().map(end_us).max().unwrap_or(0);
-    let from = header
-        .program_start
-        .map_or(start, |t| t.timestamp_micros().min(start));
-    let to = header
-        .program_ms
-        .map_or(end, |ms| (from + (ms * 1000.0) as i64).max(end));
+    let (from, start, to) = span(records, header, vitals);
     let gaps = gaps(records, from, to);
+    let walked = Walked::of(&gaps, vitals, from, to);
+    let whole = crate::whole::whole(records, &walked, vitals, start);
+    let paths = crate::whole::paths(records, waits, prices, &walked);
+    let went = crate::whole::went(
+        &walked,
+        records,
+        waits,
+        (&kinds, &kind_of),
+        episodes,
+        &by_id,
+    );
+    let told = vitals.says_doing().then(|| walked.worked());
+    drop(walked);
     let own = header
         .program_ms
-        .and_then(|_| own(&gaps, vitals, from, to))
+        .and_then(|_| own(&gaps, vitals, from, to, told))
         .filter(|o| o.computing_ms.is_some());
     let (lines, spans) = lines(records, &gaps, vitals);
     let timeline = timeline(
@@ -1025,8 +1102,73 @@ pub(crate) fn why(
         own,
         lines,
         timeline,
+        whole,
+        paths,
+        went,
         at_store,
     }
+}
+
+/// What a run's time went to ([`crate::whole::went`]), of a run read to be
+/// compared.
+pub(crate) fn went(
+    records: &[Record],
+    episodes: &[Episode],
+    vitals: &Vitals,
+    header: &crate::run::RunHeader,
+    waits: &[f64],
+) -> Vec<crate::whole::Went> {
+    if header.whole_seconds || records.is_empty() {
+        return Vec::new();
+    }
+    let by_id = RecordsById::of(records);
+    let (kinds, kind_of) = kinds(episodes, &again(records), &by_id);
+    let (from, _, to) = span(records, header, vitals);
+    let walked = Walked::of(&gaps(records, from, to), vitals, from, to);
+    crate::whole::went(
+        &walked,
+        records,
+        waits,
+        (&kinds, &kind_of),
+        episodes,
+        &by_id,
+    )
+}
+
+/// When a run began (its program, else its first request), its first
+/// request, and its end, in µs of the epoch. One still running (or cut
+/// short) ends where its program was last seen: stuck with no request, it
+/// is there that it is stuck.
+fn span(records: &[Record], header: &crate::run::RunHeader, vitals: &Vitals) -> (i64, i64, i64) {
+    let start = records.iter().map(start_us).min().unwrap_or(0);
+    let end = records.iter().map(end_us).max().unwrap_or(0);
+    let from = header
+        .program_start
+        .map_or(start, |t| t.timestamp_micros().min(start));
+    let to = header
+        .program_ms
+        .map_or(end.max(vitals.seen_us().unwrap_or(end)), |ms| {
+            (from + (ms * 1000.0) as i64).max(end)
+        });
+    (from, start, to)
+}
+
+/// The program's work beside its requests, by the line that sent them, in
+/// ms ([`Walked::work`]): none of a run nothing looked into.
+pub(crate) fn work(
+    records: &[Record],
+    vitals: &Vitals,
+    header: &crate::run::RunHeader,
+) -> HashMap<String, f64> {
+    if vitals.processes.is_empty() || header.whole_seconds || records.is_empty() {
+        return HashMap::new();
+    }
+    let (from, _, to) = span(records, header, vitals);
+    let gaps = gaps(records, from, to);
+    let walked = Walked::of(&gaps, vitals, from, to);
+    let ms = |us: i64| us as f64 / 1000.0;
+    let work = walked.work().into_iter();
+    work.map(|(line, us)| (line.to_string(), ms(us))).collect()
 }
 
 /// [`AtStore`]: none when the store is as far already, or the run's chains
@@ -1062,6 +1204,10 @@ pub(crate) fn at_store(
     let wall = r.wall_ms + r.longer_by(&far)?;
     let own = (r.wall_ms - r.profile.waiting_ms).max(0.0);
     let waiting = (wall - own).max(0.0);
+    let peak = r.profile.peak_in_flight.max(1);
+    let all: f64 = (0..r.records.len()).map(far).sum();
+    let least = (own + all / peak as f64).max(r.wall_ms);
+    let least = Some(least).filter(|l| peak > 1 && *l < wall * 0.85);
     let mut saves = BTreeMap::new();
     for d in diagnoses {
         let of: Vec<&crate::episode::Observation> =
@@ -1118,7 +1264,16 @@ pub(crate) fn at_store(
             ),
         ],
     )];
-    if let Some(s) = diagnoses.first().and_then(|d| saves.get(&d.id)) {
+    if let Some(l) = least {
+        phrases.push(p(
+            "why.atStore.least",
+            &[("least", sonde_fmt::duration(l)), ("n", peak.to_string())],
+        ));
+    }
+    // (of a run that may go either way, what a change saves goes with it)
+    if least.is_none()
+        && let Some(s) = diagnoses.first().and_then(|d| saves.get(&d.id))
+    {
         phrases.push(p(
             "why.atStore.saves",
             &[
@@ -1133,6 +1288,7 @@ pub(crate) fn at_store(
     Some(AtStore {
         first_byte_ms: FIRST_BYTE_MS,
         wall_ms: tenth(wall),
+        least_ms: least.map(tenth),
         waiting_ms: tenth(waiting),
         saves,
         basis: MODELLED,
@@ -1198,7 +1354,7 @@ mod tests {
                 .map(|i| [i * 100_000, (i * 100_000).min(1_000_000), 2048])
                 .collect(),
         }));
-        let o = own(&g, &v, base, base + 2_000_000).unwrap();
+        let o = own(&g, &v, base, base + 2_000_000, None).unwrap();
         assert_eq!(o.ms, 1800.0);
         let c = o.computing_ms.unwrap();
         assert!((790.0..=1000.0).contains(&c), "{c}");
@@ -1216,6 +1372,7 @@ mod tests {
             known: 0,
             names: vec!["a.py:1 f".into(), "a.py:2 f < b.py:1 g".into()],
             at: vec![[0, 390_000, 0, 0], [400_000, 900_000, 1, -1]],
+            ..Default::default()
         }));
         let mut rs = rs.to_vec();
         v.name_callers(&mut rs);

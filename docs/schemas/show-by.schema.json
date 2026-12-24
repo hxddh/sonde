@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/hxddh/sonde/main/docs/schemas/show-by.schema.json",
   "title": "sonde show --by DIMENSION -f json",
-  "description": "A run's requests split by one dimension: each group's figures (as `summary.kinds` has them), and where the slow and the costly requests concentrate.",
+  "description": "A run's requests split by one dimension: each group's figures (as `summary.kinds` has them), and where the slow and the costly requests concentrate. `--by path` and `--by state` (45.0) say `paths` or `whole` in place of `split`: exactly one of the three is there.",
   "type": "object",
   "properties": {
     "run": {
@@ -87,11 +87,32 @@
         "text",
         "phrases"
       ]
+    },
+    "whole": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/whole"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by state` (45.0): as `show`'s `why.whole` with `--all`, in place of `split`. Null where sonde did not start the program."
+    },
+    "paths": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/paths"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by path` (45.0): as `show`'s `why.paths` with `--all`, in place of `split`. Null where no request names its caller."
     }
   },
   "required": [
-    "run",
-    "split"
+    "run"
   ],
   "$defs": {
     "row": {
@@ -116,15 +137,24 @@
           "type": "number"
         },
         "p50Ms": {
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "description": "Null when the run's requests are not timed (a CloudTrail file's)."
         },
         "p95Ms": {
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "description": "Null when the run's requests are not timed (a CloudTrail file's)."
         },
         "p99Ms": {
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "description": "Null when the run's requests are not timed (a CloudTrail file's)."
         },
         "waitedMs": {
@@ -293,6 +323,10 @@
         "empty": {
           "type": "boolean",
           "description": "Nothing reached sonde: the run recorded no request. Absent otherwise (36.0)."
+        },
+        "latencyMs": {
+          "type": "number",
+          "description": "The demo store answered each request after this long (`run --latency`, 45.0)."
         }
       },
       "required": [

@@ -8,9 +8,17 @@ pub(crate) struct HeadGet {
     pub checked: usize,
     pub under: Option<String>,
     pub paired: HashSet<u64>,
+    /// The HEADs of the same objects just before those: asked twice, then
+    /// read (s3fs's `exists`, then its `cat`'s own; 45.0).
+    pub again: Vec<u64>,
     /// The one object checked, when all of them are of one.
     pub object: Option<String>,
 }
+
+/// The HEADs of one object before its GET, one after another, up to which
+/// all of them are the program's checks before a read: more are a key asked
+/// again and again (`obs.hot`).
+const CHECKS: usize = 3;
 
 /// HEAD, then GET of the same object, found once ([`Ctx::headget`]): before
 /// `obs.hot` counts a key's HEADs, said after `obs.crawl` ([`headget`]).
@@ -23,6 +31,12 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
         let mut read: HashMap<(&str, &str), HashSet<&str>> = HashMap::new();
         let mut found: Vec<(&Record, &Record)> = Vec::new();
         let mut headed: HashMap<(&str, &str), &Record> = HashMap::new();
+        // the HEADs before the last one of a key, nothing written between
+        let mut earlier: HashMap<(&str, &str), Vec<&Record>> = HashMap::new();
+        let mut twice: HashMap<u64, Vec<u64>> = HashMap::new();
+        let mut again: Vec<u64> = Vec::new();
+        let near =
+            |a: &Record, b: &Record| (0..=2_000).contains(&(b.time - a.time).num_milliseconds());
         let mut pairs: Vec<u64> = Vec::new();
         let mut checked = 0usize;
         let mut under: Option<String> = None;
@@ -33,7 +47,13 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
             };
             match r.kind.as_str() {
                 "HeadObject" if !r.is_error() => {
-                    headed.insert((b, k), r);
+                    if let Some(before) = headed.insert((b, k), r) {
+                        let of = earlier.entry((b, k)).or_default();
+                        // (a key polled a million times is not held)
+                        if of.len() < CHECKS {
+                            of.push(before);
+                        }
+                    }
                 }
                 // a ranged or part read after a HEAD is the usual way to read in
                 // parallel (the size first): not a request too many
@@ -45,12 +65,20 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
                     headed.remove(&(b, k));
                 }
                 "GetObject" => {
+                    let before = earlier.remove(&(b, k)).unwrap_or_default();
                     if let Some(head) = headed.remove(&(b, k))
-                        && (0..=2_000).contains(&(r.time - head.time).num_milliseconds())
+                        && near(head, r)
                     {
+                        if !before.is_empty() && before.len() < CHECKS {
+                            let ids = before.iter().filter(|h| near(h, r)).map(|h| h.id);
+                            twice.insert(head.id, ids.collect());
+                        }
                         found.push((head, r));
                         read.entry((b, folder_of(k))).or_default().insert(k);
                     }
+                }
+                _ if r.method != "GET" && r.method != "HEAD" => {
+                    earlier.remove(&(b, k));
                 }
                 _ => {}
             }
@@ -77,6 +105,7 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
                 continue;
             }
             pairs.extend([head.id, get.id]);
+            again.extend(twice.remove(&head.id).unwrap_or_default());
             checked += 1;
             objects.insert((b, k));
             // the folder all of them are in: what the finding is about
@@ -85,19 +114,26 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
         let object = (objects.len() == 1)
             .then(|| objects.iter().next().map(|(b, k)| format!("{b}/{k}")))
             .flatten();
-        (pairs, checked, under, object)
+        (pairs, checked, under, object, again)
     };
     // the HEAD of each pair, when they are a finding
     let paired: std::collections::HashSet<u64> = match headget.1 >= ctx.at(3, 1) {
-        true => headget.0.iter().step_by(2).copied().collect(),
+        true => headget
+            .0
+            .iter()
+            .step_by(2)
+            .chain(&headget.4)
+            .copied()
+            .collect(),
         false => Default::default(),
     };
-    let (pairs, checked, under, object) = headget;
+    let (pairs, checked, under, object, again) = headget;
     HeadGet {
         pairs,
         checked,
         under,
         paired,
+        again,
         object,
     }
 }
@@ -111,6 +147,7 @@ pub(super) fn headget(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         checked,
         under,
         object,
+        again,
         ..
     } = ctx.headget();
     let checked = *checked;
@@ -135,10 +172,13 @@ pub(super) fn headget(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             ),
         };
         out.push(
-            info(said, ctx.of_records(&mut pairs.iter().copied()))
-                .weigh(pairs.len(), checked, total)
-                // the HEAD of each pair
-                .saving_of(pairs.iter().step_by(2).copied().collect()),
+            info(
+                said,
+                ctx.of_records(&mut pairs.iter().chain(again).copied()),
+            )
+            .weigh(pairs.len() + again.len(), checked + again.len(), total)
+            // every HEAD before each GET
+            .saving_of(pairs.iter().step_by(2).chain(again).copied().collect()),
         );
     }
 }

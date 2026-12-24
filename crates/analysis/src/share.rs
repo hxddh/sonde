@@ -271,7 +271,15 @@ pub fn write_run_json(
         profile.cost.amount,
         &profile.cost.currency,
     );
-    let diagnoses = crate::fixes::diagnose(&mut observations, &eps, &reckoning, month.as_ref());
+    let mut diagnoses = crate::fixes::diagnose(&mut observations, &eps, &reckoning, month.as_ref());
+    let work = crate::why::work(&s.records, &s.vitals, &s.header);
+    crate::fixes::add_work(
+        &mut diagnoses,
+        &mut observations,
+        &reckoning,
+        &work,
+        month.as_ref(),
+    );
     // (what limits it says the program's own work, when it is that: the
     // time account does not say it again, as the app's view of the run)
     let mut limit = crate::depth::limit(
@@ -284,9 +292,20 @@ pub fn write_run_json(
     );
     // what the program did and when: its layers, its kinds of operation
     let at_store = crate::why::at_store(&s.header, &reckoning, &observations, &diagnoses);
-    drop(reckoning);
+    let waits = reckoning.waits;
     let again = crate::why::again(&s.records);
-    let why = crate::why::why(&s.records, &again, &eps, &s.vitals, &s.header, at_store);
+    let mut why = crate::why::why(
+        &s.records, &again, &eps, &s.vitals, &s.header, &waits, prices, at_store,
+    );
+    crate::why::mark(
+        &mut why,
+        &s.records,
+        &reckoning.by_id,
+        &s.header,
+        &diagnoses,
+        &observations,
+    );
+    drop(waits);
     let mut time = crate::summary::time_account(&s.records, &summary, &profile, &s.header);
     crate::summary::said_once(&mut time, &mut limit);
     let mut w = JsonOut::new(out, false);
@@ -791,6 +810,7 @@ mod tests {
                 scenario: None,
                 trial_of: None,
                 whole_seconds: false,
+                latency_ms: None,
                 path_style: false,
                 ca_file: None,
                 tls: false,

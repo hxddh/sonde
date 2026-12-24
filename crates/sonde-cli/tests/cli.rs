@@ -1176,12 +1176,10 @@ fn a_flag_that_would_do_nothing_is_a_usage_error() {
         &["share", "--serve"],
         &["import", "s3://b/p", "--follow"],
         &["runs", "prune", "--keep", "1", "--confirm", "1"],
-        // nor what 29.0 took out: sonde's own pace, a request printed as it
-        // happens (`show --requests` lists them), a cached scan, the link a
+        // nor what 29.0 took out: sonde's own pace, a cached scan, the link a
         // comment ends with (SONDE_REPORT_URL)
         &["--rate", "5", "runs"],
         &["--concurrency", "2", "runs"],
-        &["run", "--demo", "--live"],
         &["bucket", "size", "-b", "b", "--cached"],
         &["bucket", "size", "-b", "b", "--no-multipart"],
         &["check", "--max-requests", "1", "--report-url", "https://x"],
@@ -6664,4 +6662,58 @@ fn a_config_not_there_is_said_with_its_next_step() {
             .contains("--init --config nosuch.toml"),
         "{doc}"
     );
+}
+
+/// `--latency`: the demo store answers no sooner than asked, the run says
+/// so, and so does the command that runs it again. Of another store, 64.
+#[cfg(unix)]
+#[test]
+fn the_demo_store_answers_as_late_as_asked() {
+    let t = tempfile::tempdir().unwrap();
+    let get = "for i in 1 2 3; do curl -s -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3 --user \"$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY\" \"$AWS_ENDPOINT_URL/demo/reports/2026-q1.csv\"; done";
+    let o = sonde_in(
+        t.path(),
+        t.path(),
+        &[
+            "run",
+            "-e",
+            "demo",
+            "--latency",
+            "40",
+            "-o",
+            "r.sonde",
+            "--",
+            "sh",
+            "-c",
+            get,
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let shown = sonde_in(
+        t.path(),
+        t.path(),
+        &["show", "r.sonde", "--requests", "-f", "json"],
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&shown.stdout).unwrap();
+    let requests = doc["requests"].as_array().unwrap();
+    assert_eq!(requests.len(), 3);
+    for r in requests {
+        assert!(r["latencyMs"].as_f64().unwrap() >= 40.0, "{r}");
+    }
+    let verify = doc["verify"].as_str().unwrap_or_default();
+    assert!(verify.contains("--latency 40"), "{verify}");
+    let o = sonde_in(
+        t.path(),
+        t.path(),
+        &[
+            "run",
+            "--url",
+            "http://127.0.0.1:9",
+            "--latency",
+            "40",
+            "--",
+            "true",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
 }

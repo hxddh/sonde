@@ -81,6 +81,10 @@ pub struct RunHeader {
     /// `read-only`): what the program was let do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<String>,
+    /// How long each request was held before it was sent on, in ms (`--latency`,
+    /// 45.0): the demo store answering as far away as a store in a region.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<f64>,
     /// When the program sonde started began, and how long it ran to its
     /// exit: its time, the requests' a part of it. Written as the run is
     /// finished ([`finish`]); none for an import, a replay, `--listen`, a
@@ -192,6 +196,7 @@ impl RunHeader {
             scenario: None,
             trial_of: None,
             whole_seconds: false,
+            latency_ms: None,
             path_style: false,
             ca_file: None,
             tls: false,

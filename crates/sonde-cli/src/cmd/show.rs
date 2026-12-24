@@ -40,10 +40,12 @@ pub struct ShowArgs {
     #[arg(long, value_name = "RUN")]
     pub(super) since: Option<PathBuf>,
     /// The requests split by kind, prefix, size, caller or key, and where
-    /// the slow and the costly requests are.
+    /// the slow and the costly requests are; `path`, what called what down to
+    /// the line that sent them; `state`, what the whole run went to, and each
+    /// of its processes.
     #[arg(long, value_name = "DIMENSION", value_parser = by_arg,
           conflicts_with_all = ["errors", "requests", "all", "since"])]
-    pub(super) by: Option<Dimension>,
+    pub(super) by: Option<By>,
     /// The format written: text or json.
     #[arg(
         long,
@@ -65,11 +67,25 @@ const BY: [Dimension; 5] = [
     Dimension::Key,
 ];
 
-fn by_arg(text: &str) -> Result<Dimension, String> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum By {
+    Requests(Dimension),
+    Path,
+    State,
+}
+
+fn by_arg(text: &str) -> Result<By, String> {
+    match text {
+        "path" => return Ok(By::Path),
+        "state" => return Ok(By::State),
+        _ => {}
+    }
     Dimension::parse(text)
         .filter(|d| BY.contains(d))
+        .map(By::Requests)
         .ok_or_else(|| {
-            let all: Vec<&str> = BY.iter().map(|d| d.name()).collect();
+            let mut all: Vec<&str> = BY.iter().map(|d| d.name()).collect();
+            all.extend(["path", "state"]);
             format!("{text:?} is not one of {}", all.join(", "))
         })
 }
@@ -280,7 +296,10 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
         &mut analysis.observations,
         &super::check::expect_of(&run.header),
     );
-    if let Some(by) = a.by {
+    if let Some(by @ (By::Path | By::State)) = a.by {
+        return super::whole::print(&analysis, &run.header, &file, by, a.format);
+    }
+    if let Some(By::Requests(by)) = a.by {
         let split = sonde_analysis::split::split(all, by, &prices);
         match a.format {
             Format::Json => {
@@ -426,12 +445,30 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             }
             field(&mut w, "limit", limit)?;
             // its operations by what they are and how each grows, its own
-            // time, the run at a store's distance (44.0); the points and the
-            // timeline with --all
+            // time, the run at a store's distance (44.0), its whole time by
+            // state and its ways (45.0); the points, the timeline and the
+            // whole's strips with --all
             let mut why = json!(analysis.why);
             if !a.all {
                 if let Some(m) = why.as_object_mut() {
                     m.remove("timeline");
+                    if let Some(p) = &analysis.why.paths {
+                        m.insert("paths".into(), json!(p.clone().heaviest(MOST_NODES)));
+                    }
+                }
+                if let Some(w) = why.get_mut("whole").and_then(Value::as_object_mut) {
+                    w.remove("strip");
+                    w.remove("states");
+                    for p in w
+                        .get_mut("processes")
+                        .and_then(Value::as_array_mut)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(p) = p.as_object_mut() {
+                            p.remove("strip");
+                        }
+                    }
                 }
                 for k in why["operations"].as_array_mut().into_iter().flatten() {
                     if let Some(m) = k.as_object_mut() {
@@ -735,7 +772,7 @@ fn signals_json(s: &sonde_analysis::signals::Signals) -> serde_json::Value {
 /// sonde ran it and saw it end), and `empty` when nothing reached sonde
 /// (the run recorded no request). 36.0. Not `all`: what the program is
 /// and how it ended, not how it was recorded (`verify` says that again).
-fn run_json(
+pub(super) fn run_json(
     header: &sonde_analysis::run::RunHeader,
     file: &Path,
     empty: bool,
@@ -776,7 +813,7 @@ const RECORDED_HOW: [&str; 12] = [
 ];
 
 /// `v` without [`LEFT_OUT`], at any depth.
-fn lean(v: &mut serde_json::Value) {
+pub(super) fn lean(v: &mut serde_json::Value) {
     match v {
         serde_json::Value::Object(m) => {
             for k in LEFT_OUT {
@@ -951,6 +988,21 @@ pub(super) fn since_json(
         if !moved {
             c.remove("groups");
             c.remove("prefixes");
+            // what moved, the most of it
+            if let Some(s) = c.get_mut("steps").and_then(|s| s.as_array_mut()) {
+                s.retain(|s| s["moved"] != "same");
+                s.truncate(MOST_STEPS);
+            }
+        }
+        for s in c
+            .get_mut("steps")
+            .and_then(|s| s.as_array_mut())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(s) = s.as_object_mut() {
+                s.remove("phrases");
+            }
         }
     }
     for f in v
@@ -975,6 +1027,11 @@ pub(super) fn since_json(
     }
     v
 }
+
+/// The steps `since` has of two runs, unless all are asked for.
+const MOST_STEPS: usize = 8;
+/// The nodes of its paths `show -f json` says without `--all`.
+const MOST_NODES: usize = 12;
 
 /// Whether a run was compared with another (or said why not: it failed,
 /// nothing reached sonde): `since` is null otherwise.

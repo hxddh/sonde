@@ -8,26 +8,45 @@ import { bytes, count, decimal, duration, percent } from "../../format";
 import { t } from "../../i18n";
 import { say } from "../../phrases";
 import type { OperationKind, RunTimeline, Why } from "../../types";
+import { type Picked, placeOf, placesOf, slicesOf } from "./picked";
+import { stateLegend, stateName } from "./whole";
 import { BREAK, Button, SimpleTable, TEXT, textual, WIDTH } from "../kit";
-import { AXIS_LABEL, axisName, BARS, CELLS, ChartTip, CROSS_BAND, CROSS_LINE, DASH, type Focus, GRID, GUTTER, HEADROOM, HOVER, INACTIVE, LABEL, layerTones, Legend, type LegendItem, MOTION, PLOT, pressedRow, rowsHeight, STRIP, STROKE, TICK_ROOM, TimeAxis, TIP, tipValue, ValueAxis } from "./system";
+import { AXIS_LABEL, axisName, BARS, CELLS, ChartTip, CROSS_BAND, CROSS_LINE, DASH, familyOf, type Focus, GRID, GUTTER, HEADROOM, HOVER, INACTIVE, LABEL, layerTones, Legend, type LegendItem, MOTION, PLOT, pressedRow, rowsHeight, STRIP, STROKE, TICK_ROOM, TimeAxis, TIP, tipValue, ValueAxis } from "./system";
 
-/** What of a layer is chosen: a line of the program, or a kind of operation, by its place. */
-export type Picked = { line: number } | { operation: number };
-const lineOf = (p: Picked | null) => (p && "line" in p ? p.line : null);
+export type { Picked } from "./picked";
 const operationOf = (p: Picked | null) => (p && "operation" in p ? p.operation : null);
 
 /** Operations as said ("30 commits to demo/orders"). */
 export const kindName = (k: Pick<OperationKind, "phrases" | "text">) => say(k.phrases, k.text);
 
 /** What is chosen, in words. */
-export const pickedName = (w: Why, p: Picked) => ("line" in p ? (w.timeline?.lines[p.line] ?? "") : w.operations[p.operation] ? kindName(w.operations[p.operation]) : "");
+export const pickedName = (w: Why, p: Picked): string => {
+  if ("operation" in p) return w.operations[p.operation] ? kindName(w.operations[p.operation]) : "";
+  if ("state" in p) return stateName(p.state);
+  if ("process" in p) return t("layers.process", { pid: `${p.process}` });
+  return "problem" in p ? t("layers.problem") : (placeOf(p, w) ?? "");
+};
 
-type Row = { name: string; line?: number; operation?: number };
-/** The rows of the layers: each line of the program, then each kind of operation that sent something in it. */
-function rowsOf(w: Why): Row[] {
+/** Whether a cell of the timeline (`[slice, line, operation, …]`) is of what is chosen. */
+export function cellsOf(w: Why, p: Picked | null): (c: RunTimeline["cells"][number]) => boolean {
+  if (!p) return () => true;
+  if ("operation" in p) return (c) => c[2] === p.operation;
+  const slices = slicesOf(p, w);
+  if (slices) return (c) => slices.has(c[0]);
+  const place = placeOf(p, w);
+  const places = place === null ? null : placesOf(place, w);
+  return (c) => !!places?.has(w.timeline?.lines[c[1]] ?? "");
+}
+
+type Row = { name: string; line?: number; operation?: number; process?: number; problem?: string; whole?: boolean };
+/** The rows of the layers: the first problems, what the whole run went to, each process, each line of the program, then each kind of operation that sent something in it. */
+function rowsOf(w: Why, problemName?: (diagnosis: string) => string): Row[] {
   const tl = w.timeline!;
   const sent = new Set(tl.cells.map((c) => c[2]));
   return [
+    ...(tl.problems ?? []).map((p) => ({ name: problemName?.(p.diagnosis) ?? t("layers.problem"), problem: p.diagnosis })),
+    ...(w.whole ? [{ name: t("layers.whole"), whole: true }] : []),
+    ...(w.whole?.processes ?? []).map((p) => ({ name: t("layers.process", { pid: `${p.pid}` }), process: p.pid })),
     ...tl.lines.map((name, line) => ({ name, line })),
     ...w.operations.flatMap((k, operation) => (sent.has(operation) ? [{ name: kindName(k), operation }] : [])),
   ];
@@ -48,18 +67,21 @@ export const hasLayers = (w: Why | null | undefined) => !!w?.timeline && (w.time
 export function layersSaid(w: Why, picked: Picked | null): string {
   const tl = w.timeline!;
   const own = say(w.own?.phrases, w.own?.text);
-  const mine = tl.cells.filter((c) => (picked ? c[1] === lineOf(picked) || c[2] === operationOf(picked) : true));
-  if (!picked) return own ? own.charAt(0).toUpperCase() + own.slice(1) : "";
+  const mine = tl.cells.filter(cellsOf(w, picked));
+  // nothing chosen: where it stood still the longest, else its own work
+  const quiet = w.whole?.quiet ? say(w.whole.quiet.phrases, w.whole.quiet.text) : "";
+  const first = quiet || own;
+  if (!picked) return first ? first.charAt(0).toUpperCase() + first.slice(1) : "";
   const sent = mine.reduce((n, c) => n + c[3], 0);
   // what the other layer holds of it, the most requests first
-  const other = "line" in picked ? 2 : 1;
+  const other = "operation" in picked ? 1 : 2;
   const by = new Map<number, number>();
   for (const c of mine) if (c[other] >= 0) by.set(c[other], (by.get(c[other]) ?? 0) + c[3]);
   const names = [...by.entries()]
     .filter(([, n]) => n > 0)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
-    .map(([i, n]) => t("layers.part", { what: "line" in picked ? kindName(w.operations[i]) : tl.lines[i], n: count(n) }));
+    .map(([i, n]) => t("layers.part", { what: "operation" in picked ? tl.lines[i] : kindName(w.operations[i]), n: count(n) }));
   return [t("layers.picked", { what: pickedName(w, picked), n: count(sent) }), ...names].join(" · ");
 }
 
@@ -69,24 +91,47 @@ export function layersLegend(w: Why): LegendItem[] {
   return [
     { label: t("layers.inFlight"), swatch: "bg-chart-1" },
     ...(tl.at?.length ? [{ label: t("layers.own"), swatch: "bg-heat-low" }] : []),
+    ...stateLegend((w.whole?.states ?? []).map(familyOf)).filter((s) => s.swatch !== "bg-chart-1"),
+    ...(tl.problems?.length ? [{ label: t("layers.problems"), swatch: "bg-foreground" }] : []),
     ...(tl.cells.some((c) => c[5] > 0) ? [{ label: t("lanes.failed"), swatch: "bg-status-server" }] : []),
     ...(tl.cpu?.length ? [{ label: t("layers.cpu"), swatch: "border-foreground", line: "solid" as const }] : []),
   ];
 }
 
-/** The run in even slices, a layer over another: a row for each line of the program and each kind of operation, lit
+/** The run in even slices, a layer over another: a row for the first problems (where their requests were sent), for
+ * what the whole run went to and for each process; then a row for each line of the program and each kind of operation, lit
  * where its requests were in flight (a line quietly where the program was at it with none), and under them how many
  * requests were in flight and how many processors were busy. A row pressed is chosen: the rest show what is its. */
-export function Layers(props: { why: Why; picked: Picked | null; onPick: (p: Picked | null) => void; domainMs?: [number, number] | null; focus?: Focus }) {
+export function Layers(props: { why: Why; picked: Picked | null; onPick: (p: Picked | null) => void; domainMs?: [number, number] | null; focus?: Focus; /** a diagnosis, named */ problemName?: (diagnosis: string) => string }) {
   const tl = () => props.why.timeline!;
-  const names = computed(() => rowsOf(props.why));
+  const names = computed(() => rowsOf(props.why, props.problemName));
   const range = () => shownOf(tl(), props.domainMs);
   const from = () => tl().fromMs + range()[0] * tl().sliceMs;
   const slices = () => range()[1] - range()[0] + 1;
   const domain = (): [number, number] => [from(), from() + slices() * tl().sliceMs];
   const bins = () => Array.from({ length: slices() }, (_, i) => `${i}`);
   /** a cell of what is chosen (all, with nothing chosen) */
-  const chosen = (c: RunTimeline["cells"][number]) => !props.picked || c[1] === lineOf(props.picked) || c[2] === operationOf(props.picked);
+  const has = computed(() => cellsOf(props.why, props.picked));
+  const chosen = (c: RunTimeline["cells"][number]) => has()(c);
+  /** the places in the code chosen (none: all of them), and the slices */
+  const places = computed(() => {
+    const p = placeOf(props.picked, props.why);
+    return p === null ? null : placesOf(p, props.why);
+  });
+  const only = computed(() => slicesOf(props.picked, props.why));
+  /** a row that is a strip of its own (a problem's, the whole run's, a process's): each slice's tone */
+  const strips = computed(() => {
+    const w = props.why.whole;
+    const processes = new Map((w?.processes ?? []).map((p) => [p.pid, p.strip]));
+    const problems = new Map((tl().problems ?? []).map((p) => [p.diagnosis, new Set(p.slices)]));
+    return (r: Row, slice: number): { tone: string; said: string } | null => {
+      if (r.problem !== undefined) return problems.get(r.problem)?.has(slice) ? { tone: "problem", said: t("layers.problemHere") } : { tone: "track", said: t("layers.none") };
+      const strip = r.whole ? w?.strip : r.process !== undefined ? processes.get(r.process) : undefined;
+      if (!strip || !w) return null;
+      const s = w.states[strip[slice]];
+      return { tone: only() && !only()!.has(slice) ? "track" : familyOf(s), said: stateName(s) };
+    };
+  });
   // every row's track, lit where something of it was in flight
   const cells = computed(() => {
     const [a, b] = range();
@@ -105,10 +150,12 @@ export function Layers(props: { why: Why; picked: Picked | null; onPick: (p: Pic
     return names().flatMap((r, y) => {
       const key = r.line !== undefined ? `l${r.line}` : `o${r.operation}`;
       return Array.from({ length: b - a + 1 }, (_, i) => {
+        const strip = strips()(r, a + i);
+        if (strip) return { x: `${i}`, y: `${y}`, row: y, slice: a + i, tone: strip.tone, n: 0, ms: 0, said: strip.said };
         const x = at.get(`${key}:${a + i}`);
         // where the program was at the line with nothing in flight: its own time
-        const here = r.line !== undefined && tl().at?.[a + i] === r.line && (operationOf(props.picked) === null) && (lineOf(props.picked) ?? r.line) === r.line;
-        return { x: `${i}`, y: `${y}`, row: y, slice: a + i, tone: x?.failed ? "failed" : x ? "busy" : here ? "own" : "track", n: x?.n ?? 0, ms: x?.ms ?? 0 };
+        const here = r.line !== undefined && tl().at?.[a + i] === r.line && operationOf(props.picked) === null && (!places() || places()!.has(r.name)) && (!only() || only()!.has(a + i));
+        return { x: `${i}`, y: `${y}`, row: y, slice: a + i, tone: x?.failed ? "failed" : x ? "busy" : here ? "own" : "track", n: x?.n ?? 0, ms: x?.ms ?? 0, said: "" };
       });
     });
   });
@@ -124,6 +171,7 @@ export function Layers(props: { why: Why; picked: Picked | null; onPick: (p: Pic
   const tip = () => {
     const c = hovered() === null ? null : cells()[hovered()!];
     if (!c) return null;
+    if (c.said) return { title: names()[c.row].name, lines: [when(c.slice), c.said] };
     const lines = c.ms > 0 || c.n > 0 ? [t("runs.requestsN", { n: c.n }), t("layers.atOnce", { n: decimal(c.ms / tl().sliceMs, 1) })] : [c.tone === "own" ? t("layers.own") : t("layers.none")];
     return { title: names()[c.row].name, lines: [when(c.slice), ...lines] };
   };
@@ -138,9 +186,10 @@ export function Layers(props: { why: Why; picked: Picked | null; onPick: (p: Pic
     const i = pressedRow(hovered(), cells(), (c) => c.ms);
     const r = i === null ? null : names()[cells()[i].row];
     if (!r) return;
-    const next: Picked = r.line !== undefined ? { line: r.line } : { operation: r.operation! };
-    const same = props.picked && (r.line !== undefined ? lineOf(props.picked) === r.line : operationOf(props.picked) === r.operation);
-    props.onPick(same ? null : next);
+    const slice = cells()[i!].slice;
+    const w = props.why.whole;
+    const next: Picked = r.line !== undefined ? { line: r.line } : r.problem !== undefined ? { problem: r.problem } : r.process !== undefined ? { process: r.process } : r.whole ? { state: w!.states[w!.strip[slice]] } : { operation: r.operation! };
+    props.onPick(JSON.stringify(props.picked) === JSON.stringify(next) ? null : next);
   };
   return (
     <If
@@ -149,7 +198,7 @@ export function Layers(props: { why: Why; picked: Picked | null; onPick: (p: Pic
         <SimpleTable
           columns={[t("layers.row"), t("column.requests"), t("layers.inFlightTime")]}
           end={[1, 2]}
-          rows={names().map((r) => {
+          rows={names().filter((r) => r.line !== undefined || r.operation !== undefined).map((r) => {
             const mine = tl().cells.filter((c) => (r.line !== undefined ? c[1] === r.line : c[2] === r.operation));
             return [r.name, count(mine.reduce((n, c) => n + c[3], 0)), duration(mine.reduce((n, c) => n + c[4], 0))];
           })}

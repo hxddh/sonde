@@ -187,6 +187,12 @@ Within a major:
   - Findings: `obs.commits` and `obs.relog` are new; `obs.hot` of 4 keys or more of one folder is one
     finding, `obs.hot|<bucket>/<folder>/`; `obs.small` also counts
     small uploads of one part, and is said from 30 small Parquet, ORC, Avro or Arrow files; a budget of findings (`[check.findings]`) may need them.
+- **45.0**:
+  - A diagnosis's `savesMs` counts the program's own work beside the requests it saves (`workMs` of it): larger than 44.0's of the
+    same run, and nearer what the change saves ([measured](accuracy.md#from-the-problem-to-its-end)).
+  - `why.own.computingMs` of a Python or Node.js program is what its hook saw, not its CPU: a process started for a moment
+    counted for more than it computed.
+  - `run -e demo --latency MS`: that run's times are a store's, so its findings of time alone warn.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

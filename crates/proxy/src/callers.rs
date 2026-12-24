@@ -20,6 +20,30 @@ pub const CALLER_HEADER: &str = "x-sonde-caller";
 pub const CALLER_BY_HEADER: &str = "x-sonde-caller-by";
 pub const LOOKED: &str = "looked";
 
+/// Every frame of the program's own that led to a request, innermost first
+/// ([`FRAMES`]): sent only where it says more than [`CALLER_HEADER`] does.
+pub const PATH_HEADER: &str = "x-sonde-path";
+/// The process of the program's that sent it.
+pub const PID_HEADER: &str = "x-sonde-pid";
+
+/// The frames that led to `r`, innermost first: its whole path, else what
+/// its caller says of it.
+pub fn path(r: &Record) -> Vec<String> {
+    match header(r, PATH_HEADER) {
+        Some(v) => unescape(v)
+            .split(FRAMES)
+            .map(|f| f.trim().to_string())
+            .filter(|f| !f.is_empty())
+            .collect(),
+        None => frames(r),
+    }
+}
+
+/// The process that sent `r`, when it said.
+pub fn pid(r: &Record) -> Option<u32> {
+    header(r, PID_HEADER)?.parse().ok()
+}
+
 /// Whether `r`'s place in the code is where the program was seen to be as
 /// it was sent, not what its client said.
 pub fn looked(r: &Record) -> bool {
@@ -109,7 +133,7 @@ pub fn edit_place(r: &Record) -> Option<String> {
 
 /// A header is ASCII: the hook writes other characters of a path or a
 /// function name as `\uXXXX` (or `\xXX`, `\UXXXXXXXX`); they read as written.
-fn unescape(v: &str) -> String {
+pub fn unescape(v: &str) -> String {
     let mut out = String::with_capacity(v.len());
     let mut rest = v;
     while let Some(i) = rest.find('\\') {
@@ -893,6 +917,7 @@ mod tests {
             cmd.arg("callers_check.mjs")
                 .current_dir(&support)
                 .env("AWS_ENDPOINT_URL", "http://127.0.0.1:9")
+                .env("SONDE_PROGRAM", dir.path())
                 .env_remove("NODE_OPTIONS");
             if let Some(o) = options {
                 cmd.env("NODE_OPTIONS", o);
@@ -907,7 +932,7 @@ mod tests {
         };
         let text = run(Some(options));
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(lines.len(), 4, "{text}");
         assert!(lines[0].starts_with("import callers_check.mjs:"), "{text}");
         assert!(lines[1].starts_with("require callers_check.mjs:"), "{text}");
         // a function called by another of its module: it, that one, then
@@ -919,8 +944,17 @@ mod tests {
                 && lines[2].ends_with(" wrapped"),
             "{text}"
         );
+        assert_eq!(lines[3], "process true");
+        // what it computed between them, at the function that did
+        let looked = std::fs::read_dir(dir.path()).unwrap().flatten();
+        let looked = looked
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "places"));
+        let said = std::fs::read_to_string(looked.expect("its places")).unwrap();
+        assert!(said.contains(" crunch\""), "{said}");
+        assert!(said.contains("\"turns\":true"), "{said}");
         // without the hook nothing is named
-        assert_eq!(run(None), "import -\nrequire -\nwrapped -\n");
+        assert_eq!(run(None), "import -\nrequire -\nwrapped -\nprocess -\n");
     }
 
     #[test]
