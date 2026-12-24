@@ -201,6 +201,10 @@ Within a major:
     no signed chunks now answers otherwise.
   - `endpoints test --probes`: 13 probes more, of how uploads are framed and what is refused, so a store that passed may differ.
   - The demo store knows one key and checks signatures.
+  - `runs trend`: a trend's `figure` may be `total`, the run from start to exit.
+  - A diagnosis's `simulated` spans what the program's own work may take on another machine, not two ways of timing its requests
+    alone: wider than 45.0's, and it holds what the change saves ([measured](accuracy.md#from-the-problem-to-its-end)).
+  - `why.whole` and `why.own` of a Java program say what its hook saw, no longer its CPU.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

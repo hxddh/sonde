@@ -2,6 +2,59 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [46.0.0] - 2026-12-24
+
+What was tried is said, and no more: how each upload was framed on another store, what a store refuses and how, what was left
+out and why. And time is seen changing: what decided how long a run took, what sending again cost it, what it used
+meanwhile, and which commit moved it.
+
+### Changed
+
+What breaks, and why this is a major ([contract](docs/contract.md#breaks)):
+
+- **`replay` frames an upload as the program did** (signed chunks, a trailer), signed again with the store's key; 45.0 sent each
+  whole. A store that takes no signed chunks now says so.
+- **`fit` says what was tried**: "what was tried holds", with how much, and `untried` where nothing was compared. 45.0 said
+  `fits` of a run none of whose requests could be sent. Exit codes are as they were.
+- **`endpoints test --probes` asks 13 things more**, so a store that passed may differ.
+- A saving's range (`simulated`) spans what the program's own work may take on another machine: it held 8 of 8 mended jobs,
+  45.0's 2.
+- The demo store checks signatures.
+
+### Added
+
+- **What a replay tried** (`tried`): each kind of upload framed as the program did, as recorded and as sent; and every request,
+  framing, header and concurrency it did not try, with why.
+- **Probes** of signed chunks and their trailer, unsigned and empty ones, a part, the smallest chunk a store takes (found and
+  said, not judged); and of what S3 refuses, compared by status and code, never by the message.
+- **What decided how long it took**: from the run's end back, each request the next one waited for, over the run's time
+  (*Time*; `show --by critical`). A request not on that path can be made faster with no gain.
+- **What sending again cost**: the time the run stood still for it, by operation and line, and each call from its first
+  failure to its last answer (*Time*; `show --by retry`).
+- **What it used, and when**: requests at once, bytes a second each way, processors and memory, on one time (*Time*).
+- **What each run's time went to**, and the commit that changed it (*History*); `runs trend` says since which run the whole
+  takes longer.
+- **Where else a program runs as it is**: what it relies on beside how each store it was replayed on answered; a press says
+  what the answer rests on (*History*).
+- **Java**: what the program was doing with no request in flight, at which line, and the functions that led to each request.
+
+### 中文
+
+只说测过的：上传在另一个存储上以什么分帧方式发送，存储拒绝什么、如何拒绝，哪些没有测、为什么。时间的变化也看得清：是什么决定了一次运行用多久，重新发送花了多少代价，期间用了什么资源，哪个提交改变了它。
+
+- 变更（不兼容，[契约](docs/contract.md#breaks)）：`replay` 按程序原来的方式分帧上传（签名分块、尾部校验），并用该存储的密钥重新签名；45.0 一律整体发送。不接受签名分块的存储现在会如实报出。
+- 变更：`fit` 只说测过的部分：「测过的都成立」，并说明测了多少；没有任何可比较的应答时为 `untried`。45.0 对一个请求都没能发出的运行也说 `fits`。退出码不变。
+- 变更：`endpoints test --probes` 多测 13 项，原先全部通过的存储可能出现不同。
+- 变更：预计节省的范围（`simulated`）计入程序自身工作在不同机器上的差异：八个改好的作业全部落在范围内，45.0 只有两个。演示存储会校验签名。
+- 新增：重放测了什么（`tried`）：每类上传在程序、录制和重放时各是什么分帧；没有测的请求、分帧、请求头和并发，逐项说明原因。
+- 新增：探测签名分块及其尾部、未签名与空分块、分段上传、存储能接受的最小分块（只报告，不据此判定）；以及 S3 会拒绝的请求，按状态码和错误码比较，从不比较提示文字。
+- 新增：是什么决定了它用多久：从运行结束往回推，每个请求都是下一个请求在等的那个（「时间」页；`show --by critical`）。不在这条路径上的请求变快，没有收益。
+- 新增：重新发送的代价：运行为此停了多久，按操作和代码行列出；每个调用从第一次失败到最终应答（「时间」页；`show --by retry`）。
+- 新增：用了什么资源、在什么时候：同时进行的请求、每秒收发字节、处理器和内存，共用一条时间轴（「时间」页）。
+- 新增：每次运行的时间花在哪里，以及哪个提交改变了它（「历史」页）；`runs trend` 会说明整次运行从哪一次起变长。
+- 新增：程序还能在哪些存储上照样运行：它依赖的行为，对照每个重放过的存储如何应答；按一下即可看到依据（「历史」页）。
+- 新增：Java：没有请求时程序在做什么、在哪一行，以及通向每个请求的函数。
+
 ## [45.0.0] - 2026-12-24
 
 Where a run's time went, all of it, from its start to its exit: what the program did, which function each request was for,

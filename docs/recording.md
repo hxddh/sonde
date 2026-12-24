@@ -129,6 +129,9 @@ false`):
   the line that handed it.
 - `obs.hot`, `obs.serial`, `obs.small`, `obs.deletes` and `obs.headget` name the wrapper's callers first (the lines
   to edit), then the wrapper; others the line that sent the request.
+- What the program was doing, and at which line, with no request in flight, is told of Python, Node.js and Java (its main
+  thread's stack, looked at every 10 ms, a fiftieth of the time at most). Of any other (Go, Rust), sonde says from its CPU
+  whether it computed or waited, not at which line, nor for what.
 - A Java frame's file is looked for under the run's folder and build sources (`src/main/java`, `src/main/kotlin`, …).
 - The Java hook's sources: `hooks/java` (`build.sh`). Other SDKs can send the header themselves. Hooks are written
   whole and only when changed, so runs at once never load half of one.

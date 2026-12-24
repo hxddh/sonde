@@ -103,13 +103,13 @@ sonde's first diagnosis names the cause; at the program's own line; with a chang
 program with that change made sends a fraction of the requests, and sonde reads the finding gone.
 
 Two more of the time (45.0). What sonde said the changes would save is held to what they did, the mended program run beside
-the other three times each: within twice, or a tenth of the run. And what it said the run takes on a store 25 ms away, to the
+the other three times each: within twice, or a tenth of the run; and in the range said beside it (46.0), to a twentieth of the run. And what it said the run takes on a store 25 ms away, to the
 program run on one (`--latency 25`): within a quarter. A release waits for both.
 
 ## Of a program that knows
 
 Programs that print where their own time went, by their own clock ([known.py](../tools/accuracy/known.py),
-[known.mjs](../tools/sdk-smoke/node/known.mjs)): which function led to a helper's requests, what it did with none in flight, what each
+[known.mjs](../tools/sdk-smoke/node/known.mjs), [Known.java](../tools/sdk-smoke/java/src/main/java/smoke/Known.java)): which function led to a helper's requests, what it did with none in flight, what each
 process sent, where it is stuck, which step of two runs moved. sonde's answer is held to theirs, a time within 15%. A wrong one is no
 release.
 

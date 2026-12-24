@@ -18,7 +18,7 @@ it. This page is its contract ([contract.md](../contract.md)); `crates/analysis/
 ## The header
 
 ```json
-{"format":"sonde-run","version":3,"sonde":"45.0.0","created":"2026-11-12T10:00:00.123Z","endpoint":"prod","url":"https://s3.eu-west-1.amazonaws.com/","region":"eu-west-1","command":"python etl.py","cwd":"/home/me/etl","git":{"commit":"4f1c2e9…","branch":"main","dirty":false}}
+{"format":"sonde-run","version":3,"sonde":"46.0.0","created":"2026-11-12T10:00:00.123Z","endpoint":"prod","url":"https://s3.eu-west-1.amazonaws.com/","region":"eu-west-1","command":"python etl.py","cwd":"/home/me/etl","git":{"commit":"4f1c2e9…","branch":"main","dirty":false}}
 ```
 
 | Field | | |
@@ -113,7 +113,7 @@ Written since format 3 for a program `sonde run` started; an imported run, a tri
 ```
 
 - `places`: a Python process's lines, looked at every 2 ms (seldom where a look takes long), or a Node.js one's, from V8's CPU
-  profile (every 4 ms; `turns`: written between two turns of its event loop alone, 45.0). `time` is µs since 1970;
+  profile (every 4 ms; `turns`: written between two turns of its event loop alone, 45.0), or a Java one's main thread's, every 10 ms (46.0). `time` is µs since 1970;
   each of `at` is `[from, to, line, call]`: µs from `time`, the line of the program its main thread was at and the one
   line some thread of it was calling a library from, both places in `names` (`-1`: none; `-2`: several at once).
   `names` are numbered through the process's lines, `known` of them named before. ` via pandas`: the package called.
@@ -140,7 +140,7 @@ A piece of the program's output (escape codes included) and when it arrived. A l
 - **A new version** comes only with a change an older reader would misread (a field removed, renamed or redefined,
   a line kind it cannot skip, another encoding), in a major release ([contract.md](../contract.md)).
 - A sonde refuses a version it does not read by name, never partially:
-  `written by sonde 52.0.0, format 4; this sonde (45.0.0) reads formats 2 and 3: update sonde to read it`
+  `written by sonde 52.0.0, format 4; this sonde (46.0.0) reads formats 2 and 3: update sonde to read it`
   (`another sonde` when the header has no `sonde`; an older format is refused the same, without the advice).
 - A runs folder's `.index.jsonl` (each run's counts, exit code, trial verdicts with where each broke, `where`: `kind`,
   `key`, `caller`, and its `advice`: `key`, `args`) is sonde's cache and state, not part of this contract; an
