@@ -1086,6 +1086,30 @@ test("the Time pane opens on the whole run and what sent its requests, one choic
   expect(said("Sleeping: 500\u00a0ms less")).toBe(true);
 }, 120000);
 
+// (a Python that says its lines, by sh: Windows' tests have no curl of this form)
+posix("a program that stops getting on says where while it is still there: its line, on the Time pane, live", async () => {
+  const app = await demo();
+  const get = sh.get("README.md");
+  // (its nap in a module of its own: a program of the standard library alone is not looked into)
+  const twice = `${get}; ${get}`;
+  const write = (name: string, lines: string[]) => `printf '%s\\n' ${lines.map((l) => `'${l}'`).join(" ")} > "$SONDE_DATA_DIR/${name}"`;
+  await app.type("id:run-command", [write("stuck.py", ["import time", "def nap():", "    time.sleep(600)"]), write("stuck_job.py", ["import stuck", "stuck.nap()"]), twice, `exec python3 "$SONDE_DATA_DIR/stuck_job.py"`].join("; "));
+  await runCommand(app);
+  await app.waitFor("id:run-pane", { timeout: slow(15000) });
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:whole", { timeout: slow(20000) });
+  // no request more comes: what it is at does all the same, and grows
+  await app.waitFor("text:/nothing got done for .*the program slept/i", { timeout: slow(20000) });
+  expect(app.shows("id:running-pill")).toBe(true);
+  await app.press("id:whole-sleeping");
+  await app.waitFor("id:whole-lines");
+  expect(app.shows("text:/stuck\\.py:3 nap/")).toBe(true);
+  await app.press("id:running-pill");
+  await app.waitFor("id:run-stop");
+  await app.press("id:run-stop");
+  await app.waitFor("id:running-pill", { state: "gone", timeout: slow(10000) });
+}, 120000);
+
 test("History says since which run one commit takes more, and draws it over the runs", async () => {
   const app = await open("../App.tsx", desktop);
   const runs = [2, 2, 14, 14];

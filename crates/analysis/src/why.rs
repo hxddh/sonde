@@ -803,7 +803,7 @@ pub(crate) fn mark(
     findings: &[crate::episode::Observation],
 ) {
     let Some(t) = &mut why.timeline else { return };
-    let (from, _, _) = span(records, header);
+    let (from, _, _) = span(records, header, &Vitals::default());
     for d in diagnoses.iter().take(PROBLEMS) {
         let ids = d.findings.iter().filter_map(|&i| findings.get(i));
         let mut slices: Vec<usize> = ids
@@ -1067,7 +1067,7 @@ pub(crate) fn why(
             ..Default::default()
         };
     }
-    let (from, start, to) = span(records, header);
+    let (from, start, to) = span(records, header, vitals);
     let gaps = gaps(records, from, to);
     let walked = Walked::of(&gaps, vitals, from, to);
     let whole = crate::whole::whole(records, &walked, vitals, start);
@@ -1123,7 +1123,7 @@ pub(crate) fn went(
     }
     let by_id = RecordsById::of(records);
     let (kinds, kind_of) = kinds(episodes, &again(records), &by_id);
-    let (from, _, to) = span(records, header);
+    let (from, _, to) = span(records, header, vitals);
     let walked = Walked::of(&gaps(records, from, to), vitals, from, to);
     crate::whole::went(
         &walked,
@@ -1136,8 +1136,10 @@ pub(crate) fn went(
 }
 
 /// When a run began (its program, else its first request), its first
-/// request, and its end, in µs of the epoch.
-fn span(records: &[Record], header: &crate::run::RunHeader) -> (i64, i64, i64) {
+/// request, and its end, in µs of the epoch. One still running (or cut
+/// short) ends where its program was last seen: stuck with no request, it
+/// is there that it is stuck.
+fn span(records: &[Record], header: &crate::run::RunHeader, vitals: &Vitals) -> (i64, i64, i64) {
     let start = records.iter().map(start_us).min().unwrap_or(0);
     let end = records.iter().map(end_us).max().unwrap_or(0);
     let from = header
@@ -1145,7 +1147,9 @@ fn span(records: &[Record], header: &crate::run::RunHeader) -> (i64, i64, i64) {
         .map_or(start, |t| t.timestamp_micros().min(start));
     let to = header
         .program_ms
-        .map_or(end, |ms| (from + (ms * 1000.0) as i64).max(end));
+        .map_or(end.max(vitals.seen_us().unwrap_or(end)), |ms| {
+            (from + (ms * 1000.0) as i64).max(end)
+        });
     (from, start, to)
 }
 
@@ -1159,7 +1163,7 @@ pub(crate) fn work(
     if vitals.processes.is_empty() || header.whole_seconds || records.is_empty() {
         return HashMap::new();
     }
-    let (from, _, to) = span(records, header);
+    let (from, _, to) = span(records, header, vitals);
     let gaps = gaps(records, from, to);
     let walked = Walked::of(&gaps, vitals, from, to);
     let ms = |us: i64| us as f64 / 1000.0;

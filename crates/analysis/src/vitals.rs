@@ -217,6 +217,13 @@ impl Vitals {
         self.processes.is_empty() && self.usage.is_empty()
     }
 
+    /// When the program was last seen, in µs of the epoch.
+    pub fn seen_us(&self) -> Option<i64> {
+        let places = self.processes.values().filter_map(|p| p.spans.last());
+        let usage = self.usage.last().map(|u| u[0]);
+        places.map(|s| s.to).chain(usage).max()
+    }
+
     /// Adds a line of the file; those of a process come in its order.
     pub fn add(&mut self, line: Line) {
         match line {

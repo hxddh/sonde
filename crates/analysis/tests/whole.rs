@@ -137,3 +137,32 @@ fn a_run_with_requests_at_once_is_said_two_ways_on_a_farther_store() {
         assert!(least < far.wall_ms * 0.85 && least >= s.header.program_ms.unwrap());
     }
 }
+
+/// A run still going has no end yet: it is as long as its program was seen,
+/// so one stuck with no request out is stuck there, and says at which line.
+#[test]
+fn a_run_still_going_ends_where_its_program_was_last_seen() {
+    let mut s = recorded();
+    // as it was in its sleep: nothing after the last read
+    let slept = {
+        let a = Analysis::of(&s, &RequestPrices::default());
+        a.why.whole.unwrap().quiet.unwrap()
+    };
+    s.header.program_ms = None;
+    let first = s.records.iter().map(|r| r.time).min().unwrap();
+    let until = first.timestamp_micros() + ((slept.from_ms + 1200.0) * 1000.0) as i64;
+    s.records.retain(|r| r.time.timestamp_micros() < until);
+    s.vitals.usage.retain(|u| u[0] < until);
+    for p in s.vitals.processes.values_mut() {
+        p.spans.retain(|x| x.from < until);
+        if let Some(last) = p.spans.last_mut() {
+            last.to = last.to.min(until);
+        }
+    }
+    s.vitals.processes.retain(|_, p| !p.spans.is_empty());
+    let a = Analysis::of(&s, &RequestPrices::default());
+    let quiet = a.why.whole.unwrap().quiet.expect("it is stuck");
+    assert_eq!(quiet.state, State::Sleeping);
+    assert_eq!(quiet.place.as_deref(), Some("etl.py:13 main"));
+    assert!((quiet.ms - 1200.0).abs() < 30.0, "{}", quiet.ms);
+}
