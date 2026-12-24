@@ -395,6 +395,11 @@ fn holds(name: &str, doc: &Value) {
 const UNEXERCISED: &[(&str, &str, &str)] = &[
     (
         "show",
+        "/$defs/retries/properties/more",
+        "of a run of more calls sent again than are drawn (40): no recording here has so many",
+    ),
+    (
+        "show",
         "/$defs/whole/properties/moreProcesses",
         "of a program of more processes than are listed: no recording here has so many",
     ),
@@ -1697,10 +1702,35 @@ async fn every_json_output_is_as_its_schema_says() {
             let args = [&["show", ways, "-f", "json"], all].concat();
             holds("show", &b.json(&args, 0).await);
         }
-        for by in ["path", "state"] {
+        for by in ["path", "state", "critical", "retry"] {
             let args = ["show", ways, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
         }
+        // one of its requests throttled twice, and sent again (46.0)
+        let mut throttled = sonde_analysis::run::RunFile::open(Path::new(ways)).unwrap();
+        let of = throttled.records.last().unwrap().clone();
+        for (n, status) in [(1, 503), (2, 503), (3, 200)] {
+            let mut r = of.clone();
+            r.id += n;
+            r.time += chrono::Duration::milliseconds(n as i64 * 200);
+            r.status = Some(status);
+            throttled.records.push(r);
+        }
+        let file = b.path("throttled.sonde");
+        sonde_analysis::import::save(&throttled, &file).unwrap();
+        let file = file.to_str().unwrap();
+        for all in [&["--all"][..], &[]] {
+            let args = [&["show", file, "-f", "json"], all].concat();
+            let shown = b.json(&args, 0).await;
+            holds("show", &shown);
+            let r = &shown["why"]["retries"];
+            assert_eq!((&r["calls"], &r["again"]), (&1.into(), &2.into()), "{r}");
+        }
+        let trend = b.json(&["runs", "trend", file, "-f", "json"], 0).await;
+        assert!(trend["runs"][0]["retryMs"].is_number(), "{trend}");
+        holds("runs-trend", &trend);
+        let args = ["show", file, "--by", "retry", "-f", "json"];
+        holds("show-by", &b.json(&args, 0).await);
     }
     // a finding an engine's setting acts on: the setting, and where the
     // program's folder sets it (a SlateDB reader polling its manifest every

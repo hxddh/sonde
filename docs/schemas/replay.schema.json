@@ -376,6 +376,10 @@
           "type": "integer",
           "description": "Those sent there, their answers compared."
         },
+        "differ": {
+          "type": "integer",
+          "description": "Of them, those it answered otherwise."
+        },
         "framing": {
           "type": "array",
           "description": "How the uploads' bodies were framed: by the program, to the recording's store, and here.",
@@ -394,6 +398,7 @@
       "required": [
         "requests",
         "compared",
+        "differ",
         "framing",
         "untried"
       ]

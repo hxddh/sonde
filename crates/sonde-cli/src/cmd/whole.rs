@@ -1,5 +1,6 @@
 //! What a whole run went to and what called what, as text: the bar of its
-//! states, a lane per process, the tree of calls (`show --by state|path`).
+//! states, a lane per process, the tree of calls, what decided how long it
+//! took and what its retries cost (`show --by state|path|critical|retry`).
 
 use std::path::Path;
 
@@ -105,6 +106,8 @@ pub(super) fn print(
     if let Format::Json = format {
         let (name, v) = match by {
             By::Path => ("paths", serde_json::json!(a.why.paths)),
+            By::Critical => ("critical", serde_json::json!(a.why.critical)),
+            By::Retry => ("retries", serde_json::json!(a.why.retries)),
             _ => ("whole", serde_json::json!(a.why.whole)),
         };
         let mut doc = serde_json::json!({
@@ -121,6 +124,8 @@ pub(super) fn print(
     }
     let lines = match by {
         By::Path => paths(a, color),
+        By::Critical => critical(a, color),
+        By::Retry => retries(a),
         _ => states(a, color),
     };
     if lines.is_empty() {
@@ -137,6 +142,8 @@ fn none(by: By) -> &'static str {
         By::Path => {
             "nothing said which code sent the requests: record the program with `sonde run -- <command>` (Python, JavaScript, Java)"
         }
+        By::Critical => "a run of one request, or with no times of its own, has no path to say",
+        By::Retry => "no request was sent again after a failure",
         _ => "its times are not known: record the program with `sonde run -- <command>`",
     }
 }
@@ -184,6 +191,112 @@ fn states(a: &Analysis, color: bool) -> Vec<String> {
     if w.more_processes > 0 {
         out.push(format!("… and {} more processes", w.more_processes));
     }
+    out
+}
+
+/// The run's critical path: its bar (a letter each of its groups, `·` the
+/// program itself, `z` waiting to send one again), and a row a group.
+fn critical(a: &Analysis, color: bool) -> Vec<String> {
+    let Some(c) = &a.why.critical else {
+        return Vec::new();
+    };
+    const COLORS: [&str; 6] = ["33", "34", "35", "36", "32", "31"];
+    let letter = |g: i32| (b'a' + (g as u8).min(24)) as char;
+    let mark = |g: i32| match g {
+        0.. if color => format!("\x1b[{}m█\x1b[0m", COLORS[g as usize % COLORS.len()]),
+        0.. => letter(g).to_string(),
+        -1 => "·".into(),
+        -3 => "z".into(),
+        _ => "?".into(),
+    };
+    let bar: String = (0..WIDE)
+        .map(|i| {
+            let (x, y) = (i * c.strip.len() / WIDE, (i + 1) * c.strip.len() / WIDE);
+            // (the first of two as many)
+            let of = &c.strip[x..y];
+            let n = |g: i32| of.iter().filter(|o| **o == g).count();
+            mark(of.iter().rev().copied().max_by_key(|g| n(*g)).unwrap_or(-1))
+        })
+        .collect();
+    let mut out = vec![c.text.clone()];
+    out.push(format!(
+        "{bar} {}",
+        output::duration(c.request_ms + c.own_ms + c.retry_ms)
+    ));
+    out.push(String::new());
+    let rows: Vec<Vec<String>> = c
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| {
+            vec![
+                mark(i as i32),
+                format!("{} {}", g.kind, g.on).trim_end().to_string(),
+                output::grouped(g.requests as u64),
+                output::duration(g.ms),
+                sonde_fmt::percent(g.share),
+                output::duration(g.own_ms),
+                g.place.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    let heads = [
+        "",
+        "operation",
+        "on the path",
+        "time",
+        "of the run",
+        "program before",
+        "at",
+    ];
+    let table = output::table(&heads, &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    out
+}
+
+/// What the run's retries cost it, a row a group.
+fn retries(a: &Analysis) -> Vec<String> {
+    let Some(r) = &a.why.retries else {
+        return Vec::new();
+    };
+    let currency = &a.profile.cost.currency;
+    let mut out = vec![r.text.clone()];
+    out.push(format!(
+        "failed attempts {} · waiting to send again {} · {} · {}",
+        output::duration(r.failed_ms),
+        output::duration(r.wait_ms),
+        sonde_fmt::bytes(r.bytes),
+        sonde_analysis::program::money_text(r.cost, currency),
+    ));
+    out.push(String::new());
+    let rows: Vec<Vec<String>> = r
+        .groups
+        .iter()
+        .map(|g| {
+            vec![
+                format!("{} {}", g.kind, g.on).trim_end().to_string(),
+                g.failed.clone(),
+                output::grouped(g.calls as u64),
+                output::grouped(g.again as u64),
+                output::grouped(g.gave_up as u64),
+                output::duration(g.lost_ms),
+                output::duration(g.failed_ms + g.wait_ms),
+                g.place.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    let heads = [
+        "operation",
+        "failed",
+        "calls",
+        "again",
+        "given up",
+        "run stood still",
+        "in all",
+        "at",
+    ];
+    let table = output::table(&heads, &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
     out
 }
 

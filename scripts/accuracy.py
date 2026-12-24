@@ -55,7 +55,7 @@ def command(lang, tmp):
     classes, path = tmp / "classes", tmp / "classpath"
     subprocess.run(["mvn", "-q", "-B", "org.apache.maven.plugins:maven-dependency-plugin:build-classpath", f"-Dmdep.outputFile={path}"], cwd=SMOKE / "java", check=True)
     jars = path.read_text().strip()
-    subprocess.run(["javac", "-d", str(classes), "-cp", jars, "src/main/java/smoke/Accuracy.java"], cwd=SMOKE / "java", check=True)
+    subprocess.run(["javac", "-d", str(classes), "-cp", jars, "src/main/java/smoke/Accuracy.java", "src/main/java/smoke/Known.java"], cwd=SMOKE / "java", check=True)
     return ["java", "-XX:TieredStopAtLevel=1", "-cp", f"{classes}{os.pathsep}{jars}", "smoke.Accuracy"]
 
 
@@ -124,7 +124,7 @@ def job(sonde, home, words, name, args=(), env=None):
         left.unlink()
     n = len(list(home.glob("run-*.sonde")))
     run, data = home / f"run-{n}.sonde", ["--data-dir", str(home / "data")]
-    done = subprocess.run([sonde, "run", *data, "-e", "demo", *args, "-o", str(run), "--", words[0], str(script), name, "time/"], cwd=home, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300, env={**os.environ, **(env or {})})
+    done = subprocess.run([sonde, "run", *data, "-e", "demo", *args, "-o", str(run), "--", words[0], str(script), *words[2:], name, "time/"], cwd=home, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300, env={**os.environ, **(env or {})})
     if done.returncode not in (0, 1) or not run.exists():
         raise RuntimeError(f"exit {done.returncode}\n{done.stdout[-1500:]}\n{done.stderr[-2500:]}")
     shown = subprocess.run([sonde, "show", *data, str(run), "-f", "json", "--all"], cwd=home, capture_output=True, text=True, timeout=60)
@@ -153,6 +153,8 @@ def saved(sonde, tmp, words, name, there):
     after = sorted((r[1] for r in runs), key=worked_ms)[1]
     was, now = worked_ms(before), worked_ms(after)
     said = sum(d["savesMs"] for d in before["diagnoses"])
+    ranges = [d.get("simulated") or {"low": d["savesMs"], "high": d["savesMs"]} for d in before["diagnoses"]]
+    low, high = (sum(r[k] for r in ranges) for k in ("low", "high"))
     far = before["why"].get("atStore") or {}
     most = far.get("wallMs", 0)
     least = far.get("leastMs", most)
@@ -160,10 +162,13 @@ def saved(sonde, tmp, words, name, there):
         "was": was,
         "now": now,
         "said": said,
+        "range": (low, high),
         "far": (least, most, there),
         "steps": {
             # within twice, or a tenth of the run: a run of half a second is not timed closer than that
             "time saved": (was - now) / 2 <= said <= (was - now) * 2 or abs(said - (was - now)) <= was / 10,
+            # and what it did save is in the range beside the figure, to a twentieth of the run (three runs' own spread)
+            "range": low - was / 20 <= was - now <= high + was / 20,
             "time at 25 ms": least * 0.75 <= there <= most * 1.25,
         },
     }
@@ -226,16 +231,24 @@ KNOWN = {
     "which-step-moved": ("Which step of two runs got faster, and by how much", which_step_moved),
     "node-who-sent-it": ("Node.js: which function led to the requests of one it shares", who_sent_it),
     "node-with-no-request": ("Node.js: what it computed and waited for with no request in flight, and at which line", with_no_request),
+    "java-who-sent-it": ("Java: which function led to the requests of one it shares", who_sent_it),
+    "java-with-no-request": ("Java: what it did with no request in flight, and at which line", with_no_request),
 }
 
 
+def lang_of(question):
+    """The language whose tools a question of KNOWN needs."""
+    return "java" if question.startswith("java-") else "known"
+
+
 def answer(sonde, tmp, words, name):
-    script = words[1]
     if name.startswith("node-"):
-        script, words = SMOKE / "node" / "known.mjs", ["node"]
+        words = ["node", str(SMOKE / "node" / "known.mjs")]
+    elif name.startswith("java-"):
+        words = [*words[:-1], "smoke.Known"]
 
     def ask(env=None):
-        v, done = job(sonde, tmp / f"known-{name}", [words[0], str(script)], name.removeprefix("node-"), env=env)
+        v, done = job(sonde, tmp / f"known-{name}", words, re.sub("^(node|java)-", "", name), env=env)
         return v, json.loads(done.stdout.strip().splitlines()[-1]), done
 
     right, said = KNOWN[name][1](ask)
@@ -261,7 +274,7 @@ def main():
     sonde, langs = str(pathlib.Path(a.sonde).resolve()), a.lang.split(",")
     todo = [(lang, name, c) for ours, cases in ((True, OURS), (False, THEIRS)) for name, c in cases.items() for lang in (["python", *c.get("also", [])] if ours else ["projects"]) if lang in langs and (not a.only or name in a.only)]
     ways = [(n, c) for n, c in MENDED.items() if "mended" in langs and (not a.only or n in a.only)]
-    asked = [n for n in KNOWN if "known" in langs and (not a.only or n in a.only)]
+    asked = [n for n in KNOWN if lang_of(n) in langs and (not a.only or n in a.only)]
     kinds = collections.defaultdict(collections.Counter)
     verdicts = collections.defaultdict(collections.Counter)
     by_lang = collections.defaultdict(collections.Counter)
@@ -283,7 +296,7 @@ def main():
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
             far = list(pool.map(lambda w: tried(there, sonde, tmp, words["mended"], w[0]), ways))
         times = [t if isinstance(t, dict) else tried(saved, sonde, tmp, words["mended"], n, t) for (n, _), t in zip(ways, far)]
-        answered = [tried(answer, sonde, tmp, words["known"], n) for n in asked]
+        answered = [tried(answer, sonde, tmp, words[lang_of(n)], n) for n in asked]
     for name, got in zip(asked, answered):
         if not got.get("right"):
             o = got.get("error") or got["said"]
@@ -299,7 +312,7 @@ def main():
             continue
         for step, right in got["steps"].items():
             if not right:
-                o = f"{step}: said {got['said']:.0f} ms, saved {got['was'] - got['now']:.0f}; at 25 ms said {got['far'][0]:.0f} to {got['far'][1]:.0f}, took {got['far'][2]:.0f}"
+                o = f"{step}: said {got['said']:.0f} ms ({got['range'][0]:.0f} to {got['range'][1]:.0f}), saved {got['was'] - got['now']:.0f}; at 25 ms said {got['far'][0]:.0f} to {got['far'][1]:.0f}, took {got['far'][2]:.0f}"
                 wrong.append((LANGS["mended"], name, o, case.get("known")))
                 print(f"mended {name}: {o}")
                 failed |= not case.get("known")
@@ -411,9 +424,9 @@ def report(kinds, verdicts, by_lang, wrong, v, n, ways, times, answered):
     if times:
         s = lambda ms: f"{ms / 1000:.2f} s"  # noqa: E731
         out += [
-            "| Data tool's job | Took | Mended | Saved | Said to save | At 25 ms, said | Took there |",
-            "|---|---|---|---|---|---|---|",
-            *(f"| `{n}` | {s(g['was'])} | {s(g['now'])} | {s(g['was'] - g['now'])} | {s(g['said'])} | {'' if g['far'][0] == g['far'][1] else s(g['far'][0]) + ' to '}{s(g['far'][1])} | {s(g['far'][2])} |" for n, g in times),
+            "| Data tool's job | Took | Mended | Saved | Said to save | Between | At 25 ms, said | Took there |",
+            "|---|---|---|---|---|---|---|---|",
+            *(f"| `{n}` | {s(g['was'])} | {s(g['now'])} | {s(g['was'] - g['now'])} | {s(g['said'])} | {s(g['range'][0])} to {s(g['range'][1])} | {'' if g['far'][0] == g['far'][1] else s(g['far'][0]) + ' to '}{s(g['far'][1])} | {s(g['far'][2])} |" for n, g in times),
             "",
         ]
     if answered:

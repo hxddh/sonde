@@ -2220,6 +2220,85 @@ fn code_change_of(before: &str, after: &str) -> Result<JsonValue, String> {
     }))
 }
 
+/// What `records` rely on beside how each store their program was replayed on
+/// answered ([`Runs::coverage`]): the replays kept in `dir`, the newest of a
+/// store, in the stores' order. `header` and `records` are of a run of the
+/// program, or of a replay of one.
+fn coverage_of(header: &RunHeader, records: &[reqlog::Record], dir: &Path) -> JsonValue {
+    // (a replay's program is the one it replays)
+    let key = |h: &RunHeader| {
+        let mut of = h.clone();
+        if let Some(c) = h
+            .command
+            .as_deref()
+            .and_then(|c| c.strip_prefix("replay of "))
+        {
+            of.command = Some(c.to_string());
+        }
+        sonde_analysis::program::key_of(&of)
+    };
+    let Some(program) = key(header) else {
+        return JsonValue::Null;
+    };
+    let index = sonde_analysis::index::of(dir);
+    let mut stores: std::collections::BTreeMap<String, (RunHeader, PathBuf, JsonValue)> =
+        Default::default();
+    for (name, entry) in &index.runs {
+        let Some(relies) = &entry.relies else {
+            continue;
+        };
+        let path = dir.join(name);
+        let Some(h) = header_of(&path) else { continue };
+        if key(&h).as_deref() != Some(program.as_str())
+            || stores
+                .get(&h.endpoint)
+                .is_some_and(|(kept, ..)| kept.created >= h.created)
+        {
+            continue;
+        }
+        let relied: Vec<probes::relies::Relied> =
+            serde_json::from_value(relies.clone()).unwrap_or_default();
+        let number = |k: &str| {
+            entry
+                .tried
+                .as_ref()
+                .and_then(|t| t[k].as_u64())
+                .unwrap_or_default() as usize
+        };
+        // (a replay kept before 46.0 says not how many were answered otherwise)
+        let fit = entry
+            .tried
+            .as_ref()
+            .filter(|t| t["differ"].is_u64())
+            .map(|_| {
+                let asked = probes::relies::Asked {
+                    requests: number("requests"),
+                    compared: number("compared"),
+                    differ: number("differ"),
+                };
+                probes::relies::fit(&relied, &h.endpoint, asked)
+            });
+        let said = json!({
+            "endpoint": h.endpoint,
+            "run": path.to_string_lossy(),
+            "created": h.created,
+            "fit": fit,
+            "relies": relied,
+            "compared": entry.tried.as_ref().map(|_| number("compared")),
+            "differ": entry.tried.as_ref().and_then(|t| t["differ"].as_u64()),
+        });
+        stores.insert(h.endpoint.clone(), (h, path, said));
+    }
+    if stores.is_empty() {
+        return JsonValue::Null;
+    }
+    json!({
+        // each with its title, and no verdict of any store's
+        "relies": probes::relies::unasked(&probes::relies::relied_on(records)),
+        "stores": stores.into_values().map(|(.., said)| said).collect::<Vec<_>>(),
+    })
+}
+
 fn header_of(path: &Path) -> Option<RunHeader> {
     serde_json::from_str(&header_line(path)?).ok()
 }
@@ -3202,6 +3281,22 @@ impl Runs {
         .map_err(err_msg)?
     }
 
+    /// What the program of the run at `path` relies on, and how each store it
+    /// was replayed on answered, by that store's newest replay: `{ relies,
+    /// stores }`; null where no replay of it is kept.
+    pub async fn coverage(path: String) -> Result<JsonValue, String> {
+        tokio::task::spawn_blocking(move || {
+            let run = full_run(&path)?;
+            Ok(coverage_of(
+                &run.header,
+                &run.records,
+                &sonde().paths().runs(),
+            ))
+        })
+        .await
+        .map_err(err_msg)?
+    }
+
     /// Two runs of a program, before and after a change: requests, time,
     /// cost and findings, by kind of request.
     pub async fn compare_runs(before: String, after: String) -> Result<JsonValue, String> {
@@ -3978,6 +4073,63 @@ mod tests {
     /// The tests that start, stop or try a program: one at a time, as the
     /// app runs them.
     static ONE_PROGRAM: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Where a program runs as it is: its own replays alone, the newest of
+    /// each store, from a run of it or from a replay of one; one kept before
+    /// 46.0 says no fit.
+    #[test]
+    fn a_programs_stores_are_its_newest_replays() {
+        use sonde_analysis::index::{Change, set};
+        let dir = std::env::temp_dir().join(format!("sonde-coverage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let replay = |name: &str, store: &str, of: &str, day: u32, tried: JsonValue| {
+            let mut h = RunHeader::new(store, "http://s3", "", Some(format!("replay of {of}")));
+            h.created = format!("2026-03-{day:02}T10:00:00Z").parse().unwrap();
+            let path = dir.join(name);
+            std::fs::write(&path, serde_json::to_string(&h).unwrap() + "\n").unwrap();
+            set(&path, Change::Relies(json!([])));
+            set(&path, Change::Tried(tried));
+        };
+        let all = json!({"requests": 5, "compared": 5, "differ": 0});
+        replay(
+            "a.sonde",
+            "ceph",
+            "python etl.py",
+            1,
+            json!({"requests": 5, "compared": 5, "differ": 2}),
+        );
+        replay("b.sonde", "ceph", "python etl.py", 3, all.clone());
+        replay("c.sonde", "ceph", "python etl.py", 2, all.clone());
+        replay(
+            "d.sonde",
+            "rustfs",
+            "python etl.py",
+            1,
+            json!({"requests": 5, "compared": 5}),
+        );
+        replay("e.sonde", "minio", "python other.py", 1, all);
+        let of = |command: &str| {
+            coverage_of(
+                &RunHeader::new("aws", "http://s3", "", Some(command.into())),
+                &[],
+                &dir,
+            )
+        };
+        let said = of("python etl.py");
+        let stores = said["stores"].as_array().unwrap();
+        assert_eq!(stores.len(), 2, "{said}");
+        assert_eq!(stores[0]["endpoint"], "ceph", "{said}");
+        assert!(
+            stores[0]["run"].as_str().unwrap().ends_with("b.sonde"),
+            "{said}"
+        );
+        assert_eq!(stores[0]["differ"], 0, "{said}");
+        assert_eq!(stores[1]["endpoint"], "rustfs", "{said}");
+        assert_eq!(stores[1]["fit"], JsonValue::Null, "{said}");
+        assert_eq!(of("replay of python etl.py")["stores"], said["stores"]);
+        assert_eq!(of("python new.py"), JsonValue::Null);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Copy CI's step names the store as the run reached it, and a run of
     /// no program of its own has none.

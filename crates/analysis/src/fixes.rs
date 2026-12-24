@@ -1252,7 +1252,8 @@ pub struct WhatIf {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub simulated: Option<crate::depth::Range>,
     /// The program's own work beside those requests, which goes with them
-    /// ([`add_work`], 45.0): in `simulated`'s most.
+    /// ([`add_work`], 45.0): in `simulated`, between the parts of it a
+    /// change takes away.
     #[serde(skip_serializing_if = "is_zero_ms")]
     pub work_ms: f64,
 }
@@ -1269,7 +1270,7 @@ impl WhatIf {
                 .simulated
                 .unwrap_or(crate::depth::Range::ms(waits, waits));
             self.work_ms = ms;
-            self.simulated = Some(crate::depth::Range::ms(s.low, (s.high + ms).min(wall_ms)));
+            self.simulated = Some(with_work(s, ms, wall_ms));
         }
     }
 }
@@ -1910,6 +1911,21 @@ pub fn diagnose(
     out
 }
 
+/// The work that goes with its requests ([`add_work`]) is told by the line
+/// they were sent from, and what a change really takes away is between
+/// these parts of it: of the eight jobs `scripts/accuracy.py` runs as they
+/// are and mended, each several times over, from 0.65 to 1.7 (46.0; the
+/// range before ended at the figure itself, and held two of the eight).
+const WORK: (f64, f64) = (0.6, 1.75);
+
+/// A range of time saved, with `ms` of the program's work beside it.
+fn with_work(waits: crate::depth::Range, ms: f64, wall_ms: f64) -> crate::depth::Range {
+    crate::depth::Range::ms(
+        (waits.low + ms * WORK.0).min(wall_ms),
+        (waits.high + ms * WORK.1).min(wall_ms),
+    )
+}
+
 /// Adds to each diagnosis's saving the program's own work that goes with
 /// its requests (45.0): what its packages computed at the lines that sent
 /// them ([`crate::why::work`]), by the part of those lines' requests it
@@ -1992,10 +2008,7 @@ pub(crate) fn add_work(
             .unwrap_or(crate::depth::Range::ms(d.saves_ms, d.saves_ms));
         d.work_ms = (ms * 10.0).round() / 10.0;
         d.saves_ms = (((d.saves_ms + ms).min(r.wall_ms)) * 10.0).round() / 10.0;
-        d.simulated = Some(crate::depth::Range::ms(
-            waits.low,
-            (waits.high + ms).min(r.wall_ms),
-        ));
+        d.simulated = Some(with_work(waits, ms, r.wall_ms));
         if let Some(&head) = d.findings.first() {
             let after = d.saving.iter().any(|p| p.key == "obs.savesAfter");
             d.saving = saving_of(d, &findings[head], r, month, r.records.len());

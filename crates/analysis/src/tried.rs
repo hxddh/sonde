@@ -177,6 +177,8 @@ pub struct Tried {
     pub requests: usize,
     /// Those sent to the other store, their answers compared.
     pub compared: usize,
+    /// Those of them answered otherwise there.
+    pub differ: usize,
     pub framing: Vec<Framed>,
     pub untried: Vec<Untried>,
 }
@@ -337,6 +339,7 @@ pub fn tried(original: &[Record], sent: &[Record], c: &Comparison) -> Tried {
     Tried {
         requests: original.len(),
         compared: c.compared,
+        differ: c.differ(),
         framing,
         untried,
     }

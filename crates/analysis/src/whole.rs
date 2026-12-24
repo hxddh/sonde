@@ -256,6 +256,39 @@ fn main_of(v: &Vitals) -> Option<(u32, i64)> {
         .map(|x| x.1)
 }
 
+/// A package's work at one path, µs, in the gaps between requests: how
+/// many gaps it had some in, the most in one, and the one it is in.
+#[derive(Debug, Clone, Copy, Default)]
+struct Beside {
+    us: i64,
+    gaps: i64,
+    most: i64,
+    now: i64,
+    end: i64,
+}
+
+impl Beside {
+    fn add(&mut self, from: i64, to: i64) {
+        if self.gaps == 0 || from != self.end {
+            self.gaps += 1;
+            self.now = 0;
+        }
+        self.us += to - from;
+        self.now += to - from;
+        self.most = self.most.max(self.now);
+        self.end = to;
+    }
+
+    /// Without what was done once: the longest gap (the first call making
+    /// its client, loading what it needs) counted as the others are.
+    fn each_time(&self) -> i64 {
+        match self.gaps {
+            0..4 => self.us,
+            n => self.us - (self.most - (self.us - self.most) / (n - 1)).max(0),
+        }
+    }
+}
+
 /// The run walked once, each of its moments told: what everything here is
 /// made of. (A run has a million gaps: none is held.)
 pub(crate) struct Walked<'a> {
@@ -267,7 +300,7 @@ pub(crate) struct Walked<'a> {
     /// The time at each path, by state, but the store's.
     at: HashMap<(&'a str, State), i64>,
     /// [`Walked::work`]'s, by path.
-    via: HashMap<&'a str, i64>,
+    via: HashMap<&'a str, Beside>,
     quiet: Option<(i64, i64, Stretch<'a>)>,
     quiet_now: Option<(i64, i64, Stretch<'a>)>,
     /// The stretch not yet counted: it may go on.
@@ -299,7 +332,7 @@ impl<'a> Walked<'a> {
         if let Some(path) = s.path {
             *self.at.entry((path, s.state)).or_default() += took;
             if s.via && matches!(s.state, Computing | Network | Waiting) {
-                *self.via.entry(path).or_default() += took;
+                self.via.entry(path).or_default().add(s.from, s.to);
             }
         }
         // one state after another with nothing done is one stretch, said by
@@ -430,11 +463,12 @@ impl<'a> Walked<'a> {
 
     /// What the program's packages did in the gaps, by the line that called
     /// them, in µs: signing, sending, reading answers, a table's log taken
-    /// in. It goes with a line's requests when they do.
+    /// in. It goes with a line's requests when they do, but for what was
+    /// done once ([`Beside::each_time`]).
     pub fn work(&self) -> HashMap<&'a str, i64> {
         let mut of: HashMap<&str, i64> = HashMap::new();
-        for (path, us) in &self.via {
-            *of.entry(inner(path)).or_default() += us;
+        for (path, work) in &self.via {
+            *of.entry(inner(path)).or_default() += work.each_time();
         }
         of
     }

@@ -1,4 +1,5 @@
-// sonde: names the place in a Java program that sent each S3 request.
+// sonde: names the place in a Java program that sent each S3 request, and what
+// the program does between them (Looker).
 //
 // Loaded with JAVA_TOOL_OPTIONS=-javaagent by `sonde run` (unless --no-callers)
 // and the app's "Name the code", only then. It adds the interceptor beside it
@@ -16,6 +17,12 @@ public final class Agent {
     private Agent() {}
 
     public static void premain(String args, Instrumentation inst) {
+        try {
+            // (premain is run by the program's main thread)
+            Looker.begin(Thread.currentThread());
+        } catch (Throwable t) {
+            // the program runs unlooked at
+        }
         try {
             ClassLoader system = ClassLoader.getSystemClassLoader();
             if (system.getResource("software/amazon/awssdk/core/interceptor/ExecutionInterceptor.class") == null) {

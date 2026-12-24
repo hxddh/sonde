@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/hxddh/sonde/main/docs/schemas/show-by.schema.json",
   "title": "sonde show --by DIMENSION -f json",
-  "description": "A run's requests split by one dimension: each group's figures (as `summary.kinds` has them), and where the slow and the costly requests concentrate. `--by path` and `--by state` (45.0) say `paths` or `whole` in place of `split`: exactly one of the three is there.",
+  "description": "A run's requests split by one dimension: each group's figures (as `summary.kinds` has them), and where the slow and the costly requests concentrate. `--by path`, `state` (45.0), `critical` and `retry` (46.0) say `paths`, `whole`, `critical` or `retries` in place of `split`: exactly one of the five is there.",
   "type": "object",
   "properties": {
     "run": {
@@ -109,6 +109,28 @@
         }
       ],
       "description": "`--by path` (45.0): as `show`'s `why.paths` with `--all`, in place of `split`. Null where no request names its caller."
+    },
+    "critical": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/critical"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by critical` (46.0): as `show`'s `why.critical` with `--all`, in place of `split`. Null with fewer than two requests, or no times."
+    },
+    "retries": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/retries"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by retry` (46.0): as `show`'s `why.retries` with `--all`, in place of `split`. Null where nothing was sent again."
     }
   },
   "required": [

@@ -776,6 +776,10 @@ pub struct Timeline {
     pub cpu: Vec<f64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub memory: Vec<u64>,
+    /// The bytes read out of the store, and sent to it, slice by slice:
+    /// each request's over the time it took (46.0).
+    pub down: Vec<u64>,
+    pub up: Vec<u64>,
     /// Where each of the first diagnoses' requests were sent (45.0).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<Problem>,
@@ -850,6 +854,7 @@ fn timeline(
     let mut busy: Vec<i64> = Vec::new();
     let mut line_of: HashMap<usize, i32> = HashMap::new();
     let mut sent: BTreeMap<(usize, i32, i32), (usize, i64, usize)> = BTreeMap::new();
+    let (mut down, mut up) = (vec![0f64; SLICES], vec![0f64; SLICES]);
     for (e, op) in episodes.iter().zip(kind_of) {
         for r in e.records.iter().filter_map(|id| by_id.get(id)) {
             let (a, b) = (start_us(r), end_us(r).max(start_us(r)));
@@ -874,7 +879,15 @@ fn timeline(
                 busy[line as usize] += b - a;
             }
             let (first, last) = (at_slice(a), at_slice(b));
+            let bytes = |n: reqlog::Size| n.get().unwrap_or(0) as f64;
+            let (read, sent_up) = (bytes(r.response_bytes), bytes(r.request_bytes));
             for s in first..=last {
+                let part = match b > a {
+                    true => (b.min(edge(s + 1)) - a.max(edge(s))).max(0) as f64 / (b - a) as f64,
+                    false => 1.0,
+                };
+                down[s] += read * part;
+                up[s] += sent_up * part;
                 let c = sent.entry((s, line, *op)).or_default();
                 c.1 += (b.min(edge(s + 1)) - a.max(edge(s))).max(0);
                 if s == first {
@@ -983,6 +996,8 @@ fn timeline(
             .collect(),
         cpu,
         memory,
+        down: down.into_iter().map(|v| v.round() as u64).collect(),
+        up: up.into_iter().map(|v| v.round() as u64).collect(),
         problems: Vec::new(),
     })
 }
@@ -1040,6 +1055,12 @@ pub struct Why {
     /// The ways through the program that led to its requests (45.0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paths: Option<crate::whole::Paths>,
+    /// What decided how long it took, from its end back (46.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub critical: Option<crate::critical::Critical>,
+    /// What its retries cost it; none where nothing was sent again (46.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retries: Option<crate::retried::Retried>,
     /// What its time went to, to be held against another run's (45.0).
     #[serde(skip)]
     pub went: Vec<crate::whole::Went>,
@@ -1086,6 +1107,19 @@ pub(crate) fn why(
         .program_ms
         .and_then(|_| own(&gaps, vitals, from, to, told))
         .filter(|o| o.computing_ms.is_some());
+    let mut kind_at = vec![-1; records.len()];
+    for (e, kind) in episodes.iter().zip(&kind_of) {
+        for r in e.records.iter().filter_map(|id| by_id.get(id)) {
+            // (`by_id` holds records of this very list)
+            let at = (std::ptr::from_ref(r) as usize - records.as_ptr() as usize)
+                / std::mem::size_of::<Record>();
+            kind_at[at] = *kind;
+        }
+    }
+    let critical = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
+    let wall_ms = (to - from) as f64 / 1000.0;
+    let retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
+    drop(kind_at);
     let (lines, spans) = lines(records, &gaps, vitals);
     let timeline = timeline(
         records,
@@ -1104,6 +1138,8 @@ pub(crate) fn why(
         timeline,
         whole,
         paths,
+        critical,
+        retries,
         went,
         at_store,
     }

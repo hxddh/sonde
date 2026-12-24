@@ -103,6 +103,34 @@
             "type": "integer",
             "description": "Requests that read what the run had read before; absent when none."
           },
+          "programMs": {
+            "type": "number",
+            "description": "From its program's start to its exit (46.0). Absent where sonde did not run it."
+          },
+          "states": {
+            "type": "array",
+            "description": "What `programMs` went to (46.0): as `show`'s `why.whole.parts`, and adding up to it.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "description": "`computing`, `store`, `sleeping` …"
+                },
+                "ms": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "state",
+                "ms"
+              ]
+            }
+          },
+          "retryMs": {
+            "type": "number",
+            "description": "What its retries cost it: `show`'s `why.retries.lostMs` (46.0). Absent where nothing was sent again."
+          },
           "git": {
             "type": "object",
             "description": "The commit its code was at.",
@@ -152,9 +180,10 @@
               "operation",
               "count",
               "own",
-              "again"
+              "again",
+              "total"
             ],
-            "description": "`operation`: the requests one takes (median). `count`: how many a run made, of calls that are one request each. `own`: ms with no request in flight. `again`: the share of requests that read what was read before, in %."
+            "description": "`operation`: the requests one takes (median). `count`: how many a run made, of calls that are one request each. `own`: ms with no request in flight. `again`: the share of requests that read what was read before, in %. `total`: ms, the program from its start to its exit (46.0)."
           },
           "kind": {
             "type": "string",
