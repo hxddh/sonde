@@ -9,8 +9,8 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 mkdir -p "$out/stubs" "$out/agent" "$out/caller"
 javac --release 8 -nowarn -d "$out/stubs" $(find stubs -name '*.java')
-javac --release 8 -nowarn -cp "$out/stubs" -d "$out/agent" src/dev/sonde/hook/Agent.java
-javac --release 8 -nowarn -cp "$out/stubs" -d "$out/caller" src/dev/sonde/hook/Caller.java
+javac --release 8 -nowarn -cp "$out/stubs" -d "$out/agent" src/dev/sonde/hook/Agent.java src/dev/sonde/hook/Looker.java src/dev/sonde/hook/Place.java
+javac --release 8 -nowarn -cp "$out/stubs:$out/agent" -d "$out/caller" src/dev/sonde/hook/Caller.java
 cp -r resources/. "$out/caller/"
 mkdir -p "$out/agent/META-INF"
 printf 'Manifest-Version: 1.0\r\nPremain-Class: dev.sonde.hook.Agent\r\n\r\n' > "$out/agent/META-INF/MANIFEST.MF"

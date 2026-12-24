@@ -1432,6 +1432,9 @@ const DROP_REQUEST: &[&str] = &[
     callers::PID_HEADER,
     // sonde's own name for a control body: one a program sends is not it
     fault::BODY_HASH_HEADER,
+    // nor how a body was framed
+    reqlog::CHUNK_HEADER,
+    reqlog::SENT_HEADER,
     "host",
     "authorization",
     "x-amz-date",
@@ -1916,8 +1919,17 @@ async fn handle(
             query: query.iter().map(|(k, v)| (k.into(), v.into())).collect(),
             request_headers: app_headers
                 .iter()
-                // (a control body's hash is sonde's to say: see below)
-                .filter(|(k, _)| !k.eq_ignore_ascii_case(fault::BODY_HASH_HEADER))
+                // (a control body's hash and a body's framing are sonde's to
+                // say: see below)
+                .filter(|(k, _)| {
+                    ![
+                        fault::BODY_HASH_HEADER,
+                        reqlog::CHUNK_HEADER,
+                        reqlog::SENT_HEADER,
+                    ]
+                    .iter()
+                    .any(|own| k.eq_ignore_ascii_case(own))
+                })
                 .map(|(k, v)| Header::new(k, v))
                 .collect(),
             // (one value for all: such records share their header lists)
@@ -2332,6 +2344,7 @@ async fn handle(
                 .and_then(|d| {
                     // the payload it said it had, no less and no more
                     BodyError::length(declared, d.payload.len() as u64)?;
+                    upload.framed(d.chunk);
                     let trailers = named_checksums(&parts.headers, d.trailers)?;
                     Ok((d.payload, trailers))
                 });
@@ -2433,6 +2446,7 @@ async fn handle(
                             .map_err(BodyError::framing)
                             .and_then(|d| {
                                 let got = d.payload.len() as u64;
+                                upload.framed(d.chunk);
                                 BodyError::length(declared, got).map(|()| got)
                             });
                         match got {
@@ -2459,6 +2473,10 @@ async fn handle(
     held.keep(&record);
 
     out.push(("host".into(), upstream_host));
+    let reframed = has_body
+        && !content_sha.is_empty()
+        && framing_word(&payload_hash) != framing_word(&content_sha);
+    let sent_framing = framing_word(&payload_hash).to_string();
     // as sent before it is signed: signed again for another region
     let unsigned = out.clone();
     // signing's credentials may be fetched now (STS, IMDS): not the store's time
@@ -2621,6 +2639,18 @@ async fn handle(
         && let Some(n) = upload.payload()
     {
         record.request_bytes = Some(n).into();
+    }
+    // how its body was framed, and how the store was sent it, where sonde
+    // could not send it so (a replay sends it as the program did)
+    let mut said = Vec::new();
+    if let Some(n) = upload.chunk() {
+        said.push(Header::new(reqlog::CHUNK_HEADER, n.to_string()));
+    }
+    if reframed {
+        said.push(Header::new(reqlog::SENT_HEADER, sent_framing));
+    }
+    if !said.is_empty() {
+        record.lists_mut().request_headers.extend(said);
     }
     let status = resp.status();
     // (a store's own `x-sonde-*`, another sonde's before this one: sonde's
@@ -3286,6 +3316,7 @@ fn decode_whole(raw: &[u8]) -> Result<chunked::Decoded, BodyError> {
     d.finish().map_err(BodyError::unfinished)?;
     Ok(chunked::Decoded {
         payload,
+        chunk: d.chunk(),
         trailers: d.trailers,
     })
 }
@@ -3407,14 +3438,26 @@ impl BodyError {
     }
 }
 
+/// How `x-amz-content-sha256` says a body is framed: its own word, or
+/// `SHA256` for the hash of a body sent whole.
+fn framing_word(content_sha: &str) -> &str {
+    if content_sha == sigv4::UNSIGNED_PAYLOAD || content_sha.starts_with("STREAMING-") {
+        content_sha
+    } else {
+        "SHA256"
+    }
+}
+
 /// What becomes of a request's body while it is sent on: whether the
 /// program is being waited for, and how the body failed, if it did. The
 /// handler reads it when the exchange with the store fails, to tell the
 /// program's mistake from the store's.
 #[derive(Clone, Default)]
 /// Whether the next piece is waited for, why the body failed, the payload
-/// of a body that ended as it should, and the payload that arrived so far.
-struct Upload(Arc<parking_lot::Mutex<(bool, Option<BodyError>, Option<u64>, u64)>>);
+/// of a body that ended as it should, the payload that arrived so far, and
+/// how much of it each `aws-chunked` chunk held.
+struct Upload(Arc<parking_lot::Mutex<UploadState>>);
+type UploadState = (bool, Option<BodyError>, Option<u64>, u64, Option<usize>);
 
 impl Upload {
     fn wait(&self, waiting: bool) {
@@ -3442,6 +3485,15 @@ impl Upload {
     /// The payload of an aws-chunked body sent on that has ended.
     fn payload(&self) -> Option<u64> {
         self.0.lock().2
+    }
+
+    /// The payload each chunk holds, once the first has come.
+    fn framed(&self, chunk: Option<usize>) {
+        self.0.lock().4 = chunk;
+    }
+
+    fn chunk(&self) -> Option<usize> {
+        self.0.lock().4
     }
 
     /// The payload that has arrived so far is `n` bytes.
@@ -3482,6 +3534,14 @@ impl Framing {
         match self {
             Framing::Plain => raw,
             Framing::Measured { decoder, .. } | Framing::Decoded { decoder, .. } => decoder.decoded,
+        }
+    }
+
+    /// The payload each chunk holds, of an `aws-chunked` body.
+    fn chunk(&self) -> Option<usize> {
+        match self {
+            Framing::Plain => None,
+            Framing::Measured { decoder, .. } | Framing::Decoded { decoder, .. } => decoder.chunk(),
         }
     }
 
@@ -3607,6 +3667,7 @@ fn client_body(
                         at.raw += piece.len() as u64;
                         let out = at.framing.take(piece);
                         upload.arrived(at.framing.payload(at.raw));
+                        upload.framed(at.framing.chunk());
                         let out = match out {
                             Ok(out) => out,
                             Err(e) => return failed(at, e),

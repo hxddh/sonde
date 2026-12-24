@@ -68,9 +68,11 @@ The proxy (`sonde-proxy`) re-signs each request, answers in the store's place un
 | `trial_plan.rs` | what a trial of a recorded run would try, said before it runs (the app's plan) |
 | `episode.rs` | requests → operations, and the findings' shape |
 | `detect/` | the findings: one detector per family, run in one order (`DETECTORS`) over what is read once (`Ctx`) |
-| `vitals.rs` | the program's processes as the system says of them (CPU, memory), the line each Python or Node.js one is at and what it does there, as its hook writes it; kept in the run |
+| `vitals.rs` | the program's processes as the system says of them (CPU, memory), the line each Python, Node.js or Java one is at and what it does there, as its hook writes it; kept in the run |
 | `whole.rs` | the run's every moment by what the program was doing (its hook's word, its CPU, the requests in flight), each process, the ways through the program to its requests, two runs step by step |
 | `why.rs` | what the program was doing: its operations, each kind's growth, its own time, the timeline, the run at a store's latency |
+| `critical.rs` | the requests that decided how long the run took: from its end back, each the last to end before the one after it began |
+| `retried.rs` | what sending requests again cost, by operation and line, and each call from its first attempt to its last |
 | `trend.rs` | what one operation took over a program's runs, and since which it is worse |
 | `tools.rs` | the change in a Python data tool's own calls, by finding and library |
 | `signals.rs` | rate, errors, latency, bytes, in flight, in one pass |

@@ -624,10 +624,14 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
   await stops.at("03r-whole", { charts: true });
+  await boardTo("id:critical-chart", "whole");
+  await stops.at("03u-critical", { charts: true });
   await boardTo("id:paths-chart", "whole");
   await stops.at("03s-paths", { charts: true });
   await boardTo("id:steps-chart", "whole");
   await stops.at("03t-steps", { charts: true });
+  await boardTo("id:resources-chart", "traffic");
+  await stops.at("03v-resources", { charts: true });
   await app.press("id:run-pane-mode-operations");
 
   await go("store");

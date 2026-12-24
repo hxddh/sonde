@@ -1,0 +1,32 @@
+{
+  "probe": "refuse.credentials",
+  "vendor": "aws",
+  "expect": "pass",
+  "note": "written from AWS's documented error responses",
+  "steps": [
+    {
+      "label": "put",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "wrong-secret",
+      "status": 403,
+      "code": "SignatureDoesNotMatch",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "unknown-key",
+      "status": 403,
+      "code": "InvalidAccessKeyId",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

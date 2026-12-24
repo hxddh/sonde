@@ -85,6 +85,22 @@ fn tags<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
     out
 }
 
+/// The payload of an `aws-chunked` body.
+fn unframed(mut rest: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    while let Some(eol) = rest.windows(2).position(|w| w == b"\r\n") {
+        let size = String::from_utf8_lossy(&rest[..eol]).into_owned();
+        let size = size.split(';').next().unwrap_or("");
+        let n = usize::from_str_radix(size.trim(), 16).unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&rest[eol + 2..eol + 2 + n]);
+        rest = &rest[eol + 4 + n..];
+    }
+    out
+}
+
 fn reply(status: u16, headers: &[(&str, String)], body: impl Into<Bytes>) -> Response<Full<Bytes>> {
     let mut b = Response::builder()
         .status(status)
@@ -136,6 +152,10 @@ async fn serve(
         format!("{} {}", parts.method, parts.uri),
         String::from_utf8_lossy(&body[..body.len().min(4096)]).into_owned(),
     ));
+    // chunks are taken out of their framing, as a store does
+    let framed = parts.headers.get("x-amz-content-sha256");
+    let framed = framed.is_some_and(|v| v.as_bytes().starts_with(b"STREAMING-"));
+    let body = if framed { unframed(&body) } else { body };
     let Some(bucket) = bucket else {
         return Ok(reply(200, &[], "<ListAllMyBucketsResult/>"));
     };

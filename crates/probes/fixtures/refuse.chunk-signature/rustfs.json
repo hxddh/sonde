@@ -1,0 +1,38 @@
+{
+  "probe": "refuse.chunk-signature",
+  "vendor": "rustfs",
+  "expect": "pass",
+  "note": "recorded from RustFS 1.1.0",
+  "steps": [
+    {
+      "label": "forged-chunk",
+      "status": 403,
+      "code": "SignatureDoesNotMatch",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "429"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>SignatureDoesNotMatch</Code><Message>The request signature we calculated does not match the signature you provided. Check your AWS secret access key and signing method. For more information, see REST Authentication and SOAP Authentication for details.</Message><RequestId>52281fba-2f9f-4c40-a8b8-b379c146eb46</RequestId><HostId>9398270BA73AE04BE276E1F8AB2E85DC</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "forged-chunk-after",
+      "status": 404,
+      "code": null,
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

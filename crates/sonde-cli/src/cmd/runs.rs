@@ -375,6 +375,7 @@ fn trend(s: &Sonde, run: Option<&PathBuf>, format: Format) -> anyhow::Result<i32
     let mut heads = vec!["recorded".to_string(), "requests".into(), "waiting".into()];
     let said = |t: &sonde_analysis::trend::Trend| match t.figure {
         "own" => "own time".to_string(),
+        "total" => "start to exit".to_string(),
         "again" => "read before".to_string(),
         "count" => sonde_analysis::phrase::en(&t.phrases[..1])
             .trim_end_matches(" in a run")
@@ -402,7 +403,7 @@ fn trend(s: &Sonde, run: Option<&PathBuf>, format: Format) -> anyhow::Result<i32
             ];
             row.extend(trends.iter().map(|t| match (t.values[i], t.figure) {
                 (None, _) => String::new(),
-                (Some(v), "own") => output::duration(v),
+                (Some(v), "own" | "total") => output::duration(v),
                 (Some(v), "again") => format!("{v:.0}%"),
                 (Some(v), _) => output::grouped(v as u64),
             }));

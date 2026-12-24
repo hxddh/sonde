@@ -1252,7 +1252,8 @@ pub struct WhatIf {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub simulated: Option<crate::depth::Range>,
     /// The program's own work beside those requests, which goes with them
-    /// ([`add_work`], 45.0): in `simulated`'s most.
+    /// ([`add_work`], 45.0): in `simulated`, between the parts of it a
+    /// change takes away.
     #[serde(skip_serializing_if = "is_zero_ms")]
     pub work_ms: f64,
 }
@@ -1265,11 +1266,11 @@ impl WhatIf {
             && let Some((was, now)) = self.waiting_ms
         {
             let waits = was - now;
-            let s = self
-                .simulated
-                .unwrap_or(crate::depth::Range::ms(waits, waits));
+            let s = (self.simulated).map_or(crate::depth::Range::ms(waits, waits), |s| {
+                crate::depth::Range::ms(s.low, s.high.max(waits))
+            });
             self.work_ms = ms;
-            self.simulated = Some(crate::depth::Range::ms(s.low, (s.high + ms).min(wall_ms)));
+            self.simulated = Some(with_work(s, ms, wall_ms));
         }
     }
 }
@@ -1910,6 +1911,21 @@ pub fn diagnose(
     out
 }
 
+/// The work that goes with its requests ([`add_work`]) is told by the line
+/// they were sent from, and what a change really takes away is between
+/// these parts of it: of the eight jobs `scripts/accuracy.py` runs as they
+/// are and mended, each several times over, on two machines, from 0.65 to 1.8 (46.0; the
+/// range before ended at the figure itself, and held two of the eight).
+const WORK: (f64, f64) = (0.6, 2.0);
+
+/// A range of time saved, with `ms` of the program's work beside it.
+fn with_work(waits: crate::depth::Range, ms: f64, wall_ms: f64) -> crate::depth::Range {
+    crate::depth::Range::ms(
+        (waits.low + ms * WORK.0).min(wall_ms),
+        (waits.high + ms * WORK.1).min(wall_ms),
+    )
+}
+
 /// Adds to each diagnosis's saving the program's own work that goes with
 /// its requests (45.0): what its packages computed at the lines that sent
 /// them ([`crate::why::work`]), by the part of those lines' requests it
@@ -1975,6 +1991,24 @@ pub(crate) fn add_work(
             .filter(|i| taken.insert(*i))
             .collect();
         let read_ms = waited(&read, r);
+        // The replay ([`crate::depth::Chains`]) keeps what lies between one
+        // request and the next of its chain as the program's own. A package
+        // that sends several at once (an event loop) spends that beside
+        // others in flight: with those gone too it goes, so the most is their
+        // whole part of the waiting (46.0: on a busy machine half of what
+        // zarr's reads took was left out)
+        let bytes_read_still: HashSet<u64> = of()
+            .filter(|o| o.keeps_bytes)
+            .flat_map(|o| o.saved_ids.iter().copied())
+            .collect();
+        let in_flight: f64 = gone
+            .iter()
+            .filter(|&&i| line(i).is_some())
+            .map(|&i| match bytes_read_still.contains(&r.records[i].id) {
+                true => r.round_trip(i),
+                false => r.waits.get(i).copied().unwrap_or(0.0),
+            })
+            .sum();
         let mut by: HashMap<String, usize> = HashMap::new();
         for l in gone.into_iter().chain(read).filter_map(line) {
             *by.entry(l).or_default() += 1;
@@ -1990,12 +2024,11 @@ pub(crate) fn add_work(
         let waits = d
             .simulated
             .unwrap_or(crate::depth::Range::ms(d.saves_ms, d.saves_ms));
+        let waits = crate::depth::Range::ms(waits.low, waits.high.max(in_flight));
+        d.saves_ms = d.saves_ms.max(in_flight);
         d.work_ms = (ms * 10.0).round() / 10.0;
         d.saves_ms = (((d.saves_ms + ms).min(r.wall_ms)) * 10.0).round() / 10.0;
-        d.simulated = Some(crate::depth::Range::ms(
-            waits.low,
-            (waits.high + ms).min(r.wall_ms),
-        ));
+        d.simulated = Some(with_work(waits, ms, r.wall_ms));
         if let Some(&head) = d.findings.first() {
             let after = d.saving.iter().any(|p| p.key == "obs.savesAfter");
             d.saving = saving_of(d, &findings[head], r, month, r.records.len());

@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { pressFor, commitsText, pathsText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
+import { pressFor, commitsText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -205,7 +205,7 @@ test("an example run reads as operations, each opening on its requests", async (
   const example = api.runs.list().find((s) => (s.command ?? "").includes("gen-slatedb"))!;
   await app.openWithUrl(`sonde://run/${encodeURIComponent(example.path.split(/[\\/]/).pop()!)}?range=0-200`);
   await app.waitFor("id:time-pane", { timeout: 10000 });
-  await app.waitFor("text:/ · in \\+.* – \\+200\u00a0ms$/", { timeout: 5000 });
+  await reach(app, "text:/ · in \\+.* – \\+200\u00a0ms$/");
   await app.press("id:run-pane-mode-operations");
   await app.waitFor("id:operations");
   await app.waitFor("text:/^\\+.* – \\+.* · \\d+ of 34 operations$/", { timeout: 5000 });
@@ -303,7 +303,7 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
   expect(app.shows("text:/^What curl relies on, and how .* answers$/")).toBe(true);
   // and whether it fits that store, in a line
   await app.waitFor("id:compare-fit");
-  expect(app.shows("text:/^(Fits|Runs on|Won't run as it is on) .+/")).toBe(true);
+  expect(app.shows("text:/^(What was tried holds on|Runs on) .+/")).toBe(true);
   expect(app.shows("text:/^Request cost: \\S+ USD.* on .+ → \\S+ USD/")).toBe(true);
   // one view: the answers, before and after, and the transcripts on demand
   await app.waitFor("id:run-change", { timeout: 10000 });
@@ -315,7 +315,14 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
   // the same workload's latency on both stores, kind by kind
   expect(app.shows("id:store-latency")).toBe(true);
   expect(app.shows("text:Were the same requests slower on one store?")).toBe(true);
-});
+  // where else it runs as it is: a store's answer to each thing relied on, and what that rests on
+  for (let i = 0; i < 20 && !app.shows("id:stores"); i++) await app.scroll("id:history-pane", 300);
+  await app.waitFor("id:stores", { timeout: 5000 });
+  expect(app.shows("label:/^Its own requests, replayed, .*: pass$/i")).toBe(true);
+  await app.press("id:stores-0-0");
+  await app.waitFor("id:stores-evidence");
+  expect(app.shows("text:/^The program needs it: PutObject ×1, /")).toBe(true);
+}, 120000);
 
 test("a setting's fix made in the program's own file: the line shown, written on a yes, undone, and the program run again", async () => {
   const app = await demo();
@@ -493,8 +500,8 @@ test("a run's time: where it went, and two runs before and after", async () => {
   await app.waitFor("id:time-pane");
   expect(app.shows("id:run-headline")).toBe(true);
   // the board in its groups, each chart in the one frame
-  expect(app.shows("id:board-traffic")).toBe(true);
-  expect(app.shows("id:time-shape")).toBe(true);
+  await reach(app, "id:board-traffic");
+  await reach(app, "id:time-shape");
   // where the time went, first: the run's own bar and its slowest requests', each split into its parts
   await reach(app, "id:spent-chart");
   expect(app.shows("id:time-split")).toBe(true);
@@ -1108,6 +1115,40 @@ posix("a program that stops getting on says where while it is still there: its l
   await app.waitFor("id:run-stop");
   await app.press("id:run-stop");
   await app.waitFor("id:running-pill", { state: "gone", timeout: slow(10000) });
+}, 120000);
+
+test("the Time pane says what decided how long a run took, what sending again cost, and what it used, one choice in all", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "throttled.sonde", throttledText(4, "2026-01-06T10:00:00Z"));
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  const said = (text: string) => app.texts().some((x) => x.includes(text));
+  // the chain that decided it, on the first view: most of it the waits to send again
+  await reach(app, "id:critical");
+  expect(said("waiting to send one again")).toBe(true);
+  expect(said("load.py:8 save")).toBe(true);
+  // the processors, the memory and the bytes on one time with the requests
+  await reach(app, "id:resources");
+  for (const x of ["flight", "up", "cpu", "memory"]) await reach(app, `id:resource-${x}`);
+  // each call sent again, and the line it was for; pressed, that line is what the charts show
+  await reach(app, "id:retries");
+  expect(said("4 calls took 4 more attempts")).toBe(true);
+  await reach(app, "id:retry-group");
+  await app.press("id:retry-group >> nth=0");
+  await reachUp(app, "id:layers-all");
+  await app.press("id:layers-all");
+  await app.waitFor("id:layers-all", { state: "gone", timeout: 3000 });
+  expect(app.texts().filter((x) => x.includes("%{"))).toEqual([]);
+}, 120000);
+
+test("History draws what each run's time went to, and says which commit changed it", async () => {
+  const app = await open("../App.tsx", desktop);
+  const runs: [number, string][] = [[200, "aaaaaaa1"], [200, "aaaaaaa1"], [900, "bbbbbbb2"], [900, "bbbbbbb2"]];
+  for (const [k, [nap, commit]] of runs.entries()) await importRun(app, `makeup${k}.sonde`, pathsText(nap, `2026-03-0${k + 1}T10:00:00Z`, commit).replace("walk_paths.py", "walk_history.py"));
+  await app.press("id:run-pane-mode-runs");
+  for (let i = 0; i < 20 && !app.shows("id:makeup"); i++) await app.scroll("id:history-pane", 250);
+  await app.waitFor("id:makeup", { timeout: 10000 });
+  expect(app.shows("text:/^bbbbbbb changed it most: 820\\sms → 1\\.52\\ss \\(\\+85%\\), above all: sleeping$/")).toBe(true);
 }, 120000);
 
 test("History says since which run one commit takes more, and draws it over the runs", async () => {

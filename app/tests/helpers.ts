@@ -208,14 +208,15 @@ export function commitsText(n: number, log: (i: number) => number, created: stri
 
 /** Opens a run's text as a file picked in Runs (⌘O) is opened: it joins the runs folder, and its pane shows. */
 /** A run of a program sonde started and looked at from inside (45.0): it loads for 0.1 s, `fetch` reads 20 objects for
- * `orders` and 10 for `users`, it sleeps for `nap` ms and computes for 0.2 s in a process of its own. */
-export function pathsText(nap: number, created: string): string {
+ * `orders` and 10 for `users`, it sleeps for `nap` ms and computes for 0.2 s in a process of its own; its code at
+ * `commit`, where one is given. */
+export function pathsText(nap: number, created: string, commit?: string): string {
   const t0 = Date.parse(created);
   const [first, sent] = [100, 30];
   const slept = first + sent * 10;
   const end = slept + nap + 200;
   const lines = [
-    JSON.stringify({ format: "sonde-run", version: 3, created, endpoint: "demo", url: "http://127.0.0.1:1/", region: "us-east-1", command: "python walk_paths.py", cwd: "/home/me/job", programStart: created, programMs: end + 20, exitCode: 0 }),
+    JSON.stringify({ format: "sonde-run", version: 3, created, endpoint: "demo", url: "http://127.0.0.1:1/", region: "us-east-1", command: "python walk_paths.py", cwd: "/home/me/job", programStart: created, programMs: end + 20, exitCode: 0, ...(commit ? { git: { commit, dirty: false } } : {}) }),
     JSON.stringify({ places: { pid: 7, time: t0 * 1000, known: 0, names: ["walk.py:1 <module>", "walk.py:20 nap", "walk.py:30 main"], paths: ["", "walk.py:20 nap < walk.py:9 main", ""], at: [[0, first * 1000, 0, -1], [first * 1000, slept * 1000, -1, -1], [slept * 1000, (slept + nap) * 1000, 1, -1], [(slept + nap) * 1000, end * 1000, 2, -1]], doing: [2, 0, 3, 6] } }),
     JSON.stringify({ places: { pid: 8, time: (t0 + slept + nap) * 1000, known: 0, names: ["walk.py:40 crunch"], paths: [""], at: [[0, 200000, 0, -1]], doing: [1] } }),
   ];
@@ -231,6 +232,36 @@ export function pathsText(nap: number, created: string): string {
     );
   }
   return `${lines.join("\n")}\n`;
+}
+/** A run throttled on its way: `calls` puts one after another, each answered 503 SlowDown and sent again half a second
+ * (and `i` tenths) later, its processors and memory looked at every 0.1 s. */
+export function throttledText(calls: number, created: string): string {
+  const t0 = Date.parse(created);
+  const lines: string[] = [];
+  let at = 50;
+  let id = 0;
+  const send = (key: string, attempt: number, status: number) => {
+    id += 1;
+    const headers = { "user-agent": "Boto3/1.45.0 md/Botocore#1.45.0 lang/python#3.13", "x-sonde-caller": "load.py:8 save", "x-sonde-pid": "9", "amz-sdk-invocation-id": `call-${key}`, "amz-sdk-request": `attempt=${attempt}; max=5` };
+    lines.push(
+      JSON.stringify({
+        id, time: new Date(t0 + at).toISOString(), endpoint: "demo", kind: "PutObject", method: "PUT", url: `http://127.0.0.1:1/demo/${key}`, bucket: "demo", key, query: [], status, latencyMs: 20, retries: 0, requestId: `T${id}`, hostId: "h",
+        requestHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })), responseHeaders: [], requestBytes: 40000, responseBytes: status === 200 ? 0 : 200, firstByteMs: 19, ...(status === 200 ? {} : { errorCode: "SlowDown" }),
+      }),
+    );
+    at += 20;
+  };
+  for (let i = 0; i < calls; i++) {
+    send(`load/${i}`, 1, 503);
+    at += 500 + i * 100;
+    send(`load/${i}`, 2, 200);
+    at += 10;
+  }
+  const head = JSON.stringify({ format: "sonde-run", version: 3, created, endpoint: "demo", url: "http://127.0.0.1:1/", region: "us-east-1", command: "python load.py", cwd: "/home/me/job", programStart: created, programMs: at + 50, exitCode: 0 });
+  // every 0.1 s, half a processor busy and a megabyte more held
+  const looks = Array.from({ length: Math.ceil(at / 100) }, (_, i) => i);
+  const usage = JSON.stringify({ usage: { time: t0 * 1000, at: looks.map((i) => [i * 100000, i * 50000, (40 + i) * 1024]) } });
+  return `${[head, usage, ...lines].join("\n")}\n`;
 }
 export async function importRun(app: App, name: string, text: string) {
   if (!app.shows("id:screen-runs")) await app.press("id:nav-runs");
@@ -277,6 +308,15 @@ export async function reach(app: App, query: string) {
   for (let i = 0; i < 40 && !app.shows(query); i++) {
     await app.scroll("id:time-pane", 300);
     // (the chart it brought built)
+    await app.waitFor(query, { timeout: 50 }).catch(() => {});
+  }
+  await app.waitFor(query);
+}
+
+/** Scrolls the Time pane back up until `query` shows. */
+export async function reachUp(app: App, query: string) {
+  for (let i = 0; i < 40 && !app.shows(query); i++) {
+    await app.scroll("id:time-pane", -300);
     await app.waitFor(query, { timeout: 50 }).catch(() => {});
   }
   await app.waitFor(query);

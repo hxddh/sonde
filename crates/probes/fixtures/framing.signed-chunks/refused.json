@@ -1,0 +1,16 @@
+{
+  "probe": "framing.signed-chunks",
+  "vendor": "other",
+  "expect": "unsupported",
+  "note": "a store that takes no signed chunks (written, not recorded)",
+  "steps": [
+    {
+      "label": "put",
+      "status": 501,
+      "code": "NotImplemented",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

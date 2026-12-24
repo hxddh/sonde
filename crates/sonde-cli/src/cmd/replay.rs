@@ -183,11 +183,13 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
     ];
     match a.format {
         Format::Json => {
-            let mut doc = serde_json::json!({
+            let doc = serde_json::json!({
                 "plan": plan,
                 "run": path,
                 "comparison": c,
+                "tried": run.tried,
                 "relies": relied,
+                "fit": probes::relies::fit(&relied, &ep, asked_of(&c)),
                 "cost": costs,
                 "removed": run.removed,
                 "removedVersions": run.removed_versions,
@@ -197,9 +199,6 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
                 "remainingMarkers": run.remaining_markers,
                 "unabortedUploads": run.unaborted_uploads,
             });
-            if let Some(fit) = probes::relies::fit(&relied, &ep) {
-                doc["fit"] = serde_json::json!(fit);
-            }
             output::print_json(&doc)
         }
         _ => {
@@ -214,7 +213,8 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
                 );
             }
             println!("\ncost  {}", cost_line(&costs));
-            for line in relies_lines(&program_of(&original.header), &ep, &relied, out) {
+            let program = program_of(&original.header);
+            for line in relies_lines(&program, &ep, &relied, Some((&c, &run.tried)), out) {
                 println!("{line}");
             }
             eprintln!("{}", paint(&format!("run: {}", path.display()), "2", color));
@@ -224,13 +224,26 @@ pub async fn run(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
     Ok(if left_behind {
         70
     } else {
-        replay_exit(0, c.differ(), usize::from(breaks(&relied, &ep)))
+        replay_exit(0, c.differ(), usize::from(breaks(&relied, &ep, &c)))
     })
 }
 
 /// Whether the program will not run on `store` as it is (its fit).
-fn breaks(relied: &[probes::relies::Relied], store: &str) -> bool {
-    probes::relies::fit(relied, store).is_some_and(|f| f.fit == probes::relies::Fits::Breaks)
+fn breaks(
+    relied: &[probes::relies::Relied],
+    store: &str,
+    c: &sonde_analysis::replay::Comparison,
+) -> bool {
+    probes::relies::fit(relied, store, asked_of(c)).fit == probes::relies::Fits::Breaks
+}
+
+/// What the replay compared as `c` asked of its store.
+pub(super) fn asked_of(c: &sonde_analysis::replay::Comparison) -> probes::relies::Asked {
+    probes::relies::Asked {
+        requests: c.compared + c.unmatched.values().sum::<usize>(),
+        compared: c.compared,
+        differ: c.differ(),
+    }
 }
 
 /// One run replayed on several stores at once: each answers under its
@@ -325,6 +338,7 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
             run.comparison,
             profile(&replayed.records, &prices),
             relied,
+            run.tried,
         ));
     }
     let kinds: Vec<(String, bool)> = before
@@ -342,19 +356,15 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
         // each store in the order asked: its answers, or why it has none
         let entries = targets.iter().map(|(id, _)| {
             let mut store = match stores.iter().find(|(sid, ..)| sid == id) {
-                Some((id, path, c, p, relied)) => {
-                    let mut store = serde_json::json!({
-                        "endpoint": id,
-                        "run": path,
-                        "comparison": c,
-                        "latency": sonde_analysis::profile::latency_changes(&before, p),
-                        "relies": relied,
-                    });
-                    if let Some(fit) = probes::relies::fit(relied, id) {
-                        store["fit"] = serde_json::json!(fit);
-                    }
-                    store
-                }
+                Some((id, path, c, p, relied, tried)) => serde_json::json!({
+                    "endpoint": id,
+                    "run": path,
+                    "comparison": c,
+                    "latency": sonde_analysis::profile::latency_changes(&before, p),
+                    "tried": tried,
+                    "relies": relied,
+                    "fit": probes::relies::fit(relied, id, asked_of(c)),
+                }),
                 None => serde_json::json!({ "endpoint": id }),
             };
             if let Some(why) = errors.get(id) {
@@ -375,7 +385,7 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
             r.extend(
                 stores
                     .iter()
-                    .map(|(_, _, c, _, _)| format!("{} of {}", c.differ(), c.compared)),
+                    .map(|(_, _, c, _, _, _)| format!("{} of {}", c.differ(), c.compared)),
             );
             r
         }];
@@ -401,7 +411,7 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
             r.extend(
                 stores
                     .iter()
-                    .map(|(_, _, _, p, _)| p95(p, op, *missed).map(ms_text).unwrap_or_default()),
+                    .map(|(_, _, _, p, _, _)| p95(p, op, *missed).map(ms_text).unwrap_or_default()),
             );
             rows.push(r);
         }
@@ -410,18 +420,18 @@ async fn replay_many(s: &Arc<Sonde>, a: &ReplayArgs) -> anyhow::Result<i32> {
         output::print(&headers, &rows);
         let color = std::io::stdout().is_terminal();
         let program = program_of(&original.header);
-        for (id, _, _, _, relied) in &stores {
-            for line in relies_lines(&program, id, relied, color) {
+        for (id, _, c, _, relied, tried) in &stores {
+            for line in relies_lines(&program, id, relied, Some((c, tried)), color) {
                 println!("{line}");
             }
         }
-        for (id, path, _, _, _) in &stores {
+        for (id, path, ..) in &stores {
             eprintln!("{id}: {}", path.display());
         }
     }
     let broke = stores
         .iter()
-        .filter(|(id, _, _, _, relied)| breaks(relied, id))
+        .filter(|(id, _, c, _, relied, _)| breaks(relied, id, c))
         .count();
     Ok(replay_exit(failed, differ_total, broke))
 }
@@ -499,7 +509,7 @@ async fn answer_relies(
             eprintln!(
                 "sonde: {endpoint}: the probes of what the program relies on did not run: {e}"
             );
-            Vec::new()
+            probes::relies::unasked(relies)
         }
     }
 }
@@ -514,20 +524,21 @@ pub(super) fn relies_lines(
     program: &str,
     endpoint: &str,
     relied: &[probes::relies::Relied],
+    tried: Option<(
+        &sonde_analysis::replay::Comparison,
+        &sonde_analysis::tried::Tried,
+    )>,
     color: bool,
 ) -> Vec<String> {
     use probes::Verdict;
-    if relied.is_empty() {
-        return Vec::new();
-    }
-    let mut out = vec![
-        String::new(),
-        paint(
+    let mut out = vec![String::new()];
+    if !relied.is_empty() {
+        out.push(paint(
             &format!("What {program} relies on, and how {endpoint} answers"),
             "1",
             color,
-        ),
-    ];
+        ));
+    }
     let wide = relied.iter().map(|r| r.on.probe.len()).max().unwrap_or(0);
     let label = relied
         .iter()
@@ -553,15 +564,28 @@ pub(super) fn relies_lines(
         }
         out.push(line);
     }
-    // the verdict in a line: whether it fits the store, and why not
-    if let Some(fit) = probes::relies::fit(relied, endpoint) {
+    // the verdict in a line, by what was tried there, why not, and what was
+    // not tried
+    if let Some((c, tried)) = tried {
+        let fit = probes::relies::fit(relied, endpoint, asked_of(c));
         let tone = match fit.fit {
             probes::relies::Fits::Fits => "32",
-            probes::relies::Fits::Caveats => "33",
+            probes::relies::Fits::Caveats | probes::relies::Fits::Untried => "33",
             probes::relies::Fits::Breaks => "31",
         };
         out.push(paint(&fit.says, tone, color));
         out.extend(fit.reasons.iter().map(|r| format!("  - {}", r.says)));
+        // (a body sent whole and signed is every client's: not worth a line)
+        let framed =
+            |f: &&sonde_analysis::tried::Framed| f.recorded != f.program || f.chunk_bytes.is_some();
+        for f in tried.framing.iter().filter(framed) {
+            out.push(paint(&format!("  {}", f.says), "2", color));
+        }
+        if !tried.untried.is_empty() {
+            out.push(paint("Not tried there:", "2", color));
+            let said = tried.untried.iter().map(|u| format!("  - {}", u.says));
+            out.extend(said.map(|l| paint(&l, "2", color)));
+        }
     }
     out
 }

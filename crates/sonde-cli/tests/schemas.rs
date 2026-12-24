@@ -395,6 +395,11 @@ fn holds(name: &str, doc: &Value) {
 const UNEXERCISED: &[(&str, &str, &str)] = &[
     (
         "show",
+        "/$defs/retries/properties/more",
+        "of a run of more calls sent again than are drawn (40): no recording here has so many",
+    ),
+    (
+        "show",
         "/$defs/whole/properties/moreProcesses",
         "of a program of more processes than are listed: no recording here has so many",
     ),
@@ -808,7 +813,10 @@ async fn every_json_output_is_as_its_schema_says() {
             "{}{}{}{}{}",
             endpoint("a", &b.store.url),
             endpoint("b", &other.url),
-            endpoint("d", &demo_store.url()),
+            // (the demo store knows one key)
+            endpoint("d", &demo_store.url())
+                .replace("\"k\"", "\"AKIADEMODEMODEMO0000\"")
+                .replace("\"s\"", "\"demo\""),
             endpoint("x", &refusing),
             endpoint("c", "https://store.example").replace(
                 "path-style = true",
@@ -1694,10 +1702,35 @@ async fn every_json_output_is_as_its_schema_says() {
             let args = [&["show", ways, "-f", "json"], all].concat();
             holds("show", &b.json(&args, 0).await);
         }
-        for by in ["path", "state"] {
+        for by in ["path", "state", "critical", "retry"] {
             let args = ["show", ways, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
         }
+        // one of its requests throttled twice, and sent again (46.0)
+        let mut throttled = sonde_analysis::run::RunFile::open(Path::new(ways)).unwrap();
+        let of = throttled.records.last().unwrap().clone();
+        for (n, status) in [(1, 503), (2, 503), (3, 200)] {
+            let mut r = of.clone();
+            r.id += n;
+            r.time += chrono::Duration::milliseconds(n as i64 * 200);
+            r.status = Some(status);
+            throttled.records.push(r);
+        }
+        let file = b.path("throttled.sonde");
+        sonde_analysis::import::save(&throttled, &file).unwrap();
+        let file = file.to_str().unwrap();
+        for all in [&["--all"][..], &[]] {
+            let args = [&["show", file, "-f", "json"], all].concat();
+            let shown = b.json(&args, 0).await;
+            holds("show", &shown);
+            let r = &shown["why"]["retries"];
+            assert_eq!((&r["calls"], &r["again"]), (&1.into(), &2.into()), "{r}");
+        }
+        let trend = b.json(&["runs", "trend", file, "-f", "json"], 0).await;
+        assert!(trend["runs"][0]["retryMs"].is_number(), "{trend}");
+        holds("runs-trend", &trend);
+        let args = ["show", file, "--by", "retry", "-f", "json"];
+        holds("show-by", &b.json(&args, 0).await);
     }
     // a finding an engine's setting acts on: the setting, and where the
     // program's folder sets it (a SlateDB reader polling its manifest every
@@ -2679,10 +2712,21 @@ async fn every_json_output_is_as_its_schema_says() {
         let mut cond = sonde_analysis::run::RunFile::open(&run).unwrap();
         for r in cond.records.iter_mut().filter(|r| r.kind == "PutObject") {
             let mut v = serde_json::to_value(&*r).unwrap();
-            v["requestHeaders"]
-                .as_array_mut()
-                .unwrap()
-                .push(serde_json::json!({ "name": "if-none-match", "value": "*" }));
+            // (sent in signed chunks, with a header a replay leaves out)
+            let headers = v["requestHeaders"].as_array_mut().unwrap();
+            headers.retain(|h| {
+                let name = h["name"].as_str().unwrap();
+                !name.eq_ignore_ascii_case("x-amz-content-sha256")
+            });
+            for (name, value) in [
+                ("if-none-match", "*"),
+                ("x-amz-content-sha256", "STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+                ("x-sonde-chunk", "8192"),
+                ("x-sonde-sent", "UNSIGNED-PAYLOAD"),
+                ("x-amz-acl", "private"),
+            ] {
+                headers.push(serde_json::json!({ "name": name, "value": value }));
+            }
             v["status"] = 412.into();
             v["errorBody"] = "<Error><Code>PreconditionFailed</Code><Message>At least one of the pre-conditions you specified did not hold</Message></Error>".into();
             *r = serde_json::from_value(v).unwrap();
@@ -2727,6 +2771,13 @@ async fn every_json_output_is_as_its_schema_says() {
             "{}",
             one["relies"]
         );
+        // sent there as the program sends it, signed chunk by chunk, where
+        // the recording's store had it unsigned (45.0: whole, and not said)
+        let framed = &one["tried"]["framing"][0];
+        assert_eq!(framed["replayed"], "signedChunks", "{framed}");
+        assert_eq!(framed["recorded"], "unsigned", "{framed}");
+        assert_eq!(framed["asProgram"], true, "{framed}");
+        assert_eq!(one["fit"]["fit"], "caveats", "{}", one["fit"]);
         holds("replay", &one);
         let two = b
             .json(

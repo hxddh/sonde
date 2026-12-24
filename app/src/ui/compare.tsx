@@ -12,7 +12,7 @@ import { core, say } from "../phrases";
 import { verdictLabel, verdictTone } from "../labels";
 import { api } from "../native";
 import { endpoint, endpoints, go, reading, report, runsChanged } from "../store";
-import type { CorePhrase, LatencyChange, Profile, Relied, RunInfo, StoreFit } from "../types";
+import type { CorePhrase, LatencyChange, Profile, Relied, RunInfo, StoreFit, Tried } from "../types";
 import { Icon } from "./icon";
 import { titleCells, DOT, TONE, Actions, Await, Badge, Button, Card, Check, Choice, Disclosure, Empty, Heading, ICON, Modal, Muted, Notice, Row, ROW, rowHeight, TABLE, Title, TYPE, EMPHASIS, SURFACE, COLUMN, WIDTH, TEXT } from "./kit";
 import { RunChangeView } from "./runchange";
@@ -31,7 +31,7 @@ interface Comparison {
 /** A store's request cost for a run, at its vendor's prices. */
 type StoreCost = { endpoint: string; amount: number; currency: string };
 
-type Answers = { comparison: Comparison; a: string; b: string; latency?: LatencyChange[]; endpoints?: [string, string]; relies?: Relied[]; fit?: StoreFit | null; cost?: StoreCost[] };
+type Answers = { comparison: Comparison; a: string; b: string; latency?: LatencyChange[]; endpoints?: [string, string]; relies?: Relied[]; fit?: StoreFit | null; tried?: Tried | null; cost?: StoreCost[] };
 
 const storeName = (id: string) => endpoints().find((e) => e.id === id)?.name ?? id;
 
@@ -39,10 +39,12 @@ const storeName = (id: string) => endpoints().find((e) => e.id === id)?.name ?? 
 const named = (text: CorePhrase[] | undefined) => text?.map((p) => (p.args?.store ? { ...p, args: { ...p.args, store: storeName(p.args.store) } } : p));
 
 /** "What etl relies on, and how rfs answers": a row a probe that matches what the run used, with its verdict. */
-function Relies(props: { relied: Relied[]; fit?: StoreFit | null; program: string; store: string }) {
+function Relies(props: { relied: Relied[]; fit?: StoreFit | null; tried?: Tried | null; program: string; store: string }) {
   return (
     <View class="gap-2" testID="compare-relies">
-      <Heading>{t("relies.title", { program: props.program, store: props.store })}</Heading>
+      <If when={props.relied.length > 0}>
+        <Heading>{t("relies.title", { program: props.program, store: props.store })}</Heading>
+      </If>
       {/* the verdict in a line: whether the program fits the store, and why not */}
       <If when={props.fit}>
         {(f) => (
@@ -52,6 +54,21 @@ function Relies(props: { relied: Relied[]; fit?: StoreFit | null; program: strin
           </View>
         )}
       </If>
+      {/* no more is held to be so than was tried: how the uploads were framed, and what was not tried */}
+      <If when={props.tried}>
+        {(x) => (
+          <View class="gap-1" testID="compare-tried">
+            <Each of={x().framing.filter((f) => f.recorded !== f.program || f.chunkBytes)}>{(f) => <Muted class="text-small">{say(f().saysText, f().says)}</Muted>}</Each>
+            <If when={x().untried.length > 0}>
+              <View class="gap-1" testID="compare-untried">
+                <Text class={TEXT.body}>{t("compare.untried")}</Text>
+                <Each of={x().untried}>{(u) => <Muted class="text-small">{say(u().saysText, u().says)}</Muted>}</Each>
+              </View>
+            </If>
+          </View>
+        )}
+      </If>
+      <If when={props.relied.length > 0}>
       <Card pad="none">
         <Each of={props.relied}>
           {(r, i) => (
@@ -67,6 +84,7 @@ function Relies(props: { relied: Relied[]; fit?: StoreFit | null; program: strin
           )}
         </Each>
       </Card>
+      </If>
     </View>
   );
 }
@@ -172,7 +190,7 @@ function ComparePair(props: { a: string; b: string }) {
       <If when={d.cost?.length === 2 ? d.cost : null}>
         {(c) => <Text class={TEXT.note} testID="compare-cost">{t("compare.costStores", { a: money(c()[0].amount, c()[0].currency), x: storeName(c()[0].endpoint), b: money(c()[1].amount, c()[1].currency), y: storeName(c()[1].endpoint) })}</Text>}
       </If>
-      <If when={d.relies?.length ? d.relies : null}>{(r) => <Relies relied={r()} fit={d.fit} program={program()} store={storeName(d.endpoints?.[1] ?? "")} />}</If>
+      <If when={d.relies?.length || d.fit ? (d.relies ?? []) : null}>{(r) => <Relies relied={r()} fit={d.fit} tried={d.tried} program={program()} store={storeName(d.endpoints?.[1] ?? "")} />}</If>
       <If when={d.latency?.length}>
         <Chart title={t("latency.title")} text={t("latency.hint")}>
           <StoreLatency changes={d.latency!} names={d.endpoints ?? ["A", "B"]} />

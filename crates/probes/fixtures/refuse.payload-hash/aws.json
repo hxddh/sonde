@@ -1,0 +1,24 @@
+{
+  "probe": "refuse.payload-hash",
+  "vendor": "aws",
+  "expect": "pass",
+  "note": "written from AWS's documented error responses",
+  "steps": [
+    {
+      "label": "another-hash",
+      "status": 400,
+      "code": "XAmzContentSHA256Mismatch",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "another-hash-after",
+      "status": 404,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

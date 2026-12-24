@@ -118,21 +118,105 @@ pub enum Body {
     #[default]
     Empty,
     Bytes(Bytes),
-    /// `aws-chunked` with an unsigned trailer carrying a checksum
-    /// (`STREAMING-UNSIGNED-PAYLOAD-TRAILER`).
-    ChunkedTrailer {
-        data: Bytes,
-        trailer_name: String,
-        trailer_value: String,
-    },
+    /// Sent whole, its hash not said (`UNSIGNED-PAYLOAD`).
+    Unsigned(Bytes),
+    /// Framed as `aws-chunked`.
+    Chunked(Chunked),
+    /// Sent whole under a hash that is another body's: what a probe asks a
+    /// store to refuse.
+    Misnamed(Bytes),
+}
+
+/// An `aws-chunked` body: its payload in chunks of `chunk` bytes (the last
+/// may be shorter), each signed or none, and a checksum after them.
+#[derive(Debug, Clone, Default)]
+pub struct Chunked {
+    pub data: Bytes,
+    /// Bytes of payload a chunk; 0 is one chunk of all of it.
+    pub chunk: usize,
+    /// Each chunk (and the trailer) signed, as `STREAMING-AWS4-HMAC-SHA256-PAYLOAD`.
+    pub signed: bool,
+    /// The trailing checksum's header and value. S3 knows no unsigned
+    /// framing without one.
+    pub trailer: Option<(String, String)>,
+    /// Its first chunk under a signature that is not its own: what a probe
+    /// asks a store to refuse.
+    pub forged: bool,
+}
+
+impl Chunked {
+    fn payload_hash(&self) -> &'static str {
+        match (self.signed, &self.trailer) {
+            (true, None) => sigv4::STREAMING_SIGNED,
+            (true, Some(_)) => sigv4::STREAMING_SIGNED_TRAILER,
+            (false, _) => sigv4::STREAMING_UNSIGNED_TRAILER,
+        }
+    }
+
+    fn headers(&self) -> Vec<(String, String)> {
+        let mut out = vec![
+            ("content-encoding".into(), "aws-chunked".into()),
+            (
+                "x-amz-decoded-content-length".into(),
+                self.data.len().to_string(),
+            ),
+        ];
+        if let Some((name, _)) = &self.trailer {
+            out.push(("x-amz-trailer".into(), name.to_ascii_lowercase()));
+        }
+        out
+    }
+
+    /// The body on the wire. `signer`: what signs its chunks, begun from
+    /// the request's own signature.
+    fn framed(&self, mut signer: Option<sigv4::ChunkSigner>) -> Bytes {
+        let size = if self.chunk == 0 {
+            self.data.len().max(1)
+        } else {
+            self.chunk
+        };
+        let mut out = Vec::with_capacity(self.data.len() + 256);
+        for (i, piece) in self
+            .data
+            .chunks(size)
+            .chain(std::iter::once(&[][..]))
+            .enumerate()
+        {
+            out.extend_from_slice(format!("{:x}", piece.len()).as_bytes());
+            if let Some(s) = &mut signer {
+                let own = s.chunk(piece);
+                let sig = if self.forged && i == 0 {
+                    sigv4::sha256_hex(own.as_bytes())
+                } else {
+                    own
+                };
+                out.extend_from_slice(format!(";chunk-signature={sig}").as_bytes());
+            }
+            out.extend_from_slice(b"\r\n");
+            if !piece.is_empty() {
+                out.extend_from_slice(piece);
+                out.extend_from_slice(b"\r\n");
+            }
+        }
+        if let Some((name, value)) = &self.trailer {
+            let name = name.to_ascii_lowercase();
+            out.extend_from_slice(format!("{name}:{value}\r\n").as_bytes());
+            if let Some(s) = &mut signer {
+                let sig = s.trailer(&name, value);
+                out.extend_from_slice(format!("x-amz-trailer-signature:{sig}\r\n").as_bytes());
+            }
+        }
+        out.extend_from_slice(b"\r\n");
+        Bytes::from(out)
+    }
 }
 
 impl Body {
     pub fn len(&self) -> u64 {
         match self {
             Body::Empty => 0,
-            Body::Bytes(b) => b.len() as u64,
-            Body::ChunkedTrailer { data, .. } => data.len() as u64,
+            Body::Bytes(b) | Body::Unsigned(b) | Body::Misnamed(b) => b.len() as u64,
+            Body::Chunked(c) => c.data.len() as u64,
         }
     }
     pub fn is_empty(&self) -> bool {
@@ -504,6 +588,13 @@ impl S3Client {
         cfg.addressing = addressing;
         let mut c = self.clone();
         c.cfg = Arc::new(cfg);
+        c
+    }
+
+    /// A clone that signs with `creds` (probes of what a store refuses).
+    pub fn with_credentials(&self, creds: Arc<dyn CredentialsProvider>) -> Self {
+        let mut c = self.clone();
+        c.creds = creds;
         c
     }
 
@@ -953,7 +1044,7 @@ impl S3Client {
             format!("{origin}{path}?{query}")
         };
 
-        let (payload_hash, body_bytes, mut extra): (String, Bytes, Vec<(String, String)>) =
+        let (payload_hash, mut body_bytes, mut extra): (String, Bytes, Vec<(String, String)>) =
             match &req.body {
                 Body::Empty => {
                     let h = if self.cfg.unsigned_payload {
@@ -971,39 +1062,13 @@ impl S3Client {
                     };
                     (h, b.clone(), vec![])
                 }
-                Body::ChunkedTrailer {
-                    data,
-                    trailer_name,
-                    trailer_value,
-                } => {
-                    let mut out = Vec::with_capacity(data.len() + 128);
-                    if !data.is_empty() {
-                        out.extend_from_slice(format!("{:x}\r\n", data.len()).as_bytes());
-                        out.extend_from_slice(data);
-                        out.extend_from_slice(b"\r\n");
-                    }
-                    out.extend_from_slice(b"0\r\n");
-                    out.extend_from_slice(
-                        format!(
-                            "{}:{}\r\n\r\n",
-                            trailer_name.to_ascii_lowercase(),
-                            trailer_value
-                        )
-                        .as_bytes(),
-                    );
-                    (
-                        sigv4::STREAMING_UNSIGNED_TRAILER.to_string(),
-                        Bytes::from(out),
-                        vec![
-                            ("content-encoding".into(), "aws-chunked".into()),
-                            (
-                                "x-amz-decoded-content-length".into(),
-                                data.len().to_string(),
-                            ),
-                            ("x-amz-trailer".into(), trailer_name.to_ascii_lowercase()),
-                        ],
-                    )
+                Body::Unsigned(b) => (sigv4::UNSIGNED_PAYLOAD.to_string(), b.clone(), vec![]),
+                Body::Misnamed(b) => {
+                    let another = sigv4::sha256_hex(sigv4::sha256_hex(b).as_bytes());
+                    (another, b.clone(), vec![])
                 }
+                // framed below: its chunks are signed from the request's signature
+                Body::Chunked(c) => (c.payload_hash().to_string(), Bytes::new(), c.headers()),
             };
 
         let creds = self.credentials().await?;
@@ -1011,13 +1076,14 @@ impl S3Client {
         let mut headers: Vec<(String, String)> = req.headers.clone();
         headers.append(&mut extra);
         headers.push(("host".into(), host.clone()));
+        let mut signer = None;
         if let Some(c) = &creds {
             let region = if req.service == "sts" && self.cfg.region.is_empty() {
                 "us-east-1"
             } else {
                 &self.cfg.region
             };
-            sigv4::sign_headers(
+            let sig = sigv4::sign_headers(
                 &mut headers,
                 req.method.as_str(),
                 &path,
@@ -1028,6 +1094,15 @@ impl S3Client {
                 time,
                 c,
             );
+            signer = Some(sigv4::ChunkSigner::new(&sig, region, &req.service, time, c));
+        }
+        if let Body::Chunked(c) = &req.body {
+            if c.signed && signer.is_none() {
+                return Err(S3Error::config(
+                    "signed chunks need credentials, and this endpoint has none".to_string(),
+                ));
+            }
+            body_bytes = c.framed(signer.filter(|_| c.signed));
         }
 
         let mut rb = self.http.request(req.method.clone(), &url);

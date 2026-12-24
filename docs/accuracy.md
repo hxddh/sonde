@@ -12,7 +12,7 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 45.0.0, 152 programs.
+sonde 46.0.0, 154 programs.
 
 | | |
 |---|---|
@@ -72,16 +72,16 @@ sonde 45.0.0, 152 programs.
 | `arrow-listed` | `obs.listed`: yes | yes | yes | 140 → 64 | yes |
 | `zarr-chunks` | `obs.small`: yes | yes | yes | 506 → 9 | yes |
 
-| Data tool's job | Took | Mended | Saved | Said to save | At 25 ms, said | Took there |
-|---|---|---|---|---|---|---|
-| `polars-files` | 0.61 s | 0.45 s | 0.17 s | 0.17 s | 3.59 s | 4.03 s |
-| `pandas-files` | 0.83 s | 0.40 s | 0.43 s | 0.53 s | 8.72 s | 9.60 s |
-| `delta-commits` | 1.40 s | 0.45 s | 0.95 s | 0.77 s | 2.58 s to 13.25 s | 12.98 s |
-| `iceberg-commits` | 2.23 s | 1.19 s | 1.04 s | 0.91 s | 4.53 s to 15.89 s | 13.41 s |
-| `lance-versions` | 0.73 s | 0.44 s | 0.29 s | 0.29 s | 5.16 s | 5.53 s |
-| `s3fs-exists` | 1.03 s | 0.86 s | 0.17 s | 0.14 s | 4.99 s | 5.48 s |
-| `arrow-listed` | 0.57 s | 0.49 s | 0.08 s | 0.08 s | 4.03 s | 4.38 s |
-| `zarr-chunks` | 1.53 s | 0.78 s | 0.75 s | 0.64 s | 2.56 s to 11.95 s | 2.76 s |
+| Data tool's job | Took | Mended | Saved | Said to save | Between | At 25 ms, said | Took there |
+|---|---|---|---|---|---|---|---|
+| `polars-files` | 0.66 s | 0.49 s | 0.17 s | 0.18 s | 0.12 s to 0.35 s | 3.63 s | 3.98 s |
+| `pandas-files` | 0.94 s | 0.42 s | 0.52 s | 0.61 s | 0.41 s to 1.02 s | 8.80 s | 9.66 s |
+| `delta-commits` | 1.52 s | 0.48 s | 1.04 s | 1.01 s | 0.50 s to 1.68 s | 2.67 s to 13.65 s | 13.12 s |
+| `iceberg-commits` | 2.26 s | 1.08 s | 1.18 s | 1.06 s | 0.70 s to 1.89 s | 4.18 s to 15.83 s | 13.60 s |
+| `lance-versions` | 0.75 s | 0.50 s | 0.25 s | 0.31 s | 0.21 s to 0.55 s | 5.17 s | 5.59 s |
+| `s3fs-exists` | 1.20 s | 0.96 s | 0.24 s | 0.24 s | 0.16 s to 0.45 s | 5.13 s | 5.58 s |
+| `arrow-listed` | 0.67 s | 0.55 s | 0.12 s | 0.09 s | 0.07 s to 0.14 s | 4.11 s | 4.37 s |
+| `zarr-chunks` | 1.61 s | 0.81 s | 0.80 s | 0.75 s | 0.41 s to 1.26 s | 2.73 s to 12.02 s | 2.76 s |
 
 | Asked of a program that knows | |
 |---|---|
@@ -92,6 +92,8 @@ sonde 45.0.0, 152 programs.
 | Which step of two runs got faster, and by how much | right |
 | Node.js: which function led to the requests of one it shares | right |
 | Node.js: what it computed and waited for with no request in flight, and at which line | right |
+| Java: which function led to the requests of one it shares | right |
+| Java: what it did with no request in flight, and at which line | right |
 <!-- /figures -->
 
 ## From the problem to its end
@@ -103,13 +105,13 @@ sonde's first diagnosis names the cause; at the program's own line; with a chang
 program with that change made sends a fraction of the requests, and sonde reads the finding gone.
 
 Two more of the time (45.0). What sonde said the changes would save is held to what they did, the mended program run beside
-the other three times each: within twice, or a tenth of the run. And what it said the run takes on a store 25 ms away, to the
+the other three times each: within twice, or a tenth of the run; and in the range said beside it (46.0), to a twentieth of the run. And what it said the run takes on a store 25 ms away, to the
 program run on one (`--latency 25`): within a quarter. A release waits for both.
 
 ## Of a program that knows
 
 Programs that print where their own time went, by their own clock ([known.py](../tools/accuracy/known.py),
-[known.mjs](../tools/sdk-smoke/node/known.mjs)): which function led to a helper's requests, what it did with none in flight, what each
+[known.mjs](../tools/sdk-smoke/node/known.mjs), [Known.java](../tools/sdk-smoke/java/src/main/java/smoke/Known.java)): which function led to a helper's requests, what it did with none in flight, what each
 process sent, where it is stuck, which step of two runs moved. sonde's answer is held to theirs, a time within 15%. A wrong one is no
 release.
 

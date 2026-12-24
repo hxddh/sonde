@@ -368,10 +368,20 @@ export interface Relied {
 /** Whether a program fits a store, by what it relies on: the verdict in a line, and each reliance that does not pass
  * (a replay's `fit`). */
 export interface StoreFit {
-  fit: "fits" | "caveats" | "breaks";
+  fit: "fits" | "caveats" | "breaks" | "untried";
   says: string;
   saysText?: CorePhrase[];
   reasons: { probe: string; verdict: Verdict; says: string; saysText?: CorePhrase[] }[];
+}
+
+/** What of a run a replay tried on its store, and what it did not (a replay's `tried`). */
+export interface Tried {
+  requests: number;
+  compared: number;
+  /** Of them, those answered otherwise (absent before 46.0). */
+  differ?: number;
+  framing: { kind: string; requests: number; program: string; recorded: string; replayed: string; chunkBytes?: number; asProgram: boolean; says: string; saysText?: Phrase[] }[];
+  untried: { what: "requests" | "framing" | "headers" | "concurrency"; requests: number; says: string; saysText?: Phrase[] }[];
 }
 
 export interface AuditEntry {
@@ -872,11 +882,16 @@ export interface RunPoint {
   operations?: { kind: string; on: string; count: number; requests: number; medianRequests: number }[];
   ownMs?: number;
   againRequests?: number;
+  /** From its start to its exit, and what that went to (absent before 46.0, or where neither is known). */
+  programMs?: number;
+  states?: { state: RunState; ms: number }[];
+  /** How long it stood still for requests to be sent again. */
+  retryMs?: number;
 }
 
 /** One figure of a program over its runs, and since which run it is worse. */
 export interface Trend {
-  figure: "operation" | "count" | "own" | "again";
+  figure: "operation" | "count" | "own" | "again" | "total";
   kind?: string;
   on?: string;
   /** One for each run, oldest first; null where that run has none. */
@@ -1308,6 +1323,9 @@ export interface RunTimeline {
   /** Processors kept busy, and bytes held, slice by slice. */
   cpu?: number[];
   memory?: number[];
+  /** Bytes received and sent, slice by slice (46.0). */
+  down?: number[];
+  up?: number[];
   /** Where the first diagnoses' requests were sent, slice by slice (45.0). */
   problems?: { diagnosis: string; slices: number[] }[];
 }
@@ -1353,6 +1371,61 @@ export interface RunStep {
   text: string;
 }
 
+/** The requests that decided how long the run took: each began only once the one before it had ended (`Why.critical`). */
+export interface Critical {
+  requests: number;
+  of: number;
+  requestMs: number;
+  ownMs: number;
+  /** Waiting to send a failed one again. */
+  retryMs: number;
+  fromMs: number;
+  sliceMs: number;
+  /** What each slice went to: a place in `groups`, -1 the program, -2 another request, -3 waiting to send one again. */
+  strip: number[];
+  groups: { kind: string; on: string; place?: string; requests: number; ms: number; share: number; ownMs: number }[];
+  basis: Basis;
+  phrases?: Phrase[];
+  text: string;
+}
+
+/** What sending requests again cost, by operation and line (`Why.retries`). */
+export interface Retried {
+  calls: number;
+  again: number;
+  gaveUp: number;
+  lostMs: number;
+  failedMs: number;
+  waitMs: number;
+  bytes: number;
+  cost: number;
+  groups: { kind: string; on: string; place?: string; failed: string; calls: number; again: number; gaveUp: number; lostMs: number; failedMs: number; waitMs: number; cost: number }[];
+  /** The calls that took the longest from their first attempt to their last. */
+  chains: { group: number; name: string; gaveUp: boolean; attempts: { id: number; atMs: number; ms: number; status?: number }[] }[];
+  more?: number;
+  phrases?: Phrase[];
+  text: string;
+}
+
+/** What a program relies on, and how each store it was replayed on answered (`Runs.coverage`). */
+export interface StoresTried {
+  /** Each thing it relies on, by the probe that checks it (its verdict here is no store's). */
+  relies: Relied[];
+  /** Each store it was replayed on, by its newest replay. */
+  stores: StoreTried[];
+}
+
+export interface StoreTried {
+  endpoint: string;
+  run: string;
+  created: string;
+  fit?: StoreFit | null;
+  relies: Relied[];
+  /** The replayed requests its answers were compared of, and those answered otherwise (absent in replays before 46.0). */
+  compared?: number | null;
+  differ?: number | null;
+}
+
 export interface Why {
   operations: OperationKind[];
   /** The time no request was in flight, by what the program did. */
@@ -1361,6 +1434,8 @@ export interface Why {
   timeline?: RunTimeline;
   whole?: WholeTime;
   paths?: CallPaths;
+  critical?: Critical;
+  retries?: Retried;
   /** The run on a store as far as S3 is, modelled: `saves` by diagnosis. */
   atStore?: { firstByteMs: number; wallMs: number; /** the least it takes, its requests as many at once all through as at its most */ leastMs?: number; waitingMs: number; saves: Record<string, number>; phrases?: Phrase[]; text: string };
 }

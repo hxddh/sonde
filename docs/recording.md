@@ -129,6 +129,9 @@ false`):
   the line that handed it.
 - `obs.hot`, `obs.serial`, `obs.small`, `obs.deletes` and `obs.headget` name the wrapper's callers first (the lines
   to edit), then the wrapper; others the line that sent the request.
+- What the program was doing, and at which line, with no request in flight, is told of Python, Node.js and Java (its main
+  thread's stack, looked at every 10 ms, a fiftieth of the time at most). Of any other (Go, Rust), sonde says from its CPU
+  whether it computed or waited, not at which line, nor for what.
 - A Java frame's file is looked for under the run's folder and build sources (`src/main/java`, `src/main/kotlin`, …).
 - The Java hook's sources: `hooks/java` (`build.sh`). Other SDKs can send the header themselves. Hooks are written
   whole and only when changed, so runs at once never load half of one.
@@ -336,7 +339,10 @@ Re-enacted (a run holds no object data):
 - What the run read and had not written (its input) is written first under the prefix: a stand-in of the recorded
   size for each object it read, copied from or wrote on a condition it met, and empty `sonde-seed-N` keys where a
   listing found more. Reads of existing data then find it, and nothing differs falsely.
-- Payloads: deterministic bytes of the recorded length. Control documents (DeleteObjects, tagging, …): as recorded,
+- Payloads: deterministic bytes of the recorded length, framed as the program framed them (46.0): whole, unsigned, or
+  `aws-chunked` in chunks of the size it cut (`x-sonde-chunk`; 64 KiB where a run before 46.0 does not say), each
+  signed again with the store's key, with its trailing or header checksum reckoned of what is sent. Where the program's
+  framing cannot be had again, the verdict says so. Control documents (DeleteObjects, tagging, …): as recorded,
   keys moved under the prefix, with the `Content-MD5` of what is sent.
 - Upload ids, part ETags, ETags in `If-Match`/`If-None-Match` (a copy's source's too) and continuation tokens map to
   the replay endpoint's, as the answers' headers carried them; `CompleteMultipartUpload` is rebuilt from the replayed
@@ -355,8 +361,9 @@ Re-enacted (a run holds no object data):
 Then what the program relies on: only the [probes](probes.md) that match features its requests used (checksum
 algorithms and types, conditional headers, ranges, multipart, DeleteObjects size, SSE-C, presigned URLs, paged
 listings), run against that store under `sonde-probe/` of the first bucket (removed after, audited), each with its
-verdict, and the verdict on the store in a line: it fits (all of it holds), runs with caveats (a feature answered
-otherwise, or not checked), or won't run as it is (a feature fails or is not there), each reason under it with the
+verdict, and the verdict on the store in a line, which never says more than was tried: what was tried holds, it runs
+with caveats (a feature answered otherwise, or not checked), it won't run as it is (a feature fails or is not there), or
+nothing was tried (no request could be compared), each reason under it with the
 setting that changes it where one does (a checksum newer AWS SDKs send unasked:
 `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`). Last, each store's request cost at its vendor's prices. `endpoints test --probes` runs the whole catalogue.
 
@@ -368,8 +375,17 @@ cost  0.00026 USD on rfs → 0.00023 USD on r2 (requests, at each store's prices
 What etl relies on, and how r2 answers
   ✓ pass  checksum.crc32.mpu-composite  CreateMultipartUpload ×1
   ✓ pass  cond.put-if-none-match        PutObject ×1
-Fits r2: everything the program relies on holds there.
+What was tried holds on r2: 41 of the run's 44 requests answered alike, and 2 of 2 checks of what the program relies on pass.
+  38 PutObject: signed chunks of 64.0 KiB, as the program sends them (the recording's store was sent them unsigned)
+Not tried there:
+  3 requests not sent: names a version of the original endpoint
+  requests at once (the program had up to 8): here one at a time
 ```
+
+Three hops can frame an upload differently, and the verdict keeps them apart: what the program sent, what the
+recording's store was sent (sonde sends a signed body on unsigned: only the program's own key signs its chunks), and
+what this store was sent. "Not tried there" is every request left out with why, framing that could not be had again,
+headers left out, and concurrency. In `-f json`: `tried`.
 
 Tested: the SlateDB, pyiceberg, delta-rs and boto3 runs replay with no difference on RustFS and Ceph RGW 16.2.5, and
 so does a boto3 ETL that reads 40 objects it did not write (RustFS).

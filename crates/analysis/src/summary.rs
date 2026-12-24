@@ -493,7 +493,7 @@ pub const COUNTED_VERSION: u32 = 5;
 /// raised whenever what they hold changes between versions (a finding, a
 /// warning, how waiting or cost is reckoned). A test reckons the fixtures'
 /// figures and fails, saying so, when they change and this does not.
-pub const ANALYSIS: &str = concat!(env!("CARGO_PKG_VERSION"), "+18");
+pub const ANALYSIS: &str = concat!(env!("CARGO_PKG_VERSION"), "+19");
 pub const SHAPE_BINS: usize = 24;
 
 /// Removes a run's counts: when the run is removed or replaced.
@@ -826,6 +826,12 @@ pub fn figures_of(
             operations: crate::trend::operations(&why.kinds),
             again_requests: crate::why::again(&s.records).len(),
             own_ms,
+            program_ms: s.header.program_ms,
+            states: match s.header.program_ms {
+                Some(_) => crate::trend::states(why.whole.as_ref()),
+                None => Vec::new(),
+            },
+            retry_ms: why.retries.map(|r| r.lost_ms),
             ..crate::program::run_point(
                 path,
                 &s.header.created.to_rfc3339(),
@@ -1265,7 +1271,7 @@ mod tests {
         }
         // (what they hold is there to change: warnings among them)
         assert!(all.contains("\"warnings\":[\""), "{all}");
-        const FIGURES: u64 = 0xef89_7994_29c7_ae86;
+        const FIGURES: u64 = 0xd82dc3b05bcc747d;
         assert_eq!(
             h, FIGURES,
             "the figures a run keeps changed: raise the number in `ANALYSIS` (summary.rs) and set FIGURES to {h:#x}"

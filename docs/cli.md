@@ -165,8 +165,9 @@ endpoint (default: `--url`, or the only one configured) under a prefix of its ow
 
 - A dry run first (exit 4; with `-f json`, its plan); `--yes` replays, compares every answer, then removes what it
   wrote.
-- It says what the program relies on, the store's verdict on each, and whether the program fits the store: fits,
-  caveats or breaks (`fit` in JSON). Then each store's request cost.
+- It says what the program relies on, the store's verdict on each, and whether what was tried holds there: fits,
+  caveats, breaks, or untried where nothing could be compared (`fit` in JSON). Then how uploads were framed, what was not
+  tried, each with why (`tried`), and each store's request cost.
 - Several `-e`: replayed on each at once, side by side; a store that failed is in `-f json`'s `stores[]` with its
   `error`.
 - Exit 1 when the program will not run on the store as it is: the store refuses what it sends, or answers it
@@ -230,7 +231,9 @@ Exit 4 when the dry run would delete any.
 | `--since RUN` | The change since RUN, in place of the run before: requests, waiting, cost, each kind that moved (the others counted), each finding fixed, less, more or new. |
 | `--by path` | The ways through the program that led to its requests, from its entry: each function's requests, time, bytes and cost. |
 | `--by state` | The whole of its time by what it was doing, at which lines, and each of its processes. |
-| `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Like `path` and `state`, not with `--errors`, `--requests`, `--all` or `--since`. |
+| `--by critical` | What decided how long it took: from its end back, each request the next one waited for (read from the times), and the program's time between them. A request not on it can be made faster with no gain. |
+| `--by retry` | What its retries cost: the time the run stood still for them, the calls, attempts, bytes and money, by operation and line. |
+| `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Like the four above, not with `--errors`, `--requests`, `--all` or `--since`. |
 | `-f json` | What an agent acts on ([below](#show--f-json)). |
 
 `--since` only reads: kept findings do not change. Runs of different programs, or a run that failed or recorded

@@ -38,6 +38,12 @@ catalog by `scripts/gen-probe-docs.py`.
 | `checksum.xxhash128.single` | checksums | XXHASH128 on PutObject | Right value: 200, echoed in the response and in HEAD with x-amz-checksum-mode: ENABLED (type FULL_OBJECT). Wrong value: 400 BadDigest, nothing stored. |  |
 | `checksum.xxhash128.mpu-composite` | checksums | XXHASH128 multipart, composite | CreateMultipartUpload with x-amz-checksum-type: COMPOSITE; HEAD returns the checksum of the parts' checksums with a -N suffix, type COMPOSITE. |  |
 | `checksum.trailing` | checksums | Trailing checksum (aws-chunked) | 200; the trailer's CRC32 is verified, stored and returned by HEAD; the stored body is the decoded payload (no chunk framing). |  |
+| `framing.unsigned` | framing | Upload with its hash not signed | 200; the stored body is the one sent. |  |
+| `framing.signed-chunks` | framing | Upload in signed chunks (aws-chunked) | 200; the stored body is the decoded payload (no chunk framing). |  |
+| `framing.signed-trailer` | framing | Signed chunks with a trailing checksum | 200; the stored body is the decoded payload (no chunk framing). |  |
+| `framing.empty` | framing | Empty object in signed chunks | 200; the stored object is empty. |  |
+| `framing.chunk-size` | framing | Smallest chunk | Chunks of 64 KiB: 200. How small the others may be is a store's own limit, reported and not judged. |  |
+| `framing.part` | framing | Part in signed chunks | 200; the completed object is the decoded payload (no chunk framing). |  |
 | `mpu.min-part-size` | multipart | Minimum part size | 400 EntityTooSmall at CompleteMultipartUpload; a 5 MiB first part completes. |  |
 | `mpu.out-of-order` | multipart | Parts out of order | Parts may be uploaded in any order. A Complete listing parts out of ascending order: 400 InvalidPartOrder. Ascending: 200, the body in part-number order. |  |
 | `mpu.duplicate-complete` | multipart | Complete twice | The retry answers 200 with the same ETag (S3 treats a repeated Complete of a just-completed upload as success); afterwards the upload id is gone (NoSuchUpload). |  |
@@ -59,6 +65,13 @@ catalog by `scripts/gen-probe-docs.py`.
 | `sse-c` | encryption | SSE-C | PUT with the key: 200. GET without it: 400 InvalidRequest; with a wrong key: 403 AccessDenied; with the right key: 200. Over plain HTTP S3 refuses SSE-C altogether (400). New general purpose buckets block SSE-C writes since April 2026 (403 AccessDenied) until PutBucketEncryption allows them. | HTTPS |
 | `express.append` | express | S3 Express append (x-amz-write-offset-bytes) | Directory buckets (S3 Express One Zone): the append succeeds and a wrong offset gives 400 InvalidWriteOffset. General purpose buckets: 501 NotImplemented. |  |
 | `express.rename` | express | S3 Express rename (RenameObject) | Directory buckets (S3 Express One Zone): 200, the source gone and the object at its new key; onto a taken key with If-None-Match: * 412. General purpose buckets: refused, nothing moved. |  |
+| `refuse.credentials` | refusals | Wrong credentials refused | 403 SignatureDoesNotMatch; 403 InvalidAccessKeyId. |  |
+| `refuse.payload-hash` | refusals | Body unlike its signed hash refused | 400 XAmzContentSHA256Mismatch, nothing stored. |  |
+| `refuse.content-md5` | refusals | Wrong Content-MD5 refused | 400 BadDigest; 400 InvalidDigest. Nothing stored. |  |
+| `refuse.chunk-signature` | refusals | Forged chunk refused | 403 SignatureDoesNotMatch, nothing stored. |  |
+| `refuse.trailing-checksum` | refusals | Wrong trailing checksum refused | 400 BadDigest, nothing stored. |  |
+| `refuse.missing` | refusals | What is not there | 404 NoSuchKey; 404 NoSuchBucket; 404 NoSuchUpload. |  |
+| `refuse.arguments` | refusals | Invalid arguments refused | 400 InvalidArgument for both numbers; 400 MalformedXML. |  |
 
 ## The demo store
 
@@ -67,5 +80,16 @@ checked on it holds on S3; `crates/probes/tests/demo-verdicts.txt` keeps it so. 
 as it is plain HTTP and takes SSE-C there (S3 refuses SSE-C over HTTP), so that a program using it can run on it; the
 key is required and checked as on S3. `checksum.crc64nvme.mpu-composite`, `express.append` and `express.rename` are
 unsupported, as on an S3 general purpose bucket; `mpu.get-part` reads parts of uploads in progress only. Beyond
-the probes it checks no signature (only its time), and stores no checksum for an upload sent without one (S3 adds
-a CRC64NVME).
+the probes it knows one key (`AKIADEMODEMODEMO0000`, secret `demo`), takes a request with no signature (its buckets
+are public), and stores no checksum for an upload sent without one (S3 adds a CRC64NVME).
+
+## What a verdict covers
+
+- The reference is AWS's documentation, not an AWS account. A refusal is compared by whether it was one, its status
+  and its error code; the message, which every store words its own way, never is.
+- `framing.chunk-size` says the smallest chunk a store took before the last; it judges 64 KiB alone, what SDKs send.
+- Not tried: a request that says its length twice or in two ways (a gateway others share may take it apart wrongly),
+  and anything of a region, an account or a policy. A probe that needs a bucket of its own, HTTPS, or real time to
+  pass is skipped where the run may not, and the report lists it with why.
+- `crates/probes/tests/live-verdicts.json` holds what Ceph 20.2, Ceph 21.2 and RustFS answered; CI asks them again
+  on every change.

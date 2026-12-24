@@ -11,6 +11,7 @@
 //! `sonde-proxy`'s.
 
 pub mod code;
+pub mod critical;
 pub mod data;
 pub mod data_trial;
 pub mod depth;
@@ -34,6 +35,7 @@ pub mod project;
 pub mod replay;
 pub mod report;
 pub mod request;
+pub mod retried;
 pub mod run;
 pub mod share;
 pub mod signals;
@@ -44,6 +46,7 @@ pub mod tools;
 pub mod trend;
 pub mod trial;
 pub mod trial_plan;
+pub mod tried;
 pub mod typed;
 pub mod view;
 pub mod vitals;

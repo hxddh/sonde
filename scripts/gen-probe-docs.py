@@ -21,8 +21,18 @@ out += ["", "## The demo store", "",
         "as it is plain HTTP and takes SSE-C there (S3 refuses SSE-C over HTTP), so that a program using it can run on it; the",
         "key is required and checked as on S3. `checksum.crc64nvme.mpu-composite`, `express.append` and `express.rename` are",
         "unsupported, as on an S3 general purpose bucket; `mpu.get-part` reads parts of uploads in progress only. Beyond",
-        "the probes it checks no signature (only its time), and stores no checksum for an upload sent without one (S3 adds",
-        "a CRC64NVME)."]
+        "the probes it knows one key (`AKIADEMODEMODEMO0000`, secret `demo`), takes a request with no signature (its buckets",
+        "are public), and stores no checksum for an upload sent without one (S3 adds a CRC64NVME).",
+        "",
+        "## What a verdict covers", "",
+        "- The reference is AWS's documentation, not an AWS account. A refusal is compared by whether it was one, its status",
+        "  and its error code; the message, which every store words its own way, never is.",
+        "- `framing.chunk-size` says the smallest chunk a store took before the last; it judges 64 KiB alone, what SDKs send.",
+        "- Not tried: a request that says its length twice or in two ways (a gateway others share may take it apart wrongly),",
+        "  and anything of a region, an account or a policy. A probe that needs a bucket of its own, HTTPS, or real time to",
+        "  pass is skipped where the run may not, and the report lists it with why.",
+        "- `crates/probes/tests/live-verdicts.json` holds what Ceph 20.2, Ceph 21.2 and RustFS answered; CI asks them again",
+        "  on every change."]
 text = "\n".join(out) + "\n"
 if check:
     with open("docs/probes.md") as f:

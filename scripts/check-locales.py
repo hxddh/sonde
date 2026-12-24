@@ -20,13 +20,27 @@ import json, pathlib, re, subprocess, sys
 
 top = pathlib.Path(__file__).resolve().parent.parent
 root = top / "app" / "locales"
-en = json.loads((root / "en.json").read_text())
-holes = lambda s: sorted(set(re.findall(r"%\{(\w+)\}", s)))
 bad = 0
+
+
+def words(f):
+    """A locale's file: a key written twice would silently be the last one's words (46.0)."""
+    pairs = json.loads(f.read_text(), object_pairs_hook=lambda p: p)
+    said = {}
+    for k, v in pairs:
+        if k in said:
+            print(f"{f.name}: {k} is there twice")
+            globals()["bad"] += 1
+        said[k] = v
+    return said
+
+
+en = words(root / "en.json")
+holes = lambda s: sorted(set(re.findall(r"%\{(\w+)\}", s)))
 for f in sorted(root.glob("*.json")):
     if f.name == "en.json":
         continue
-    other = json.loads(f.read_text())
+    other = words(f)
     for k, v in en.items():
         if k not in other:
             print(f"{f.name}: missing {k}")

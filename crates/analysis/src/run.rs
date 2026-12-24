@@ -2945,9 +2945,11 @@ mod tests {
             .filter(|n| !n.chars().next().is_some_and(char::is_uppercase))
             .collect();
         assert!(headers.len() >= 8, "{headers:?}");
+        // (asked by a replay alone, which reads its run whole)
+        let replayed = ["authorization", "aws-chunked", "x-amz-trailer"];
         for h in headers {
             assert!(
-                read_by_analysis(h) || h == "authorization" || h == "aws-chunked",
+                read_by_analysis(h) || replayed.contains(&h.as_str()),
                 "an analysis reads {h}, a lean reading drops it"
             );
         }
@@ -2956,6 +2958,9 @@ mod tests {
             "content-length",
             "x-amz-checksum-crc32",
             "x-amz-meta-a",
+            // (asked of an upload by a replay alone, which reads its run
+            // whole; its hash tells a body to who can guess it)
+            "x-amz-content-sha256",
         ] {
             assert!(!read_by_analysis(dropped));
         }

@@ -1,0 +1,38 @@
+{
+  "probe": "refuse.trailing-checksum",
+  "vendor": "rustfs",
+  "expect": "pass",
+  "note": "recorded from RustFS 1.1.0",
+  "steps": [
+    {
+      "label": "another-trailer",
+      "status": 400,
+      "code": "BadDigest",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "264"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>BadDigest</Code><Message>The Content-Md5 you specified did not match what we received.</Message><RequestId>c1816290-dee6-47d4-9fe6-ae1f04bee01d</RequestId><HostId>F7421ADA35876326277790D52D3B3635</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "another-trailer-after",
+      "status": 404,
+      "code": null,
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

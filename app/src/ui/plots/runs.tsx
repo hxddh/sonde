@@ -3,11 +3,12 @@
 
 import { computed, signal, token, View, Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { Area, Dot, Grid, Line, Plot, PlotAxis, PlotLabel, Rule, Treemap } from "nsh/base/plot";
+import { Area, Bar, Dot, Grid, Line, Plot, PlotAxis, PlotLabel, Rule, Treemap } from "nsh/base/plot";
 import { change, clock, count, day, duration, factor, hm, percent } from "../../format";
 import { t } from "../../i18n";
-import type { LatencyChange, ProgramHistory, RunChange, Profile, RunPoint } from "../../types";
-import { areasWithRoom, AXIS_LABEL, CROSS_BAND, CROSS_LINE, Chart, ChartTip, DASH, GUTTER, GUTTER_SCALE, HEADROOM, HOVER, INACTIVE, LABEL, Legend, type LegendItem, MOTION, PLOT, TICK_ROOM, TREEMAP, axisName, decades, groupName, log10, rowsHeight, tipValue, BARS, GRID, STRIP, STROKE, TIP, TimeAxis, ValueAxis, runSpan, sinceTick, ROW_FIGURE, Budget, budgetTop, runsOf, inRun } from "./system";
+import type { GitStamp, LatencyChange, ProgramHistory, RunChange, Profile, RunPoint, RunState } from "../../types";
+import { areasWithRoom, AXIS_LABEL, CROSS_BAND, CROSS_LINE, Chart, ChartTip, DASH, GUTTER, GUTTER_SCALE, HEADROOM, HOVER, INACTIVE, LABEL, Legend, type LegendItem, MOTION, PLOT, TICK_ROOM, TREEMAP, axisName, decades, groupName, log10, rowsHeight, tipValue, BARS, GRID, STRIP, STROKE, TIP, TimeAxis, ValueAxis, runSpan, sinceTick, ROW_FIGURE, Budget, budgetTop, runsOf, inRun, FAMILY_FILL, familyOf, STATE_FAMILIES, type StateFamily } from "./system";
+import { stateLegend, stateName } from "./whole";
 import { prefixNames } from "./where";
 import { Figure, textual, SimpleTable, SURFACE, TONE } from "../kit";
 
@@ -426,6 +427,128 @@ export function RunTrend(props: { history: ProgramHistory; measure: Measure | `t
         </Plot>
       </BaseButton>
     </Chart>
+  );
+}
+
+// --- what each run's time went to ---
+
+type Makeup = { path: string; created: string; total: number; commit: string; moved: boolean; retry: number; states: Partial<Record<RunState, number>> } & Record<StateFamily | "track", number>;
+
+/** A commit as it is said beside a run: its first seven, and + where the code was changed past it. */
+export const commitText = (g?: GitStamp | null) => (g ? `${g.commit.slice(0, 7)}${g.dirty ? "+" : ""}` : "");
+
+/** The runs whose time is known from start to exit, each with what it went to and whether its code was at another
+ * commit than the run's before it. */
+export function makeupRows(h: ProgramHistory): Makeup[] {
+  let before: string | null = null;
+  return h.runs.flatMap((r, i) => {
+    if (!r.programMs || !r.states?.length) return [];
+    const of = { around: 0, computing: 0, store: 0, waiting: 0, track: 0 };
+    for (const x of r.states) of[familyOf(x.state)] += x.ms;
+    const commit = commitText(h.commits?.[i]);
+    const moved = before !== null && commit !== "" && commit !== before;
+    if (commit) before = commit;
+    return [{ path: r.path, created: r.created, total: r.programMs, commit, moved, retry: r.retryMs ?? 0, states: Object.fromEntries(r.states.map((x) => [x.state, x.ms])), ...of }];
+  });
+}
+
+/** A commit is said to have changed how long the program takes when it moved its median by this share or more. */
+const MOVED = 0.2;
+
+/** The commit that moved the program's time the most, and what of it moved; where none did, what most of it goes to. */
+export function makeupSaid(rows: Makeup[]): string {
+  if (!rows.length) return "";
+  const parts = [...new Set(rows.flatMap((r) => Object.keys(r.states) as RunState[]))];
+  // the runs in a row at one commit
+  const spells: Makeup[][] = [];
+  for (const r of rows) {
+    if (!spells.length || r.moved) spells.push([]);
+    spells[spells.length - 1].push(r);
+  }
+  const mid = (of: Makeup[], at: (r: Makeup) => number) => {
+    const v = of.map(at).sort((a, b) => a - b);
+    return v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
+  };
+  const steps = spells.slice(1).map((after, i) => ({ after, before: spells[i], a: mid(spells[i], (r) => r.total), b: mid(after, (r) => r.total) }));
+  const most = steps.filter((s) => Math.abs(s.b - s.a) >= MOVED * Math.max(1e-9, Math.min(s.a, s.b))).sort((x, y) => Math.abs(y.b - y.a) - Math.abs(x.b - x.a))[0];
+  if (most) {
+    const by = (k: RunState) => (mid(most.after, (r) => r.states[k] ?? 0) - mid(most.before, (r) => r.states[k] ?? 0)) * Math.sign(most.b - most.a);
+    const what = parts.reduce((m, k) => (by(k) > by(m) ? k : m));
+    return t("makeup.moved", { commit: most.after[0].commit, a: duration(most.a), b: duration(most.b), change: change(most.a, most.b), what: stateName(what) });
+  }
+  const all = rows.reduce((n, r) => n + r.total, 0);
+  const sum = (k: RunState) => rows.reduce((n, r) => n + (r.states[k] ?? 0), 0);
+  const what = parts.reduce((m, k) => (sum(k) > sum(m) ? k : m));
+  return t("makeup.most", { what: stateName(what), pct: percent(sum(what) / Math.max(1e-9, all)) });
+}
+export const makeupLegend = (rows: Makeup[]): LegendItem[] => [
+  ...stateLegend(STATE_FAMILIES.filter((k) => rows.some((r) => r[k] > 0))),
+  ...(rows.some((r) => r.track > 0.01 * r.total) ? [{ label: t("state.unknown"), swatch: "bg-bar-track" }] : []),
+];
+
+/** The commits named over their bars, before they stand on each other. */
+const NAMED = 9;
+
+/** A bar a run, oldest first: its time from start to exit, stacked by what it went to; over the first run of another
+ * commit, that commit. A bar pressed opens its run. */
+export function RunMakeup(props: { rows: Makeup[]; onOpen?: (path: string) => void }) {
+  const rows = () => props.rows;
+  const peak = () => Math.max(1e-9, ...rows().map((r) => r.total));
+  const hovered = signal<number | null>(null);
+  const label = () => makeupSaid(rows());
+  const named = () => {
+    const every = Math.ceil(rows().length / NAMED);
+    let last = -Infinity;
+    return rows().flatMap((r, i) => {
+      if (!r.moved || i - last < every) return [];
+      last = i;
+      return [{ text: r.commit, x: i, y: r.total, align: "center" as const, class: "-translate-y-full pb-1" }];
+    });
+  };
+  const tip = () => {
+    const r = hovered() === null ? null : rows()[hovered()!];
+    if (!r) return null;
+    const lines = [...STATE_FAMILIES, "track" as const].filter((k) => r[k] >= 0.005 * r.total).map((k) => `${t(k === "track" ? "state.unknown" : `family.${k}`)}: ${duration(r[k])} · ${percent(r[k] / r.total)}`);
+    return { title: `${when(r.created, rows()[rows().length - 1].created)} · ${duration(r.total)}`, lines: [...lines, ...(r.retry > 0 ? [t("makeup.retry", { t: duration(r.retry) })] : []), ...(r.commit ? [t(r.moved ? "makeup.newCommit" : "makeup.commit", { commit: r.commit })] : [])] };
+  };
+  return (
+    <If when={!textual()} else={<SimpleTable columns={[t("column.time"), t("makeup.total"), ...STATE_FAMILIES.map((k) => t(`family.${k}`)), t("makeup.commitColumn")]} end={[1, 2, 3, 4, 5]} rows={rows().map((r) => [day(r.created), duration(r.total), ...STATE_FAMILIES.map((k) => duration(r[k])), r.commit || "—"])} />}>
+      <BaseButton
+        testID="makeup-press"
+        accessibilityLabel={label()}
+        disabled={!props.onOpen}
+        onPress={() => {
+          const r = rows()[hovered() ?? rows().length - 1];
+          if (r) props.onOpen?.(r.path);
+        }}
+      >
+        <Plot
+          testID="makeup"
+          data={rows()}
+          xScale={{ type: "band", ...BARS.slices }}
+          yScale={{ type: "linear", domain: [0, peak() * HEADROOM.plot] }}
+          accessibilityLabel={label()}
+          accessibilityValue={tipValue(tip())}
+          appearGeneration={1}
+          motion={MOTION}
+          crossLineClass={CROSS_BAND}
+          tooltipPlacement="pointer"
+          tooltipOffset={10}
+          tooltipContent={<ChartTip tip={tip()} />}
+          onHoverChange={({ index }) => hovered.set(index)}
+          class={`${TICK_ROOM} ${GUTTER_SCALE} ${PLOT}`}
+        >
+          <Bar value="around" stack="t" class={FAMILY_FILL.around} inactiveOpacity={INACTIVE} />
+          <Bar value="computing" stack="t" class={FAMILY_FILL.computing} inactiveOpacity={INACTIVE} />
+          <Bar value="store" stack="t" class={FAMILY_FILL.store} inactiveOpacity={INACTIVE} />
+          <Bar value="waiting" stack="t" class={FAMILY_FILL.waiting} inactiveOpacity={INACTIVE} />
+          <Bar value="track" stack="t" class={FAMILY_FILL.track} inactiveOpacity={INACTIVE} />
+          <PlotLabel class={`font-mono ${LABEL.figure}`} texts={named()} />
+          <ValueAxis outside peak={peak()} say={duration} />
+          <PlotAxis tickValues={rows().length > 1 ? [0, rows().length - 1] : [0]} format={(i) => when(rows()[i]?.created, rows()[i === 0 ? rows().length - 1 : 0]?.created)} labelClass={LABEL.bucket} />
+        </Plot>
+      </BaseButton>
+    </If>
   );
 }
 

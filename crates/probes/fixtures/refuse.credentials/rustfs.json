@@ -1,0 +1,59 @@
+{
+  "probe": "refuse.credentials",
+  "vendor": "rustfs",
+  "expect": "pass",
+  "note": "recorded from RustFS 1.1.0",
+  "steps": [
+    {
+      "label": "put",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "etag",
+          "\"9dd4e461268c8034f5c8564e155c67a6\""
+        ],
+        [
+          "content-length",
+          "0"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "wrong-secret",
+      "status": 403,
+      "code": "SignatureDoesNotMatch",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "429"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>SignatureDoesNotMatch</Code><Message>The request signature we calculated does not match the signature you provided. Check your AWS secret access key and signing method. For more information, see REST Authentication and SOAP Authentication for details.</Message><RequestId>7f4b4345-8c86-4489-9ff4-547aa0c4d278</RequestId><HostId>C8142EAD6BE97DA4B25D119846995ACB</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "unknown-key",
+      "status": 403,
+      "code": "InvalidAccessKeyId",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "273"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>InvalidAccessKeyId</Code><Message>The Access Key Id you provided does not exist in our records.</Message><RequestId>879a1d5f-7842-41b4-8612-b1f068da52be</RequestId><HostId>5032791BD30CA36BB8BBB4B8023C8C33</HostId></Error>",
+      "recordId": null
+    }
+  ]
+}

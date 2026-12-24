@@ -301,6 +301,8 @@ impl Redactor {
             | "x-sonde-fault"
             | "x-sonde-store-status"
             | "x-sonde-cut-at"
+            | "x-sonde-chunk"
+            | "x-sonde-sent"
             | "x-sonde-note" => value.to_string(),
             _ if n.starts_with("x-sonde-") => self.token(value),
             _ => value.to_string(),

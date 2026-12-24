@@ -72,12 +72,16 @@ pub(super) enum By {
     Requests(Dimension),
     Path,
     State,
+    Critical,
+    Retry,
 }
 
 fn by_arg(text: &str) -> Result<By, String> {
     match text {
         "path" => return Ok(By::Path),
         "state" => return Ok(By::State),
+        "critical" => return Ok(By::Critical),
+        "retry" => return Ok(By::Retry),
         _ => {}
     }
     Dimension::parse(text)
@@ -85,7 +89,7 @@ fn by_arg(text: &str) -> Result<By, String> {
         .map(By::Requests)
         .ok_or_else(|| {
             let mut all: Vec<&str> = BY.iter().map(|d| d.name()).collect();
-            all.extend(["path", "state"]);
+            all.extend(["path", "state", "critical", "retry"]);
             format!("{text:?} is not one of {}", all.join(", "))
         })
 }
@@ -296,7 +300,7 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
         &mut analysis.observations,
         &super::check::expect_of(&run.header),
     );
-    if let Some(by @ (By::Path | By::State)) = a.by {
+    if let Some(by) = a.by.filter(|b| !matches!(b, By::Requests(_))) {
         return super::whole::print(&analysis, &run.header, &file, by, a.format);
     }
     if let Some(By::Requests(by)) = a.by {
@@ -446,12 +450,21 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             field(&mut w, "limit", limit)?;
             // its operations by what they are and how each grows, its own
             // time, the run at a store's distance (44.0), its whole time by
-            // state and its ways (45.0); the points, the timeline and the
-            // whole's strips with --all
+            // state and its ways (45.0), what decided how long it took and
+            // what its retries cost (46.0); the points, the timeline, the
+            // strips and each call's attempts with --all
             let mut why = json!(analysis.why);
             if !a.all {
                 if let Some(m) = why.as_object_mut() {
                     m.remove("timeline");
+                    for (part, drawn) in [
+                        ("critical", &["strip", "fromMs", "sliceMs"][..]),
+                        ("retries", &["chains", "more"]),
+                    ] {
+                        if let Some(x) = m.get_mut(part).and_then(Value::as_object_mut) {
+                            x.retain(|k, _| !drawn.contains(&k.as_str()));
+                        }
+                    }
                     if let Some(p) = &analysis.why.paths {
                         m.insert("paths".into(), json!(p.clone().heaviest(MOST_NODES)));
                     }

@@ -1,0 +1,24 @@
+{
+  "probe": "refuse.trailing-checksum",
+  "vendor": "ceph-rgw",
+  "expect": "fail",
+  "note": "as Ceph 20.2.6 answered: the wrong checksum taken, the object stored",
+  "steps": [
+    {
+      "label": "another-trailer",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "another-trailer-after",
+      "status": 200,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

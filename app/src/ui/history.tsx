@@ -16,7 +16,8 @@ import { copy, offerCommands, report, runsChanged, runsTick } from "../store";
 import type { CodeChange, GitStamp, HeldBy, ProgramHistory, RunPoint, TomlPlan, Trend, Trial } from "../types";
 import { Icon } from "./icon";
 import { ModalBody, Actions, Await, Badge, Button, Card, Choice, CONTROL, Disclosure, Empty, ICON, ListRow, Modal, Muted, Notice, PageHeader, POPUP, POPUP_MOTION, Prose, Section, SimpleTable, Title, textual, SIZES, TEXT, WIDTH } from "./kit";
-import { cost, RunTrend } from "./plots";
+import { Chart, commitText, cost, makeupLegend, makeupRows, makeupSaid, RunMakeup, RunTrend } from "./plots";
+import { StoreCoverage } from "./coverage";
 import { capital, programOf, scrubCommand } from "./runview";
 import { Comparison } from "./compare";
 import { runName } from "./manage";
@@ -352,7 +353,6 @@ function Verdicts(props: { h: ProgramHistory; path: string }) {
   );
 }
 
-const commitText = (g?: GitStamp | null) => (g ? `${g.commit.slice(0, 7)}${g.dirty ? "+" : ""}` : "");
 
 /** Where the program went past its baseline: the run, its commit, the last
  * within; and the code that changed between them, a press away. */
@@ -392,6 +392,7 @@ function workTrends(h: ProgramHistory): { trend: Trend; history: ProgramHistory;
     .map((trend) => {
       const of = (r: RunPoint): number | null => {
         if (trend.figure === "own") return r.ownMs ?? null;
+        if (trend.figure === "total") return r.programMs ?? null;
         if (trend.figure === "again") return r.operations?.length ? ((r.againRequests ?? 0) * 100) / Math.max(1, r.requests) : null;
         const o = r.operations?.find((k) => k.kind === trend.kind && k.on === trend.on);
         return o ? (trend.figure === "count" ? o.count : o.medianRequests) : null;
@@ -404,7 +405,7 @@ function workTrends(h: ProgramHistory): { trend: Trend; history: ProgramHistory;
 
 /** What a trend's figure is, as a title: "Requests for 1 commit to demo/orders". */
 const trendOf = (x: Trend) => capital(say(x.phrases.slice(0, -1), x.text));
-const trendValue = (x: Trend) => (v: number) => (x.figure === "own" ? duration(v) : x.figure === "again" ? `${Math.round(v)}%` : count(Math.round(v)));
+const trendValue = (x: Trend) => (v: number) => (x.figure === "own" || x.figure === "total" ? duration(v) : x.figure === "again" ? `${Math.round(v)}%` : count(Math.round(v)));
 
 /** What the program does worse than it did, each with the run it began at: one line a figure, a press opens that run. */
 function WorseRows(props: { h: ProgramHistory; onOpen?: (path: string) => void }) {
@@ -567,6 +568,16 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
       }
     },
   );
+  const coverage = resource(
+    () => [props.path, runsTick()] as const,
+    async ([p]) => {
+      try {
+        return await api.runs.coverage(p);
+      } catch {
+        return null;
+      }
+    },
+  );
   const holding = signal(false);
   const toggle = () => {
     try {
@@ -700,6 +711,8 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
           </Section>
         )}
       </If>
+      {/* where else it runs as it is: each store it was replayed on, by what it relies on */}
+      <If when={coverage()}>{(c) => <StoreCoverage coverage={c()} program={programOf(history()?.program) ?? history()?.program ?? ""} onOpen={props.onOpen} />}</If>
       {/* the program over its runs: a trend where there are three or more to draw */}
       <If when={history() && history()!.runs.length >= TREND_LEAST ? history() : null}>
         {(x) => (
@@ -710,6 +723,14 @@ export function HistoryPane(props: { path: string; onOpen?: (path: string) => vo
                 else={<SimpleTable columns={[t("column.time"), t("figure.requests"), t("profile.waiting"), t("profile.cost")]} rows={shown(x()).runs.map((r) => [date(r.created), n(r.requests), duration(r.waitingMs), cost(r.cost, r.currency)])} />}
               >
                 <View class="flex-row flex-wrap gap-3">
+                  {/* every run's time whole, by what it went to, and the commit that moved it */}
+                  <If when={makeupRows(shown(x())).length >= TREND_LEAST ? makeupRows(shown(x())) : null}>
+                    {(rows) => (
+                      <Chart testID="history-makeup" class="w-full" title={t("makeup.title")} text={makeupSaid(rows())} how={t("makeup.hint")} legend={makeupLegend(rows())}>
+                        <RunMakeup rows={rows()} onOpen={props.onOpen} />
+                      </Chart>
+                    )}
+                  </If>
                   {/* what one operation takes, before the run's totals: those move with how much work it was given */}
                   <Each of={workTrends(shown(x()))} key={(w) => trendOf(w.trend)}>
                     {(w, i) => <RunTrend history={w().history} measure={`trend-${i()}`} of={w().of} title={trendOf(w().trend)} format={trendValue(w().trend)} onOpen={props.onOpen} />}

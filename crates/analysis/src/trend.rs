@@ -42,14 +42,26 @@ pub fn operations(kinds: &[Kind]) -> Vec<OperationPoint> {
         .collect()
 }
 
+/// What a run's figures keep of what its time went to.
+pub fn states(whole: Option<&crate::whole::Whole>) -> Vec<crate::program::StatePoint> {
+    let parts = whole.into_iter().flat_map(|w| &w.parts);
+    parts
+        .map(|p| crate::program::StatePoint {
+            state: p.state.name().into(),
+            ms: p.ms,
+        })
+        .collect()
+}
+
 /// One figure of a program over its runs.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Trend {
     /// `operation` (the requests of one), `count` (how many a run made, of
     /// calls that are one request each: more work, or more than it takes), `own` (ms the program computed or
-    /// waited with no request in flight) or `again` (the share of requests
-    /// that read what the run had read before, in %).
+    /// waited with no request in flight), `again` (the share of requests
+    /// that read what the run had read before, in %) or `total` (ms, the
+    /// program from its start to its exit).
     pub figure: &'static str,
     /// Of `operation` and `count`: which.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,7 +93,7 @@ pub struct Worse {
 fn least(figure: &str) -> (f64, f64) {
     match figure {
         // (a program's own time moves with the machine it ran on)
-        "own" => (1.5, 100.0),
+        "own" | "total" => (1.5, 100.0),
         "again" => (1.2, 10.0),
         _ => (1.2, 2.0),
     }
@@ -124,12 +136,13 @@ fn worse(figure: &str, values: &[Option<f64>]) -> Option<Worse> {
     // (a step a run too small to be one: read as an operation's own growth is)
     let whole: Vec<usize> = known.iter().map(|x| x.1.round() as usize).collect();
     let from = known[0].1;
-    (figure != "own" && past(from, to) && crate::why::growth(&whole).is_some()).then_some(Worse {
-        run: known[0].0,
-        from,
-        to,
-        steadily: true,
-    })
+    (!matches!(figure, "own" | "total") && past(from, to) && crate::why::growth(&whole).is_some())
+        .then_some(Worse {
+            run: known[0].0,
+            from,
+            to,
+            steadily: true,
+        })
 }
 
 /// The figures of a program's runs (oldest first) that say how it does its
@@ -172,6 +185,7 @@ pub fn trends(runs: &[RunPoint]) -> Vec<Trend> {
             add("count", Some(o), of(|x| x.count));
         }
     }
+    add("total", None, runs.iter().map(|r| r.program_ms).collect());
     add("own", None, runs.iter().map(|r| r.own_ms).collect());
     if runs.iter().any(|r| r.again_requests > 0) {
         let share = |r: &RunPoint| {
@@ -187,7 +201,7 @@ pub fn trends(runs: &[RunPoint]) -> Vec<Trend> {
 
 fn value(figure: &str, v: f64) -> String {
     match figure {
-        "own" => sonde_fmt::duration(v),
+        "own" | "total" => sonde_fmt::duration(v),
         "again" => format!("{v:.0}%"),
         _ => sonde_fmt::count(v as u64),
     }
@@ -206,6 +220,7 @@ fn said(
         )],
         Some(o) => crate::why::one_of(&o.kind, &o.on),
         None if figure == "own" => vec![p("trend.own", &[])],
+        None if figure == "total" => vec![p("trend.total", &[])],
         None => vec![p("trend.again", &[])],
     };
     let now = values.iter().flatten().next_back().copied().unwrap_or(0.0);

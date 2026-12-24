@@ -1,0 +1,54 @@
+{
+  "probe": "framing.unsigned",
+  "vendor": "ceph-rgw",
+  "expect": "pass",
+  "note": "recorded from Ceph 21.2.1",
+  "steps": [
+    {
+      "label": "put",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "0"
+        ],
+        [
+          "etag",
+          "\"b142f93d34c342252b75f87c3e9b1a2d\""
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "put-get",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "66536"
+        ],
+        [
+          "etag",
+          "\"b142f93d34c342252b75f87c3e9b1a2d\""
+        ],
+        [
+          "content-type",
+          "binary/octet-stream"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "put-stored",
+      "status": null,
+      "code": null,
+      "headers": [],
+      "body": "same",
+      "recordId": null
+    }
+  ]
+}

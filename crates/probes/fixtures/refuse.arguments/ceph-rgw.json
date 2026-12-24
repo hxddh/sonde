@@ -1,0 +1,72 @@
+{
+  "probe": "refuse.arguments",
+  "vendor": "ceph-rgw",
+  "expect": "differs",
+  "note": "recorded from Ceph 21.2.1",
+  "steps": [
+    {
+      "label": "max-keys",
+      "status": 400,
+      "code": "InvalidArgument",
+      "headers": [
+        [
+          "content-length",
+          "255"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidArgument</Code><Message></Message><BucketName>sonde-it-probe-93949f6b</BucketName><RequestId>tx00000acdfaf5e6f68cb54-006b2ccfd8-4116-default</RequestId><HostId>4116-default-default</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "create",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "318"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><InitiateMultipartUploadResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Bucket>sonde-it-probe-93949f6b</Bucket><Key>sonde-probe/20261224T075424Z-a39bd4/refuse.arguments/part-number</Key><UploadId>2~MyPmZNxaMjdTzvaUeF_rle6QlxNq_Fg</UploadId></InitiateMultipartUploadResult>",
+      "recordId": null
+    },
+    {
+      "label": "part-number",
+      "status": 400,
+      "code": "InvalidArgument",
+      "headers": [
+        [
+          "content-length",
+          "255"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidArgument</Code><Message></Message><BucketName>sonde-it-probe-93949f6b</BucketName><RequestId>tx000007c04b347411b309f-006b2ccfd8-4116-default</RequestId><HostId>4116-default-default</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "malformed-xml",
+      "status": 400,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "0"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

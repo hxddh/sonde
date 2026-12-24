@@ -231,7 +231,24 @@ async fn an_aws_chunked_payload_is_as_long_as_it_said_or_no_object_is_made() {
             .await;
             assert!(answer.starts_with("HTTP/1.1 200"), "{key}: {answer}");
             assert!(store.keys("data").contains(&key), "{key}");
-            assert_eq!(record_of(&log, &key).await.request_bytes, Some(said as u64));
+            let r = record_of(&log, &key).await;
+            assert_eq!(r.request_bytes, Some(said as u64));
+            // how it was framed, and how the store had it where sonde could
+            // not send it so
+            let own = |n: &str| {
+                let of = |h: &&reqlog::Header| h.name.eq_ignore_ascii_case(n);
+                r.request_headers()
+                    .iter()
+                    .find(of)
+                    .map(|h| h.value.to_string())
+            };
+            assert_eq!(own(reqlog::CHUNK_HEADER).as_deref(), Some("65536"), "{key}");
+            let went = match kind {
+                "signed" => Some("UNSIGNED-PAYLOAD"),
+                "trailed" => Some(UNSIGNED_TRAILER),
+                _ => None,
+            };
+            assert_eq!(own(reqlog::SENT_HEADER).as_deref(), went, "{key}");
 
             for (how, sent, code) in [
                 ("fewer", said - 5, "IncompleteBody"),

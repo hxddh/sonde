@@ -1,0 +1,76 @@
+{
+  "probe": "refuse.arguments",
+  "vendor": "rustfs",
+  "expect": "pass",
+  "note": "recorded from RustFS 1.1.0",
+  "steps": [
+    {
+      "label": "max-keys",
+      "status": 400,
+      "code": "InvalidArgument",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "288"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>InvalidArgument</Code><Message>the request carries a value this member cannot hold</Message><Resource>MaxKeys</Resource><RequestId>d0ac4f98-b91c-44e3-b6f5-47b8260fb173</RequestId><HostId>1C2C55DCA492C32854B9DA86C26622FF</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "create",
+      "status": 200,
+      "code": null,
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "409"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><InitiateMultipartUploadResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Bucket>sonde-it-probe-b7eb5c05</Bucket><Key>sonde-probe/20261224T075504Z-fe142e/refuse.arguments/part-number</Key><UploadId>NDgzMzU2ZDEtMjdjZC00YmEyLTgyZWEtMGY0N2UxYzJiZjdhLmM3ZWE2YTE4LTlmN2ItNDdhNi1iZTlhLTk3NjllYzE0ZGY2YngxNzk4MDk4OTI1MzgwODY1ODg3</UploadId></InitiateMultipartUploadResult>",
+      "recordId": null
+    },
+    {
+      "label": "part-number",
+      "status": 400,
+      "code": "InvalidArgument",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "291"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>InvalidArgument</Code><Message>the request carries a value this member cannot hold</Message><Resource>PartNumber</Resource><RequestId>8353fcac-73c9-4e6e-8912-a4e90fe18037</RequestId><HostId>41D5638A9AEBD1BDDB4CEFDEB35AF6F4</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "malformed-xml",
+      "status": 400,
+      "code": "MalformedXML",
+      "headers": [
+        [
+          "content-type",
+          "application/xml"
+        ],
+        [
+          "content-length",
+          "260"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>MalformedXML</Code><Message>the request body is not the XML this operation accepts</Message><RequestId>8ab9afa1-502d-4bfc-9663-acfc0163fa6f</RequestId><HostId>69A8871BC71908B76B917CCB2BA2FABB</HostId></Error>",
+      "recordId": null
+    }
+  ]
+}

@@ -41,6 +41,9 @@ pub struct Entry {
     /// (`probes::relies::Relied`, each).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relies: Option<Value>,
+    /// A replay's: what of the run it tried ([`crate::tried::Tried`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tried: Option<Value>,
     /// How long the program took run once more to confirm what its time
     /// said ([`crate::fixloop::on_time_alone`]), in ms, as runs are compared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +86,7 @@ pub enum Change {
     Title(Option<String>),
     /// A replay's reliances and their verdicts.
     Relies(Value),
+    Tried(Value),
     /// The time of the run made again to confirm this one's.
     Again(f64),
     /// The run is gone: nothing of it is kept.
@@ -162,6 +166,7 @@ fn apply(index: &mut Index, name: &str, change: Change) {
         Change::NoTrials => e.trials = None,
         Change::Title(t) => e.title = t.filter(|t| !t.trim().is_empty()),
         Change::Relies(v) => e.relies = Some(v),
+        Change::Tried(v) => e.tried = Some(v),
         Change::Again(ms) => e.again_ms = Some(ms),
         _ => {}
     }
@@ -576,6 +581,9 @@ fn lines_of(index: &Index) -> Vec<(&str, Change)> {
         if let Some(v) = &e.relies {
             out.push((name, Change::Relies(v.clone())));
         }
+        if let Some(v) = &e.tried {
+            out.push((name, Change::Tried(v.clone())));
+        }
     }
     let f = &index.folder;
     let some = |v: &Value| Some(v.clone());
@@ -630,6 +638,7 @@ fn kept(index: &Index) -> usize {
                 + usize::from(e.exit.is_some())
                 + usize::from(e.title.is_some())
                 + usize::from(e.relies.is_some())
+                + usize::from(e.tried.is_some())
         })
         .sum::<usize>()
         + f.baselines.len()

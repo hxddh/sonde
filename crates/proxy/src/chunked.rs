@@ -17,6 +17,8 @@ pub fn is_signed_streaming(content_sha256: &str) -> bool {
 pub struct Decoded {
     pub payload: Vec<u8>,
     pub trailers: Vec<(String, String)>,
+    /// [`Decoder::chunk`].
+    pub chunk: Option<usize>,
 }
 
 /// Decodes an `aws-chunked` body held whole.
@@ -27,6 +29,7 @@ pub fn decode(body: &[u8]) -> Result<Decoded, String> {
     d.finish()?;
     Ok(Decoded {
         payload,
+        chunk: d.chunk(),
         trailers: d.trailers,
     })
 }
@@ -44,6 +47,10 @@ pub struct Decoder {
     /// The trailing headers (lower-case, without the trailer signature),
     /// once the body has ended.
     pub trailers: Vec<(String, String)>,
+    /// The payload its first chunk said it holds.
+    first: Option<usize>,
+    /// Whether another came after it.
+    more: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -177,11 +184,19 @@ impl Decoder {
                     self.state = if size == 0 {
                         State::Trailers
                     } else {
+                        self.more = self.first.is_some();
+                        self.first.get_or_insert(size);
                         State::Data(size)
                     };
                 }
             }
         }
+    }
+
+    /// The payload each of its chunks holds (the last is as short as it
+    /// comes out): what its client frames by. 0: all of it was one chunk.
+    pub fn chunk(&self) -> Option<usize> {
+        self.first.map(|n| if self.more { n } else { 0 })
     }
 
     /// Whether the body ended where it should: its last chunk read, and

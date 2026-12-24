@@ -1,0 +1,24 @@
+{
+  "probe": "refuse.chunk-signature",
+  "vendor": "aws",
+  "expect": "pass",
+  "note": "written from AWS's documented error responses",
+  "steps": [
+    {
+      "label": "forged-chunk",
+      "status": 403,
+      "code": "SignatureDoesNotMatch",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "forged-chunk-after",
+      "status": 404,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

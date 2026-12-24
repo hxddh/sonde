@@ -1,0 +1,24 @@
+{
+  "probe": "refuse.trailing-checksum",
+  "vendor": "aws",
+  "expect": "pass",
+  "note": "written from AWS's documented error responses",
+  "steps": [
+    {
+      "label": "another-trailer",
+      "status": 400,
+      "code": "BadDigest",
+      "headers": [],
+      "body": "",
+      "recordId": null
+    },
+    {
+      "label": "another-trailer-after",
+      "status": 404,
+      "code": null,
+      "headers": [],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

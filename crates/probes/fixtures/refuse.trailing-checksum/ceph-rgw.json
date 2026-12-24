@@ -1,0 +1,42 @@
+{
+  "probe": "refuse.trailing-checksum",
+  "vendor": "ceph-rgw",
+  "expect": "pass",
+  "note": "recorded from Ceph 21.2.1",
+  "steps": [
+    {
+      "label": "another-trailer",
+      "status": 400,
+      "code": "BadDigest",
+      "headers": [
+        [
+          "content-length",
+          "249"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>BadDigest</Code><Message></Message><BucketName>sonde-it-probe-93949f6b</BucketName><RequestId>tx000002990fffe36e9a75a-006b2ccfd7-4116-default</RequestId><HostId>4116-default-default</HostId></Error>",
+      "recordId": null
+    },
+    {
+      "label": "another-trailer-after",
+      "status": 404,
+      "code": null,
+      "headers": [
+        [
+          "content-length",
+          "249"
+        ],
+        [
+          "content-type",
+          "application/xml"
+        ]
+      ],
+      "body": "",
+      "recordId": null
+    }
+  ]
+}

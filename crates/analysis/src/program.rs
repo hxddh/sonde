@@ -1070,6 +1070,22 @@ pub struct RunPoint {
     pub own_ms: Option<f64>,
     #[serde(default, skip_serializing_if = "is_none_again")]
     pub again_requests: usize,
+    /// From its program's start to its exit, and what that went to: its
+    /// parts add up to it (46.0; none where sonde did not run it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<StatePoint>,
+    /// The time its retries cost it ([`crate::retried`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_ms: Option<f64>,
+}
+
+/// The time a run spent in one state ([`crate::whole::State`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatePoint {
+    pub state: String,
+    pub ms: f64,
 }
 
 fn is_none_again(n: &usize) -> bool {

@@ -400,6 +400,22 @@ async fn probe(s: &Arc<Sonde>, ep: &str, bucket: &str, format: Format) -> anyhow
                 run.results.len(),
                 counts.join(", ")
             );
+            // what these verdicts say nothing of, each with why
+            let mut untried: Vec<(&str, Vec<&str>)> = Vec::new();
+            for r in &run.results {
+                if matches!(r.verdict, Verdict::Error | Verdict::Skipped) {
+                    match untried.iter_mut().find(|(why, _)| *why == r.summary) {
+                        Some((_, ids)) => ids.push(&r.id),
+                        None => untried.push((&r.summary, vec![&r.id])),
+                    }
+                }
+            }
+            if !untried.is_empty() {
+                println!("not tried, so nothing is said of:");
+                for (why, ids) in untried {
+                    println!("  {}: {why}", ids.join(", "));
+                }
+            }
             // what a failed guarantee means for a program: its own traffic, replayed
             if run.count(Verdict::Fail) + run.count(Verdict::Differs) > 0 {
                 println!(
