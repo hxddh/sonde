@@ -2156,9 +2156,11 @@
  "expected.step": "步骤",
  "expected.time": "时间",
  "expected.now": "现在",
+ "expected.before": "之前",
  "expected.then": "预期",
  "expected.measured": "实测",
  "expected.range": "%{a} 至 %{b}",
  "expected.said": "现在 %{a}，预期 %{b}",
+ "expected.saidBefore": "之前 %{a}，预期 %{b}",
  "expected.got": "实测 %{t}"
 }

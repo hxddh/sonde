@@ -217,7 +217,8 @@ const pathsLegend = (nodes: PathNode[]): LegendItem[] => [
 
 /** The steps drawn of two runs; the rest are one. */
 const STEPS = 7;
-export const stepName = (s: RunStep) => upper(say(s.phrases, s.text));
+/** (an operation's name may open on a bucket's, which is as it is) */
+export const stepName = (s: RunStep) => (s.on !== undefined ? say(s.phrases, s.text) : upper(say(s.phrases, s.text)));
 const movedBy = (ms: number) => `${ms < 0 ? "−" : "+"}${duration(Math.abs(ms))}`;
 export const movedSteps = (steps: RunStep[] | undefined) => (steps ?? []).filter((s) => s.moved !== "same");
 
@@ -338,7 +339,7 @@ export function expectedRows(ms: number, saves: { name: string; ms: number; low?
   const part = sum > most && sum > 0 ? most / sum : 1;
   const real = saves.filter((s) => s.ms > 0).map((s) => ({ ...s, ms: s.ms * part }));
   if (!(ms > 0) || !real.length) return [];
-  const out: ExpectedRow[] = [{ name: t("expected.now"), from: 0, to: ms, kind: "run", figure: duration(ms) }];
+  const out: ExpectedRow[] = [{ name: t(measured != null ? "expected.before" : "expected.now"), from: 0, to: ms, kind: "run", figure: duration(ms) }];
   let [at, low, high] = [ms, 0, 0];
   for (const s of real) {
     const next = Math.max(0, at - s.ms);
@@ -359,13 +360,14 @@ export function expectedSaid(rows: ExpectedRow[]): string {
   const then = rows.find((r) => r.kind === "expected");
   const got = rows.find((r) => r.kind === "measured");
   if (!now || !then) return "";
-  return [t("expected.said", { a: now.figure, b: then.figure }), got ? t("expected.got", { t: got.figure }) : ""].filter(Boolean).join(" · ");
+  return [t(got ? "expected.saidBefore" : "expected.said", { a: now.figure, b: then.figure }), got ? t("expected.got", { t: got.figure }) : ""].filter(Boolean).join(" · ");
 }
 
 /** The run as it is, what each change would take off it, and the run expected with them all, its modelled range a
  * whisker; once it is run again, what it really took under it. A change pressed opens its finding. */
 export function Expected(props: { rows: ExpectedRow[]; onOpen?: (index: number) => void }) {
-  const tone = (r: ExpectedRow) => ({ run: "around", saves: "store", expected: "computing", measured: "busy" })[r.kind];
+  // (a run that was, in one grey; what the changes take off it, and the run with them, in one blue)
+  const tone = (r: ExpectedRow) => ({ run: "around", saves: "store", expected: "own", measured: "around" })[r.kind];
   const top = () => Math.max(1e-9, ...props.rows.map((r) => r.to)) * 1.45;
   const hovered = signal<number | null>(null);
   const tip = () => {

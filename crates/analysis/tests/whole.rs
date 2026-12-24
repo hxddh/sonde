@@ -103,3 +103,37 @@ fn two_runs_are_held_against_each_other_step_by_step() {
     // what moved the most is first
     assert!(c.steps.windows(2).all(|w| w[0].ms.abs() >= w[1].ms.abs()));
 }
+
+#[test]
+fn a_saving_counts_the_programs_work_beside_the_requests_and_is_no_more_than_the_run() {
+    let s = recorded();
+    let a = Analysis::of(&s, &RequestPrices::default());
+    let d = &a.diagnoses[0];
+    assert!(d.work_ms > 100.0, "{}", d.work_ms);
+    let saved: f64 = a.diagnoses.iter().map(|d| d.saves_ms).sum();
+    let wall = s.header.program_ms.unwrap();
+    assert!(d.saves_ms > d.work_ms && saved < wall, "{saved}");
+    // each request's work is one diagnosis's, and the whole plan's has it too
+    let work: f64 = a.diagnoses.iter().map(|d| d.work_ms).sum();
+    let all = a.what_if.expect("with the changes");
+    assert!((all.work_ms - work).abs() < 0.2, "{} {work}", all.work_ms);
+}
+
+#[test]
+fn a_run_with_requests_at_once_is_said_two_ways_on_a_farther_store() {
+    let mut s = recorded();
+    for r in &mut s.records {
+        r.latency_ms /= 8.0;
+        if let Some(first) = r.first_byte_ms.get() {
+            r.first_byte_ms = Some(first / 8.0).into();
+        }
+    }
+    let a = Analysis::of(&s, &RequestPrices::default());
+    let far = a.why.at_store.expect("a near store's run, farther");
+    // one after another but for the pool's 45, three at once: as its chains
+    // go, each of the first 140 waits its 25 ms
+    assert!(far.wall_ms > 140.0 * 25.0, "{}", far.wall_ms);
+    if let Some(least) = far.least_ms {
+        assert!(least < far.wall_ms * 0.85 && least >= s.header.program_ms.unwrap());
+    }
+}

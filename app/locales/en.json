@@ -2156,9 +2156,11 @@
  "expected.step": "Step",
  "expected.time": "Time",
  "expected.now": "The run now",
+ "expected.before": "The run before",
  "expected.then": "Expected",
  "expected.measured": "Measured",
  "expected.range": "%{a} to %{b}",
  "expected.said": "%{a} now, %{b} expected",
+ "expected.saidBefore": "%{a} before, %{b} expected",
  "expected.got": "%{t} measured"
 }

@@ -334,7 +334,12 @@ constants): every constant a chart is drawn with is exported from `system.tsx` a
   to read it is the frame's `how`: the title opens it (`HowTitle`), in a popover a press, Return or a tap opens; no
   mark stands beside the title. A title is a short question (two lines at most), its unit said in the sentence or on
   the axis, so cards abreast stand level.
-- **One reading order** on the Time pane: four groups, **Traffic, Latency, Errors, Where** (each a section under a
+- **Five charts first** (45.0), in the order one asks: where the time went, the run over time, what sent the requests, which
+  step moved, what the changes would save. They are the pane's first group, **The run**; every other chart is under them. **One pick**
+  (a state, a function, a process, a problem) is all of theirs: what is not its goes quiet, in each.
+- **A state has one colour** in every chart (`familyOf`, `FAMILY_SWATCH`): the store `chart-1`, computing `chart-2`, waiting for anything
+  else `chart-4`, starting, loading and exiting `state-around`; what is not known is the bare track. lint-palette holds the four apart.
+- **One reading order** on the Time pane: five groups, **The run, Traffic, Latency, Errors, Where** (each a section under a
   hairline and its name; each chart says its question), every chart
   shown (none behind "more"); Latency opens with the table by kind of request. Two abreast where there is room, a last
   one alone takes the row. **A chart shows what the run has**, and returns as soon as it has it: under twenty requests

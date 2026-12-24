@@ -71,7 +71,8 @@ Budgets (`crates/analysis/tests/budgets.rs`): CI runs each test optimised in a p
 its peak memory (what is measured and about an eighth more), which moves by a few percent from run to run. Time
 moves with a shared runner: it is said in the job's summary and fails only past several times what it takes.
 
-44.0's timeline and operations are worked out of the same million: on one machine, 386 MiB and 20.8 s under 43.0, 391 MiB
+45.0 lets the replay's order go before the run's whole time is reckoned: 393 MiB, the hooks' 0.1 ms a request more in Node.js (V8's
+profile), none in Python. 44.0's timeline and operations are worked out of the same million: on one machine, 386 MiB and 20.8 s under 43.0, 391 MiB
 and 19.1 s under 44.0 (that machine takes twice the times below). They hold nothing a request long but its answer's time,
 and are worked out once the run held again for its savings is let go.
 

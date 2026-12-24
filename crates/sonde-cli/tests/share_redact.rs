@@ -95,6 +95,14 @@ fn a_redacted_page_holds_no_id_from_a_key_and_no_name_of_the_run_before() {
         doc.contains("another run · recorded "),
         "the run before, unnamed"
     );
+    // (what the page holds packed, the viewer and the run, is letters by
+    // chance: 6 MB of them spell a word of four now and then. The run is
+    // read unpacked, below; every word else is read here)
+    let html: String = html
+        .split_inclusive(|c: char| !(c.is_ascii_alphanumeric() || "+/=".contains(c)))
+        .filter(|w| w.len() < 1000)
+        .collect();
+    assert!(html.contains("<!doctype html>"));
     for held in IDS.iter().chain(&[
         "acct-",
         "alice",

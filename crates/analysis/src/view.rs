@@ -417,6 +417,8 @@ impl Analysis {
         drop(folder_of);
         let (mut limit, pool) = crate::pool::of_run(records, &reckoning, &summary, header);
         let waits = reckoning.waits;
+        // (a run held again, in the order it is replayed: 45 MB at a million)
+        drop((reckoning.orders, reckoning.chains));
         let mut why = crate::why::why(
             records, &repeated, &episodes, vitals, header, &waits, prices, at_store,
         );

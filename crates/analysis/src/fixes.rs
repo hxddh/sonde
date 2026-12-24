@@ -1292,7 +1292,7 @@ pub struct Reckoning<'a> {
     pub(crate) orders: Option<crate::depth::Orders>,
     /// Its chains of requests, for a replay of it without some requests
     /// ([`crate::depth::Chains`]): inferred when first asked.
-    chains: std::sync::OnceLock<crate::depth::Chains>,
+    pub(crate) chains: std::sync::OnceLock<crate::depth::Chains>,
 }
 
 impl<'a> Reckoning<'a> {
