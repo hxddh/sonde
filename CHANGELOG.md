@@ -33,8 +33,6 @@ Fewer false words, and what comes late is seen. The last with an Intel macOS bui
 - `obs.small` is not said of objects that packing would not serve: with metadata of the program's own, a page's files, deleted
   again by the run, or read by a name another object gave.
 - `check` fails on `obs.latekeys`, `obs.leftover` and `obs.metalost` until each is fixed: `--init` never writes them as known.
-- `crash` and `two-copies` no longer hold it against a program that each run names its objects anew (two whole runs, one after
-  the other, say whether it does): more of them is `unclear`, with what to look at, not `degraded`.
 - The demo store keeps the headers an object is served with (`Cache-Control`, `Content-Encoding`, `Expires`…).
 - `install.sh` in a shell under Rosetta installs the Apple silicon build.
 
@@ -58,7 +56,6 @@ Fewer false words, and what comes late is seen. The last with an Intel macOS bui
 - 在另外二十个从未见过的程序上的准确率，按首次结果公布：13 个错误找到 4 个，7 个正确的程序有 4 个没有被误说。
 - 打包并无帮助的小对象不再触发 `obs.small`：带有自定义元数据的、网页文件、本次运行又删除的，以及按另一个对象给出的名字读取的。
 - `obs.latekeys`、`obs.leftover`、`obs.metalost` 修好之前 `check` 一直不通过：`--init` 从不把它们记为已知。
-- `crash` 和 `two-copies` 不再因为「每次运行都用新名字写对象」而怪罪程序：先后完整跑两遍，就知道它是不是这样。是的话，多出来的对象记为「说不清」，并说明该看什么，不再是「降级」。
 - 演示存储会保留对象的响应头（`Cache-Control`、`Content-Encoding`、`Expires` 等）。
 - 在 Rosetta 终端里运行 `install.sh`，会安装 Apple 芯片版本。
 - 修复：只有一个发布者的指针（`latest.json`），发布者读取自己上次发布的内容，曾被误说成可能丢失更新。

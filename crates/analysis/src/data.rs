@@ -519,8 +519,6 @@ pub struct Baseline {
     names: Vec<String>,
     rules: Rules,
     pub unknown: bool,
-    /// The kinds of object a second whole run adds beside the first's.
-    adds: BTreeSet<(String, String)>,
 }
 
 type Kinds<'a> = BTreeMap<(String, String), Vec<&'a Object>>;
@@ -536,7 +534,6 @@ impl Baseline {
             names,
             rules,
             unknown: runs.iter().any(|s| s.unknown),
-            adds: BTreeSet::new(),
         };
         let read: Vec<Kinds> = runs.iter().map(|s| out.read(s)).collect();
         let none = Vec::new();
@@ -574,16 +571,6 @@ impl Baseline {
             }
         }
         out
-    }
-
-    /// Told what two whole runs, one after the other in one place, leave:
-    /// where each names its objects anew, more of them is what it does.
-    pub fn twice(&mut self, s: &State) {
-        let adds = self.read(s).into_iter().filter_map(|(k, there)| {
-            let one = self.kinds.get(&k).map_or(0, |k| k.most);
-            (there.len() > one).then_some(k)
-        });
-        self.adds = adds.collect();
     }
 
     /// The tables `s` has commits of, and the versions of each.
@@ -736,7 +723,6 @@ impl Baseline {
             }
             if extra > 0 && !Rules::any(&self.rules.may_repeat, &k.1) {
                 w.extra += extra;
-                w.own += extra * usize::from(self.adds.contains(k));
                 w.exact |= exact;
                 note(2, k, there.last().map(|o| o.by.clone()));
             }
@@ -854,27 +840,6 @@ pub struct Wrong {
     /// How many of the extra ones are a table's commits.
     #[serde(skip)]
     pub commits: usize,
-    /// … and how many are of a kind every whole run adds to.
-    #[serde(skip)]
-    pub own: usize,
-}
-
-impl Wrong {
-    /// Whether all there is to say of it is more objects, `among` of them.
-    fn more_alone(&self, among: usize) -> bool {
-        rank(self) == 2 && among == self.extra && self.exit.is_none() && !self.endless
-    }
-
-    /// More objects, of names each run of the program gives anew: another
-    /// whole run leaves as many (47.0).
-    pub fn its_own(&self) -> bool {
-        self.more_alone(self.own) && !self.exact
-    }
-
-    /// More objects, and not told yet whether each run adds them.
-    pub fn may_be_its_own(&self) -> bool {
-        self.more_alone(self.extra) && !self.exact && !commits_alone(self)
-    }
 }
 
 /// A trial of the data, in figures.
@@ -901,7 +866,7 @@ pub struct Data {
 
 /// Whether all a try left more than a clean run does are a table's commits.
 fn commits_alone(w: &Wrong) -> bool {
-    w.more_alone(w.commits)
+    rank(w) == 2 && w.commits == w.extra && w.exit.is_none() && !w.endless
 }
 
 /// How bad: data missing, then changed, then more of it, then an end alone.
@@ -918,8 +883,7 @@ pub fn rank(w: &Wrong) -> u8 {
 /// or a run after a crash fails with its data short; degraded when there is
 /// more of it, or the data is whole and the program run again fails;
 /// unclear when all there is more of is a table's commits (right for a
-/// program that overwrites, its rows twice for one that appends) or objects
-/// every run of it names anew (they stand beside the others'), or when
+/// program that overwrites, its rows twice for one that appends), or when
 /// contents that could not be compared are all that is left to doubt.
 pub fn verdict(
     scenario: &sonde_proxy::fault::Scenario,
@@ -940,9 +904,7 @@ pub fn verdict(
         {
             Standing::Broke
         }
-        Some(_) if (data.wrong.iter()).all(|w| commits_alone(w) || w.its_own()) => {
-            Standing::Unclear
-        }
+        Some(_) if data.wrong.iter().all(commits_alone) => Standing::Unclear,
         Some(_) => Standing::Degraded,
     };
     let s = |n: usize| if n == 1 { "" } else { "s" }.to_string();
@@ -1002,7 +964,6 @@ pub fn verdict(
             }
             let advice = match (crash, rank(w)) {
                 (_, 2) if w.commits > 0 => "trial.advice.data.commits",
-                (_, 2) if standing == Standing::Unclear => "trial.advice.data.own",
                 (false, 0..=2) => "trial.advice.data.copies",
                 (_, 0) => "trial.advice.data.missing",
                 (_, 1) => "trial.advice.data.different",

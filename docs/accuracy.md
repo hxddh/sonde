@@ -12,19 +12,20 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 46.2.0, 177 programs.
+sonde 47.0.0, 187 programs.
 
 | | |
 |---|---|
-| Mistakes found | 55 of 55 (100%) |
-| Findings said that are so | 55 of 55 (100%) |
-| Right programs left alone | 65 of 65 (100%) |
+| Mistakes found | 60 of 60 (100%) |
+| Findings said that are so | 60 of 60 (100%) |
+| Right programs left alone | 70 of 70 (100%) |
 | Trials' verdicts right | 114 of 114 (100%) |
 | … and of all, `unclear`: it says it cannot tell | 8 of 114 (7%) |
 | Mended by what sonde says, start to end | 8 of 8 (100%) |
 
 | Finding | Found | Missed | Said, and not so |
 |---|---|---|---|
+| `obs.coldsmall` | 1 | 0 | 0 |
 | `obs.connections` | 1 | 0 | 0 |
 | `obs.copied` | 2 | 0 | 0 |
 | `obs.crawl` | 1 | 0 | 0 |
@@ -36,12 +37,16 @@ sonde 46.2.0, 177 programs.
 | `obs.headget` | 4 | 0 | 0 |
 | `obs.headlisted` | 1 | 0 | 0 |
 | `obs.hot` | 7 | 0 | 0 |
+| `obs.latekeys` | 1 | 0 | 0 |
+| `obs.leftover` | 1 | 0 | 0 |
 | `obs.listed` | 1 | 0 | 0 |
 | `obs.markers` | 3 | 0 | 0 |
+| `obs.metalost` | 1 | 0 | 0 |
 | `obs.mixedread` | 1 | 0 | 0 |
 | `obs.nearranges` | 1 | 0 | 0 |
 | `obs.orphans` | 1 | 0 | 0 |
 | `obs.pages` | 1 | 0 | 0 |
+| `obs.piecemeal` | 1 | 0 | 0 |
 | `obs.polled` | 1 | 0 | 0 |
 | `obs.rangeagain` | 1 | 0 | 0 |
 | `obs.rewritten` | 1 | 0 | 0 |
@@ -66,7 +71,7 @@ sonde 46.2.0, 177 programs.
 
 | Program in | Programs with findings to hold | Found | Missed | Said, and not so |
 |---|---|---|---|---|
-| Python | 71 | 37 | 0 | 0 |
+| Python | 81 | 42 | 0 | 0 |
 | JavaScript | 10 | 5 | 0 | 0 |
 | Go | 10 | 5 | 0 | 0 |
 | Java | 10 | 5 | 0 | 0 |
@@ -85,14 +90,14 @@ sonde 46.2.0, 177 programs.
 
 | Data tool's job | Took | Mended | Saved | Said to save | Between | At 25 ms, said | Took there |
 |---|---|---|---|---|---|---|---|
-| `polars-files` | 0.64 s | 0.49 s | 0.15 s | 0.17 s | 0.11 s to 0.32 s | 3.62 s | 4.06 s |
-| `pandas-files` | 1.05 s | 0.49 s | 0.56 s | 0.64 s | 0.43 s to 1.07 s | 8.94 s | 9.69 s |
-| `delta-commits` | 1.53 s | 0.51 s | 1.01 s | 1.03 s | 0.52 s to 1.69 s | 2.71 s to 13.58 s | 13.08 s |
-| `iceberg-commits` | 2.30 s | 1.12 s | 1.18 s | 1.02 s | 0.69 s to 1.83 s | 4.28 s to 15.78 s | 13.54 s |
-| `lance-versions` | 0.74 s | 0.48 s | 0.26 s | 0.31 s | 0.21 s to 0.57 s | 5.17 s | 5.59 s |
-| `s3fs-exists` | 1.14 s | 0.96 s | 0.18 s | 0.11 s | 0.07 s to 0.19 s | 5.09 s | 5.55 s |
-| `arrow-listed` | 0.61 s | 0.55 s | 0.07 s | 0.05 s | 0.04 s to 0.08 s | 4.07 s | 4.42 s |
-| `zarr-chunks` | 1.68 s | 0.82 s | 0.86 s | 0.73 s | 0.45 s to 1.22 s | 2.69 s to 12.11 s | 2.83 s |
+| `polars-files` | 0.42 s | 0.32 s | 0.10 s | 0.10 s | 0.07 s to 0.20 s | 3.41 s | 3.80 s |
+| `pandas-files` | 0.55 s | 0.29 s | 0.26 s | 0.27 s | 0.17 s to 0.51 s | 8.50 s | 9.35 s |
+| `delta-commits` | 0.91 s | 0.32 s | 0.59 s | 0.58 s | 0.28 s to 0.99 s | 2.17 s to 13.20 s | 12.65 s |
+| `iceberg-commits` | 1.38 s | 0.72 s | 0.66 s | 0.57 s | 0.37 s to 1.03 s | 3.45 s to 14.77 s | 12.89 s |
+| `lance-versions` | 0.48 s | 0.32 s | 0.16 s | 0.17 s | 0.11 s to 0.31 s | 4.93 s | 5.42 s |
+| `s3fs-exists` | 0.72 s | 0.61 s | 0.11 s | 0.13 s | 0.09 s to 0.25 s | 4.69 s | 5.16 s |
+| `arrow-listed` | 0.40 s | 0.35 s | 0.05 s | 0.05 s | 0.03 s to 0.07 s | 3.88 s | 4.18 s |
+| `zarr-chunks` | 1.13 s | 0.57 s | 0.55 s | 0.53 s | 0.29 s to 0.91 s | 2.22 s to 11.50 s | 2.34 s |
 
 | Asked of a program that knows | |
 |---|---|
@@ -219,7 +224,8 @@ Written the same way, by one who had the forty before in sight and was asked for
 | … and at 30 ms with `late-object` | called broken: two that leave alone what is there already (r08, r14; r02 too), for a trial on the demo store began on what the run before it had left; one that saw a number missing and stopped (r17) |
 
 Mended since, so no measure of the next stranger's: every trial on the demo store starts where the clean run did; a program that
-stops on data not there yet is `degraded`; what a killed run leaves is held against what a whole run adds each time.
+stops on data not there yet is `degraded`. Not mended: whether more objects under new names are meant, or the same rows twice, is not told by what is left
+(tried, and it would have taken back what is rightly said of two open-source jobs).
 
 ## What the figures say, and do not
 

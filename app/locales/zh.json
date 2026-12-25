@@ -1609,7 +1609,6 @@
  "phrase.trial.advice.data.missing": "先写输出，再写表示完成的内容：重新运行时所依据的标记或状态要最后写",
  "phrase.trial.advice.data.different": "重新运行会把已经加过的再加一遍：把总数和它计入了什么放在同一个对象里，带条件写入 (If-Match)，或者每次都从输入重新计算",
  "phrase.trial.advice.data.extra": "按输入给输出命名，不要用 UUID 或时间，这样重新运行会覆盖它；或者只读取最后写入的清单里列出的对象",
- "phrase.trial.advice.data.own": "它每次运行都会用新名字添加对象，所以被终止的那次、或同时运行的另一次写下的，会留在它自己的旁边。若按名字读取，或通过最后写入的清单读取，这没有问题；若会整个读取文件夹，就按输入给每个输出命名",
  "phrase.trial.advice.data.commits": "重新运行，或与另一次同时运行，都会再提交一次。若程序是覆盖整张表，这没有问题（在 sonde.toml 的 `[data]` 下写 `may-repeat = [\"_delta_log/\"]`，或该格式存放提交的目录）；若是追加，数据行就会重复：按键合并，或提交时带上这次输入的标识（Delta 的 `txn`、Iceberg 的快照属性），已存在就跳过",
  "phrase.trial.advice.data.copies": "两个实例都会写的对象要带条件写入（用读到的 ETag 做 If-Match，新建用 If-None-Match: *），遇到 412 再重新读取；或者用 If-None-Match: * 创建锁对象，一次只让一个运行",
  "phrase.trial.advice.data.exit": "数据是完整的，但程序看到自己之前的输出就失败：让它继续，或者正常结束",

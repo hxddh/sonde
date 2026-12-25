@@ -169,22 +169,6 @@ async fn program(what: &str) -> i32 {
                     done.push_str(&me);
                     fine &= write("state".into(), done.clone()).await;
                 }
-                // named by chance alone: every run adds four
-                "adds" => {
-                    let id = format!("{:032x}", rand_u128());
-                    fine &= write(format!("out/{id}"), me).await;
-                }
-                // named by chance, and said done after: run again, it adds
-                // none but for the one it had not said
-                "again" => {
-                    if done.contains(&me) {
-                        continue;
-                    }
-                    let id = format!("{:032x}", rand_u128());
-                    fine &= write(format!("out/{id}"), me.clone()).await;
-                    done.push_str(&me);
-                    fine &= write("state".into(), done.clone()).await;
-                }
                 // said done before it is
                 "marks" => {
                     if !text(&format!("mark/{i}")).await.is_empty() {
@@ -3027,13 +3011,11 @@ async fn a_programs_data_after_a_crash_and_of_two_copies_is_held_against_its_cle
         let t = trials(&b.path("r.sonde"));
         (b, o, t)
     };
-    let (safe, counts, marks, stops, adds, again) = tokio::join!(
+    let (safe, counts, marks, stops) = tokio::join!(
         run("data-safe"),
         run("data-counts"),
         run("data-marks"),
         run("data-stops"),
-        run("data-adds"),
-        run("data-again"),
     );
     // written again as it was: the same data, but for one object that is
     // another each time, which a lost row would not be told by (44.0); run
@@ -3119,24 +3101,6 @@ async fn a_programs_data_after_a_crash_and_of_two_copies_is_held_against_its_cle
     assert_eq!(crash["standing"], "degraded", "{crash}");
     assert_eq!(crash["data"]["wrong"][0]["exit"], 3, "{crash}");
     assert!(o.stderr.contains("degraded under"), "{}", o.stderr);
-
-    // every run adds its own: whether more of them is wrong is not told by
-    // what is left; where a whole run adds none, a killed one's are (47.0)
-    let (b, o, t) = adds;
-    assert_eq!(o.code, Some(0), "{}", o.stderr);
-    for s in ["crash", "two-copies"] {
-        let t = trial(&t, s);
-        assert_eq!(t["standing"], "unclear", "{t}");
-        assert_eq!(
-            t["finding"]["advice"]["key"], "trial.advice.data.own",
-            "{t}"
-        );
-    }
-    let left = keys(&b);
-    assert!(!left.iter().any(|k| k.contains("twice")), "{left:?}");
-    let (_, _, t) = again;
-    let crash = trial(&t, "crash");
-    assert_eq!(crash["standing"], "degraded", "{crash}");
 }
 
 /// What the trials of the data wrote goes however they end: a clean run
