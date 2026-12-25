@@ -2,6 +2,50 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [46.1.0] - 2026-12-25
+
+What sonde tells you to change is safe to do, runs where you paste it, and misses less.
+
+### Added
+
+- **Four findings**, with their fixes: a listing gone through in small pages (`obs.pages`), objects copied through the program
+  (`obs.copied`), the same contents written again (`obs.rewritten`), answers left before their end (`obs.unread`).
+- **Where the bytes went, and of what use they were** (*Time*; `show --by data`): read once or again, copied, left; written
+  new, the same as was there, replaced; by folder and line.
+- **What could go at once, and what has to wait** (*Time*; `show --by order`): each loop as it was, and in the rounds it could take.
+- **The time making S3 clients takes** is one of the states a Python run's whole time is made of.
+- **Accuracy on programs sonde had never seen** ([figures](docs/accuracy.md#programs-it-had-never-seen)): their first
+  answers, kept as they were. Of 15 mistakes chosen to be easy to miss, it found 5.
+- For readers of the JSON (a minor adds these, by the [contract](docs/contract.md)): `why.data`, `why.order`; new values of a
+  finding's `kind` (the four above), of a state (`client`), of a fix's `sdk` (`python-asyncio`), of `show --by` (`data`, `order`); aiobotocore
+  is named as such in `sdk`, no longer as botocore.
+
+### Fixed
+
+- **A loop that writes the same keys again and again was told to send 8 at once**, which could leave an older write
+  standing. It is told to do so a round at a time, each key once in it.
+- The fix for an aiobotocore program is asyncio's, and for boto3's transfers its `TransferConfig`. A program that uses
+  aiobotocore through a package (s3fs) is given no code for a client it does not have.
+- A manifest read for the ETag it is then written on is no longer called read again and again.
+- `run --trial` on the built-in demo store lets the program delete its own files; it was refused, and so not tried.
+- An upload's parts sent one after another are found on a machine that takes long to hash each.
+
+### 中文
+
+给出的建议可以放心照做、贴进程序就能运行，漏掉的也更少。
+
+- 新增四类发现及其改法：以很小的分页列举（`obs.pages`）、经由程序复制对象（`obs.copied`）、重复写入相同内容（`obs.rewritten`）、没有读完就放下的应答（`obs.unread`）。
+- 新增：字节去了哪里、有没有用（「时间」页；`show --by data`）：读一次、重复读、复制、没读完；新写入、与原来相同、被替换；按文件夹和代码行列出。
+- 新增：哪些可以同时进行，哪些必须等待（「时间」页；`show --by order`）：每个循环原来的样子，以及可以分成的几轮。
+- 新增：创建 S3 客户端所用的时间，成为 Python 运行全部时间中的一种状态。
+- 新增：在 sonde 从未见过的程序上的准确度（[数据](docs/accuracy.md#programs-it-had-never-seen)）：保留第一次的回答，不再改写。15 个特意挑选、容易漏掉的错误，找到 5 个。
+- JSON 的读者请注意（按[契约](docs/contract.md)属于小版本新增）：`why.data`、`why.order`；发现的 `kind`（上述四类）、状态（`client`）、改法的 `sdk`（`python-asyncio`）和 `show --by`（`data`、`order`）各有新值；`sdk` 现在如实写明 aiobotocore，不再写作 botocore。
+- 修复：对反复写同一批键的循环，原先建议「同时发 8 个」，可能让较早的写入留到最后；现在建议一轮一轮地发，每轮中每个键只写一次。
+- 修复：aiobotocore 程序得到的是 asyncio 的改法，boto3 传输得到的是它自己的 `TransferConfig`。经由其他包（如 s3fs）使用 aiobotocore 的程序，不再给出它用不上的代码。
+- 修复：为了取得 ETag、再按该 ETag 写回而读取的清单，不再被说成反复读取。
+- 修复：在内置演示存储上 `run --trial` 时，程序可以删除自己的文件；原先会被拒绝，因而无法测试。
+- 修复：在计算哈希较慢的机器上，一个接一个上传的分段现在也能被发现。
+
 ## [46.0.0] - 2026-12-24
 
 What was tried is said, and no more: how each upload was framed on another store, what a store refuses and how, what was left

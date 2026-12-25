@@ -366,6 +366,7 @@ fn redact_with(s: &mut RunFile, r: &Redactor) {
     s.vitals.rename(&|place| r.token(place));
     // (which reads got another content is told without the ETags)
     crate::run::mark_contents_of(&mut s.records);
+    crate::moved::mark_of(&mut s.records);
     for rec in &mut s.records {
         rec.bucket = rec.bucket.as_deref().map(|b| r.bucket(b).into());
         rec.key = rec.key.as_deref().map(|k| r.path(k).into());

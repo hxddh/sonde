@@ -1043,7 +1043,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
         busy += (e - s.max(reach_end)).max(0);
         reach_end = reach_end.max(e);
     }
-    let mean = (timed && busy > 0).then(|| summed as f64 / busy as f64);
+    let mean = (timed && busy > 0).then_some(summed as f64 / busy as f64);
     let mut in_flight = zeros();
     let (mut level, mut peak, mut peak_at) = (0usize, 0usize, 0f64);
     // a slice is a whole number of ms: its edges are counted, not divided for
@@ -1153,7 +1153,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             requests: records.len(),
         },
         errors: Errors {
-            value: (!records.is_empty()).then(|| failed as f64 / records.len() as f64),
+            value: (!records.is_empty()).then_some(failed as f64 / records.len() as f64),
             unit: "share",
             series: (0..bins)
                 .map(|i| client[i] + server[i] + throttled[i] + transport[i] + injected[i])
@@ -1201,7 +1201,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             peak_at_ms: peak_at,
             mean,
         },
-        first_byte: (fb_count > 0).then(|| FirstByte {
+        first_byte: (fb_count > 0).then_some(FirstByte {
             share: if fb_of > 0.0 { fb_sum / fb_of } else { 0.0 },
             count: fb_count,
             kinds,

@@ -171,6 +171,7 @@ pub fn sdk(r: &Record) -> Option<String> {
     let ua = header(r, "user-agent")?;
     // the most telling product of the agent: an SDK's own name first
     const KNOWN: &[&str] = &[
+        "aiobotocore",
         "Boto3",
         "botocore",
         "aws-cli",
@@ -274,6 +275,7 @@ const APPS: &[(&str, &str)] = &[
 ];
 /// The SDKs and clients [`client`] names.
 const SDKS: &[(&str, &str)] = &[
+    ("aiobotocore", "aiobotocore"),
     ("boto3", "boto3"),
     ("botocore", "boto3"),
     ("aws-sdk-java", "aws-sdk-java"),

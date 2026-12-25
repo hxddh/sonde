@@ -33,6 +33,8 @@ pub enum State {
     /// Before the program's first line: its interpreter.
     Starting,
     Loading,
+    /// Making an S3 client (46.1).
+    Client,
     Computing,
     /// A request in flight.
     Store,
@@ -51,9 +53,9 @@ pub enum State {
 use State::*;
 
 impl State {
-    const ALL: [State; 11] = [
-        Starting, Loading, Computing, Store, Threads, Sleeping, Children, Network, Waiting, Ending,
-        Unknown,
+    const ALL: [State; 12] = [
+        Starting, Loading, Client, Computing, Store, Threads, Sleeping, Children, Network, Waiting,
+        Ending, Unknown,
     ];
 
     fn of(d: Doing) -> State {
@@ -65,6 +67,7 @@ impl State {
             Doing::Threads => Threads,
             Doing::Network => Network,
             Doing::Children => Children,
+            Doing::Client => Client,
         }
     }
 
@@ -72,6 +75,7 @@ impl State {
         match self {
             Starting => "starting",
             Loading => "loading",
+            Client => "client",
             Computing => "computing",
             Store => "store",
             Threads => "threads",
@@ -89,6 +93,7 @@ impl State {
         match self {
             Starting => "whole.most.starting",
             Loading => "whole.most.loading",
+            Client => "whole.most.client",
             Computing => "whole.most.computing",
             Store => "whole.most.store",
             Threads => "whole.most.threads",
@@ -118,6 +123,7 @@ impl State {
         match self {
             Starting => "whole.state.starting",
             Loading => "whole.state.loading",
+            Client => "whole.state.client",
             Computing => "whole.state.computing",
             Store => "whole.state.store",
             Threads => "whole.state.threads",
@@ -449,7 +455,7 @@ fn told<'a>(now: &[Option<&'a Span>], of: &[(&Process, bool)]) -> Option<(usize,
     let rank = |i: usize, s: &Span| {
         let does = match s.doing {
             Doing::Computing => 0,
-            Doing::Loading => 1,
+            Doing::Loading | Doing::Client => 1,
             _ => 2,
         };
         (does, !of[i].1, i)

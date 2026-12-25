@@ -33,11 +33,12 @@ mod deletes;
 mod headget;
 mod hot;
 mod listed;
+mod moved;
 mod polled;
 mod ranges;
 mod rename;
 mod rmw;
-mod serial;
+pub(crate) mod serial;
 mod small;
 mod table;
 mod throttled;
@@ -72,12 +73,15 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("smallreads", small::reads),
     ("nearranges", ranges::near),
     ("crawl", listed::crawl),
+    ("pages", listed::pages),
     ("headget", headget::headget),
     ("rename", rename::rename),
     ("markers", rename::markers),
     ("deletes", deletes::deletes),
     ("rmw", rmw::rmw),
     ("polled", polled::polled),
+    ("written", moved::written),
+    ("unread", moved::unread),
     ("connections", connections::connections),
     ("checksum", checksum::checksum),
     ("throttled", throttled::throttled),
@@ -123,6 +127,7 @@ pub(crate) struct Ctx<'a> {
     writes: OnceCell<Writes<'a>>,
     headget: OnceCell<HeadGet>,
     renamed: OnceCell<(Vec<u64>, Vec<u64>)>,
+    moved: OnceCell<Vec<(usize, crate::moved::Was)>>,
 }
 
 /// The run's writes by bucket ([`writes_by_bucket`]), and each bucket's by
@@ -277,6 +282,7 @@ impl<'a> Ctx<'a> {
             writes: OnceCell::new(),
             headget: OnceCell::new(),
             renamed: OnceCell::new(),
+            moved: OnceCell::new(),
         }
     }
 
@@ -355,6 +361,12 @@ impl<'a> Ctx<'a> {
                 .collect();
             Writes { writes, by_key }
         })
+    }
+
+    /// The writes of what an answer before had said ([`crate::moved`]).
+    pub(crate) fn moved(&self) -> &[(usize, crate::moved::Was)] {
+        self.moved
+            .get_or_init(|| crate::moved::writes(self.records))
     }
 
     /// HEAD, then GET of the same object ([`headget::scan`]).
@@ -453,6 +465,7 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
     // two of a run's findings that read the same once what changes between
     // runs is taken out (`t00/`, `t01/`) stay two, by their keys as they were
     crate::profile::name_findings(&mut out, &[]);
+    let named = std::cell::OnceCell::new();
     for o in &mut out {
         // a trace is only told apart from a finding: no fix, no callers
         if any {
@@ -472,6 +485,7 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
             // what is read again and written by the program itself after
             // its first read: its copy is kept until the write, not for
             // the run (a copy kept past it answers what the write replaced)
+            let rounds = o.phrases.iter().any(|p| p.key == "obs.serial.rounds");
             let rewritten = matches!(
                 first.key,
                 "obs.hot" | "obs.hot.mixed" | "obs.hot.many" | "obs.rangeagain"
@@ -482,7 +496,7 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
                     .filter_map(|id| by_id.get(id)),
                 ctx.writes(),
             );
-            o.fixes = crate::fixes::for_finding(first.key, of, rewritten);
+            o.fixes = crate::fixes::for_finding(first.key, of, rewritten, rounds);
         }
         // of requests made again and again, where to change it first: the
         // caller of a wrapper in another file ([`REPEATED`]), then the wrapper
@@ -491,6 +505,24 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
             .first()
             .is_some_and(|p| REPEATED.contains(&crate::profile::kind_of_phrase(p.key)));
         (o.callers, o.sdk) = sonde_proxy::callers::of_at(&rs, repeated);
+        // aiobotocore's requests that no line of the program's awaited are a
+        // package's (s3fs): code for a client the program does not have is none
+        let awaited = |r: &Record| {
+            header(r, sonde_proxy::callers::CALLER_HEADER).is_some()
+                && !sonde_proxy::callers::looked(r)
+        };
+        let language = o.sdk.as_deref().and_then(crate::fixes::language);
+        if language == Some(crate::fixes::ASYNCIO)
+            && !rs.iter().any(|r| awaited(r))
+            && *named.get_or_init(|| {
+                records
+                    .iter()
+                    .any(|r| header(r, sonde_proxy::callers::CALLER_HEADER).is_some())
+            })
+        {
+            o.fixes
+                .retain(|f| !matches!(f.sdk, crate::fixes::ASYNCIO | "python"));
+        }
         // the engine's own setting, where its requests are an engine's
         let formats: Vec<(Option<Format>, usize)> = o
             .episodes

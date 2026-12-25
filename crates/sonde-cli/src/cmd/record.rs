@@ -97,7 +97,9 @@ pub(super) struct Of<'a> {
 impl Recording {
     /// The policy asked for: the flag's, else `[record] policy` of
     /// sonde.toml, else allow; a trial's runs, else no-delete (sonde's own
-    /// faults could push a program down a path it would not take).
+    /// faults could push a program down a path it would not take), but on the
+    /// demo store: it is sonde's, made anew for each command, and a program
+    /// that deletes what it wrote could not be tried there at all.
     fn policy(&self, trying: bool) -> anyhow::Result<Policy> {
         if let Some(p) = self.policy.as_deref().and_then(Policy::named) {
             return Ok(p);
@@ -130,8 +132,11 @@ pub(super) async fn start_under(
     of: &Of<'_>,
 ) -> anyhow::Result<Started> {
     let under = of.under;
-    let policy = r.policy(of.trying || under.is_some_and(|u| !u.again))?;
     let ep = super::endpoint_to_record(s, r.endpoint.as_deref()).await?;
+    let demo = s
+        .endpoint_config(&ep)
+        .is_some_and(|e| sonde_core::demo::is_builtin(&e));
+    let policy = r.policy(!demo && (of.trying || under.is_some_and(|u| !u.again)))?;
     let client = s.client(&ep)?;
     let cfg = client.config();
     let path = match (&under, &r.out) {

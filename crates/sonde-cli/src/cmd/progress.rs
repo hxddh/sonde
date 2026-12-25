@@ -140,6 +140,7 @@ fn does(n: &Now) -> String {
         Threads => "whole.state.threads",
         Network => "live.network",
         Children => "whole.state.children",
+        Client => "whole.state.client",
     };
     p(key, &[]).en()
 }

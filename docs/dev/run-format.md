@@ -18,7 +18,7 @@ it. This page is its contract ([contract.md](../contract.md)); `crates/analysis/
 ## The header
 
 ```json
-{"format":"sonde-run","version":3,"sonde":"46.0.0","created":"2026-11-12T10:00:00.123Z","endpoint":"prod","url":"https://s3.eu-west-1.amazonaws.com/","region":"eu-west-1","command":"python etl.py","cwd":"/home/me/etl","git":{"commit":"4f1c2e9…","branch":"main","dirty":false}}
+{"format":"sonde-run","version":3,"sonde":"46.1.0","created":"2026-11-12T10:00:00.123Z","endpoint":"prod","url":"https://s3.eu-west-1.amazonaws.com/","region":"eu-west-1","command":"python etl.py","cwd":"/home/me/etl","git":{"commit":"4f1c2e9…","branch":"main","dirty":false}}
 ```
 
 | Field | | |
@@ -120,7 +120,8 @@ Written since format 3 for a program `sonde run` started; an imported run, a tri
   A request with no `x-sonde-caller` gets the line called from when it was sent, and `x-sonde-caller-by`, on reading.
   Beside each of `names`, `paths` (45.0): every function of the program's own that led there, innermost first (empty: the name says
   it all). Beside each of `at`, `doing` (45.0): 0 not said, 1 computing, 2 loading a module, 3 asleep, 4 waiting for a thread, 5 on the
-  network, 6 waiting for a process of its own.
+  network, 6 waiting for a process of its own, 7 making an S3 client
+  (46.1, Python; an older sonde reads it as 0).
 - `usage`: the program's processes together: each of `at` is `[µs from time, µs of CPU since it began, KiB held]`.
 
 ## A log line
@@ -140,7 +141,7 @@ A piece of the program's output (escape codes included) and when it arrived. A l
 - **A new version** comes only with a change an older reader would misread (a field removed, renamed or redefined,
   a line kind it cannot skip, another encoding), in a major release ([contract.md](../contract.md)).
 - A sonde refuses a version it does not read by name, never partially:
-  `written by sonde 52.0.0, format 4; this sonde (46.0.0) reads formats 2 and 3: update sonde to read it`
+  `written by sonde 52.0.0, format 4; this sonde (46.1.0) reads formats 2 and 3: update sonde to read it`
   (`another sonde` when the header has no `sonde`; an older format is refused the same, without the advice).
 - A runs folder's `.index.jsonl` (each run's counts, exit code, trial verdicts with where each broke, `where`: `kind`,
   `key`, `caller`, and its `advice`: `key`, `args`) is sonde's cache and state, not part of this contract; an

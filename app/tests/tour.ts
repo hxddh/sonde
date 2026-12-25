@@ -626,6 +626,10 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await stops.at("03r-whole", { charts: true });
   await boardTo("id:critical-chart", "whole");
   await stops.at("03u-critical", { charts: true });
+  await boardTo("id:order-chart", "whole");
+  await stops.at("03w-order", { charts: true });
+  await boardTo("id:data-chart", "whole");
+  await stops.at("03x-data", { charts: true });
   await boardTo("id:paths-chart", "whole");
   await stops.at("03s-paths", { charts: true });
   await boardTo("id:steps-chart", "whole");

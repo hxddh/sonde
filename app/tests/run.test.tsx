@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { pressFor, commitsText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
+import { pressFor, commitsText, copiesText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -1138,6 +1138,24 @@ test("the Time pane says what decided how long a run took, what sending again co
   await reachUp(app, "id:layers-all");
   await app.press("id:layers-all");
   await app.waitFor("id:layers-all", { state: "gone", timeout: 3000 });
+  expect(app.texts().filter((x) => x.includes("%{"))).toEqual([]);
+}, 120000);
+
+test("the Time pane says what became of the bytes, and what could go at once and what has to wait", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "copies.sonde", copiesText(12, 6, "2026-01-07T10:00:00Z"));
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  const said = (text: string) => app.texts().some((x) => x.includes(text));
+  // a round at a time: a key written again waits for its write before
+  await reach(app, "id:order");
+  expect(said("What could go at once, and what has to wait?")).toBe(true);
+  expect(said("copies.py:9 keep")).toBe(true);
+  // the bytes read only to be written back elsewhere, from their folder to where they went
+  await reach(app, "id:data");
+  await reach(app, "id:data-flow");
+  expect(said("read and written elsewhere as it was")).toBe(true);
+  expect(said("in/ ·") && said("out/ ·")).toBe(true);
   expect(app.texts().filter((x) => x.includes("%{"))).toEqual([]);
 }, 120000);
 

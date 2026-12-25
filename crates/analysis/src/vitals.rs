@@ -76,13 +76,15 @@ pub enum Doing {
     Network,
     /// Waiting for a process it started.
     Children,
+    /// Making an S3 client (its service's model read, its classes built).
+    Client,
 }
 
 impl Doing {
     fn of(code: u8) -> Doing {
         use Doing::*;
         [
-            Unsaid, Computing, Loading, Sleeping, Threads, Network, Children,
+            Unsaid, Computing, Loading, Sleeping, Threads, Network, Children, Client,
         ]
         .get(code as usize)
         .copied()

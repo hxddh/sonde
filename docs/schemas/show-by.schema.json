@@ -131,6 +131,28 @@
         }
       ],
       "description": "`--by retry` (46.0): as `show`'s `why.retries` with `--all`, in place of `split`. Null where nothing was sent again."
+    },
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/data"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by data` (46.1): as `show`'s `why.data` with `--all`, in place of `split`. Null where no byte of an object was read or written."
+    },
+    "order": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/order"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by order` (46.1): as `show`'s `why.order` with `--all`, in place of `split`. Null where nothing went one after another."
     }
   },
   "required": [

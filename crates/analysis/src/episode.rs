@@ -711,7 +711,7 @@ const BURST: i64 = 250;
 /// Groups records into episodes, in time order.
 pub fn episodes(records: &[Record]) -> Vec<Episode> {
     let mut sorted: Vec<&Record> = records.iter().collect();
-    sorted.sort_by_key(|r| (r.time, r.id));
+    sorted.sort_unstable_by_key(|r| (r.time, r.id));
     let mut used = vec![false; sorted.len()];
     // (room for an operation a request, the most there can be: what is not
     // used is never touched, and given back at the end without a copy)
@@ -801,7 +801,10 @@ pub fn episodes(records: &[Record]) -> Vec<Episode> {
         }
         alone.push(r);
     }
+    // (let go before what is made of them: 20 MB at a million)
+    drop((items, units, sorted));
     out.extend(alone.iter().map(|r| single(r)));
+    drop(alone);
     for ((f, ..), rs) in buffers {
         out.extend(loose(f, rs, &tables));
     }

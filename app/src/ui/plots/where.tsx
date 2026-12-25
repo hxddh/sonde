@@ -48,7 +48,7 @@ export function prefixNames(prefixes: { prefix: string; folders?: number }[], ma
 }
 
 /** Under a chart of prefixes: what they all start with, and that `…` marks one shown with the folders under it. */
-function PrefixNote(props: { prefixes: { prefix: string; folders?: number }[]; common: string; gutter?: boolean }) {
+export function PrefixNote(props: { prefixes: { prefix: string; folders?: number }[]; common: string; gutter?: boolean }) {
   const folded = () => props.prefixes.some((x) => (x.folders ?? 0) > 0);
   return (
     <If when={props.common || folded()}>

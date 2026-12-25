@@ -1169,7 +1169,7 @@ fn a_checksum_a_store_refuses_is_a_warning_with_the_sdks_setting() {
         fix.code
     );
     assert_eq!(
-        ["python", "java", "go", "js", "rust-aws"],
+        ["python", "python-asyncio", "java", "go", "js", "rust-aws"],
         *fixes.iter().map(|f| f.sdk).collect::<Vec<_>>()
     );
     // AWS, a refusal about something else, no checksum sent: no finding

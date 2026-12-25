@@ -2950,6 +2950,7 @@ fn fixes_md(acted: &[&str], findings: &[Observation], verify: Option<&str>) -> S
         let lang = match fix.sdk {
             "config" => "",
             "rust-aws" => "rust",
+            crate::fixes::ASYNCIO => "python",
             l => l,
         };
         // a fence its code cannot close

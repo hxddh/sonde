@@ -1306,6 +1306,11 @@ impl RunFile {
             {
                 if let Some(calls) = calls.as_deref_mut() {
                     let tag = content_tag(&r);
+                    // (which writes were of what a key held is known once the
+                    // finished run is read whole)
+                    if let Some(n) = crate::moved::length_of(&r) {
+                        crate::moved::mark_left(&mut r, n);
+                    }
                     lean(&mut r);
                     calls.contents.add(&mut self.records, &mut r, tag);
                     if let Some(h) = take_call(&mut r) {
@@ -1396,6 +1401,7 @@ impl RunFile {
             logs,
             calls,
             tags,
+            held,
             mut vitals,
             ..
         } = all;
@@ -1414,6 +1420,10 @@ impl RunFile {
         }
         let mut calls = paired(&mut records, calls, live);
         calls.contents = mark_contents(&mut records, &tags, live);
+        drop(tags);
+        if keep.lean() {
+            crate::moved::mark(&mut records, held);
+        }
         in_send_order(&mut records);
         vitals.settle();
         vitals.name_callers(&mut records);
@@ -1530,6 +1540,7 @@ impl Calls {
 pub fn lean_all(run: &mut RunFile) -> Calls {
     let mut calls = Calls::default();
     let mut records = std::mem::take(&mut run.records);
+    crate::moved::mark_of(&mut records);
     for i in 0..records.len() {
         let (before, rest) = records.split_at_mut(i);
         let r = &mut rest[0];
@@ -1852,6 +1863,8 @@ struct Block {
     calls: Vec<u64>,
     /// Each record's [`tag_of`], by its place (0: it said none).
     tags: Vec<u32>,
+    /// … and [`crate::moved::tag`], of a read or a write that says what its key holds.
+    held: Vec<u64>,
     logs: Vec<LogChunk>,
     vitals: Vec<crate::vitals::Line>,
     /// How many lines it had, and the first that could not be read (its
@@ -1865,6 +1878,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
         records: Vec::new(),
         calls: Vec::new(),
         tags: Vec::new(),
+        held: Vec::new(),
         logs: Vec::new(),
         vitals: Vec::new(),
         lines: 0,
@@ -1907,7 +1921,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
         // a lean read's call id is never made: one of its own each, it is
         // hashed from the line and the record holds none ([`take_call`])
         // (nor its ETag: what differs of it is marked, [`mark_contents`])
-        let (mut call, mut tag) = (0, 0);
+        let (mut call, mut tag, mut held, mut length) = (0, 0, 0, None);
         let read = if keep.lean() {
             let lean = |n: &str| read_by_analysis(n) && !n.eq_ignore_ascii_case(CALL_HEADER);
             Record::from_line_seen(l, &lean, &mut |n, v| {
@@ -1916,6 +1930,10 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
                 }
                 if n.eq_ignore_ascii_case("etag") {
                     tag = tag_of(v);
+                    held = crate::moved::tag(v);
+                }
+                if n.eq_ignore_ascii_case("content-length") {
+                    length = v.trim().parse().ok();
                 }
             })
         } else {
@@ -1927,6 +1945,14 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
                     lean_read(&mut r);
                     out.calls.push(call);
                     out.tags.push(if reads_content(&r) { tag } else { 0 });
+                    out.held.push(if crate::moved::says_content(&r) {
+                        held
+                    } else {
+                        0
+                    });
+                    if let Some(n) = length {
+                        crate::moved::mark_left(&mut r, n);
+                    }
                 }
                 out.records.push(r)
             }
@@ -1936,6 +1962,11 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
     out.records.shrink_to_fit();
     out.calls.shrink_to_fit();
     out.tags.shrink_to_fit();
+    // (of a store that says no ETag: nothing to hold)
+    if out.held.iter().all(|t| *t == 0) {
+        out.held = Vec::new();
+    }
+    out.held.shrink_to_fit();
     out
 }
 
@@ -1958,6 +1989,9 @@ struct Gathered {
     calls: Vec<Vec<u64>>,
     /// Each block's [`Block::tags`], likewise.
     tags: Vec<Vec<u32>>,
+    /// … and [`Block::held`], by the place of each block's first record;
+    /// none of a block that has none.
+    held: Vec<(usize, Vec<u64>)>,
 }
 
 impl Gathered {
@@ -1989,8 +2023,14 @@ impl Gathered {
         // (a lean read's: one a record, in the records' order)
         if !b.calls.is_empty() {
             debug_assert_eq!(b.calls.len(), self.records.len() - base);
-            self.calls.push(b.calls);
-            self.tags.push(b.tags);
+            // (copied: what a parsing thread allocated goes back to that
+            // thread's next block, and what is let go here to what comes
+            // after the reading; 20 MB at a million)
+            self.calls.push(b.calls.clone());
+            self.tags.push(b.tags.clone());
+            if !b.held.is_empty() {
+                self.held.push((base, b.held.clone()));
+            }
         }
         self.logs.extend(b.logs);
         for l in b.vitals {

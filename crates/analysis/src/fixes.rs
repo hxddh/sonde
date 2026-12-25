@@ -12,9 +12,12 @@ use serde::Serialize;
 use crate::episode::Observation;
 use crate::profile::Profile;
 
+pub(crate) mod asyncio;
+pub use asyncio::ASYNCIO;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Fix {
-    /// `python`, `java`, `go`, `js`, `rust` (object_store), `rust-aws` (the
+    /// `python` (boto3), `python-asyncio` (aiobotocore), `java`, `go`, `js`, `rust` (object_store), `rust-aws` (the
     /// AWS SDK for Rust), or `config` for a store's or an engine's setting.
     pub sdk: &'static str,
     /// The change, its first line a comment that says it.
@@ -106,6 +109,9 @@ pub fn rekeyed(old: Vec<Fix>, key: &str) -> Vec<Fix> {
 pub fn retries_on(sdk: &str) -> Option<&'static str> {
     Some(match sdk {
         "python" => "boto3.client(\"s3\", config=Config(retries={\"mode\": \"standard\"}))",
+        ASYNCIO => {
+            "get_session().create_client(\"s3\", config=AioConfig(retries={\"mode\": \"standard\"}))"
+        }
         "java" => {
             "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(RetryMode.STANDARD)).build()"
         }
@@ -129,6 +135,9 @@ pub fn more_attempts(sdk: &str, n: u32) -> Option<String> {
         "python" => format!(
             "boto3.client(\"s3\", config=Config(retries={{\"mode\": \"standard\", \"total_max_attempts\": {n}}}))"
         ),
+        ASYNCIO => format!(
+            "get_session().create_client(\"s3\", config=AioConfig(retries={{\"mode\": \"standard\", \"total_max_attempts\": {n}}}))"
+        ),
         "java" => format!(
             "S3Client.builder().overrideConfiguration(o -> o.retryStrategy(AwsRetryStrategy.standardRetryStrategy().toBuilder().maxAttempts({n}).build())).build()"
         ),
@@ -145,12 +154,21 @@ pub fn more_attempts(sdk: &str, n: u32) -> Option<String> {
 
 /// The changes that act on a finding, by its phrase key.
 pub fn for_key(key: &str) -> Vec<Fix> {
+    let mut all = by_key(key);
+    if let Some(fix) = asyncio::for_key(key) {
+        let after = all.iter().position(|f| f.sdk == "python");
+        all.insert(after.map_or(0, |i| i + 1), fix);
+    }
+    all
+}
+
+fn by_key(key: &str) -> Vec<Fix> {
     match key {
         "obs.hot" | "obs.hot.mixed" | "obs.hot.many" => cached(false, false),
         "obs.rangeagain" => cached(true, false),
         "obs.small" => packed(true, false),
         "obs.smallreads" => packed(false, true),
-        "obs.serial" => at_once("GET"),
+        "obs.serial" => at_once("GET", false, false),
         "obs.headget" | "obs.headget.one" => vec![
             f(
                 "python",
@@ -551,6 +569,153 @@ const manifest = JSON.parse(await (await s3.send(new GetObjectCommand({ Bucket: 
 let manifest = s3.get_object().bucket(b).key(format!("{prefix}_manifest.json")).send().await?.body.collect().await?.into_bytes();"##,
             ),
         ],
+        "obs.pages" => vec![
+            f(
+                "python",
+                "# pages of 1,000 keys, S3's most: no MaxKeys, no PageSize\nkeys = [o[\"Key\"] for page in s3.get_paginator(\"list_objects_v2\").paginate(Bucket=b, Prefix=p) for o in page.get(\"Contents\", [])]",
+            ),
+            f(
+                "java",
+                "// pages of 1,000 keys, S3's most: no maxKeys\nList<String> all = s3.listObjectsV2Paginator(r -> r.bucket(b).prefix(p)).contents().stream().map(S3Object::key).toList();",
+            ),
+            f(
+                "go",
+                "// pages of 1,000 keys, S3's most: no MaxKeys\nvar all []string\nfor pages := s3.NewListObjectsV2Paginator(s3c, &s3.ListObjectsV2Input{Bucket: &b, Prefix: &prefix}); pages.HasMorePages(); {\n    page, err := pages.NextPage(ctx)\n    if err != nil {\n        return err\n    }\n    for _, o := range page.Contents {\n        all = append(all, *o.Key)\n    }\n}",
+            ),
+            f(
+                "js",
+                "// pages of 1,000 keys, S3's most: no MaxKeys, no pageSize\nconst all = [];\nfor await (const page of paginateListObjectsV2({ client: s3 }, { Bucket: b, Prefix: p })) all.push(...(page.Contents ?? []).map((o) => o.Key));",
+            ),
+            f(
+                RUST_AWS,
+                r##"// pages of 1,000 keys, S3's most: no max_keys
+let mut all = Vec::new();
+let mut pages = s3.list_objects_v2().bucket(b).prefix(p).into_paginator().send();
+while let Some(page) = pages.try_next().await? {
+    all.extend(page.contents().iter().filter_map(|o| o.key().map(str::to_owned)));
+}"##,
+            ),
+        ],
+        "obs.copied" => vec![
+            f(
+                "python",
+                "# the store copies it: its bytes never leave it (up to 5 GB; s3.copy(…) for any size, with a HEAD first)\ns3.copy_object(CopySource={\"Bucket\": b, \"Key\": k}, Bucket=b, Key=key)",
+            ),
+            f(
+                "java",
+                "// the store copies it: its bytes never leave it (up to 5 GB; S3TransferManager.copy for any size)\ns3.copyObject(r -> r.sourceBucket(b).sourceKey(k).destinationBucket(b).destinationKey(key));",
+            ),
+            f(
+                "go",
+                "// the store copies it: its bytes never leave it (up to 5 GB; larger, UploadPartCopy)\n_, err := s3c.CopyObject(ctx, &s3.CopyObjectInput{CopySource: aws.String(b + \"/\" + url.PathEscape(k)), Bucket: &b, Key: &key})\nif err != nil {\n    return err\n}",
+            ),
+            f(
+                "js",
+                "// the store copies it: its bytes never leave it (up to 5 GB; larger, UploadPartCopyCommand)\nawait s3.send(new CopyObjectCommand({ CopySource: `${b}/${encodeURIComponent(k)}`, Bucket: b, Key: key }));",
+            ),
+            f(
+                "rust",
+                "// the store copies it: its bytes never leave it (object_store; up to 5 GB)\nstore.copy(&from, &to).await?;",
+            ),
+            f(
+                RUST_AWS,
+                r##"// the store copies it: its bytes never leave it (up to 5 GB; the source URL-encoded)
+s3.copy_object().copy_source(format!("{b}/{k}")).bucket(b).key(key).send().await?;"##,
+            ),
+        ],
+        "obs.rewritten" => vec![
+            f(
+                "python",
+                r##"# keep a hash of what was last written of each key, and write only what differs
+import hashlib
+wrote = {}
+def write(key, body):
+    was = hashlib.sha256(body).digest()
+    if wrote.get(key) != was:
+        s3.put_object(Bucket=b, Key=key, Body=body)
+        wrote[key] = was"##,
+            ),
+            f(
+                "java",
+                r##"// keep what was last written of each key, and write only what differs
+Map<String, byte[]> wrote = new ConcurrentHashMap<>();
+void write(String key, byte[] body) {
+    if (Arrays.equals(wrote.get(key), body)) return; // (large bodies: keep a hash)
+    s3.putObject(r -> r.bucket(b).key(key), RequestBody.fromBytes(body));
+    wrote.put(key, body);
+}"##,
+            ),
+            f(
+                "go",
+                r##"// keep a hash of what was last written of each key, and write only what differs
+var wrote sync.Map // of the package: kept from one call to the next
+
+func write(ctx context.Context, k string, body []byte) error {
+    was := sha256.Sum256(body)
+    if last, ok := wrote.Load(k); ok && last == was {
+        return nil
+    }
+    if _, err := s3c.PutObject(ctx, &s3.PutObjectInput{Bucket: &b, Key: &k, Body: bytes.NewReader(body)}); err != nil {
+        return err
+    }
+    wrote.Store(k, was)
+    return nil
+}"##,
+            ),
+            f(
+                "js",
+                r##"// keep a hash of what was last written of each key, and write only what differs
+const wrote = new Map();
+async function write(k, Body) {
+  const was = createHash("sha256").update(Body).digest("hex");
+  if (wrote.get(k) === was) return;
+  await s3.send(new PutObjectCommand({ Bucket: b, Key: k, Body }));
+  wrote.set(k, was);
+}"##,
+            ),
+            f(
+                RUST_AWS,
+                r##"// keep what was last written of each key, and write only what differs
+async fn write(s3: &Client, wrote: &mut HashMap<String, Bytes>, b: &str, k: &str, body: Bytes) -> Result<(), Box<dyn Error + Send + Sync>> {
+    if wrote.get(k) == Some(&body) {
+        return Ok(()); // (large bodies: keep a hash)
+    }
+    s3.put_object().bucket(b).key(k).body(body.clone().into()).send().await?;
+    wrote.insert(k.to_owned(), body);
+    Ok(())
+}"##,
+            ),
+        ],
+        "obs.unread" => vec![
+            f(
+                "python",
+                r##"# HEAD for what the object is; for a part of it, a GET of those bytes alone
+size = s3.head_object(Bucket=b, Key=k)["ContentLength"]
+part = s3.get_object(Bucket=b, Key=k, Range=f"bytes={start}-{end}")["Body"].read()"##,
+            ),
+            f(
+                "java",
+                "// HEAD for what the object is; for a part of it, a GET of those bytes alone\nlong size = s3.headObject(r -> r.bucket(b).key(k)).contentLength();\nbyte[] part = s3.getObjectAsBytes(r -> r.bucket(b).key(k).range(\"bytes=\" + start + \"-\" + end)).asByteArray();",
+            ),
+            f(
+                "go",
+                "// HEAD for what the object is; for a part of it, a GET of those bytes alone\nhead, err := s3c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &b, Key: &k}) // head.ContentLength, head.ETag\nif err != nil {\n    return err\n}\nout, err := s3c.GetObject(ctx, &s3.GetObjectInput{Bucket: &b, Key: &k, Range: aws.String(fmt.Sprintf(\"bytes=%d-%d\", start, min(end, *head.ContentLength-1)))})\nif err != nil {\n    return err\n}\ndefer out.Body.Close()",
+            ),
+            f(
+                "js",
+                "// HEAD for what the object is; for a part of it, a GET of those bytes alone\nconst { ContentLength } = await s3.send(new HeadObjectCommand({ Bucket: b, Key: k }));\nconst part = await (await s3.send(new GetObjectCommand({ Bucket: b, Key: k, Range: `bytes=${start}-${end}` }))).Body.transformToByteArray();",
+            ),
+            f(
+                "rust",
+                "// HEAD for what the object is; for a part of it, a GET of those bytes alone (object_store)\nlet size = store.head(&path).await?.size;\nlet part = store.get_range(&path, 0..size.min(1024)).await?;",
+            ),
+            f(
+                RUST_AWS,
+                r##"// HEAD for what the object is; for a part of it, a GET of those bytes alone
+let size = s3.head_object().bucket(b).key(k).send().await?.content_length();
+let part = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")).send().await?.body.collect().await?.into_bytes();"##,
+            ),
+        ],
         _ => Vec::new(),
     }
 }
@@ -558,15 +723,16 @@ let manifest = s3.get_object().bucket(b).key(format!("{prefix}_manifest.json")).
 /// The changes that act on a finding, from its requests (`rs`): small
 /// objects packed as what they are (records as JSONL, media as tar shards),
 /// requests sent at once by the operation they are, what is read again kept
-/// until the program writes it when it does between its reads (`rewritten`).
+/// until the program writes it when it does between its reads (`rewritten`),
+/// a loop that comes back to its keys sent a round at a time (`rounds`).
 /// [`for_key`] for the rest.
-pub fn for_finding(key: &str, rs: &[&Record], rewritten: bool) -> Vec<Fix> {
+pub fn for_finding(key: &str, rs: &[&Record], rewritten: bool, rounds: bool) -> Vec<Fix> {
     match key {
         "obs.hot" | "obs.hot.mixed" | "obs.hot.many" => cached(false, rewritten),
         "obs.rangeagain" => cached(true, rewritten),
         "obs.small" => packed(true, media(rs)),
         "obs.smallreads" => packed(false, media(rs)),
-        "obs.serial" => at_once(operation(rs)),
+        "obs.serial" => at_once(operation(rs), transferred(rs), rounds),
         _ => for_key(key),
     }
 }
@@ -608,6 +774,20 @@ fn operation(rs: &[&Record]) -> &'static str {
         .max_by_key(|i| (n[*i], OPS.len() - i))
         .unwrap_or(0);
     OPS[most]
+}
+
+/// Whether most of `rs` were sent by boto3's own transfers (`upload_file`,
+/// `download_file`), as their user agent says (`m/…,G`, botocore's
+/// `S3_TRANSFER`): what is at once there is the transfer's to say.
+fn transferred(rs: &[&Record]) -> bool {
+    let by_transfer = |r: &&&Record| {
+        crate::episode::header(r, "user-agent").is_some_and(|ua| {
+            ua.split_whitespace()
+                .filter_map(|w| w.strip_prefix("m/"))
+                .any(|m| m.split(',').any(|f| f == "G"))
+        })
+    };
+    rs.iter().filter(by_transfer).count() * 2 > rs.len()
 }
 
 fn owned(sdk: &'static str, code: String) -> Fix {
@@ -812,6 +992,7 @@ async fn write(s3: &Client, cache: &mut HashMap<(String, String), Bytes>, b: &st
     };
     vec![
         owned("python", format!("# {what}\n{py}")),
+        asyncio::cached(what, range, rewritten),
         owned("java", format!("// {what}\n{java}{java_w}")),
         owned("go", format!("// {what}\n{go}{go_w}")),
         owned("js", format!("// {what}\n{js}{js_w}")),
@@ -916,8 +1097,11 @@ const entries = untar(Body); // tar-stream: each entry a file"##,
             "",
         ),
     };
-    [
-        ("python", "#", py),
+    let mut all = vec![
+        owned("python", format!("# {head}\n{py}")),
+        asyncio::packed(head, write, media),
+    ];
+    let rest = [
         ("java", "//", java),
         ("go", "//", go),
         ("js", "//", js),
@@ -925,8 +1109,9 @@ const entries = untar(Body); // tar-stream: each entry a file"##,
     ]
     .into_iter()
     .filter(|(_, _, code)| !code.is_empty())
-    .map(|(sdk, comment, code)| owned(sdk, format!("{comment} {head}\n{code}")))
-    .collect()
+    .map(|(sdk, comment, code)| owned(sdk, format!("{comment} {head}\n{code}")));
+    all.extend(rest);
+    all
 }
 
 /// The operations requests one after another are sent at once as
@@ -936,14 +1121,26 @@ const OPS: [&str; 6] = ["GET", "PUT", "HEAD", "DELETE", "LIST", "PART"];
 /// Requests sent eight at once instead of one after another, as the
 /// operation they are ([`operation`]): of each key, each prefix listed (every
 /// page of it), each part of an upload (numbered from 1, its ETag kept with
-/// its number for the completion, in order).
-fn at_once(op: &str) -> Vec<Fix> {
-    let head = "eight at once instead of one after another";
+/// its number for the completion, in order). boto3's own transfers
+/// (`transfer`) as transfers. A loop that comes back to its keys (`rounds`)
+/// sends a round at a time, each key in it once: a write of a key sent
+/// beside the one before it may be the one that is kept, whichever is last.
+fn at_once(op: &str, transfer: bool, rounds: bool) -> Vec<Fix> {
+    let head = match rounds && op != "PART" {
+        false => "eight at once instead of one after another",
+        true => {
+            "eight at once, a round at a time: a key written again waits for the write before it"
+        }
+    };
     if op == "PART" {
-        return parts_at_once(head);
+        return parts_at_once(head, transfer);
     }
-    // what they go over
+    // what they go over: a round's keys (a write's, with its bodies)
     let each = if op == "LIST" { "prefixes" } else { "keys" };
+    let round = rounds.then_some(match op {
+        "PUT" => ("bodies", "written"),
+        _ => (each, "rounds"),
+    });
     // (python, java's async client, go, js, object_store, the AWS SDK for
     // Rust): one request
     let (py, java, go, js, rust, aws) = match op {
@@ -956,7 +1153,11 @@ fn at_once(op: &str) -> Vec<Fix> {
             "s3.list_objects_v2().bucket(b).prefix(k).into_paginator().send().try_collect()",
         ),
         "PUT" => (
-            "s3.put_object(Bucket=b, Key=k, Body=bodies[k])",
+            match (transfer, rounds) {
+                (true, false) => "s3.upload_file(paths[k], b, k)",
+                (true, true) => "s3.upload_file(bodies[k], b, k)",
+                _ => "s3.put_object(Bucket=b, Key=k, Body=bodies[k])",
+            },
             "s3Async.putObject(r -> r.bucket(b).key(k), AsyncRequestBody.fromBytes(bodies.get(k)))",
             "_, err := s3c.PutObject(gctx, &s3.PutObjectInput{Bucket: &b, Key: &k, Body: bytes.NewReader(bodies[k])})\n        return err",
             "() => s3.send(new PutObjectCommand({ Bucket: b, Key: k, Body: bodies[k] }))",
@@ -980,7 +1181,11 @@ fn at_once(op: &str) -> Vec<Fix> {
             "s3.delete_object().bucket(b).key(k).send()",
         ),
         _ => (
-            "s3.get_object(Bucket=b, Key=k)[\"Body\"].read()",
+            if transfer {
+                "s3.download_file(b, k, paths[k])"
+            } else {
+                "s3.get_object(Bucket=b, Key=k)[\"Body\"].read()"
+            },
             "s3Async.getObject(r -> r.bucket(b).key(k), AsyncResponseTransformer.toBytes())",
             "out, err := s3c.GetObject(gctx, &s3.GetObjectInput{Bucket: &b, Key: &k})\n        if err != nil {\n            return err\n        }\n        defer out.Body.Close()\n        _, err = io.ReadAll(out.Body)\n        return err",
             // (a body not read keeps its connection: each is read here)
@@ -998,56 +1203,125 @@ fn at_once(op: &str) -> Vec<Fix> {
     } else {
         ("", "")
     };
-    vec![
-        owned(
-            "python",
-            format!(
-                "# {head}\nfrom concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(8) as pool:\n    results = list(pool.map(lambda k: {py}, {each}))"
-            ),
+    let python = match round {
+        None => format!(
+            "# {head}\nfrom concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(8) as pool:\n    results = list(pool.map(lambda k: {py}, {each}))"
         ),
+        Some((each, all)) => format!(
+            "# {head}\nfrom concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(8) as pool:\n    for {each} in {all}:  # a round: each key in it once\n        results = list(pool.map(lambda k: {py}, {each}))"
+        ),
+    };
+    // (the others': what sends them at once, in a loop over the rounds)
+    let keyed = matches!(round, Some(("bodies", _)));
+    let turn = |start: &str, code: String, end: &str| match round {
+        None => code,
+        Some(_) => {
+            let code: Vec<String> = code.lines().map(|l| format!("    {l}")).collect();
+            format!("{start}\n{}\n{end}", code.join("\n"))
+        }
+    };
+    let over = round.map_or(each, |(each, _)| each);
+    let all = round.map_or("", |(_, all)| all);
+    let java_each = if keyed { "bodies.keySet()" } else { each };
+    let java = turn(
+        &format!("for (var {over} : {all}) {{ // a round: each key in it once"),
+        format!(
+            "var all = {java_each}.stream().map(k -> {java}).toList();\nCompletableFuture.allOf(all.toArray(CompletableFuture[]::new)).join();"
+        ),
+        "}",
+    );
+    let ranged = if keyed {
+        "k := range bodies"
+    } else {
+        &format!("_, k := range {each}")
+    };
+    let go = turn(
+        &format!("for _, {over} := range {all} {{ // a round: each key in it once"),
+        format!(
+            "g, gctx := errgroup.WithContext(ctx)\ng.SetLimit(8)\nfor {ranged} {{\n    g.Go(func() error {{\n        {go}\n    }})\n}}\nif err := g.Wait(); err != nil {{\n    return err\n}}"
+        ),
+        "}",
+    );
+    let js_keys = if keyed {
+        "const keys = Object.keys(bodies);\n"
+    } else {
+        ""
+    };
+    let js = turn(
+        &format!("for (const {over} of {all}) {{ // a round: each key in it once"),
+        format!(
+            "{js_keys}const results = new Array({each}.length);\nlet next = 0;\nawait Promise.all(Array.from({{ length: 8 }}, async () => {{\n  for (let i = next++; i < {each}.length; i = next++) {{\n    const k = {each}[i];\n    results[i] = await ({js})();\n  }}\n}}));"
+        ),
+        "}",
+    );
+    let (store_over, store_each) = match keyed {
+        true => ("payloads", "payloads.keys().cloned()"),
+        false => ("paths", "paths"),
+    };
+    let by = if keyed { "&" } else { "" };
+    let store = turn(
+        &format!("for {store_over} in {by}{all} {{ // a round: each key in it once"),
+        format!(
+            "let results: Vec<_> = futures::stream::iter({store_each}).map(|p| async move {{ {rust} }}).buffered(8).try_collect().await?;"
+        ),
+        "}",
+    );
+    let aws_each = if keyed {
+        "bodies.keys().cloned()"
+    } else {
+        each
+    };
+    let aws = turn(
+        &format!("for {over} in {by}{all} {{ // a round: each key in it once"),
+        format!(
+            "let results: Vec<_> = futures::stream::iter({aws_each}).map(|k| {aws}).buffered(8).try_collect().await?;"
+        ),
+        "}",
+    );
+    vec![
+        owned("python", python),
+        asyncio::at_once(head, op, round),
         owned(
             "java",
             format!(
-                "// at once instead of one after another (as many as the async client's maxConcurrency)\n{java_found}var all = {each}.stream().map(k -> {java}).toList();\nCompletableFuture.allOf(all.toArray(CompletableFuture[]::new)).join();"
+                "// {} (as many as the async client's maxConcurrency)\n{java_found}{java}",
+                head.replacen("eight at once", "at once", 1)
             ),
         ),
         owned(
             "go",
-            format!(
-                "// {head} (Go 1.22+: k is each turn's own)\n{go_found}g, gctx := errgroup.WithContext(ctx)\ng.SetLimit(8)\nfor _, k := range {each} {{\n    g.Go(func() error {{\n        {go}\n    }})\n}}\nif err := g.Wait(); err != nil {{\n    return err\n}}"
-            ),
+            format!("// {head} (Go 1.22+: k is each turn's own)\n{go_found}{go}"),
         ),
         owned(
             "js",
             format!(
-                "// {head}: eight workers, each taking the next of {each} in turn (no dependency)\nconst results = new Array({each}.length);\nlet next = 0;\nawait Promise.all(Array.from({{ length: 8 }}, async () => {{\n  for (let i = next++; i < {each}.length; i = next++) {{\n    const k = {each}[i];\n    results[i] = await ({js})();\n  }}\n}}));"
+                "// {head}: eight workers, each taking the next of the keys in turn (no dependency)\n{js}"
             ),
         ),
         owned(
             "rust",
-            format!(
-                "// {head} (object_store)\nlet store = &store;\nlet results: Vec<_> = futures::stream::iter(paths).map(|p| async move {{ {rust} }}).buffered(8).try_collect().await?;"
-            ),
+            format!("// {head} (object_store)\nlet store = &store;\n{store}"),
         ),
-        owned(
-            RUST_AWS,
-            format!(
-                "// {head}\nlet results: Vec<_> = futures::stream::iter({each}).map(|k| {aws}).buffered(8).try_collect().await?;"
-            ),
-        ),
+        owned(RUST_AWS, format!("// {head}\n{aws}")),
     ]
 }
 
 /// An upload's parts sent eight at once ([`at_once`]): each numbered from 1
 /// (S3's part numbers; the chunks from 0), and each one's ETag kept with its
 /// number, in the parts' order, for the completion, which names them all.
-fn parts_at_once(head: &str) -> Vec<Fix> {
+/// boto3's own transfer (`transfer`) numbers them itself: its setting.
+fn parts_at_once(head: &str, transfer: bool) -> Vec<Fix> {
     let with = "each part's ETag kept with its number, in order, for the completion";
     vec![
-        owned(
-            "python",
-            format!(
-                r##"# {head}; {with}
+        match transfer {
+            true => f(
+                "python",
+                "# the parts of a file at once: boto3's transfer sends them, eight threads of its own\nfrom boto3.s3.transfer import TransferConfig\ns3.upload_file(path, b, k, Config=TransferConfig(max_concurrency=8, use_threads=True))",
+            ),
+            false => owned(
+                "python",
+                format!(
+                    r##"# {head}; {with}
 from concurrent.futures import ThreadPoolExecutor
 def upload(n):  # part numbers start at 1
     out = s3.upload_part(Bucket=b, Key=key, UploadId=upload_id, PartNumber=n, Body=chunks[n - 1])
@@ -1055,8 +1329,10 @@ def upload(n):  # part numbers start at 1
 with ThreadPoolExecutor(8) as pool:
     parts = list(pool.map(upload, range(1, len(chunks) + 1)))
 s3.complete_multipart_upload(Bucket=b, Key=key, UploadId=upload_id, MultipartUpload={{"Parts": parts}})"##
+                ),
             ),
-        ),
+        },
+        asyncio::parts_at_once(head, with),
         owned(
             "java",
             format!(
@@ -1148,6 +1424,7 @@ pub fn language(sdk: &str) -> Option<&'static str> {
     let name = sdk.split_whitespace().next().unwrap_or("");
     Some(match name {
         "boto3" | "botocore" | "s3fs" => "python",
+        "aiobotocore" => ASYNCIO,
         "aws-sdk-java" | "hadoop-aws" | "hadoop" => "java",
         "aws-sdk-go" | "aws-sdk-go-v2" => "go",
         "aws-sdk-js" => "js",
@@ -1199,7 +1476,21 @@ pub fn catalogue() -> Vec<Snippet> {
             }
             "obs.serial" => {
                 for op in OPS {
-                    add(format!("{key}[{op}]"), at_once(op));
+                    add(format!("{key}[{op}]"), at_once(op, false, false));
+                    if op != "PART" {
+                        add(format!("{key}[{op},rounds]"), at_once(op, false, true));
+                    }
+                    // (boto3's transfers: its fix alone is another)
+                    if matches!(op, "GET" | "PUT" | "PART") {
+                        for rounds in [false, true] {
+                            let mut fixes = at_once(op, true, rounds);
+                            fixes.retain(|f| f.sdk == "python");
+                            if op != "PART" || !rounds {
+                                let form = if rounds { ",rounds" } else { "" };
+                                add(format!("{key}[{op},transfer{form}]"), fixes);
+                            }
+                        }
+                    }
                 }
             }
             _ if key.starts_with("trial.advice.") => {
@@ -1221,6 +1512,11 @@ pub fn for_sdk<'a>(fixes: &'a [Fix], sdk: Option<&str>) -> Option<&'a Fix> {
         .iter()
         .find(|f| f.sdk == "config")
         .or_else(|| fixes.iter().find(|f| Some(f.sdk) == lang))
+        // (a change with no request in it is said once, as Python)
+        .or_else(|| {
+            let python = lang == Some(ASYNCIO);
+            fixes.iter().find(|f| python && f.sdk == "python")
+        })
 }
 
 /// A run after acting on the findings that name what they save.
@@ -2539,6 +2835,10 @@ fn kind_name(key: &str) -> &'static str {
         "obs.small" | "obs.small.parts" => "small files",
         "obs.deletes" => "objects deleted one at a time",
         "obs.polled" => "a missing key polled",
+        "obs.pages" => "a listing in small pages",
+        "obs.copied" => "objects copied through the program",
+        "obs.rewritten" => "objects written again as they were",
+        "obs.unread" => "objects asked for and not read",
         "obs.serial" => "requests one after another",
         "obs.connections" | "obs.connections.cli" => "a connection opened for each request",
         "obs.pool" | "obs.pool.untold" => "requests queued for the client's pool",
@@ -2668,8 +2968,16 @@ mod tests {
         }
         // eight GETs at once: each body read and closed (Go's connection is
         // kept only so)
-        assert!(at_once("GET")[2].code.contains("defer out.Body.Close()"));
-        assert!(at_once("GET")[3].code.contains("transformToByteArray"));
+        assert!(
+            at_once("GET", false, false)[3]
+                .code
+                .contains("defer out.Body.Close()")
+        );
+        assert!(
+            at_once("GET", false, false)[4]
+                .code
+                .contains("transformToByteArray")
+        );
         // listings one after another are listed at once, never read as GETs
         // (32.0's eval); an upload's parts are sent at once
         let r = |kind: &str, method: &str| Record {
@@ -2678,7 +2986,12 @@ mod tests {
             ..Default::default()
         };
         let lists = [r("ListObjectsV2", "GET"), r("ListObjectsV2", "GET")];
-        let fixes = for_finding("obs.serial", &lists.iter().collect::<Vec<_>>(), false);
+        let fixes = for_finding(
+            "obs.serial",
+            &lists.iter().collect::<Vec<_>>(),
+            false,
+            false,
+        );
         assert!(fixes.iter().all(|f| !f.code.contains("GetObject")
             && !f.code.contains("get_object")
             && !f.code.contains("store.get")));
@@ -2688,7 +3001,12 @@ mod tests {
             r("UploadPart", "PUT"),
             r("CreateMultipartUpload", "POST"),
         ];
-        let fixes = for_finding("obs.serial", &parts.iter().collect::<Vec<_>>(), false);
+        let fixes = for_finding(
+            "obs.serial",
+            &parts.iter().collect::<Vec<_>>(),
+            false,
+            false,
+        );
         assert!(
             fixes[0].code.contains("s3.upload_part("),
             "{}",

@@ -233,7 +233,9 @@ Exit 4 when the dry run would delete any.
 | `--by state` | The whole of its time by what it was doing, at which lines, and each of its processes. |
 | `--by critical` | What decided how long it took: from its end back, each request the next one waited for (read from the times), and the program's time between them. A request not on it can be made faster with no gain. |
 | `--by retry` | What its retries cost: the time the run stood still for them, the calls, attempts, bytes and money, by operation and line. |
-| `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Like the four above, not with `--errors`, `--requests`, `--all` or `--since`. |
+| `--by data` | What became of the bytes: read once, read again, copied to another key, left unread; written new, the same as was there, replaced, failed. Each folder and line its own row (`--all`: every one). |
+| `--by order` | Requests sent one after another: what each loop takes now and 8 at once, in how many rounds, and what the rest wait for. Modelled. |
+| `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Like the six above, not with `--errors`, `--requests`, `--all` or `--since`. |
 | `-f json` | What an agent acts on ([below](#show--f-json)). |
 
 `--since` only reads: kept findings do not change. Runs of different programs, or a run that failed or recorded
@@ -256,7 +258,7 @@ saving (time; money from a cent, a month's too) and one fix.
 
 #### What the program was doing
 
-- **Its whole time** (45.0). From its start to its exit, every moment is one of: starting, loading modules, computing,
+- **Its whole time** (45.0). From its start to its exit, every moment is one of: starting, loading modules, making S3 clients (Python, 46.1), computing,
   waiting for the store, for a thread or an event, sleeping, waiting for its processes, on the network outside its requests,
   waiting for what is not known, exiting, not known. They add up to the run; the lines each was at are beside it, and a second or more
   with nothing done is said. What cannot be told is said so, never guessed. A run of several processes has each on its own.
@@ -504,17 +506,21 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.relog` | a table's log or metadata read again each time the table is opened | open it once, and pass it on |
 | `obs.listed` | a prefix listed 5+ times, nothing written under it between | list once |
 | `obs.crawl` | 20+ prefixes each listed under 5 times (partition discovery, a tree walk); 1%; one a run | a manifest, or the table format's metadata |
+| `obs.pages` | a listing gone through in pages under 1,000 keys, 10+ requests more than S3 needs; 1% | no `MaxKeys`, no page size |
 | `obs.rangeagain` | the same bytes read 10+ times past the first, nothing written between (a Parquet footer per query); 1%; one a run | keep each range read (until the program writes it) |
 | `obs.nearranges` | 10+ ranged reads under 1 MiB of one object in one pass, in groups; 1%; one a run | one request a group (object_store's `get_ranges`, or one range sliced) |
 | `obs.wholeread` | objects of 1 MiB+ read whole that are also read by range, 16 MiB+ past their ranges and a tenth of bytes out; one a run | read the ranges used |
 | `obs.smallreads` | 500+ objects under 1 MiB read whole one GET each, a fifth of requests; one a run | pack into larger files (JSONL, tar) |
+| `obs.copied` | 3+ objects read whole and written as they were to another key | `CopyObject`: the store copies |
+| `obs.unread` | 5+ GETs left before their end, a tenth of the body or more unsent; no saving said | HEAD for what the object is; a range for a part of it |
+| `obs.rewritten` | 10+ writes of what their key held already; 1% | keep a hash of what was last written |
 | `obs.headget` | HEAD then GET of one object, 3+ times | GET alone |
 | `obs.small` | objects under 64 KiB of a kind, each written alone, in 50+ requests (50 PUTs, 17 uploads of one part), or 30+ of a table's files (Parquet, ORC, Avro, Arrow), a fifth of cost; or 3 multipart uploads of one part under 5 MiB; one a run | batch into fewer, larger objects; one PUT |
 | `obs.deletes` | 20+ objects deleted one request each, not on a condition; 1% of requests | `DeleteObjects` (1,000 a request) |
 | `obs.rmw` | a key read and written back with no `If-Match`, 3+ times, or once when two of them were seen to overlap | a conditional write |
 | `obs.polled` | a key asked for 5+ times while missing (404); 1% against backing off from 1 s to 1 min | back off, a waiter, an event |
 | `obs.throttled` | requests throttled (503, 429), or a prefix near S3's rate | adaptive retries, jittered backoff; keys over more prefixes |
-| `obs.serial` | requests one after another, one code line and key shape, that 8 at once would finish 100 ms sooner | send them at once, as the operation they are |
+| `obs.serial` | requests one after another, one code line and key shape, that 8 at once would finish 100 ms sooner | send them at once, as the operation they are; keys written again and again, a round at a time |
 | `obs.connections` | 20+ requests, four in five on a new connection; one a run | one client, made once; each body read to its end |
 | `obs.checksum` | uploads a non-AWS store refused for a checksum the SDK added unasked; a warning | `when_required`, or `AWS_REQUEST_CHECKSUM_CALCULATION=when_required` |
 | `obs.pool` | the limit is `concurrency` and more at once got more done, or it cannot be told (`obs.pool.untold`) | a pool twice the most at once ([what limits a run](#what-limits-a-run)) |
@@ -549,6 +555,10 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
   down to 50 ms (`heldFindings`); one under 200 ms is `nearThreshold`, and `check` fails no run for it (`check.near`)
   nor says it gone. In a diagnosis, a loop its other findings' fix leaves under 2 requests of (a key read 40 times,
   cached) is no member: nothing is left to send at once.
+- `obs.copied`, `obs.rewritten` go by the ETag, the store's own word for a content; where it says none, nothing is
+  said. `obs.unread` is a lower bound: an object small enough to be in the sockets whole was sent, read or not.
+- A fix is in the program's own calls (46.1): asyncio for a program that awaits aiobotocore itself (no code where a
+  package does, as s3fs), boto3's `TransferConfig` for its transfers (boto3 1.38 on: an older one's requests do not say they are a transfer's).
 - `obs.connections`: not after 30 s idle (it may have closed); not of a run recorded before 34.6.0, nor an import.
 - `obs.pool` (38.0): of the run's timing alone, `nearThreshold` always: `check` fails no run for it. Its saving,
   `modelled`, is half the time the pool was full when more at once got more done (were the store to keep up with

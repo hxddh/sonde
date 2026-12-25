@@ -890,7 +890,7 @@ fn credit(out: &mut [FindingChange], a: &Run, b: &Run, ia: &BTreeMap<String, usi
                 Some(own as f64 / was.max(1) as f64)
             } else {
                 let n = c.saved_requests?;
-                (c.predicted.requests > 0).then(|| n as f64 / c.predicted.requests as f64)
+                (c.predicted.requests > 0).then_some(n as f64 / c.predicted.requests as f64)
             }
         })
         .collect();

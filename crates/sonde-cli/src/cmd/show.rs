@@ -74,6 +74,8 @@ pub(super) enum By {
     State,
     Critical,
     Retry,
+    Data,
+    Order,
 }
 
 fn by_arg(text: &str) -> Result<By, String> {
@@ -82,6 +84,8 @@ fn by_arg(text: &str) -> Result<By, String> {
         "state" => return Ok(By::State),
         "critical" => return Ok(By::Critical),
         "retry" => return Ok(By::Retry),
+        "data" => return Ok(By::Data),
+        "order" => return Ok(By::Order),
         _ => {}
     }
     Dimension::parse(text)
@@ -89,7 +93,7 @@ fn by_arg(text: &str) -> Result<By, String> {
         .map(By::Requests)
         .ok_or_else(|| {
             let mut all: Vec<&str> = BY.iter().map(|d| d.name()).collect();
-            all.extend(["path", "state", "critical", "retry"]);
+            all.extend(["path", "state", "critical", "retry", "data", "order"]);
             format!("{text:?} is not one of {}", all.join(", "))
         })
 }
@@ -451,7 +455,8 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
             // its operations by what they are and how each grows, its own
             // time, the run at a store's distance (44.0), its whole time by
             // state and its ways (45.0), what decided how long it took and
-            // what its retries cost (46.0); the points, the timeline, the
+            // what its retries cost (46.0), what became of the bytes it moved
+            // and what of its requests could go at once (46.1); the points, the timeline, the
             // strips and each call's attempts with --all
             let mut why = json!(analysis.why);
             if !a.all {
@@ -460,6 +465,7 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                     for (part, drawn) in [
                         ("critical", &["strip", "fromMs", "sliceMs"][..]),
                         ("retries", &["chains", "more"]),
+                        ("data", &["ways"]),
                     ] {
                         if let Some(x) = m.get_mut(part).and_then(Value::as_object_mut) {
                             x.retain(|k, _| !drawn.contains(&k.as_str()));

@@ -1,6 +1,7 @@
 //! What a whole run went to and what called what, as text: the bar of its
 //! states, a lane per process, the tree of calls, what decided how long it
-//! took and what its retries cost (`show --by state|path|critical|retry`).
+//! took and what its retries cost (`show --by state|path|critical|retry`),
+//! and what became of its bytes and the order it needed (`data`, `order`).
 
 use std::path::Path;
 
@@ -21,6 +22,7 @@ fn mark(s: State) -> (char, &'static str) {
     match s {
         State::Starting => ('^', "90"),
         State::Loading => ('l', "36"),
+        State::Client => ('c', "34"),
         State::Computing => ('#', "34"),
         State::Store => ('=', "33"),
         State::Threads => ('t', "35"),
@@ -108,6 +110,8 @@ pub(super) fn print(
             By::Path => ("paths", serde_json::json!(a.why.paths)),
             By::Critical => ("critical", serde_json::json!(a.why.critical)),
             By::Retry => ("retries", serde_json::json!(a.why.retries)),
+            By::Data => ("data", serde_json::json!(a.why.data)),
+            By::Order => ("order", serde_json::json!(a.why.order)),
             _ => ("whole", serde_json::json!(a.why.whole)),
         };
         let mut doc = serde_json::json!({
@@ -126,6 +130,8 @@ pub(super) fn print(
         By::Path => paths(a, color),
         By::Critical => critical(a, color),
         By::Retry => retries(a),
+        By::Data => data(a),
+        By::Order => order(a),
         _ => states(a, color),
     };
     if lines.is_empty() {
@@ -144,6 +150,10 @@ fn none(by: By) -> &'static str {
         }
         By::Critical => "a run of one request, or with no times of its own, has no path to say",
         By::Retry => "no request was sent again after a failure",
+        By::Data => "no byte of an object was read or written",
+        By::Order => {
+            "nothing went one after another: ten requests or more, each sent once the one before it was answered"
+        }
         _ => "its times are not known: record the program with `sonde run -- <command>`",
     }
 }
@@ -249,6 +259,106 @@ fn critical(a: &Analysis, color: bool) -> Vec<String> {
         "program before",
         "at",
     ];
+    let table = output::table(&heads, &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    out
+}
+
+/// What became of a request's bytes, in words.
+fn became(x: sonde_analysis::used::As) -> &'static str {
+    use sonde_analysis::used::As::*;
+    match x {
+        First => "read for the first time",
+        Again => "read again",
+        Copied => "copied through the program",
+        Left => "left unread to its end",
+        New => "written",
+        Same => "written as it was",
+        Replaced => "written, then written over",
+        Failed => "failed",
+    }
+}
+
+/// What became of the bytes the run moved, and the way they went: the
+/// folder, the line, the bytes.
+fn data(a: &Analysis) -> Vec<String> {
+    let Some(d) = &a.why.data else {
+        return Vec::new();
+    };
+    let all = (d.read.bytes + d.written.bytes).max(1) as f64;
+    let mut out = vec![d.text.clone(), String::new()];
+    let rows: Vec<Vec<String>> = d
+        .read
+        .parts
+        .iter()
+        .chain(&d.written.parts)
+        .map(|x| {
+            vec![
+                became(x.became).into(),
+                sonde_fmt::bytes(x.bytes),
+                sonde_fmt::percent(x.bytes as f64 / all),
+                output::grouped(x.requests as u64),
+            ]
+        })
+        .collect();
+    let table = output::table(&["", "bytes", "of all moved", "requests"], &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    out.push(String::new());
+    let rows: Vec<Vec<String>> = d
+        .ways
+        .iter()
+        .map(|w| {
+            vec![
+                match w.op {
+                    "read" => "from".into(),
+                    _ => "to".into(),
+                },
+                w.folder.clone().unwrap_or("others".into()),
+                sonde_fmt::bytes(w.bytes),
+                became(w.became).into(),
+                w.place.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    let table = output::table(&["", "folder", "bytes", "", "at"], &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    out
+}
+
+/// What of the requests sent one after another could go at once, a row a
+/// loop: its rounds, and what the later of them wait for.
+fn order(a: &Analysis) -> Vec<String> {
+    let Some(o) = &a.why.order else {
+        return Vec::new();
+    };
+    let rows: Vec<Vec<String>> = o
+        .loops
+        .iter()
+        .map(|l| {
+            vec![
+                format!("{} {}", l.kind, l.on),
+                output::grouped(l.requests as u64),
+                output::duration(l.now_ms),
+                output::duration(l.at_once_ms),
+                output::grouped((l.rounds.len() + l.more_rounds) as u64),
+                match l.waits.first() {
+                    Some(f) => sonde_analysis::phrase::en_of(f.what.said(), &Default::default()),
+                    None => "nothing".into(),
+                },
+                l.place.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    let heads = [
+        "one after another",
+        "requests",
+        "now",
+        "at once",
+        "rounds",
+        "waits for",
+        "at",
+    ];
+    let mut out = vec![o.text.clone(), String::new()];
     let table = output::table(&heads, &rows).to_string();
     out.extend(table.lines().map(|l| l.trim_end().to_string()));
     out

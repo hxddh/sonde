@@ -1061,6 +1061,13 @@ pub struct Why {
     /// What its retries cost it; none where nothing was sent again (46.0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retries: Option<crate::retried::Retried>,
+    /// What became of the bytes it moved, and the way they went (46.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<crate::used::Used>,
+    /// What of its requests one after another could go at once, and what
+    /// had to wait (46.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<crate::order::Order>,
     /// What its time went to, to be held against another run's (45.0).
     #[serde(skip)]
     pub went: Vec<crate::whole::Went>,
@@ -1077,30 +1084,26 @@ pub(crate) fn why(
     header: &crate::run::RunHeader,
     waits: &[f64],
     prices: &crate::profile::RequestPrices,
+    by_id: &RecordsById,
+    chains: &[crate::profile::Chain],
     at_store: Option<AtStore>,
 ) -> Why {
-    let by_id = RecordsById::of(records);
-    let (kinds, kind_of) = kinds(episodes, repeated, &by_id);
+    let (kinds, kind_of) = kinds(episodes, repeated, by_id);
     let timed = !header.whole_seconds && !records.is_empty();
     if !timed {
         return Why {
             kinds,
+            data: crate::used::used(records),
             ..Default::default()
         };
     }
+    let order = crate::order::order(records, chains, by_id);
     let (from, start, to) = span(records, header, vitals);
     let gaps = gaps(records, from, to);
     let walked = Walked::of(&gaps, vitals, from, to);
     let whole = crate::whole::whole(records, &walked, vitals, start);
     let paths = crate::whole::paths(records, waits, prices, &walked);
-    let went = crate::whole::went(
-        &walked,
-        records,
-        waits,
-        (&kinds, &kind_of),
-        episodes,
-        &by_id,
-    );
+    let went = crate::whole::went(&walked, records, waits, (&kinds, &kind_of), episodes, by_id);
     let told = vitals.says_doing().then(|| walked.worked());
     drop(walked);
     let own = header
@@ -1112,7 +1115,7 @@ pub(crate) fn why(
         records,
         episodes,
         &kind_of,
-        &by_id,
+        by_id,
         (from, start, to),
         &lines,
         &spans,
@@ -1129,7 +1132,7 @@ pub(crate) fn why(
     }
     // (let go first: of a million requests, what the path needs is no more
     // than what the steps before held)
-    drop((by_id, spans, gaps));
+    drop((spans, gaps));
     let critical = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
     let wall_ms = (to - from) as f64 / 1000.0;
     let retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
@@ -1142,6 +1145,8 @@ pub(crate) fn why(
         paths,
         critical,
         retries,
+        data: crate::used::used(records),
+        order,
         went,
         at_store,
     }
