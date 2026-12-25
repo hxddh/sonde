@@ -632,7 +632,7 @@ export interface TomlPlan {
 
 /** A finding's fix: code for an SDK, or (`config`) a store's or an engine's setting. */
 export interface Fix {
-  sdk: "python" | "java" | "go" | "js" | "rust" | "rust-aws" | "config";
+  sdk: "python" | "python-asyncio" | "java" | "go" | "js" | "rust" | "rust-aws" | "config";
   code: string;
   setting?: EngineSetting;
 }
@@ -1407,6 +1407,52 @@ export interface Retried {
   text: string;
 }
 
+/** What became of bytes moved: read for the first time, read again, read whole and written as they were elsewhere (and
+ * that write), sent of an answer left before its end; written new, as the key held them, over later in the run; failed. */
+export type Became = "first" | "again" | "copied" | "left" | "new" | "same" | "replaced" | "failed";
+
+/** What became of the bytes a run moved, and the way they went (`Why.data`). */
+export interface DataUsed {
+  read: BytesMoved;
+  written: BytesMoved;
+  /** What changed nothing: read again, copied through, left, written as it was. */
+  idleBytes: number;
+  /** By folder, line and what became of them; no `folder` or `place`: those past the ones named. */
+  ways: { op: "read" | "write"; folder?: string; place?: string; as: Became; bytes: number; requests: number }[];
+  phrases?: Phrase[];
+  text: string;
+}
+export interface BytesMoved {
+  bytes: number;
+  requests: number;
+  parts: { as: Became; bytes: number; requests: number }[];
+}
+
+/** Of its requests sent one after another, what could go at once and what had to wait (`Why.order`). */
+export interface OrderNeeded {
+  requests: number;
+  of: number;
+  nowMs: number;
+  /** Modelled: each sent as soon as what it waits for is answered, `concurrency` at once. */
+  atOnceMs: number;
+  concurrency: number;
+  waiting: number;
+  loops: {
+    kind: string;
+    on: string;
+    place?: string;
+    requests: number;
+    nowMs: number;
+    atOnceMs: number;
+    rounds: { requests: number; ms: number }[];
+    moreRounds?: number;
+    waits: { for: "write" | "read" | "page" | "list" | "answer" | "source" | "upload"; requests: number }[];
+  }[];
+  basis: Basis;
+  phrases?: Phrase[];
+  text: string;
+}
+
 /** What a program relies on, and how each store it was replayed on answered (`Runs.coverage`). */
 export interface StoresTried {
   /** Each thing it relies on, by the probe that checks it (its verdict here is no store's). */
@@ -1436,6 +1482,8 @@ export interface Why {
   paths?: CallPaths;
   critical?: Critical;
   retries?: Retried;
+  data?: DataUsed;
+  order?: OrderNeeded;
   /** The run on a store as far as S3 is, modelled: `saves` by diagnosis. */
   atStore?: { firstByteMs: number; wallMs: number; /** the least it takes, its requests as many at once all through as at its most */ leastMs?: number; waitingMs: number; saves: Record<string, number>; phrases?: Phrase[]; text: string };
 }

@@ -1702,7 +1702,7 @@ async fn every_json_output_is_as_its_schema_says() {
             let args = [&["show", ways, "-f", "json"], all].concat();
             holds("show", &b.json(&args, 0).await);
         }
-        for by in ["path", "state", "critical", "retry"] {
+        for by in ["path", "state", "critical", "retry", "data", "order"] {
             let args = ["show", ways, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
         }

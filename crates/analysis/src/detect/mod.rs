@@ -38,7 +38,7 @@ mod polled;
 mod ranges;
 mod rename;
 mod rmw;
-mod serial;
+pub(crate) mod serial;
 mod small;
 mod table;
 mod throttled;

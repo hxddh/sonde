@@ -17,3 +17,4 @@ export * from "./whole";
 export { cost } from "../../format";
 export * from "./answers";
 export * from "./decided";
+export * from "./moved";

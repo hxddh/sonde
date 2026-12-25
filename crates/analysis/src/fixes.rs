@@ -1230,7 +1230,11 @@ fn at_once(op: &str, transfer: bool, rounds: bool) -> Vec<Fix> {
         ),
         "}",
     );
-    let ranged = if keyed { "k := range bodies" } else { &format!("_, k := range {each}") };
+    let ranged = if keyed {
+        "k := range bodies"
+    } else {
+        &format!("_, k := range {each}")
+    };
     let go = turn(
         &format!("for _, {over} := range {all} {{ // a round: each key in it once"),
         format!(
@@ -1238,7 +1242,11 @@ fn at_once(op: &str, transfer: bool, rounds: bool) -> Vec<Fix> {
         ),
         "}",
     );
-    let js_keys = if keyed { "const keys = Object.keys(bodies);\n" } else { "" };
+    let js_keys = if keyed {
+        "const keys = Object.keys(bodies);\n"
+    } else {
+        ""
+    };
     let js = turn(
         &format!("for (const {over} of {all}) {{ // a round: each key in it once"),
         format!(
@@ -1258,7 +1266,11 @@ fn at_once(op: &str, transfer: bool, rounds: bool) -> Vec<Fix> {
         ),
         "}",
     );
-    let aws_each = if keyed { "bodies.keys().cloned()" } else { each };
+    let aws_each = if keyed {
+        "bodies.keys().cloned()"
+    } else {
+        each
+    };
     let aws = turn(
         &format!("for {over} in {by}{all} {{ // a round: each key in it once"),
         format!(
@@ -1307,9 +1319,9 @@ fn parts_at_once(head: &str, transfer: bool) -> Vec<Fix> {
                 "# the parts of a file at once: boto3's transfer sends them, eight threads of its own\nfrom boto3.s3.transfer import TransferConfig\ns3.upload_file(path, b, k, Config=TransferConfig(max_concurrency=8, use_threads=True))",
             ),
             false => owned(
-            "python",
-            format!(
-                r##"# {head}; {with}
+                "python",
+                format!(
+                    r##"# {head}; {with}
 from concurrent.futures import ThreadPoolExecutor
 def upload(n):  # part numbers start at 1
     out = s3.upload_part(Bucket=b, Key=key, UploadId=upload_id, PartNumber=n, Body=chunks[n - 1])
@@ -1317,8 +1329,8 @@ def upload(n):  # part numbers start at 1
 with ThreadPoolExecutor(8) as pool:
     parts = list(pool.map(upload, range(1, len(chunks) + 1)))
 s3.complete_multipart_upload(Bucket=b, Key=key, UploadId=upload_id, MultipartUpload={{"Parts": parts}})"##
+                ),
             ),
-        ),
         },
         asyncio::parts_at_once(head, with),
         owned(
@@ -2956,8 +2968,16 @@ mod tests {
         }
         // eight GETs at once: each body read and closed (Go's connection is
         // kept only so)
-        assert!(at_once("GET", false, false)[3].code.contains("defer out.Body.Close()"));
-        assert!(at_once("GET", false, false)[4].code.contains("transformToByteArray"));
+        assert!(
+            at_once("GET", false, false)[3]
+                .code
+                .contains("defer out.Body.Close()")
+        );
+        assert!(
+            at_once("GET", false, false)[4]
+                .code
+                .contains("transformToByteArray")
+        );
         // listings one after another are listed at once, never read as GETs
         // (32.0's eval); an upload's parts are sent at once
         let r = |kind: &str, method: &str| Record {
@@ -2966,7 +2986,12 @@ mod tests {
             ..Default::default()
         };
         let lists = [r("ListObjectsV2", "GET"), r("ListObjectsV2", "GET")];
-        let fixes = for_finding("obs.serial", &lists.iter().collect::<Vec<_>>(), false, false);
+        let fixes = for_finding(
+            "obs.serial",
+            &lists.iter().collect::<Vec<_>>(),
+            false,
+            false,
+        );
         assert!(fixes.iter().all(|f| !f.code.contains("GetObject")
             && !f.code.contains("get_object")
             && !f.code.contains("store.get")));
@@ -2976,7 +3001,12 @@ mod tests {
             r("UploadPart", "PUT"),
             r("CreateMultipartUpload", "POST"),
         ];
-        let fixes = for_finding("obs.serial", &parts.iter().collect::<Vec<_>>(), false, false);
+        let fixes = for_finding(
+            "obs.serial",
+            &parts.iter().collect::<Vec<_>>(),
+            false,
+            false,
+        );
         assert!(
             fixes[0].code.contains("s3.upload_part("),
             "{}",

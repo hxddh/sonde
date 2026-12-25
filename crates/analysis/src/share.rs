@@ -295,7 +295,16 @@ pub fn write_run_json(
     let waits = reckoning.waits;
     let again = crate::why::again(&s.records);
     let mut why = crate::why::why(
-        &s.records, &again, &eps, &s.vitals, &s.header, &waits, prices, at_store,
+        &s.records,
+        &again,
+        &eps,
+        &s.vitals,
+        &s.header,
+        &waits,
+        prices,
+        &reckoning.by_id,
+        &profile.chains,
+        at_store,
     );
     crate::why::mark(
         &mut why,

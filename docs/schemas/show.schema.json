@@ -3653,6 +3653,12 @@
         },
         "retries": {
           "$ref": "#/$defs/retries"
+        },
+        "data": {
+          "$ref": "#/$defs/data"
+        },
+        "order": {
+          "$ref": "#/$defs/order"
         }
       },
       "required": [
@@ -4206,6 +4212,321 @@
         "bytes",
         "cost",
         "groups",
+        "text"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "description": "What became of the bytes the run moved (46.1), told by its requests and their answers (their ETags and lengths). What the program did with bytes it read once is not known: `first` does not say they were of use. Absent where no object's bytes were read or written.",
+      "properties": {
+        "read": {
+          "type": "object",
+          "description": "The answers' bodies of `GetObject`.",
+          "properties": {
+            "bytes": {
+              "type": "integer"
+            },
+            "requests": {
+              "type": "integer"
+            },
+            "parts": {
+              "type": "array",
+              "description": "By what became of them; they add up to `bytes`. A read partly read before is counted, as a request, where most of it was.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "as": {
+                    "type": "string",
+                    "enum": [
+                      "first",
+                      "again",
+                      "copied",
+                      "left",
+                      "new",
+                      "same",
+                      "replaced",
+                      "failed"
+                    ],
+                    "description": "Read for the first time since it was written; read again as it was; read whole and written elsewhere as it was (and that write); sent of an answer the program left before its end; written; written as its key held it already; written, then over with something else in this run; of a request that failed."
+                  },
+                  "bytes": {
+                    "type": "integer"
+                  },
+                  "requests": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "as",
+                  "bytes",
+                  "requests"
+                ]
+              }
+            }
+          },
+          "required": [
+            "bytes",
+            "requests",
+            "parts"
+          ]
+        },
+        "written": {
+          "type": "object",
+          "description": "What `PutObject`, `UploadPart` and `PostObject` sent.",
+          "properties": {
+            "bytes": {
+              "type": "integer"
+            },
+            "requests": {
+              "type": "integer"
+            },
+            "parts": {
+              "type": "array",
+              "description": "By what became of them; they add up to `bytes`. A read partly read before is counted, as a request, where most of it was.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "as": {
+                    "type": "string",
+                    "enum": [
+                      "first",
+                      "again",
+                      "copied",
+                      "left",
+                      "new",
+                      "same",
+                      "replaced",
+                      "failed"
+                    ],
+                    "description": "Read for the first time since it was written; read again as it was; read whole and written elsewhere as it was (and that write); sent of an answer the program left before its end; written; written as its key held it already; written, then over with something else in this run; of a request that failed."
+                  },
+                  "bytes": {
+                    "type": "integer"
+                  },
+                  "requests": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "as",
+                  "bytes",
+                  "requests"
+                ]
+              }
+            }
+          },
+          "required": [
+            "bytes",
+            "requests",
+            "parts"
+          ]
+        },
+        "idleBytes": {
+          "type": "integer",
+          "description": "What changed nothing: read again, copied (in and out), left, written as it was."
+        },
+        "ways": {
+          "type": "array",
+          "description": "The way they went, the most bytes first: by folder, line and what became of them. With `--all`.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write"
+                ]
+              },
+              "folder": {
+                "type": "string",
+                "description": "Its bucket and folder, three levels at most. Absent: the folders past the 7 with the most bytes, together."
+              },
+              "place": {
+                "type": "string",
+                "description": "The line that sent them. Absent: not known, or the lines past the 7 with the most bytes."
+              },
+              "as": {
+                "type": "string",
+                "enum": [
+                  "first",
+                  "again",
+                  "copied",
+                  "left",
+                  "new",
+                  "same",
+                  "replaced",
+                  "failed"
+                ],
+                "description": "Read for the first time since it was written; read again as it was; read whole and written elsewhere as it was (and that write); sent of an answer the program left before its end; written; written as its key held it already; written, then over with something else in this run; of a request that failed."
+              },
+              "bytes": {
+                "type": "integer"
+              },
+              "requests": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "op",
+              "as",
+              "bytes",
+              "requests"
+            ]
+          }
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "read",
+        "written",
+        "idleBytes",
+        "text"
+      ]
+    },
+    "order": {
+      "type": "object",
+      "description": "Of the requests sent one after another (each once the one before was answered, ten or more), what could go at once and what had to wait (46.1): what `obs.serial` and its fix rest on. Absent where there are none, or no times.",
+      "properties": {
+        "requests": {
+          "type": "integer",
+          "description": "Sent one after another."
+        },
+        "of": {
+          "type": "integer",
+          "description": "The run's requests."
+        },
+        "nowMs": {
+          "type": "number",
+          "description": "What they took."
+        },
+        "atOnceMs": {
+          "type": "number",
+          "description": "What they take each sent as soon as what it waits for is answered, `concurrency` at once."
+        },
+        "concurrency": {
+          "type": "integer"
+        },
+        "waiting": {
+          "type": "integer",
+          "description": "Of `requests`, those that wait for one before them."
+        },
+        "loops": {
+          "type": "array",
+          "description": "One line's requests of one kind and shape of key, the longest first; 8 at most.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "on": {
+                "type": "string",
+                "description": "What they ask, its numbers as `{n}`."
+              },
+              "place": {
+                "type": "string",
+                "description": "The line that sent them."
+              },
+              "requests": {
+                "type": "integer"
+              },
+              "nowMs": {
+                "type": "number"
+              },
+              "atOnceMs": {
+                "type": "number"
+              },
+              "rounds": {
+                "type": "array",
+                "description": "Round after round: a round's requests can go together, each after one of the round before; 24 at most.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "requests": {
+                      "type": "integer"
+                    },
+                    "ms": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "requests",
+                    "ms"
+                  ]
+                }
+              },
+              "moreRounds": {
+                "type": "integer",
+                "description": "The rounds past those. Absent when none."
+              },
+              "waits": {
+                "type": "array",
+                "description": "What its requests wait for, the most first; empty when none does.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "for": {
+                      "type": "string",
+                      "enum": [
+                        "write",
+                        "read",
+                        "page",
+                        "list",
+                        "answer",
+                        "source",
+                        "upload"
+                      ],
+                      "description": "The write of the same key; the read of the key it writes; the listing's page before; a listing of where it writes, or a write where it lists; the object that named its key; the write of what it copies; the upload it is part of, begun."
+                    },
+                    "requests": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "for",
+                    "requests"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "on",
+              "requests",
+              "nowMs",
+              "atOnceMs",
+              "rounds",
+              "waits"
+            ]
+          }
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "requests",
+        "of",
+        "nowMs",
+        "atOnceMs",
+        "concurrency",
+        "waiting",
+        "loops",
+        "basis",
         "text"
       ]
     }

@@ -22,7 +22,7 @@ import { isFolded, setFolded } from "./sizes";
 import { Icon } from "./icon";
 import { diagnosesOf, findingMarks, headOf, runMs, StatusMark } from "./runview";
 import { observationText, say } from "../phrases";
-import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
+import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
 
 /** How far the board scrolls before it is away from its top, and how near the top it is back (points). */
 const AWAY = 48;
@@ -512,6 +512,34 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       legend: () => criticalLegend(props.view.why!.critical!),
       rows: () => ({ columns: ["kind", "on", "place", "requests", "ms", "share", "own_ms"], rows: props.view.why!.critical!.groups.map((g) => [g.kind, g.on, g.place ?? "", g.requests, g.ms, g.share, g.ownMs]) }),
       body: () => <CriticalPath why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} focus={focus} />,
+    },
+    {
+      // of the requests one after another, what could go at once and what had to wait
+      id: "order",
+      group: "whole",
+      wide: true,
+      testID: "order-chart",
+      when: () => hasOrder(props.view.why),
+      title: () => t("order.title"),
+      text: () => orderSaid(props.view.why!.order!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("order.hint"),
+      legend: () => orderLegend(),
+      rows: () => ({ columns: ["kind", "on", "place", "requests", "now_ms", "at_once_ms", "rounds", "waiting"], rows: props.view.why!.order!.loops.map((l) => [l.kind, l.on, l.place ?? "", l.requests, l.nowMs, l.atOnceMs, l.rounds.length + (l.moreRounds ?? 0), l.waits.reduce((n, w) => n + w.requests, 0)]) }),
+      body: () => <OrderRounds why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+    },
+    {
+      // what became of the bytes, and their way from folder through line to folder
+      id: "data",
+      group: "whole",
+      wide: true,
+      testID: "data-chart",
+      when: () => hasData(props.view.why),
+      title: () => t("data.title"),
+      text: () => dataSaid(props.view.why!.data!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("data.hint"),
+      legend: () => dataLegend(props.view.why!.data!),
+      rows: () => ({ columns: ["op", "folder", "place", "as", "bytes", "requests"], rows: props.view.why!.data!.ways.map((w) => [w.op, w.folder ?? "", w.place ?? "", w.as, w.bytes, w.requests]) }),
+      body: () => <DataFlow why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
     },
     {
       // what called what, down to the lines that sent the requests

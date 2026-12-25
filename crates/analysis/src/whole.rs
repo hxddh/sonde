@@ -54,8 +54,8 @@ use State::*;
 
 impl State {
     const ALL: [State; 12] = [
-        Starting, Loading, Client, Computing, Store, Threads, Sleeping, Children, Network, Waiting, Ending,
-        Unknown,
+        Starting, Loading, Client, Computing, Store, Threads, Sleeping, Children, Network, Waiting,
+        Ending, Unknown,
     ];
 
     fn of(d: Doing) -> State {

@@ -1306,6 +1306,11 @@ impl RunFile {
             {
                 if let Some(calls) = calls.as_deref_mut() {
                     let tag = content_tag(&r);
+                    // (which writes were of what a key held is known once the
+                    // finished run is read whole)
+                    if let Some(n) = crate::moved::length_of(&r) {
+                        crate::moved::mark_left(&mut r, n);
+                    }
                     lean(&mut r);
                     calls.contents.add(&mut self.records, &mut r, tag);
                     if let Some(h) = take_call(&mut r) {
@@ -1417,9 +1422,8 @@ impl RunFile {
         calls.contents = mark_contents(&mut records, &tags, live);
         drop(tags);
         if keep.lean() {
-            crate::moved::mark(&mut records, &held);
+            crate::moved::mark(&mut records, held);
         }
-        drop(held);
         in_send_order(&mut records);
         vitals.settle();
         vitals.name_callers(&mut records);
@@ -1536,6 +1540,7 @@ impl Calls {
 pub fn lean_all(run: &mut RunFile) -> Calls {
     let mut calls = Calls::default();
     let mut records = std::mem::take(&mut run.records);
+    crate::moved::mark_of(&mut records);
     for i in 0..records.len() {
         let (before, rest) = records.split_at_mut(i);
         let r = &mut rest[0];
@@ -1957,6 +1962,10 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
     out.records.shrink_to_fit();
     out.calls.shrink_to_fit();
     out.tags.shrink_to_fit();
+    // (of a store that says no ETag: nothing to hold)
+    if out.held.iter().all(|t| *t == 0) {
+        out.held = Vec::new();
+    }
     out.held.shrink_to_fit();
     out
 }
@@ -1980,7 +1989,9 @@ struct Gathered {
     calls: Vec<Vec<u64>>,
     /// Each block's [`Block::tags`], likewise.
     tags: Vec<Vec<u32>>,
-    held: Vec<Vec<u64>>,
+    /// … and [`Block::held`], by the place of each block's first record;
+    /// none of a block that has none.
+    held: Vec<(usize, Vec<u64>)>,
 }
 
 impl Gathered {
@@ -2012,9 +2023,14 @@ impl Gathered {
         // (a lean read's: one a record, in the records' order)
         if !b.calls.is_empty() {
             debug_assert_eq!(b.calls.len(), self.records.len() - base);
-            self.calls.push(b.calls);
-            self.tags.push(b.tags);
-            self.held.push(b.held);
+            // (copied: what a parsing thread allocated goes back to that
+            // thread's next block, and what is let go here to what comes
+            // after the reading; 20 MB at a million)
+            self.calls.push(b.calls.clone());
+            self.tags.push(b.tags.clone());
+            if !b.held.is_empty() {
+                self.held.push((base, b.held.clone()));
+            }
         }
         self.logs.extend(b.logs);
         for l in b.vitals {

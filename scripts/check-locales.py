@@ -63,6 +63,9 @@ for f in sorted(root.glob("*.json")):
 FAMILIES = {
     "audit.action.": "abortUploads deleteVersions restoreObject deleteObjects putLifecycle runProbes",
     "board.": "whole traffic latency errors where",
+    "data.": "used idle over failed",
+    "data.as.": "first again copied left new same replaced failed",
+    "order.for.": "write read page list answer source upload",
     "byGroup.": "prefix size caller key",
     "costBy.": "write list read free",
     "endpoints.failed.": "credentials unreachable keysRefused other",

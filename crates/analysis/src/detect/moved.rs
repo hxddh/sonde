@@ -21,7 +21,7 @@ fn under<'a>(places: impl Iterator<Item = (&'a str, &'a str)>) -> String {
         .unwrap_or("/".into())
 }
 
-fn place<'a>(r: &'a Record) -> (&'a str, &'a str) {
+fn place(r: &Record) -> (&str, &str) {
     ranges::place_of(r)
 }
 

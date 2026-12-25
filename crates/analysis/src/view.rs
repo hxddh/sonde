@@ -104,6 +104,19 @@ impl Query {
     }
 }
 
+/// What an operation's requests were and got: what a query by kind, answer or
+/// latency reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+struct Masks {
+    /// The kinds of request, as bits of `kind_names` (the 64th holds every
+    /// kind past the 63rd).
+    kinds: u64,
+    /// The answers, as bits of `status_names` (as `kinds`).
+    statuses: u64,
+    /// The latency buckets ([`crate::profile::LATENCY_EDGES`]) they fell in.
+    latencies: u16,
+}
+
 /// A run, analysed.
 pub struct Analysis {
     pub episodes: Vec<Episode>,
@@ -138,16 +151,12 @@ pub struct Analysis {
     pub why: crate::why::Why,
     /// Which operation each request belongs to.
     owner: crate::episode::Owners,
-    /// The kinds of request each operation sent, as bits of `kind_names`
-    /// (the 64th holds every kind past the 63rd): what a query by kind reads.
-    kinds: Vec<u64>,
+    /// What each operation sent and got, by its place in `masks` (a million
+    /// operations are of a few kinds).
+    sent: Vec<u32>,
+    masks: Vec<Masks>,
     kind_names: Vec<String>,
-    /// The answers each operation got, as bits of `status_names` (as `kinds`).
-    statuses: Vec<u64>,
     status_names: Vec<(Option<u16>, Option<String>)>,
-    /// The latency buckets ([`crate::profile::LATENCY_EDGES`]) each
-    /// operation's requests fell in, a bit a bucket.
-    latencies: Vec<u16>,
     /// The folders each operation's requests went to: `folder_ids[at[i]..at[i + 1]]`
     /// of `folder_names` (as [`crate::profile::folder_of`] names them).
     folder_at: Vec<u32>,
@@ -293,6 +302,10 @@ impl Analysis {
         crate::fixloop::since_last(dir, path, header, records, run, prices, named)
     }
 
+    fn masks_of(&self, operation: usize) -> &Masks {
+        &self.masks[self.sent[operation] as usize]
+    }
+
     pub fn of(s: &RunFile, prices: &RequestPrices) -> Analysis {
         Analysis::with(&s.header, &s.records, &s.vitals, prices)
     }
@@ -352,24 +365,30 @@ impl Analysis {
             w.add_work(&diagnoses, reckoning.wall_ms);
         }
         let at_store = crate::why::at_store(header, &reckoning, &observations, &diagnoses);
+        let (mut limit, pool) = crate::pool::of_run(records, &reckoning, &summary, header);
+        let waits = reckoning.waits;
+        // (a run held again, in the order it is replayed: 45 MB at a million, let
+        // go before the operations are counted over)
+        drop((reckoning.orders, reckoning.chains));
         // the kinds each operation sent, a bit a kind; the answers it got, the
         // latency buckets its requests fell in, and the folders they went to
         let mut kind_names: Vec<String> = Vec::new();
-        let mut kinds = vec![0u64; episodes.len()];
+        let mut sent: Vec<u32> = Vec::with_capacity(episodes.len());
+        let mut masks: Vec<Masks> = Vec::new();
+        let mut mask_at: std::collections::HashMap<Masks, u32> = Default::default();
         let mut status_names: Vec<(Option<u16>, Option<String>)> = Vec::new();
-        let mut statuses = vec![0u64; episodes.len()];
-        let mut latencies = vec![0u16; episodes.len()];
         let mut folder_names: Vec<String> = Vec::new();
         let mut folder_of: std::collections::HashMap<(&str, &str), u32> = Default::default();
         let mut folder_at: Vec<u32> = Vec::with_capacity(episodes.len() + 1);
-        let mut folder_ids: Vec<u32> = Vec::new();
+        let mut folder_ids: Vec<u32> = Vec::with_capacity(episodes.len());
         let mut callers: std::collections::HashMap<String, Vec<u32>> = Default::default();
         let (mut placed, mut requested) = (false, false);
         for (i, e) in episodes.iter().enumerate() {
             folder_at.push(folder_ids.len() as u32);
             let mine = folder_ids.len();
+            let mut mask = Masks::default();
             for r in e.records.iter().filter_map(|id| reckoning.by_id.get(id)) {
-                kinds[i] |= 1
+                mask.kinds |= 1
                     << bit_of(
                         &mut kind_names,
                         r.kind.as_str(),
@@ -383,14 +402,14 @@ impl Analysis {
                         .as_deref()
                         .and_then(crate::signals::s3_code),
                 );
-                statuses[i] |= 1
+                mask.statuses |= 1
                     << bit_of(
                         &mut status_names,
                         answer,
                         |n, a| n.0 == a.0 && n.1.as_deref() == a.1,
                         |a| (a.0, a.1.map(str::to_string)),
                     );
-                latencies[i] |= 1 << latency_bucket(crate::signals::took_ms(r));
+                mask.latencies |= 1 << latency_bucket(crate::signals::took_ms(r));
                 let b = r.bucket.as_deref().unwrap_or("");
                 let k = r.key.as_deref().unwrap_or("");
                 let dir = k.rfind('/').map_or("", |at| &k[..=at]);
@@ -412,15 +431,24 @@ impl Analysis {
                     }
                 }
             }
+            sent.push(*mask_at.entry(mask).or_insert_with(|| {
+                masks.push(mask);
+                masks.len() as u32 - 1
+            }));
         }
         folder_at.push(folder_ids.len() as u32);
         drop(folder_of);
-        let (mut limit, pool) = crate::pool::of_run(records, &reckoning, &summary, header);
-        let waits = reckoning.waits;
-        // (a run held again, in the order it is replayed: 45 MB at a million)
-        drop((reckoning.orders, reckoning.chains));
         let mut why = crate::why::why(
-            records, &repeated, &episodes, vitals, header, &waits, prices, at_store,
+            records,
+            &repeated,
+            &episodes,
+            vitals,
+            header,
+            &waits,
+            prices,
+            &reckoning.by_id,
+            &profile.chains,
+            at_store,
         );
         crate::why::mark(
             &mut why,
@@ -466,11 +494,10 @@ impl Analysis {
             time,
             month,
             owner,
-            kinds,
+            sent,
+            masks,
             kind_names,
-            statuses,
             status_names,
-            latencies,
             folder_at,
             folder_ids,
             folder_names,
@@ -594,17 +621,17 @@ impl Analysis {
                 return false;
             }
             if let Some(bit) = kind_bit
-                && self.kinds[at] & bit == 0
+                && self.masks_of(at).kinds & bit == 0
             {
                 return false;
             }
             if let Some(bit) = status_bit
-                && self.statuses[at] & bit == 0
+                && self.masks_of(at).statuses & bit == 0
             {
                 return false;
             }
             if let Some(bit) = latency_bit
-                && self.latencies[at] & bit == 0
+                && self.masks_of(at).latencies & bit == 0
             {
                 return false;
             }

@@ -2784,20 +2784,24 @@ fn fixes_for(advice: &Said) -> Vec<crate::fixes::Fix> {
         "java",
         crate::fixes::RUST_AWS,
     ]
-        .into_iter()
-        .map(|lang| {
-            let comment = if lang.starts_with("python") { "#" } else { "//" };
-            let text = match code(lang) {
-                Some(c) => format!("{comment} {said}\n{c}"),
-                None => format!("{comment} {said}"),
-            };
-            crate::fixes::imported(crate::fixes::Fix {
-                sdk: lang,
-                code: std::borrow::Cow::Owned(text),
-                setting: None,
-            })
+    .into_iter()
+    .map(|lang| {
+        let comment = if lang.starts_with("python") {
+            "#"
+        } else {
+            "//"
+        };
+        let text = match code(lang) {
+            Some(c) => format!("{comment} {said}\n{c}"),
+            None => format!("{comment} {said}"),
+        };
+        crate::fixes::imported(crate::fixes::Fix {
+            sdk: lang,
+            code: std::borrow::Cow::Owned(text),
+            setting: None,
         })
-        .collect()
+    })
+    .collect()
 }
 
 /// The fixes of an advice by its phrase's key (`trial.advice.cut`), for

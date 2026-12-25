@@ -73,7 +73,7 @@ pub fn left_of(r: &Record) -> Option<u64> {
     if let Some(v) = response_header(r, LENGTH_HEADER) {
         return v.parse().ok();
     }
-    left(r, response_header(r, "content-length")?.parse().ok()?)
+    left(r, length_of(r)?)
 }
 
 fn object(r: &Record) -> u64 {
@@ -84,11 +84,11 @@ fn object(r: &Record) -> u64 {
 }
 
 /// Each write of a content an answer before it said, by its place in
-/// `records` (in any order); `tags` are their [`tag`]s. What is held is of
+/// `records` (in any order); `tag` says each one's [`tag`] by its place. What is held is of
 /// contents said twice alone: of a run that writes a million objects once,
 /// nothing.
-fn matched(records: &[Record], tags: &[u64]) -> Vec<(usize, Was)> {
-    let mut sorted: Vec<u64> = tags.iter().copied().filter(|t| *t != 0).collect();
+fn matched(records: &[Record], tag: impl Fn(usize) -> u64) -> Vec<(usize, Was)> {
+    let mut sorted: Vec<u64> = (0..records.len()).map(&tag).filter(|t| *t != 0).collect();
     sorted.sort_unstable();
     let twice: HashSet<u64> = sorted
         .chunk_by(|a, b| a == b)
@@ -96,7 +96,7 @@ fn matched(records: &[Record], tags: &[u64]) -> Vec<(usize, Was)> {
         .map(|same| same[0])
         .collect();
     drop(sorted);
-    if !(0..records.len()).any(|i| records[i].kind == "PutObject" && twice.contains(&tags[i])) {
+    if !(0..records.len()).any(|i| records[i].kind == "PutObject" && twice.contains(&tag(i))) {
         return Vec::new();
     }
     let mut order: Vec<u32> = (0..records.len() as u32).collect();
@@ -113,7 +113,7 @@ fn matched(records: &[Record], tags: &[u64]) -> Vec<(usize, Was)> {
     let mut read: HashMap<u64, (u64, u64, i64)> = HashMap::new();
     let mut out = Vec::new();
     for i in order {
-        let (r, t) = (&records[i as usize], tags[i as usize]);
+        let (r, t) = (&records[i as usize], tag(i as usize));
         let write = !crate::profile::is_read(r);
         if r.key.is_none() || (write && !ok(r)) {
             continue;
@@ -148,10 +148,15 @@ fn matched(records: &[Record], tags: &[u64]) -> Vec<(usize, Was)> {
 
 /// Marks each write of `records` that wrote what an answer before had said:
 /// for a reading that lets the ETags go. `tags`: each record's [`tag`], in
-/// blocks (0: none).
-pub(crate) fn mark(records: &mut [Record], tags: &[Vec<u64>]) {
-    let tags: Vec<u64> = tags.concat();
-    for (i, was) in matched(records, &tags) {
+/// blocks, each at the place of its first (0, or no block: none).
+pub(crate) fn mark(records: &mut [Record], tags: Vec<(usize, Vec<u64>)>) {
+    let tag = |i: usize| {
+        let after = tags.partition_point(|(from, _)| *from <= i);
+        let of = after.checked_sub(1).map(|b| &tags[b]);
+        of.and_then(|(from, tags)| tags.get(i - from).copied())
+            .unwrap_or(0)
+    };
+    for (i, was) in matched(records, tag) {
         let v = match was {
             Was::Same(id) => format!("same {id}"),
             Was::Copy(id) => format!("copy {id}"),
@@ -161,6 +166,11 @@ pub(crate) fn mark(records: &mut [Record], tags: &[Vec<u64>]) {
             .response_headers
             .push(reqlog::Header::new(WAS_HEADER, v));
     }
+}
+
+/// How long an answer said its body was.
+pub(crate) fn length_of(r: &Record) -> Option<u64> {
+    response_header(r, "content-length")?.parse().ok()
 }
 
 /// Marks a read left before its end, of `length`.
@@ -175,10 +185,9 @@ pub(crate) fn mark_left(r: &mut Record, length: u64) {
 /// [`mark`] and [`mark_left`] of a run read whole, before its ETags go.
 pub(crate) fn mark_of(records: &mut [Record]) {
     let tags: Vec<u64> = records.iter().map(tag_of).collect();
-    mark(records, &[tags]);
+    mark(records, vec![(0, tags)]);
     for r in records {
-        let length = response_header(r, "content-length").and_then(|v| v.parse().ok());
-        if let Some(n) = length {
+        if let Some(n) = length_of(r) {
             mark_left(r, n);
         }
     }
@@ -206,8 +215,7 @@ pub fn writes(records: &[Record]) -> Vec<(usize, Was)> {
     if !marked.is_empty() {
         return marked;
     }
-    let tags: Vec<u64> = records.iter().map(tag_of).collect();
-    matched(records, &tags)
+    matched(records, |i| tag_of(&records[i]))
 }
 
 #[cfg(test)]

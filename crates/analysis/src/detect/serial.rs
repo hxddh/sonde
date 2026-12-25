@@ -55,11 +55,14 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
     let mut loops: HashMap<(Option<String>, String), Loop> = HashMap::new();
     for c in chains(records) {
         let mut asked: HashSet<(&str, &str)> = Default::default();
-        let mut groups: HashMap<(Option<String>, String), Vec<(u32, &Record)>> = HashMap::new();
-        for (&level, r) in c.levels.iter().zip(&c.ids).filter_map(|(l, id)| {
-            let r: &Record = by_id.get(id)?;
-            Some((l, r))
-        }) {
+        let mut groups: HashMap<(Option<String>, String), Vec<(u32, u32)>> = HashMap::new();
+        for (&level, i) in c
+            .levels
+            .iter()
+            .zip(&c.ids)
+            .filter_map(|(l, id)| Some((l, by_id.place(id)?)))
+        {
+            let r = &records[i];
             let place = (
                 r.bucket.as_deref().unwrap_or(""),
                 r.key.as_deref().unwrap_or(""),
@@ -74,7 +77,7 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
             groups
                 .entry((sonde_proxy::callers::edit_place(r), shape(r)))
                 .or_default()
-                .push((level, r));
+                .push((level, i as u32));
         }
         for (key, mut kept) in groups {
             // one alone at its level waits for the one before and has none
@@ -87,13 +90,15 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
             if kept.len() < ctx.at(CHAIN_MIN, 2) {
                 continue;
             }
+            // (by its place: a million in one chain are 8 MB)
+            let kept = kept.iter().map(|&(l, i)| (l, &records[i as usize]));
             let start = kept
-                .iter()
+                .clone()
                 .map(|(_, r)| crate::profile::start_us(r))
                 .min()
                 .unwrap_or(0);
             let end = kept
-                .iter()
+                .clone()
                 .map(|(_, r)| crate::profile::end_us(r))
                 .max()
                 .unwrap_or(start);
@@ -102,7 +107,7 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
             // this chain at once: each level after the one it needs, in
             // waves of the longest ones
             let mut levels: HashMap<u32, Vec<f64>> = HashMap::new();
-            for &(lv, r) in &kept {
+            for (lv, r) in kept.clone() {
                 levels.entry(lv).or_default().push(lat(r));
             }
             l.rounds = l.rounds.max(levels.len());
@@ -220,10 +225,8 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
             ctx.of_records(&mut ids.iter().copied()),
         );
         if l.rounds > 1 {
-            o.phrases.push(p(
-                "obs.serial.rounds",
-                &[("rounds", l.rounds.to_string())],
-            ));
+            o.phrases
+                .push(p("obs.serial.rounds", &[("rounds", l.rounds.to_string())]));
             o.text = crate::phrase::en(&o.phrases);
         }
         if saved * 4.0 < busy {
@@ -346,7 +349,7 @@ fn literal(r: &Record) -> String {
 /// The shape of what a request asks, as one loop asks it again and again:
 /// its bucket and key (or a listing's prefix), with what changes from one
 /// to the next taken out (`b/in/{n}.json`), as an identity takes it out.
-fn shape(r: &Record) -> String {
+pub(crate) fn shape(r: &Record) -> String {
     crate::profile::stable(&literal(r))
 }
 

@@ -509,6 +509,46 @@ pub struct Chain {
     /// level go at once, a level after the one before ([`at_once_ms`]).
     #[serde(skip)]
     pub levels: Vec<u32>,
+    /// What each waits for, where it does.
+    #[serde(skip)]
+    pub waits: Vec<Wait>,
+}
+
+/// What a request of a chain waits for: the one before it that must be
+/// answered first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Wait {
+    Nothing,
+    /// The write of the key it asks for or writes again.
+    Write,
+    /// The read of the key it writes.
+    Read,
+    /// The listing's page before.
+    Page,
+    /// A listing of where it writes, or the writes where it lists.
+    List,
+    /// The object that named its key.
+    Answer,
+    /// The write of what it copies.
+    Source,
+    /// The upload it is part of, begun.
+    Upload,
+}
+
+impl Wait {
+    pub fn said(self) -> &'static str {
+        match self {
+            Wait::Nothing => "order.for.nothing",
+            Wait::Write => "order.for.write",
+            Wait::Read => "order.for.read",
+            Wait::Page => "order.for.page",
+            Wait::List => "order.for.list",
+            Wait::Answer => "order.for.answer",
+            Wait::Source => "order.for.source",
+            Wait::Upload => "order.for.upload",
+        }
+    }
 }
 
 /// The most places in the program's code a profile keeps ([`Profile::callers`]).
@@ -593,8 +633,8 @@ impl<'a> Depends<'a> {
     }
 
     /// The level of the request `r` waits for, the highest: none when it
-    /// waits for none.
-    fn on(&self, r: &'a Record) -> Option<u32> {
+    /// waits for none; and what that one is to it.
+    fn on(&self, r: &'a Record) -> Option<(u32, Wait)> {
         if let Some((b, prefix)) = Self::listing(r) {
             // the page before, of a listing that goes on
             let before = Self::next_page(r)
@@ -610,7 +650,14 @@ impl<'a> Depends<'a> {
                 Some(_) => self.wrote,
                 None => first.into_iter().max(),
             };
-            return written.max(before);
+            // (the page before, where both are as late)
+            let on = |l: Option<u32>, w| l.map(|l| (l, w));
+            return on(written, Wait::List)
+                .max(on(before, Wait::List))
+                .map(|(l, _)| {
+                    let page = before == Some(l);
+                    (l, if page { Wait::Page } else { Wait::List })
+                });
         }
         // the object read before that named this key
         let named = r
@@ -622,7 +669,8 @@ impl<'a> Depends<'a> {
             .and_then(|(b, k)| self.keys.get(&(b, k)))
             .and_then(|&(w, _)| w);
         let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
-            return source.max(named);
+            let on = |l: Option<u32>, w| l.map(|l| (l, w));
+            return on(source, Wait::Source).max(on(named, Wait::Answer));
         };
         let write = !is_read(r);
         let key = self
@@ -638,16 +686,31 @@ impl<'a> Depends<'a> {
                     .max()
             })
             .flatten();
-        key.max(listed).max(source).max(named)
+        let level = key.max(listed).max(source).max(named)?;
+        let wrote = self.keys.get(&(b, Cow::Borrowed(k))).and_then(|x| x.0);
+        let why = if key == Some(level) {
+            match crate::episode::query(r, "uploadId") {
+                Some(_) => Wait::Upload,
+                None if wrote == Some(level) => Wait::Write,
+                None => Wait::Read,
+            }
+        } else if named == Some(level) {
+            Wait::Answer
+        } else if source == Some(level) {
+            Wait::Source
+        } else {
+            Wait::List
+        };
+        Some((level, why))
     }
 
-    /// Adds `r`, and says its level.
-    fn add(&mut self, r: &'a Record) -> u32 {
+    /// Adds `r`, and says its level and what it waits for.
+    fn add(&mut self, r: &'a Record) -> (u32, Wait) {
         // the parts of an upload all at the level of its first
         let part = Self::part(r);
-        let level = match part.and_then(|id| self.parts.get(id)) {
-            Some(&l) => l,
-            None => self.on(r).map_or(0, |l| l + 1),
+        let (level, wait) = match part.and_then(|id| self.parts.get(id)) {
+            Some(&l) => (l, if l > 0 { Wait::Upload } else { Wait::Nothing }),
+            None => self.on(r).map_or((0, Wait::Nothing), |(l, w)| (l + 1, w)),
         };
         self.ids.insert(r.id, level);
         if let Some(id) = part {
@@ -656,7 +719,7 @@ impl<'a> Depends<'a> {
         if let Some(listed) = Self::listing(r) {
             let at = self.listed.entry(listed).or_default();
             *at = (*at).max(level);
-            return level;
+            return (level, wait);
         }
         // a copy reads its source: its delete (a move) waits for it
         if let Some(source) = Self::source(r) {
@@ -673,7 +736,7 @@ impl<'a> Depends<'a> {
                 self.wrote = self.wrote.max(Some(level));
             }
         }
-        level
+        (level, wait)
     }
 }
 
@@ -696,24 +759,28 @@ pub fn at_once_ms(mut of: Vec<(u32, f64)>) -> f64 {
 /// The chains of `records`: see [`Chain`].
 pub fn chains(records: &[Record]) -> Vec<Chain> {
     let mut sorted: Vec<&Record> = records.iter().collect();
-    sorted.sort_by_key(|r| (start_us(r), r.id));
+    sorted.sort_unstable_by_key(|r| (start_us(r), r.id));
     let Some(t0) = sorted.first().map(|r| start_us(r)) else {
         return Vec::new();
     };
     let ms = |us: i64| (us - t0) as f64 / 1000.0;
     let mut out: Vec<Chain> = Vec::new();
     let mut cur: Vec<&Record> = Vec::new();
-    let mut levels: Vec<u32> = Vec::new();
+    let mut levels: (Vec<u32>, Vec<Wait>) = Default::default();
     let mut end = i64::MIN;
-    let close = |cur: &mut Vec<&Record>, levels: &mut Vec<u32>, out: &mut Vec<Chain>| {
+    type Levels = (Vec<u32>, Vec<Wait>);
+    let close = |cur: &mut Vec<&Record>, levels: &mut Levels, out: &mut Vec<Chain>| {
         if cur.len() >= CHAIN_MIN {
             let (a, b) = (
                 start_us(cur[0]),
                 cur.iter().map(|r| end_us(r)).max().unwrap_or(0),
             );
             let lat = |r: &&Record| (end_us(r) - start_us(r)) as f64 / 1000.0;
+            // (a run in one chain is a level a request: no room kept for more)
+            levels.0.shrink_to_fit();
+            levels.1.shrink_to_fit();
             // the same requests at once: each level after the one before
-            let at_once = at_once_ms(levels.iter().copied().zip(cur.iter().map(lat)).collect());
+            let at_once = at_once_ms(levels.0.iter().copied().zip(cur.iter().map(lat)).collect());
             out.push(Chain {
                 start_ms: ms(a),
                 end_ms: ms(b),
@@ -721,11 +788,13 @@ pub fn chains(records: &[Record]) -> Vec<Chain> {
                 ids: cur.iter().map(|r| r.id).collect(),
                 at_once_ms: at_once,
                 waiting_ms: cur.iter().map(lat).sum::<f64>(),
-                levels: std::mem::take(levels),
+                levels: std::mem::take(&mut levels.0),
+                waits: std::mem::take(&mut levels.1),
             });
         }
         cur.clear();
-        levels.clear();
+        levels.0.clear();
+        levels.1.clear();
     };
     let mut deps = Depends::default();
     for r in sorted {
@@ -748,7 +817,9 @@ pub fn chains(records: &[Record]) -> Vec<Chain> {
         }
         // it needs what one before it did (reads what it wrote, lists where
         // it wrote): it goes after that one
-        levels.push(deps.add(r));
+        let (level, wait) = deps.add(r);
+        levels.0.push(level);
+        levels.1.push(wait);
         cur.push(r);
         end = end_us(r);
     }
