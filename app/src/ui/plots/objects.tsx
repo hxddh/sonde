@@ -6,7 +6,7 @@ import { Bar, Plot, PlotAxis } from "nsh/base/plot";
 import { bytes, count, duration } from "../../format";
 import { t } from "../../i18n";
 import { say } from "../../phrases";
-import type { ObjectHistory, Publishing, Why } from "../../types";
+import type { ObjectHistory, Origins, Publishing, Why } from "../../types";
 import { SimpleTable, textual } from "../kit";
 import { type Picked, picksPlace } from "./picked";
 import { AXIS_LABEL, axisName, BARS, ChartTip, CROSS_BAND, GUTTER, layerTones, type LegendItem, MOTION, pressedRow, rowsHeight, TICK_ROOM, TimeAxis, tipValue } from "./system";
@@ -118,6 +118,88 @@ export function PublishOrder(props: { why: Why; picked: Picked | null; onPick: (
         >
           <Each of={layers(deepest())}>{(k) => <Bar stack="lane" value={(_: Row, i: number) => laid()[i]?.[k()]?.length ?? none} color={(_: Row, i: number) => laid()[i]?.[k()]?.tone ?? "track"} />}</Each>
           <PlotAxis placement="left" format={(i) => axisName(rows()[i]?.name ?? "")} labelClass={AXIS_LABEL} />
+          <TimeAxis domain={[0, most()]} />
+        </Plot>
+      </BaseButton>
+    </If>
+  );
+}
+
+// --- where its keys came from ---
+
+type How = Origins["steps"][number]["how"];
+const HOW: Record<How, { tone: string; swatch: string }> = {
+  given: { tone: "around", swatch: "bg-state-around" },
+  listed: { tone: "store", swatch: "bg-chart-1" },
+  named: { tone: "computing", swatch: "bg-chart-2" },
+  // (a page is a listing's)
+  page: { tone: "store", swatch: "bg-chart-1" },
+  written: { tone: "waiting", swatch: "bg-chart-4" },
+};
+export const hasOrigins = (w: Why | null | undefined) => (w?.origins?.steps.length ?? 0) > 0;
+export const originsSaid = (o: Origins) => upper(say(o.phrases, o.text));
+export const originsLegend = (o: Origins): LegendItem[] => (["given", "listed", "named", "written"] as const).filter((h) => o.steps.some((s) => s.how === h || (h === "listed" && s.how === "page"))).map((h) => ({ label: t(`origins.${h}`), swatch: HOW[h].swatch }));
+
+/** A step's row by name: "Get data/day-{n}/", the folder's last parts as they fit. */
+const NAMED = 17;
+function stepName(s: Origins["steps"][number]): string {
+  const parts = s.on.split("/").filter(Boolean);
+  let tail = "";
+  while (parts.length && (!tail || tail.length + parts[parts.length - 1].length < NAMED)) tail = `${parts.pop()}/${tail}`;
+  return `${s.kind.replace(/Object(s|Versions)?(V2)?$/, "")} ${tail.length > NAMED + 1 ? `${tail.slice(0, NAMED)}…` : tail || "/"}`;
+}
+
+/** Where the keys the run asked for came from: a row for each kind of request and folder over the run's time, what the
+ * program began with first, then what each answer let it ask for. A row pressed chooses the line that sent it. */
+export function KeyOrigins(props: { why: Why; picked: Picked | null; onPick: (p: Picked | null) => void }) {
+  const o = () => props.why.origins!;
+  type Step = Origins["steps"][number];
+  type Row = Step & { name: string; marks: Mark[] };
+  const most = () => Math.max(1e-9, ...o().steps.flatMap((s) => s.spans.map((x) => x.toMs)));
+  const rows = computed((): Row[] => o().steps.map((s) => ({ ...s, name: stepName(s), marks: s.spans.map((x) => seen({ from: x.fromMs, to: x.toMs }, most())) })));
+  const lit = (r: Row) => !props.picked || (r.place !== undefined && picksPlace(props.picked, r.place, props.why));
+  const laid = () => rows().map((r) => pieces(r.marks.map((m) => ({ ...m, tone: lit(r) ? HOW[r.how].tone : "around" })), "track", 0, most()));
+  const deepest = () => Math.max(0, ...laid().map((x) => x.length));
+  const hovered = signal<number | null>(null);
+  const source = (s: Step) => (s.from === undefined ? null : `${o().steps[s.from].kind} ${o().steps[s.from].on}`);
+  const at = (s: Step) => (s.could === undefined ? "" : t("origins.atOnce", { now: count(s.atOnce), could: count(s.could) }));
+  const tip = () => {
+    const r = hovered() === null ? null : rows()[hovered()!];
+    return r ? { title: `${r.kind} ${r.on}`, lines: [`${t(`origins.${r.how}`)}${r.from === undefined ? "" : ` · ${t("origins.from", { on: source(r)! })}`}`, [t("runs.requestsN", { n: r.requests }), at(r)].filter(Boolean).join(" · "), `+${duration(r.spans[0].fromMs)} – +${duration(r.spans[r.spans.length - 1].toMs)}`, ...(r.place ? [r.place] : [])] } : null;
+  };
+  const label = () => originsSaid(o());
+  return (
+    <If when={!textual()} else={<SimpleTable columns={[t("origins.kind"), t("origins.on"), t("origins.how"), t("column.requests"), t("origins.now"), t("origins.could")]} end={[3, 4, 5]} rows={o().steps.map((s) => [s.kind, s.on, t(`origins.${s.how}`) + (s.from === undefined ? "" : ` · ${source(s)}`), count(s.requests), count(s.atOnce), s.could === undefined ? "" : count(s.could)])} />}>
+      <BaseButton
+        testID="origins-press"
+        accessibilityLabel={label()}
+        onPress={() => {
+          const i = pressedRow(hovered(), rows(), (r) => r.requests);
+          const place = i === null ? undefined : rows()[i].place;
+          if (place) props.onPick(props.picked && "place" in props.picked && props.picked.place === place ? null : { place });
+        }}
+        class="rounded-(--radius)"
+      >
+        <Plot
+          testID="origins"
+          data={rows()}
+          xScale={{ type: "linear", domain: [0, most()] }}
+          yScale={{ type: "band", ...BARS.rows }}
+          colorScale={layerTones()}
+          accessibilityLabel={label()}
+          accessibilityValue={tipValue(tip())}
+          appearGeneration={1}
+          motion={MOTION}
+          crossLineClass={CROSS_BAND}
+          tooltipPlacement="pointer"
+          tooltipOffset={10}
+          tooltipContent={<ChartTip tip={tip()} />}
+          onHoverChange={({ index }) => hovered.set(index)}
+          class={`${GUTTER} ${TICK_ROOM}`}
+          style={{ height: rowsHeight(rows().length) }}
+        >
+          <Each of={layers(deepest())}>{(k) => <Bar stack="lane" value={(_: Row, i: number) => laid()[i]?.[k()]?.length ?? none} color={(_: Row, i: number) => laid()[i]?.[k()]?.tone ?? "track"} />}</Each>
+          <PlotAxis placement="left" format={(i) => rows()[i]?.name ?? ""} labelClass={AXIS_LABEL} />
           <TimeAxis domain={[0, most()]} />
         </Plot>
       </BaseButton>

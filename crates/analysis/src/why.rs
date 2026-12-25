@@ -1076,6 +1076,10 @@ pub struct Why {
     /// that saw it (46.2).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<crate::history::History>,
+    /// Where the keys it asked for came from, and which could go at once
+    /// (47.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origins: Option<crate::origins::Origins>,
     /// What its time went to, to be held against another run's (45.0).
     #[serde(skip)]
     pub went: Vec<crate::whole::Went>,
@@ -1157,6 +1161,7 @@ pub(crate) fn why(
         order,
         publishing: crate::publish::publishing(records, start),
         history: crate::history::history(records, start),
+        origins: crate::origins::origins(records, start),
         went,
         at_store,
     }

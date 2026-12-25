@@ -360,7 +360,7 @@ pub fn early(records: &[Record]) -> Vec<Early> {
 
 /// The steps told, the stretches of each and the gaps; the rest are counted.
 const STEPS: usize = 10;
-const SPANS: usize = 24;
+pub(crate) const SPANS: usize = 24;
 
 /// The order a run published in: what it wrote, what it deleted and the
 /// markers it put, each over the run's time, and the stretches in which a
@@ -436,7 +436,7 @@ fn is_zero(n: &usize) -> bool {
 }
 
 /// Stretches as at most `most`, the nearest put together first.
-fn joined(mut spans: Vec<(i64, i64)>, most: usize) -> Vec<(i64, i64)> {
+pub(crate) fn joined(mut spans: Vec<(i64, i64)>, most: usize) -> Vec<(i64, i64)> {
     spans.sort_unstable();
     let mut out: Vec<(i64, i64)> = Vec::new();
     for (a, b) in spans {

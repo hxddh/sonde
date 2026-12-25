@@ -1465,6 +1465,18 @@ export interface Publishing {
   text: string;
 }
 
+/** Where the keys a run asked for came from, by kind of request and folder (`Why.origins`). `from`: the step whose
+ * answers gave them, by its place (its own: each the next); `could`: the most in flight at once, each sent as soon as
+ * its key was known (none of keys nothing gave). */
+export interface Origins {
+  hops: number;
+  steps: { kind: string; on: string; requests: number; place?: string; how: "given" | "named" | "listed" | "page" | "written"; known: number; from?: number; hop: number; atOnce: number; could?: number; spans: { fromMs: number; toMs: number }[] }[];
+  moreSteps?: number;
+  basis: Basis;
+  phrases?: Phrase[];
+  text: string;
+}
+
 /** What a few of a run's objects went through: each version, and the reads that saw it (`Why.history`). */
 export interface ObjectHistory {
   objects: {
@@ -1514,6 +1526,7 @@ export interface Why {
   order?: OrderNeeded;
   publishing?: Publishing;
   history?: ObjectHistory;
+  origins?: Origins;
   /** The run on a store as far as S3 is, modelled: `saves` by diagnosis. */
   atStore?: { firstByteMs: number; wallMs: number; /** the least it takes, its requests as many at once all through as at its most */ leastMs?: number; waitingMs: number; saves: Record<string, number>; phrases?: Phrase[]; text: string };
 }

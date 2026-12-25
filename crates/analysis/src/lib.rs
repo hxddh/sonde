@@ -29,6 +29,7 @@ pub mod logs;
 pub mod month;
 pub mod moved;
 pub mod order;
+pub mod origins;
 pub mod phrase;
 pub mod pointed;
 pub mod pool;

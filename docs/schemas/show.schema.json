@@ -3680,6 +3680,9 @@
         "publishing": {
           "$ref": "#/$defs/publishing"
         },
+        "origins": {
+          "$ref": "#/$defs/origins"
+        },
         "history": {
           "$ref": "#/$defs/history"
         }
@@ -4665,6 +4668,122 @@
       "required": [
         "steps",
         "gaps",
+        "basis",
+        "text"
+      ]
+    },
+    "origins": {
+      "type": "object",
+      "description": "Where the keys the run asked for came from (47.0): its requests by kind and folder, what gave each its keys, and how many could have gone at once. Absent of a run none of whose keys came of a listing or of an object read before, and of one with no times.",
+      "properties": {
+        "hops": {
+          "type": "integer",
+          "description": "The answers one after another the furthest key took to know."
+        },
+        "steps": {
+          "type": "array",
+          "description": "What the program began with first, then by `hop`, in the order each began; 12 at most.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "on": {
+                "type": "string",
+                "description": "The folder, its numbers as `{n}`; of a listing, its prefix."
+              },
+              "requests": {
+                "type": "integer"
+              },
+              "place": {
+                "type": "string",
+                "description": "The line that sent the most of them."
+              },
+              "how": {
+                "type": "string",
+                "enum": [
+                  "given",
+                  "named",
+                  "listed",
+                  "page",
+                  "written"
+                ],
+                "description": "How most of its keys were known: nothing the run shows gave them; an object read before holds them; a listing before was of their folder; the page before said where the next begins; the run wrote them."
+              },
+              "known": {
+                "type": "integer",
+                "description": "The requests whose keys were known so."
+              },
+              "from": {
+                "type": "integer",
+                "description": "The step whose answers gave the most of them, by its place in `steps` (its own: each gave the next). Absent when nothing did, or that step is past those listed."
+              },
+              "hop": {
+                "type": "integer",
+                "description": "The answers one after another its keys took to know."
+              },
+              "atOnce": {
+                "type": "integer",
+                "description": "The most in flight at once."
+              },
+              "could": {
+                "type": "integer",
+                "description": "The most had each been sent as soon as its key was known: modelled. Absent of keys nothing gave."
+              },
+              "spans": {
+                "type": "array",
+                "description": "When it was at it, in ms from the first request; neighbours put together, 24 at most.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "fromMs": {
+                      "type": "number"
+                    },
+                    "toMs": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "fromMs",
+                    "toMs"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "on",
+              "requests",
+              "how",
+              "known",
+              "hop",
+              "atOnce",
+              "spans"
+            ]
+          }
+        },
+        "moreSteps": {
+          "type": "integer",
+          "description": "The steps past those. Absent when none."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "hops",
+        "steps",
         "basis",
         "text"
       ]

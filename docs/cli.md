@@ -237,7 +237,8 @@ Exit 4 when the dry run would delete any.
 | `--by order` | Requests sent one after another: what each loop takes now and 8 at once, in how many rounds, and what the rest wait for. Modelled. |
 | `--by publish` | The order it published in: what it wrote, its markers and pointers (`_SUCCESS`, `latest.json`) and what it deleted, with the stretches in which a crash leaves less than there was, or a marker of data not there yet. |
 | `--by history` | What a few of its objects went through: each version of those written more than once, from its write until it was replaced, and how many reads saw it. |
-| `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Like the six above, not with `--errors`, `--requests`, `--all` or `--since`. |
+| `--by origin` | Where its keys came from (47.0): its requests by kind and folder, what gave each its keys (a listing, an object read before, a write of its own, nothing it shows), the most in flight at once, and the most had each been sent as soon as its key was known. Modelled. |
+| `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Like the ones above, not with `--errors`, `--requests`, `--all` or `--since`. |
 | `-f json` | What an agent acts on ([below](#show--f-json)). |
 
 `--since` only reads: kept findings do not change. Runs of different programs, or a run that failed or recorded

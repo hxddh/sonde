@@ -67,6 +67,7 @@ FAMILIES = {
     "data.as.": "first again copied left new same replaced failed",
     "publish.": "write mark delete risk",
     "publish.risk.": "gone early",
+    "origins.": "given named listed page written",
     "order.for.": "write read page list answer source upload",
     "byGroup.": "prefix size caller key",
     "costBy.": "write list read free",
