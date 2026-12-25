@@ -43,6 +43,8 @@ Fewer false words, and what comes late is seen. The last with an Intel macOS bui
 - **A trial on the demo store began on what the clean run had left**, so a program that leaves alone what is there already was
   said to be broken: every trial, from the command line and in the app, starts where the clean run did.
 - A key named in a manifest was taken for one the program had, once eight other objects had been read.
+- **A program on an old boto3 (1.34) could stand still for 60 s under sonde** after it wrote an object of no bytes (`_SUCCESS`):
+  the `100 Continue` it asks for was not sent, and it read the connection's next answer wrong.
 
 ### 中文
 
@@ -58,6 +60,7 @@ Fewer false words, and what comes late is seen. The last with an Intel macOS bui
 - `obs.latekeys`、`obs.leftover`、`obs.metalost` 修好之前 `check` 一直不通过：`--init` 从不把它们记为已知。
 - 演示存储会保留对象的响应头（`Cache-Control`、`Content-Encoding`、`Expires` 等）。
 - 在 Rosetta 终端里运行 `install.sh`，会安装 Apple 芯片版本。
+- 修复：使用旧版 boto3（1.34）的程序写入空对象（`_SUCCESS`）后，在 sonde 下可能停住 60 秒：它要求的 `100 Continue` 没有发出，于是读错了同一连接上的下一个应答。
 - 修复：只有一个发布者的指针（`latest.json`），发布者读取自己上次发布的内容，曾被误说成可能丢失更新。
 - 修复：一次扫描把 Parquet 文件尾读了两次、一次下载拆成几段同时发出，曾被误说成重复读取。
 - 修复：在演示存储上，每次试验曾接着正常运行留下的数据开始，「已存在就跳过」的程序因此被误说成坏了。现在无论命令行还是应用，每次试验都从正常运行的起点开始。

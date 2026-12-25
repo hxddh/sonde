@@ -1003,9 +1003,15 @@ struct Sending {
     /// Its record, and when it was done with.
     waits: parking_lot::Mutex<Option<(reqlog::Unheard, Instant)>>,
     log: RequestLog,
+    /// Its request asked for a `100 Continue` and has no body, so hyper
+    /// sends none: [`Told`] does, before the answer. A boto3 of 2024 that
+    /// gets a 200 with none before it reads the connection's next answer
+    /// wrong, and waits its whole 60 s for a body that is not coming.
+    continues: std::sync::atomic::AtomicBool,
 }
 
 impl Sending {
+    const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
     /// The largest answer watched: a larger one waits on a program that
     /// reads it as it goes, which is no fault.
     const SMALL: u64 = 16 << 10;
@@ -1028,6 +1034,30 @@ impl Sending {
 struct Told<I> {
     io: I,
     sending: Arc<Sending>,
+    /// All that was written was sent: what comes next begins an answer.
+    flushed: bool,
+    /// What is left to write of [`Sending::CONTINUE`].
+    first: &'static [u8],
+}
+
+impl<I: tokio::io::AsyncWrite + Unpin> Told<I> {
+    /// Writes the `100 Continue` an answer owes, whole, before it.
+    fn poll_continue(&mut self, cx: &mut std::task::Context<'_>) -> Poll<()> {
+        use std::sync::atomic::Ordering::Relaxed;
+        // (never in the middle of an answer)
+        if self.sending.continues.swap(false, Relaxed) && self.flushed {
+            self.first = Sending::CONTINUE;
+        }
+        self.flushed = false;
+        while !self.first.is_empty() {
+            let n = std::task::ready!(std::pin::Pin::new(&mut self.io).poll_write(cx, self.first))?;
+            if n == 0 {
+                return std::task::Poll::Ready(Err(std::io::ErrorKind::WriteZero.into()));
+            }
+            self.first = &self.first[n..];
+        }
+        std::task::Poll::Ready(Ok(()))
+    }
 }
 
 impl<I> Drop for Told<I> {
@@ -1054,6 +1084,7 @@ impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Told<I> {
         cx: &mut std::task::Context<'_>,
         buf: &[u8],
     ) -> Poll<usize> {
+        std::task::ready!(self.poll_continue(cx))?;
         std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
     }
 
@@ -1062,6 +1093,7 @@ impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Told<I> {
         cx: &mut std::task::Context<'_>,
         bufs: &[std::io::IoSlice<'_>],
     ) -> Poll<usize> {
+        std::task::ready!(self.poll_continue(cx))?;
         std::pin::Pin::new(&mut self.io).poll_write_vectored(cx, bufs)
     }
 
@@ -1073,6 +1105,7 @@ impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Told<I> {
         // (hyper flushes once its own buffer is written: all of the answer)
         let flushed = std::pin::Pin::new(&mut self.io).poll_flush(cx);
         if let std::task::Poll::Ready(Ok(())) = flushed {
+            self.flushed = true;
             self.sending.done();
         }
         flushed
@@ -1096,10 +1129,13 @@ where
     let sending = Arc::new(Sending {
         waits: parking_lot::Mutex::new(None),
         log: shared.log.clone(),
+        continues: Default::default(),
     });
     let io = Told {
         io,
         sending: sending.clone(),
+        flushed: true,
+        first: &[],
     };
     // the requests this connection has carried: its first is marked
     // ([`reqlog::CONN_HEADER`]), so a program that opens one a request is seen
@@ -1935,6 +1971,13 @@ async fn handle(
     sending: Arc<Sending>,
 ) -> Result<Response<Out>, Infallible> {
     let (parts, body) = req.into_parts();
+    let expects = |v: &http::HeaderValue| v.as_bytes().eq_ignore_ascii_case(b"100-continue");
+    if parts.version == http::Version::HTTP_11
+        && parts.headers.get("expect").is_some_and(expects)
+        && hyper::body::Body::is_end_stream(&body)
+    {
+        (sending.continues).store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let busy = match &shared.cfg.crash {
         Some(c) => match c.enter() {
             None => return Ok(unanswered(body).await),

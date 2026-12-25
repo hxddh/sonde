@@ -298,3 +298,49 @@ async fn an_answer_that_could_not_be_sent_is_said() {
     assert_eq!(said.len(), 1, "of {}", records.len());
     assert!(said[0].is_error() && said[0].latency_ms >= 1000.0);
 }
+
+/// Old boto3 asks for a `100 Continue` before an object of no bytes too, and
+/// reads the connection's next answer wrong where none came: it is sent
+/// before that answer, once, and before no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_of_no_body_that_asks_to_go_on_is_told_to() {
+    let store = store().await;
+    let log = RequestLog::default();
+    let proxy = proxy(&store, log.clone()).await;
+    let (key, secret) = proxy.client_keys();
+    let addr = proxy.addr().to_string();
+    let plain = ask("PUT", &addr, "/data/0", Some((key, secret)));
+    let asks = plain.replacen(
+        "\r\n",
+        "\r\nExpect: 100-continue\r\nContent-Length: 0\r\n",
+        1,
+    );
+    let got = tokio::task::spawn_blocking(move || {
+        let mut conn = BufReader::new(TcpStream::connect(&addr).unwrap());
+        let limit = Some(Duration::from_secs(10));
+        conn.get_ref().set_read_timeout(limit).unwrap();
+        let mut lines = Vec::new();
+        for req in [&asks, &plain, &asks] {
+            conn.get_mut().write_all(req.as_bytes()).unwrap();
+            // the status lines, to the end of the last one's head
+            loop {
+                let mut line = String::new();
+                conn.read_line(&mut line).unwrap();
+                let status = line.split(' ').nth(1).unwrap().to_string();
+                lines.push(status.clone());
+                while line != "\r\n" {
+                    line.clear();
+                    conn.read_line(&mut line).unwrap();
+                }
+                if status != "100" {
+                    break;
+                }
+            }
+        }
+        lines
+    })
+    .await
+    .unwrap();
+    assert_eq!(got, ["100", "200", "200", "100", "200"]);
+    assert_eq!(log.snapshot().len(), 3);
+}
