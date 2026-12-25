@@ -2343,7 +2343,8 @@ fn requests_a_fix_did_away_with_are_no_smaller_workload_and_less_work_is() {
         status: Some(204),
         ..get(id, key)
     };
-    let job = |n: usize| -> Vec<Record> {
+    // (what a run itself deletes again is no small file, 47.0)
+    let job = |n: usize, scratch: bool| -> Vec<Record> {
         let mut rs = Vec::new();
         for i in 0..n {
             rs.push(put(
@@ -2354,7 +2355,7 @@ fn requests_a_fix_did_away_with_are_no_smaller_workload_and_less_work_is() {
         }
         rs.push(put(rs.len() as u64 + 1, "cfg/a", 1));
         rs.push(put(rs.len() as u64 + 1, "cfg/b", 2));
-        for i in 0..n {
+        for i in 0..n * usize::from(scratch) {
             rs.push(delete(
                 rs.len() as u64 + 1,
                 &format!("out/part-{i:04}/rec.json"),
@@ -2372,19 +2373,15 @@ fn requests_a_fix_did_away_with_are_no_smaller_workload_and_less_work_is() {
             ..get(4, "")
         },
     ];
-    let dir = tempfile::tempdir().unwrap();
-    let before = ran(dir.path(), 1, &job(80), Some(0));
-    assert!(
-        before
-            .findings
-            .iter()
-            .any(|f| f.identity.starts_with("obs.small")),
-        "{before:#?}"
-    );
-    let after = ran(dir.path(), 2, &packed, Some(0));
-    let c = after.change.as_ref().unwrap();
-    assert!(c.workload_changed.is_none(), "{c:#?}");
-    for kind in ["obs.small", "obs.deletes"] {
+    for (kind, scratch) in [("obs.small", false), ("obs.deletes", true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let before = ran(dir.path(), 1, &job(80, scratch), Some(0));
+        let found = |k: &str| before.findings.iter().any(|f| f.identity.starts_with(k));
+        assert!(found(kind), "{before:#?}");
+        let packed = &packed[..packed.len() - usize::from(!scratch)];
+        let after = ran(dir.path(), 2, packed, Some(0));
+        let c = after.change.as_ref().unwrap();
+        assert!(c.workload_changed.is_none(), "{c:#?}");
         let f = after
             .findings
             .iter()
@@ -2396,8 +2393,8 @@ fn requests_a_fix_did_away_with_are_no_smaller_workload_and_less_work_is() {
 
     // a quarter of the records: less work, said so
     let dir = tempfile::tempdir().unwrap();
-    ran(dir.path(), 1, &job(80), Some(0));
-    let fewer = ran(dir.path(), 2, &job(20), Some(0));
+    ran(dir.path(), 1, &job(80, true), Some(0));
+    let fewer = ran(dir.path(), 2, &job(20, true), Some(0));
     let c = fewer.change.as_ref().unwrap();
     assert!(c.workload_changed.is_some(), "{c:#?}");
 }

@@ -129,7 +129,7 @@ in full, and the trial runs' path (`sonde show …/trials/<run>.<scenario>.sonde
 
 - `--trial` alone: the scenarios chosen from what the clean run did (or `sonde.toml`'s). `--trial=S,…` names them:
   `slowdown`, `error`, `skew`, `lost-answer`, `fail-complete`, `complete-500`, `cut-body`, `slow-first-byte`,
-  `lost-race`, `stale-list`, `slow`, `s3-limits`, `crash`, `two-copies`, or a `sonde.toml` scenario. `slowdown:N` and
+  `lost-race`, `stale-list`, `late-object`, `slow`, `s3-limits`, `crash`, `two-copies`, or a `sonde.toml` scenario. `slowdown:N` and
   `error:N` (1–5) fail the first N attempts; `crash:N` (1–100) kills after N of the writes. `crash` and `two-copies`
   look at [the data left](trials.md#its-data-after-a-crash-and-of-two-at-once).
 - `{trial}` in the command and `SONDE_TRIAL` are `clean`, then the scenario. A program that writes with neither (nor
@@ -370,7 +370,8 @@ row is `unclear` (`unclear` in JSON) and passes: one run's timing.
 `baseline = "auto"` (this run, when the program has none); `max-requests` and `max-errors` (the run's, or its
 baseline's, plus `tolerance` rounded up: one request of room at least, but none over a baseline of 0 requests), so a CI without the baseline still holds a limit; `[check.findings]`
 (`obs.connections` counted 1). What puts data at risk (`obs.rmw`, `obs.deletedfirst`,
-`obs.earlymarker`, `obs.mixedread`, `obs.siblings`, `obs.firstpage`, a `trial` that broke) is never known: it fails until fixed
+`obs.earlymarker`, `obs.mixedread`, `obs.siblings`, `obs.firstpage`, `obs.latekeys`, `obs.leftover`, `obs.metalost`,
+a `trial` that broke) is never known: it fails until fixed
 (`notKnown`). No
 trials.
 
@@ -520,6 +521,11 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.mixedread` | ranges side by side of one object from two versions of it, with no `If-Match`; a warning | `If-Match` with the first answer's ETag |
 | `obs.siblings` | a prefix listed with no slash at its end, and other names' keys (`job-1`, `job-10`) deleted by it (a warning) or read (a note) beside its own | the slash |
 | `obs.firstpage` | a listing cut short whose next page was never asked for; a note where the program chose the page's size | the SDK's paginator |
+| `obs.latekeys` | 2+ objects written after a folder was listed, whose names sort before the key its next listings go on from (`StartAfter`), and that nothing read; a warning | remember what was done, not the last key |
+| `obs.leftover` | parts written over, fewer of them, and those left of the longer write before read with the new ones; a warning | delete what the new write did not make |
+| `obs.metalost` | a copy with `MetadataDirective` REPLACE that does not say again what the object had (content type, encoding, metadata…); a warning | say it again, from a HEAD |
+| `obs.coldsmall` | 10+ objects written to STANDARD_IA, ONEZONE_IA or GLACIER_IR that are under 64 KiB, or deleted in the same run: each billed as 128 KiB for 30 days (90) at least; a warning | STANDARD, and a lifecycle rule |
+| `obs.piecemeal` | an object read whole and written back whole 8+ times by one writer, no larger at its end (or three or more of them: an array's chunks); 1% | gather the changes, write each once |
 | `obs.headlisted` | 10+ HEADs of keys a listing had just named; 1% | what the listing said |
 | `obs.growing` | a key written whole 8+ times as it grew, 4 MiB in all going up again, and ended 4× as large | an object for each addition |
 | `obs.copied` | 3+ objects read whole and written as they were to another key | `CopyObject`: the store copies |
@@ -552,17 +558,24 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 - `obs.small`: of a kind is ten or more in one folder, or one key shape (as in an identity) across folders
   (`out/part-{n}/rec.json`).
   Identity `obs.small|<bucket>`; the one-part uploads, `obs.small|`.
+  Not counted (47.0): an object with metadata of the program's own or a page's file (an image, a script, a style), one the
+  run deletes again, one read by the name another object gave.
 - `obs.rmw`: writes back by `PutObject`, `CompleteMultipartUpload` or `CopyObject`. A warning for two writers (requesters,
   or SDKs by product and version, not their `m/` features) or interleaved reads and writes (reads overlapping in time,
   a read written back twice, a write before its read ended, as threads do); one writer one at a time (GET, GET, PUT
   included), a note (safe while alone). An import's: not known which.
-  A key read by one function five times or more for each time another writes it is looked at, not written back (46.2).
+  A key read by one function five times or more for each time another writes it is looked at, not written back (46.2),
+  nor is a pointer (`latest.json`, `current`) its one publisher reads for what it published last (47.0).
 - `obs.deletedfirst`, `obs.earlymarker` go by the order requests were sent and answered in, and by names. Nothing is said
   of a delete with any write between it and the reads (that may be the replacement), nor of data that follows a marker
   by more than 5 s (another job's).
 - `obs.mixedread`: a read of a log's end after it grew is none. `obs.siblings`: not where every key goes on
   from the prefix (`part-0001`: a stem, and meant). `obs.firstpage`: not a page of under 100 keys, nor one whose keys
   are deleted once done with (a queue).
+- `obs.rangeagain`, `obs.nearranges` (47.0): not a Parquet or ORC file's end read twice by one scan, nor a download split in
+  parts sent at once.
+- `obs.latekeys` is what a run shows of itself; [`--trial=late-object`](trials.md#scenarios) tries it of a program whose
+  data all came in time.
 - `obs.polled`: none when its waits already grow (1.4× each, or half a minute).
 - `obs.throttled` says the rate its prefix was refused at (the median, from 3); a warning when a request gave up after
   its retries or a tenth were throttled.

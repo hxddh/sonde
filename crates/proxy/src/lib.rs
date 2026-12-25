@@ -2277,9 +2277,9 @@ async fn handle(
             record.rare_mut().injected = Some(name);
             after = After::CutBody(met);
         }
-        Some((name, fault::Verdict::HideWritten)) => {
+        Some((name, fault::Verdict::Hide)) => {
             record.rare_mut().injected = Some(name);
-            after = After::HideWritten;
+            after = After::Hide;
         }
         None => {}
     }
@@ -2765,7 +2765,7 @@ async fn handle(
     let plain = !headers
         .iter()
         .any(|(k, _)| k.eq_ignore_ascii_case("content-encoding"));
-    if after == After::HideWritten
+    if after == After::Hide
         && status.is_success()
         && plain
         && resp.content_length().is_none_or(|n| n <= 16 << 20)
@@ -2785,7 +2785,7 @@ async fn handle(
                 .any(|(k, v)| k == "encoding-type" && v.eq_ignore_ascii_case("url"));
             let stale = faults
                 .zip(std::str::from_utf8(&body).ok())
-                .and_then(|(f, text)| f.hide(bucket.as_deref().unwrap_or(""), text, url));
+                .and_then(|(f, text)| f.hide(bucket.as_deref().unwrap_or(""), &query, text, url));
             let name = record.rare().injected.clone().unwrap_or_default();
             let sent: Bytes = match stale {
                 Some((text, hidden)) => {
@@ -2830,7 +2830,7 @@ async fn handle(
                 .expect("valid response"));
         }
     }
-    if after == After::HideWritten {
+    if after == After::Hide {
         // an error, or a listing too large or compressed: the store's own
         record.rare_mut().injected = None;
         after = After::Forward;
@@ -3099,8 +3099,8 @@ enum After {
     LoseAnswer,
     /// The answer's body stops part way.
     CutBody(fault::Met),
-    /// The listing leaves out keys this run wrote.
-    HideWritten,
+    /// The listing leaves out keys this run wrote, or its first.
+    Hide,
 }
 
 /// A header sonde says its own words in (`x-sonde-…`): a store's answer

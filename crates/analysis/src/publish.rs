@@ -79,7 +79,7 @@ pub fn is_pointer(key: &str) -> bool {
 
 /// Whether a key's name says that it names the version to be read now: what
 /// it names has to be there, where a manifest may be a plan.
-fn is_current(key: &str) -> bool {
+pub(crate) fn is_current(key: &str) -> bool {
     let name = name_of(key).to_ascii_lowercase();
     let word = name.trim_start_matches('_');
     let word = word
@@ -100,7 +100,7 @@ fn extension(key: &str) -> &str {
 }
 
 /// The keys the run's deletes took, with the place of each one's request.
-fn deleted<'a>(
+pub(crate) fn deleted<'a>(
     records: &'a [Record],
     batches: &'a [(usize, Vec<Deleted>)],
 ) -> Vec<(usize, &'a str, &'a str)> {

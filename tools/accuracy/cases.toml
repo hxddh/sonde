@@ -334,3 +334,33 @@ finds = ["obs.growing"]
 
 [a-log-in-pieces]
 finds = []
+
+[files-that-come-late-behind-the-last-key-seen]
+finds = ["obs.latekeys"]
+
+[files-that-come-late-told-by-what-was-done]
+finds = []
+
+[a-shorter-build-over-a-longer-one]
+finds = ["obs.leftover"]
+
+[a-shorter-build-and-the-rest-deleted]
+finds = []
+
+[a-cache-time-that-drops-the-type]
+finds = ["obs.metalost"]
+
+[a-cache-time-and-all-it-had]
+finds = []
+
+[a-jobs-scratch-in-a-cold-class]
+finds = ["obs.coldsmall"]
+
+[a-jobs-scratch-in-standard]
+finds = []
+
+[a-chunk-filled-a-step-at-a-time]
+finds = ["obs.piecemeal"]
+
+[a-chunk-filled-and-then-written]
+finds = []

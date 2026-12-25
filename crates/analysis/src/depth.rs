@@ -1688,7 +1688,7 @@ mod tests {
         let a = l.at_once.as_ref().unwrap();
         assert_eq!((a.reading, a.from), ("narrow", Some(8.0)));
         assert!(l.text.contains("about 8 at once throughout"), "{}", l.text);
-        assert_eq!(l.fixes.len(), 4, "{l:?}");
+        assert_eq!(l.fixes.len(), 5, "{l:?}");
         assert!(
             l.fixes
                 .iter()

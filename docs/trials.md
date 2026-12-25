@@ -76,6 +76,7 @@ those named; duplicates run once.
 | `slow-first-byte` | the first download held 10 s before forwarding (one in all) | it downloaded |
 | `lost-race` | a log's first conditional write (`If-None-Match: *`, `If-Match`) answered 412, never sent to the store | it commits on a condition (a create in a table's log, or `If-Match`), not a create of its own key (`_SUCCESS`, a lock) |
 | `stale-list` | `ListObjects`/`ListObjectsV2` leave out keys this run wrote, each key once | it listed a folder after writing in it, on a store that is not AWS (AWS S3 lists every finished write): on AWS only `--trial=stale-list` |
+| `late-object` (47.0) | the first listing of each place that holds two objects or more leaves out the first of them; it is there from then on | only `--trial=late-object` |
 | `slow` | every request 300 ms slower | only `--trial=slow` |
 | `s3-limits` | 503 SlowDown past 11,000 reads or 3,500 writes a second per prefix | only `--trial=s3-limits` |
 
@@ -99,6 +100,10 @@ those named; duplicates run once.
   - In a log numbered in a row, the retry is the lost number: a create past it is answered 412 too, until the store
     has shown the lost number to stand (made, read, or refused by the store itself). So no gap is left. Not SlateDB's
     WAL (its writer steps past a taken number) nor Hudi's instants.
+- **late-object**: an upload that took longer, a file sent again. The object left out sorts first, so a program that goes on from
+  the last key it saw has passed it. *Broke*: the clean run reads it, and every listing after goes on from past it.
+  *Survived*: it was read. *Unclear*: a later listing showed it and the program left it, which is right if its next run reads
+  it. *Untested*: the program lists each place once (what comes after is its next run's), or never reads that object.
 - **s3-limits**: a sliding one-second window per prefix (bucket plus up to three folder levels), as the "near S3's
   rate for one prefix" finding.
 
@@ -300,7 +305,7 @@ slowdown now`, `· open`, `! new` (in `show`, among `since.findings`); `run` say
 # sonde.toml
 [[scenario]]
 name = "flaky-wal"
-fault = "503 SlowDown"     # or "500", "404 NoSuchKey", "lost-answer", "cut-body", "lost-race", "stale-list", "delay 200ms"
+fault = "503 SlowDown"     # or "500", "404 NoSuchKey", "lost-answer", "cut-body", "lost-race", "stale-list", "late-object", "delay 200ms"
 on = ["PutObject"]         # kinds of request; "Put*" matches a prefix; all when omitted
 prefix = "db/wal/"         # keys under it; all when omitted
 times = 2                  # attempts per request that fail (default 1; 0 = every attempt)

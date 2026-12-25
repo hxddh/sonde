@@ -1617,6 +1617,9 @@ pub const CORRECTNESS: &[&str] = &[
     "obs.mixedread",
     "obs.siblings",
     "obs.firstpage",
+    "obs.latekeys",
+    "obs.leftover",
+    "obs.metalost",
     "trial",
 ];
 

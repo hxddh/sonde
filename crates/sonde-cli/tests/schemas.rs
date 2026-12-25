@@ -920,6 +920,7 @@ async fn every_json_output_is_as_its_schema_says() {
         now.held = 2;
         now.waited = 1;
         now.stale = 3;
+        now.late = 1;
         now.relisted = 1;
         now.missed = 1;
         now.rewrote = 1;

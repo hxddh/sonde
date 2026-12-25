@@ -63,7 +63,7 @@ pub struct RunArgs {
     /// it commits on a condition, a stale listing if it lists what it
     /// wrote), or sonde.toml's scenarios. `--trial=S,…` tries those by name:
     /// slowdown, error, skew, lost-answer, fail-complete, complete-500,
-    /// cut-body, slow-first-byte, lost-race, stale-list, slow, s3-limits, or
+    /// cut-body, slow-first-byte, lost-race, stale-list, late-object, slow, s3-limits, or
     /// one of sonde.toml's; `slowdown:3` and `error:3` fail each request's
     /// first three attempts rather than its first (1 to 5). The command runs
     /// several times, so give each run a place of its own: `{trial}` in the

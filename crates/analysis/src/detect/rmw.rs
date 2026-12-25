@@ -41,7 +41,7 @@ fn sdk_of(agent: &str) -> String {
 /// warning). A PUT, an upload completed onto it and a copy onto it each
 /// write it back. A cycle seen to overlap another is found however few (one
 /// lost update is one too many, 42.0); the rest, three or more.
-pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+pub(super) fn rmw(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let total = ctx.total;
     // a key read and then written back with no condition (If-Match): a write
@@ -188,6 +188,14 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             }
         }
         let several = keys[i].flags & (INTERLEAVED | WRITERS) != 0;
+        // the one publisher of a pointer (`current`, `latest.json`) reads it
+        // for what it published last: said when another writes it too (47.0)
+        if !several && crate::publish::is_current(k) && !ctx.any {
+            continue;
+        }
+        if !several && group.iter().any(|c| claims.pieces.contains(&c.2)) {
+            continue;
+        }
         let ids = group.iter().flat_map(|c| [c.1, c.2]).collect();
         cycles.push((format!("{b}/{k}"), ids, several));
     }

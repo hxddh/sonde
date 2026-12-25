@@ -19,7 +19,7 @@
 //! held (412 again) until the lost one stands ([`commit_slot`]). A stale listing ([`Effect::StaleList`]) is the store's own
 //! listing with a key this run wrote left out, once.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -48,6 +48,10 @@ pub enum Effect {
     /// A listing's answer leaves out the keys this run wrote that it would
     /// show, each key once: a listing that does not yet show a write.
     StaleList,
+    /// The first listing of each place that holds two objects or more leaves
+    /// out the first of them by name: an object that comes later, and sorts
+    /// before where a program that remembers the last key goes on from.
+    LateObject,
 }
 
 /// A wait this long before a request's first byte is a stall: a program is
@@ -378,6 +382,11 @@ pub fn scenarios() -> Vec<Scenario> {
             vec![rule(&LISTINGS, Effect::StaleList, 0)],
         ),
         s(
+            "late-object",
+            "the first listing of each place leaves out its first object, which comes later",
+            vec![rule(&LISTINGS, Effect::LateObject, 0)],
+        ),
+        s(
             "slow",
             "every request waits 300 ms more",
             vec![rule(&[], Effect::Delay { ms: 300 }, 0)],
@@ -696,7 +705,7 @@ pub fn project_scenarios(
 }
 
 /// A fault as written in `sonde.toml` or on the command line: `503 SlowDown`,
-/// `500`, `lost-answer`, `cut-body`, `lost-race`, `stale-list`, `delay 200ms`. Nothing
+/// `500`, `lost-answer`, `cut-body`, `lost-race`, `stale-list`, `late-object`, `delay 200ms`. Nothing
 /// may follow it: `503 Slow Down` is a mistake, not a code named `Slow`.
 pub fn parse_effect(text: &str) -> Result<Effect, String> {
     let t = text.trim();
@@ -705,7 +714,7 @@ pub fn parse_effect(text: &str) -> Result<Effect, String> {
     let second = words.next();
     if let Some(extra) = words.next() {
         return Err(format!(
-            "{t}: {extra:?} is one word too many (a fault is a status and one code, as in 503 SlowDown, or lost-answer, cut-body, lost-race, stale-list, delay 200ms)"
+            "{t}: {extra:?} is one word too many (a fault is a status and one code, as in 503 SlowDown, or lost-answer, cut-body, lost-race, stale-list, late-object, delay 200ms)"
         ));
     }
     match (first, second) {
@@ -713,6 +722,7 @@ pub fn parse_effect(text: &str) -> Result<Effect, String> {
         ("cut-body", None) => return Ok(Effect::CutBody),
         ("lost-race", None) => return Ok(Effect::LostRace),
         ("stale-list", None) => return Ok(Effect::StaleList),
+        ("late-object", None) => return Ok(Effect::LateObject),
         _ => {}
     }
     if first == "delay" {
@@ -755,7 +765,7 @@ pub fn parse_effect(text: &str) -> Result<Effect, String> {
         });
     }
     Err(format!(
-        "{t}: a fault is a status (503 SlowDown), lost-answer, cut-body, lost-race, stale-list, or delay 200ms"
+        "{t}: a fault is a status (503 SlowDown), lost-answer, cut-body, lost-race, stale-list, late-object, or delay 200ms"
     ))
 }
 
@@ -773,8 +783,8 @@ pub enum Verdict {
     /// [`Faults::unmeet`] takes `met` back.
     CutBody { met: Met },
     /// Send it on, and leave out of the listing it answers the keys this
-    /// run wrote ([`Faults::hide`]).
-    HideWritten,
+    /// run wrote, or its first ([`Faults::hide`]).
+    Hide,
 }
 
 /// What a verdict counted, to be taken back when the fault could not be
@@ -828,9 +838,31 @@ pub struct Faults {
     /// The keys this run wrote, by bucket, and whether a listing has left
     /// each out yet (a stale listing hides each once).
     written: Mutex<HashMap<(String, String), bool>>,
+    /// The places a listing has left an object out of that comes later
+    /// ([`place_listed`]).
+    late: Mutex<HashSet<String>>,
     /// The commit each numbered log was told it lost and has not made
     /// since, by family ([`commit_slot`]): a create past it is held.
     owed: Mutex<HashMap<String, u64>>,
+}
+
+/// What a listing asks for the first page of: its bucket, prefix and
+/// delimiter. None of a listing that goes on from a page or a key (not one
+/// that starts after its prefix: that is its start).
+fn place_listed(bucket: Option<&str>, query: &[(String, String)]) -> Option<String> {
+    let of = |name: &str| {
+        let value = query.iter().find(|(k, _)| k == name);
+        value.map_or("", |(_, v)| v.as_str())
+    };
+    let goes_on = ["continuation-token", "start-after", "marker"];
+    (goes_on.iter().all(|n| of("prefix").starts_with(of(n)))).then(|| {
+        format!(
+            "{}/{} {}",
+            bucket.unwrap_or(""),
+            of("prefix"),
+            of("delimiter")
+        )
+    })
 }
 
 fn matches_op(on: &[String], op: &str) -> bool {
@@ -866,6 +898,7 @@ impl Faults {
             rate: Mutex::new(HashMap::new()),
             most: Mutex::new(HashMap::new()),
             written: Mutex::new(HashMap::new()),
+            late: Mutex::new(HashSet::new()),
             owed: Mutex::new(HashMap::new()),
         }
     }
@@ -887,7 +920,11 @@ impl Faults {
 
     /// Whether a listing may be left stale: the scenario has the rule.
     fn lists_stale(&self) -> bool {
-        self.rules.iter().any(|r| r.effect == Effect::StaleList)
+        self.has(&Effect::StaleList)
+    }
+
+    fn has(&self, effect: &Effect) -> bool {
+        self.rules.iter().any(|r| r.effect == *effect)
     }
 
     /// The store made a write that a listing will show (`PutObject`,
@@ -904,11 +941,33 @@ impl Faults {
     }
 
     /// The store's listing of `bucket` with the keys this run wrote and no
-    /// listing has left out yet taken out of it, and those keys; None when
-    /// it holds none (nothing is changed). The keys are as the listing
+    /// listing has left out yet taken out of it (or, for
+    /// [`Effect::LateObject`], the first of its keys), and those keys; None
+    /// when it holds none (nothing is changed). The keys are as the listing
     /// writes them, XML-escaped and, with `url`, percent-encoded.
-    pub fn hide(&self, bucket: &str, body: &str, url: bool) -> Option<(String, Vec<String>)> {
+    pub fn hide(
+        &self,
+        bucket: &str,
+        query: &[(String, String)],
+        body: &str,
+        url: bool,
+    ) -> Option<(String, Vec<String>)> {
         let mut written = self.written.lock();
+        // (its first object: a folder's marker is none; the only one, left
+        // out, would leave a folder with nothing in it)
+        let mut first = None;
+        if let Some(place) = place_listed(Some(bucket), query)
+            && self.has(&Effect::LateObject)
+            && body.matches("<Contents>").count() > 1
+            && !self.late.lock().contains(&place)
+        {
+            first = (body.split("<Key>").skip(1))
+                .filter_map(|k| Some(listed_key(k.split_once("</Key>")?.0, url)))
+                .find(|k| !k.ends_with('/'));
+            if first.is_some() {
+                self.late.lock().insert(place);
+            }
+        }
         let mut out = String::with_capacity(body.len());
         let mut hidden = Vec::new();
         let mut rest = body;
@@ -923,6 +982,11 @@ impl Faults {
                 .and_then(|(_, k)| k.split_once("</Key>"))
                 .map(|(k, _)| listed_key(k, url));
             out.push_str(&rest[..start]);
+            if key.is_some() && key == first {
+                hidden.extend(key);
+                rest = &rest[end..];
+                continue;
+            }
             match key.and_then(|k| {
                 written
                     .get_mut(&(bucket.to_string(), k.clone()))
@@ -1003,7 +1067,17 @@ impl Faults {
                         .iter()
                         .any(|((wb, _), hid)| wb == b && !hid)
                 {
-                    return Some(Verdict::HideWritten);
+                    return Some(Verdict::Hide);
+                }
+                continue;
+            }
+            if r.effect == Effect::LateObject {
+                let place = place_listed(bucket, a.query);
+                if method == "GET"
+                    && LISTINGS.contains(&op)
+                    && place.is_some_and(|p| !self.late.lock().contains(&p))
+                {
+                    return Some(Verdict::Hide);
                 }
                 continue;
             }
@@ -1097,7 +1171,9 @@ impl Faults {
                 Effect::Delay { ms } => Verdict::Wait(Duration::from_millis(*ms)),
                 Effect::CutBody => Verdict::CutBody { met: counted },
                 Effect::LostRace => lost,
-                Effect::Rate { .. } | Effect::StaleList => unreachable!("handled above"),
+                Effect::Rate { .. } | Effect::StaleList | Effect::LateObject => {
+                    unreachable!("handled above")
+                }
             });
         }
         None
@@ -1107,6 +1183,40 @@ impl Faults {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_object_is_left_out_of_the_first_listing_of_its_place_alone() {
+        let f = Faults::new(&scenario("late-object").unwrap());
+        let entry = |k: &str| format!("<Contents><Key>{k}</Key></Contents>");
+        let page = |keys: &[&str]| keys.iter().map(|k| entry(k)).collect::<String>();
+        let q = |prefix: &str, after: &str| {
+            let of = |(k, v): (&str, &str)| (k.to_string(), v.to_string());
+            vec![of(("prefix", prefix)), of(("start-after", after))]
+        };
+        let asked = |query: &[(String, String)]| {
+            f.decide(&Asked {
+                query,
+                ..Asked::new("GET", "ListObjectsV2", Some("b"), None)
+            })
+        };
+        let (first, after) = (q("in/", ""), q("in/", "in/2"));
+        // one object alone is no listing to go on from; a folder's marker is
+        // no object
+        assert_eq!(asked(&first), Some(Verdict::Hide));
+        assert!(f.hide("b", &first, &page(&["in/1"]), false).is_none());
+        let shown = page(&["in/", "in/1", "in/2"]);
+        let (text, hidden) = f.hide("b", &first, &shown, false).unwrap();
+        assert_eq!(
+            (text, hidden),
+            (page(&["in/", "in/2"]), vec!["in/1".into()])
+        );
+        // once a place; a listing that goes on is none
+        assert_eq!(asked(&first), None);
+        assert!(f.hide("b", &first, &shown, false).is_none());
+        assert_eq!(asked(&q("out/", "out/1")), None);
+        assert!(f.hide("b", &after, &shown, false).is_none());
+        assert_eq!(asked(&q("out/", "out/")), Some(Verdict::Hide));
+    }
 
     #[test]
     fn a_built_in_scenario_is_pressed_harder_by_a_count_after_its_name() {
@@ -1364,13 +1474,13 @@ mod tests {
         f.wrote("PutObject", Some("b"), Some("out/a&b 1"));
         f.wrote("GetObject", Some("b"), Some("out/read"));
         f.wrote("PutObject", Some("other"), Some("out/x"));
-        assert_eq!(list(), Some(Verdict::HideWritten));
+        assert_eq!(list(), Some(Verdict::Hide));
         let body = "<ListBucketResult><KeyCount>3</KeyCount>\
             <Contents><Key>out/a&amp;b 1</Key><Size>1</Size></Contents>\
             <Contents><Key>out/old</Key><Size>1</Size></Contents>\
             <Contents><Key>out/x</Key><Size>1</Size></Contents>\
             </ListBucketResult>";
-        let (stale, hidden) = f.hide("b", body, false).unwrap();
+        let (stale, hidden) = f.hide("b", &[], body, false).unwrap();
         assert_eq!(hidden, ["out/a&b 1"]);
         assert!(stale.contains("<KeyCount>2</KeyCount>"), "{stale}");
         assert!(
@@ -1379,12 +1489,12 @@ mod tests {
         );
         assert!(stale.contains("<Key>out/x</Key>"), "another bucket's key");
         // once: the next listing shows it, and is not met
-        assert_eq!(f.hide("b", body, false), None);
+        assert_eq!(f.hide("b", &[], body, false), None);
         assert_eq!(list(), None);
         // a listing that encodes its keys
         f.wrote("CompleteMultipartUpload", Some("b"), Some("out/a b"));
         let body = "<ListBucketResult><Contents><Key>out/a+b</Key></Contents></ListBucketResult>";
-        assert_eq!(f.hide("b", body, true).unwrap().1, ["out/a b"]);
+        assert_eq!(f.hide("b", &[], body, true).unwrap().1, ["out/a b"]);
         assert_eq!(parse_effect("stale-list").unwrap(), Effect::StaleList);
         // a project's, on every operation: still only a listing is read
         let own = Faults::new(&project_scenario("lag", "stale-list", &[], "", None).unwrap());
@@ -1392,7 +1502,7 @@ mod tests {
         assert_eq!(decide(&own, "GET", "GetObject", "k"), None);
         assert_eq!(
             own.decide(&Asked::new("GET", "ListObjects", Some("b"), None)),
-            Some(Verdict::HideWritten)
+            Some(Verdict::Hide)
         );
     }
 

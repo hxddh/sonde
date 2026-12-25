@@ -18,6 +18,36 @@ fn of_table(key: &str) -> bool {
         .any(|x| key.ends_with(x))
 }
 
+/// Whether an object is one of its own by how it was written, not a record
+/// of many (47.0): it has metadata of its own, or is a page's file, asked by
+/// its URL. Packed with others, neither would work.
+fn by_itself(r: &Record) -> bool {
+    use crate::moved::said::{OWN, PAGE};
+    crate::moved::said_of(r) & (OWN | PAGE) != 0
+}
+
+/// Those of `keys` that packing would not serve (47.0): gone again in the
+/// same run (a job's scratch), or read each by the name another object gave
+/// (a commit by its parent's).
+fn apart<'a>(ctx: &Ctx<'a>, keys: HashSet<(&'a str, &'a str)>) -> HashSet<(&'a str, &'a str)> {
+    let gone = crate::publish::deleted(ctx.records, ctx.batches());
+    let gone = gone.iter().map(|&(_, b, k)| (b, k));
+    // (a manifest names all the parts of a set, which packing does serve)
+    let reads = (ctx.records.iter())
+        .filter(|r| r.kind == "GetObject")
+        .filter_map(|r| Some((r, r.header(reqlog::NAMED_HEADER)?)));
+    let mut names: HashMap<&str, usize> = HashMap::new();
+    for (_, by) in reads.clone() {
+        *names.entry(by).or_default() += 1;
+    }
+    let named = reads
+        .filter(|(_, by)| names[by] <= 2)
+        .map(|(r, _)| super::ranges::place_of(r));
+    gone.chain(named)
+        .filter_map(|at| keys.get(&at).copied())
+        .collect()
+}
+
 /// Small objects written one PUT each, many of a kind (`obs.small`).
 pub(super) fn puts(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
@@ -65,6 +95,10 @@ pub(super) fn puts(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     smalls.sort_unstable();
     // each key's first write: the finding counts objects, not PUTs
     smalls.dedup_by(|a, b| (a.0, a.1) == (b.0, b.1));
+    if !any && !smalls.is_empty() {
+        let apart = apart(ctx, smalls.iter().map(|s| (s.0, s.1)).collect());
+        smalls.retain(|&(b, k, i)| !apart.contains(&(b, k)) && !by_itself(&records[i as usize]));
+    }
     // of a kind: ten or more in one folder (`out/0001.json` …), or of one
     // shape of key once what changes from one to the next is taken out
     // (`out/part-{n}/rec.json`, a folder each); a few configuration files

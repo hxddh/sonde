@@ -32,6 +32,7 @@ mod connections;
 mod deletes;
 mod headget;
 mod hot;
+mod kept;
 mod listed;
 mod moved;
 mod polled;
@@ -59,6 +60,7 @@ pub(crate) type Detect = fn(&Ctx, &mut Claims, &mut Vec<Observation>);
 /// - `hot` leaves out the HEADs `headget` pairs with a GET (found first,
 ///   by [`Ctx::headget`], whatever the place of `headget` here);
 /// - `rangeagain` claims the reads it counts, which `nearranges` leaves out;
+/// - `piecemeal` claims the writes `rmw` says nothing of but by two writers;
 /// - `deletes` leaves out the deletes of `rename` ([`Ctx::renamed`]).
 pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("commits", table::commits),
@@ -79,12 +81,17 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("rename", rename::rename),
     ("markers", rename::markers),
     ("deletes", deletes::deletes),
+    ("piecemeal", kept::piecemeal),
     ("rmw", rmw::rmw),
     ("deletedfirst", wrong::deleted_first),
     ("earlymarker", wrong::early_marker),
     ("mixedread", wrong::mixed_read),
     ("siblings", wrong::siblings),
     ("firstpage", wrong::first_page),
+    ("latekeys", kept::late_keys),
+    ("leftover", kept::leftover),
+    ("metalost", kept::meta_lost),
+    ("coldsmall", kept::cold_small),
     ("polled", polled::polled),
     ("written", moved::written),
     ("unread", moved::unread),
@@ -114,6 +121,9 @@ pub(crate) struct Claims {
     /// log is read again: what is wrong with them is that.
     pub table: HashSet<u64>,
     pub ranges: HashSet<u64>,
+    /// The writes of objects rewritten a piece at a time: by one writer,
+    /// what is wrong with them is that.
+    pub pieces: HashSet<u64>,
 }
 
 /// A run as its detectors read it: its records and operations, each record

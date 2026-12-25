@@ -21,6 +21,36 @@ const TAIL: usize = 16 << 10;
 const LAST_PART: usize = 8;
 /// A key shorter than this is.
 const WHOLE: usize = 4;
+/// A folder of a key shorter than this names no one thing.
+const FOLDER: usize = 16;
+
+/// The words of a key an answer may name it by, the program making the rest
+/// (47.0: `{"parent": "8af678e5"}`, then `commits/8af678e5.json`): its last
+/// part with no extension, and a folder that is an id (`runs/{uuid}/meta.json`).
+/// A day (`2026-12-25`) or a number is in a body by chance.
+fn words(key: &str) -> Vec<&str> {
+    let id = |w: &str| {
+        w.bytes().any(|b| b.is_ascii_digit())
+            && w.bytes().filter(u8::is_ascii_alphabetic).count() > 1
+    };
+    let mut parts = key.rsplit('/').filter(|p| !p.is_empty());
+    let stem = parts.next().and_then(|last| {
+        let stem = last.split('.').next()?;
+        (stem.len() < last.len() && stem.len() >= LAST_PART && id(stem)).then_some(stem)
+    });
+    stem.into_iter()
+        .chain(parts.filter(|p| p.len() >= FOLDER && id(p) && !p.contains('=')))
+        .collect()
+}
+
+/// Whether `word` is in `body` as a word of its own.
+fn says(body: &[u8], word: &memchr::memmem::Finder) -> bool {
+    let n = word.needle().len();
+    let inside =
+        |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+    word.find_iter(body)
+        .any(|at| !inside(at.checked_sub(1).and_then(|i| body.get(i))) && !inside(body.get(at + n)))
+}
 
 /// An object read, or being read.
 pub(crate) struct Answer {
@@ -60,12 +90,20 @@ impl Answer {
         self.id.get().copied()
     }
 
-    /// Whether it names `key`: whole, or by its last part.
-    fn names(&self, whole: &memchr::memmem::Finder, last: Option<&memchr::memmem::Finder>) -> bool {
+    /// Whether it names `key`: whole, by its last part, or by one of its
+    /// [`words`].
+    fn names(
+        &self,
+        whole: &memchr::memmem::Finder,
+        last: Option<&memchr::memmem::Finder>,
+        words: &[memchr::memmem::Finder],
+    ) -> bool {
         let s = self.seen.lock();
-        [&s.head, &s.tail]
-            .into_iter()
-            .any(|body| whole.find(body).is_some() || last.is_some_and(|l| l.find(body).is_some()))
+        [&s.head, &s.tail].into_iter().any(|body| {
+            whole.find(body).is_some()
+                || last.is_some_and(|l| l.find(body).is_some())
+                || words.iter().any(|w| says(body, w))
+        })
     }
 }
 
@@ -108,7 +146,12 @@ impl Answers {
             .find(|p| !p.is_empty())
             .filter(|p| p.len() >= LAST_PART)
             .map(memchr::memmem::Finder::new);
-        held.into_iter().find(|a| a.names(&whole, last.as_ref()))
+        let words: Vec<_> = words(key)
+            .into_iter()
+            .map(memchr::memmem::Finder::new)
+            .collect();
+        held.into_iter()
+            .find(|a| a.names(&whole, last.as_ref(), &words))
     }
 }
 
@@ -137,6 +180,24 @@ mod tests {
         one.feed(b" part-0009.parquet x7 ");
         assert_eq!(by("elsewhere/part-0009.parquet"), Some(8));
         assert_eq!(by("elsewhere/x7"), None);
+    }
+
+    #[test]
+    fn a_key_made_of_an_id_an_answer_held_is_named_by_it() {
+        let all = Answers::default();
+        let one = all.begin("b", "commits/69dfc13c74.json");
+        one.feed(
+            br#"{"parent": "8af678e59cda", "day": "2026-12-25", "run": "0f8e1c22-55aa-4b7e"}"#,
+        );
+        one.logged(3);
+        let by = |k: &str| all.naming("b", k).and_then(|a| a.id());
+        assert_eq!(by("commits/8af678e59cda.json"), Some(3));
+        assert_eq!(by("runs/0f8e1c22-55aa-4b7e/meta.json"), Some(3));
+        // a piece of a longer word, a day, and what it does not say
+        assert_eq!(by("commits/8af678e59c.json"), None);
+        assert_eq!(by("days/2026-12-25.csv"), None);
+        assert_eq!(by("commits/77aa12bc90de.json"), None);
+        assert_eq!(by("runs/0f8e1c22-55aa/meta.json"), None);
     }
 
     #[test]

@@ -276,13 +276,20 @@ fn setting(key: &str, n: usize) -> Setting {
 /// default), the Java v2 async client's `maxConcurrency` (50), JS v3's
 /// agent's `maxSockets` (50), Go v2's `MaxIdleConnsPerHost` (10 kept open
 /// of what it opens).
-fn sdks(peak: usize) -> [Fix; 4] {
+fn sdks(peak: usize) -> [Fix; 5] {
     let n = larger(peak);
     [
         code(
             "python",
             format!(
                 "# requests queued for the client's pool ({peak} at once): give it more connections, and as many threads to use them\nimport boto3\nfrom botocore.config import Config\n\ns3 = boto3.client(\"s3\", config=Config(max_pool_connections={n}))"
+            ),
+            None,
+        ),
+        code(
+            crate::fixes::ASYNCIO,
+            format!(
+                "# requests queued for the client's pool ({peak} at once): give it more connections, and as many tasks to use them\nfrom aiobotocore.config import AioConfig\nfrom aiobotocore.session import get_session\n\nasync with get_session().create_client(\"s3\", config=AioConfig(max_pool_connections={n})) as s3:\n    pass  # the program's calls"
             ),
             None,
         ),
@@ -596,7 +603,7 @@ mod tests {
         let go = fixes(&sent_by("aws-sdk-go-v2/1.30.0 os/linux"), Some(&rises), 10);
         assert_eq!(
             go.iter().map(|f| f.sdk).collect::<Vec<_>>(),
-            ["go", "python", "java", "js"]
+            ["go", "python", "python-asyncio", "java", "js"]
         );
         assert!(
             go[0].code.contains("MaxIdleConnsPerHost = 20"),

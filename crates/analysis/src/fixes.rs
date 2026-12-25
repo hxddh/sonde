@@ -13,6 +13,7 @@ use crate::episode::Observation;
 use crate::profile::Profile;
 
 pub(crate) mod asyncio;
+mod kept;
 mod wrong;
 pub use asyncio::ASYNCIO;
 
@@ -717,6 +718,8 @@ let size = s3.head_object().bucket(b).key(k).send().await?.content_length();
 let part = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")).send().await?.body.collect().await?.into_bytes();"##,
             ),
         ],
+        "obs.latekeys" | "obs.leftover" | "obs.metalost" | "obs.coldsmall" | "obs.coldsmall.gone"
+        | "obs.piecemeal" => kept::for_key(key),
         _ => wrong::for_key(key),
     }
 }
@@ -2845,6 +2848,11 @@ fn kind_name(key: &str) -> &'static str {
         "obs.mixedread" => "an object read in two versions",
         "obs.siblings" | "obs.siblings.read" => "a prefix without its slash",
         "obs.firstpage" | "obs.firstpage.asked" => "a listing cut at its first page",
+        "obs.latekeys" => "keys that come late, never listed",
+        "obs.leftover" => "parts of a longer write left",
+        "obs.metalost" => "metadata lost by a copy",
+        "obs.coldsmall" | "obs.coldsmall.gone" => "small objects in a cold class",
+        "obs.piecemeal" => "an object rewritten a piece at a time",
         "obs.headlisted" => "a HEAD for each key listed",
         "obs.growing" => "an object that grows, written whole each time",
         "obs.serial" => "requests one after another",
