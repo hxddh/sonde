@@ -46,6 +46,13 @@ finds = ["obs.crawl", "~obs.pool"]
 [one-listing-read-page-by-page]
 finds = ["~obs.pool"]
 
+# (its files are of a byte each)
+[a-folder-listed-two-names-a-page]
+finds = ["obs.pages", "~obs.small"]
+
+[the-first-names-of-a-folder]
+finds = ["~obs.crawl", "~obs.small"]
+
 [a-footer-read-for-every-query]
 finds = ["obs.rangeagain"]
 
@@ -111,6 +118,10 @@ also = ["node", "go", "java"]
 [two-workers-lose-an-update]
 finds = ["obs.rmw"]
 
+# (each reads it anew to write it on its ETag: a copy kept would be refused)
+[a-manifest-added-to-by-five-on-its-etag]
+finds = []
+
 [a-result-polled-every-moment]
 finds = ["obs.polled"]
 
@@ -121,6 +132,24 @@ finds = []
 finds = ["obs.unfinished"]
 
 [an-upload-given-up]
+finds = []
+
+[files-copied-through-the-program]
+finds = ["obs.copied"]
+
+[files-changed-on-their-way]
+finds = []
+
+[files-opened-for-their-size]
+finds = ["obs.unread"]
+
+[files-read-to-their-end]
+finds = []
+
+[a-state-written-again-as-it-was]
+finds = ["obs.rewritten"]
+
+[a-state-written-as-it-changes]
 finds = []
 
 [uploads-one-after-another]
@@ -162,8 +191,9 @@ finds = ["~obs.pool"]
 [names-looked-for-and-then-made]
 finds = []
 
+# (as it was: what it writes is what it read)
 [one-file-in-one-out]
-finds = ["~obs.pool"]
+finds = ["obs.copied", "~obs.pool"]
 
 # (it waits for what a listing kept would never show)
 [a-folder-listed-until-it-has-its-file]

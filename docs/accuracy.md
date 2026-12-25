@@ -148,6 +148,30 @@ Not of a machine that is faster or slower from then on: with a build beside it t
 called worse or better, confirmed (run again at once, the program takes as long again). A finding, by contrast, is counted and not timed. For a time to go by, use a machine
 that does nothing else.
 
+## Programs it had never seen
+
+The figures above are of programs its rules were made with. So before a release, programs written by someone who does not
+know the rules are run once, and what sonde said that first time stays here, whatever is mended after.
+
+| Before | Programs | With a mistake: found | Right: left alone |
+|---|---|---|---|
+| 46.0 (one a program, plain runs) | 12 | 7 of 11 | 1 of 1 |
+| 46.1 (`crash` and `two-copies` too; [the programs](../tools/accuracy/blind)) | 20 | 5 of 15 | 3 of 5 |
+
+46.1's twenty were asked to be hard: at least half, mistakes "a tool could easily miss". In full, against
+[what is true of each](../tools/accuracy/blind/truth.json):
+
+| | |
+|---|---|
+| Found | an upload never aborted (p03); 233 small reads one after another (p07); a shared file written back blind (p09); outputs named by chance (p10, `crash`); multipart for small files (p14) |
+| Missed, its cost shown | s3fs's read-ahead: "read 93.6 MiB again", no finding (p17) |
+| Missed | a cursor that late keys sort before (p01); an MD5 held to a multipart ETag (p04); originals deleted before their replacements (p05); a prefix with no closing slash (p08); a HEAD for what the listing said (p12); `_SUCCESS` before the parts (p13); ranges of an object being replaced (p16); a growing log sent whole each time (p19); only the first page of a listing (p20) |
+| Right, and spoken of | a manifest read for the ETag it is then written on, called read again and again (p15); a table's pointer, "safe only while nothing else writes it" (p18) |
+
+Mended since: p15's false word; s3fs's program was given asyncio code, which it has no use for; trials on the demo store
+refused a program the deletes of its own files, so p05, p08 and p18 could not be tried. Small files a program makes as its
+own input are said to be small, and are: not counted either way.
+
 ## What the figures say, and do not
 
 - **They are of these programs**, most written by sonde's authors, who know its rules: 100% means that no wrong answer is

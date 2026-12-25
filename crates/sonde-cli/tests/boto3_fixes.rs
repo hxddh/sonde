@@ -41,6 +41,11 @@ fn sonde(dir: &Path) -> Command {
 /// `program` (`name`.py) under `sonde run --demo` with `args`; its `show -f
 /// json`.
 fn run(dir: &Path, name: &str, program: &str, args: &[&str]) -> Value {
+    run_by("python3", dir, name, program, args)
+}
+
+/// … by another Python than the PATH's.
+fn run_by(python: &str, dir: &Path, name: &str, program: &str, args: &[&str]) -> Value {
     std::fs::write(dir.join(format!("{name}.py")), program).unwrap();
     // a file a run: the first run's, then its fix's
     let file = (1..)
@@ -50,7 +55,7 @@ fn run(dir: &Path, name: &str, program: &str, args: &[&str]) -> Value {
     let o = sonde(dir)
         .args(["run", "--demo", "--name", name, "-o", &file])
         .args(args)
-        .args(["--", "python3", &format!("{name}.py")])
+        .args(["--", python, &format!("{name}.py")])
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&o.stderr);
@@ -218,4 +223,230 @@ fn a_poll_backs_off_as_the_fix_says_and_is_not_much_later() {
         after < before + 2500.0,
         "{after} ms, {before} ms before: the fix waits too long"
     );
+}
+
+/// `before`, `bad` and `after` run for real, then `before`, the fix of
+/// `kind` and `after`, on a store `far` ms away: the finding is gone, `after`'s
+/// own assertions hold of what is left in the store, and the requests are
+/// said, before and after.
+fn mended(kind: &str, far: &str, before: &str, bad: &str, after: &str) -> (Value, Value, String) {
+    let t = tempfile::tempdir().unwrap();
+    let far = ["--latency", far];
+    let was = run(
+        t.path(),
+        "job",
+        &format!("{PRELUDE}{before}{bad}{after}"),
+        &far,
+    );
+    assert_eq!(was["run"]["exitCode"], 0, "{was}");
+    let code = fix(&was, kind);
+    let fixed = format!("{PRELUDE}{before}{code}\n{after}");
+    let now = run(t.path(), "job", &fixed, &far);
+    assert_eq!(now["run"]["exitCode"], 0, "{fixed}\n{now}");
+    assert!(
+        !kinds(&now).contains(&format!("\"{kind}\"")),
+        "{fixed}\n{now}"
+    );
+    (was, now, code)
+}
+
+fn requests(j: &Value) -> u64 {
+    j["summary"]["requests"].as_u64().unwrap()
+}
+
+/// What every program below ends with: each key of `want` holds its bytes.
+const HELD: &str = "from concurrent.futures import ThreadPoolExecutor as Eight\nread = lambda k: s3.get_object(Bucket=b, Key=k)[\"Body\"].read()\nassert dict(zip(want, Eight(8).map(read, want))) == want\n";
+
+/// A folder listed two keys a page: a page of a thousand, as the fix says,
+/// answers the same keys.
+#[test]
+fn a_folder_is_listed_in_full_pages_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let put = "p = \"in/\"\nall = [f\"in/{i:03}\" for i in range(60)]\nfor k in all:\n    s3.put_object(Bucket=b, Key=k, Body=b\"x\")\n";
+    let bad = "keys = []\nfor page in s3.get_paginator(\"list_objects_v2\").paginate(Bucket=b, Prefix=p, PaginationConfig={\"PageSize\": 2}):\n    keys += [o[\"Key\"] for o in page[\"Contents\"]]\n";
+    let (was, now, _) = mended("obs.pages", "10", put, bad, "assert keys == all, keys\n");
+    assert_eq!(requests(&was) - requests(&now), 29, "{now}");
+}
+
+/// Objects read whole to be written elsewhere: the store copies them, and
+/// what is there is what was.
+#[test]
+fn a_copy_is_left_to_the_store_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let put = "want = {f\"dst/{i}\": bytes([i]) * 1_000_000 for i in range(8)}\nfor key, body in want.items():\n    s3.put_object(Bucket=b, Key=key.replace(\"dst\", \"src\"), Body=body)\n";
+    let bad = "for key in want:\n    s3.put_object(Bucket=b, Key=key, Body=s3.get_object(Bucket=b, Key=key.replace(\"dst\", \"src\"))[\"Body\"].read())\n";
+    let t = tempfile::tempdir().unwrap();
+    let was = run(
+        t.path(),
+        "copies",
+        &format!("{PRELUDE}{put}{bad}{HELD}"),
+        &[],
+    );
+    let code: String = fix(&was, "obs.copied")
+        .lines()
+        .map(|l| format!("    {l}\n"))
+        .collect();
+    let fixed = format!(
+        "{PRELUDE}{put}for key in want:\n    k = key.replace(\"dst\", \"src\")\n{code}{HELD}"
+    );
+    let now = run(t.path(), "copies", &fixed, &[]);
+    assert_eq!(now["run"]["exitCode"], 0, "{fixed}\n{now}");
+    assert!(!kinds(&now).contains(&"\"obs.copied\"".into()), "{now}");
+    assert_eq!(requests(&was) - requests(&now), 8, "{now}");
+}
+
+/// Objects opened to learn their size and not read: a HEAD says it, and the
+/// range beside it is the bytes asked for.
+#[test]
+fn a_size_is_asked_with_a_head_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let put = "sizes = {f\"in/{i}\": 3_000_000 + i for i in range(6)}\nfor k, n in sizes.items():\n    s3.put_object(Bucket=b, Key=k, Body=b\"y\" * n)\nstart, end = 10, 19\n";
+    let bad = "for k, n in sizes.items():\n    assert s3.get_object(Bucket=b, Key=k)[\"ContentLength\"] == n\n";
+    let t = tempfile::tempdir().unwrap();
+    let was = run(t.path(), "size", &format!("{PRELUDE}{put}{bad}"), &[]);
+    let code: String = fix(&was, "obs.unread")
+        .lines()
+        .map(|l| format!("    {l}\n"))
+        .collect();
+    let fixed = format!(
+        "{PRELUDE}{put}for k, n in sizes.items():\n{code}    assert size == n and part == b\"y\" * 10\n"
+    );
+    let now = run(t.path(), "size", &fixed, &[]);
+    assert_eq!(now["run"]["exitCode"], 0, "{fixed}\n{now}");
+    assert!(!kinds(&now).contains(&"\"obs.unread\"".into()), "{now}");
+}
+
+/// The same bytes written again and again: the fix writes what differs, and
+/// a write that does differ is made.
+#[test]
+fn the_same_bytes_are_written_once_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let round = |write: &str| {
+        format!(
+            "want = {{}}\nfor r in range(6):\n    for i in range(10):\n        key, body = f\"state/{{i}}\", bytes([i, r // 5]) * 50_000\n        want[key] = body\n        {write}\n"
+        )
+    };
+    let bad = round("s3.put_object(Bucket=b, Key=key, Body=body)");
+    let t = tempfile::tempdir().unwrap();
+    let was = run(t.path(), "again", &format!("{PRELUDE}{bad}{HELD}"), &[]);
+    let code = fix(&was, "obs.rewritten");
+    let fixed = format!("{PRELUDE}{code}\n{}{HELD}", round("write(key, body)"));
+    let now = run(t.path(), "again", &fixed, &[]);
+    assert_eq!(now["run"]["exitCode"], 0, "{fixed}\n{now}");
+    assert!(!kinds(&now).contains(&"\"obs.rewritten\"".into()), "{now}");
+    // (the first round, and the last, whose bytes are others)
+    assert_eq!(requests(&was) - requests(&now), 40, "{now}");
+}
+
+/// Keys written round after round with other bytes each time: eight at once
+/// within a round leave each key's last write standing, five times over.
+#[test]
+fn keys_written_in_rounds_keep_their_last_write_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let made = "written = [{f\"state/{i}\": bytes([r, i]) * 50_000 for i in range(10)} for r in range(6)]\nwant = written[-1]\n";
+    let bad = "for bodies in written:\n    for k, body in bodies.items():\n        s3.put_object(Bucket=b, Key=k, Body=body)\n";
+    let (was, now, code) = mended("obs.serial", "10", made, bad, HELD);
+    assert!(code.contains("a round at a time"), "{code}");
+    assert_eq!(requests(&was), requests(&now), "{now}");
+}
+
+/// A file's parts sent one after another by boto3's transfer: the fix is
+/// the transfer's own setting, and the object is the file.
+#[test]
+fn a_transfers_parts_go_at_once_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let made = "from boto3.s3.transfer import TransferConfig\npath, k = \"big.bin\", \"big\"\ndata = os.urandom(60 << 20)\nopen(path, \"wb\").write(data)\n";
+    let bad = "s3.upload_file(path, b, k, Config=TransferConfig(multipart_threshold=5 << 20, multipart_chunksize=5 << 20, max_concurrency=1, use_threads=False))\n";
+    let after = "assert s3.get_object(Bucket=b, Key=k)[\"Body\"].read() == data\n";
+    let (_, _, code) = mended("obs.serial", "40", made, bad, after);
+    assert!(code.contains("TransferConfig"), "{code}");
+}
+
+/// A Python with aiobotocore (`SONDE_AIOBOTOCORE`; it holds botocore back,
+/// so CI's is one of its own), or none: skipped.
+fn aio() -> Option<String> {
+    let set = std::env::var("SONDE_AIOBOTOCORE").ok();
+    let python = set.clone().unwrap_or("python3".into());
+    let there = Command::new(&python)
+        .args(["-c", "import aiobotocore"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    assert!(there || set.is_none(), "no aiobotocore in {python}");
+    if !there {
+        eprintln!("skipped: no python3 with aiobotocore here");
+    }
+    there.then_some(python)
+}
+
+/// `body` in an asyncio program whose client is `s3`.
+fn awaited(body: &str) -> String {
+    let body: String = body.lines().map(|l| format!("        {l}\n")).collect();
+    format!(
+        "import asyncio\nfrom aiobotocore.session import get_session\nb = \"demo\"\nkeys = [f\"a/{{i}}\" for i in range(40)]\nbodies = {{k: k.encode() * 9000 for k in keys}}\nasync def main():\n    async with get_session().create_client(\"s3\") as s3:\n{body}asyncio.run(main())\n"
+    )
+}
+
+/// aiobotocore's client is awaited: its fix is asyncio's, and runs.
+#[test]
+fn an_asyncio_program_gets_a_fix_it_can_run() {
+    let Some(python) = aio() else { return };
+    let write = "for k in keys:\n    await s3.put_object(Bucket=b, Key=k, Body=bodies[k])\n";
+    let read = "results = []\nfor k in keys:\n    obj = await s3.get_object(Bucket=b, Key=k)\n    results.append(await obj[\"Body\"].read())\n";
+    let held = "assert results == [bodies[k] for k in keys]\n";
+    let t = tempfile::tempdir().unwrap();
+    let go = |body: &str| {
+        run_by(
+            &python,
+            t.path(),
+            "aio",
+            &awaited(body),
+            &["--latency", "10"],
+        )
+    };
+    let was = go(&format!("{write}{read}{held}"));
+    let codes: Vec<&str> = was["diagnoses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["kind"] == "obs.serial")
+        .filter_map(|d| d["members"][0]["fix"]["code"].as_str())
+        .collect();
+    assert_eq!(codes.len(), 2, "{was}");
+    // (what it writes, then what it reads: whichever is said first)
+    let of = |what: &str| *codes.iter().find(|c| c.contains(what)).unwrap();
+    let fixed = format!("{}\n{}\n{held}", of("put_object"), of("get_object"));
+    let now = go(&fixed);
+    assert_eq!(now["run"]["exitCode"], 0, "{fixed}\n{now}");
+    assert!(!kinds(&now).contains(&"\"obs.serial\"".into()), "{now}");
+    assert_eq!(requests(&was), requests(&now), "{now}");
+}
+
+/// … and a body cut short is read to its end by asyncio's fix too.
+#[test]
+fn an_asyncio_body_cut_short_is_read_to_its_end_by_the_fix() {
+    let Some(python) = aio() else { return };
+    let t = tempfile::tempdir().unwrap();
+    let go = |body: &str| {
+        let cut = ["--trial=cut-body"];
+        run_by(&python, t.path(), "aiocut", &awaited(body), &cut)
+    };
+    let put = "import os\nk, data = \"fx/big\", os.urandom(256 * 1024)\nawait s3.put_object(Bucket=b, Key=k, Body=data)\n";
+    let bad = "obj = await s3.get_object(Bucket=b, Key=k)\nbody = await obj[\"Body\"].read()\n";
+    let j = go(&format!("{put}{bad}assert body == data\n"));
+    assert_eq!(standing(&j), "broke", "{j}");
+    let fixed = format!("{put}{}\nassert body == data\n", fix(&j, "trial"));
+    let j = go(&fixed);
+    assert_eq!(standing(&j), "survived", "{fixed}\n{j}");
 }

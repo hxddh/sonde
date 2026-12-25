@@ -45,7 +45,7 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
         if group.len() < ctx.at(10, 2) {
             continue;
         }
-        let stretches = unchanging(records, group, writes);
+        let stretches = unchanging(records, group, writes, &ctx.by_id);
         let heads = !stretches.is_empty() && stretches.iter().all(|s| s.1);
         // (a HEAD paired with the GET after it is `obs.headget`'s, read
         // again or not: each request saved once)
@@ -177,6 +177,31 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     }
 }
 
+/// Of one key's reads (`group`), the last before each of its writes sent on
+/// a condition (`If-Match`), one a write: what that write goes by. `writes`:
+/// each of the key's writes, in time order.
+fn before_conditions<'a>(
+    records: &[Record],
+    group: &[u32],
+    writes: impl Iterator<Item = &'a Record>,
+) -> HashSet<u32> {
+    let mut found = HashSet::new();
+    let mut reads: Vec<(Order, u32)> = Vec::new();
+    let (mut next, mut open) = (0, Vec::new());
+    for w in writes.filter(|w| header(w, "if-match").is_some()) {
+        if reads.is_empty() {
+            reads.extend(group.iter().map(|i| (order_of(&records[*i as usize]), *i)));
+            reads.sort_unstable();
+        }
+        while next < reads.len() && reads[next].0 < order_of(w) {
+            open.push(reads[next].1);
+            next += 1;
+        }
+        found.extend(open.pop());
+    }
+    found
+}
+
 /// The stretches of one key's reads (`group`, by place) between its writes
 /// ([`Writes`]) that a copy kept from each stretch's
 /// first read would answer as the store did, each the ids of its reads, of
@@ -190,7 +215,12 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
 /// it). A stretch whose other reads are ranged, of one ETag and one size
 /// (as their Content-Range says it), is its HEADs alone, of two or more
 /// (`true` beside it): what HEAD said kept.
-fn unchanging(records: &[Record], group: &[u32], writes: &Writes) -> Vec<(Vec<u64>, bool)> {
+fn unchanging(
+    records: &[Record],
+    group: &[u32],
+    writes: &Writes,
+    by_id: &RecordsById,
+) -> Vec<(Vec<u64>, bool)> {
     let Some(r) = group.first().map(|i| &records[*i as usize]) else {
         return Vec::new();
     };
@@ -199,9 +229,14 @@ fn unchanging(records: &[Record], group: &[u32], writes: &Writes) -> Vec<(Vec<u6
     };
     // the key's writes, in time order
     let (w, of_key) = writes.of_key(b, k);
+    // a read for the ETag its writer then names is asked anew each time, by
+    // each writer: no copy of it would do
+    let sent = of_key.iter().filter_map(|i| by_id.get(&w[*i as usize].0.1));
+    let asked = before_conditions(records, group, sent);
     // each read's stretch: how many of the key's writes were sent before it
     let mut reads: Vec<(usize, Order, &Record)> = group
         .iter()
+        .filter(|i| !asked.contains(i))
         .map(|i| &records[*i as usize])
         .map(|r| {
             let at = order_of(r);

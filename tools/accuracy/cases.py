@@ -142,6 +142,21 @@ def one_listing_read_page_by_page(t):
     assert sum(p["KeyCount"] for p in pages) == 40
 
 
+@case
+def a_folder_listed_two_names_a_page(t):
+    many(lambda n: put(f"{t}in/{n:03}", b"x"), range(160))
+    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=B, Prefix=t + "in/", PaginationConfig={"PageSize": 2})
+    assert sum(p["KeyCount"] for p in pages) == 160
+
+
+@case
+def the_first_names_of_a_folder(t):
+    # one of each folder is what it wants: a small page is right
+    many(lambda n: put(f"{t}in/{n % 40:02}/{n}", b"x"), range(160))
+    for n in range(40):
+        assert s3.list_objects_v2(Bucket=B, Prefix=f"{t}in/{n:02}/", MaxKeys=1)["KeyCount"] == 1
+
+
 # ---------------------------------------------------------------- ranges
 
 
@@ -303,6 +318,27 @@ def two_workers_lose_an_update(t):
 
 
 @case
+def a_manifest_added_to_by_five_on_its_etag(t):
+    k = f"{t}manifest.json"
+    put(k, [])
+
+    def writer(w):
+        for n in range(5):
+            while True:
+                names, etag = load(k, [])
+                try:
+                    put(k, [*names, f"{w}-{n}"], **on(etag))
+                    break
+                except ClientError as e:
+                    if e.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+                        raise
+                time.sleep(0.01 * (w + 1))
+
+    many(writer, range(5), 5)
+    assert len(load(k, [])[0]) == 25
+
+
+@case
 def a_result_polled_every_moment(t):
     for n in range(60):
         if n == 50:
@@ -339,6 +375,45 @@ def an_upload_given_up(t):
     u = s3.create_multipart_upload(Bucket=B, Key=k)["UploadId"]
     s3.upload_part(Bucket=B, Key=k, UploadId=u, PartNumber=1, Body=b"x" * (5 * MB))
     s3.abort_multipart_upload(Bucket=B, Key=k, UploadId=u)
+
+
+# ---------------------------------------------------------------- bytes
+
+
+@case
+def files_copied_through_the_program(t):
+    many(lambda n: put(f"{t}in/{n}", bytes([n]) * 2 * MB), range(12))
+    many(lambda n: put(f"{t}done/{n}", get(f"{t}in/{n}")), range(12))
+
+
+@case
+def files_changed_on_their_way(t):
+    many(lambda n: put(f"{t}in/{n}", bytes([n]) * 2 * MB), range(12))
+    many(lambda n: put(f"{t}done/{n}", get(f"{t}in/{n}")[::-1] + b"."), range(12))
+
+
+@case
+def files_opened_for_their_size(t):
+    many(lambda n: put(f"{t}in/{n}", b"x" * 4 * MB), range(12))
+    assert sum(s3.get_object(Bucket=B, Key=f"{t}in/{n}")["ContentLength"] for n in range(12)) == 48 * MB
+
+
+@case
+def files_read_to_their_end(t):
+    many(lambda n: put(f"{t}in/{n}", b"x" * 4 * MB), range(12))
+    assert sum(len(get(f"{t}in/{n}")) for n in range(12)) == 48 * MB
+
+
+@case
+def a_state_written_again_as_it_was(t):
+    for _ in range(8):
+        many(lambda n: put(f"{t}state/{n}", bytes([n]) * 300 * KB), range(10))
+
+
+@case
+def a_state_written_as_it_changes(t):
+    for r in range(8):
+        many(lambda n: put(f"{t}state/{n}", bytes([n, r]) * 150 * KB), range(10))
 
 
 # ---------------------------------------------------------------- at once

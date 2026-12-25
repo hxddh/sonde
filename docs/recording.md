@@ -216,7 +216,7 @@ place, or `--policy allow`. A store that ignores `If-None-Match` answers 2xx to 
 
 Which applies, first match: the flag (`--policy allow|no-delete|read-only`); `[record] policy` in `sonde.toml`;
 `allow`, or `no-delete` for `--trial` (sonde's own faults could push a program down a path it would
-not take). The app's Run, Run again and Record… (no program) take the same: the project's of the command bar's folder, else `allow`; a trial asks.
+not take) on any store but the built-in demo one, which is made anew for each command. The app's Run, Run again and Record… (no program) take the same: the project's of the command bar's folder, else `allow`; a trial asks.
 
 A request sonde refuses is said with its reason, a line each: a policy's names the flag that lifts it; S3 Express
 and a path that names no bucket are no policy's.

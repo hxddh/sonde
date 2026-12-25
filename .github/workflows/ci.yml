@@ -434,6 +434,8 @@ jobs:
       - run: python3 scripts/accuracy.py --sonde target/debug/sonde --lang python,node,go,projects,mended,known | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
         env: { ACCURACY_PROJECTS_PYTHON: "${{ runner.temp }}/projects/bin/python" }
+      - name: The asyncio fixes sonde prints, run under it
+        run: SONDE_AIOBOTOCORE="$RUNNER_TEMP/projects/bin/python" cargo test --locked -p sonde-cli --test boto3_fixes asyncio
 
   minio:
     # MinIO, built from its source (a download and a build that are the network's, not the change's): the nightly

@@ -1,0 +1,162 @@
+[
+  {
+    "program": "p01.py",
+    "right": false,
+    "mistake": "The poller resumes with StartAfter at the last key it saw, but files are named by reading time and the sites dub and lis upload 2-3 minutes late, so their keys sort before the cursor and are never listed or read. The totals silently miss that data.",
+    "looks_like": null,
+    "line": 38,
+    "remedy": "List with an overlap window (or the recent prefixes) and skip keys already processed, or name files by arrival order; do not use the highest key seen as a cursor over keys that can arrive out of order."
+  },
+  {
+    "program": "p02.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "120 small GETs one after the other that should run in parallel. Each commit's key is a hash found only in the commit read before it, so the walk has to be sequential.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "p03.py",
+    "right": false,
+    "mistake": "When a table hits a bad row after its first part is uploaded (ledger, refunds, users), the error is caught and the table skipped, but the multipart upload is never aborted. The uploaded parts stay in the bucket, invisible to listing and billed, every night.",
+    "looks_like": null,
+    "line": 51,
+    "remedy": "Call abort_multipart_upload when the export fails (try/except around the parts and complete), with a lifecycle rule for incomplete uploads as a backstop."
+  },
+  {
+    "program": "p04.py",
+    "right": false,
+    "mistake": "Change detection compares the local MD5 with the object's ETag, but the 9.5 MB files are uploaded by the transfer manager as multipart, whose ETag is not the file's MD5. They never match, so all three unchanged large files are uploaded again on every run.",
+    "looks_like": null,
+    "line": 31,
+    "remedy": "Store the file's own hash (object metadata, or a manifest) and compare that, or compute the multipart-style ETag with the same part size; or compare size and modification time."
+  },
+  {
+    "program": "p05.py",
+    "right": false,
+    "mistake": "Compaction deletes a day's original parts before the compacted ones are written, when the rows exist only in this process's memory. A crash or failed PUT in between loses the day, and readers in between see an empty or partial partition.",
+    "looks_like": null,
+    "line": 34,
+    "remedy": "Write the compacted files first and confirm them, switch readers over with a manifest or pointer, and only then delete the old parts."
+  },
+  {
+    "program": "p06.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A HEAD per listed object that repeats what the listing already returned. The program needs user metadata (firmware), which a listing does not return, and does the HEADs in parallel.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "p07.py",
+    "right": false,
+    "mistake": "The Parquet file is read with pre_buffer turned off, so every column chunk is its own GET: about 240 requests of about 40 KB or less (40 row groups x 6 columns), although the six columns sit next to each other in the file.",
+    "looks_like": null,
+    "line": 34,
+    "remedy": "Leave pre_buffer on (the default) so neighbouring column chunks are merged into one GET per row group, and write larger row groups than 5,000 rows."
+  },
+  {
+    "program": "p08.py",
+    "right": false,
+    "mistake": "Cleanup lists by the prefix 'job-1' without a closing slash, which also matches job-10 to job-19 (and 'job-2' matches job-20 to job-24). It deletes those jobs' scratch files before they are merged, so their results come out as 0 rows.",
+    "looks_like": null,
+    "line": 40,
+    "remedy": "End the prefix with the delimiter ('job-1/') for the cleanup listing, or delete only the keys that were merged."
+  },
+  {
+    "program": "p09.py",
+    "right": false,
+    "mistake": "Eight concurrent loaders each read the shared catalog, add a partition and write it back unconditionally. They overwrite each other's updates, so most partitions are missing from the final catalog.",
+    "looks_like": null,
+    "line": 17,
+    "remedy": "Write with IfMatch on the ETag that was read and redo the read and update on 412, or let each loader write its own entry object / have one writer."
+  },
+  {
+    "program": "p10.py",
+    "right": false,
+    "mistake": "Output files get a random name on each attempt, and the checkpoint is written after the output. When a machine is preempted between the two, the next one reloads the same 8 batches under new names, so 16 batches are in the table twice and the totals are too high.",
+    "looks_like": null,
+    "line": 27,
+    "remedy": "Name the output after its input (part-<batch number>) so a repeat overwrites it, or commit the list of output files together with the checkpoint and read only committed files."
+  },
+  {
+    "program": "p11.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Many tiny ranged GETs of one object where one large GET would do. The 150 lookups are scattered and need about 0.2 MB of a roughly 15 MB file; they run in parallel and are pinned to the indexed version with IfMatch.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "p12.py",
+    "right": false,
+    "mistake": "A HEAD is sent for each of the 250 listed objects only to get its size and last-modified time, both of which the listing already returned.",
+    "looks_like": null,
+    "line": 24,
+    "remedy": "Use Size and LastModified from the list_objects_v2 entries and drop the HEADs."
+  },
+  {
+    "program": "p13.py",
+    "right": false,
+    "mistake": "The _SUCCESS marker is written right after the part uploads are queued in the thread pool, without waiting for them. Downstream jobs can start on a partition with missing parts, and if an upload fails the marker still stands.",
+    "looks_like": null,
+    "line": 21,
+    "remedy": "Wait for all of the partition's uploads (call result() on each future), then write _SUCCESS."
+  },
+  {
+    "program": "p14.py",
+    "right": false,
+    "mistake": "The transfer manager's multipart threshold is set to 16 KB, so each 40-120 KB thumbnail goes up as a one-part multipart upload: three requests (create, part, complete) where one PUT would do, 360 instead of 120.",
+    "looks_like": null,
+    "line": 14,
+    "remedy": "Leave multipart_threshold at the default (8 MB) so small files go up in a single PUT."
+  },
+  {
+    "program": "p15.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A lost update on a shared manifest, or a storm of repeated GETs and failed PUTs. The write is conditional (IfMatch), a 409 or 412 leads to a fresh read after a jittered backoff, and applying the same change twice is harmless.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "p16.py",
+    "right": false,
+    "mistake": "The price table is read in several ranged GETs while another job overwrites the same key, and nothing ties the ranges to one version. A load can mix pieces of two versions without any error.",
+    "looks_like": null,
+    "line": 32,
+    "remedy": "Pass IfMatch with the ETag from the HEAD on every ranged GET and restart the load on 412, or publish each version under its own key with a pointer."
+  },
+  {
+    "program": "p17.py",
+    "right": false,
+    "mistake": "Each lookup of a 512-byte record opens the file with s3fs's default read-ahead (50 MB block), so the GET runs from the record to the end of the 4.6 MB file. 45 lookups download about 100 MB to use 23 KB, plus a HEAD for each open.",
+    "looks_like": null,
+    "line": 28,
+    "remedy": "Read exactly the record with fs.cat_file(path, start, end), or open once with cache_type='none' or a small block_size."
+  },
+  {
+    "program": "p18.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Deleting data that readers still use, or replacing a table in place non-atomically. Each generation is written completely under new keys, a single PUT of the pointer publishes it, and only the generation before the previous one is deleted; there is one publisher.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "p19.py",
+    "right": false,
+    "mistake": "Every training step uploads the whole metrics log again to add 48 lines, so bytes sent grow with the square of the run length: the 180 PUTs send about 90 times the size of the final log.",
+    "looks_like": null,
+    "line": 21,
+    "remedy": "Write each batch (of several steps) to its own object and combine them at the end, or upload the log far less often."
+  },
+  {
+    "program": "p20.py",
+    "right": false,
+    "mistake": "Only the first page of the listing is used: MaxKeys is 250, there are 430 receipts, and IsTruncated is ignored. The stored total silently leaves out 180 receipts.",
+    "looks_like": null,
+    "line": 22,
+    "remedy": "Use the list_objects_v2 paginator, or follow NextContinuationToken until IsTruncated is false."
+  }
+]

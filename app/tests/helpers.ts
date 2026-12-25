@@ -321,3 +321,28 @@ export async function reachUp(app: App, query: string) {
   }
   await app.waitFor(query);
 }
+/** A run that copies `n` objects through itself, then writes a state of three keys in `rounds` rounds, one request after
+ * another: bytes that go round for nothing, and a loop of which each round could go at once (46.1). */
+export function copiesText(n: number, rounds: number, created: string): string {
+  const t0 = Date.parse(created);
+  const lines: string[] = [];
+  let at = 20;
+  const send = (kind: "GetObject" | "PutObject", key: string, tag: string, size: number, caller: string) => {
+    const read = kind === "GetObject";
+    const headers = { "user-agent": "Boto3/1.45.0 md/Botocore#1.45.0 lang/python#3.13", "x-sonde-caller": caller, "x-sonde-pid": "5" };
+    lines.push(
+      JSON.stringify({
+        id: lines.length + 1, time: new Date(t0 + at).toISOString(), endpoint: "demo", kind, method: read ? "GET" : "PUT", url: `http://127.0.0.1:1/demo/${key}`, bucket: "demo", key, query: [], status: 200, latencyMs: 30, retries: 0, requestId: `C${lines.length}`, hostId: "h",
+        requestHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })), responseHeaders: [{ name: "ETag", value: `"${tag.padStart(32, "0")}"` }], requestBytes: read ? 0 : size, responseBytes: read ? size : 0, firstByteMs: 28,
+      }),
+    );
+    at += 31;
+  };
+  for (let i = 0; i < n; i++) {
+    send("GetObject", `in/${i}`, `a${i}`, 2_000_000, "copies.py:4 move");
+    send("PutObject", `out/${i}`, `a${i}`, 2_000_000, "copies.py:5 move");
+  }
+  for (let r = 0; r < rounds; r++) for (let i = 0; i < 3; i++) send("PutObject", `state/${i}`, `b${r}${i}`, 40_000, "copies.py:9 keep");
+  const head = JSON.stringify({ format: "sonde-run", version: 3, created, endpoint: "demo", url: "http://127.0.0.1:1/", region: "us-east-1", command: "python copies.py", cwd: "/home/me/job", programStart: created, programMs: at + 30, exitCode: 0 });
+  return `${[head, ...lines].join("\n")}\n`;
+}

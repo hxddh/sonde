@@ -41,19 +41,26 @@ test("a shared page narrows its operations as the app does: a kind, an answer, a
   await app.waitFor("id:viewer");
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
+  // to a chart by the strip that jumps to its group, then the little that is left (scrolled from the top each time, the
+  // three passes over the whole board took 10 s here and 30, the test's whole time, on a slow macOS runner)
+  const chart = async (group: string, id: string) => {
+    await app.press(`id:board-groups >> text:${group}`);
+    for (let i = 0; i < 12 && !app.shows(id); i++) await app.scroll("id:time-pane", 300);
+    await app.waitFor(id);
+  };
   // a kind pressed in the table by kind: the operations that sent one (34.5's page showed every operation)
-  for (let i = 0; i < 20 && !app.shows("id:by-operation"); i++) await app.scroll("id:time-pane", 300);
+  await chart("Latency", "id:by-operation");
   await app.press("id:by-operation >> text:PutObject");
   await app.waitFor("id:operations");
   await app.waitFor("text:PutObject · 4 of 5 operations");
   // pressed again on the Time pane, let go; its chip there says what narrows them meanwhile
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:clear-filter");
-  for (let i = 0; i < 20 && !app.shows("id:by-operation"); i++) await app.scroll("id:time-pane", 300);
+  await chart("Latency", "id:by-operation");
   await app.press("id:by-operation >> text:PutObject");
   await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
   // an answer pressed in the statuses
-  for (let i = 0; i < 30 && !app.shows("id:statuses"); i++) await app.scroll("id:time-pane", 300);
+  await chart("Errors", "id:statuses");
   // (34.7) what S3 or HTTP calls an answer is its "Code", one row a status
   expect(app.shows("id:statuses >> text:Code")).toBe(true);
   await app.press("id:statuses >> text:404 >> nth=0");
@@ -64,7 +71,7 @@ test("a shared page narrows its operations as the app does: a kind, an answer, a
   await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
   // the fullest bar of the latency's histogram, pressed with no pointer over it
   await app.press("id:run-pane-mode-time");
-  for (let i = 0; i < 30 && !app.shows("id:distribution-press"); i++) await app.scroll("id:time-pane", 300);
+  await chart("Latency", "id:distribution-press");
   await app.press("id:distribution-press");
   await app.waitFor("id:operations");
   await app.waitFor("text:/^took 1\\.0 ms – 2\\.0 ms · \\d of 5 operations$/");

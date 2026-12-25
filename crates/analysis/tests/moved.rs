@@ -214,3 +214,76 @@ fn a_large_run_read_lean_says_the_same_of_its_writes() {
     assert!(said.len() > 1500, "{}", said.len());
     assert_eq!(said, kept);
 }
+
+/// Writers that each read a manifest for the ETag they then write it on: no
+/// copy would do, and nothing is said of a key read again. The same reads
+/// with no condition after them are.
+#[test]
+fn a_read_for_the_etag_a_write_goes_by_is_not_a_read_again() {
+    let run = |condition: bool| -> Vec<Record> {
+        // five writers at once, each reads, then each writes; one is taken
+        (0..8u64)
+            .flat_map(|round| {
+                (0..10u64).map(move |n| {
+                    let id = round * 10 + n + 1;
+                    let kind = if n < 5 { "GetObject" } else { "PutObject" };
+                    // what a round reads is what the round before left
+                    let tag = if n < 5 { round } else { round + 1 };
+                    let mut r = rec(id, kind, "t/manifest.json", &format!("{tag:032x}"), 900);
+                    if n >= 5 && condition {
+                        r.lists_mut()
+                            .request_headers
+                            .push(reqlog::Header::new("if-match", &format!("{round:032x}")));
+                    }
+                    if n > 5 && condition {
+                        r.status = Some(412);
+                    }
+                    r
+                })
+            })
+            .collect()
+    };
+    assert!(found(&run(true), "obs.hot").is_none());
+    assert!(found(&run(false), "obs.hot").is_some());
+}
+
+/// aiobotocore's requests sent by a package (s3fs) for a program with no
+/// client of its own: no code for one. The program's own awaits get it.
+#[test]
+fn asyncio_code_is_for_a_program_that_awaits() {
+    let run = |by: Option<&str>| -> Vec<Record> {
+        (0..40)
+            .map(|i| {
+                let mut r = rec(
+                    i + 1,
+                    "GetObject",
+                    &format!("in/{i}"),
+                    &format!("{i:032x}"),
+                    900,
+                );
+                let h = &mut r.lists_mut().request_headers;
+                h.push(Header::new(
+                    "user-agent",
+                    "aiobotocore/3.10.0 md/Botocore#1.43.1",
+                ));
+                h.push(Header::new("x-sonde-caller", "job.py:7 main"));
+                if let Some(by) = by {
+                    h.push(Header::new("x-sonde-caller-by", by));
+                }
+                r
+            })
+            .collect()
+    };
+    let sdks = |rs: &[Record]| -> Vec<&'static str> {
+        let o = found(rs, "obs.serial.reads")
+            .or(found(rs, "obs.serial"))
+            .unwrap();
+        o.fixes.iter().map(|f| f.sdk).collect()
+    };
+    assert!(sdks(&run(None)).contains(&"python-asyncio"));
+    let package = sdks(&run(Some("looked")));
+    assert!(
+        !package.iter().any(|s| s.starts_with("python")),
+        "{package:?}"
+    );
+}

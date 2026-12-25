@@ -465,6 +465,7 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
     // two of a run's findings that read the same once what changes between
     // runs is taken out (`t00/`, `t01/`) stay two, by their keys as they were
     crate::profile::name_findings(&mut out, &[]);
+    let named = std::cell::OnceCell::new();
     for o in &mut out {
         // a trace is only told apart from a finding: no fix, no callers
         if any {
@@ -504,6 +505,24 @@ fn finish(ctx: &Ctx, mut out: Vec<Observation>) -> Vec<Observation> {
             .first()
             .is_some_and(|p| REPEATED.contains(&crate::profile::kind_of_phrase(p.key)));
         (o.callers, o.sdk) = sonde_proxy::callers::of_at(&rs, repeated);
+        // aiobotocore's requests that no line of the program's awaited are a
+        // package's (s3fs): code for a client the program does not have is none
+        let awaited = |r: &Record| {
+            header(r, sonde_proxy::callers::CALLER_HEADER).is_some()
+                && !sonde_proxy::callers::looked(r)
+        };
+        let language = o.sdk.as_deref().and_then(crate::fixes::language);
+        if language == Some(crate::fixes::ASYNCIO)
+            && !rs.iter().any(|r| awaited(r))
+            && *named.get_or_init(|| {
+                records
+                    .iter()
+                    .any(|r| header(r, sonde_proxy::callers::CALLER_HEADER).is_some())
+            })
+        {
+            o.fixes
+                .retain(|f| !matches!(f.sdk, crate::fixes::ASYNCIO | "python"));
+        }
         // the engine's own setting, where its requests are an engine's
         let formats: Vec<(Option<Format>, usize)> = o
             .episodes
