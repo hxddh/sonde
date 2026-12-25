@@ -239,9 +239,10 @@ trial = { crash = "broke", two-copies = "broke" }
 [job-adds-on-a-condition-and-again]
 trial = { crash = "broke", two-copies = "broke" }
 
-# (all is well, and nobody can tell from what it left: its report is another each time)
+# (all is well, and its report is another each time: nobody can tell from what two copies left; run again after a kill
+# it asks what a clean run does and reads nothing of the killed one, so what it left is its own, 46.2)
 [job-writes-when-it-ran]
-trial = { crash = "unclear", two-copies = "unclear" }
+trial = { crash = "survived", two-copies = "unclear" }
 
 [job-holds-a-lock-for-ever]
 trial = { crash = "broke", two-copies = "survived" }
@@ -289,3 +290,47 @@ trial = { lost-race = "broke" }
 
 [a-lost-race-run-again]
 trial = { lost-race = "survived" }
+
+# what is left in the store, or read from it, is wrong (46.2)
+
+[small-files-deleted-then-merged]
+finds = ["obs.deletedfirst"]
+
+[small-files-merged-then-deleted]
+finds = []
+
+[a-marker-while-the-parts-are-on-their-way]
+finds = ["obs.earlymarker"]
+
+[a-marker-once-every-part-is-there]
+finds = []
+
+[an-object-replaced-between-its-ranges]
+finds = ["obs.mixedread"]
+
+[ranges-held-to-the-version-first-seen]
+finds = []
+
+[a-job-cleaned-by-a-prefix-with-no-slash]
+finds = ["obs.siblings"]
+
+[a-job-cleaned-by-its-folder]
+finds = []
+
+[the-first-page-taken-for-all]
+finds = ["obs.firstpage", "obs.small"]
+
+[every-page-gone-through]
+finds = ["obs.small"]
+
+[the-size-of-each-key-listed-asked-again]
+finds = ["obs.headlisted"]
+
+[the-owner-of-each-key-listed]
+finds = []
+
+[a-log-written-whole-for-each-line]
+finds = ["obs.growing"]
+
+[a-log-in-pieces]
+finds = []

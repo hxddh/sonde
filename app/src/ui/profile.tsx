@@ -22,7 +22,7 @@ import { isFolded, setFolded } from "./sizes";
 import { Icon } from "./icon";
 import { diagnosesOf, findingMarks, headOf, runMs, StatusMark } from "./runview";
 import { observationText, say } from "../phrases";
-import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
+import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, PublishOrder, hasPublishing, publishingLegend, publishingSaid, ObjectLives, hasHistory, historyLegend, historySaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
 
 /** How far the board scrolls before it is away from its top, and how near the top it is back (points). */
 const AWAY = 48;
@@ -526,6 +526,34 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       legend: () => orderLegend(props.view.why!.order!),
       rows: () => ({ columns: ["kind", "on", "place", "requests", "now_ms", "at_once_ms", "rounds", "waiting"], rows: props.view.why!.order!.loops.map((l) => [l.kind, l.on, l.place ?? "", l.requests, l.nowMs, l.atOnceMs, l.rounds.length + (l.moreRounds ?? 0), l.waits.reduce((n, w) => n + w.requests, 0)]) }),
       body: () => <OrderRounds why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+    },
+    {
+      // what it wrote, marked and deleted, and when a crash would leave what it should not
+      id: "publishing",
+      group: "whole",
+      wide: true,
+      testID: "publishing-chart",
+      when: () => hasPublishing(props.view.why),
+      title: () => t("publish.title"),
+      text: () => publishingSaid(props.view.why!.publishing!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("publish.hint"),
+      legend: () => publishingLegend(props.view.why!.publishing!),
+      rows: () => ({ columns: ["does", "on", "place", "requests", "from_ms", "to_ms"], rows: [...props.view.why!.publishing!.steps.map((s) => [s.does, s.on, s.place ?? "", s.requests, s.spans[0].fromMs, s.spans[s.spans.length - 1].toMs]), ...props.view.why!.publishing!.gaps.map((g) => [`risk:${g.as}`, "", "", g.objects, g.fromMs, g.toMs])] }),
+      body: () => <PublishOrder why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+    },
+    {
+      // a few objects: each version from its write to the next, and the reads that saw it
+      id: "history",
+      group: "whole",
+      wide: true,
+      testID: "history-chart",
+      when: () => hasHistory(props.view.why),
+      title: () => t("lives.title"),
+      text: () => historySaid(props.view.why!.history!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("lives.hint"),
+      legend: () => historyLegend(props.view.why!.history!),
+      rows: () => ({ columns: ["key", "version", "from_ms", "to_ms", "reads", "bytes"], rows: props.view.why!.history!.objects.flatMap((o) => o.lives.map((l) => [o.key, l.n, l.fromMs ?? "", l.toMs ?? "", l.reads.length + (l.moreReads ?? 0), l.bytes ?? ""])) }),
+      body: () => <ObjectLives why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
     },
     {
       // what became of the bytes, and their way from folder through line to folder

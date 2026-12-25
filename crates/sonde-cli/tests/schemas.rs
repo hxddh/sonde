@@ -1702,8 +1702,64 @@ async fn every_json_output_is_as_its_schema_says() {
             let args = [&["show", ways, "-f", "json"], all].concat();
             holds("show", &b.json(&args, 0).await);
         }
-        for by in ["path", "state", "critical", "retry", "data", "order"] {
+        for by in [
+            "path", "state", "critical", "retry", "data", "order", "publish", "history",
+        ] {
             let args = ["show", ways, "--by", by, "-f", "json"];
+            holds("show-by", &b.json(&args, 0).await);
+        }
+        // files made one after they were deleted, a marker too early, and
+        // objects written again and again as they are read (46.2)
+        let mut published = sonde_analysis::run::RunFile::open(Path::new(ways)).unwrap();
+        let of = published.records.last().unwrap().clone();
+        let mut at = of.time + chrono::Duration::seconds(1);
+        let mut send = |kind: &str, key: String, ms: f64| {
+            let method = match kind {
+                "GetObject" => "GET",
+                "DeleteObject" => "DELETE",
+                _ => "PUT",
+            };
+            let mut r = of.clone();
+            r.id = published.records.last().unwrap().id + 1;
+            (r.kind, r.method, r.key) = (kind.into(), method.into(), Some(key.as_str().into()));
+            (r.time, r.latency_ms, r.status) = (at, ms, Some(200));
+            (r.request_bytes, r.response_bytes) = (Some(9_000).into(), Some(9_000).into());
+            published.records.push(r);
+            at += chrono::Duration::milliseconds(20);
+        };
+        for n in 0..4 {
+            send("GetObject", format!("old/{n}.json"), 9.0);
+        }
+        for n in 0..4 {
+            send("DeleteObject", format!("old/{n}.json"), 9.0);
+        }
+        send("PutObject", "old/all.json".into(), 9.0);
+        for folder in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"] {
+            send("PutObject", format!("out/{folder}/x.json"), 9.0);
+            send("PutObject", format!("out/{folder}/_SUCCESS"), 9.0);
+            send("PutObject", format!("out/{folder}/y.json"), 9.0);
+        }
+        for key in ["s/1.json", "s/2.json", "s/3.json", "s/4.json"] {
+            for _ in 0..60 {
+                send("GetObject", key.into(), 9.0);
+            }
+            send("GetObject", key.into(), 60.0);
+            send("PutObject", key.into(), 9.0);
+            send("PutObject", key.into(), 9.0);
+            send("DeleteObject", key.into(), 9.0);
+        }
+        let file = b.path("published.sonde");
+        sonde_analysis::import::save(&published, &file).unwrap();
+        let file = file.to_str().unwrap();
+        let shown = b.json(&["show", file, "-f", "json"], 0).await;
+        holds("show", &shown);
+        let gaps = shown["why"]["publishing"]["gaps"].as_array().unwrap();
+        assert!(gaps.iter().any(|g| g["as"] == "gone"), "{gaps:?}");
+        assert!(gaps.iter().any(|g| g["as"] == "early"), "{gaps:?}");
+        let object = &shown["why"]["history"]["objects"][0];
+        assert_eq!(object["outlived"], 1, "{object}");
+        for by in ["publish", "history"] {
+            let args = ["show", file, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
         }
         // one of its requests throttled twice, and sent again (46.0)

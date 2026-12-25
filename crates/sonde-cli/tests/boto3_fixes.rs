@@ -347,6 +347,101 @@ fn the_same_bytes_are_written_once_as_the_fix_says() {
     assert_eq!(requests(&was) - requests(&now), 40, "{now}");
 }
 
+/// What replaces objects is written before they are deleted, and a marker
+/// once what it speaks for is there: the fix's order leaves the same store.
+#[test]
+fn an_order_no_crash_falls_into_is_the_fixs() {
+    if !boto3() {
+        return;
+    }
+    let put = "keys = [f\"in/{i:02}\" for i in range(20)]\nfor k in keys:\n    s3.put_object(Bucket=b, Key=k, Body=k.encode() * 200)\nwant = bodies = {\"in/merged\": b\"\".join(s3.get_object(Bucket=b, Key=k)[\"Body\"].read() for k in keys)}\n";
+    let bad = "s3.delete_objects(Bucket=b, Delete={\"Objects\": [{\"Key\": k} for k in keys]})\nfor key, body in bodies.items():\n    s3.put_object(Bucket=b, Key=key, Body=body)\n";
+    let only = format!(
+        "{HELD}assert [o[\"Key\"] for o in s3.list_objects_v2(Bucket=b, Prefix=\"in/\")[\"Contents\"]] == [\"in/merged\"]\n"
+    );
+    let (was, now, _) = mended("obs.deletedfirst", "5", put, bad, &only);
+    assert_eq!(requests(&was), requests(&now), "{now}");
+    let put = "prefix = \"out/\"\nwant = bodies = {f\"out/{i}\": bytes([i]) * 50_000 for i in range(16)}\n";
+    let bad = "with Eight(4) as pool:\n    for key, body in bodies.items():\n        pool.submit(s3.put_object, Bucket=b, Key=key, Body=body)\n    s3.put_object(Bucket=b, Key=\"out/_SUCCESS\", Body=b\"\")\n";
+    let bad = format!("from concurrent.futures import ThreadPoolExecutor as Eight\n{bad}");
+    let there = format!("{HELD}s3.head_object(Bucket=b, Key=\"out/_SUCCESS\")\n");
+    let (was, now, _) = mended("obs.earlymarker", "5", put, &bad, &there);
+    assert_eq!(requests(&was), requests(&now), "{now}");
+}
+
+/// An object replaced again and again while it is read in ranges: read as
+/// the fix says, each reading is of one version.
+#[test]
+fn an_object_replaced_as_it_is_read_is_of_one_version_with_the_fix() {
+    if !boto3() {
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    let program = |read: &str, held: &str| {
+        format!(
+            "{PRELUDE}size, chunk = 2 << 20, 512 << 10\nkey = \"prices.bin\"\ndef publish(n):\n    s3.put_object(Bucket=b, Key=key, Body=bytes([n]) * size)\npublish(0)\ndef publisher():\n    for n in range(1, 25):\n        publish(n)\n        time.sleep(0.12)\n{read}\nw = threading.Thread(target=publisher)\nw.start()\nwhile w.is_alive():\n    whole = read_whole(key, chunk)\n    assert len(whole) == size\n    {held}\n"
+        )
+    };
+    let bad = "def read_whole(key, chunk):\n    return b\"\".join(s3.get_object(Bucket=b, Key=key, Range=f\"bytes={at}-{at + chunk - 1}\")[\"Body\"].read() for at in range(0, size, chunk))";
+    let was = run(
+        t.path(),
+        "mixed",
+        &program(bad, "pass"),
+        &["--latency", "15"],
+    );
+    let code = fix(&was, "obs.mixedread");
+    let fixed = program(&code, "assert len(set(whole)) == 1");
+    let now = run(t.path(), "mixed", &fixed, &["--latency", "15"]);
+    assert_eq!(now["run"]["exitCode"], 0, "{fixed}\n{now}");
+    assert!(!kinds(&now).contains(&"\"obs.mixedread\"".into()), "{now}");
+}
+
+/// A prefix with its slash takes its own folder alone; a listing is gone
+/// through to its last page; and what it says of each object needs no HEAD.
+#[test]
+fn a_listing_says_all_and_only_what_is_asked_as_the_fixes_say() {
+    if !boto3() {
+        return;
+    }
+    let put = "p = \"tmp/job-1\"\nfor j in (1, 2, 10):\n    for i in range(6):\n        s3.put_object(Bucket=b, Key=f\"tmp/job-{j}/{i}\", Body=b\"x\")\n";
+    let bad = "keys = [o[\"Key\"] for o in s3.list_objects_v2(Bucket=b, Prefix=p)[\"Contents\"]]\n";
+    let clean = "s3.delete_objects(Bucket=b, Delete={\"Objects\": [{\"Key\": k} for k in keys]})\nleft = s3.list_objects_v2(Bucket=b, Prefix=\"tmp/\")[\"KeyCount\"]\nassert left == (12 if p.endswith(\"/\") else 6), left\n";
+    mended("obs.siblings", "5", put, bad, clean);
+
+    let put = "from concurrent.futures import ThreadPoolExecutor\np = \"in/\"\nlist(ThreadPoolExecutor(16).map(lambda i: s3.put_object(Bucket=b, Key=f\"in/{i:04}\", Body=b\"x\"), range(1040)))\n";
+    let sum = "for k in keys[-60:]:\n    s3.get_object(Bucket=b, Key=k)[\"Body\"].read()\nprint(len(keys))\n";
+    let (was, now, _) = mended("obs.firstpage", "1", put, bad, sum);
+    assert_eq!(requests(&now) - requests(&was), 1, "{now}");
+
+    let put = "p = \"in/\"\nfor i in range(30):\n    s3.put_object(Bucket=b, Key=f\"in/{i:02}\", Body=b\"x\" * i)\n";
+    let bad = "found = {}\nfor o in s3.list_objects_v2(Bucket=b, Prefix=p)[\"Contents\"]:\n    h = s3.head_object(Bucket=b, Key=o[\"Key\"])\n    found[o[\"Key\"]] = h[\"ContentLength\"], h[\"LastModified\"], h[\"ETag\"]\n";
+    let said = "assert [n for n, _, _ in found.values()] == list(range(30))\n";
+    let (was, now, _) = mended("obs.headlisted", "5", put, bad, said);
+    assert_eq!(requests(&was) - requests(&now), 30, "{now}");
+}
+
+/// A log written whole for each line: written as the fix says, it reads the
+/// same, and each byte went up once.
+#[test]
+fn a_log_that_grows_sends_each_line_once_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    let lines = "lines = [bytes([65 + i % 26]) * 40_000 for i in range(30)]\n";
+    let bad = format!(
+        "{PRELUDE}{lines}log = b\"\"\nfor l in lines:\n    log += l\n    s3.put_object(Bucket=b, Key=\"run.log\", Body=log)\n"
+    );
+    let was = run(t.path(), "log", &bad, &[]);
+    let code = fix(&was, "obs.growing");
+    let fixed = format!(
+        "{PRELUDE}{lines}{code}\nfor l in lines:\n    append(\"run/\", l)\nassert read_all(\"run/\") == b\"\".join(lines)\n"
+    );
+    let now = run(t.path(), "log", &fixed, &[]);
+    assert_eq!(now["run"]["exitCode"], 0, "{fixed}\n{now}");
+    assert!(!kinds(&now).contains(&"\"obs.growing\"".into()), "{now}");
+}
+
 /// Keys written round after round with other bytes each time: eight at once
 /// within a round leave each key's last write standing, five times over.
 #[test]

@@ -44,6 +44,8 @@ pub struct Object {
     pub size: Option<u64>,
     /// [`text_of`], as a hash.
     pub text: Option<u64>,
+    /// [`unordered_of`]: its text whatever the order it was put together in.
+    pub unordered: Option<u64>,
     /// The write that left it.
     pub by: Where,
 }
@@ -127,6 +129,7 @@ pub fn state(name: &str, records: &[Record]) -> State {
                         .then(|| r.request_bytes.get())
                         .flatten(),
                     text: None,
+                    unordered: None,
                     by: where_of(r),
                 };
                 keys.insert(at, (Some(object), end));
@@ -142,12 +145,53 @@ pub fn state(name: &str, records: &[Record]) -> State {
 /// of its runs' places, its ids and its times taken out, its numbers kept
 /// (a total is what is looked for). A hash; none for bytes that are no text.
 pub fn text_of(body: &[u8], names: &[&str]) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
+    let text = std::str::from_utf8(body).ok()?;
+    Some(hash_of(&steady(&crate::left::trial_names(text, names))))
+}
+
+/// [`text_of`], whatever the order its parts came in: a JSON object's
+/// members, a list's items and a text's lines sorted. Threads that each add
+/// their row put them down in the order they are done, another each run.
+pub fn unordered_of(body: &[u8], names: &[&str]) -> Option<u64> {
+    fn sorted(mut parts: Vec<String>, ends: [char; 2]) -> String {
+        parts.sort_unstable();
+        format!("{}{}{}", ends[0], parts.join(","), ends[1])
+    }
+    fn said(v: &serde_json::Value) -> String {
+        use serde_json::Value;
+        match v {
+            Value::Object(o) => sorted(
+                o.iter()
+                    .map(|(k, v)| format!("{}:{}", steady(&format!("{k:?}")), said(v)))
+                    .collect(),
+                ['{', '}'],
+            ),
+            Value::Array(a) => sorted(a.iter().map(said).collect(), ['[', ']']),
+            leaf => steady(&leaf.to_string()),
+        }
+    }
     let text = std::str::from_utf8(body).ok()?;
     let text = crate::left::trial_names(text, names);
+    let one = |t: &str| serde_json::from_str(t).map(|v| said(&v));
+    let whole = one(&text).unwrap_or_else(|_| {
+        let lines = text.lines().map(|l| one(l).unwrap_or_else(|_| steady(l)));
+        sorted(lines.collect(), ['(', ')'])
+    });
+    Some(hash_of(&whole))
+}
+
+fn hash_of(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
+}
+
+/// A text with its ids and its times read as one word each.
+fn steady(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
     let mut from = 0;
-    let mut spans = crate::profile::id_spans(&text);
+    let mut spans = crate::profile::id_spans(text);
     // (an id of hex digits is all digits now and then: a quoted run of six
     // or more is taken as one, a number a program counts with is not quoted)
     let quoted = text.match_indices('"').map(|(i, _)| i + 1);
@@ -160,12 +204,86 @@ pub fn text_of(body: &[u8], names: &[&str]) -> Option<u64> {
         if span.start < from {
             continue;
         }
-        text[from..span.start].hash(&mut h);
-        "{id}".hash(&mut h);
+        out.push_str(&text[from..span.start]);
+        out.push_str("{id}");
         from = span.end;
     }
-    text[from..].hash(&mut h);
-    Some(h.finish())
+    out.push_str(&text[from..]);
+    out
+}
+
+/// Whether `again`, a program run a second time after `first` was ended
+/// part-way, did what a clean run does and on its own: the requests of
+/// `clean`, answered alike, and nothing read, looked at or listed that
+/// `first` had left. All it left is then a clean run's, whatever its
+/// contents (a random sample, a time) were this time.
+pub fn on_its_own(clean: &[Record], first: &[Record], again: &[Record], names: &[&str]) -> bool {
+    let shape = |rs: &[Record]| {
+        let mut all: BTreeMap<(String, Option<u16>, String), usize> = BTreeMap::new();
+        for r in rs {
+            // (a read past what it needs, sent or not, is the same reading)
+            let keys = r.header(reqlog::KEYS_HEADER).unwrap_or("");
+            let asked = (reading_of(r, names), r.status, keys.to_string());
+            *all.entry(asked).or_default() += 1;
+        }
+        all
+    };
+    if shape(clean) != shape(again) {
+        return false;
+    }
+    let at = |r: &Record| {
+        Some((
+            r.bucket.as_deref()?.to_string(),
+            r.key.as_deref()?.to_string(),
+        ))
+    };
+    // (what these took is not in their key)
+    if (first.iter()).any(|r| matches!(r.kind.as_str(), "DeleteObjects" | "RenameObject")) {
+        return false;
+    }
+    // what the first left, until the second writes it
+    let mut left: BTreeSet<(String, String)> = first
+        .iter()
+        .filter(|r| changes(r) && crate::left::made(r))
+        .filter_map(at)
+        .collect();
+    let mut steps: Vec<(i64, bool, &Record)> = again
+        .iter()
+        .map(|r| match changes(r) {
+            true => (crate::profile::end_us(r), true, r),
+            false => (crate::profile::start_us(r), false, r),
+        })
+        .collect();
+    steps.sort_by_key(|(t, write, r)| (*t, *write, r.id));
+    for (_, write, r) in steps {
+        if crate::stored::copy_source(r).is_some_and(|from| left.contains(&from)) {
+            return false;
+        }
+        if write {
+            // (its changes that rest on what is there are no write of its own)
+            if sonde_proxy::fault::condition_of(r).is_some() || r.kind == "DeleteObjects" {
+                return false;
+            }
+            if let Some(k) = at(r).filter(|_| crate::left::made(r)) {
+                left.remove(&k);
+            }
+        } else if let Some(k) = at(r) {
+            let reads = matches!(r.method.as_str(), "GET" | "HEAD");
+            if reads && left.contains(&k) {
+                return false;
+            }
+        } else if reqlog::is_listing(&r.kind) {
+            let prefix = crate::episode::query(r, "prefix").unwrap_or("");
+            let seen = |(b, k): &(String, String)| {
+                r.bucket.as_deref() == Some(b.as_str()) && k.starts_with(prefix)
+            };
+            if left.iter().any(seen) {
+                return false;
+            }
+        }
+    }
+    // (nothing of the first's still there: an object more, or an old one)
+    left.is_empty()
 }
 
 /// `[data]` in `sonde.toml`: what the trials of the data take as right.
@@ -241,7 +359,7 @@ fn reading_of(r: &Record, names: &[&str]) -> String {
 
 /// The writes of a clean run a crash is tried after, `most` of them, and how
 /// many it made. All when they are few. Else the first and the last, then
-/// those a run turns on (a key written once of its kind, or written over, or
+/// those the run shows to be a danger (46.2), then those a run turns on (a key written once of its kind, or written over, or
 /// on a condition: a marker, a state, a log's commit), then the rest, each
 /// spread over the run.
 pub fn points(clean: &[Record], most: usize) -> (Vec<Point>, usize) {
@@ -286,6 +404,31 @@ pub fn points(clean: &[Record], most: usize) -> (Vec<Point>, usize) {
         })
         .collect();
     let mut chosen = BTreeSet::from([0, n - 1]);
+    // where the run itself shows what a crash would leave: just after a
+    // delete of what is not written yet, just after a marker of what is not
+    // there yet; then wherever its deletes give way to writes
+    let batches: Vec<(usize, Vec<reqlog::Deleted>)> = clean
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind == "DeleteObjects")
+        .filter_map(|(i, r)| {
+            Some((
+                i,
+                reqlog::deleted_objects(r.rare().request_body.as_deref()?),
+            ))
+        })
+        .collect();
+    let gaps = crate::publish::deleted_first(clean, &batches);
+    let early = crate::publish::early(clean);
+    let risky: Vec<u64> = (gaps.iter().filter_map(|g| g.deletes.last()))
+        .chain(early.iter().map(|e| &e.marker))
+        .map(|i| clean[*i].id)
+        .collect();
+    let deletes = |r: &Record| matches!(r.kind.as_str(), "DeleteObject" | "DeleteObjects");
+    let risky: Vec<usize> = (0..n).filter(|i| risky.contains(&made[*i].id)).collect();
+    let gives_way: Vec<usize> = (0..n - 1)
+        .filter(|i| deletes(made[*i]) && !deletes(made[*i + 1]))
+        .collect();
     let mut spread = |from: &[usize], upto: usize| {
         let left: Vec<usize> = from
             .iter()
@@ -297,6 +440,8 @@ pub fn points(clean: &[Record], most: usize) -> (Vec<Point>, usize) {
             chosen.insert(left[(2 * j + 1) * left.len() / (2 * want)]);
         }
     };
+    spread(&risky, most.div_ceil(2));
+    spread(&gives_way, most.div_ceil(2));
     // (the rest keep a place: a crash among the outputs is one too)
     spread(&turns, most - most / 4);
     spread(&(0..n).collect::<Vec<_>>(), most);
@@ -338,7 +483,10 @@ pub fn found(point: &Point, name: &str, records: &[Record]) -> Option<Where> {
 enum By {
     Etag(Vec<String>),
     Text(Vec<u64>),
-    /// Two clean runs wrote it otherwise: only that it is there.
+    /// The same whatever the order it was put together in.
+    Unordered(Vec<u64>),
+    /// Two clean runs wrote it otherwise: only that it is there, and about as
+    /// large.
     Count,
 }
 
@@ -348,6 +496,18 @@ struct Kind {
     least: usize,
     most: usize,
     by: By,
+    /// The least and the most bytes of one, where each run's say.
+    sizes: Option<(u64, u64)>,
+}
+
+/// Whether an object's size is one no clean run's are near: less than half
+/// of the smallest, or more than one and a half times the largest (rows
+/// lost, rows twice).
+fn odd_size(size: Option<u64>, sizes: Option<(u64, u64)>) -> bool {
+    let (Some(n), Some((least, most))) = (size, sizes) else {
+        return false;
+    };
+    n * 2 < least || n * 2 > most * 3
 }
 
 /// What a clean run leaves, as far as two of them agree.
@@ -385,6 +545,9 @@ impl Baseline {
             let each: Vec<&Vec<&Object>> = read.iter().map(|r| r.get(k).unwrap_or(&none)).collect();
             let tags = alike(&each, |o| o.etag.clone());
             let texts = alike(&each, |o| o.text);
+            let unordered = alike(&each, |o| o.unordered);
+            let bytes: Option<Vec<u64>> =
+                each.iter().flat_map(|v| v.iter()).map(|o| o.size).collect();
             let sizes = each.iter().map(|v| v.len());
             kinds.insert(
                 k.clone(),
@@ -394,8 +557,9 @@ impl Baseline {
                     by: match (tags, texts) {
                         (Some(t), _) => By::Etag(t),
                         (_, Some(t)) => By::Text(t),
-                        _ => By::Count,
+                        _ => unordered.map_or(By::Count, By::Unordered),
                     },
+                    sizes: bytes.and_then(|b| Some((*b.iter().min()?, *b.iter().max()?))),
                 },
             );
         }
@@ -432,7 +596,7 @@ impl Baseline {
                 let k = (o.bucket.clone(), stable_key(&o.key, &names));
                 self.kinds
                     .get(&k)
-                    .is_some_and(|k| matches!(k.by, By::Text(_)))
+                    .is_some_and(|k| matches!(k.by, By::Text(_) | By::Unordered(_)))
             })
             .collect()
     }
@@ -518,6 +682,7 @@ impl Baseline {
                 least: 0,
                 most: 0,
                 by: By::Count,
+                sizes: None,
             };
             let kind = self.kinds.get(k).unwrap_or(&blank);
             let n = there.len();
@@ -531,7 +696,10 @@ impl Baseline {
             let strange: Vec<&&Object> = match &kind.by {
                 By::Etag(want) => unlike(there, want, |o| o.etag.clone()),
                 By::Text(want) => unlike(there, want, |o| o.text),
-                By::Count => Vec::new(),
+                By::Unordered(want) => unlike(there, want, |o| o.unordered),
+                By::Count => (there.iter())
+                    .filter(|o| odd_size(o.size, kind.sizes))
+                    .collect(),
             };
             let different = strange.len().saturating_sub(more);
             if different > 0 {
@@ -1125,5 +1293,101 @@ mod tests {
             })
             .collect();
         assert_eq!(which, [points[1].at]);
+    }
+
+    #[test]
+    fn a_crash_is_tried_first_where_the_run_shows_a_gap() {
+        // ninety files written, ten of them read, deleted and written as one
+        let mut rs: Vec<Record> = (1..=90)
+            .map(|i| put(i, &format!("clean/in/{i:03}.json"), "x"))
+            .collect();
+        for i in 91..=100 {
+            let mut r = put(i, &format!("clean/in/{:03}.json", i - 90), "x");
+            (r.kind, r.method) = ("GetObject".into(), "GET".into());
+            r.response_bytes = Some(10).into();
+            rs.push(r);
+        }
+        for i in 101..=110 {
+            let mut r = put(i, &format!("clean/in/{:03}.json", i - 100), "x");
+            (r.kind, r.method) = ("DeleteObject".into(), "DELETE".into());
+            rs.push(r);
+        }
+        for i in 111..=170 {
+            rs.push(put(i, &format!("clean/in/{i:03}.json"), "y"));
+        }
+        let (points, n) = points(&rs, 5);
+        assert_eq!((points.len(), n), (5, 160));
+        // (after the tenth delete, the last: a hundredth write)
+        assert!(points.iter().any(|p| p.at == 100), "{points:?}");
+    }
+
+    #[test]
+    fn a_second_run_that_did_all_of_it_again_is_told_alone() {
+        let names = ["clean", "crash-1"];
+        let run = |name: &str, at: u64, n: u64| -> Vec<Record> {
+            (0..n)
+                .map(|i| put(at + i, &format!("{name}/out/{i}.bin"), &format!("{at}{i}")))
+                .collect()
+        };
+        let read = |id: u64, kind: &str, key: Option<&str>| {
+            let mut r = put(id, key.unwrap_or(""), "x");
+            (r.kind, r.method) = (kind.into(), "GET".into());
+            r.key = key.map(Into::into);
+            r
+        };
+        let (clean, first) = (run("clean", 1, 6), run("crash-1", 100, 3));
+        let again = run("crash-1", 200, 6);
+        assert!(on_its_own(&clean, &first, &again, &names));
+        // it left out what the first had done
+        assert!(!on_its_own(&clean, &first, &again[1..], &names));
+        // it read, or listed, what the first had left
+        let mut of_first = again.clone();
+        of_first.insert(0, read(199, "GetObject", Some("crash-1/out/1.bin")));
+        let mut clean_too = clean.clone();
+        clean_too.push(read(9, "GetObject", Some("clean/out/1.bin")));
+        assert!(!on_its_own(&clean_too, &first, &of_first, &names));
+        of_first[0] = read(199, "ListObjectsV2", None);
+        clean_too[6] = read(9, "ListObjectsV2", None);
+        assert!(!on_its_own(&clean_too, &first, &of_first, &names));
+        // the same, once it had written all of it again itself
+        of_first[0] = read(399, "ListObjectsV2", None);
+        of_first[0].time = again[5].time + chrono::TimeDelta::seconds(9);
+        assert!(on_its_own(&clean_too, &first, &of_first, &names));
+        // one of the first's that it does not write
+        let mut more = first.clone();
+        more.push(put(103, "crash-1/out/a-name-of-the-day.bin", "z"));
+        assert!(!on_its_own(&clean, &more, &again, &names));
+    }
+
+    #[test]
+    fn a_text_put_together_in_another_order_is_the_same_unordered() {
+        let of = |s: &str| unordered_of(s.as_bytes(), &["clean"]);
+        let a = r#"{"shards": {"w1": 3, "w2": 4}, "files": ["a", "b"]}"#;
+        let b = r#"{"files": ["b", "a"], "shards": {"w2": 4, "w1": 3}}"#;
+        assert_eq!(of(a), of(b));
+        assert_ne!(of(a), of(&b.replace('4', "5")));
+        assert_eq!(
+            of("{\"n\": 1}\n{\"n\": 2}\n"),
+            of("{\"n\": 2}\n{\"n\": 1}\n")
+        );
+        assert_ne!(of("x 1\ny 2\n"), of("x 1\ny 1\n"));
+        assert_eq!(unordered_of(&[0xff, 0xfe], &[]), None);
+    }
+
+    #[test]
+    fn contents_that_vary_are_held_to_about_their_size() {
+        let of = |name: &str, bytes: u64, etag: &str| {
+            let mut s = state(name, &[put(1, &format!("{name}/sample.bin"), etag)]);
+            s.objects[0].size = Some(bytes);
+            s
+        };
+        let runs = [of("clean", 1000, "a"), of("clean", 1100, "b")];
+        let names = ["clean", "crash-1"].map(String::from).to_vec();
+        let base = Baseline::of(&runs, names, Rules::default());
+        assert_eq!(base.untold(), 1);
+        for (bytes, right) in [(990, true), (1500, true), (2200, false), (400, false)] {
+            let w = base.against(&of("crash-1", bytes, "c"));
+            assert_eq!(w.is_none(), right, "{bytes}");
+        }
     }
 }

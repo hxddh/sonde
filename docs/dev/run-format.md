@@ -18,7 +18,7 @@ it. This page is its contract ([contract.md](../contract.md)); `crates/analysis/
 ## The header
 
 ```json
-{"format":"sonde-run","version":3,"sonde":"46.1.0","created":"2026-11-12T10:00:00.123Z","endpoint":"prod","url":"https://s3.eu-west-1.amazonaws.com/","region":"eu-west-1","command":"python etl.py","cwd":"/home/me/etl","git":{"commit":"4f1c2e9…","branch":"main","dirty":false}}
+{"format":"sonde-run","version":3,"sonde":"46.2.0","created":"2026-11-12T10:00:00.123Z","endpoint":"prod","url":"https://s3.eu-west-1.amazonaws.com/","region":"eu-west-1","command":"python etl.py","cwd":"/home/me/etl","git":{"commit":"4f1c2e9…","branch":"main","dirty":false}}
 ```
 
 | Field | | |
@@ -89,6 +89,7 @@ Headers sonde adds to a record are part of the format:
 | `x-sonde-hidden` | response | a key a stale listing left out, once per key |
 | `x-sonde-given-up` | response | the program stopped waiting for an answer a fault held (closed its connection) |
 | `x-sonde-keys` | response | how many keys a listing listed (its body is not kept) |
+| `x-sonde-more` | response | `true` on a listing the store cut short: it has a next page (46.2) |
 | `x-sonde-named-by` | response | the record (its `id`) of the object read before that named this read's key: it could not go before that answer (43.0; looked for in the last 8 objects read, the first 64 KiB and last 16 of each, as they went, so not in a compressed one; nothing they hold is kept) |
 | `x-sonde-conn: new` | response | the first request its client connection carried (34.6.0; a run before has none) |
 | `x-sonde-error` | response | a 2xx whose body is an `<Error>` (a completion's, a copy's): its `<Code>`; the body is `errorBody`, and the request a failure |
@@ -141,7 +142,7 @@ A piece of the program's output (escape codes included) and when it arrived. A l
 - **A new version** comes only with a change an older reader would misread (a field removed, renamed or redefined,
   a line kind it cannot skip, another encoding), in a major release ([contract.md](../contract.md)).
 - A sonde refuses a version it does not read by name, never partially:
-  `written by sonde 52.0.0, format 4; this sonde (46.1.0) reads formats 2 and 3: update sonde to read it`
+  `written by sonde 52.0.0, format 4; this sonde (46.2.0) reads formats 2 and 3: update sonde to read it`
   (`another sonde` when the header has no `sonde`; an older format is refused the same, without the advice).
 - A runs folder's `.index.jsonl` (each run's counts, exit code, trial verdicts with where each broke, `where`: `kind`,
   `key`, `caller`, and its `advice`: `key`, `args`) is sonde's cache and state, not part of this contract; an

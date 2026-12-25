@@ -1045,7 +1045,7 @@ sys.modules["pyarrow"] = sys.modules["deltalake"] = None
 from botocore.awsrequest import AWSResponse
 
 ANSWERS = {
-    "ListObjectsV2": b"<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>p/a</Key></Contents></ListBucketResult>",
+    "ListObjectsV2": b"<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>p/a</Key><LastModified>2026-01-01T00:00:00.000Z</LastModified><ETag>&quot;e&quot;</ETag><Size>9</Size><StorageClass>STANDARD</StorageClass></Contents></ListBucketResult>",
     "DeleteObjects": b"<DeleteResult></DeleteResult>",
     "CompleteMultipartUpload": b"<CompleteMultipartUploadResult><ETag>&quot;e&quot;</ETag></CompleteMultipartUploadResult>",
     "CreateMultipartUpload": b"<InitiateMultipartUploadResult><UploadId>u</UploadId></InitiateMultipartUploadResult>",
@@ -1260,7 +1260,7 @@ class S3:
         self.most = max(self.most, self.flying)
         await asyncio.sleep(0.001)
         self.flying -= 1
-    async def get_object(self, Bucket, Key, Range=None):
+    async def get_object(self, Bucket, Key, Range=None, IfMatch=None):
         await self.asked("GET", Key)
         data = self.objects.get(Key, b'{"a": 1}\n{"a": 2}\n')
         return {"Body": Body(data), "ETag": '"e"', "ContentLength": len(data)}
@@ -1289,7 +1289,7 @@ class S3:
         class Pages:
             async def paginate(self, Bucket, Prefix):
                 await s3.asked("LIST", Prefix)
-                yield {"Contents": [{"Key": Prefix + "a"}]}
+                yield {"Contents": [{"Key": Prefix + "a", "Size": 9, "LastModified": 0, "ETag": '"e"'}]}
         return Pages()
     async def __aenter__(self): return self
     async def __aexit__(self, *_): pass

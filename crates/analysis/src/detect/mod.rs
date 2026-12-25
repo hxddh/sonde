@@ -43,6 +43,7 @@ mod small;
 mod table;
 mod throttled;
 mod unfinished;
+mod wrong;
 
 use headget::HeadGet;
 
@@ -79,9 +80,16 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("markers", rename::markers),
     ("deletes", deletes::deletes),
     ("rmw", rmw::rmw),
+    ("deletedfirst", wrong::deleted_first),
+    ("earlymarker", wrong::early_marker),
+    ("mixedread", wrong::mixed_read),
+    ("siblings", wrong::siblings),
+    ("firstpage", wrong::first_page),
     ("polled", polled::polled),
     ("written", moved::written),
     ("unread", moved::unread),
+    ("headlisted", listed::head_listed),
+    ("growing", moved::growing),
     ("connections", connections::connections),
     ("checksum", checksum::checksum),
     ("throttled", throttled::throttled),
@@ -340,13 +348,17 @@ impl<'a> Ctx<'a> {
         (r.bucket.as_deref(), r.key.as_deref())
     }
 
+    /// The run's batch deletes, each with the keys it names.
+    pub(crate) fn batches(&self) -> &'a [(usize, Vec<reqlog::Deleted>)] {
+        let cell: &'a OnceCell<_> = self.batches;
+        cell.get_or_init(|| batch_deletes(self.records))
+    }
+
     /// The run's writes: what tells a read that would answer the same again
     /// from one whose answer changed in between.
     pub(crate) fn writes(&self) -> &Writes<'a> {
         self.writes.get_or_init(|| {
-            let cell: &'a OnceCell<_> = self.batches;
-            let batches = cell.get_or_init(|| batch_deletes(self.records));
-            let writes = writes_by_bucket(self.records, batches);
+            let writes = writes_by_bucket(self.records, self.batches());
             // each bucket's writes by key, then time (by place): where a key's are
             let by_key: HashMap<&str, Vec<u32>> = writes
                 .iter()
@@ -588,7 +600,7 @@ fn writes_by_bucket<'a>(
 }
 
 /// The objects each DeleteObjects names, by the request's place in `records`.
-fn batch_deletes(records: &[Record]) -> Vec<(usize, Vec<reqlog::Deleted>)> {
+pub(crate) fn batch_deletes(records: &[Record]) -> Vec<(usize, Vec<reqlog::Deleted>)> {
     records
         .iter()
         .enumerate()

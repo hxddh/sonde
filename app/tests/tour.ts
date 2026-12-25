@@ -636,6 +636,15 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await stops.at("03t-steps", { charts: true });
   await boardTo("id:resources-chart", "traffic");
   await stops.at("03v-resources", { charts: true });
+  // a program that deletes before it writes, and marks before all is there: the order it published in, and what the
+  // object its readers look at went through
+  await openRow("publish.py", "publish.py");
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  await boardTo("id:publishing-chart", "whole");
+  await stops.at("03y-publish", { charts: true });
+  await boardTo("id:history-chart", "whole");
+  await stops.at("03z-history", { charts: true });
   await app.press("id:run-pane-mode-operations");
 
   await go("store");

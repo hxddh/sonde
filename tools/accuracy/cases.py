@@ -775,5 +775,142 @@ def a_lost_race_run_again(t):
                 s3.list_objects_v2(Bucket=B, Prefix=t + "tab/_delta_log/")
 
 
+# ---------------------------------------------------------------- what is left
+
+
+def parts_of(t, n=40, size=30 * KB):
+    keys = [f"{t}day=1/{i:03}.jsonl" for i in range(n)]
+    many(lambda k: put(k, b"r" * size), keys)
+    return keys
+
+
+@case
+def small_files_deleted_then_merged(t):
+    keys = parts_of(t)
+    merged = b"".join(many(get, keys))
+    s3.delete_objects(Bucket=B, Delete={"Objects": [{"Key": k} for k in keys]})
+    put(f"{t}day=1/merged.jsonl", merged)
+
+
+@case
+def small_files_merged_then_deleted(t):
+    keys = parts_of(t)
+    merged = b"".join(many(get, keys))
+    put(f"{t}day=1/merged.jsonl", merged)
+    s3.delete_objects(Bucket=B, Delete={"Objects": [{"Key": k} for k in keys]})
+
+
+@case
+def a_marker_while_the_parts_are_on_their_way(t):
+    with ThreadPoolExecutor(4) as pool:
+        parts = [pool.submit(put, f"{t}out/part-{i:03}.bin", BIG) for i in range(24)]
+        put(f"{t}out/_SUCCESS", b"")
+        for p in parts:
+            p.result()
+
+
+@case
+def a_marker_once_every_part_is_there(t):
+    many(lambda i: put(f"{t}out/part-{i:03}.bin", BIG), range(24), 4)
+    put(f"{t}out/_SUCCESS", b"")
+
+
+def replaced_while_read(t, held):
+    k, size, chunk = f"{t}prices.bin", 4 * MB, MB
+    put(k, b"0" * size)
+    for n in (1, 2):
+        etag = s3.head_object(Bucket=B, Key=k)["ETag"]
+        on_it = {"IfMatch": etag} if held else {}
+        try:
+            for at in range(0, size, chunk):
+                if at == size // 2:
+                    put(k, str(n).encode() * size)  # its publisher, meanwhile
+                get(k, Range=f"bytes={at}-{at + chunk - 1}", **on_it)
+        except ClientError as e:
+            if e.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+                raise
+
+
+@case
+def an_object_replaced_between_its_ranges(t):
+    replaced_while_read(t, False)
+
+
+@case
+def ranges_held_to_the_version_first_seen(t):
+    replaced_while_read(t, True)
+
+
+def jobs(t):
+    many(lambda k: put(k, b"x" * 2000), [f"{t}job-{j}/{i:02}" for j in (1, 2, 10, 11) for i in range(12)])
+
+
+def cleaned(prefix):
+    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=B, Prefix=prefix)
+    keys = [{"Key": o["Key"]} for page in pages for o in page.get("Contents", [])]
+    s3.delete_objects(Bucket=B, Delete={"Objects": keys})
+
+
+@case
+def a_job_cleaned_by_a_prefix_with_no_slash(t):
+    jobs(t)
+    cleaned(f"{t}job-1")
+
+
+@case
+def a_job_cleaned_by_its_folder(t):
+    jobs(t)
+    cleaned(f"{t}job-1/")
+
+
+def receipts(t):
+    many(lambda i: put(f"{t}in/{i:04}", b"x" * 300), range(1100), 16)
+
+
+@case
+def the_first_page_taken_for_all(t):
+    receipts(t)
+    keys = [o["Key"] for o in s3.list_objects_v2(Bucket=B, Prefix=f"{t}in/")["Contents"]]
+    many(get, keys[:300], 16)
+
+
+@case
+def every_page_gone_through(t):
+    receipts(t)
+    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=B, Prefix=f"{t}in/")
+    keys = [o["Key"] for page in pages for o in page["Contents"]]
+    many(get, keys[-300:], 16)
+
+
+def audited(t, **kw):
+    many(lambda i: put(f"{t}in/{i:03}", BIG, **kw), range(60))
+    keys = [o["Key"] for o in s3.list_objects_v2(Bucket=B, Prefix=f"{t}in/")["Contents"]]
+    return many(lambda k: s3.head_object(Bucket=B, Key=k), keys)
+
+
+@case
+def the_size_of_each_key_listed_asked_again(t):
+    print(sum(h["ContentLength"] for h in audited(t)))
+
+
+@case
+def the_owner_of_each_key_listed(t):
+    print({h["Metadata"]["owner"] for h in audited(t, Metadata={"owner": "a"})})
+
+
+@case
+def a_log_written_whole_for_each_line(t):
+    log = b""
+    for _ in range(40):
+        log += b"l" * 20 * KB
+        put(f"{t}run.log", log)
+
+
+@case
+def a_log_in_pieces(t):
+    for i in range(40):
+        put(f"{t}run/{i:04}.log", b"l" * 70 * KB)
+
+
 if __name__ == "__main__":
     CASES[sys.argv[1]](sys.argv[2])

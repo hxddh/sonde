@@ -76,6 +76,8 @@ pub(super) enum By {
     Retry,
     Data,
     Order,
+    Publish,
+    History,
 }
 
 fn by_arg(text: &str) -> Result<By, String> {
@@ -86,6 +88,8 @@ fn by_arg(text: &str) -> Result<By, String> {
         "retry" => return Ok(By::Retry),
         "data" => return Ok(By::Data),
         "order" => return Ok(By::Order),
+        "publish" => return Ok(By::Publish),
+        "history" => return Ok(By::History),
         _ => {}
     }
     Dimension::parse(text)
@@ -93,7 +97,9 @@ fn by_arg(text: &str) -> Result<By, String> {
         .map(By::Requests)
         .ok_or_else(|| {
             let mut all: Vec<&str> = BY.iter().map(|d| d.name()).collect();
-            all.extend(["path", "state", "critical", "retry", "data", "order"]);
+            all.extend([
+                "path", "state", "critical", "retry", "data", "order", "publish", "history",
+            ]);
             format!("{text:?} is not one of {}", all.join(", "))
         })
 }

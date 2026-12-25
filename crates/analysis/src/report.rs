@@ -294,6 +294,7 @@ impl Redactor {
             | "x-sonde-error"
             | "x-sonde-delete-errors"
             | "x-sonde-keys"
+            | "x-sonde-more"
             | "x-sonde-content"
             | "x-sonde-given-up"
             | "x-sonde-proxy"

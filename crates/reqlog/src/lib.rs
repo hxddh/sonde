@@ -27,7 +27,7 @@ pub use list::Lists;
 pub use name::Name;
 pub use record::{
     CHUNK_HEADER, Header, KEYS_HEADER, KeyCounter, MAX_ERROR_BODY, MAX_LATENCY_MS,
-    MAX_REQUEST_BODY, NAMED_HEADER, Rare, Record, RecordSummary, SENT_HEADER, Text,
+    MAX_REQUEST_BODY, MORE_HEADER, NAMED_HEADER, Rare, Record, RecordSummary, SENT_HEADER, Text,
     is_control_operation, is_listing,
 };
 pub use ring::{DEFAULT_CAPACITY, Filter, RequestLog, Sink, StatusFilter};

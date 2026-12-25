@@ -2818,10 +2818,7 @@ async fn handle(
             if reqlog::is_listing(&record.kind) {
                 let mut keys = reqlog::KeyCounter::default();
                 keys.feed(&sent);
-                record
-                    .lists_mut()
-                    .response_headers
-                    .push(Header::new(reqlog::KEYS_HEADER, keys.keys.to_string()));
+                record.lists_mut().response_headers.extend(keys.headers());
             }
             record.response_bytes = Some(sent.len() as u64).into();
             record.first_byte_ms = Some(record.latency_ms).into();
@@ -3983,9 +3980,7 @@ impl Drop for Pending {
                 .take()
                 .filter(|_| r.rare().transport_error.is_none())
             {
-                r.lists_mut()
-                    .response_headers
-                    .push(Header::new(reqlog::KEYS_HEADER, k.keys.to_string()));
+                r.lists_mut().response_headers.extend(k.headers());
             }
             // what the body said of the request, read whole: an answer cut
             // short says nothing, and made nothing sonde can tell

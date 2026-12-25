@@ -1610,7 +1610,15 @@ pub fn near_line(near: &[Gated]) -> Option<String> {
 /// in what it costs (a read written back loses a write made between):
 /// never known to `[check.findings]` by `check --init`, so the check
 /// fails until each is fixed.
-pub const CORRECTNESS: &[&str] = &["obs.rmw", "trial"];
+pub const CORRECTNESS: &[&str] = &[
+    "obs.rmw",
+    "obs.deletedfirst",
+    "obs.earlymarker",
+    "obs.mixedread",
+    "obs.siblings",
+    "obs.firstpage",
+    "trial",
+];
 
 /// What `check --init` writes as known (`[check.findings]`): each of the
 /// run's findings with its count, but a fault in what the program does
@@ -1633,7 +1641,9 @@ pub fn known_of(
         let noted = o
             .phrases
             .first()
-            .is_some_and(|p| matches!(p.key, "obs.rmw.log" | "obs.rmw.one"));
+            .is_some_and(|p| matches!(p.key, "obs.rmw.log" | "obs.rmw.one"))
+            // (nor a first page or a prefix that may be all it means)
+            || (o.level == "info" && crate::profile::kind_of(&id) != "obs.rmw");
         if CORRECTNESS.contains(&crate::profile::kind_of(&id)) && !noted {
             wrong.push((id, o.text.clone()));
         } else {
