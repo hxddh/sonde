@@ -561,6 +561,19 @@ pub const CHAIN_MIN: usize = 10;
 /// The longest wait between two requests of a chain (the program's own
 /// time): why 10 ms is D-277.
 const CHAIN_GAP_US: i64 = 10_000;
+/// … between two parts of one upload: no part waits on what the one before
+/// it answered, and reading and hashing one takes a machine tens of ms.
+const PART_GAP_US: i64 = 1_000_000;
+
+/// The longest wait after `before` that `r` is still of its chain.
+fn gap_us(before: &Record, r: &Record) -> i64 {
+    let part = |r: &Record| r.kind == "UploadPart";
+    if part(before) && part(r) && before.key == r.key && before.bucket == r.bucket {
+        PART_GAP_US
+    } else {
+        CHAIN_GAP_US
+    }
+}
 
 /// What the requests of a chain touched, and the level each is at
 /// ([`Chain::levels`]): whether the next one depends on one of them (a read
@@ -799,7 +812,9 @@ pub fn chains(records: &[Record]) -> Vec<Chain> {
     let mut deps = Depends::default();
     for r in sorted {
         let s = start_us(r);
-        if !cur.is_empty() && (s < end || s - end > CHAIN_GAP_US) {
+        if let Some(before) = cur.last()
+            && (s < end || s - end > gap_us(before, r))
+        {
             // an overlap (requests at once already) or the program's own pause
             let overlapped = s < end;
             close(&mut cur, &mut levels, &mut out);

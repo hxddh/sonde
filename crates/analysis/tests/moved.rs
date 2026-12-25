@@ -233,7 +233,7 @@ fn a_read_for_the_etag_a_write_goes_by_is_not_a_read_again() {
                     if n >= 5 && condition {
                         r.lists_mut()
                             .request_headers
-                            .push(reqlog::Header::new("if-match", &format!("{round:032x}")));
+                            .push(Header::new("if-match", format!("{round:032x}")));
                     }
                     if n > 5 && condition {
                         r.status = Some(412);
@@ -286,4 +286,33 @@ fn asyncio_code_is_for_a_program_that_awaits() {
         !package.iter().any(|s| s.starts_with("python")),
         "{package:?}"
     );
+}
+
+/// An upload's parts one after another, each read and hashed for 30 ms
+/// before it is sent: none waits on the one before it, so they are one
+/// chain; reads as far apart may each wait on what the last one held.
+#[test]
+fn parts_are_one_after_another_however_long_each_takes_to_hash() {
+    let run = |op: &str| -> Vec<Record> {
+        (0..24u64)
+            .map(|i| {
+                let mut r = rec(
+                    i + 1,
+                    op,
+                    &format!("big/{}", i * u64::from(op != "UploadPart")),
+                    "",
+                    5 << 20,
+                );
+                r.time += chrono::Duration::milliseconds(i as i64 * 30);
+                if op == "UploadPart" {
+                    let q = &mut r.lists_mut().query;
+                    q.push(("uploadId".into(), "u".into()));
+                    q.push(("partNumber".into(), (i + 1).to_string().into()));
+                }
+                r
+            })
+            .collect()
+    };
+    assert!(found(&run("UploadPart"), "obs.serial").is_some());
+    assert!(found(&run("GetObject"), "obs.serial").is_none());
 }

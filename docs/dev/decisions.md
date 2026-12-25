@@ -762,3 +762,4 @@ Newest last; the decisions in force. Those a later one replaced: [history](../hi
 | D-795 | Accuracy on programs the rules were not made with (46.1) | add them to the figures; **a table of its own, first answers kept as they were** | what was missed is mended after, and would then read 100%. 5 of 15 is what a stranger's program gets |
 | D-796 | A trial on the demo store (46.1) | no-delete, as on any; **allow** | the store is sonde's, made anew for each command; a program that deletes what it wrote could not be tried at all |
 | D-797 | A read before a write on its ETag (46.1) | `obs.hot` with the rest; **no read again** | each writer needs the ETag of now; a copy kept is refused |
+| D-798 | The gap between two parts of one upload (46.1) | 10 ms, as any chain (D-277); **a second** | a part waits on nothing the one before it answered, and hashing 5 MiB takes a slow machine more than 10 ms: its uploads one part at a time were not found |

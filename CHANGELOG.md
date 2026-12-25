@@ -28,6 +28,7 @@ What sonde tells you to change is safe to do, runs where you paste it, and misse
   aiobotocore through a package (s3fs) is given no code for a client it does not have.
 - A manifest read for the ETag it is then written on is no longer called read again and again.
 - `run --trial` on the built-in demo store lets the program delete its own files; it was refused, and so not tried.
+- An upload's parts sent one after another are found on a machine that takes long to hash each.
 
 ### 中文
 
@@ -43,6 +44,7 @@ What sonde tells you to change is safe to do, runs where you paste it, and misse
 - 修复：aiobotocore 程序得到的是 asyncio 的改法，boto3 传输得到的是它自己的 `TransferConfig`。经由其他包（如 s3fs）使用 aiobotocore 的程序，不再给出它用不上的代码。
 - 修复：为了取得 ETag、再按该 ETag 写回而读取的清单，不再被说成反复读取。
 - 修复：在内置演示存储上 `run --trial` 时，程序可以删除自己的文件；原先会被拒绝，因而无法测试。
+- 修复：在计算哈希较慢的机器上，一个接一个上传的分段现在也能被发现。
 
 ## [46.0.0] - 2026-12-24
 
