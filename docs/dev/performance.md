@@ -71,6 +71,9 @@ Budgets (`crates/analysis/tests/budgets.rs`): CI runs each test optimised in a p
 its peak memory (what is measured and about an eighth more), which moves by a few percent from run to run. Time
 moves with a shared runner: it is said in the job's summary and fails only past several times what it takes.
 
+47.0 also finds where a million requests' keys came from and what data came late, in 388–393 MiB (374 for 46.2 in CI); the Time pane of
+them 317.
+
 46.2 also finds what puts data at risk, the order of publishing and the history of objects, in 377–393 MiB: requests in
 flight are counted with half the memory.
 
