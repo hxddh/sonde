@@ -72,8 +72,12 @@ public class Known {
         } else {
             timed("sleeping", Known::nap);
             // (computed by a pool the main thread waits for)
-            try (var pool = Executors.newFixedThreadPool(2)) {
+            // (shut by hand: a pool is AutoCloseable from Java 19 on, and this is built for 17)
+            var pool = Executors.newFixedThreadPool(2);
+            try {
                 timed("computing", () -> pool.submit(Known::crunch).get());
+            } finally {
+                pool.shutdown();
             }
             timed("children", Known::child);
             timed("threads", Known::join);
