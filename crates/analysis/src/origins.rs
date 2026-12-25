@@ -57,13 +57,7 @@ pub enum How {
 }
 
 impl How {
-    const ALL: [How; 5] = [
-        How::Given,
-        How::Named,
-        How::Listed,
-        How::Page,
-        How::Written,
-    ];
+    const ALL: [How; 5] = [How::Given, How::Named, How::Listed, How::Page, How::Written];
 }
 
 /// The requests of one kind to one folder's shape.
@@ -255,7 +249,7 @@ pub(crate) fn origins(records: &[Record], start: i64) -> Option<Origins> {
                 s
             }
         };
-        let name = (r.kind.clone(), shape);
+        let name = (r.kind, shape);
         let s = *at_step.entry(name).or_insert_with_key(|name| {
             steps.push((name.clone(), Of::default()));
             steps.len() as u32 - 1
@@ -310,7 +304,11 @@ pub(crate) fn origins(records: &[Record], start: i64) -> Option<Origins> {
             true => span(i),
             false => (end_us(&records[j as usize]), span(i).1),
         };
-        let most = |n: &[usize]| (0..n.len()).max_by_key(|&i| (n[i], Reverse(i))).unwrap_or(0);
+        let most = |n: &[usize]| {
+            (0..n.len())
+                .max_by_key(|&i| (n[i], Reverse(i)))
+                .unwrap_or(0)
+        };
         let how = How::ALL[most(&s.how)];
         let from = (from.into_iter())
             .max_by_key(|&(s, n)| (n, Reverse(s)))
@@ -435,7 +433,12 @@ mod tests {
         let mut all = vec![send("ListObjectsV2", "", 0, 10.0)];
         asked(&mut all[0], &[("prefix", "meta/")]);
         for i in 0..2 {
-            all.push(send("GetObject", &format!("meta/{i}.json"), 10 + i * 10, 10.0));
+            all.push(send(
+                "GetObject",
+                &format!("meta/{i}.json"),
+                10 + i * 10,
+                10.0,
+            ));
         }
         for i in 0..20 {
             let mut r = send("GetObject", &format!("data/{i}.bin"), 30 + i * 10, 10.0);

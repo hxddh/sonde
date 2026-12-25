@@ -675,9 +675,7 @@ fn a_pointer_looked_at_by_another_function_is_not_read_to_be_written_back() {
 
 /// A header of a request.
 fn says(r: &mut Record, name: &str, value: &str) {
-    r.lists_mut()
-        .request_headers
-        .push(Header::new(name, value.to_string()));
+    r.lists_mut().request_headers.push(Header::new(name, value));
 }
 
 /// The same records as a run's file is read for the app: its headers let

@@ -348,7 +348,9 @@ async fn serve(
         ("GET", None) => {
             let prefix = get("prefix").unwrap_or_default();
             let max: usize = get("max-keys").and_then(|m| m.parse().ok()).unwrap_or(1000);
-            let after = get("continuation-token").map(|t| t.trim_start_matches("ct:").to_string());
+            let after = get("continuation-token")
+                .map(|t| t.trim_start_matches("ct:").to_string())
+                .or_else(|| get("start-after"));
             let objects = s.buckets.entry(bucket).or_default();
             let keys: Vec<&String> = objects
                 .keys()

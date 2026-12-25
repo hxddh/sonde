@@ -1069,10 +1069,7 @@ impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Told<I> {
         self.io.is_write_vectored()
     }
 
-    fn poll_flush(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> Poll<()> {
+    fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<()> {
         // (hyper flushes once its own buffer is written: all of the answer)
         let flushed = std::pin::Pin::new(&mut self.io).poll_flush(cx);
         if let std::task::Poll::Ready(Ok(())) = flushed {

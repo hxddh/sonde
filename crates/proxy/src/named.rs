@@ -116,9 +116,7 @@ impl Answer {
             return Some(true);
         }
         (bodies.iter())
-            .any(|b| {
-                last.is_some_and(|l| l.find(b).is_some()) || words.iter().any(|w| says(b, w))
-            })
+            .any(|b| last.is_some_and(|l| l.find(b).is_some()) || words.iter().any(|w| says(b, w)))
             .then_some(false)
     }
 }
@@ -141,9 +139,7 @@ impl Answers {
         let naming: Vec<bool> = {
             let named = all.iter().filter(|a| a.named.load(Relaxed));
             let folders: Vec<_> = named.map(|a| a.folder()).collect();
-            all.iter()
-                .map(|a| folders.contains(&a.folder()))
-                .collect()
+            all.iter().map(|a| folders.contains(&a.folder())).collect()
         };
         for (of, most) in [(true, NAMING), (false, ANSWERS)] {
             if naming.iter().filter(|n| **n == of).count() >= most

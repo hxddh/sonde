@@ -583,9 +583,7 @@ impl Counter {
             }
             return;
         }
-        if line.trim_ascii().is_empty()
-            || crate::vitals::Line::is(line)
-        {
+        if line.trim_ascii().is_empty() || crate::vitals::Line::is(line) {
             return;
         }
         let r = match serde_json::from_slice::<CountedLine>(line) {
@@ -1117,7 +1115,8 @@ mod tests {
             let r = run.records.iter().find(|r| r.id == last.id).unwrap();
             assert!((r.latency_ms - 9_005.0).abs() < 0.01, "{r:?}");
             assert_eq!(run.records.iter().filter(|r| r.is_error()).count(), 1);
-            let a = crate::view::Analysis::of_records(&run.header, &run.records, &Default::default());
+            let a =
+                crate::view::Analysis::of_records(&run.header, &run.records, &Default::default());
             let l = a.limit.unwrap();
             assert_eq!((l.kind, l.why), ("failed", Some("unheard")), "{}", l.text);
             assert!(l.text.contains("answered in 5.0 ms"), "{}", l.text);

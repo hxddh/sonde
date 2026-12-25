@@ -1781,7 +1781,10 @@ async fn every_json_output_is_as_its_schema_says() {
         let steps = by["origins"]["steps"].as_array().unwrap();
         let how: Vec<_> = steps.iter().map(|s| s["how"].as_str().unwrap()).collect();
         assert_eq!(how, ["given", "listed", "named"]);
-        assert_eq!((&steps[2]["atOnce"], &steps[2]["could"]), (&1.into(), &16.into()));
+        assert_eq!(
+            (&steps[2]["atOnce"], &steps[2]["could"]),
+            (&1.into(), &16.into())
+        );
         // one of its requests throttled twice, and sent again (46.0)
         let mut throttled = sonde_analysis::run::RunFile::open(Path::new(ways)).unwrap();
         let of = throttled.records.last().unwrap().clone();

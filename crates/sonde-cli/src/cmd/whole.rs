@@ -459,7 +459,10 @@ fn origins(a: &Analysis) -> Vec<String> {
     let table = output::table(&heads, &rows).to_string();
     out.extend(table.lines().map(|l| l.trim_end().to_string()));
     if o.more_steps > 0 {
-        out.push(format!("… and {} more", output::grouped(o.more_steps as u64)));
+        out.push(format!(
+            "… and {} more",
+            output::grouped(o.more_steps as u64)
+        ));
     }
     out
 }

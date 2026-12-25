@@ -2363,7 +2363,7 @@ fn requests_a_fix_did_away_with_are_no_smaller_workload_and_less_work_is() {
         }
         rs
     };
-    let packed = vec![
+    let packed = [
         put(1, "out/records.jsonl", 640),
         put(2, "cfg/a", 1),
         put(3, "cfg/b", 2),
