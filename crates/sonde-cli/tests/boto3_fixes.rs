@@ -450,3 +450,32 @@ fn an_asyncio_body_cut_short_is_read_to_its_end_by_the_fix() {
     let j = go(&fixed);
     assert_eq!(standing(&j), "survived", "{fixed}\n{j}");
 }
+
+/// A client made for each request: the time that takes is said as its own
+/// (46.1), and a program that makes one has little of it.
+#[test]
+fn the_time_making_clients_takes_is_said() {
+    if !boto3() {
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    let ms = |name: &str, program: &str| {
+        let j = run(t.path(), name, &format!("{PRELUDE}{program}"), &[]);
+        assert_eq!(j["run"]["exitCode"], 0, "{j}");
+        j["why"]["whole"]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["state"] == "client")
+            .map_or(0.0, |p| p["ms"].as_f64().unwrap())
+    };
+    let one = ms(
+        "one",
+        "for i in range(15):\n    s3.put_object(Bucket=b, Key=f\"k/{i}\", Body=b\"x\")\n",
+    );
+    let each = ms(
+        "each",
+        "for i in range(15):\n    boto3.session.Session().client(\"s3\").put_object(Bucket=b, Key=f\"k/{i}\", Body=b\"x\")\n",
+    );
+    assert!(each > one * 4.0 && each > 100.0, "one {one}, each {each}");
+}
