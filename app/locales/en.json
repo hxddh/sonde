@@ -1383,7 +1383,7 @@
  "phrase.obs.headlisted": "%{n} objects under %{prefix} were asked for with HEAD after a listing had named them: the listing said each one's size, time, ETag and class",
  "phrase.obs.growing": "%{key} was written whole %{n} times as it grew to %{last}: %{size} that the store had already went up again; write each addition as an object of its own",
  "phrase.obs.deletedfirst": "%{n} objects under %{prefix} were read and deleted before what was made of them was written (%{size}): a crash in between leaves neither",
- "phrase.obs.earlymarker": "%{key} was written before the data it speaks for: %{m} object%{ms} beside it were still on their way or not sent yet (%{n} marker%{s} under %{prefix})",
+ "phrase.obs.earlymarker": "%{key} was written before the data it speaks for: %{m} object%{ms} beside it were still on their way or not sent yet (%{n} marker%{s} under %{folder})",
  "phrase.obs.mixedread": "%{key} was replaced while it was read in ranges: %{n} range%{s} came from another version than the one beside it, and nothing (If-Match) held them to one",
  "phrase.obs.siblings": "%{prefix} was listed without a slash at its end, so what was deleted by it took %{other} too (%{n} object%{s} of other names)",
  "phrase.obs.siblings.read": "%{prefix} was listed without a slash at its end, so what was read by it has %{other} in it too (%{n} read%{s} of other names)",

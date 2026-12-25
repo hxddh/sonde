@@ -74,7 +74,7 @@ pub(super) fn early_marker(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observa
                     ("key", of(&records[first.marker])),
                     ("m", late.len().to_string()),
                     ("ms", plural(late.len())),
-                    ("prefix", shared(markers.clone().map(of))),
+                    ("folder", shared(markers.clone().map(of))),
                 ],
             ),
             ctx.of_records(&mut ids.iter().copied()),

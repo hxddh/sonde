@@ -235,6 +235,8 @@ struct Try {
     endless: bool,
     file: PathBuf,
     requests: usize,
+    /// The run after it did all of it again, on its own ([`data::on_its_own`]).
+    alone: bool,
 }
 
 /// Two copies run at once, before they are judged.
@@ -399,6 +401,7 @@ impl<H: Host> Runs<'_, H> {
             Some(n) if n > data::TEXT_MAX => {
                 // (a small text in the clean runs: this is another)
                 state.objects[*i].text = base.map(|_| data::NO_TEXT);
+                state.objects[*i].unordered = state.objects[*i].text;
                 false
             }
             n => n.is_some(),
@@ -423,7 +426,9 @@ impl<H: Host> Runs<'_, H> {
             match r.filter(|r| r.is_success()) {
                 Some(r) => {
                     let other = base.map(|_| data::NO_TEXT);
-                    state.objects[i].text = data::text_of(&r.body, &[place]).or(other);
+                    let o = &mut state.objects[i];
+                    o.text = data::text_of(&r.body, &[place]).or(other);
+                    o.unordered = data::unordered_of(&r.body, &[place]).or(other);
                 }
                 None => {
                     self.unread.fetch_add(1, Ordering::Relaxed);
@@ -670,6 +675,8 @@ async fn tried<H: Host>(
             return stopped(CRASH);
         }
         let requests = again.len();
+        let named = [place.as_str(), crate::trial_plan::CLEAN];
+        let alone = data::on_its_own(&clean_run.records, &records, &again, &named);
         records.extend(again);
         let Some(state) = runs.left(&place, &records, Some(&base)).await else {
             return stopped(CRASH);
@@ -682,6 +689,7 @@ async fn tried<H: Host>(
             endless: ran.over,
             file: ran.file,
             requests,
+            alone,
         });
     }
     let mut both: Vec<Both> = Vec::new();
@@ -782,12 +790,14 @@ async fn tried<H: Host>(
             }
         }
     }
-    let figures = |tried: usize, writes: usize, wrong: Vec<Wrong>| Data {
+    let figures = |tried: usize, writes: usize, wrong: Vec<Wrong>, alone: bool| Data {
         tried,
         writes,
         objects: base.objects(),
         varying: base.varying(),
-        untold: base.untold(),
+        // (each run after a crash did a clean run's work, on nothing the one
+        // before it left: contents that cannot be compared are a clean run's)
+        untold: if alone { 0 } else { base.untold() },
         wrong,
     };
     let requests = clean_run.records.len();
@@ -823,6 +833,7 @@ async fn tried<H: Host>(
                 tries.len(),
                 plan.writes,
                 wrong.iter().map(|(w, _)| w.clone()).collect(),
+                tries.iter().all(|t| t.alone),
             ),
             (shown.map_or(0, |t| t.requests), requests),
         );
@@ -851,6 +862,7 @@ async fn tried<H: Host>(
                 both.len(),
                 plan.writes,
                 wrong.iter().map(|(w, _)| w.clone()).collect(),
+                false,
             ),
             (shown.map_or(0, |b| b.requests), requests),
         );

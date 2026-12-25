@@ -1383,7 +1383,7 @@
  "phrase.obs.headlisted": "%{prefix} 下的 %{n} 个对象在列举得到之后，又逐个用 HEAD 查询：列举结果里已经有每个对象的大小、时间、ETag 和存储类别",
  "phrase.obs.growing": "%{key} 在增长到 %{last} 的过程中被整个重写了 %{n} 次：存储里已有的 %{size} 又上传了一遍；请把每次新增的内容写成单独的对象",
  "phrase.obs.deletedfirst": "%{prefix} 下的 %{n} 个对象被读出后先删除，由它们生成的内容才写入（%{size}）：如果在两者之间崩溃，新旧数据都没有了",
- "phrase.obs.earlymarker": "%{key} 写入得比它所代表的数据早：同一文件夹里还有 %{m} 个对象正在上传或尚未发送（%{prefix} 下共 %{n} 个标记）",
+ "phrase.obs.earlymarker": "%{key} 写入得比它所代表的数据早：同一文件夹里还有 %{m} 个对象正在上传或尚未发送（%{folder} 下共 %{n} 个标记）",
  "phrase.obs.mixedread": "%{key} 在分段读取期间被替换：有 %{n} 段与相邻的一段来自不同版本，且没有任何条件（If-Match）保证它们是同一版本",
  "phrase.obs.siblings": "列举 %{prefix} 时末尾没有加斜杠，因此按它删除时也删掉了 %{other}（%{n} 个属于其他名字的对象）",
  "phrase.obs.siblings.read": "列举 %{prefix} 时末尾没有加斜杠，因此按它读取时也读到了 %{other}（%{n} 次读取属于其他名字）",
