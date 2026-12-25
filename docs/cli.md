@@ -369,7 +369,9 @@ row is `unclear` (`unclear` in JSON) and passes: one run's timing.
 `check --init` writes a `sonde.toml` (or `--config`'s) this run passes: `[program]`; the waiting, commented out;
 `baseline = "auto"` (this run, when the program has none); `max-requests` and `max-errors` (the run's, or its
 baseline's, plus `tolerance` rounded up: one request of room at least, but none over a baseline of 0 requests), so a CI without the baseline still holds a limit; `[check.findings]`
-(`obs.connections` counted 1). A read written back (`obs.rmw`) is never known: it fails until fixed (`notKnown`). No
+(`obs.connections` counted 1). What puts data at risk (`obs.rmw`, `obs.deletedfirst`,
+`obs.earlymarker`, `obs.mixedread`, `obs.siblings`, `obs.firstpage`, a `trial` that broke) is never known: it fails until fixed
+(`notKnown`). No
 trials.
 
 - A run of no command (`run --listen`) gets no `[program]` or baseline: `check` holds the folder's latest run (a
@@ -513,6 +515,13 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.nearranges` | 10+ ranged reads under 1 MiB of one object in one pass, in groups; 1%; one a run | one request a group (object_store's `get_ranges`, or one range sliced) |
 | `obs.wholeread` | objects of 1 MiB+ read whole that are also read by range, 16 MiB+ past their ranges and a tenth of bytes out; one a run | read the ranges used |
 | `obs.smallreads` | 500+ objects under 1 MiB read whole one GET each, a fifth of requests; one a run | pack into larger files (JSONL, tar) |
+| `obs.deletedfirst` | objects read and deleted before what was made of them was written; a warning | write, then delete |
+| `obs.earlymarker` | a marker (`_SUCCESS`, `done`) or a pointer (`latest.json`, `current.json`) written while the data it speaks for was still on its way; a warning | the marker last |
+| `obs.mixedread` | ranges side by side of one object from two versions of it, with no `If-Match`; a warning | `If-Match` with the first answer's ETag |
+| `obs.siblings` | a prefix listed with no slash at its end, and other names' keys (`job-1`, `job-10`) deleted by it (a warning) or read (a note) beside its own | the slash |
+| `obs.firstpage` | a listing cut short whose next page was never asked for; a note where the program chose the page's size | the SDK's paginator |
+| `obs.headlisted` | 10+ HEADs of keys a listing had just named; 1% | what the listing said |
+| `obs.growing` | a key written whole 8+ times as it grew, 4 MiB in all going up again, and ended 4× as large | an object for each addition |
 | `obs.copied` | 3+ objects read whole and written as they were to another key | `CopyObject`: the store copies |
 | `obs.unread` | 5+ GETs left before their end, a tenth of the body or more unsent; no saving said | HEAD for what the object is; a range for a part of it |
 | `obs.rewritten` | 10+ writes of what their key held already; 1% | keep a hash of what was last written |
@@ -547,6 +556,13 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
   or SDKs by product and version, not their `m/` features) or interleaved reads and writes (reads overlapping in time,
   a read written back twice, a write before its read ended, as threads do); one writer one at a time (GET, GET, PUT
   included), a note (safe while alone). An import's: not known which.
+  A key read by one function five times or more for each time another writes it is looked at, not written back (46.2).
+- `obs.deletedfirst`, `obs.earlymarker` go by the order requests were sent and answered in, and by names. Nothing is said
+  of a delete with any write between it and the reads (that may be the replacement), nor of data that follows a marker
+  by more than 5 s (another job's).
+- `obs.mixedread`: a read of a log's end after it grew is none. `obs.siblings`: not where every key goes on
+  from the prefix (`part-0001`: a stem, and meant). `obs.firstpage`: not a page of under 100 keys, nor one whose keys
+  are deleted once done with (a queue).
 - `obs.polled`: none when its waits already grow (1.4× each, or half a minute).
 - `obs.throttled` says the rate its prefix was refused at (the median, from 3); a warning when a request gave up after
   its retries or a tenth were throttled.

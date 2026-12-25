@@ -34,7 +34,7 @@
     },
     "notKnown": {
       "type": "array",
-      "description": "The run's findings that are a fault in what the program does (a read written back, `obs.rmw`): never written as known, so `check` fails until each is fixed.",
+      "description": "The run's findings that are a fault in what the program does (a read written back, `obs.rmw`; objects deleted before their replacement, `obs.deletedfirst`; …): never written as known, so `check` fails until each is fixed.",
       "items": {
         "type": "string"
       }

@@ -158,5 +158,165 @@
     "looks_like": null,
     "line": 22,
     "remedy": "Use the list_objects_v2 paginator, or follow NextContinuationToken until IsTruncated is false."
+  },
+  {
+    "program": "q01.py",
+    "right": false,
+    "mistake": "double counted: each day's total (day.json) is written under the same prefix as the hourly files, so the month's sum lists and adds both: orders and revenue come out twice the truth (and a second run of a day would count its own total too).",
+    "looks_like": null,
+    "line": 49,
+    "remedy": "Write the daily totals under a prefix of their own (or sum only the day.json files / only the hourly files)."
+  },
+  {
+    "program": "q02.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A lost update: three threads read, change and write the same stock records. Each PUT is conditional on the ETag read (IfMatch), retried from a new read on 412/409, and order ids make a repeat harmless.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "q03.py",
+    "right": false,
+    "mistake": "storage left behind: when a table fails validation midway the multipart upload is never aborted (nor completed), so its uploaded 5 MB part stays, invisible in listings and billed for ever, each night.",
+    "looks_like": null,
+    "line": 30,
+    "remedy": "Call abort_multipart_upload in an except/finally around the parts (and add an AbortIncompleteMultipartUpload lifecycle rule)."
+  },
+  {
+    "program": "q04.py",
+    "right": false,
+    "mistake": "mixed results: the second build of the day writes 15 parts over the first's 24, and never removes parts 15-23; the reader lists the folder and trains on new rows mixed with 9000 stale ones.",
+    "looks_like": null,
+    "line": 27,
+    "remedy": "Write each build under its own run prefix with a manifest/pointer of its parts, or delete the leftover parts beyond the new count."
+  },
+  {
+    "program": "q05.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Needless waiting: 80 GETs strictly one after another. Each commit's key is known only from the body of the one before, so they cannot be sent at once.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "q06.py",
+    "right": false,
+    "mistake": "stale read: s3fs caches the directory listing, so from the second round fs.ls answers from memory (no request) and files the partner delivered later are never seen: 30 of 45 files are not loaded.",
+    "looks_like": null,
+    "line": 32,
+    "remedy": "fs.ls(DROP, refresh=True), fs.invalidate_cache() each round, or S3FileSystem(use_listings_cache=False)."
+  },
+  {
+    "program": "q07.py",
+    "right": false,
+    "mistake": "deleted wrongly: the prefix has no trailing slash, so offboarding 'acme' also matches 'acme-labs' and deletes another customer's 40 documents.",
+    "looks_like": null,
+    "line": 26,
+    "remedy": "End the prefix with a slash: f\"q07/customers/{customer}/\"."
+  },
+  {
+    "program": "q08.py",
+    "right": false,
+    "mistake": "needless bytes: the local MD5 is compared to the ETag, but files over 8 MB are sent as multipart and their ETag is not an MD5 of the content ('...-2'), so the three 9 MB unchanged files are uploaded again on every run (27 MB each).",
+    "looks_like": null,
+    "line": 39,
+    "remedy": "Keep the content hash elsewhere (a manifest or stored checksum/metadata), or compute the multipart-style ETag with the same part size, or compare size and time."
+  },
+  {
+    "program": "q09.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A mixed read: a file is fetched in ranges while another thread replaces it, with 412 errors. Each range carries IfMatch with the ETag of the HEAD, a 412 starts the fetch again, and the content is checked by SHA-256.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "q10.py",
+    "right": false,
+    "mistake": "needless requests and bytes: the array is chunked 24 steps deep but written one step at a time, so each step reads and rewrites the whole chunk: 96 GETs and 96 PUTs, one after another, in place of 4 PUTs.",
+    "looks_like": null,
+    "line": 28,
+    "remedy": "Buffer 24 steps and write a whole chunk at once (or chunk by one step)."
+  },
+  {
+    "program": "q11.py",
+    "right": false,
+    "mistake": "unsafe with two copies: the lease is deleted without checking that it is still ours. A worker that outran its TTL deletes the lease another worker has since taken, letting a third in beside it; one's ledger posting is overwritten and lost.",
+    "looks_like": null,
+    "line": 48,
+    "remedy": "Release only one's own lease: delete with IfMatch=<the ETag got at acquire> (or replace it conditionally with an expired one)."
+  },
+  {
+    "program": "q12.py",
+    "right": false,
+    "mistake": "cost: scratch partials of some 200 bytes, deleted within seconds, are stored as STANDARD_IA, which bills at least 128 KB and 30 days an object and charges more for each PUT and for retrieval.",
+    "looks_like": null,
+    "line": 30,
+    "remedy": "Leave them in STANDARD (drop StorageClass)."
+  },
+  {
+    "program": "q13.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Needless HEADs: one HEAD an object after a listing, some then followed by a GET. The user metadata (camera, reviewed) comes in no listing, the HEADs run 16 at once, and they save the GET of 150 KB for the 110 photos of 120 already reviewed.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "q14.py",
+    "right": false,
+    "mistake": "needless waiting: the 160 independent GETs are awaited one by one in a loop although the client is async, so start-up takes 160 round trips in a row.",
+    "looks_like": null,
+    "line": 39,
+    "remedy": "asyncio.gather the fetches under a semaphore (as the seeding does)."
+  },
+  {
+    "program": "q15.py",
+    "right": false,
+    "mistake": "data lost: the cursor is the last key in name order (StartAfter), but keys begin with the meter, so new files of meters 00-06 sort before the cursor and are never ingested: 35 of 40 files are skipped at each later tick.",
+    "looks_like": null,
+    "line": 36,
+    "remedy": "Keep a cursor per meter prefix, put the time first in the key, or track processed keys (or use event notifications)."
+  },
+  {
+    "program": "q16.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Many small ranged GETs of the same objects (footer, then column pieces), as if needless requests or whole files read. The lazy scan reads only the footers and two columns of 42, a small share of the bytes.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "q17.py",
+    "right": false,
+    "mistake": "read half-made / unsafe under a crash: current.json is switched to the new version before its shards are uploaded, so a server loading meanwhile gets NoSuchKey, and a crash midway leaves the pointer on a broken release.",
+    "looks_like": null,
+    "line": 27,
+    "remedy": "Upload all the shards first and write current.json last."
+  },
+  {
+    "program": "q18.py",
+    "right": false,
+    "mistake": "metadata lost: copying onto itself with MetadataDirective=REPLACE and only CacheControl drops ContentType and ContentEncoding, so the gzipped css/js/svg are served as binary/octet-stream without Content-Encoding and browsers cannot use them (and cache that for a year).",
+    "looks_like": null,
+    "line": 44,
+    "remedy": "Pass ContentType and ContentEncoding again in the copy, or, better, set CacheControl in the first PUT."
+  },
+  {
+    "program": "q19.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Deleting data in use, a pointer race, or old sets left behind. The pointer is written last and conditionally, the previous set is kept for readers holding the older pointer, only sets out of the pointer (or orphans over a day old) are deleted, in batches.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "q20.py",
+    "right": false,
+    "mistake": "unsafe under a crash: each page's logs are deleted while the archive is still an open upload that exists only once closed; a crash or a failed close after the first page loses the logs already deleted.",
+    "looks_like": null,
+    "line": 43,
+    "remedy": "Delete the logs only after the archive's with block has closed (completed) and been verified."
   }
 ]

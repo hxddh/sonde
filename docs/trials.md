@@ -115,12 +115,14 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
 
 | Trial | What sonde does |
 |---|---|
-| `crash` | Lets the store make one write, kills the program before it hears so, and runs the same command again in the same place. Then again from the start, at another write: 2 to 8 of them in about a minute, or `N` (`crash:20`, at most 100): the first, the last, those written once of their kind, over again or on a condition (a marker, a state, a commit), the rest spread |
+| `crash` | Lets the store make one write, kills the program before it hears so, and runs the same command again in the same place. Then again from the start, at another write: 2 to 8 of them in about a minute, or `N` (`crash:20`, at most 100): the first, the last, those the clean run shows a gap at (a write between a delete and its replacement, a marker ahead of its data: 46.2), those written once of their kind, over again or on a condition (a marker, a state, a commit), the rest spread |
 | `two-copies` | Runs the command twice at once in one place, each write held 0.2 s in one and 0.13 s in the other, so that they overlap: begun together, then one begun half-way through the other |
 
 - **Held against its own clean runs.** Two more clean runs (a third when their contents differ) say what is the same
   each time; only that is compared: which objects stand, and their ETag, or a small text's words without the run's
-  names, ids and times. What varies is counted, and said so. When a clean run fails the second time, or writes where
+  names, ids and times. Of what varies in order alone (a text's lines, a JSON list's items), the same in any order; of what varies otherwise, that it is
+  there and about as large (not under half of the smallest, nor over one and a half times the largest), which is counted, and
+  said so (46.2). When a clean run fails the second time, or writes where
   its place is not named, nothing is tried, and why is said.
 - **Each run starts from the same place**: the demo store is put back as it was; on your store each has a place of its
   own under `{trial}` (`crash-3-xkqd`), and what those runs left there is deleted afterwards (objects and uploads
@@ -130,7 +132,8 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
   data is whole and the program run again fails, or has not ended after ten times its time (a minute at least: a lock
   its killed run held). **Unclear** (44.0): all it left more is a table's commits (right for a job that overwrites; for one
   that appends, its rows twice); or the objects are the clean run's, and the contents of some differ from run to run: a
-  row lost or doubled in them would not be seen. **Survived**: the data is a clean run's; of two copies, one may give way.
+  row lost or doubled in them would not be seen. Not where the run after each kill sent a clean run's requests, got its
+  answers, and read nothing the killed one had left: it did all of it anew, and its data is a clean run's (46.2). **Survived**: the data is a clean run's; of two copies, one may give way.
 - **A table's files** (Delta, Iceberg, Lance) that no commit names are nobody's rows and are not counted: the format's
   own cleaning takes them. A commit more alone is *unclear*.
 - What is right for your program goes in [`[data]`](configuration.md#sondetoml): keys not to compare, to allow more

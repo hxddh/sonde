@@ -2,6 +2,52 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [46.2.0] - 2026-12-25
+
+Finds the code that gets data wrong, and proves it on the spot.
+
+### Added
+
+- **Seven findings** of code that gets data wrong, or moves too much of it, each with its fix: objects deleted before their
+  replacement is written (`obs.deletedfirst`), a marker or pointer written before its data (`obs.earlymarker`), an object read
+  in ranges while it is replaced (`obs.mixedread`), a prefix with no closing slash that takes other names' keys
+  (`obs.siblings`), a listing's first page taken for all of it (`obs.firstpage`), a HEAD for what a listing had said
+  (`obs.headlisted`), an object written whole each time it grows (`obs.growing`).
+- **The order a run published in** (*Time*; `show --by publish`): what it wrote, marked and deleted, and the stretches in which a
+  crash leaves less than there was, or a reader takes a part for the whole.
+- **What its objects went through** (*Time*; `show --by history`): each version of an object written more than once, and the
+  reads that saw it.
+- **`--trial=crash` tries the dangerous moments first**: a kill between a delete and its replacement, or between a marker and its
+  data, where the clean run shows one.
+- Accuracy on twenty more programs sonde had never seen ([figures](docs/accuracy.md#programs-it-had-never-seen)): 5 of 14
+  mistakes found, 2 of 6 right programs left alone, as they came out the first time.
+- For readers of the JSON (a minor adds these, by the [contract](docs/contract.md)): `why.publishing`, `why.history`; new values
+  of a finding's `kind` (the seven above) and of `show --by` (`publish`, `history`).
+
+### Changed
+
+- `crash` and `two-copies` say `unclear` less: what varies in order alone is compared in any order, what varies otherwise by its
+  size, and a run after a kill that read nothing the killed one left is held to have done all of it anew.
+- `check --init` never writes the first five of those findings as known: `check` fails until each is fixed.
+
+### Fixed
+
+- A pointer (`latest.json`) that one part of a program looks at and another writes was called read and written back, a lost
+  update waiting to happen.
+
+### 中文
+
+找出会让数据出错的写法，并当场证明。
+
+- 新增七类发现及其改法，针对会弄错数据、或搬运过多数据的写法：先删除、后写入替代内容（`obs.deletedfirst`）；标记或指针写在数据之前（`obs.earlymarker`）；对象在被替换的同时被分段读取（`obs.mixedread`）；前缀末尾缺少斜杠，把其他名字的键也算了进来（`obs.siblings`）；把列举的第一页当成全部（`obs.firstpage`）；列举已经给出的信息又用 HEAD 去问（`obs.headlisted`）；对象每增长一点就整个重写（`obs.growing`）。
+- 新增：它按什么顺序发布（「时间」页；`show --by publish`）：写入、标记和删除的先后，以及哪些时段崩溃会丢数据，或让读取者把一部分当成全部。
+- 新增：它的对象经历了什么（「时间」页；`show --by history`）：多次写入的对象的每个版本，以及哪些读取读到了它。
+- `--trial=crash` 先试危险的时刻：正常运行显示出删除与替代之间、标记与数据之间有空档时，先在那里终止程序。
+- `crash` 和 `two-copies` 更少回答「说不清」：只有顺序不同的内容按不计顺序比较，其他会变的内容比较大小；终止后重跑的那次如果没有读到上次留下的任何东西，就认定它全部重做了一遍。
+- `check --init` 从不把前五类发现记为已知：修好之前 `check` 一直不通过。
+- 修复：程序的一处查看指针（`latest.json`）、另一处写入它，曾被误说成「读后写回」、可能丢失更新。
+- 在另外二十个从未见过的程序上的准确率，按首次结果公布：14 个错误找到 5 个，6 个正确的程序有 2 个没有被误说。
+
 ## [46.1.0] - 2026-12-25
 
 What sonde tells you to change is safe to do, runs where you paste it, and misses less.

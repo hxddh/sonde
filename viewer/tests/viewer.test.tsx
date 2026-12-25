@@ -36,18 +36,25 @@ test("a shared page has the app's Time pane: its charts, titles and sentences", 
   await app.waitFor("id:latency-heat-chart");
 });
 
-test("a shared page narrows its operations as the app does: a kind, an answer, a latency, each from the Time pane", async () => {
+// The page on its Time pane, and the way to a chart there: by the strip that jumps to its group, then the little that is
+// left (scrolled from the top each time, passes over the whole board took 30 s, a test's whole time, on a slow macOS
+// runner)
+const onTime = async () => {
   const app = await open("../Demo.tsx", { width: 1280, height: 800 });
   await app.waitFor("id:viewer");
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
-  // to a chart by the strip that jumps to its group, then the little that is left (scrolled from the top each time, the
-  // three passes over the whole board took 10 s here and 30, the test's whole time, on a slow macOS runner)
   const chart = async (group: string, id: string) => {
     await app.press(`id:board-groups >> text:${group}`);
     for (let i = 0; i < 12 && !app.shows(id); i++) await app.scroll("id:time-pane", 300);
     await app.waitFor(id);
   };
+  return { app, chart };
+};
+
+// (two tests, not one: three charts in one took all of its 30 s on a loaded macOS runner, 2026-12-24)
+test("a shared page narrows its operations as the app does: a kind, from the Time pane", async () => {
+  const { app, chart } = await onTime();
   // a kind pressed in the table by kind: the operations that sent one (34.5's page showed every operation)
   await chart("Latency", "id:by-operation");
   await app.press("id:by-operation >> text:PutObject");
@@ -59,6 +66,10 @@ test("a shared page narrows its operations as the app does: a kind, an answer, a
   await chart("Latency", "id:by-operation");
   await app.press("id:by-operation >> text:PutObject");
   await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
+});
+
+test("a shared page narrows its operations by an answer and by a latency, each from the Time pane", async () => {
+  const { app, chart } = await onTime();
   // an answer pressed in the statuses
   await chart("Errors", "id:statuses");
   // (34.7) what S3 or HTTP calls an answer is its "Code", one row a status

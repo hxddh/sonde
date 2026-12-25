@@ -239,9 +239,10 @@ trial = { crash = "broke", two-copies = "broke" }
 [job-adds-on-a-condition-and-again]
 trial = { crash = "broke", two-copies = "broke" }
 
-# (all is well, and nobody can tell from what it left: its report is another each time)
+# (all is well, and its report is another each time: nobody can tell from what two copies left; run again after a kill
+# it asks what a clean run does and reads nothing of the killed one, so what it left is its own, 46.2)
 [job-writes-when-it-ran]
-trial = { crash = "unclear", two-copies = "unclear" }
+trial = { crash = "survived", two-copies = "unclear" }
 
 [job-holds-a-lock-for-ever]
 trial = { crash = "broke", two-copies = "survived" }

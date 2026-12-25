@@ -67,9 +67,9 @@ runs `sonde --version` in `debian:bookworm-slim`.
 | Actions › CI › Run workflow | the same, and what informs: every platform's tour and UI tests, `advisories`, `java` (Maven Central), `minio` | everything a release ships |
 | Nightly | as by hand; its decisive `build` is a pull request's, and the rest a release ships is built in `build-rest` (`build (nightly)`), which informs: a macOS runner GitHub cannot give is not a red | everything a release ships |
 
-The nightly is rerun once, by `ci-rerun.yml`, when its first attempt is red only because GitHub gave a macOS job
+The nightly and a push to `main` are rerun once, by `ci-rerun.yml`, when the first attempt is red only because GitHub gave a macOS job
 no runner (cancelled after about 30 minutes queued, "not acquired"): every job not green but `decisive` is such a
-job. A failure, a timeout, a job cancelled on its runner, or a second cancel keeps the night red; `decisive`'s rule
+job. A failure, a timeout, a job cancelled on its runner, or a second cancel keeps the run red; `decisive`'s rule
 is the same on every attempt. Both runs' summaries say it.
 
 The tour's pictures are a record, not a gate ([the tour](../../CONTRIBUTING.md#the-tour-and-its-pictures)); a red

@@ -12,15 +12,15 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 46.1.0, 163 programs.
+sonde 46.2.0, 177 programs.
 
 | | |
 |---|---|
-| Mistakes found | 46 of 46 (100%) |
-| Findings said that are so | 46 of 46 (100%) |
-| Right programs left alone | 59 of 59 (100%) |
+| Mistakes found | 55 of 55 (100%) |
+| Findings said that are so | 55 of 55 (100%) |
+| Right programs left alone | 65 of 65 (100%) |
 | Trials' verdicts right | 114 of 114 (100%) |
-| … and of all, `unclear`: it says it cannot tell | 9 of 114 (8%) |
+| … and of all, `unclear`: it says it cannot tell | 8 of 114 (7%) |
 | Mended by what sonde says, start to end | 8 of 8 (100%) |
 
 | Finding | Found | Missed | Said, and not so |
@@ -28,11 +28,17 @@ sonde 46.1.0, 163 programs.
 | `obs.connections` | 1 | 0 | 0 |
 | `obs.copied` | 2 | 0 | 0 |
 | `obs.crawl` | 1 | 0 | 0 |
+| `obs.deletedfirst` | 1 | 0 | 0 |
 | `obs.deletes` | 4 | 0 | 0 |
+| `obs.earlymarker` | 1 | 0 | 0 |
+| `obs.firstpage` | 1 | 0 | 0 |
+| `obs.growing` | 1 | 0 | 0 |
 | `obs.headget` | 4 | 0 | 0 |
+| `obs.headlisted` | 1 | 0 | 0 |
 | `obs.hot` | 7 | 0 | 0 |
 | `obs.listed` | 1 | 0 | 0 |
 | `obs.markers` | 3 | 0 | 0 |
+| `obs.mixedread` | 1 | 0 | 0 |
 | `obs.nearranges` | 1 | 0 | 0 |
 | `obs.orphans` | 1 | 0 | 0 |
 | `obs.pages` | 1 | 0 | 0 |
@@ -41,7 +47,8 @@ sonde 46.1.0, 163 programs.
 | `obs.rewritten` | 1 | 0 | 0 |
 | `obs.rmw` | 5 | 0 | 0 |
 | `obs.serial` | 2 | 0 | 0 |
-| `obs.small` | 6 | 0 | 0 |
+| `obs.siblings` | 1 | 0 | 0 |
+| `obs.small` | 8 | 0 | 0 |
 | `obs.smallreads` | 1 | 0 | 0 |
 | `obs.unfinished` | 1 | 0 | 0 |
 | `obs.unread` | 1 | 0 | 0 |
@@ -59,7 +66,7 @@ sonde 46.1.0, 163 programs.
 
 | Program in | Programs with findings to hold | Found | Missed | Said, and not so |
 |---|---|---|---|---|
-| Python | 57 | 28 | 0 | 0 |
+| Python | 71 | 37 | 0 | 0 |
 | JavaScript | 10 | 5 | 0 | 0 |
 | Go | 10 | 5 | 0 | 0 |
 | Java | 10 | 5 | 0 | 0 |
@@ -78,14 +85,14 @@ sonde 46.1.0, 163 programs.
 
 | Data tool's job | Took | Mended | Saved | Said to save | Between | At 25 ms, said | Took there |
 |---|---|---|---|---|---|---|---|
-| `polars-files` | 0.62 s | 0.47 s | 0.16 s | 0.15 s | 0.10 s to 0.29 s | 3.60 s | 4.06 s |
-| `pandas-files` | 0.89 s | 0.42 s | 0.47 s | 0.47 s | 0.31 s to 0.90 s | 8.80 s | 9.72 s |
-| `delta-commits` | 1.33 s | 0.46 s | 0.86 s | 0.87 s | 0.44 s to 1.48 s | 2.61 s to 13.58 s | 13.08 s |
-| `iceberg-commits` | 2.06 s | 1.05 s | 1.01 s | 0.90 s | 0.59 s to 1.62 s | 4.07 s to 15.55 s | 13.46 s |
-| `lance-versions` | 0.66 s | 0.41 s | 0.25 s | 0.25 s | 0.17 s to 0.45 s | 5.10 s | 5.61 s |
-| `s3fs-exists` | 1.02 s | 0.84 s | 0.18 s | 0.20 s | 0.13 s to 0.37 s | 4.97 s | 5.46 s |
-| `arrow-listed` | 0.59 s | 0.50 s | 0.08 s | 0.07 s | 0.05 s to 0.10 s | 4.04 s | 4.36 s |
-| `zarr-chunks` | 1.50 s | 0.74 s | 0.76 s | 0.71 s | 0.45 s to 1.22 s | 2.66 s to 11.79 s | 2.73 s |
+| `polars-files` | 0.64 s | 0.49 s | 0.15 s | 0.17 s | 0.11 s to 0.32 s | 3.62 s | 4.06 s |
+| `pandas-files` | 1.05 s | 0.49 s | 0.56 s | 0.64 s | 0.43 s to 1.07 s | 8.94 s | 9.69 s |
+| `delta-commits` | 1.53 s | 0.51 s | 1.01 s | 1.03 s | 0.52 s to 1.69 s | 2.71 s to 13.58 s | 13.08 s |
+| `iceberg-commits` | 2.30 s | 1.12 s | 1.18 s | 1.02 s | 0.69 s to 1.83 s | 4.28 s to 15.78 s | 13.54 s |
+| `lance-versions` | 0.74 s | 0.48 s | 0.26 s | 0.31 s | 0.21 s to 0.57 s | 5.17 s | 5.59 s |
+| `s3fs-exists` | 1.14 s | 0.96 s | 0.18 s | 0.11 s | 0.07 s to 0.19 s | 5.09 s | 5.55 s |
+| `arrow-listed` | 0.61 s | 0.55 s | 0.07 s | 0.05 s | 0.04 s to 0.08 s | 4.07 s | 4.42 s |
+| `zarr-chunks` | 1.68 s | 0.82 s | 0.86 s | 0.73 s | 0.45 s to 1.22 s | 2.69 s to 12.11 s | 2.83 s |
 
 | Asked of a program that knows | |
 |---|---|
@@ -161,8 +168,11 @@ know the rules are run once, and what sonde said that first time stays here, wha
 |---|---|---|---|
 | 46.0 (one a program, plain runs) | 12 | 7 of 11 | 1 of 1 |
 | 46.1 (`crash` and `two-copies` too; [the programs](../tools/accuracy/blind)) | 20 | 5 of 15 | 3 of 5 |
+| 46.2 (the same; its programs `q01`–`q20`) | 20 | 5 of 14 | 2 of 6 |
 
-46.1's twenty were asked to be hard: at least half, mistakes "a tool could easily miss". In full, against
+### 46.1's
+
+Its twenty were asked to be hard: at least half, mistakes "a tool could easily miss". In full, against
 [what is true of each](../tools/accuracy/blind/truth.json):
 
 | | |
@@ -174,7 +184,23 @@ know the rules are run once, and what sonde said that first time stays here, wha
 
 Mended since: p15's false word; s3fs's program was given asyncio code, which it has no use for; trials on the demo store
 refused a program the deletes of its own files, so p05, p08 and p18 could not be tried. Small files a program makes as its
-own input are said to be small, and are: not counted either way.
+own input are said to be small, and are: not counted either way. Since 46.2, p05, p08, p12, p13, p16, p19 and p20 are found:
+rules made with them in sight, so no measure of the next stranger's.
+
+### 46.2's
+
+Written the same way, after its rules were done, and recorded once before any was changed. Of the seven
+findings 46.2 added, three had a program here to find: one was found (q07), two were not (q17, q20).
+
+| | |
+|---|---|
+| Found | a day's total counted in the sum of its hours (q01, `crash` and `two-copies`); an upload never aborted (q03); a prefix with no closing slash (q07); an MD5 held to a multipart ETag, seen by its cost: the same files uploaded again (q08); a lease released that was another's (q11, `two-copies` and the ledger written back blind) |
+| Missed, its cost shown | an array's chunk read and written back for each step (q10) |
+| Missed | parts left of a longer build before (q04); s3fs's cached listing (q06); `STANDARD_IA` for small files deleted within seconds (q12); 160 GETs awaited one by one (q14); a cursor by key order that later keys sort before (q15); a pointer switched before its shards are up (q17); a copy onto itself that drops the content type (q18); logs deleted while the archive of them is an open upload (q20) |
+| Right, and spoken of | objects under random names, of which a killed run leaves some more (q05, q19, `degraded`); 38 ranges of one file, each held to its ETag (q09); a lazy scan's footers read twice (q16) |
+
+Mended since: a pointer (`current.json`, `latest.json`) written ahead of each version is found (q17); q20's kind is, where the
+logs are not the program's own of that run.
 
 ## What the figures say, and do not
 
