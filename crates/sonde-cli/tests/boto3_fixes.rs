@@ -367,6 +367,15 @@ fn a_transfers_parts_go_at_once_as_the_fix_says() {
     if !boto3() {
         return;
     }
+    // (an older boto3 does not say which requests are a transfer's; CI's
+    // record job runs this with the newest)
+    let says = "import boto3; assert [int(n) for n in boto3.__version__.split('.')[:2]] >= [1, 38]";
+    let says = Command::new("python3").args(["-c", says]).status().unwrap();
+    if !says.success() {
+        assert!(std::env::var_os("SONDE_BOTO3").is_none(), "an old boto3");
+        eprintln!("skipped: this boto3 does not say what its transfers send");
+        return;
+    }
     let made = "from boto3.s3.transfer import TransferConfig\npath, k = \"big.bin\", \"big\"\ndata = os.urandom(60 << 20)\nopen(path, \"wb\").write(data)\n";
     let bad = "s3.upload_file(path, b, k, Config=TransferConfig(multipart_threshold=5 << 20, multipart_chunksize=5 << 20, max_concurrency=1, use_threads=False))\n";
     let after = "assert s3.get_object(Bucket=b, Key=k)[\"Body\"].read() == data\n";

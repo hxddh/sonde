@@ -40,7 +40,7 @@ pub fn month(header: &RunHeader, seconds: f64, cost: f64, currency: &str) -> Opt
         if header.command.as_deref().is_some_and(|c| {
             c.starts_with("imported from ") || c.starts_with(crate::program::LOGS_OF)
         }) {
-            (seconds >= SHORTEST_SPAN).then(|| (MONTH_SECONDS / seconds, "log"))?
+            (seconds >= SHORTEST_SPAN).then_some((MONTH_SECONDS / seconds, "log"))?
         } else if header.is_recording() {
             (runs_per_month(header)?, "runs")
         } else {

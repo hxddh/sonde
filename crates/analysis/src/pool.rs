@@ -61,7 +61,7 @@ pub fn at_once(p: &Profile) -> Option<AtOnce> {
             let n = b.ok + b.miss + b.client + b.server;
             let span = (b.t_ms + p.bin_ms).min(end) - b.t_ms;
             (n > 0 && b.mean_in_flight > 0.0 && span > 0.0)
-                .then(|| (b.mean_in_flight, n as f64 * 1000.0 / span))
+                .then_some((b.mean_in_flight, n as f64 * 1000.0 / span))
         })
         .collect();
     let slices = points.len();

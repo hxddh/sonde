@@ -558,7 +558,7 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 - `obs.copied`, `obs.rewritten` go by the ETag, the store's own word for a content; where it says none, nothing is
   said. `obs.unread` is a lower bound: an object small enough to be in the sockets whole was sent, read or not.
 - A fix is in the program's own calls (46.1): asyncio for a program that awaits aiobotocore itself (no code where a
-  package does, as s3fs), boto3's `TransferConfig` for its transfers.
+  package does, as s3fs), boto3's `TransferConfig` for its transfers (boto3 1.38 on: an older one's requests do not say they are a transfer's).
 - `obs.connections`: not after 30 s idle (it may have closed); not of a run recorded before 34.6.0, nor an import.
 - `obs.pool` (38.0): of the run's timing alone, `nearThreshold` always: `check` fails no run for it. Its saving,
   `modelled`, is half the time the pool was full when more at once got more done (were the store to keep up with
