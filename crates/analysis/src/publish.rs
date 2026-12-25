@@ -213,7 +213,7 @@ pub fn deleted_first(records: &[Record], batches: &[(usize, Vec<Deleted>)]) -> V
             continue;
         }
         // what the program wrote next, until it deletes again
-        let Some(first) = writes.get(next).map(&sent) else {
+        let Some(first) = writes.get(next).map(sent) else {
             continue;
         };
         let again = gone.partition_point(|d| sent(&d.0) <= first);
