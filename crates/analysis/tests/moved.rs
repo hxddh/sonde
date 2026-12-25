@@ -316,3 +316,34 @@ fn parts_are_one_after_another_however_long_each_takes_to_hash() {
     assert!(found(&run("UploadPart"), "obs.serial").is_some());
     assert!(found(&run("GetObject"), "obs.serial").is_none());
 }
+
+/// Forty keys written, then read, the machine held up amid the writes: some
+/// are in a chain before, and the reads of those wait for none here. They
+/// go at once all the same: no rounds, as no key is read twice.
+#[test]
+fn reads_of_what_another_loop_wrote_are_no_rounds() {
+    let mut records: Vec<Record> = (0..80u64)
+        .map(|i| {
+            let op = if i < 40 { "PutObject" } else { "GetObject" };
+            let mut r = rec(i + 1, op, &format!("a/{}", i % 40), "", 9000);
+            let line = if i < 40 {
+                "job.py:4 main"
+            } else {
+                "job.py:6 main"
+            };
+            r.lists_mut().request_headers = vec![Header::new("x-sonde-caller", line)];
+            r
+        })
+        .collect();
+    for r in &mut records[15..] {
+        r.time += chrono::Duration::milliseconds(400);
+    }
+    let serial: Vec<Observation> = observations(&records, &episodes(&records))
+        .into_iter()
+        .filter(|o| o.phrases[0].key == "obs.serial")
+        .collect();
+    assert_eq!(serial.len(), 2, "the writes and the reads: {serial:?}");
+    for o in &serial {
+        assert!(o.phrases.iter().all(|p| p.key != "obs.serial.rounds"));
+    }
+}

@@ -753,6 +753,22 @@ impl<'a> Depends<'a> {
     }
 }
 
+/// Whether the requests of one loop, each with what it waits for, wait for
+/// others' requests alone: each waits at most for its own key, and no key
+/// is asked twice. They go at once then, after those others, whatever level
+/// each is at: reads of what a loop before them wrote, some of its writes
+/// in another chain, are no rounds (46.1).
+pub(crate) fn waits_on_others<'a>(of: impl Iterator<Item = (&'a Record, Wait)>) -> bool {
+    let mut asked: std::collections::HashSet<(&str, &str)> = Default::default();
+    of.into_iter().all(|(r, wait)| {
+        let own = matches!(wait, Wait::Nothing | Wait::Write | Wait::Read);
+        match (r.bucket.as_deref(), r.key.as_deref()) {
+            (Some(b), Some(k)) => own && asked.insert((b, k)),
+            _ => false,
+        }
+    })
+}
+
 /// What requests take sent at once, each level after the one before
 /// ([`Chain::levels`]): of each level, the waves of [`CHAIN_CONCURRENCY`],
 /// each as long as its longest. `of` is each request's level and time.

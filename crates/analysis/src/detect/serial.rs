@@ -26,7 +26,7 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
     // key asked again while not there, a poll; not a conditional write, which
     // waits for what it is conditional on. One that needs one before it
     // goes after that one, at once with the others that need it
-    use crate::profile::{CHAIN_CONCURRENCY, CHAIN_MIN, chains};
+    use crate::profile::{CHAIN_CONCURRENCY, CHAIN_MIN, Wait, chains, waits_on_others};
     let lat = |r: &Record| (r.latency_us().max(0) as f64) / 1000.0;
     // each loop, as it adds up (a million requests in loops are a million
     // of these figures, not of their records): the time of each request by
@@ -55,10 +55,11 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
     let mut loops: HashMap<(Option<String>, String), Loop> = HashMap::new();
     for c in chains(records) {
         let mut asked: HashSet<(&str, &str)> = Default::default();
-        let mut groups: HashMap<(Option<String>, String), Vec<(u32, u32)>> = HashMap::new();
-        for (&level, i) in c
+        let mut groups: HashMap<(Option<String>, String), Vec<(u32, u32, Wait)>> = HashMap::new();
+        for ((&level, &wait), i) in c
             .levels
             .iter()
+            .zip(&c.waits)
             .zip(&c.ids)
             .filter_map(|(l, id)| Some((l, by_id.place(id)?)))
         {
@@ -77,21 +78,28 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
             groups
                 .entry((sonde_proxy::callers::edit_place(r), shape(r)))
                 .or_default()
-                .push((level, i as u32));
+                .push((level, i as u32, wait));
         }
         for (key, mut kept) in groups {
+            // (levels others' requests alone made are none of its own)
+            let deepest = kept.iter().map(|k| k.0).max().unwrap_or(0);
+            if kept.iter().any(|k| k.0 != deepest)
+                && waits_on_others(kept.iter().map(|k| (&records[k.1 as usize], k.2)))
+            {
+                kept.iter_mut().for_each(|k| k.0 = deepest);
+            }
             // one alone at its level waits for the one before and has none
             // to go at once with (a manifest read after it was written)
             let mut at_level: HashMap<u32, usize> = Default::default();
-            for &(l, _) in &kept {
+            for &(l, ..) in &kept {
                 *at_level.entry(l).or_default() += 1;
             }
-            kept.retain(|&(l, _)| at_level[&l] > 1);
+            kept.retain(|&(l, ..)| at_level[&l] > 1);
             if kept.len() < ctx.at(CHAIN_MIN, 2) {
                 continue;
             }
             // (by its place: a million in one chain are 8 MB)
-            let kept = kept.iter().map(|&(l, i)| (l, &records[i as usize]));
+            let kept = kept.iter().map(|&(l, i, _)| (l, &records[i as usize]));
             let start = kept
                 .clone()
                 .map(|(_, r)| crate::profile::start_us(r))
