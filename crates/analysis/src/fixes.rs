@@ -13,6 +13,7 @@ use crate::episode::Observation;
 use crate::profile::Profile;
 
 pub(crate) mod asyncio;
+mod wrong;
 pub use asyncio::ASYNCIO;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -716,7 +717,7 @@ let size = s3.head_object().bucket(b).key(k).send().await?.content_length();
 let part = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")).send().await?.body.collect().await?.into_bytes();"##,
             ),
         ],
-        _ => Vec::new(),
+        _ => wrong::for_key(key),
     }
 }
 
@@ -2839,6 +2840,13 @@ fn kind_name(key: &str) -> &'static str {
         "obs.copied" => "objects copied through the program",
         "obs.rewritten" => "objects written again as they were",
         "obs.unread" => "objects asked for and not read",
+        "obs.deletedfirst" => "objects deleted before their replacement",
+        "obs.earlymarker" => "a marker before its data",
+        "obs.mixedread" => "an object read in two versions",
+        "obs.siblings" | "obs.siblings.read" => "a prefix without its slash",
+        "obs.firstpage" | "obs.firstpage.asked" => "a listing cut at its first page",
+        "obs.headlisted" => "a HEAD for each key listed",
+        "obs.growing" => "an object that grows, written whole each time",
         "obs.serial" => "requests one after another",
         "obs.connections" | "obs.connections.cli" => "a connection opened for each request",
         "obs.pool" | "obs.pool.untold" => "requests queued for the client's pool",

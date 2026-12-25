@@ -692,6 +692,10 @@ pub fn is_control_operation(op: &str) -> bool {
 /// body is not kept, and a replay compares listings by it.
 pub const KEYS_HEADER: &str = "x-sonde-keys";
 
+/// The response header of a listing the store cut short (`IsTruncated`): its
+/// next page is there for the asking.
+pub const MORE_HEADER: &str = "x-sonde-more";
+
 /// The request header of an `aws-chunked` upload: the payload each of its
 /// chunks held, in bytes (its first; the last may be shorter), or 0 for one
 /// chunk of all of it (a value for all such: records share their headers).
@@ -716,17 +720,31 @@ pub fn is_listing(op: &str) -> bool {
 #[derive(Debug, Default, Clone)]
 pub struct KeyCounter {
     pub keys: usize,
+    /// The store said it has more (`<IsTruncated>true`).
+    pub more: bool,
     tail: Vec<u8>,
 }
 
 impl KeyCounter {
     pub fn feed(&mut self, piece: &[u8]) {
         const TAG: &[u8] = b"<Key>";
+        const MORE: &[u8] = b"<IsTruncated>true<";
+        let before = self.tail.len();
         let mut seen = std::mem::take(&mut self.tail);
         seen.extend_from_slice(piece);
-        self.keys += seen.windows(TAG.len()).filter(|w| *w == TAG).count();
-        // (shorter than the tag: nothing counted is counted again)
-        self.tail = seen[seen.len().saturating_sub(TAG.len() - 1)..].to_vec();
+        // (a tag that ended in the piece before was counted there)
+        self.keys += (seen.windows(TAG.len()).enumerate())
+            .filter(|(at, w)| *w == TAG && at + TAG.len() > before)
+            .count();
+        self.more = self.more || seen.windows(MORE.len()).any(|w| w == MORE);
+        self.tail = seen[seen.len().saturating_sub(MORE.len() - 1)..].to_vec();
+    }
+
+    /// What a listing's record says of its answer: [`KEYS_HEADER`], and
+    /// [`MORE_HEADER`] when it was cut.
+    pub fn headers(&self) -> impl Iterator<Item = Header> {
+        std::iter::once(Header::new(KEYS_HEADER, self.keys.to_string()))
+            .chain(self.more.then(|| Header::new(MORE_HEADER, "true")))
     }
 }
 
@@ -926,6 +944,21 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listing_cut_short_says_so_wherever_its_pieces_break() {
+        let body = b"<R><IsTruncated>true</IsTruncated><Key>a</Key><Key>b</Key></R>";
+        for at in 0..body.len() {
+            let mut k = KeyCounter::default();
+            k.feed(&body[..at]);
+            k.feed(&body[at..]);
+            assert_eq!((k.keys, k.more), (2, true), "{at}");
+            assert_eq!(k.headers().count(), 2);
+        }
+        let mut whole = KeyCounter::default();
+        whole.feed(b"<R><IsTruncated>false</IsTruncated></R>");
+        assert!(!whole.more);
+    }
 
     #[test]
     fn keys_are_counted_across_pieces_once() {

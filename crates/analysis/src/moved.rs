@@ -5,8 +5,8 @@
 //!
 //! Proved by the ETag: two answers of one ETag are of one content (an
 //! object stored under a KMS key, whose ETag is no digest, is never
-//! matched, and an upload in parts says its ETag in a body no record
-//! holds). A run read lean has no ETags left: the reading marks what they
+//! matched; an upload in parts says its ETag in a body no record holds, and
+//! is told by its parts'). A run read lean has no ETags left: the reading marks what they
 //! proved ([`mark`]), and nothing else is held of them.
 
 use std::collections::{HashMap, HashSet};
@@ -21,6 +21,31 @@ use crate::profile::{end_us, start_us};
 const WAS_HEADER: &str = "x-sonde-was";
 /// … and of a read left before its end: how long its body was.
 const LENGTH_HEADER: &str = "x-sonde-length";
+
+/// … and of a HEAD that answered with metadata of the program's own
+/// (`x-amz-meta-*`), which no listing says.
+const META_HEADER: &str = "x-sonde-meta";
+
+/// Whether `name` is the program's own metadata of an object.
+pub(crate) fn is_meta(name: &str) -> bool {
+    const META: &str = "x-amz-meta-";
+    (name.get(..META.len())).is_some_and(|n| n.eq_ignore_ascii_case(META))
+}
+
+/// Whether a HEAD's answer had metadata of the program's own.
+pub(crate) fn says_meta(r: &Record) -> bool {
+    (r.response_headers().iter()).any(|h| h.name == META_HEADER || is_meta(&h.name))
+}
+
+/// Marks a HEAD whose answer had metadata of the program's own.
+pub(crate) fn mark_meta(r: &mut Record) {
+    if r.kind == "HeadObject" {
+        r.lists_mut()
+            .response_headers
+            .push(reqlog::Header::new(META_HEADER, "true"));
+        r.share_lists();
+    }
+}
 
 /// What a write wrote, where an answer before it had said the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,9 +77,59 @@ pub(crate) fn says_content(r: &Record) -> bool {
         && r.query().iter().all(|(k, _)| k != "versionId")
 }
 
+/// Whether a record's ETag is one of what a run reads or writes: of an
+/// object, or of a part of one ([`uploaded`]).
+pub(crate) fn says_tag(r: &Record) -> bool {
+    says_content(r) || (r.kind == "UploadPart" && ok(r))
+}
+
+/// The content of each upload in parts completed, by the place of its
+/// completion: a number made of its parts' own, in their order (its ETag is
+/// in a body no record holds). The same parts again are the same object.
+fn uploaded(records: &[Record], tag: impl Fn(usize) -> u64) -> HashMap<usize, u64> {
+    use std::hash::{Hash, Hasher};
+    let upload = |r: &Record| -> Option<u64> {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        crate::episode::query(r, "uploadId")?.hash(&mut h);
+        Some(h.finish())
+    };
+    let done: Vec<(usize, u64)> = (records.iter().enumerate())
+        .filter(|(_, r)| r.kind == "CompleteMultipartUpload" && ok(r))
+        .filter_map(|(i, r)| Some((i, upload(r)?)))
+        .collect();
+    if done.len() < 2 {
+        return HashMap::new();
+    }
+    let mut parts: HashMap<u64, std::collections::BTreeMap<u32, u64>> =
+        done.iter().map(|(_, u)| (*u, Default::default())).collect();
+    for (i, r) in records.iter().enumerate() {
+        if r.kind == "UploadPart"
+            && ok(r)
+            && let Some(of) = upload(r).and_then(|u| parts.get_mut(&u))
+            && let Some(n) = crate::episode::query(r, "partNumber").and_then(|n| n.parse().ok())
+        {
+            of.insert(n, tag(i));
+        }
+    }
+    done.into_iter()
+        .filter_map(|(i, u)| {
+            let of = &parts[&u];
+            // (a part copied from elsewhere, or one whose answer said no
+            // ETag: which content it is, is not known)
+            let whole = of.keys().copied().eq(1..=of.len() as u32);
+            if of.is_empty() || !whole || of.values().any(|t| *t == 0) {
+                return None;
+            }
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            of.hash(&mut h);
+            Some((i, h.finish().max(1)))
+        })
+        .collect()
+}
+
 fn tag_of(r: &Record) -> u64 {
     match response_header(r, "etag") {
-        Some(v) if says_content(r) => tag(v),
+        Some(v) if says_tag(r) => tag(v),
         _ => 0,
     }
 }
@@ -88,6 +163,13 @@ fn object(r: &Record) -> u64 {
 /// contents said twice alone: of a run that writes a million objects once,
 /// nothing.
 fn matched(records: &[Record], tag: impl Fn(usize) -> u64) -> Vec<(usize, Was)> {
+    let of_parts = uploaded(records, &tag);
+    let tag = |i: usize| match records[i].kind.as_str() {
+        "UploadPart" => 0,
+        "CompleteMultipartUpload" => of_parts.get(&i).copied().unwrap_or(0),
+        _ => tag(i),
+    };
+    let writes = |r: &Record| matches!(r.kind.as_str(), "PutObject" | "CompleteMultipartUpload");
     let mut sorted: Vec<u64> = (0..records.len()).map(&tag).filter(|t| *t != 0).collect();
     sorted.sort_unstable();
     let twice: HashSet<u64> = sorted
@@ -96,7 +178,7 @@ fn matched(records: &[Record], tag: impl Fn(usize) -> u64) -> Vec<(usize, Was)> 
         .map(|same| same[0])
         .collect();
     drop(sorted);
-    if !(0..records.len()).any(|i| records[i].kind == "PutObject" && twice.contains(&tag(i))) {
+    if !(0..records.len()).any(|i| writes(&records[i]) && twice.contains(&tag(i))) {
         return Vec::new();
     }
     let mut order: Vec<u32> = (0..records.len() as u32).collect();
@@ -115,7 +197,12 @@ fn matched(records: &[Record], tag: impl Fn(usize) -> u64) -> Vec<(usize, Was)> 
     for i in order {
         let (r, t) = (&records[i as usize], tag(i as usize));
         let write = !crate::profile::is_read(r);
-        if r.key.is_none() || (write && !ok(r)) {
+        // (an upload begun or on its way changes nothing yet)
+        let on_its_way = matches!(
+            r.kind.as_str(),
+            "CreateMultipartUpload" | "UploadPart" | "UploadPartCopy" | "AbortMultipartUpload"
+        );
+        if r.key.is_none() || on_its_way || (write && !ok(r)) {
             continue;
         }
         let key = object(r);
@@ -190,6 +277,9 @@ pub(crate) fn mark_of(records: &mut [Record]) {
         if let Some(n) = length_of(r) {
             mark_left(r, n);
         }
+        if says_meta(r) {
+            mark_meta(r);
+        }
     }
 }
 
@@ -199,7 +289,7 @@ pub fn writes(records: &[Record]) -> Vec<(usize, Was)> {
     let marked: Vec<(usize, Was)> = records
         .iter()
         .enumerate()
-        .filter(|(_, r)| r.kind == "PutObject")
+        .filter(|(_, r)| matches!(r.kind.as_str(), "PutObject" | "CompleteMultipartUpload"))
         .filter_map(|(i, r)| {
             let (how, id) = response_header(r, WAS_HEADER)?.split_once(' ')?;
             let id = id.parse().ok()?;

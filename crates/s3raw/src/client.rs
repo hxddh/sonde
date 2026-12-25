@@ -1167,10 +1167,7 @@ fn listed(record: &mut Record, body: &[u8]) {
     if reqlog::is_listing(&record.kind) && record.status.is_some_and(|s| s < 300) {
         let mut k = reqlog::KeyCounter::default();
         k.feed(body);
-        record
-            .lists_mut()
-            .response_headers
-            .push(Header::new(reqlog::KEYS_HEADER, k.keys.to_string()));
+        record.lists_mut().response_headers.extend(k.headers());
     }
 }
 

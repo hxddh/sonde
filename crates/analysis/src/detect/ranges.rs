@@ -4,7 +4,7 @@ use super::*;
 // program also reads by range, a storm of small objects, prefixes
 // listed one by one
 
-fn ok(r: &Record) -> bool {
+pub(super) fn ok(r: &Record) -> bool {
     r.status.is_some_and(|s| (200..300).contains(&s))
 }
 
@@ -399,7 +399,7 @@ fn asked(r: &Record) -> Option<Asked<'_>> {
 /// A ranged read's first and last byte, and its object's size when its
 /// answer said it: as its answer placed them, else as its `Range` named
 /// both (`bytes=a-b`; a suffix or an open end places nothing).
-fn absolute(r: &Record) -> Option<(u64, u64, Option<u64>)> {
+pub(super) fn absolute(r: &Record) -> Option<(u64, u64, Option<u64>)> {
     if let Some((a, b, size)) = crate::request::placed(r) {
         return Some((a, b, Some(size)));
     }

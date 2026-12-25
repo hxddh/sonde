@@ -1311,6 +1311,9 @@ impl RunFile {
                     if let Some(n) = crate::moved::length_of(&r) {
                         crate::moved::mark_left(&mut r, n);
                     }
+                    if crate::moved::says_meta(&r) {
+                        crate::moved::mark_meta(&mut r);
+                    }
                     lean(&mut r);
                     calls.contents.add(&mut self.records, &mut r, tag);
                     if let Some(h) = take_call(&mut r) {
@@ -1922,6 +1925,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
         // hashed from the line and the record holds none ([`take_call`])
         // (nor its ETag: what differs of it is marked, [`mark_contents`])
         let (mut call, mut tag, mut held, mut length) = (0, 0, 0, None);
+        let mut meta = false;
         let read = if keep.lean() {
             let lean = |n: &str| read_by_analysis(n) && !n.eq_ignore_ascii_case(CALL_HEADER);
             Record::from_line_seen(l, &lean, &mut |n, v| {
@@ -1932,6 +1936,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
                     tag = tag_of(v);
                     held = crate::moved::tag(v);
                 }
+                meta |= crate::moved::is_meta(n);
                 if n.eq_ignore_ascii_case("content-length") {
                     length = v.trim().parse().ok();
                 }
@@ -1945,13 +1950,13 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
                     lean_read(&mut r);
                     out.calls.push(call);
                     out.tags.push(if reads_content(&r) { tag } else { 0 });
-                    out.held.push(if crate::moved::says_content(&r) {
-                        held
-                    } else {
-                        0
-                    });
+                    out.held
+                        .push(if crate::moved::says_tag(&r) { held } else { 0 });
                     if let Some(n) = length {
                         crate::moved::mark_left(&mut r, n);
+                    }
+                    if meta {
+                        crate::moved::mark_meta(&mut r);
                     }
                 }
                 out.records.push(r)

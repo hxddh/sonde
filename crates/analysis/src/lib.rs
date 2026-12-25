@@ -34,6 +34,7 @@ pub mod pool;
 pub mod profile;
 pub mod program;
 pub mod project;
+pub mod publish;
 pub mod replay;
 pub mod report;
 pub mod request;

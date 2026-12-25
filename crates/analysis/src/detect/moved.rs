@@ -77,14 +77,35 @@ pub(super) fn written(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>
             );
         }
     }
-    let saved: Vec<u64> = same.iter().map(|(w, _)| w.id).collect();
-    if same.len() >= ctx.at(MANY, 1) && (ctx.any || ctx.worth(&saved)) {
+    // an upload in parts is all its requests, and its size its parts'
+    let uploads: HashMap<&str, usize> = same
+        .iter()
+        .enumerate()
+        .filter(|(_, (w, _))| w.kind == "CompleteMultipartUpload")
+        .filter_map(|(i, (w, _))| Some((query(w, "uploadId")?, i)))
+        .collect();
+    let mut saved: Vec<u64> = same.iter().map(|(w, _)| w.id).collect();
+    let mut bytes: u64 = (same.iter())
+        .filter(|(w, _)| w.kind == "PutObject")
+        .map(|(w, _)| w.request_bytes.get().unwrap_or(0))
+        .sum();
+    // (what is uploaded in parts is large: fewer of them are worth a word)
+    let large = same.iter().filter(|(w, _)| w.kind != "PutObject").count();
+    if !uploads.is_empty() {
+        for r in records {
+            if (r.kind == "UploadPart" || r.kind == "CreateMultipartUpload")
+                && query(r, "uploadId").is_some_and(|u| uploads.contains_key(u))
+            {
+                saved.push(r.id);
+                bytes += r.request_bytes.get().unwrap_or(0);
+            }
+        }
+        saved.sort_unstable();
+    }
+    let enough = same.len() >= ctx.at(MANY, 1) || large >= COPIES;
+    if enough && (ctx.any || ctx.worth(&saved) || large >= COPIES) {
         let n = same.len();
         let objects: BTreeSet<(&str, &str)> = same.iter().map(|(w, _)| place(w)).collect();
-        let bytes: u64 = same
-            .iter()
-            .map(|(w, _)| w.request_bytes.get().unwrap_or(0))
-            .sum();
         // (what a key held is said by a write before, or by a read of it:
         // that one stays, unless it is such a write itself)
         let gone: HashSet<u64> = saved.iter().copied().collect();
@@ -106,7 +127,7 @@ pub(super) fn written(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>
                 ),
                 ctx.of_records(&mut saved.iter().copied()),
             )
-            .weigh(n, n, ctx.total)
+            .weigh(saved.len(), saved.len(), ctx.total)
             .saving_of(saved)
             .keeping(kept)
             .across(objects.iter().map(|(b, _)| *b)),
@@ -150,5 +171,76 @@ pub(super) fn unread(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     )
     .across(left.iter().map(|(r, _)| place(r).0));
     o.impact = n;
+    out.push(o);
+}
+
+/// The fewest writes of one key that make it one that grows, how many times
+/// its first size the last is, and the fewest bytes sent again.
+const GROWS: usize = 8;
+const TIMES: u64 = 4;
+const AGAIN: u64 = 4 << 20;
+
+/// An object written whole again each time something is added to it
+/// (`obs.growing`): every byte it had goes up again.
+pub(super) fn growing(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
+    let puts = |r: &&Record| {
+        r.kind == "PutObject" && ranges::ok(r) && r.key.is_some() && !claims.table.contains(&r.id)
+    };
+    let mut times: HashMap<(&str, &str), u32> = HashMap::new();
+    for r in ctx.records.iter().filter(puts) {
+        *times.entry(place(r)).or_default() += 1;
+    }
+    let most = ctx.at(GROWS, 3) as u32;
+    times.retain(|_, n| *n >= most);
+    if times.is_empty() {
+        return;
+    }
+    let mut of_key: HashMap<(&str, &str), Vec<&Record>> = HashMap::new();
+    for r in ctx.records.iter().filter(puts) {
+        if times.contains_key(&place(r)) {
+            of_key.entry(place(r)).or_default().push(r);
+        }
+    }
+    let size = |r: &&Record| r.request_bytes.get().unwrap_or(0);
+    let mut found: Vec<(Vec<&Record>, u64)> = Vec::new();
+    for mut rs in of_key.into_values() {
+        rs.sort_by_key(|r| order_of(r));
+        let grew = rs.windows(2).filter(|w| size(&w[1]) > size(&w[0])).count();
+        let (first, last) = (size(&rs[0]), rs.last().map_or(0, size));
+        let again: u64 = rs.iter().map(size).sum::<u64>().saturating_sub(last);
+        if grew * 10 >= (rs.len() - 1) * 9
+            && last >= first.max(1) * TIMES
+            && (ctx.any || again >= AGAIN)
+        {
+            found.push((rs, again));
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    found.sort_by_key(|(rs, again)| (std::cmp::Reverse(*again), place(rs[0])));
+    let again: u64 = found.iter().map(|(_, a)| a).sum();
+    let mut ids: Vec<u64> = found
+        .iter()
+        .flat_map(|(rs, _)| rs.iter().map(|r| r.id))
+        .collect();
+    ids.sort_unstable();
+    let (rs, _) = &found[0];
+    let (b, k) = place(rs[0]);
+    let mut o = info(
+        p(
+            "obs.growing",
+            &[
+                ("key", format!("{b}/{k}")),
+                ("n", rs.len().to_string()),
+                ("last", human(rs.last().map_or(0, size))),
+                ("size", human(again)),
+            ],
+        ),
+        ctx.of_records(&mut ids.iter().copied()),
+    )
+    .weigh(ids.len(), 0, ctx.total)
+    .across(found.iter().map(|(rs, _)| place(rs[0]).0));
+    o.saves_bytes = again;
     out.push(o);
 }
