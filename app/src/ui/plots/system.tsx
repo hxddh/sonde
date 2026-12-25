@@ -385,7 +385,7 @@ export const layerTones = () => ({ type: "ordinal" as const, domain: ["busy", "o
 /** The four things a run's time goes to, as charts colour them everywhere (`SIDE_BY_SIDE.states`, in this order). */
 export const STATE_FAMILIES = ["around", "computing", "store", "waiting"] as const;
 export type StateFamily = (typeof STATE_FAMILIES)[number];
-const FAMILY: Record<RunState, StateFamily | null> = { starting: "around", loading: "around", ending: "around", computing: "computing", store: "store", threads: "waiting", sleeping: "waiting", children: "waiting", network: "waiting", waiting: "waiting", unknown: null };
+const FAMILY: Record<RunState, StateFamily | null> = { starting: "around", loading: "around", client: "computing", ending: "around", computing: "computing", store: "store", threads: "waiting", sleeping: "waiting", children: "waiting", network: "waiting", waiting: "waiting", unknown: null };
 /** The family a state is of, or the empty track (not known). */
 export const familyOf = (s: RunState | undefined): StateFamily | "track" => (s && FAMILY[s]) || "track";
 export const FAMILY_SWATCH: Record<StateFamily | "track", string> = { around: "bg-state-around", computing: "bg-chart-2", store: "bg-chart-1", waiting: "bg-chart-4", track: "bg-bar-track" };

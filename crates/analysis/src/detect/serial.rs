@@ -45,6 +45,9 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
         first: Option<((i64, u64), &'r Record)>,
         /// delete, read, write: what it asks
         ops: [bool; 3],
+        /// The rounds the longest of its chains needs: a key written
+        /// again waits for its write before.
+        rounds: usize,
     }
     // a HEAD `obs.headget` pairs with the GET after it goes with that
     // finding: no loop of HEADs to send at once beside it
@@ -102,6 +105,7 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
             for &(lv, r) in &kept {
                 levels.entry(lv).or_default().push(lat(r));
             }
+            l.rounds = l.rounds.max(levels.len());
             l.fast += levels
                 .values_mut()
                 .map(|ms| {
@@ -156,6 +160,7 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
                 *w += waiting;
                 *f += fast;
                 m.waiting += l.waiting;
+                m.rounds = m.rounds.max(l.rounds);
                 m.ran.append(&mut l.ran);
                 m.ids.append(&mut l.ids);
                 if let Some((at, r)) = l.first
@@ -214,6 +219,13 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
             p("obs.serial", &args),
             ctx.of_records(&mut ids.iter().copied()),
         );
+        if l.rounds > 1 {
+            o.phrases.push(p(
+                "obs.serial.rounds",
+                &[("rounds", l.rounds.to_string())],
+            ));
+            o.text = crate::phrase::en(&o.phrases);
+        }
         if saved * 4.0 < busy {
             o.level = "info";
         }

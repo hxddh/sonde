@@ -26,6 +26,7 @@ pub mod index;
 pub mod left;
 pub mod logs;
 pub mod month;
+pub mod moved;
 pub mod phrase;
 pub mod pointed;
 pub mod pool;

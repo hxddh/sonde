@@ -2355,6 +2355,9 @@ const OF_BUCKET: &[&str] = &[
     "obs.wholeread",
     "obs.smallreads",
     "obs.crawl",
+    "obs.copied",
+    "obs.rewritten",
+    "obs.unread",
 ];
 
 /// The argument of a finding's phrase that names its buckets when its
@@ -2764,6 +2767,10 @@ pub const FINDING_KINDS: &[&str] = &[
     "obs.deletes",
     "obs.rmw",
     "obs.polled",
+    "obs.pages",
+    "obs.copied",
+    "obs.rewritten",
+    "obs.unread",
     "obs.rename",
     "obs.markers",
     "obs.throttled",

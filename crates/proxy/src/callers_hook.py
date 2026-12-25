@@ -254,7 +254,10 @@ def _sonde_look(folder, own, place, path):
     CHILD = ("subprocess.py", "multiprocessing/")
     NET = ("http/", "urllib/", "socket.py", "ssl.py")
     # what the process does (docs/dev/run-format.md)
-    UNSAID, COMPUTING, LOADING, SLEEPING, THREADS, NETWORK, CHILDREN = range(7)
+    UNSAID, COMPUTING, LOADING, SLEEPING, THREADS, NETWORK, CHILDREN, CLIENT = range(8)
+    # what makes an S3 client: its service's model read, its classes built
+    MAKERS = ("boto3/__init__.py", "boto3/session.py", "botocore/session.py", "aiobotocore/session.py")
+    MAKES = ("client", "resource", "create_client", "_create_client", "_setup_loader", "_setup_default_session")
     main = get_ident()
     kinds, sleeps = {}, {}
 
@@ -269,7 +272,9 @@ def _sonde_look(folder, own, place, path):
             if own(f):
                 k = (0, None, UNSAID)
             elif "site-packages/" in p or "dist-packages/" in p:
-                k = (1, p.rpartition("-packages/")[2].partition("/")[0].partition(".")[0], UNSAID)
+                rest = p.rpartition("-packages/")[2]
+                does = CLIENT if rest in MAKERS and code.co_name in MAKES else UNSAID
+                k = (1, rest.partition("/")[0].partition(".")[0], does)
             elif p.startswith("<frozen importlib"):
                 k = (4, None, LOADING)
             else:
@@ -318,8 +323,9 @@ def _sonde_look(folder, own, place, path):
                 if k == 0:
                     break
                 # (loading a module is that whatever its code calls; a
-                # pool's wait for a thread is one for its processes)
-                if is_ == LOADING or (is_ > doing and doing != LOADING):
+                # pool's wait for a thread is one for its processes; so
+                # is making a client: the outer of the two)
+                if is_ in (LOADING, CLIENT) or (is_ > doing and doing != LOADING):
                     doing = is_
                 # a package's call that waits for its own thread is its call
                 if first is None or k == 1 or (k == 2 and first != 1):
@@ -405,7 +411,7 @@ def _sonde_look(folder, own, place, path):
                     busy, cpu, since = (c - cpu) * 2 >= a - since > 0, c, a
                 # (it held its interpreter, and could not be looked at: at
                 # the line it was)
-                if busy and last and last[2] not in (COMPUTING, LOADING) and t - before > 50000:
+                if busy and last and last[2] not in (COMPUTING, LOADING, CLIENT) and t - before > 50000:
                     last = last[:2] + (COMPUTING,)
                     span(before, t, last)
                 before = t
@@ -415,7 +421,7 @@ def _sonde_look(folder, own, place, path):
                 seen = (
                     -1 if at is None else index(at),
                     -1 if not calls else -2 if len(calls) > 1 else index(next(iter(calls.values()))),
-                    COMPUTING if busy and does != LOADING else does,
+                    COMPUTING if busy and does not in (LOADING, CLIENT) else does,
                 )
                 if seen == last and spans:
                     spans[-1][1] = t

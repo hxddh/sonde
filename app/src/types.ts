@@ -1331,7 +1331,7 @@ export interface RunTimeline {
 }
 
 /** What a run's time went to, by name (`WholeTime.states`). */
-export type RunState = "starting" | "loading" | "computing" | "store" | "threads" | "sleeping" | "children" | "network" | "waiting" | "ending" | "unknown";
+export type RunState = "starting" | "loading" | "client" | "computing" | "store" | "threads" | "sleeping" | "children" | "network" | "waiting" | "ending" | "unknown";
 
 /** The whole of a run, from its start to its exit, and what each part went to. */
 export interface WholeTime {

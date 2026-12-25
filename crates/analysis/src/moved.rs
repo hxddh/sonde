@@ -1,0 +1,299 @@
+//! What became of the bytes a run moved, where the store's own answers
+//! prove it: a write of what the key held already, a write of what was just
+//! read from another key (the store could have copied it), an answer the
+//! program left before its end.
+//!
+//! Proved by the ETag: two answers of one ETag are of one content (an
+//! object stored under a KMS key, whose ETag is no digest, is never
+//! matched, and an upload in parts says its ETag in a body no record
+//! holds). A run read lean has no ETags left: the reading marks what they
+//! proved ([`mark`]), and nothing else is held of them.
+
+use std::collections::{HashMap, HashSet};
+
+use reqlog::Record;
+
+use crate::episode::response_header;
+use crate::profile::{end_us, start_us};
+
+/// The mark of a write a lean reading leaves: `same 12` or `copy 12`, the
+/// request that wrote or read the same content before. Never in a run's file.
+const WAS_HEADER: &str = "x-sonde-was";
+/// … and of a read left before its end: how long its body was.
+const LENGTH_HEADER: &str = "x-sonde-length";
+
+/// What a write wrote, where an answer before it had said the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Was {
+    /// What the key held already, by the answer to this request.
+    Same(u64),
+    /// What this request had read whole from another key.
+    Copy(u64),
+}
+
+fn ok(r: &Record) -> bool {
+    r.status.is_some_and(|s| (200..300).contains(&s)) && !r.is_error()
+}
+
+/// An ETag as a number (never 0: none said).
+pub(crate) fn tag(etag: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    etag.trim().trim_matches('"').hash(&mut h);
+    h.finish().max(1)
+}
+
+/// Whether an answer's ETag says what the key holds from then on.
+pub(crate) fn says_content(r: &Record) -> bool {
+    r.key.is_some()
+        && ok(r)
+        && (matches!(r.kind.as_str(), "GetObject" | "HeadObject")
+            || (r.kind == "PutObject" && r.request_bytes.get() != Some(0)))
+        && r.query().iter().all(|(k, _)| k != "versionId")
+}
+
+fn tag_of(r: &Record) -> u64 {
+    match response_header(r, "etag") {
+        Some(v) if says_content(r) => tag(v),
+        _ => 0,
+    }
+}
+
+/// How long the body of a read was that the program left before its end:
+/// `length` as the answer said it. None of one read to its end, cut by the
+/// store or by a trial.
+pub(crate) fn left(r: &Record, length: u64) -> Option<u64> {
+    let read = r.response_bytes.get()?;
+    (r.kind == "GetObject" && ok(r) && r.rare().injected.is_none() && read < length)
+        .then_some(length)
+}
+
+/// [`left`], of a record as it was read.
+pub fn left_of(r: &Record) -> Option<u64> {
+    if let Some(v) = response_header(r, LENGTH_HEADER) {
+        return v.parse().ok();
+    }
+    left(r, response_header(r, "content-length")?.parse().ok()?)
+}
+
+fn object(r: &Record) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (r.bucket.as_deref(), r.key.as_deref()).hash(&mut h);
+    h.finish()
+}
+
+/// Each write of a content an answer before it said, by its place in
+/// `records` (in any order); `tags` are their [`tag`]s. What is held is of
+/// contents said twice alone: of a run that writes a million objects once,
+/// nothing.
+fn matched(records: &[Record], tags: &[u64]) -> Vec<(usize, Was)> {
+    let mut sorted: Vec<u64> = tags.iter().copied().filter(|t| *t != 0).collect();
+    sorted.sort_unstable();
+    let twice: HashSet<u64> = sorted
+        .chunk_by(|a, b| a == b)
+        .filter(|same| same.len() > 1)
+        .map(|same| same[0])
+        .collect();
+    drop(sorted);
+    if !(0..records.len()).any(|i| records[i].kind == "PutObject" && twice.contains(&tags[i])) {
+        return Vec::new();
+    }
+    let mut order: Vec<u32> = (0..records.len() as u32).collect();
+    let when = |i: &u32| {
+        let r = &records[*i as usize];
+        (start_us(r), r.id)
+    };
+    if !order.is_sorted_by_key(when) {
+        order.sort_unstable_by_key(when);
+    }
+    // what each key holds, and where each content was last read whole:
+    // both by answers in before the write was sent
+    let mut holds: HashMap<u64, (u64, u64, i64)> = HashMap::new();
+    let mut read: HashMap<u64, (u64, u64, i64)> = HashMap::new();
+    let mut out = Vec::new();
+    for i in order {
+        let (r, t) = (&records[i as usize], tags[i as usize]);
+        let write = !crate::profile::is_read(r);
+        if r.key.is_none() || (write && !ok(r)) {
+            continue;
+        }
+        let key = object(r);
+        if !twice.contains(&t) {
+            if write {
+                holds.remove(&key);
+            }
+            continue;
+        }
+        let (sent, ended) = (start_us(r), end_us(r));
+        if write {
+            let same = holds.get(&key).filter(|h| h.0 == t && h.2 <= sent);
+            let copy = read.get(&t).filter(|h| h.0 != key && h.2 <= sent);
+            match (same, copy) {
+                (Some(h), _) => out.push((i as usize, Was::Same(h.1))),
+                (None, Some(h)) => out.push((i as usize, Was::Copy(h.1))),
+                _ => {}
+            }
+        } else if r.kind == "GetObject"
+            && crate::episode::header(r, "range").is_none()
+            && crate::episode::query(r, "partNumber").is_none()
+            && left_of(r).is_none()
+        {
+            read.insert(t, (key, r.id, ended));
+        }
+        holds.insert(key, (t, r.id, ended));
+    }
+    out
+}
+
+/// Marks each write of `records` that wrote what an answer before had said:
+/// for a reading that lets the ETags go. `tags`: each record's [`tag`], in
+/// blocks (0: none).
+pub(crate) fn mark(records: &mut [Record], tags: &[Vec<u64>]) {
+    let tags: Vec<u64> = tags.concat();
+    for (i, was) in matched(records, &tags) {
+        let v = match was {
+            Was::Same(id) => format!("same {id}"),
+            Was::Copy(id) => format!("copy {id}"),
+        };
+        let r = &mut records[i];
+        r.lists_mut()
+            .response_headers
+            .push(reqlog::Header::new(WAS_HEADER, v));
+    }
+}
+
+/// Marks a read left before its end, of `length`.
+pub(crate) fn mark_left(r: &mut Record, length: u64) {
+    if let Some(n) = left(r, length) {
+        r.lists_mut()
+            .response_headers
+            .push(reqlog::Header::new(LENGTH_HEADER, n.to_string()));
+    }
+}
+
+/// [`mark`] and [`mark_left`] of a run read whole, before its ETags go.
+pub(crate) fn mark_of(records: &mut [Record]) {
+    let tags: Vec<u64> = records.iter().map(tag_of).collect();
+    mark(records, &[tags]);
+    for r in records {
+        let length = response_header(r, "content-length").and_then(|v| v.parse().ok());
+        if let Some(n) = length {
+            mark_left(r, n);
+        }
+    }
+}
+
+/// Each write of a content an answer before it said, by its place in
+/// `records`: as a lean reading marked it, or by the ETags there are.
+pub fn writes(records: &[Record]) -> Vec<(usize, Was)> {
+    let marked: Vec<(usize, Was)> = records
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind == "PutObject")
+        .filter_map(|(i, r)| {
+            let (how, id) = response_header(r, WAS_HEADER)?.split_once(' ')?;
+            let id = id.parse().ok()?;
+            Some((
+                i,
+                match how {
+                    "same" => Was::Same(id),
+                    _ => Was::Copy(id),
+                },
+            ))
+        })
+        .collect();
+    if !marked.is_empty() {
+        return marked;
+    }
+    let tags: Vec<u64> = records.iter().map(tag_of).collect();
+    matched(records, &tags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(id: u64, kind: &str, key: &str, etag: &str) -> Record {
+        let mut r = Record {
+            id,
+            kind: kind.into(),
+            method: if kind == "GetObject" { "GET" } else { "PUT" }.into(),
+            bucket: Some("b".into()),
+            key: Some(key.into()),
+            status: Some(200),
+            latency_ms: 5.0,
+            time: chrono::DateTime::from_timestamp_millis(1_700_000_000_000 + id as i64 * 10)
+                .unwrap(),
+            request_bytes: Some(10).into(),
+            response_bytes: Some(10).into(),
+            ..Default::default()
+        };
+        r.lists_mut().response_headers = vec![
+            reqlog::Header::new("ETag", etag),
+            reqlog::Header::new("Content-Length", "10"),
+        ];
+        r
+    }
+
+    fn both(rs: &[Record]) -> Vec<(usize, Was)> {
+        let whole = writes(rs);
+        // (marked by a reading that lets the ETags go: the same)
+        let mut lean = rs.to_vec();
+        mark_of(&mut lean);
+        for r in &mut lean {
+            crate::run::lean(r);
+            assert!(response_header(r, "etag").is_none());
+        }
+        assert_eq!(writes(&lean), whole);
+        whole
+    }
+
+    #[test]
+    fn a_write_of_what_another_key_answered_is_a_copy() {
+        let rs = [
+            rec(1, "GetObject", "in/a", "\"x\""),
+            rec(2, "PutObject", "out/a", "\"x\""),
+            rec(3, "GetObject", "in/b", "\"y\""),
+            // (changed on its way: no copy)
+            rec(4, "PutObject", "out/b", "\"z\""),
+        ];
+        assert_eq!(both(&rs), [(1, Was::Copy(1))]);
+    }
+
+    #[test]
+    fn a_key_written_again_the_same_is_said_until_something_else_is_written() {
+        let rs = [
+            rec(1, "PutObject", "s", "\"x\""),
+            rec(2, "PutObject", "s", "\"x\""),
+            rec(3, "PutObject", "s", "\"y\""),
+            rec(4, "PutObject", "s", "\"x\""),
+            // read, and written back as it was
+            rec(5, "GetObject", "s", "\"x\""),
+            rec(6, "PutObject", "s", "\"x\""),
+        ];
+        assert_eq!(both(&rs), [(1, Was::Same(1)), (5, Was::Same(5))]);
+    }
+
+    #[test]
+    fn a_write_sent_before_the_read_was_answered_is_no_copy_of_it() {
+        let mut rs = [
+            rec(1, "GetObject", "in/a", "\"x\""),
+            rec(2, "PutObject", "out/a", "\"x\""),
+        ];
+        rs[0].latency_ms = 50.0;
+        assert_eq!(both(&rs), []);
+    }
+
+    #[test]
+    fn an_answer_left_before_its_end_says_how_long_it_was() {
+        let mut r = rec(1, "GetObject", "a", "\"x\"");
+        assert_eq!(left_of(&r), None);
+        r.response_bytes = Some(4).into();
+        assert_eq!(left_of(&r), Some(10));
+        let mut lean = [r];
+        mark_of(&mut lean);
+        crate::run::lean(&mut lean[0]);
+        assert_eq!(left_of(&lean[0]), Some(10));
+    }
+}

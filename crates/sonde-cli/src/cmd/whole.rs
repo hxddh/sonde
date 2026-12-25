@@ -21,6 +21,7 @@ fn mark(s: State) -> (char, &'static str) {
     match s {
         State::Starting => ('^', "90"),
         State::Loading => ('l', "36"),
+        State::Client => ('c', "34"),
         State::Computing => ('#', "34"),
         State::Store => ('=', "33"),
         State::Threads => ('t', "35"),

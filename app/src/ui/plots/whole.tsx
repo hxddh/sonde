@@ -311,7 +311,7 @@ export function StepByStep(props: { steps: RunStep[] }) {
     </If>
   );
 }
-const STATES: RunState[] = ["starting", "loading", "computing", "store", "threads", "sleeping", "children", "network", "waiting", "ending", "unknown"];
+const STATES: RunState[] = ["starting", "loading", "client", "computing", "store", "threads", "sleeping", "children", "network", "waiting", "ending", "unknown"];
 const toneOfStep = (s: RunStep) => (s.on !== undefined ? "store" : familyOf(STATES.find((x) => x === s.kind)));
 
 /** The families of state drawn, named. */

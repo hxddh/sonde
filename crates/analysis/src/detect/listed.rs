@@ -244,3 +244,77 @@ pub(super) fn crawl(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
         );
     }
 }
+
+/// The keys S3 gives in a page unless asked for fewer.
+const PAGE: u64 = 1000;
+
+/// A listing gone through in pages smaller than S3 gives (`obs.pages`): a
+/// `MaxKeys` or a page size of the program's. One that stopped at its first
+/// page asked for no more than it wanted.
+pub(super) fn pages(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
+    type Asks<'a> = (&'a str, &'a str, u64);
+    let mut lists: HashMap<Asks, Vec<&Record>> = HashMap::new();
+    for r in ctx.records.iter().filter(|r| {
+        r.kind.starts_with("ListObject") && !r.is_error() && !claims.table.contains(&r.id)
+    }) {
+        let Some(keys) = query(r, "max-keys").and_then(|v| v.parse::<u64>().ok()) else {
+            continue;
+        };
+        if (1..PAGE).contains(&keys) {
+            let asks = (
+                r.bucket.as_deref().unwrap_or(""),
+                query(r, "prefix").unwrap_or(""),
+                keys,
+            );
+            lists.entry(asks).or_default().push(r);
+        }
+    }
+    let mut found: Vec<(Asks, usize, Vec<u64>, Vec<u64>)> = Vec::new();
+    for (asks, mut rs) in lists {
+        rs.sort_by_key(|r| order_of(r));
+        let (later, first): (Vec<&Record>, Vec<&Record>) =
+            rs.iter().copied().partition(|r| later_page(r));
+        // each time gone through, its pages at S3's own size
+        let times = first.len().max(1);
+        let each = (rs.len().div_ceil(times)) as u64;
+        let need = (each * asks.2).div_ceil(PAGE).max(1) as usize * times;
+        let saves = later.len().min(rs.len().saturating_sub(need));
+        let saved: Vec<u64> = later[later.len() - saves..].iter().map(|r| r.id).collect();
+        let enough = match ctx.any {
+            true => !saved.is_empty(),
+            false => saved.len() >= 10 && ctx.worth(&saved),
+        };
+        if enough {
+            let gone: HashSet<u64> = saved.iter().copied().collect();
+            let kept = rs.iter().map(|r| r.id).filter(|id| !gone.contains(id));
+            found.push((asks, need, kept.collect(), saved));
+        }
+    }
+    found.sort_by(|a, b| b.3.len().cmp(&a.3.len()).then(a.0.cmp(&b.0)));
+    // (a prefix gone through at two sizes is one finding, the larger)
+    let mut said: HashSet<(&str, &str)> = HashSet::new();
+    found.retain(|(asks, ..)| said.insert((asks.0, asks.1)));
+    for ((b, prefix, keys), need, kept, saved) in found.into_iter().take(ctx.most()) {
+        let n = kept.len() + saved.len();
+        let mut ids: Vec<u64> = kept.iter().chain(&saved).copied().collect();
+        ids.sort_unstable();
+        out.push(
+            info(
+                p(
+                    "obs.pages",
+                    &[
+                        ("prefix", format!("{b}/{prefix}")),
+                        ("n", n.to_string()),
+                        ("keys", keys.to_string()),
+                        ("ks", plural(keys as usize)),
+                        ("need", need.to_string()),
+                    ],
+                ),
+                ctx.of_records(&mut ids.into_iter()),
+            )
+            .weigh(n, saved.len(), ctx.total)
+            .saving_of(saved)
+            .keeping(kept),
+        );
+    }
+}

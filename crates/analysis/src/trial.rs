@@ -2694,10 +2694,28 @@ fn fixes_for(advice: &Said) -> Vec<crate::fixes::Fix> {
         .and_then(|m| m.parse().ok())
         .unwrap_or(5);
     let code = |lang: &str| -> Option<std::borrow::Cow<'static, str>> {
+        use crate::fixes::ASYNCIO;
+        use crate::fixes::asyncio::client as aio_client;
         use std::borrow::Cow::{Borrowed, Owned};
         Some(match (advice.key.as_str(), lang) {
             // botocore signs again by the machine's clock: no retry helps it
-            ("trial.advice.skew", "python") => return None,
+            ("trial.advice.skew", "python" | ASYNCIO) => return None,
+            // (its client opened with the setting, the program on it)
+            ("trial.advice.retries" | "trial.advice.retry", ASYNCIO) => {
+                Owned(aio_client("retries={\"mode\": \"standard\"}"))
+            }
+            ("trial.advice.attempts", ASYNCIO) => Owned(aio_client(&format!(
+                "retries={{\"mode\": \"standard\", \"total_max_attempts\": {more}}}"
+            ))),
+            ("trial.advice.quota", ASYNCIO) => {
+                Owned(aio_client("retries={\"mode\": \"adaptive\"}"))
+            }
+            ("trial.advice.timeout", ASYNCIO) => Owned(aio_client(
+                "connect_timeout=2, read_timeout=2, retries={\"mode\": \"standard\"}",
+            )),
+            ("trial.advice.cut", ASYNCIO) => Borrowed(
+                "from aiohttp import ClientPayloadError\nfrom botocore.exceptions import IncompleteReadError, ResponseStreamingError\nfor attempt in range(5):\n    obj = await s3.get_object(Bucket=b, Key=k)\n    try:\n        body = await obj[\"Body\"].read()\n        break\n    except (ClientPayloadError, IncompleteReadError, ResponseStreamingError):  # cut short: read it again\n        pass\nelse:\n    raise IOError(f\"{k}: cut short 5 times\")",
+            ),
             ("trial.advice.retries" | "trial.advice.retry", "python") => Owned(format!(
                 "from botocore.config import Config\ns3 = {}",
                 crate::fixes::retries_on("python")?
@@ -2758,10 +2776,17 @@ fn fixes_for(advice: &Said) -> Vec<crate::fixes::Fix> {
             _ => return None,
         })
     };
-    ["python", "js", "go", "java", crate::fixes::RUST_AWS]
+    [
+        "python",
+        crate::fixes::ASYNCIO,
+        "js",
+        "go",
+        "java",
+        crate::fixes::RUST_AWS,
+    ]
         .into_iter()
         .map(|lang| {
-            let comment = if lang == "python" { "#" } else { "//" };
+            let comment = if lang.starts_with("python") { "#" } else { "//" };
             let text = match code(lang) {
                 Some(c) => format!("{comment} {said}\n{c}"),
                 None => format!("{comment} {said}"),

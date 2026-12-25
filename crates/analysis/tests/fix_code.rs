@@ -180,7 +180,7 @@ fn closed(code: &str) -> String {
 /// strings passed over as its language writes them.
 fn unbalanced(sdk: &str, code: &str) -> Option<String> {
     // (a setting's comments are a shell's)
-    let python = matches!(sdk, "python" | "config");
+    let python = matches!(sdk, "python" | "python-asyncio" | "config");
     let rust = matches!(sdk, "rust" | "rust-aws");
     let c: Vec<char> = code.chars().collect();
     let mut open: Vec<(char, usize)> = Vec::new();
@@ -259,6 +259,9 @@ fn the_catalogue_holds_every_fix_and_names_each_once() {
         "obs.smallreads[media]/python",
         "obs.serial[PART]/rust",
         "obs.serial[LIST]/rust-aws",
+        "obs.serial[PUT,rounds]/python-asyncio",
+        "obs.serial[PART,transfer]/python",
+        "obs.copied/rust",
         "obs.deletes/rust-aws",
         "obs.rename/config",
         "trial.advice.cut/python",
@@ -267,10 +270,19 @@ fn the_catalogue_holds_every_fix_and_names_each_once() {
         assert!(ids.contains(id), "{id} is not in {ids:#?}");
     }
     for s in &all {
-        let known = ["python", "java", "go", "js", "rust", "rust-aws", "config"];
+        let known = [
+            "python",
+            "python-asyncio",
+            "java",
+            "go",
+            "js",
+            "rust",
+            "rust-aws",
+            "config",
+        ];
         assert!(known.contains(&s.fix.sdk), "{}", s.id);
         // its first line a comment that says the change
-        let comment = if matches!(s.fix.sdk, "python" | "config") {
+        let comment = if matches!(s.fix.sdk, "python" | "python-asyncio" | "config") {
             "# "
         } else {
             "// "
@@ -306,8 +318,10 @@ fn the_catalogue_holds_every_fix_and_names_each_once() {
         ] {
             for rewritten in [false, true] {
                 let rs: Vec<&reqlog::Record> = rs.iter().collect();
-                for f in sonde_analysis::fixes::for_finding(key, &rs, rewritten) {
-                    assert!(codes.contains(f.code.as_ref()), "{key}: {}", f.code);
+                for rounds in [false, true] {
+                    for f in sonde_analysis::fixes::for_finding(key, &rs, rewritten, rounds) {
+                        assert!(codes.contains(f.code.as_ref()), "{key}: {}", f.code);
+                    }
                 }
             }
         }
@@ -373,7 +387,7 @@ fn every_python_fix_parses() {
     if !have("python3", "--version") {
         return skipped("Python's parser", "no python3");
     }
-    let all: Vec<(String, String)> = of(&["python"])
+    let all: Vec<(String, String)> = of(&["python", "python-asyncio"])
         .into_iter()
         .map(|s| (s.id, s.fix.code.into_owned()))
         .collect();
@@ -395,7 +409,9 @@ bad = 0
 fixes = json.load(sys.stdin)
 for name, code in fixes:
     try:
-        compile(ast.parse(code), name, "exec")
+        awaits = "asyncio" in name
+        tree = compile(code, name, "exec", ast.PyCF_ONLY_AST | (ast.PyCF_ALLOW_TOP_LEVEL_AWAIT if awaits else 0))
+        compile(tree, name, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT if awaits else 0)
     except SyntaxError as e:
         bad += 1
         print(f"{name}: line {e.lineno}: {e.msg}\n{code}", file=sys.stderr)
@@ -519,10 +535,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"hash/crc32"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -544,6 +562,8 @@ var (
 	_ = context.Background
 	_ = fmt.Sprintf
 	_ = crc32.ChecksumIEEE
+	_ = sha256.Sum256
+	_ = url.PathEscape
 	_ = io.ReadAll
 	_ = http.DefaultClient
 	_ = strings.HasPrefix
@@ -567,6 +587,8 @@ var (
 	b, k, key, prefix, name, uploadID, batchID    string
 	keys, prefixes                                []string
 	bodies, files                                 map[string][]byte
+	rounds                                        [][]string
+	written                                       []map[string][]byte
 	chunks, batch                                 [][]byte
 	start, end                                    int64
 	deadline                                      int
@@ -628,6 +650,8 @@ const JAVA_NAMES: &str = r#"
     long deadline;
     List<String> keys, prefixes;
     Map<String, byte[]> bodies;
+    List<List<String>> rounds;
+    List<Map<String, byte[]>> written;
     List<byte[]> chunks;
     List<Object> batch;
     Object files;
@@ -863,7 +887,7 @@ fn every_java_fix_compiles_against_the_sdk() {
 const TS_NAMES: &str = r#"
 import { createHash } from "node:crypto";
 import {
-  CompleteMultipartUploadCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand,
+  CompleteMultipartUploadCommand, CopyObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand,
   PutObjectCommand, S3Client, UploadPartCommand, paginateListObjectsV2, waitUntilObjectExists,
 } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
@@ -875,6 +899,7 @@ declare const s3: S3Client;
 declare const b: string, k: string, key: string, p: string, prefix: string, name: string;
 declare const batchId: string, uploadId: string, start: number, end: number, deadline: number;
 declare const keys: string[], prefixes: string[], batch: unknown[], files: unknown;
+declare const rounds: string[][], written: Record<string, Uint8Array>[];
 declare const bodies: Record<string, Uint8Array>, chunks: Uint8Array[];
 declare const params: { Bucket: string; Key: string; Body: Uint8Array };
 declare function changed(read: string): string;
@@ -946,7 +971,7 @@ const RUST_AWS_USES: &str = r#"
 "#;
 
 /// What a fix for the AWS SDK for Rust names and does not declare.
-const RUST_AWS_NAMES: &str = "s3: &Client, b: &str, k: &str, key: &str, p: &str, prefix: &str, name: &str, upload_id: &str, batch_id: &str, keys: Vec<String>, prefixes: Vec<String>, bodies: &HashMap<String, Bytes>, chunks: Vec<Bytes>, batch: Vec<String>, start: u64, end: u64, deadline: u64";
+const RUST_AWS_NAMES: &str = "s3: &Client, b: &str, k: &str, key: &str, p: &str, prefix: &str, name: &str, upload_id: &str, batch_id: &str, keys: Vec<String>, prefixes: Vec<String>, bodies: &HashMap<String, Bytes>, rounds: Vec<Vec<String>>, written: Vec<HashMap<String, Bytes>>, chunks: Vec<Bytes>, batch: Vec<String>, start: u64, end: u64, deadline: u64";
 
 const RUST_STORE_USES: &str = r#"
     use super::*;
@@ -955,7 +980,7 @@ const RUST_STORE_USES: &str = r#"
 "#;
 
 /// What a fix for object_store names and does not declare.
-const RUST_STORE_NAMES: &str = "store: Arc<dyn ObjectStore>, path: Path, prefix: Path, paths: Vec<Path>, payloads: &HashMap<Path, Bytes>, chunks: Vec<Bytes>";
+const RUST_STORE_NAMES: &str = "store: Arc<dyn ObjectStore>, path: Path, prefix: Path, paths: Vec<Path>, payloads: &HashMap<Path, Bytes>, rounds: Vec<Vec<Path>>, written: Vec<HashMap<Path, Bytes>>, from: Path, to: Path, chunks: Vec<Bytes>";
 
 #[test]
 fn every_rust_fix_compiles_against_its_crate() {
@@ -1015,6 +1040,8 @@ fn every_rust_fix_compiles_against_its_crate() {
 const PY_BOTO3: &str = r#"
 import io, json, os, sys, tempfile
 import boto3
+# (libraries with a client of their own, which nothing here answers)
+sys.modules["pyarrow"] = sys.modules["deltalake"] = None
 from botocore.awsrequest import AWSResponse
 
 ANSWERS = {
@@ -1022,6 +1049,7 @@ ANSWERS = {
     "DeleteObjects": b"<DeleteResult></DeleteResult>",
     "CompleteMultipartUpload": b"<CompleteMultipartUploadResult><ETag>&quot;e&quot;</ETag></CompleteMultipartUploadResult>",
     "CreateMultipartUpload": b"<InitiateMultipartUploadResult><UploadId>u</UploadId></InitiateMultipartUploadResult>",
+    "CopyObject": b"<CopyObjectResult><ETag>&quot;e&quot;</ETag></CopyObjectResult>",
     "GetObject": b'{"a": 1}\n{"a": 2}\n',
 }
 
@@ -1063,7 +1091,8 @@ for name, code in fixes:
         "boto3": boto3, "s3": client("s3"), "b": "demo", "k": "k", "key": "k", "p": "p/", "prefix": "p/",
         "name": "n", "keys": ["a", "b"], "prefixes": ["p/", "q/"], "batch": [{"a": 1}], "batch_id": "1",
         "bodies": {"a": b"x", "b": b"y"}, "chunks": [b"1", b"2", b"3"], "upload_id": "u", "files": [("f", tmp.name)],
-        "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9, "deadline": 5, "uri": "s3://demo/t",
+        "rounds": [["a", "b"], ["a", "b"]], "written": [{"a": tmp.name, "b": tmp.name}] if "transfer" in name else [{"a": b"x"}, {"a": b"y"}],
+        "paths": {"a": tmp.name, "b": tmp.name}, "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9, "deadline": 5, "uri": "s3://demo/t",
     }
     try:
         exec(compile(code, name, "exec"), scope)
@@ -1210,6 +1239,145 @@ fn boto3_reads_kept_are_read_once_and_again_after_the_programs_own_write() {
             }
         }
     }
+}
+
+/// The asyncio fixes run on a client of the test's own that awaits as
+/// aiobotocore's does (the real one, on the demo store: the CLI's
+/// `boto3_fixes`): the requests each sends, how many at once, and what the
+/// store holds after.
+const PY_ASYNC: &str = r#"
+import ast, asyncio, inspect, json, os, sys, tempfile, types
+class Body:
+    def __init__(self, data): self.data = data
+    async def read(self): return self.data
+class S3:
+    def __init__(self, **objects):
+        self.objects = {k: v for k, v in objects.items()}
+        self.sent, self.flying, self.most, self.writing = [], 0, 0, set()
+    async def asked(self, op, key):
+        self.sent.append(op)
+        self.flying += 1
+        self.most = max(self.most, self.flying)
+        await asyncio.sleep(0.001)
+        self.flying -= 1
+    async def get_object(self, Bucket, Key, Range=None):
+        await self.asked("GET", Key)
+        data = self.objects.get(Key, b'{"a": 1}\n{"a": 2}\n')
+        return {"Body": Body(data), "ETag": '"e"', "ContentLength": len(data)}
+    async def head_object(self, Bucket, Key):
+        await self.asked("HEAD", Key)
+        return {"ETag": '"e"', "ContentLength": 9}
+    async def put_object(self, Bucket, Key, Body, IfMatch=None):
+        assert Key not in self.writing, f"{Key} written twice at once"
+        self.writing.add(Key)
+        await self.asked("PUT", Key)
+        self.writing.discard(Key)
+        self.objects[Key] = Body
+    async def copy_object(self, CopySource, Bucket, Key): await self.asked("COPY", Key)
+    async def delete_object(self, Bucket, Key): await self.asked("DELETE", Key)
+    async def delete_objects(self, Bucket, Delete):
+        await self.asked("DELETES", None)
+        return {}
+    async def upload_part(self, Bucket, Key, UploadId, PartNumber, Body):
+        await self.asked("PART", Key)
+        return {"ETag": Body.decode()}
+    async def complete_multipart_upload(self, Bucket, Key, UploadId, MultipartUpload):
+        assert MultipartUpload["Parts"] == [{"PartNumber": n + 1, "ETag": str(n)} for n in range(12)], MultipartUpload
+        self.sent.append("COMPLETE")
+    def get_paginator(self, name):
+        s3 = self
+        class Pages:
+            async def paginate(self, Bucket, Prefix):
+                await s3.asked("LIST", Prefix)
+                yield {"Contents": [{"Key": Prefix + "a"}]}
+        return Pages()
+    async def __aenter__(self): return self
+    async def __aexit__(self, *_): pass
+
+config, session = types.ModuleType("aiobotocore.config"), types.ModuleType("aiobotocore.session")
+config.AioConfig = lambda **kw: kw
+session.get_session = lambda: types.SimpleNamespace(create_client=lambda name, config=None: S3())
+exceptions = types.ModuleType("botocore.exceptions")
+for name in ("ClientError", "IncompleteReadError", "ResponseStreamingError"):
+    setattr(exceptions, name, type(name, (Exception,), {}))
+aiohttp = types.ModuleType("aiohttp")
+aiohttp.ClientPayloadError = type("ClientPayloadError", (Exception,), {})
+sys.modules.update({"aiobotocore": types.ModuleType("aiobotocore"), "aiobotocore.config": config, "aiobotocore.session": session,
+                    "botocore": types.ModuleType("botocore"), "botocore.exceptions": exceptions, "aiohttp": aiohttp})
+
+tmp = tempfile.NamedTemporaryFile(delete=False)
+tmp.write(b"x" * 100)
+tmp.close()
+async def work(s3): await s3.head_object("demo", "k")
+
+async def run(name, code):
+    s3 = S3(k=b'["p/a"]', **{"p/_manifest.json": b'["p/a"]'})
+    keys = [f"k{i}" for i in range(20)]
+    scope = {
+        "s3": s3, "b": "demo", "k": "k", "key": "to", "p": "p/", "prefix": "p/", "keys": keys, "prefixes": keys,
+        "batch": [{"a": 1}], "batch_id": "1", "bodies": {k: b"x" for k in keys}, "rounds": [keys, keys, keys],
+        "written": [{k: str(i).encode() for k in keys} for i in range(3)], "chunks": [str(n).encode() for n in range(12)],
+        "upload_id": "u", "files": [("f", tmp.name)], "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9,
+        "deadline": 5, "work": work,
+    }
+    if ".tar" in code and "get_object" in code:
+        import io, tarfile
+        made = io.BytesIO()
+        tarfile.open(fileobj=made, mode="w").close()
+        s3.objects["p/1.tar"] = made.getvalue()
+    done = eval(compile(code, name, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT), scope)
+    if inspect.isawaitable(done):
+        await done
+    if "obs.serial" in name:
+        assert s3.most == 8, f"{s3.most} at once"
+        assert len(s3.sent) == (13 if "PART" in name else 60 if "rounds" in name else 20), s3.sent
+        if "PUT,rounds" in name:
+            assert {s3.objects[k] for k in keys} == {b"2"}, s3.objects
+    for f, args in (("read", ("k",)), ("read_range", ("k", 0, 9)), ("head", ("k",))):
+        if f in scope:
+            assert await scope[f](*args) == await scope[f](*args)
+            assert len(s3.sent) == 1, s3.sent
+            if "write" in scope:
+                await scope["write"]("k", b"new")
+                if f != "head":
+                    assert await scope[f](*args) == b"new"
+                else:
+                    await scope[f](*args)
+                assert len(s3.sent) == 3, s3.sent
+    if name.startswith("obs.rewritten"):
+        for body in (b"1", b"1", b"2", b"2", b"1"):
+            await scope["write"]("k", body)
+        assert s3.sent == ["PUT"] * 3 and s3.objects["k"] == b"1", s3.sent
+
+bad = 0
+fixes = json.load(sys.stdin)
+for name, code in fixes:
+    try:
+        asyncio.run(run(name, code))
+    except Exception as e:
+        bad += 1
+        print(f"{name}: {type(e).__name__}: {e}\n{code}", file=sys.stderr)
+os.unlink(tmp.name)
+print("ran", len(fixes) - bad, "of", len(fixes), "asyncio fixes")
+sys.exit(1 if bad else 0)
+"#;
+
+#[test]
+fn every_asyncio_fix_runs_on_a_client_that_awaits() {
+    if !have("python3", "--version") {
+        return skipped("asyncio fixes run", "no python3");
+    }
+    let all: Vec<(String, String)> = of(&["python-asyncio"])
+        .into_iter()
+        .map(|s| (s.id, s.fix.code.into_owned()))
+        .collect();
+    assert!(all.len() > 30, "{}", all.len());
+    let r = fed(
+        Command::new("python3").args(["-I", "-c", PY_ASYNC]),
+        &serde_json::to_string(&all).unwrap(),
+    );
+    assert!(r.ok, "{}", r.said);
+    say(r.said.lines().last().unwrap_or(""));
 }
 
 #[test]
