@@ -1154,7 +1154,7 @@ test("the Time pane says what became of the bytes, and what could go at once and
   // the bytes read only to be written back elsewhere, from their folder to where they went
   await reach(app, "id:data");
   await reach(app, "id:data-flow");
-  expect(said("copied")).toBe(true);
+  expect(said("read and written elsewhere as it was")).toBe(true);
   expect(said("in/ ·") && said("out/ ·")).toBe(true);
   expect(app.texts().filter((x) => x.includes("%{"))).toEqual([]);
 }, 120000);
