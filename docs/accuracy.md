@@ -169,6 +169,11 @@ know the rules are run once, and what sonde said that first time stays here, wha
 | 46.0 (one a program, plain runs) | 12 | 7 of 11 | 1 of 1 |
 | 46.1 (`crash` and `two-copies` too; [the programs](../tools/accuracy/blind)) | 20 | 5 of 15 | 3 of 5 |
 | 46.2 (the same; its programs `q01`–`q20`) | 20 | 5 of 14 | 2 of 6 |
+| 47.0 (the same; its programs `r01`–`r20`) | 20 | 4 of 13 | 4 of 7 |
+| … each request taking 30 ms, and `late-object` too | the same 20 | 4 of 13 | 2 of 7 |
+
+Fewer right programs are spoken of than before 47.0; no more of the mistakes are found. sonde sees about one in three of what a
+stranger gets wrong, and says so of the kinds it knows: silence is not a clean bill.
 
 ### 46.1's
 
@@ -201,6 +206,20 @@ findings 46.2 added, three had a program here to find: one was found (q07), two 
 
 Mended since: a pointer (`current.json`, `latest.json`) written ahead of each version is found (q17); q20's kind is, where the
 logs are not the program's own of that run.
+
+### 47.0's
+
+Written the same way, by one who had the forty before in sight and was asked for other kinds of mistake.
+
+| | |
+|---|---|
+| Found | photos renamed through the program (r04); a table of routes read again for every ticket (r13); a file read in ranges as it is replaced (r15); a result asked for a hundred times before it is there (r16) |
+| Missed | outputs named to the second, one over another (r01); a refused read taken for "none yet", and the ledger begun anew (r03); a name order that is no number order (r06); uploads whose failures nobody looks at (r07); HEAD, then a PUT with no condition (r09); a client for every request (r10); a cursor by the time a round ended, not began (r12); a delete's `Errors` unread (r18); an order moved to `done/` before its invoice is made (r20) |
+| Right, and spoken of | objects under random names, of which a killed run leaves some more (r02, r05, r17: `degraded`); small files of a log shipped as it is written (r17) |
+| … and at 30 ms with `late-object` | called broken: two that leave alone what is there already (r08, r14; r02 too), for a trial on the demo store began on what the run before it had left; one that saw a number missing and stopped (r17) |
+
+Mended since, so no measure of the next stranger's: every trial on the demo store starts where the clean run did; a program that
+stops on data not there yet is `degraded`; what a killed run leaves is held against what a whole run adds each time.
 
 ## What the figures say, and do not
 

@@ -169,6 +169,22 @@ async fn program(what: &str) -> i32 {
                     done.push_str(&me);
                     fine &= write("state".into(), done.clone()).await;
                 }
+                // named by chance alone: every run adds four
+                "adds" => {
+                    let id = format!("{:032x}", rand_u128());
+                    fine &= write(format!("out/{id}"), me).await;
+                }
+                // named by chance, and said done after: run again, it adds
+                // none but for the one it had not said
+                "again" => {
+                    if done.contains(&me) {
+                        continue;
+                    }
+                    let id = format!("{:032x}", rand_u128());
+                    fine &= write(format!("out/{id}"), me.clone()).await;
+                    done.push_str(&me);
+                    fine &= write("state".into(), done.clone()).await;
+                }
                 // said done before it is
                 "marks" => {
                     if !text(&format!("mark/{i}")).await.is_empty() {
@@ -385,7 +401,8 @@ async fn program(what: &str) -> i32 {
         // writes three objects, then lists twice and reads what is new to
         // it: `goes-on` lists from the last key it saw, `remembers` lists
         // all of it and leaves out what it has read
-        "goes-on" | "remembers" => {
+        // or, `strict`, will not go on with fewer than it wrote
+        "goes-on" | "remembers" | "strict" => {
             for k in ["in/1", "in/2", "in/3"] {
                 if !ok(app.send_raw(put(k, "rows")).await) {
                     return 1;
@@ -410,6 +427,9 @@ async fn program(what: &str) -> i32 {
                     .filter_map(|k| k.split("</Key>").next())
                     .map(str::to_string)
                     .collect();
+                if what == "strict" && listed.len() < 3 {
+                    return 3;
+                }
                 for k in listed {
                     if !read.contains(&k) {
                         if !ok(app.send_raw(get(&k)).await) {
@@ -417,6 +437,26 @@ async fn program(what: &str) -> i32 {
                         }
                         read.push(k);
                     }
+                }
+            }
+            0
+        }
+        // writes what is not there yet (`E2E_BUCKET`)
+        "once" => {
+            let bucket = env("E2E_BUCKET");
+            for k in ["once/1", "once/2"] {
+                let head = S3Request::new("HeadObject", http::Method::HEAD)
+                    .bucket(&bucket)
+                    .key(k);
+                if ok(app.send(head).await) {
+                    continue;
+                }
+                let it = S3Request::new("PutObject", http::Method::PUT)
+                    .bucket(&bucket)
+                    .key(k)
+                    .body(Body::from("rows".to_string()));
+                if !ok(app.send(it).await) {
+                    return 1;
                 }
             }
             0
@@ -1944,7 +1984,11 @@ async fn a_listing_that_does_not_show_a_write_yet_is_listed_again_or_broke() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_object_that_comes_late_is_passed_by_a_program_that_goes_on_from_the_last_key() {
     let b = Bench::new().await;
-    for (what, code, standing) in [("goes-on", 1, "broke"), ("remembers", 0, "survived")] {
+    for (what, code, standing) in [
+        ("goes-on", 1, "broke"),
+        ("remembers", 0, "survived"),
+        ("strict", 0, "degraded"),
+    ] {
         let file = format!("{what}.sonde");
         let args = ["run", "--policy", "allow", "--trial=late-object", "-o"];
         let o = b.run(Some(what), &[&args[..], &[&file]].concat()).await;
@@ -2931,6 +2975,35 @@ async fn an_upload_under_lost_answers_survives_on_the_demo_store_as_on_s3() {
     assert!(!o.stderr.contains("refused"), "{}", o.stderr);
 }
 
+/// Every trial on the demo store starts from where the clean run did: a
+/// program that leaves what is there already writes it all again (47.0).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_skips_what_is_there_is_tried_on_the_store_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = tokio::process::Command::new(env!("CARGO_BIN_EXE_sonde"));
+    c.current_dir(dir.path())
+        .env("SONDE_CONFIG_DIR", dir.path().join("config"))
+        .env("SONDE_DATA_DIR", dir.path().join("data"))
+        .env("SONDE_E2E", "once")
+        .env("E2E_BUCKET", "demo")
+        .stdin(Stdio::null())
+        .args([
+            "run",
+            "--demo",
+            "--trial=slowdown,error",
+            "-o",
+            "once.sonde",
+        ])
+        .arg("--")
+        .args(the_program_command());
+    let o = out(c.output().await.unwrap());
+    assert_eq!(o.code, Some(0), "{}", o.stderr);
+    for t in trials(&dir.path().join("once.sonde")) {
+        assert_eq!(t["standing"], "survived", "{t:#}");
+        assert!(t["faults"].as_u64() > Some(0), "{t:#}");
+    }
+}
+
 /// Keys the store holds under `data`.
 fn keys(b: &Bench) -> Vec<String> {
     let s = b.store.state.lock();
@@ -2954,11 +3027,13 @@ async fn a_programs_data_after_a_crash_and_of_two_copies_is_held_against_its_cle
         let t = trials(&b.path("r.sonde"));
         (b, o, t)
     };
-    let (safe, counts, marks, stops) = tokio::join!(
+    let (safe, counts, marks, stops, adds, again) = tokio::join!(
         run("data-safe"),
         run("data-counts"),
         run("data-marks"),
         run("data-stops"),
+        run("data-adds"),
+        run("data-again"),
     );
     // written again as it was: the same data, but for one object that is
     // another each time, which a lost row would not be told by (44.0); run
@@ -3044,6 +3119,24 @@ async fn a_programs_data_after_a_crash_and_of_two_copies_is_held_against_its_cle
     assert_eq!(crash["standing"], "degraded", "{crash}");
     assert_eq!(crash["data"]["wrong"][0]["exit"], 3, "{crash}");
     assert!(o.stderr.contains("degraded under"), "{}", o.stderr);
+
+    // every run adds its own: whether more of them is wrong is not told by
+    // what is left; where a whole run adds none, a killed one's are (47.0)
+    let (b, o, t) = adds;
+    assert_eq!(o.code, Some(0), "{}", o.stderr);
+    for s in ["crash", "two-copies"] {
+        let t = trial(&t, s);
+        assert_eq!(t["standing"], "unclear", "{t}");
+        assert_eq!(
+            t["finding"]["advice"]["key"], "trial.advice.data.own",
+            "{t}"
+        );
+    }
+    let left = keys(&b);
+    assert!(!left.iter().any(|k| k.contains("twice")), "{left:?}");
+    let (_, _, t) = again;
+    let crash = trial(&t, "crash");
+    assert_eq!(crash["standing"], "degraded", "{crash}");
 }
 
 /// What the trials of the data wrote goes however they end: a clean run

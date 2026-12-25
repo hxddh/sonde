@@ -1915,6 +1915,16 @@ pub fn judge(
             )]
         }));
     }
+    // an object came late and the program said it is not all there, by
+    // its exit: what else it left undone is that it stopped, and nothing
+    // was passed over (47.0)
+    if comes_late && stale > 0 && clean_exit == 0 && exit != 0 {
+        standing = Standing::Degraded;
+        why = vec![vec![Said::new(
+            "trial.why.lateStopped",
+            &[("exit", exit.to_string())],
+        )]];
+    }
     // the recording policy refused what the clean run did not ask for: the
     // policy's doing, not the fault's, whatever followed
     let by_policy = |rs: &[Record]| {

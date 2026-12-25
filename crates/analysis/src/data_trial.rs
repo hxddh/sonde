@@ -626,7 +626,7 @@ async fn tried<H: Host>(
     let names: Vec<String> = ["clean-1", "clean-2", "clean-3", COPIES]
         .iter()
         .map(|n| runs.name(n))
-        .chain([runs.name(&format!("{COPIES}-late"))])
+        .chain([runs.name(&format!("{COPIES}-late")), runs.name(TWICE)])
         .chain((1..=points.len()).map(|i| runs.name(&format!("{CRASH}-{i}"))))
         .chain([crate::trial_plan::CLEAN.to_string()])
         .collect();
@@ -790,6 +790,29 @@ async fn tried<H: Host>(
             }
         }
     }
+    // more objects than a clean run leaves are held against two whole runs,
+    // one after the other: where each names its objects anew, that is what
+    // the program does, killed or not
+    let left = (tries.iter().map(|t| &t.left)).chain(both.iter().map(|b| &b.left));
+    if (left.filter_map(|s| base.against(s))).any(|w| w.may_be_its_own()) {
+        let place = runs.name(TWICE);
+        runs.host.restore();
+        let (mut records, mut well) = (Vec::new(), true);
+        for i in 1..=2 {
+            let (ran, more) = runs
+                .one(&quiet, &format!("{TWICE}-{i}"), &place, None)
+                .await?;
+            if ran.cut {
+                return stopped(CRASH);
+            }
+            let _ = std::fs::remove_file(&ran.file);
+            well &= ran.code == 0 && !ran.over;
+            records.extend(more);
+        }
+        if let (true, Some(state)) = (well, runs.left(&place, &records, Some(&base)).await) {
+            base.twice(&state);
+        }
+    }
     let figures = |tried: usize, writes: usize, wrong: Vec<Wrong>, alone: bool| Data {
         tried,
         writes,
@@ -870,6 +893,9 @@ async fn tried<H: Host>(
     }
     Ok(Tried::Judged(wrong_places))
 }
+
+/// Where two whole runs go one after the other.
+const TWICE: &str = "clean-twice";
 
 enum Control {
     Ran(State),

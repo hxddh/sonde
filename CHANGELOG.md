@@ -23,6 +23,8 @@ Fewer false words, and what comes late is seen. The last with an Intel macOS bui
   what had to wait for that, and how many could have gone at once.
 - **An answer that did not reach the program is said.** Where the program hangs or is stopped and an answer had not gone out to
   it, sonde says so, rather than that the program was waiting on its own code.
+- Accuracy on twenty more programs sonde had never seen ([figures](docs/accuracy.md#programs-it-had-never-seen)): 4 of 13
+  mistakes found, 4 of 7 right programs left alone, as they came out the first time.
 - For readers of the JSON: `why.origins`; new values of a finding's `kind` (the five above), of a limit's `why` (`unheard`), of
   `show --by` (`origin`), of a scenario's name (`late-object`).
 
@@ -31,6 +33,8 @@ Fewer false words, and what comes late is seen. The last with an Intel macOS bui
 - `obs.small` is not said of objects that packing would not serve: with metadata of the program's own, a page's files, deleted
   again by the run, or read by a name another object gave.
 - `check` fails on `obs.latekeys`, `obs.leftover` and `obs.metalost` until each is fixed: `--init` never writes them as known.
+- `crash` and `two-copies` no longer hold it against a program that each run names its objects anew (two whole runs, one after
+  the other, say whether it does): more of them is `unclear`, with what to look at, not `degraded`.
 - The demo store keeps the headers an object is served with (`Cache-Control`, `Content-Encoding`, `Expires`…).
 - `install.sh` in a shell under Rosetta installs the Apple silicon build.
 
@@ -38,6 +42,8 @@ Fewer false words, and what comes late is seen. The last with an Intel macOS bui
 
 - A pointer (`latest.json`) its one publisher reads for what it published last was called a lost update waiting to happen.
 - A Parquet file's footer read twice by one scan, and a download split in parts sent at once, were called ranges read again.
+- **A trial on the demo store began on what the clean run had left**, so a program that leaves alone what is there already was
+  said to be broken: every trial, from the command line and in the app, starts where the clean run did.
 - A key named in a manifest was taken for one the program had, once eight other objects had been read.
 
 ### 中文
@@ -49,12 +55,15 @@ Fewer false words, and what comes late is seen. The last with an Intel macOS bui
 - 新增五类发现及其改法：排在续读位置之前、始终没被读取的对象（`obs.latekeys`）；上一次更长的写入留下的分片，与新分片一起被读取（`obs.leftover`）；复制时丢掉了内容类型或元数据（`obs.metalost`）；小对象或很快删除的对象放进了按更大、更久计费的存储类别（`obs.coldsmall`）；一个对象每改一小块就整个读出再写回（`obs.piecemeal`）。
 - 新增：它的键从哪里来（「时间」页；`show --by origin`）：每一类请求、每个文件夹的键由谁给出，哪些必须等，哪些本可以同时发出。
 - 新增：没送到程序的应答会说出来。程序卡住或被终止时，如果有应答还没发到它那里，sonde 会直说，而不再说成程序在等自己的代码。
+- 在另外二十个从未见过的程序上的准确率，按首次结果公布：13 个错误找到 4 个，7 个正确的程序有 4 个没有被误说。
 - 打包并无帮助的小对象不再触发 `obs.small`：带有自定义元数据的、网页文件、本次运行又删除的，以及按另一个对象给出的名字读取的。
 - `obs.latekeys`、`obs.leftover`、`obs.metalost` 修好之前 `check` 一直不通过：`--init` 从不把它们记为已知。
+- `crash` 和 `two-copies` 不再因为「每次运行都用新名字写对象」而怪罪程序：先后完整跑两遍，就知道它是不是这样。是的话，多出来的对象记为「说不清」，并说明该看什么，不再是「降级」。
 - 演示存储会保留对象的响应头（`Cache-Control`、`Content-Encoding`、`Expires` 等）。
 - 在 Rosetta 终端里运行 `install.sh`，会安装 Apple 芯片版本。
 - 修复：只有一个发布者的指针（`latest.json`），发布者读取自己上次发布的内容，曾被误说成可能丢失更新。
 - 修复：一次扫描把 Parquet 文件尾读了两次、一次下载拆成几段同时发出，曾被误说成重复读取。
+- 修复：在演示存储上，每次试验曾接着正常运行留下的数据开始，「已存在就跳过」的程序因此被误说成坏了。现在无论命令行还是应用，每次试验都从正常运行的起点开始。
 - 修复：清单里写明的键，在程序又读了八个对象之后，曾被当成程序原本就有的。
 
 ## [46.2.0] - 2026-12-25

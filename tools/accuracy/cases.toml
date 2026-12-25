@@ -219,8 +219,9 @@ also = ["node", "go", "java"]
 [job-marks-a-row-done-once-it-is]
 trial = { crash = "survived", two-copies = "survived" }
 
+# (each run adds its own: twice the data for what reads the whole folder, and as meant where each run is a new day's)
 [job-names-its-outputs-by-chance]
-trial = { crash = "degraded", two-copies = "degraded" }
+trial = { crash = "unclear", two-copies = "unclear" }
 
 [job-names-its-outputs-by-chance-and-a-manifest]
 trial = { crash = "survived", two-copies = "survived" }

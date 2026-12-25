@@ -102,7 +102,7 @@ those named; duplicates run once.
     WAL (its writer steps past a taken number) nor Hudi's instants.
 - **late-object**: an upload that took longer, a file sent again. The object left out sorts first, so a program that goes on from
   the last key it saw has passed it. *Broke*: the clean run reads it, and every listing after goes on from past it.
-  *Survived*: it was read. *Unclear*: a later listing showed it and the program left it, which is right if its next run reads
+  *Survived*: it was read. *Degraded*: the program stopped with an error rather than go on without it. *Unclear*: a later listing showed it and the program left it, which is right if its next run reads
   it. *Untested*: the program lists each place once (what comes after is its next run's), or never reads that object.
 - **s3-limits**: a sliding one-second window per prefix (bucket plus up to three folder levels), as the "near S3's
   rate for one prefix" finding.
@@ -136,11 +136,14 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
 - **Broke**: an object is missing, or holds something else. **Degraded**: there is more than a clean run leaves, or the
   data is whole and the program run again fails, or has not ended after ten times its time (a minute at least: a lock
   its killed run held). **Unclear** (44.0): all it left more is a table's commits (right for a job that overwrites; for one
-  that appends, its rows twice); or the objects are the clean run's, and the contents of some differ from run to run: a
+  that appends, its rows twice), or objects every run of it names anew (47.0, below); or the objects are the clean run's, and the contents of some differ from run to run: a
   row lost or doubled in them would not be seen. Not where the run after each kill sent a clean run's requests, got its
   answers, and read nothing the killed one had left: it did all of it anew, and its data is a clean run's (46.2). **Survived**: the data is a clean run's; of two copies, one may give way.
 - **A table's files** (Delta, Iceberg, Lance) that no commit names are nobody's rows and are not counted: the format's
   own cleaning takes them. A commit more alone is *unclear*.
+- **Objects each run names anew** (47.0; a UUID, the time). Where more are left than a clean run leaves, two whole runs more
+  go one after the other in one place. Where the second adds as the first did, more of them is what the program does, and it is
+  *unclear*: right where they are read by name or through a manifest, twice the data for what reads the whole folder. Where it adds none (it had said the work done), they are *degraded*: the same work, twice.
 - What is right for your program goes in [`[data]`](configuration.md#sondetoml): keys not to compare, to allow more
   of, to hold to exactly, or a trial never to run.
 

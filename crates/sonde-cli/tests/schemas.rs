@@ -968,6 +968,7 @@ async fn every_json_output_is_as_its_schema_says() {
                     endless: true,
                     exact: false,
                     commits: 1,
+                    own: 0,
                 }],
             },
             (12, 12),

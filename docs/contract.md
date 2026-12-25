@@ -211,6 +211,7 @@ Within a major:
   - Findings: `obs.latekeys`, `obs.leftover`, `obs.metalost`, `obs.coldsmall` and `obs.piecemeal` are new, and `check` fails on the first
     three until each is fixed; `obs.small`, `obs.rmw`, `obs.rangeagain` and `obs.nearranges` are said of fewer runs. A budget of findings
     (`[check.findings]`) may need them.
+  - `crash` and `two-copies` of a program each of whose runs names its objects anew: `unclear`, where 46.2 said `degraded`.
   - A trial's `missed` of a late object: one a later listing went on from past.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
