@@ -12,13 +12,13 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 46.0.0, 154 programs.
+sonde 46.1.0, 163 programs.
 
 | | |
 |---|---|
-| Mistakes found | 41 of 41 (100%) |
-| Findings said that are so | 41 of 41 (100%) |
-| Right programs left alone | 55 of 55 (100%) |
+| Mistakes found | 46 of 46 (100%) |
+| Findings said that are so | 46 of 46 (100%) |
+| Right programs left alone | 59 of 59 (100%) |
 | Trials' verdicts right | 114 of 114 (100%) |
 | … and of all, `unclear`: it says it cannot tell | 9 of 114 (8%) |
 | Mended by what sonde says, start to end | 8 of 8 (100%) |
@@ -26,6 +26,7 @@ sonde 46.0.0, 154 programs.
 | Finding | Found | Missed | Said, and not so |
 |---|---|---|---|
 | `obs.connections` | 1 | 0 | 0 |
+| `obs.copied` | 2 | 0 | 0 |
 | `obs.crawl` | 1 | 0 | 0 |
 | `obs.deletes` | 4 | 0 | 0 |
 | `obs.headget` | 4 | 0 | 0 |
@@ -34,13 +35,16 @@ sonde 46.0.0, 154 programs.
 | `obs.markers` | 3 | 0 | 0 |
 | `obs.nearranges` | 1 | 0 | 0 |
 | `obs.orphans` | 1 | 0 | 0 |
+| `obs.pages` | 1 | 0 | 0 |
 | `obs.polled` | 1 | 0 | 0 |
 | `obs.rangeagain` | 1 | 0 | 0 |
+| `obs.rewritten` | 1 | 0 | 0 |
 | `obs.rmw` | 5 | 0 | 0 |
 | `obs.serial` | 2 | 0 | 0 |
 | `obs.small` | 6 | 0 | 0 |
 | `obs.smallreads` | 1 | 0 | 0 |
 | `obs.unfinished` | 1 | 0 | 0 |
+| `obs.unread` | 1 | 0 | 0 |
 | `obs.wholeread` | 1 | 0 | 0 |
 
 | Trial | Right | Harm missed | Alarm, and all was well | Degraded and broke mixed up |
@@ -55,7 +59,7 @@ sonde 46.0.0, 154 programs.
 
 | Program in | Programs with findings to hold | Found | Missed | Said, and not so |
 |---|---|---|---|---|
-| Python | 48 | 23 | 0 | 0 |
+| Python | 57 | 28 | 0 | 0 |
 | JavaScript | 10 | 5 | 0 | 0 |
 | Go | 10 | 5 | 0 | 0 |
 | Java | 10 | 5 | 0 | 0 |
@@ -74,14 +78,14 @@ sonde 46.0.0, 154 programs.
 
 | Data tool's job | Took | Mended | Saved | Said to save | Between | At 25 ms, said | Took there |
 |---|---|---|---|---|---|---|---|
-| `polars-files` | 0.66 s | 0.49 s | 0.17 s | 0.18 s | 0.12 s to 0.35 s | 3.63 s | 3.98 s |
-| `pandas-files` | 0.94 s | 0.42 s | 0.52 s | 0.61 s | 0.41 s to 1.02 s | 8.80 s | 9.66 s |
-| `delta-commits` | 1.52 s | 0.48 s | 1.04 s | 1.01 s | 0.50 s to 1.68 s | 2.67 s to 13.65 s | 13.12 s |
-| `iceberg-commits` | 2.26 s | 1.08 s | 1.18 s | 1.06 s | 0.70 s to 1.89 s | 4.18 s to 15.83 s | 13.60 s |
-| `lance-versions` | 0.75 s | 0.50 s | 0.25 s | 0.31 s | 0.21 s to 0.55 s | 5.17 s | 5.59 s |
-| `s3fs-exists` | 1.20 s | 0.96 s | 0.24 s | 0.24 s | 0.16 s to 0.45 s | 5.13 s | 5.58 s |
-| `arrow-listed` | 0.67 s | 0.55 s | 0.12 s | 0.09 s | 0.07 s to 0.14 s | 4.11 s | 4.37 s |
-| `zarr-chunks` | 1.61 s | 0.81 s | 0.80 s | 0.75 s | 0.41 s to 1.26 s | 2.73 s to 12.02 s | 2.76 s |
+| `polars-files` | 0.62 s | 0.47 s | 0.16 s | 0.15 s | 0.10 s to 0.29 s | 3.60 s | 4.06 s |
+| `pandas-files` | 0.89 s | 0.42 s | 0.47 s | 0.47 s | 0.31 s to 0.90 s | 8.80 s | 9.72 s |
+| `delta-commits` | 1.33 s | 0.46 s | 0.86 s | 0.87 s | 0.44 s to 1.48 s | 2.61 s to 13.58 s | 13.08 s |
+| `iceberg-commits` | 2.06 s | 1.05 s | 1.01 s | 0.90 s | 0.59 s to 1.62 s | 4.07 s to 15.55 s | 13.46 s |
+| `lance-versions` | 0.66 s | 0.41 s | 0.25 s | 0.25 s | 0.17 s to 0.45 s | 5.10 s | 5.61 s |
+| `s3fs-exists` | 1.02 s | 0.84 s | 0.18 s | 0.20 s | 0.13 s to 0.37 s | 4.97 s | 5.46 s |
+| `arrow-listed` | 0.59 s | 0.50 s | 0.08 s | 0.07 s | 0.05 s to 0.10 s | 4.04 s | 4.36 s |
+| `zarr-chunks` | 1.50 s | 0.74 s | 0.76 s | 0.71 s | 0.45 s to 1.22 s | 2.66 s to 11.79 s | 2.73 s |
 
 | Asked of a program that knows | |
 |---|---|

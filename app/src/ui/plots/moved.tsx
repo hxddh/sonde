@@ -151,7 +151,7 @@ export function DataFlow(props: { why: Why; picked: Picked | null; onPick: (p: P
             onHoverChange={({ index }) => hovered.set(index)}
             appearGeneration={1}
             motion={MOTION}
-            class={`${GUTTER_BOTH} mt-2 ${FLOWS}`}
+            class={`${GUTTER_BOTH} mt-4 ${FLOWS}`}
           >
             <Sankey
               links={graph().links}
@@ -179,10 +179,10 @@ export function DataFlow(props: { why: Why; picked: Picked | null; onPick: (p: P
 
 export const hasOrder = (w: Why | null | undefined) => (w?.order?.loops.length ?? 0) > 0;
 export const orderSaid = (o: OrderNeeded) => upper(say(o.phrases, o.text));
-export const orderLegend = (): LegendItem[] => [
+export const orderLegend = (o: OrderNeeded): LegendItem[] => [
   { label: t("order.now"), swatch: "bg-state-around" },
   { label: t("order.round"), swatch: "bg-chart-1" },
-  { label: t("order.next"), swatch: "bg-chart-2" },
+  ...(o.loops.some((l) => l.rounds.length > 1) ? [{ label: t("order.next"), swatch: "bg-chart-2" }] : []),
 ];
 const waitsSaid = (l: OrderNeeded["loops"][number]) => (l.waits.length ? l.waits.map((w) => t("order.wait", { n: w.requests, why: t(`order.for.${w.for}`) })).join(" · ") : t("order.free"));
 const rounds = (l: OrderNeeded["loops"][number]) => l.rounds.length + (l.moreRounds ?? 0);

@@ -523,7 +523,7 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       title: () => t("order.title"),
       text: () => orderSaid(props.view.why!.order!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
       how: () => t("order.hint"),
-      legend: () => orderLegend(),
+      legend: () => orderLegend(props.view.why!.order!),
       rows: () => ({ columns: ["kind", "on", "place", "requests", "now_ms", "at_once_ms", "rounds", "waiting"], rows: props.view.why!.order!.loops.map((l) => [l.kind, l.on, l.place ?? "", l.requests, l.nowMs, l.atOnceMs, l.rounds.length + (l.moreRounds ?? 0), l.waits.reduce((n, w) => n + w.requests, 0)]) }),
       body: () => <OrderRounds why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
     },
