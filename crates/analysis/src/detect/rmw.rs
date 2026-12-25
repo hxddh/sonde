@@ -85,11 +85,30 @@ pub(super) fn rmw(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     }
     let mut writers: HashMap<(Option<String>, Option<&str>), u32> = HashMap::new();
     let mut slot: HashMap<(&str, &str), u32> = HashMap::new();
-    for r in records.iter().filter(|r| writes_back(r) && !r.is_error()) {
+    // (a cycle is of a key both read and written: looked for among those of
+    // the fewer requests, so a million written once are not held)
+    let reads = |r: &Record| r.kind == "GetObject" && header(r, "range").is_none();
+    let written = |r: &Record| writes_back(r);
+    let count = |of: &dyn Fn(&Record) -> bool| records.iter().filter(|r| of(r)).count();
+    let (few, others): (&dyn Fn(&Record) -> bool, &dyn Fn(&Record) -> bool) =
+        match count(&reads) < count(&written) {
+            true => (&reads, &written),
+            false => (&written, &reads),
+        };
+    for r in records.iter().filter(|r| few(r) && !r.is_error()) {
         if let Some(k) = at(r) {
-            let n = slot.len() as u32;
-            slot.entry(k).or_insert(n);
+            slot.insert(k, 0);
         }
+    }
+    for r in records.iter().filter(|r| others(r) && !r.is_error()) {
+        if let Some(both) = at(r).and_then(|k| slot.get_mut(&k)) {
+            *both = 1;
+        }
+    }
+    slot.retain(|_, both| *both == 1);
+    slot.shrink_to_fit();
+    for (n, i) in slot.values_mut().enumerate() {
+        *i = n as u32;
     }
     let mut keys: Vec<Key> = vec![FRESH; slot.len()];
     // (a cycle: the key's place, the read it writes back and the write)

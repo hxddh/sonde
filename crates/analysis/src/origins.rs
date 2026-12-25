@@ -14,7 +14,7 @@ use crate::episode::{later_page, query};
 use crate::left::made;
 use crate::phrase::{Phrase, p, plural};
 use crate::profile::{end_us, start_us};
-use crate::publish::{SPANS, Span, joined, writes_object};
+use crate::publish::{SPANS, Span, joined_in_order, writes_object};
 
 /// The steps told; the rest are counted.
 const STEPS: usize = 12;
@@ -88,9 +88,8 @@ pub struct Step {
     pub spans: Vec<Span>,
 }
 
-/// The most of `of` (from, how long) that overlap.
-fn overlap(mut of: Vec<(i64, i64)>) -> usize {
-    of.sort_unstable();
+/// The most of `of` (from, how long), in the order they start, that overlap.
+fn overlap(of: impl Iterator<Item = (i64, i64)>) -> usize {
     let mut ends: BinaryHeap<Reverse<i64>> = BinaryHeap::new();
     let mut most = 0;
     for (from, long) in of {
@@ -110,13 +109,59 @@ fn writes(kind: &str) -> bool {
     )
 }
 
+/// The last write of each key, by its place in the run: a table of places
+/// alone, each key read from its record (a million keys are 8 MB, where a
+/// map of them is 100, and of their hashes 20).
+struct Written<'a> {
+    records: &'a [Record],
+    hash: RandomState,
+    /// A place and one, at its key's hash or the next free one after; 0: free.
+    at: Vec<u32>,
+}
+
+impl<'a> Written<'a> {
+    fn new(records: &'a [Record]) -> Self {
+        // (never more than half full: a free one ends each search)
+        let most = records.iter().filter(|r| writes_object(r)).count();
+        Written {
+            records,
+            hash: RandomState::new(),
+            at: vec![0; (most * 2).next_power_of_two().max(2)],
+        }
+    }
+
+    fn key(r: &Record) -> (&str, &str) {
+        let (b, k) = (r.bucket.as_deref(), r.key.as_deref());
+        (b.unwrap_or(""), k.unwrap_or(""))
+    }
+
+    /// Where the key's place is in the table, or would go.
+    fn slot(&self, key: (&str, &str)) -> usize {
+        let last = self.at.len() - 1;
+        let mut i = self.hash.hash_one(key) as usize & last;
+        while let Some(at) = (self.at[i] as usize).checked_sub(1)
+            && Self::key(&self.records[at]) != key
+        {
+            i = (i + 1) & last;
+        }
+        i
+    }
+
+    fn get(&self, key: (&str, &str)) -> Option<u32> {
+        self.at[self.slot(key)].checked_sub(1)
+    }
+
+    fn insert(&mut self, at: u32) {
+        let i = self.slot(Self::key(&self.records[at as usize]));
+        self.at[i] = at + 1;
+    }
+}
+
 /// What was asked before, for the keys it gives.
 struct Known<'a> {
-    hash: RandomState,
-    /// The last write of each key, and the last listing of each prefix
-    /// (delimited apart: it gives what is in the folder, no deeper), by
-    /// their places. (hashed: a million keys are 20 MB, not 100)
-    written: HashMap<u64, u32>,
+    written: Written<'a>,
+    /// The last listing of each prefix (delimited apart: it gives what is in
+    /// the folder, no deeper), by its place.
     listed: HashMap<(&'a str, &'a str, bool), u32>,
     lengths: Vec<usize>,
 }
@@ -161,8 +206,7 @@ pub(crate) fn origins(records: &[Record], start: i64) -> Option<Origins> {
     let mut order: Vec<u32> = (0..records.len() as u32).collect();
     order.sort_unstable_by_key(|&i| (start_us(&records[i as usize]), i));
     let mut known = Known {
-        hash: RandomState::new(),
-        written: HashMap::new(),
+        written: Written::new(records),
         listed: HashMap::new(),
         lengths: Vec::new(),
     };
@@ -180,15 +224,15 @@ pub(crate) fn origins(records: &[Record], start: i64) -> Option<Origins> {
     struct Of {
         requests: usize,
         how: [usize; 5],
-        /// Each request: its place, and its source's (its own: none).
-        of: Vec<(u32, u32)>,
         places: HashMap<String, usize>,
     }
     let mut steps: Vec<((reqlog::Name, String), Of)> = Vec::new();
     let mut at_step: HashMap<(reqlog::Name, String), u32> = HashMap::new();
     let mut shapes: HashMap<String, String> = HashMap::new();
-    // of each request, the step it is in and how far its key was
+    // of each request, the step it is in, what gave its key (itself: none)
+    // and how far its key was
     let mut in_step = vec![u32::MAX; records.len()];
+    let mut gave = vec![0u32; records.len()];
     let mut hop = vec![0u8; records.len()];
     for &i in &order {
         let r = &records[i as usize];
@@ -208,12 +252,11 @@ pub(crate) fn origins(records: &[Record], start: i64) -> Option<Origins> {
         let named = (r.header(reqlog::NAMED_HEADER))
             .and_then(|id| naming.get(&id.parse().ok()?).copied())
             .filter(before);
-        let hashed = known.hash.hash_one((b, key));
         let page = listing
             .filter(|_| later_page(r))
             .and_then(|l| known.listed.get(&l).copied())
             .filter(before);
-        let wrote = || known.written.get(&hashed).copied().filter(before);
+        let wrote = || known.written.get((b, key)).filter(before);
         let shown = || known.shown(records, b, key, at);
         let source = match (named, page) {
             (Some(j), _) => Some((How::Named, j)),
@@ -259,7 +302,7 @@ pub(crate) fn origins(records: &[Record], start: i64) -> Option<Origins> {
         of.requests += 1;
         let (how, from) = source.unwrap_or((How::Given, i));
         of.how[how as usize] += 1;
-        of.of.push((i, from));
+        gave[i as usize] = from;
         if let Some(place) = sonde_proxy::callers::edit_place(r) {
             *of.places.entry(place).or_default() += 1;
         }
@@ -275,10 +318,10 @@ pub(crate) fn origins(records: &[Record], start: i64) -> Option<Origins> {
                 }
             }
         } else if writes_object(r) {
-            known.written.insert(hashed, i);
+            known.written.insert(i);
         }
     }
-    drop((known, naming, order, shapes, at_step));
+    drop((known, naming, shapes, at_step));
     let hops = hop.iter().copied().max().unwrap_or(0) as usize;
     if hops == 0 {
         return None;
@@ -286,23 +329,29 @@ pub(crate) fn origins(records: &[Record], start: i64) -> Option<Origins> {
     let ms = |us: i64| ((us - start) as f64 / 100.0).round() / 10.0;
     // what its keys came of, by step, while the requests are held
     let mut told: Vec<(Option<u32>, Step, f64)> = Vec::new();
+    // (each step's requests side by side)
+    order.sort_unstable_by_key(|&i| (in_step[i as usize], i));
+    let mut rest = &mut order[..];
     for ((kind, on), s) in steps {
+        let (own, after) = rest.split_at_mut(s.requests);
+        rest = after;
         let span = |i: u32| {
             let r = &records[i as usize];
             (start_us(r), end_us(r) - start_us(r))
         };
         let mut from: HashMap<u32, usize> = HashMap::new();
         let mut far: [usize; 256] = [0; 256];
-        for &(i, j) in s.of.iter() {
+        for &i in own.iter() {
+            let j = gave[i as usize];
             far[hop[i as usize] as usize] += 1;
             if i != j {
                 *from.entry(in_step[j as usize]).or_default() += 1;
             }
         }
         // (one nothing gave is as it was)
-        let ready = |&(i, j): &(u32, u32)| match i == j {
-            true => span(i),
-            false => (end_us(&records[j as usize]), span(i).1),
+        let ready = |i: u32| match gave[i as usize] {
+            j if i == j => span(i),
+            j => (end_us(&records[j as usize]), span(i).1),
         };
         let most = |n: &[usize]| {
             (0..n.len())
@@ -314,14 +363,13 @@ pub(crate) fn origins(records: &[Record], start: i64) -> Option<Origins> {
             .max_by_key(|&(s, n)| (n, Reverse(s)))
             .map(|x| x.0)
             .filter(|_| how != How::Given);
-        let could = overlap(s.of.iter().map(ready).collect());
-        let at_once = overlap(s.of.iter().map(|x| span(x.0)).collect());
-        let spans = joined(
-            s.of.iter()
-                .map(|x| (span(x.0).0, span(x.0).0 + span(x.0).1))
-                .collect(),
-            SPANS,
-        );
+        // (put in order where they are: a list of times is 16 bytes a request)
+        own.sort_unstable_by_key(|&i| ready(i));
+        let could = overlap(own.iter().map(|&i| ready(i)));
+        own.sort_unstable_by_key(|&i| span(i));
+        let at_once = overlap(own.iter().map(|&i| span(i)));
+        let ran = own.iter().map(|&i| (span(i).0, span(i).0 + span(i).1));
+        let spans = joined_in_order(ran, SPANS);
         let took: i64 = spans.iter().map(|s| s.1 - s.0).sum();
         let step = Step {
             kind: kind.to_string(),

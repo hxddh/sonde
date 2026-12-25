@@ -1094,7 +1094,7 @@ pub(crate) fn why(
     episodes: &[Episode],
     vitals: &Vitals,
     header: &crate::run::RunHeader,
-    waits: &[f64],
+    waits: Vec<f64>,
     prices: &crate::profile::RequestPrices,
     by_id: &RecordsById,
     chains: &[crate::profile::Chain],
@@ -1114,8 +1114,17 @@ pub(crate) fn why(
     let gaps = gaps(records, from, to);
     let walked = Walked::of(&gaps, vitals, from, to);
     let whole = crate::whole::whole(records, &walked, vitals, start);
-    let paths = crate::whole::paths(records, waits, prices, &walked);
-    let went = crate::whole::went(&walked, records, waits, (&kinds, &kind_of), episodes, by_id);
+    let paths = crate::whole::paths(records, &waits, prices, &walked);
+    let went = crate::whole::went(
+        &walked,
+        records,
+        &waits,
+        (&kinds, &kind_of),
+        episodes,
+        by_id,
+    );
+    // (each let go once it is done with: 8 MB, and 4 below, at a million)
+    drop(waits);
     let told = vitals.says_doing().then(|| walked.worked());
     drop(walked);
     let own = header
@@ -1148,6 +1157,7 @@ pub(crate) fn why(
     let critical = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
     let wall_ms = (to - from) as f64 / 1000.0;
     let retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
+    drop(kind_at);
     Why {
         kinds,
         own,

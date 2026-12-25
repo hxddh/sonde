@@ -2097,11 +2097,19 @@ fn read_blocks(
     all: &mut Gathered,
 ) -> Result<Option<String>, ReadError> {
     use std::sync::mpsc;
-    let (work, jobs) = mpsc::sync_channel::<(usize, Vec<u8>)>(workers * 2);
+    // so many blocks are held at once, from their reading to their gathering,
+    // however long one of them takes: what a thread let go of is kept for it
+    // by the allocator, and is no use to what comes after the reading (47.0:
+    // 20 MB at a million, and more of it on a busy machine)
+    let (more, turns) = mpsc::channel::<()>();
+    for _ in 0..workers + 2 {
+        let _ = more.send(());
+    }
+    let (work, jobs) = mpsc::sync_channel::<(usize, Vec<u8>)>(1);
     // the workers hold the jobs' end between them: when they are gone the
     // reader's next block has nowhere to go, and it stops
     let jobs = std::sync::Arc::new(std::sync::Mutex::new(jobs));
-    let (done, results) = mpsc::sync_channel::<(usize, Block)>(workers * 2);
+    let (done, results) = mpsc::sync_channel::<(usize, Block)>(1);
     std::thread::scope(|s| {
         for _ in 0..workers {
             let done = done.clone();
@@ -2121,6 +2129,10 @@ fn read_blocks(
         let reader = s.spawn(move || {
             let mut seq = 0;
             loop {
+                // (none once the gathering has stopped)
+                if turns.recv().is_err() {
+                    return Ok(None);
+                }
                 match lines.block() {
                     Ok(Some(b)) => {
                         if work.send((seq, b.to_vec())).is_err() {
@@ -2144,6 +2156,7 @@ fn read_blocks(
                 if gathered.is_ok() {
                     gathered = all.add(b);
                 }
+                let _ = more.send(());
             }
             if gathered.is_err() {
                 // stop reading: dropping the results ends the workers, and
@@ -2151,6 +2164,7 @@ fn read_blocks(
                 break;
             }
         }
+        drop(more);
         let read = reader
             .join()
             .unwrap_or_else(|_| Err(std::io::Error::other("reading failed")));

@@ -438,6 +438,14 @@ fn is_zero(n: &usize) -> bool {
 /// Stretches as at most `most`, the nearest put together first.
 pub(crate) fn joined(mut spans: Vec<(i64, i64)>, most: usize) -> Vec<(i64, i64)> {
     spans.sort_unstable();
+    joined_in_order(spans.into_iter(), most)
+}
+
+/// [`joined`] of spans already in the order they start.
+pub(crate) fn joined_in_order(
+    spans: impl Iterator<Item = (i64, i64)>,
+    most: usize,
+) -> Vec<(i64, i64)> {
     let mut out: Vec<(i64, i64)> = Vec::new();
     for (a, b) in spans {
         match out.last_mut().filter(|l| a <= l.1) {

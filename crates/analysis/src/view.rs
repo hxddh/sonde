@@ -444,7 +444,7 @@ impl Analysis {
             &episodes,
             vitals,
             header,
-            &waits,
+            waits,
             prices,
             &reckoning.by_id,
             &profile.chains,
@@ -458,7 +458,6 @@ impl Analysis {
             &diagnoses,
             &observations,
         );
-        drop(waits);
         // queued for the client's pool: a diagnosis of its own, so the plan
         // leads to its settings (38.0)
         if let Some(f) = pool {
