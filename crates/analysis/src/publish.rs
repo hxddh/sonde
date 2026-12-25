@@ -474,6 +474,16 @@ pub fn publishing(records: &[Record], start: i64) -> Option<Publishing> {
     }
     let batches = crate::detect::batch_deletes(records);
     let (gone, early) = (deleted_first(records, &batches), early(records));
+    // the folder of the keys a DeleteObjects names: its request has none
+    let taken: HashMap<usize, String> = (batches.iter())
+        .filter_map(|(i, keys)| {
+            let b = records[*i].bucket.as_deref()?;
+            let all = keys.iter().fold(None, |folder, (k, _)| {
+                Some(common_folder(folder, &format!("{b}/{k}")))
+            });
+            Some((*i, all?))
+        })
+        .collect();
     drop(batches);
     if gone.is_empty() && early.is_empty() {
         // (a marker is told of beside data alone: a state file written over
@@ -493,7 +503,7 @@ pub fn publishing(records: &[Record], start: i64) -> Option<Publishing> {
     let mut of: HashMap<(Does, String), Of> = HashMap::new();
     // (a folder's shape is reckoned once: a million writes are of a few)
     let mut shapes: HashMap<String, String> = HashMap::new();
-    for r in records {
+    for (i, r) in records.iter().enumerate() {
         let does = if deletes(r) && made(r) {
             Does::Delete
         } else if writes_object(r) {
@@ -506,7 +516,7 @@ pub fn publishing(records: &[Record], start: i64) -> Option<Publishing> {
                 let (b, k) = (r.bucket.as_deref(), r.key.as_deref());
                 format!("{}/{}", b.unwrap_or(""), k.unwrap_or(""))
             }
-            _ => crate::profile::folder_of(r),
+            _ => (taken.get(&i).cloned()).unwrap_or_else(|| crate::profile::folder_of(r)),
         };
         let shape = match shapes.get(&at) {
             Some(s) => s.clone(),
@@ -585,7 +595,8 @@ pub fn publishing(records: &[Record], start: i64) -> Option<Publishing> {
         .collect();
     let longest = |a: &Risk, b: &Risk| (b.to_ms - b.from_ms).total_cmp(&(a.to_ms - a.from_ms));
     gaps.sort_by(longest);
-    let said = gaps.len();
+    let first = gaps.first().map(|g| g.what);
+    let said = gaps.iter().filter(|g| Some(g.what) == first).count();
     let phrases = vec![match gaps.first() {
         Some(g) => p(
             match g.what {

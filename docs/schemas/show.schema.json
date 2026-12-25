@@ -3666,6 +3666,12 @@
         },
         "order": {
           "$ref": "#/$defs/order"
+        },
+        "publishing": {
+          "$ref": "#/$defs/publishing"
+        },
+        "history": {
+          "$ref": "#/$defs/history"
         }
       },
       "required": [
@@ -4533,6 +4539,245 @@
         "concurrency",
         "waiting",
         "loops",
+        "basis",
+        "text"
+      ]
+    },
+    "publishing": {
+      "type": "object",
+      "description": "The order the run published in (46.2): what it wrote, the markers and pointers (`_SUCCESS`, `latest.json`) and what it deleted, over its time, and the stretches in which a crash leaves what it should not. Absent of a run that put no marker beside its data and deleted nothing before its replacement, and of one with no times.",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "description": "In the order each began; 10 at most.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "does": {
+                "type": "string",
+                "enum": [
+                  "write",
+                  "mark",
+                  "delete"
+                ],
+                "description": "Objects written; a marker, or a pointer to the current version; objects deleted."
+              },
+              "on": {
+                "type": "string",
+                "description": "The folder, or the marker's key, its numbers as `{n}`."
+              },
+              "requests": {
+                "type": "integer"
+              },
+              "place": {
+                "type": "string",
+                "description": "The line that sent the most of them."
+              },
+              "spans": {
+                "type": "array",
+                "description": "When it was at it, in ms from the first request; neighbours put together, 24 at most.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "fromMs": {
+                      "type": "number"
+                    },
+                    "toMs": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "fromMs",
+                    "toMs"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "does",
+              "on",
+              "requests",
+              "spans"
+            ]
+          }
+        },
+        "moreSteps": {
+          "type": "integer",
+          "description": "The steps past those. Absent when none."
+        },
+        "gaps": {
+          "type": "array",
+          "description": "Where a crash leaves what it should not: what `obs.deletedfirst` and `obs.earlymarker` rest on. Empty where the order is right.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "as": {
+                "type": "string",
+                "enum": [
+                  "gone",
+                  "early"
+                ],
+                "description": "Deleted, and what replaces it not written yet; or the marker there, and not all it speaks for."
+              },
+              "fromMs": {
+                "type": "number"
+              },
+              "toMs": {
+                "type": "number"
+              },
+              "objects": {
+                "type": "integer",
+                "description": "Those not there meanwhile."
+              }
+            },
+            "required": [
+              "as",
+              "fromMs",
+              "toMs",
+              "objects"
+            ]
+          }
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "steps",
+        "gaps",
+        "basis",
+        "text"
+      ]
+    },
+    "history": {
+      "type": "object",
+      "description": "What a few of the run's objects went through (46.2): those written more than once, each version from its write until the next replaced it, with the reads that saw it. Absent where none was, and of a run with no times.",
+      "properties": {
+        "objects": {
+          "type": "array",
+          "description": "3 at most, those read and written the most first.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "`bucket/key`."
+              },
+              "versions": {
+                "type": "integer",
+                "description": "Those the run wrote or read."
+              },
+              "reads": {
+                "type": "integer"
+              },
+              "outlived": {
+                "type": "integer",
+                "description": "Of `reads`, those that ended when their version was replaced or deleted already."
+              },
+              "lives": {
+                "type": "array",
+                "description": "6 versions at most, in order: about the first whose reads outlived it, else the last ones.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "n": {
+                      "type": "integer",
+                      "description": "Which version, from 1."
+                    },
+                    "fromMs": {
+                      "type": "number",
+                      "description": "When its write was answered, from the first request. Absent of one there before the run."
+                    },
+                    "toMs": {
+                      "type": "number",
+                      "description": "When the next replaced it, or a delete took it. Absent of the last."
+                    },
+                    "deleted": {
+                      "type": "boolean",
+                      "description": "A delete ended it. Absent when none did."
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "description": "What its PUT sent."
+                    },
+                    "place": {
+                      "type": "string",
+                      "description": "The line that wrote it."
+                    },
+                    "reads": {
+                      "type": "array",
+                      "description": "The reads that saw it, thinned to 40.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "fromMs": {
+                            "type": "number"
+                          },
+                          "toMs": {
+                            "type": "number"
+                          },
+                          "outlived": {
+                            "type": "boolean",
+                            "description": "It ended when its version was replaced or deleted already. Absent when not."
+                          }
+                        },
+                        "required": [
+                          "fromMs",
+                          "toMs"
+                        ]
+                      }
+                    },
+                    "moreReads": {
+                      "type": "integer",
+                      "description": "The reads past those. Absent when none."
+                    }
+                  },
+                  "required": [
+                    "n",
+                    "reads"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "key",
+              "versions",
+              "reads",
+              "outlived",
+              "lives"
+            ]
+          }
+        },
+        "moreObjects": {
+          "type": "integer",
+          "description": "Objects written more than once past those. Absent when none."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "objects",
         "basis",
         "text"
       ]

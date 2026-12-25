@@ -1692,9 +1692,10 @@ pub fn content_of(r: &Record) -> Option<&str> {
     said(CONTENT_HEADER).or_else(|| said("etag"))
 }
 
-/// Whether what a record's ETag says is of the object it read.
+/// Whether what a record's ETag says is of the object it read, or wrote
+/// whole (46.2: which version a read got).
 fn reads_content(r: &Record) -> bool {
-    matches!(r.method.as_str(), "GET" | "HEAD")
+    (matches!(r.method.as_str(), "GET" | "HEAD") || r.kind == "PutObject")
         && r.key.is_some()
         && r.status.is_some_and(|s| (200..300).contains(&s))
 }

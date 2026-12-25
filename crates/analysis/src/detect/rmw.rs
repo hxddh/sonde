@@ -53,6 +53,8 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     const NOBODY: u32 = u32::MAX;
     const WRITERS: u8 = 2;
     const INTERLEAVED: u8 = 4;
+    /// The reads of a key for each of its cycles that make them a poll.
+    const POLLS: usize = 5;
     #[derive(Clone, Copy)]
     struct Key {
         /// The read of it since its last write (`NONE`), and when it ended.
@@ -66,6 +68,8 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         /// Who wrote it (`writers`'s, `NOBODY`); `WRITERS`: more than one
         /// did. `INTERLEAVED`: a cycle of it overlapped another.
         writer: u32,
+        /// Its whole reads.
+        reads: u16,
         flags: u8,
     }
     const FRESH: Key = Key {
@@ -73,6 +77,7 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         read_end: 0,
         earlier: NONE,
         writer: NOBODY,
+        reads: 0,
         flags: 0,
     };
     fn at(r: &Record) -> Option<(&str, &str)> {
@@ -100,6 +105,7 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             let key = &mut keys[i as usize];
             if r.kind == "GetObject" {
                 if header(r, "range").is_none() {
+                    key.reads = key.reads.saturating_add(1);
                     if key.read != NONE {
                         // a read at once with another of it: two cycles
                         // overlap, whoever sent them
@@ -166,6 +172,20 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
         let Some((b, k)) = names[i] else { continue };
         if few && keys[i].flags & INTERLEAVED == 0 {
             continue;
+        }
+        // read time and again by one function and written by another: a
+        // reader that looks for what is new beside the one that writes it,
+        // no change made of what was read (46.2)
+        if keys[i].reads as usize >= POLLS * group.len() {
+            let of = |id: u64| {
+                let r = ctx.by_id.get(&id)?;
+                let place = sonde_proxy::callers::edit_place(r)?;
+                Some(place.split_once(' ')?.1.to_string())
+            };
+            let apart = |c: &(u32, u64, u64)| of(c.1).zip(of(c.2)).is_some_and(|(a, b)| a != b);
+            if group.iter().all(apart) {
+                continue;
+            }
         }
         let several = keys[i].flags & (INTERLEAVED | WRITERS) != 0;
         let ids = group.iter().flat_map(|c| [c.1, c.2]).collect();

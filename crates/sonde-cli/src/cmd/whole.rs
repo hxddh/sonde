@@ -112,6 +112,8 @@ pub(super) fn print(
             By::Retry => ("retries", serde_json::json!(a.why.retries)),
             By::Data => ("data", serde_json::json!(a.why.data)),
             By::Order => ("order", serde_json::json!(a.why.order)),
+            By::Publish => ("publishing", serde_json::json!(a.why.publishing)),
+            By::History => ("history", serde_json::json!(a.why.history)),
             _ => ("whole", serde_json::json!(a.why.whole)),
         };
         let mut doc = serde_json::json!({
@@ -132,6 +134,8 @@ pub(super) fn print(
         By::Retry => retries(a),
         By::Data => data(a),
         By::Order => order(a),
+        By::Publish => publishing(a),
+        By::History => history(a),
         _ => states(a, color),
     };
     if lines.is_empty() {
@@ -151,6 +155,8 @@ fn none(by: By) -> &'static str {
         By::Critical => "a run of one request, or with no times of its own, has no path to say",
         By::Retry => "no request was sent again after a failure",
         By::Data => "no byte of an object was read or written",
+        By::Publish => "it wrote no marker beside data, and deleted nothing before its replacement",
+        By::History => "it wrote no object more than once",
         By::Order => {
             "nothing went one after another: ten requests or more, each sent once the one before it was answered"
         }
@@ -361,6 +367,96 @@ fn order(a: &Analysis) -> Vec<String> {
     let mut out = vec![o.text.clone(), String::new()];
     let table = output::table(&heads, &rows).to_string();
     out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    out
+}
+
+/// What the run wrote, marked and deleted, in the order each began, and the
+/// stretches in which a crash leaves what it should not.
+fn publishing(a: &Analysis) -> Vec<String> {
+    use sonde_analysis::publish::{Does, What};
+    let Some(w) = &a.why.publishing else {
+        return Vec::new();
+    };
+    let from = |ms: f64| format!("+{}", output::duration(ms));
+    let mut rows: Vec<Vec<String>> = (w.steps.iter())
+        .filter_map(|s| {
+            let (first, last) = (s.spans.first()?, s.spans.last()?);
+            Some(vec![
+                match s.does {
+                    Does::Write => "written".into(),
+                    Does::Mark => "marker".into(),
+                    Does::Delete => "deleted".into(),
+                },
+                s.on.clone(),
+                output::grouped(s.requests as u64),
+                from(first.from_ms),
+                from(last.to_ms),
+                s.place.clone().unwrap_or_default(),
+            ])
+        })
+        .collect();
+    rows.extend(w.gaps.iter().map(|g| {
+        vec![
+            "at risk".into(),
+            match g.what {
+                What::Gone => "deleted, and not replaced yet".into(),
+                What::Early => "marked, and not there yet".into(),
+            },
+            output::grouped(g.objects as u64),
+            from(g.from_ms),
+            from(g.to_ms),
+            String::new(),
+        ]
+    }));
+    let mut out = vec![w.text.clone(), String::new()];
+    let table = output::table(&["", "", "requests", "from", "to", "at"], &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    out
+}
+
+/// What a few objects went through, a row a version.
+fn history(a: &Analysis) -> Vec<String> {
+    let Some(h) = &a.why.history else {
+        return Vec::new();
+    };
+    let from = |ms: f64| format!("+{}", output::duration(ms));
+    let mut out = vec![h.text.clone()];
+    for o in &h.objects {
+        let rows: Vec<Vec<String>> = (o.lives.iter())
+            .map(|l| {
+                let late = l.reads.iter().filter(|r| r.outlived).count();
+                vec![
+                    output::grouped(l.n as u64),
+                    l.from_ms.map_or("before the run".into(), from),
+                    match l.to_ms {
+                        Some(t) if l.deleted => format!("{} (deleted)", from(t)),
+                        Some(t) => from(t),
+                        None => "still there".into(),
+                    },
+                    l.bytes.map(sonde_fmt::bytes).unwrap_or_default(),
+                    output::grouped((l.reads.len() + l.more_reads) as u64),
+                    match late {
+                        0 => String::new(),
+                        n => output::grouped(n as u64),
+                    },
+                    l.place.clone().unwrap_or_default(),
+                ]
+            })
+            .collect();
+        let heads = [
+            "version",
+            "written",
+            "replaced",
+            "bytes",
+            "reads",
+            "ended after",
+            "at",
+        ];
+        out.push(String::new());
+        out.push(o.key.clone());
+        let table = output::table(&heads, &rows).to_string();
+        out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    }
     out
 }
 

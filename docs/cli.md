@@ -235,6 +235,8 @@ Exit 4 when the dry run would delete any.
 | `--by retry` | What its retries cost: the time the run stood still for them, the calls, attempts, bytes and money, by operation and line. |
 | `--by data` | What became of the bytes: read once, read again, copied to another key, left unread; written new, the same as was there, replaced, failed. Each folder and line its own row (`--all`: every one). |
 | `--by order` | Requests sent one after another: what each loop takes now and 8 at once, in how many rounds, and what the rest wait for. Modelled. |
+| `--by publish` | The order it published in: what it wrote, its markers and pointers (`_SUCCESS`, `latest.json`) and what it deleted, with the stretches in which a crash leaves less than there was, or a marker of data not there yet. |
+| `--by history` | What a few of its objects went through: each version of those written more than once, from its write until it was replaced, and how many reads saw it. |
 | `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Like the six above, not with `--errors`, `--requests`, `--all` or `--since`. |
 | `-f json` | What an agent acts on ([below](#show--f-json)). |
 

@@ -209,16 +209,19 @@ fn object(records: &[&Record], ms: &impl Fn(i64) -> f64) -> Object {
         let said = content(r);
         let (sent, done) = (start_us(r), end_us(r));
         // of the versions there while it was on its way, the last whose
-        // content it says; where contents are not said, the one there when
-        // it was sent
+        // content it says; where contents are not said, or are the same,
+        // the one there when it was sent
         let there = |v: &Version| {
             v.by.is_none_or(|w| start_us(w) <= done) && v.to.is_none_or(|(t, _)| t >= sent)
         };
         let same = |v: &Version| said.as_deref().is_some_and(|s| v.content == Some(s));
-        let at = (0..versions.len())
-            .rev()
-            .find(|i| there(&versions[*i]) && same(&versions[*i]))
-            .or_else(|| (versions.iter()).rposition(|v| v.by.is_some_and(|w| end_us(w) <= sent)));
+        let when = (versions.iter()).rposition(|v| v.by.is_some_and(|w| end_us(w) <= sent));
+        let at = (when.filter(|i| there(&versions[*i]) && same(&versions[*i])))
+            .or_else(|| {
+                let last = |i: &usize| there(&versions[*i]) && same(&versions[*i]);
+                (0..versions.len()).rev().find(last)
+            })
+            .or(when);
         match at {
             Some(i) => versions[i].reads.push(r),
             None => before.push(r),

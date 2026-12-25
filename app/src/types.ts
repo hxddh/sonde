@@ -1453,6 +1453,33 @@ export interface OrderNeeded {
   text: string;
 }
 
+/** The order a run wrote, marked and deleted in, and where a crash leaves what it should not (`Why.publishing`). */
+export interface Publishing {
+  steps: { does: "write" | "mark" | "delete"; on: string; requests: number; place?: string; spans: { fromMs: number; toMs: number }[] }[];
+  moreSteps?: number;
+  /** `gone`: deleted, its replacement not written yet; `early`: the marker is there, and not all it speaks for. */
+  gaps: { as: "gone" | "early"; fromMs: number; toMs: number; objects: number }[];
+  basis: Basis;
+  phrases?: Phrase[];
+  text: string;
+}
+
+/** What a few of a run's objects went through: each version, and the reads that saw it (`Why.history`). */
+export interface ObjectHistory {
+  objects: {
+    key: string;
+    versions: number;
+    reads: number;
+    outlived: number;
+    /** `fromMs`: when it was written (none: there before the run); `toMs`: when it was replaced or deleted. */
+    lives: { n: number; fromMs?: number; toMs?: number; deleted?: boolean; bytes?: number; place?: string; reads: { fromMs: number; toMs: number; outlived?: boolean }[]; moreReads?: number }[];
+  }[];
+  moreObjects?: number;
+  basis: Basis;
+  phrases?: Phrase[];
+  text: string;
+}
+
 /** What a program relies on, and how each store it was replayed on answered (`Runs.coverage`). */
 export interface StoresTried {
   /** Each thing it relies on, by the probe that checks it (its verdict here is no store's). */
@@ -1484,6 +1511,8 @@ export interface Why {
   retries?: Retried;
   data?: DataUsed;
   order?: OrderNeeded;
+  publishing?: Publishing;
+  history?: ObjectHistory;
   /** The run on a store as far as S3 is, modelled: `saves` by diagnosis. */
   atStore?: { firstByteMs: number; wallMs: number; /** the least it takes, its requests as many at once all through as at its most */ leastMs?: number; waitingMs: number; saves: Record<string, number>; phrases?: Phrase[]; text: string };
 }

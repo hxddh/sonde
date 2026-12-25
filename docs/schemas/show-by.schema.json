@@ -153,6 +153,28 @@
         }
       ],
       "description": "`--by order` (46.1): as `show`'s `why.order` with `--all`, in place of `split`. Null where nothing went one after another."
+    },
+    "publishing": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/publishing"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by publish` (46.2): as `show`'s `why.publishing`, in place of `split`. Null where it put no marker beside its data and deleted nothing before its replacement."
+    },
+    "history": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/history"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by history` (46.2): as `show`'s `why.history`, in place of `split`. Null where no object was written more than once."
     }
   },
   "required": [

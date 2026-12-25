@@ -598,3 +598,68 @@ fn an_objects_history_says_which_version_each_read_saw() {
     assert_eq!(second.bytes, Some(20));
     assert_eq!(second.to_ms, o.lives[2].from_ms);
 }
+
+#[test]
+fn the_apps_reading_of_a_run_tells_an_objects_versions_apart_too() {
+    let mut r = Run::default();
+    let tag = |r: &mut Record, t: &str| {
+        let h = Header::new("etag", format!("\"{t}\""));
+        r.lists_mut().response_headers.push(h);
+    };
+    for (n, t) in ["a", "b", "c"].iter().enumerate() {
+        tag(r.send("PutObject", "x.bin", 20), t);
+        r.records.last_mut().unwrap().latency_ms = 200.0;
+        // sent before the write was answered: this got what it wrote
+        tag(r.send("GetObject", "x.bin", 20), t);
+        for _ in 0..4 {
+            tag(r.send("GetObject", "x.bin", 20), t);
+        }
+        if n > 0 {
+            // and this what was there before it
+            let was = ["", "a", "b"][n];
+            let got = r.records.len() - 4;
+            r.records[got].lists_mut().response_headers.clear();
+            tag(&mut r.records[got], was);
+        }
+    }
+    let of = |records: &[Record]| {
+        let mut run = Run::default();
+        run.records = records.to_vec();
+        let o = why(&run).history.unwrap().objects.remove(0);
+        let reads = |l: &sonde_analysis::history::Life| l.reads.len();
+        (o.outlived, o.lives.iter().map(reads).collect::<Vec<_>>())
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x.sonde");
+    let mut lines =
+        vec![r#"{"format":"sonde-run","version":3,"created":"2026-01-01T00:00:00Z","endpoint":"e","url":"http://x/","region":"us-east-1"}"#.to_string()];
+    lines.extend(r.records.iter().map(|r| serde_json::to_string(r).unwrap()));
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    let app = sonde_analysis::run::RunFile::open_lean(&path).unwrap();
+    assert_eq!(of(&r.records), of(&app.records));
+    assert_eq!(of(&r.records).1, [6, 5, 4]);
+}
+
+#[test]
+fn a_pointer_looked_at_by_another_function_is_not_read_to_be_written_back() {
+    let run = |looks: usize, reader: &str| {
+        let mut r = Run::default();
+        for _ in 0..4 {
+            for _ in 0..looks {
+                r.get("state/latest.json", 10);
+                let caller = Header::new("x-sonde-caller", reader);
+                let g = r.records.last_mut().unwrap();
+                g.lists_mut().request_headers.push(caller);
+            }
+            r.put("state/latest.json", 10);
+            let caller = Header::new("x-sonde-caller", "job.py:9 publish");
+            let p = r.records.last_mut().unwrap();
+            p.lists_mut().request_headers.push(caller);
+        }
+        r.found("obs.rmw")
+    };
+    assert!(run(6, "job.py:3 serve").is_none());
+    // looked at once for each write, or by the function that writes it
+    assert!(run(1, "job.py:3 serve").is_some());
+    assert!(run(6, "job.py:3 publish").is_some());
+}
