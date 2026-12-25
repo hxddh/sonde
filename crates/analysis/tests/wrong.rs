@@ -188,6 +188,32 @@ fn a_marker_before_the_last_of_its_data_is_found() {
             .found("obs.earlymarker")
             .is_none()
     );
+    // the name of the version to read now is no plan: written ahead of each
+    let ahead = |last: bool| {
+        let mut r = Run::default();
+        for v in ["v1", "v2", "v3"] {
+            r.put("idx/current.json", 100);
+            for k in keys(&format!("idx/{v}/"), 4) {
+                r.put(&k, 1000);
+            }
+        }
+        if last {
+            r.put("idx/current.json", 100);
+        }
+        r.found("obs.earlymarker")
+    };
+    assert_eq!(arg(&ahead(false).unwrap(), "m"), "4");
+    assert!(ahead(true).is_none());
+    // each version first, and then its name; what is written after is no version
+    let mut r = Run::default();
+    for v in ["v1", "v2"] {
+        for k in keys(&format!("idx/{v}/"), 4) {
+            r.put(&k, 1000);
+        }
+        r.put("idx/current.json", 100);
+    }
+    r.put("idx/logs/1.json", 100);
+    assert!(r.found("obs.earlymarker").is_none());
     // a write still on its way when the marker was sent
     let mut r = publish("_SUCCESS", 8);
     let last = r.records.len() - 2;
@@ -468,4 +494,107 @@ fn the_same_parts_uploaded_again_are_the_same_object() {
     assert_eq!(arg(&o, "size"), "96.0 MiB");
     assert_eq!(o.saves_requests, 16);
     assert!(sync(false).found("obs.rewritten").is_none());
+}
+
+#[test]
+fn objects_deleted_into_an_upload_still_open_are_found() {
+    // logs of another program's put into one archive, a page at a time, each
+    // page deleted before the archive is there at all
+    let pages = |own: bool| {
+        let mut r = Run::default();
+        let logs = keys("logs/", 12);
+        if own {
+            for k in &logs {
+                r.put(k, 1000);
+            }
+        }
+        r.send("CreateMultipartUpload", "archive/1.jsonl", 0);
+        for page in logs.chunks(4) {
+            for k in page {
+                r.get(k, 1000);
+            }
+            r.delete(page);
+        }
+        upload(&mut r, "archive/1.jsonl", "u", "e-1");
+        r.found("obs.deletedfirst")
+    };
+    assert_eq!(arg(&pages(false).unwrap(), "n"), "12");
+    // files the program made itself are made again when it is run again
+    assert!(pages(true).is_none());
+}
+
+/// [`Run`]'s two charts of its objects.
+struct Charts {
+    publishing: Option<sonde_analysis::publish::Publishing>,
+    history: Option<sonde_analysis::history::History>,
+}
+
+fn why(r: &Run) -> Charts {
+    let start = r.records[0].time.timestamp_micros();
+    Charts {
+        publishing: sonde_analysis::publish::publishing(&r.records, start),
+        history: sonde_analysis::history::history(&r.records, start),
+    }
+}
+
+#[test]
+fn the_order_it_published_in_says_where_a_crash_loses_data() {
+    let w = why(&compaction(false, "logs/")).publishing.unwrap();
+    assert_eq!(w.gaps.len(), 1);
+    let g = &w.gaps[0];
+    assert_eq!(g.what, sonde_analysis::publish::What::Gone);
+    assert!(g.to_ms > g.from_ms && g.objects > 1, "{g:?}");
+    assert!(
+        w.steps
+            .iter()
+            .any(|s| s.does == sonde_analysis::publish::Does::Delete)
+    );
+    // the marker last: its order is told, and is right
+    let mut r = Run::default();
+    for k in keys("out/", 30) {
+        r.put(&k, 1000);
+    }
+    r.put("out/_SUCCESS", 0);
+    let w = why(&r).publishing.unwrap();
+    assert!(
+        w.gaps.is_empty() && w.text.contains("once the data"),
+        "{}",
+        w.text
+    );
+    assert_eq!(w.steps.len(), 2);
+    assert_eq!((w.steps[0].requests, w.steps[1].requests), (30, 1));
+    assert!(w.steps.iter().all(|s| s.spans.len() <= 24));
+    // no marker and no delete, no order to tell
+    let mut r = Run::default();
+    for k in keys("out/", 30) {
+        r.put(&k, 1000);
+    }
+    assert!(why(&r).publishing.is_none() && why(&r).history.is_none());
+}
+
+#[test]
+fn an_objects_history_says_which_version_each_read_saw() {
+    let mut r = Run::default();
+    // there before the run, read twice, replaced twice, and deleted
+    r.get("state.json", 10);
+    r.get("state.json", 10);
+    r.put("state.json", 20);
+    for _ in 0..90 {
+        r.get("state.json", 20);
+    }
+    r.put("state.json", 30);
+    r.delete(&["state.json".to_string()]);
+    // (a read on its way when the first was replaced)
+    r.records[1].latency_ms = 150.0;
+    let h = why(&r).history.unwrap();
+    let o = &h.objects[0];
+    assert_eq!((o.versions, o.reads, o.outlived), (3, 92, 1), "{o:?}");
+    assert_eq!(o.lives[0].from_ms, None);
+    assert_eq!(o.lives[0].reads.len(), 2);
+    assert!(o.lives[0].reads[1].outlived);
+    let second = &o.lives[1];
+    assert_eq!(second.reads.len() + second.more_reads, 90);
+    assert!(second.reads.len() <= 40);
+    assert_eq!(second.bytes, Some(20));
+    assert_eq!(second.to_ms, o.lives[2].from_ms);
 }

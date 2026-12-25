@@ -1068,6 +1068,14 @@ pub struct Why {
     /// had to wait (46.1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<crate::order::Order>,
+    /// The order it wrote, marked and deleted in, and where a crash leaves
+    /// what it should not (46.2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub publishing: Option<crate::publish::Publishing>,
+    /// What a few of its objects went through: each version, and the reads
+    /// that saw it (46.2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history: Option<crate::history::History>,
     /// What its time went to, to be held against another run's (45.0).
     #[serde(skip)]
     pub went: Vec<crate::whole::Went>,
@@ -1147,6 +1155,8 @@ pub(crate) fn why(
         retries,
         data: crate::used::used(records),
         order,
+        publishing: crate::publish::publishing(records, start),
+        history: crate::history::history(records, start),
         went,
         at_store,
     }

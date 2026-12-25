@@ -21,6 +21,7 @@ pub mod episode;
 pub mod fixedit;
 pub mod fixes;
 pub mod fixloop;
+pub mod history;
 pub mod import;
 pub mod index;
 pub mod left;

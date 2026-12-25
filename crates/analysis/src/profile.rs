@@ -1792,26 +1792,28 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
 
     // in flight: a step at each start and end, the busiest kept per slice
     // a request that took no time (refused, failed before it left) is never in flight
-    let mut events: Vec<(i64, i32)> = records
-        .iter()
-        .filter(|r| end_us(r) > start_us(r))
-        .flat_map(|r| [(start_us(r), 1), (end_us(r), -1)])
-        .collect();
+    // (its time from the first and whether it starts, in one number: a million
+    // requests' are 16 MB)
+    let mut events: Vec<i64> = Vec::with_capacity(2 * records.len());
+    for r in records.iter().filter(|r| end_us(r) > start_us(r)) {
+        events.push(((start_us(r) - t0) << 1) | 1);
+        events.push((end_us(r) - t0) << 1);
+    }
     // ends before starts at one instant: a request answered as the next leaves
-    events.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    events.sort_unstable();
     // per slice its busiest moment, then where it ended (a burst's peak
     // does not run on through the idle time after it), when every change
     // would be more than the pane draws
-    let instants = events.chunk_by(|a, b| a.0 == b.0).count();
+    let instants = events.chunk_by(|a, b| a >> 1 == b >> 1).count();
     let slice = (instants > MAX_STEPS).then(|| ms(wall_us) / MAX_STEPS as f64);
     let mut n: i64 = 0;
     let mut steps: Vec<Step> = Vec::new();
     let mut per: Vec<(f64, usize, usize)> = Vec::new();
     let (mut peak, mut peak_at) = (0usize, 0.0);
-    for instant in events.chunk_by(|a, b| a.0 == b.0) {
-        let at = at_ms(instant[0].0);
-        for (_, d) in instant {
-            n = (n + *d as i64).max(0);
+    for instant in events.chunk_by(|a, b| a >> 1 == b >> 1) {
+        let at = at_ms((instant[0] >> 1) + t0);
+        for e in instant {
+            n = (n + if e & 1 == 1 { 1 } else { -1 }).max(0);
             if n as usize > peak {
                 peak = n as usize;
                 peak_at = at;
@@ -1836,6 +1838,7 @@ pub fn profile_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             }
         }
     }
+    drop(events);
     if let Some(slice) = slice {
         steps = Vec::with_capacity(per.len() * 2);
         for (at, max, last) in per {

@@ -11,9 +11,11 @@
 use std::collections::{HashMap, HashSet};
 
 use reqlog::{Deleted, Record};
+use serde::Serialize;
 
 use crate::episode::{common_folder, folder_of, query};
 use crate::left::made;
+use crate::phrase::{Phrase, p, plural};
 use crate::profile::{end_us, start_us};
 
 /// How long after the last write it covers a marker's folder may still be
@@ -72,10 +74,19 @@ pub fn is_marker(key: &str) -> bool {
 pub fn is_pointer(key: &str) -> bool {
     let name = name_of(key).to_ascii_lowercase();
     let word = name.trim_start_matches('_');
-    matches!(
-        word,
-        "manifest.json" | "manifest" | "latest" | "latest.json" | "latest.txt" | "current"
-    )
+    matches!(word, "manifest.json" | "manifest" | "manifest.txt") || is_current(key)
+}
+
+/// Whether a key's name says that it names the version to be read now: what
+/// it names has to be there, where a manifest may be a plan.
+fn is_current(key: &str) -> bool {
+    let name = name_of(key).to_ascii_lowercase();
+    let word = name.trim_start_matches('_');
+    let word = word
+        .strip_suffix(".json")
+        .or_else(|| word.strip_suffix(".txt"))
+        .unwrap_or(word);
+    matches!(word, "latest" | "current")
 }
 
 /// Whether a key is data a reader looks for: no marker, no name a reader
@@ -244,6 +255,7 @@ pub fn deleted_first(records: &[Record], batches: &[(usize, Vec<Deleted>)]) -> V
 pub fn early(records: &[Record]) -> Vec<Early> {
     // the last write of each marker: the ones before it speak for less
     let mut last: HashMap<(&str, &str), usize> = HashMap::new();
+    let mut first: HashMap<(&str, &str), i64> = HashMap::new();
     let mut control: Vec<usize> = Vec::new();
     for (i, r) in records.iter().enumerate() {
         if let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref())
@@ -251,6 +263,8 @@ pub fn early(records: &[Record]) -> Vec<Early> {
             && writes_object(r)
         {
             control.push(i);
+            let begun = first.entry((b, k)).or_insert(i64::MAX);
+            *begun = start_us(r).min(*begun);
             let at = last.entry((b, k)).or_insert(i);
             if start_us(&records[*at]) <= start_us(r) {
                 *at = i;
@@ -296,11 +310,15 @@ pub fn early(records: &[Record]) -> Vec<Early> {
             .filter(|i| start_us(&records[**i]) <= sent)
             .map(&kind)
             .collect();
-        // a marker before any data speaks for data still to come; a pointer
+        // a marker before any data speaks for data still to come; a manifest
         // before any may be a plan of it
-        if before.is_empty() && is_pointer(k) {
+        if before.is_empty() && is_pointer(k) && !is_current(k) {
             continue;
         }
+        // a pointer to the current version, written before any version was and
+        // not after the last: each time ahead of the version it names, which
+        // has a folder of its own
+        let ahead = is_current(k) && start_us(&records[by_time[0]]) >= first[&(*b, *k)];
         let mut until = end_us(m);
         let mut late = Vec::new();
         for i in by_time {
@@ -311,7 +329,7 @@ pub fn early(records: &[Record]) -> Vec<Early> {
             if start_us(r) > until + SAME_JOB_US {
                 break;
             }
-            if before.is_empty() || before.contains(&kind(&i)) {
+            if ahead || before.is_empty() || before.contains(&kind(&i)) {
                 until = until.max(end_us(r));
                 late.push(i);
             }
@@ -338,4 +356,260 @@ pub fn early(records: &[Record]) -> Vec<Early> {
     }
     out.sort_by_key(|e| (start_us(&records[e.marker]), e.marker));
     out
+}
+
+/// The steps told, the stretches of each and the gaps; the rest are counted.
+const STEPS: usize = 10;
+const SPANS: usize = 24;
+
+/// The order a run published in: what it wrote, what it deleted and the
+/// markers it put, each over the run's time, and the stretches in which a
+/// crash leaves what it should not.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Publishing {
+    /// In the order each began.
+    pub steps: Vec<Step>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub more_steps: usize,
+    /// None where the order is right.
+    pub gaps: Vec<Risk>,
+    pub basis: &'static str,
+    pub phrases: Vec<Phrase>,
+    pub text: String,
+}
+
+/// What a step does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Does {
+    Write,
+    /// A marker, or a pointer to the current version.
+    Mark,
+    Delete,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub does: Does,
+    /// The shape of the folder, or of a marker's key (`b/out/hour={n}/`).
+    pub on: String,
+    pub requests: usize,
+    /// The line that sent the most of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// When it was at it: neighbours put together.
+    pub spans: Vec<Span>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Span {
+    pub from_ms: f64,
+    pub to_ms: f64,
+}
+
+/// A stretch of time in which a crash leaves what it should not.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Risk {
+    /// `gone`: deleted, and what replaces it not written yet. `early`: the
+    /// marker is there, and not all it speaks for.
+    #[serde(rename = "as")]
+    pub what: What,
+    pub from_ms: f64,
+    pub to_ms: f64,
+    /// The objects not there meanwhile.
+    pub objects: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum What {
+    Gone,
+    Early,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// Stretches as at most `most`, the nearest put together first.
+fn joined(mut spans: Vec<(i64, i64)>, most: usize) -> Vec<(i64, i64)> {
+    spans.sort_unstable();
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    for (a, b) in spans {
+        match out.last_mut().filter(|l| a <= l.1) {
+            Some(l) => l.1 = l.1.max(b),
+            None => out.push((a, b)),
+        }
+    }
+    if out.len() > most {
+        let mut between: Vec<i64> = out.windows(2).map(|w| w[1].0 - w[0].1).collect();
+        between.sort_unstable();
+        // (the widest `most - 1` stay)
+        let near = between[between.len() - most];
+        let mut kept: Vec<(i64, i64)> = Vec::new();
+        for (a, b) in out {
+            match kept.last_mut().filter(|l| a - l.1 <= near) {
+                Some(l) => l.1 = b,
+                None => kept.push((a, b)),
+            }
+        }
+        out = kept;
+    }
+    out
+}
+
+/// [`Publishing`] of a run that puts a marker beside its data, or whose
+/// deletes come before what replaces them; none of any other. `start` in
+/// µs: the first request's.
+pub fn publishing(records: &[Record], start: i64) -> Option<Publishing> {
+    let marks = |r: &Record| (r.key.as_deref()).is_some_and(|k| is_marker(k) || is_pointer(k));
+    let deletes = |r: &Record| matches!(r.kind.as_str(), "DeleteObject" | "DeleteObjects");
+    let marked = records.iter().any(|r| writes_object(r) && marks(r));
+    if !marked && !records.iter().any(deletes) {
+        return None;
+    }
+    let batches = crate::detect::batch_deletes(records);
+    let (gone, early) = (deleted_first(records, &batches), early(records));
+    drop(batches);
+    if gone.is_empty() && early.is_empty() {
+        // (a marker is told of beside data alone: a state file written over
+        // and over publishes nothing)
+        let mut data = records.iter().filter(|r| writes_object(r) && !marks(r));
+        if !marked || data.next().is_none() {
+            return None;
+        }
+    }
+    let ms = |us: i64| ((us - start) as f64 / 100.0).round() / 10.0;
+    #[derive(Default)]
+    struct Of {
+        requests: usize,
+        spans: Vec<(i64, i64)>,
+        places: HashMap<String, usize>,
+    }
+    let mut of: HashMap<(Does, String), Of> = HashMap::new();
+    // (a folder's shape is reckoned once: a million writes are of a few)
+    let mut shapes: HashMap<String, String> = HashMap::new();
+    for r in records {
+        let does = if deletes(r) && made(r) {
+            Does::Delete
+        } else if writes_object(r) {
+            if marks(r) { Does::Mark } else { Does::Write }
+        } else {
+            continue;
+        };
+        let at = match does {
+            Does::Mark => {
+                let (b, k) = (r.bucket.as_deref(), r.key.as_deref());
+                format!("{}/{}", b.unwrap_or(""), k.unwrap_or(""))
+            }
+            _ => crate::profile::folder_of(r),
+        };
+        let shape = match shapes.get(&at) {
+            Some(s) => s.clone(),
+            None => {
+                let s = crate::profile::stable(&at);
+                if shapes.len() < 10_000 {
+                    shapes.insert(at, s.clone());
+                }
+                s
+            }
+        };
+        let step = of.entry((does, shape)).or_default();
+        step.requests += 1;
+        step.spans.push((start_us(r), end_us(r)));
+        if step.spans.len() >= 4096 {
+            step.spans = joined(std::mem::take(&mut step.spans), 1024);
+        }
+        if let Some(place) = sonde_proxy::callers::edit_place(r) {
+            *step.places.entry(place).or_default() += 1;
+        }
+    }
+    let mut steps: Vec<Step> = of
+        .into_iter()
+        .map(|((does, on), s)| Step {
+            does,
+            on,
+            requests: s.requests,
+            place: (s.places.into_iter())
+                .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+                .map(|(p, _)| p),
+            spans: joined(s.spans, SPANS)
+                .into_iter()
+                .map(|(a, b)| Span {
+                    from_ms: ms(a),
+                    to_ms: ms(b),
+                })
+                .collect(),
+        })
+        .collect();
+    // the markers and the deletes first, then the largest
+    steps.sort_by(|a, b| {
+        ((a.does == Does::Write).cmp(&(b.does == Does::Write)))
+            .then_with(|| b.requests.cmp(&a.requests))
+            .then_with(|| a.on.cmp(&b.on))
+    });
+    // (the data is what the order is of: half the rows are its)
+    let control = steps.iter().filter(|s| s.does != Does::Write).count();
+    let data = steps.len() - control;
+    let shown = control.min(STEPS.saturating_sub(data.min(STEPS / 2)));
+    let more_steps = steps.len().saturating_sub(shown + data.min(STEPS - shown));
+    let writes = steps.split_off(control);
+    steps.truncate(shown);
+    steps.extend(writes.into_iter().take(STEPS - shown));
+    steps.sort_by(|a, b| {
+        (a.spans[0].from_ms.total_cmp(&b.spans[0].from_ms)).then_with(|| a.on.cmp(&b.on))
+    });
+    let until = |of: &[usize]| {
+        of.iter()
+            .map(|i| end_us(&records[*i]))
+            .max()
+            .unwrap_or(start)
+    };
+    let mut gaps: Vec<Risk> = (gone.iter())
+        .map(|g| Risk {
+            what: What::Gone,
+            from_ms: ms(start_us(&records[g.deletes[0]])),
+            to_ms: ms(until(&g.writes)),
+            objects: g.objects,
+        })
+        .chain(early.iter().map(|e| Risk {
+            what: What::Early,
+            from_ms: ms(end_us(&records[e.marker])),
+            to_ms: ms(until(&e.late)),
+            objects: e.late.len(),
+        }))
+        .collect();
+    let longest = |a: &Risk, b: &Risk| (b.to_ms - b.from_ms).total_cmp(&(a.to_ms - a.from_ms));
+    gaps.sort_by(longest);
+    let said = gaps.len();
+    let phrases = vec![match gaps.first() {
+        Some(g) => p(
+            match g.what {
+                What::Gone => "publish.gone",
+                What::Early => "publish.early",
+            },
+            &[
+                ("n", said.to_string()),
+                ("s", plural(said)),
+                ("time", sonde_fmt::duration(g.to_ms - g.from_ms)),
+                ("m", g.objects.to_string()),
+                ("ms", plural(g.objects)),
+            ],
+        ),
+        None => p("publish.right", &[]),
+    }];
+    gaps.truncate(SPANS);
+    gaps.sort_by(|a, b| a.from_ms.total_cmp(&b.from_ms));
+    Some(Publishing {
+        steps,
+        more_steps,
+        gaps,
+        basis: crate::depth::MEASURED,
+        text: crate::phrase::en(&phrases),
+        phrases,
+    })
 }

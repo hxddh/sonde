@@ -600,7 +600,7 @@ fn writes_by_bucket<'a>(
 }
 
 /// The objects each DeleteObjects names, by the request's place in `records`.
-fn batch_deletes(records: &[Record]) -> Vec<(usize, Vec<reqlog::Deleted>)> {
+pub(crate) fn batch_deletes(records: &[Record]) -> Vec<(usize, Vec<reqlog::Deleted>)> {
     records
         .iter()
         .enumerate()
