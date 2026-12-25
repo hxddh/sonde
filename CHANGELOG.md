@@ -29,6 +29,7 @@ What sonde tells you to change is safe to do, runs where you paste it, and misse
 - A manifest read for the ETag it is then written on is no longer called read again and again.
 - `run --trial` on the built-in demo store lets the program delete its own files; it was refused, and so not tried.
 - An upload's parts sent one after another are found on a machine that takes long to hash each.
+- Reads of what another loop wrote are no longer told to go in rounds, with code that named `rounds` and did not run.
 
 ### 中文
 
@@ -45,6 +46,7 @@ What sonde tells you to change is safe to do, runs where you paste it, and misse
 - 修复：为了取得 ETag、再按该 ETag 写回而读取的清单，不再被说成反复读取。
 - 修复：在内置演示存储上 `run --trial` 时，程序可以删除自己的文件；原先会被拒绝，因而无法测试。
 - 修复：在计算哈希较慢的机器上，一个接一个上传的分段现在也能被发现。
+- 修复：读取另一个循环写入的对象时，不再建议“分轮”发送；原先给出的代码引用了未定义的 `rounds`，无法运行。
 
 ## [46.0.0] - 2026-12-24
 

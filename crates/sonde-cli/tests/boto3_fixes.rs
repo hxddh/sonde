@@ -306,7 +306,8 @@ fn a_size_is_asked_with_a_head_as_the_fix_says() {
     if !boto3() {
         return;
     }
-    let put = "sizes = {f\"in/{i}\": 3_000_000 + i for i in range(6)}\nfor k, n in sizes.items():\n    s3.put_object(Bucket=b, Key=k, Body=b\"y\" * n)\nstart, end = 10, 19\n";
+    // (larger than what the sockets hold on a busy machine: what is in them was sent)
+    let put = "sizes = {f\"in/{i}\": 16_000_000 + i for i in range(6)}\nfor k, n in sizes.items():\n    s3.put_object(Bucket=b, Key=k, Body=b\"y\" * n)\nstart, end = 10, 19\n";
     let bad = "for k, n in sizes.items():\n    assert s3.get_object(Bucket=b, Key=k)[\"ContentLength\"] == n\n";
     let t = tempfile::tempdir().unwrap();
     let was = run(t.path(), "size", &format!("{PRELUDE}{put}{bad}"), &[]);

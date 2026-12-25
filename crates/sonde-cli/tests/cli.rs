@@ -2831,7 +2831,7 @@ fn a_fix_is_confirmed_with_what_it_saved_and_an_undone_one_is_new_again() {
         "  first request to last 739 ms: your program's own 250 ms (34%) · waiting on the store 489 ms (91 requests, median 3.3 ms)",
         // dropping the HEADs first, the GETs left sent at once with it (36.0:
         // one chain of every line's requests, "85 requests … 8 at once")
-        "· 20 objects under etl-bucket/run/in/ were checked with HEAD and then read with GET: the GET alone answers both\n    saving: ≈116 ms of 739 ms attributed (16%)",
+        "· 20 objects under etl-bucket/run/in/ were checked with HEAD and then read with GET: the GET alone answers both\n    saving: ≈121 ms of 739 ms attributed (16%)",
         "    also: and send the other 20 requests 8 at once",
         "    at etl.py:19 <module> (20 requests)",
         "    fix for boto3:",

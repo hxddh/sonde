@@ -394,8 +394,8 @@ def files_changed_on_their_way(t):
 
 @case
 def files_opened_for_their_size(t):
-    many(lambda n: put(f"{t}in/{n}", b"x" * 4 * MB), range(12))
-    assert sum(s3.get_object(Bucket=B, Key=f"{t}in/{n}")["ContentLength"] for n in range(12)) == 48 * MB
+    many(lambda n: put(f"{t}in/{n}", b"x" * 12 * MB), range(12))
+    assert sum(s3.get_object(Bucket=B, Key=f"{t}in/{n}")["ContentLength"] for n in range(12)) == 144 * MB
 
 
 @case

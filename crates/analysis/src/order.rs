@@ -121,7 +121,13 @@ pub(crate) fn order(
                     wait => *l.waits.entry(wait).or_default() += 1,
                 }
             }
-            let level = |i: u32| c.levels[i as usize];
+            // (levels others' requests alone made are no rounds of this loop)
+            let first = c.levels[of[0].0 as usize];
+            let one = of.iter().any(|&(i, _)| c.levels[i as usize] != first)
+                && crate::profile::waits_on_others(of.iter().filter_map(|&(i, _)| {
+                    Some((by_id.get(&c.ids[i as usize])?, c.waits[i as usize]))
+                }));
+            let level = |i: u32| if one { 0 } else { c.levels[i as usize] };
             of.sort_unstable_by(|a, b| level(a.0).cmp(&level(b.0)).then(b.1.total_cmp(&a.1)));
             for round in of.chunk_by(|a, b| level(a.0) == level(b.0)) {
                 let waves = round.iter().step_by(CHAIN_CONCURRENCY);
