@@ -623,8 +623,10 @@ fn the_apps_reading_of_a_run_tells_an_objects_versions_apart_too() {
         }
     }
     let of = |records: &[Record]| {
-        let mut run = Run::default();
-        run.records = records.to_vec();
+        let run = Run {
+            records: records.to_vec(),
+            ..Default::default()
+        };
         let o = why(&run).history.unwrap().objects.remove(0);
         let reads = |l: &sonde_analysis::history::Life| l.reads.len();
         (o.outlived, o.lives.iter().map(reads).collect::<Vec<_>>())
