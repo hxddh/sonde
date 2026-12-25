@@ -21,7 +21,7 @@ jobs:
           run-args: --url ${{ vars.S3_URL }}
 ```
 
-Runs on Linux and macOS runners. Each push to `main` keeps its run as an artifact; a pull request is checked against
+Runs on Linux and macOS (Apple silicon) runners; on Intel macOS ones, `@v46` is the last. Each push to `main` keeps its run as an artifact; a pull request is checked against
 the newest one. The first push, with no run kept yet and no limit in `sonde.toml`, has nothing to be checked against:
 it passes with a notice, and its run is kept as the baseline. To hold every run to limits from the first, commit the
 `sonde.toml` that `sonde check RUN --init` writes.

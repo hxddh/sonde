@@ -169,6 +169,33 @@ is "install: its manual pages beside bin" "$(cat "$t/home/share/man/man1/sonde.1
 installs "$t/elsewhere"
 is "install: none beside a folder that is no bin" "$(find "$t" -maxdepth 1 -name share | wc -l | tr -d ' ')" 0
 
+# a Mac: Apple silicon's build, under Rosetta too; an Intel one's until 46.2.0, the last (47.0, D-814)
+mkdir -p "$t/mac"
+cat >"$t/mac/uname" <<'EOF'
+#!/bin/sh
+case "$1" in -s) echo Darwin ;; *) echo "$MACHINE" ;; esac
+EOF
+cat >"$t/mac/sysctl" <<'EOF'
+#!/bin/sh
+echo "$ARM"
+EOF
+cp "$t/net/curl" "$t/mac/curl"
+sed -i.was 's/v20.0.0/v47.0.0 v46.2.0/' "$t/mac/curl"
+chmod +x "$t/mac/"*
+mac() { # MACHINE ARM VERSION: the file asked for
+  : >"$t/curl.log"
+  PATH="$t/mac:$PATH" MACHINE="$1" ARM="$2" SONDE_VERSION="$3" SONDE_VERIFY=0 SONDE_INSTALL_DIR="$t/mac/bin" sh "$here/../install.sh" >"$t/said" 2>&1 || true
+  sed -n 's|.*/releases/||p' "$t/curl.log" | head -n 1
+}
+is "install on Apple silicon" "$(mac arm64 1 47)" download/v47.0.0/sonde-macos-aarch64.tar.gz
+is "install in a shell under Rosetta" "$(mac x86_64 1 latest)" latest/download/sonde-macos-aarch64.tar.gz
+is "install on an Intel Mac: 46.2.0 and before" "$(mac x86_64 0 46) $(mac x86_64 0 v46.2.0) $(mac x86_64 0 9.1.0)" \
+  "download/v46.2.0/sonde-macos-x86_64.tar.gz download/v46.2.0/sonde-macos-x86_64.tar.gz download/v9.1.0/sonde-macos-x86_64.tar.gz"
+for v in latest 47 47.0.0 100.0.0; do
+  is "install of $v on an Intel Mac is refused" "$(mac x86_64 0 "$v")" ""
+  is "it gives the command for the last with it" "$(grep -c 'SONDE_VERSION=46.2.0 sh' "$t/said")" 1
+done
+
 # a pull request: the newest of the base branch's runs that kept the artifact
 export GITHUB_BASE_REF=main
 FAKE_RUNS="11 22" FAKE_HAS=22 step baseline >"$t/said"

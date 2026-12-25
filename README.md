@@ -79,7 +79,7 @@ More: [architecture](docs/dev/architecture.md), [security](docs/security.md).
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/hxddh/sonde/main/install.sh | sh   # Linux, macOS
+curl -fsSL https://raw.githubusercontent.com/hxddh/sonde/main/install.sh | sh   # Linux, macOS (Apple silicon)
 ```
 
 Or download from [Releases](https://github.com/hxddh/sonde/releases): terminal binaries for Linux, macOS and

@@ -6,6 +6,7 @@
 #   SONDE_VERSION=34.0.0 SONDE_INSTALL_DIR=$HOME/bin sh install.sh
 #   SONDE_VERSION=23 sh install.sh    # the newest 23.x (23.1: the newest 23.1.x)
 #   SONDE_STATIC=1 sh install.sh    # Linux x86_64: the static (musl) build
+#   SONDE_VERSION=46.2.0 sh install.sh    # a Mac with an Intel processor: the last for it
 #   SONDE_VERIFY=1 sh install.sh    # fail unless gh confirms the provenance
 set -eu
 repo="hxddh/sonde"
@@ -24,6 +25,8 @@ case "$arch" in
   arm64|aarch64) arch=aarch64 ;;
   *) fail "no sonde build for $arch" ;;
 esac
+# a shell under Rosetta says x86_64 of an Apple silicon Mac
+if [ "$os-$arch" = macos-x86_64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then arch=aarch64; fi
 # The Linux builds need glibc 2.35 or newer (built on Ubuntu 22.04). Alpine
 # and other musl systems take the static x86_64 build, and so does an older
 # glibc: the glibc build is tried after it is unpacked (below). aarch64 has
@@ -67,6 +70,13 @@ case "$version" in
     esac
     ;;
 esac
+if [ "$os-$arch" = macos-x86_64 ]; then
+  case "$version" in
+    [0-9].* | [1-3][0-9].* | 4[0-6].*) ;;
+    *) fail "sonde 47.0.0 and newer have no build for Macs with an Intel processor. The last one with it is 46.2.0:
+  curl -fsSL https://raw.githubusercontent.com/$repo/main/install.sh | SONDE_VERSION=46.2.0 sh" ;;
+  esac
+fi
 if [ "$version" = latest ]; then
   base="https://github.com/$repo/releases/latest/download"
 else
