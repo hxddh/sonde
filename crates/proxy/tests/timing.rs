@@ -68,7 +68,11 @@ async fn proxy(store: &str, log: RequestLog) -> Proxy {
 /// A GET of `path` as a program sends it, signed with the proxy's keys
 /// when there is one.
 fn get(host: &str, path: &str, keys: Option<(&str, &str)>) -> String {
-    let mut req = format!("GET {path} HTTP/1.1\r\nhost: {host}\r\n");
+    ask("GET", host, path, keys)
+}
+
+fn ask(method: &str, host: &str, path: &str, keys: Option<(&str, &str)>) -> String {
+    let mut req = format!("{method} {path} HTTP/1.1\r\nhost: {host}\r\n");
     if let Some((key, secret)) = keys {
         let now = Utc::now();
         let date = now.format("%Y%m%dT%H%M%SZ").to_string();
@@ -82,7 +86,7 @@ fn get(host: &str, path: &str, keys: Option<(&str, &str)>) -> String {
         ];
         let sig = sigv4::sign(
             &SignInput {
-                method: "GET",
+                method,
                 canonical_uri: path,
                 query: &[],
                 headers: &headers,
@@ -222,4 +226,75 @@ async fn a_records_time_covers_the_body_going_to_a_slow_reader() {
         record.latency_ms
     );
     assert_eq!(record.response_bytes, Some(n as u64));
+}
+
+/// Answers taken, on a connection left open and idle after each, are never
+/// said not to have reached the program.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_the_program_took_is_never_said_unheard() {
+    let store = store().await;
+    let log = RequestLog::default();
+    let proxy = proxy(&store, log.clone()).await;
+    let (key, secret) = proxy.client_keys();
+    let addr = proxy.addr().to_string();
+    let mut idle = Vec::new();
+    for (method, n) in [
+        ("GET", 0),
+        ("GET", 1),
+        ("GET", 16 << 10),
+        ("GET", 40_000),
+        ("HEAD", 9),
+        ("PUT", 0),
+        ("DELETE", 0),
+    ] {
+        let req = ask(method, &addr, &format!("/data/{n}"), Some((key, secret)));
+        let mut conn = TcpStream::connect(&addr).unwrap();
+        conn.write_all(req.as_bytes()).unwrap();
+        idle.push(conn);
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    drop(idle);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let records = log.list(&reqlog::Filter::default(), 100);
+    assert_eq!(records.len(), 7);
+    for r in &records {
+        assert_eq!(r.rare().transport_error, None, "{r:?}");
+        assert!(r.latency_ms < 1000.0, "{r:?}");
+    }
+}
+
+/// A program that asks and asks and reads nothing: the answer that found no
+/// room is said, with how long it waited; those before it are not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_could_not_be_sent_is_said() {
+    let store = store().await;
+    let log = RequestLog::default();
+    let proxy = proxy(&store, log.clone()).await;
+    let (key, secret) = proxy.client_keys();
+    let addr = proxy.addr().to_string();
+    let req = ask("GET", &addr, "/data/16000", Some((key, secret)));
+    let conn = TcpStream::connect(&addr).unwrap();
+    let mut asking = conn.try_clone().unwrap();
+    std::thread::spawn(move || while asking.write_all(req.as_bytes()).is_ok() {});
+    // until no more are answered, and a while after
+    let mut answered = 0;
+    loop {
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        let now = log.list(&reqlog::Filter::default(), 100_000).len();
+        if now == answered && now > 0 {
+            break;
+        }
+        answered = now;
+    }
+    conn.shutdown(std::net::Shutdown::Both).unwrap();
+    drop(conn);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let records = log.list(&reqlog::Filter::default(), 100_000);
+    let unheard = |r: &reqlog::Record| {
+        let why = r.rare().transport_error.clone().unwrap_or_default();
+        why.contains("did not reach the program")
+    };
+    let said: Vec<_> = records.iter().filter(|r| unheard(r)).collect();
+    assert_eq!(said.len(), 1, "of {}", records.len());
+    assert!(said[0].is_error() && said[0].latency_ms >= 1000.0);
 }

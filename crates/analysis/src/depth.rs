@@ -705,6 +705,23 @@ pub(crate) fn limit(
         kind = "unknown";
         phrase = p("limit.nothing", &[]);
     }
+    // most of what failed is an answer the program did not get: said so
+    let unheard = (kind == "failed")
+        .then(|| crate::signals::unheard(records))
+        .flatten()
+        .filter(|(_, waited)| *waited * 2.0 >= ms);
+    if let Some((r, waited)) = unheard {
+        phrase = p(
+            "limit.unheard",
+            &[
+                ("pct", pct(ms)),
+                ("kind", r.kind.to_string()),
+                ("id", r.id.to_string()),
+                ("answered", time(r.latency_ms - waited)),
+                ("waited", time(waited)),
+            ],
+        );
+    }
     let mut phrases = vec![phrase];
     // queued for the client's pool: whether more at once got more done,
     // and a larger pool than the run before's did
@@ -772,7 +789,10 @@ pub(crate) fn limit(
         ms: round(ms),
         wall_ms: round(wall_ms),
         second,
-        why: (kind == "unknown").then_some("nothing"),
+        why: match kind {
+            "unknown" => Some("nothing"),
+            _ => unheard.map(|_| "unheard"),
+        },
         parts: Parts {
             program_ms: round(parts.program_ms),
             first_byte_ms: round(parts.first_byte_ms),

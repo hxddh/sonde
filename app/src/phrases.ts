@@ -24,6 +24,7 @@ function oneFigure(tpl: string, args: Record<string, string>): string {
  * language (English: as it came); any other is said as it came (40.0: English in every language). */
 const CAUSES: [RegExp, Key][] = [
   [/^no answer$/i, "signal.why.noAnswer"],
+  [/did not reach the program/i, "signal.why.unheard"],
   [/refused/i, "signal.why.refused"],
   [/reset/i, "signal.why.reset"],
   [/timed? ?out|deadline has elapsed/i, "signal.why.timedOut"],

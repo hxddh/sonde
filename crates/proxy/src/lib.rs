@@ -979,8 +979,6 @@ pub fn raise_open_files() {
     }
 }
 
-/// Serves one connection until it closes, or until the proxy stops: then
-/// the request it is on is answered and recorded first.
 /// How long a connection from another machine (`--allow-remote`) may take
 /// to say it is TLS and get through its handshake.
 const HANDSHAKE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -998,17 +996,120 @@ fn handshake_within(cfg: &ProxyConfig) -> std::time::Duration {
 /// How long a request's head may take to come, from another machine.
 const HEADER_READ: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The last answer of a connection, until all of it was handed to the
+/// system to send (47.0): a program that hangs with an answer sonde has
+/// recorded is told apart from one whose answer never left.
+struct Sending {
+    /// Its record, and when it was done with.
+    waits: parking_lot::Mutex<Option<(reqlog::Unheard, Instant)>>,
+    log: RequestLog,
+}
+
+impl Sending {
+    /// The largest answer watched: a larger one waits on a program that
+    /// reads it as it goes, which is no fault.
+    const SMALL: u64 = 16 << 10;
+    /// How long an answer may wait before it is said.
+    const LONG: std::time::Duration = std::time::Duration::from_secs(1);
+
+    /// All that was to be sent was, or never will be.
+    fn done(&self) {
+        let waited = self.waits.lock().take();
+        if let Some((mut what, since)) = waited
+            && since.elapsed() >= Self::LONG
+        {
+            what.ms = since.elapsed().as_secs_f64() * 1000.0;
+            self.log.unheard(what);
+        }
+    }
+}
+
+/// A connection that tells [`Sending`] when what was written to it went.
+struct Told<I> {
+    io: I,
+    sending: Arc<Sending>,
+}
+
+impl<I> Drop for Told<I> {
+    fn drop(&mut self) {
+        self.sending.done();
+    }
+}
+
+type Poll<T> = std::task::Poll<std::io::Result<T>>;
+
+impl<I: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Told<I> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<()> {
+        std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Told<I> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> Poll<usize> {
+        std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<usize> {
+        std::pin::Pin::new(&mut self.io).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> Poll<()> {
+        // (hyper flushes once its own buffer is written: all of the answer)
+        let flushed = std::pin::Pin::new(&mut self.io).poll_flush(cx);
+        if let std::task::Poll::Ready(Ok(())) = flushed {
+            self.sending.done();
+        }
+        flushed
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> Poll<()> {
+        std::pin::Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+/// Serves one connection until it closes, or until the proxy stops: then
+/// the request it is on is answered and recorded first.
 async fn serve<I>(shared: Arc<Shared>, io: I, mut stopping: tokio::sync::watch::Receiver<bool>)
 where
     I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let remote = shared.cfg.allow_remote;
+    let sending = Arc::new(Sending {
+        waits: parking_lot::Mutex::new(None),
+        log: shared.log.clone(),
+    });
+    let io = Told {
+        io,
+        sending: sending.clone(),
+    };
     // the requests this connection has carried: its first is marked
     // ([`reqlog::CONN_HEADER`]), so a program that opens one a request is seen
     let carried = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let svc = service_fn(move |req| {
         let first = carried.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
-        handle(shared.clone(), req, first)
+        handle(shared.clone(), req, first, sending.clone())
     });
     let mut builder = hyper::server::conn::http1::Builder::new();
     // taking other machines' requests (`--allow-remote`), a request's head
@@ -1834,6 +1935,7 @@ async fn handle(
     shared: Arc<Shared>,
     req: Request<Incoming>,
     first: bool,
+    sending: Arc<Sending>,
 ) -> Result<Response<Out>, Infallible> {
     let (parts, body) = req.into_parts();
     let busy = match &shared.cfg.crash {
@@ -2983,6 +3085,7 @@ async fn handle(
         made: made_on_answer,
         record: Some(record),
         log: shared.clone(),
+        sending,
         received,
         fetched,
         read: 0,
@@ -3888,6 +3991,8 @@ fn quiet_limited(
 struct Pending {
     record: Option<Record>,
     log: Arc<Shared>,
+    /// The connection its answer goes out on.
+    sending: Arc<Sending>,
     received: Instant,
     fetched: std::time::Duration,
     read: u64,
@@ -3999,7 +4104,12 @@ impl Drop for Pending {
                     .response_headers
                     .push(Header::new(reqlog::NAMED_HEADER, id.to_string()));
             }
+            let mut unheard = (self.read <= Sending::SMALL).then(|| reqlog::Unheard::of(&r));
             let id = self.log.log.push(r);
+            if let Some(mut u) = unheard.take() {
+                u.id = id;
+                *self.sending.waits.lock() = Some((u, Instant::now()));
+            }
             if let Some(n) = self.names.take() {
                 n.logged(id);
             }

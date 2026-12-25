@@ -133,6 +133,11 @@ Written since format 3 for a program `sonde run` started; an imported run, a tri
 
 A piece of the program's output (escape codes included) and when it arrived. A line starting `{"log":` is a log line.
 
+One may also carry `unheard` (47.0): the answer to a request before it did not reach the program. `{"id", "ms", "endedUs",
+"failed", "bytes"}`: the request, how long its answer was still waiting to be sent, and what its record said (its end in µs
+since 1970, whether it had failed, the bytes it got). A reader adds `ms` to that request's time and holds it failed; the
+line's `text` says the same to one that does not.
+
 ## Versions
 
 - The format is version `3`, written since 44.0; version `2` (20.0 to 43.0), which has no places or usage lines, is

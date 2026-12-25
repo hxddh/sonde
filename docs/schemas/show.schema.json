@@ -2794,9 +2794,10 @@
             "refused",
             "keysRefused",
             "noBucket",
-            "allFailed"
+            "allFailed",
+            "unheard"
           ],
-          "description": "In every output (41.0; before, with `--all`). With `unknown`: the run's times are to the second (an imported log's), or none of its time is accounted for. With `failed`, every request failed (41.0): the store never reached (`unreachable`), sonde refused them (`refused`), the store refused the keys sonde signed with (`keysRefused`), the bucket is not there (`noBucket`), else `allFailed`, the store's codes in `text`."
+          "description": "In every output (41.0; before, with `--all`). With `unknown`: the run's times are to the second (an imported log's), or none of its time is accounted for. With `failed`, every request failed (41.0): the store never reached (`unreachable`), sonde refused them (`refused`), the store refused the keys sonde signed with (`keysRefused`), the bucket is not there (`noBucket`), else `allFailed`, the store's codes in `text`; or `unheard` (47.0), most of that time went on an answer sonde had and could not hand to the program."
         },
         "parts": {
           "$ref": "#/$defs/parts",

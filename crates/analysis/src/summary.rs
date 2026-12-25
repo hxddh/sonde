@@ -577,8 +577,13 @@ impl Counter {
         } else {
             self.torn = None;
         }
+        if line.starts_with(b"{\"log\"") {
+            if let Some(u) = crate::run::unheard_in(line) {
+                self.unheard(&u);
+            }
+            return;
+        }
         if line.trim_ascii().is_empty()
-            || line.starts_with(b"{\"log\"")
             || crate::vitals::Line::is(line)
         {
             return;
@@ -632,6 +637,16 @@ impl Counter {
             r.request_bytes.get().unwrap_or(0),
             r.response_bytes.get().unwrap_or(0),
         );
+    }
+
+    /// A request counted before failed after all, that much later.
+    fn unheard(&mut self, u: &reqlog::Unheard) {
+        if !u.failed {
+            self.errors += 1;
+            self.bytes_down = self.bytes_down.saturating_sub(u.bytes);
+        }
+        let end = u.ended_us + (u.ms * 1000.0) as i64;
+        self.last = self.last.map(|l| l.max(end));
     }
 
     /// A request's user agent, counted by its client.
@@ -1062,6 +1077,60 @@ mod tests {
             crate::run::compress(&to).unwrap();
         }
         to
+    }
+
+    /// 47.0: an answer sonde had and the program did not get is read the same
+    /// from the run's file whole, lean, as it grows, and by its lines; and it
+    /// is what the run is limited by, not the store.
+    #[test]
+    fn an_answer_not_heard_is_said_after_its_request() {
+        use reqlog::Sink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hung.sonde");
+        let from = crate::run::RunFile::open(&fixture(dir.path(), "etl-1-base.sonde", false));
+        let from = from.unwrap();
+        let mut records: Vec<_> = from.records.into_iter().take(6).collect();
+        for r in &mut records {
+            r.latency_ms = 5.0;
+        }
+        let start = records.iter().map(|r| r.time).min().unwrap();
+        let mut header = crate::run::RunHeader::new("lake", "http://e", "r", None);
+        header.program_start = Some(start);
+        header.program_ms = Some(9_100.0);
+        let w = crate::run::RunWriter::create(&path, &header).unwrap();
+        for r in &records {
+            w.write(r);
+        }
+        w.flush().unwrap();
+        let mut grown = crate::run::RunFile::open(&path).unwrap();
+        let at = std::fs::metadata(&path).unwrap().len();
+        let last = records.last().unwrap();
+        w.unheard(&reqlog::Unheard {
+            ms: 9_000.0,
+            ..reqlog::Unheard::of(last)
+        });
+        w.flush().unwrap();
+        grown.read_more(&path, at).unwrap();
+        let whole = crate::run::RunFile::open(&path).unwrap();
+        let lean = crate::run::RunFile::read(&path, crate::run::Keep::Analysis).unwrap();
+        for run in [&grown, &whole, &lean] {
+            let r = run.records.iter().find(|r| r.id == last.id).unwrap();
+            assert!((r.latency_ms - 9_005.0).abs() < 0.01, "{r:?}");
+            assert_eq!(run.records.iter().filter(|r| r.is_error()).count(), 1);
+            let a = crate::view::Analysis::of_records(&run.header, &run.records, &Default::default());
+            let l = a.limit.unwrap();
+            assert_eq!((l.kind, l.why), ("failed", Some("unheard")), "{}", l.text);
+            assert!(l.text.contains("answered in 5.0 ms"), "{}", l.text);
+        }
+        assert_eq!(whole.logs.len(), 1);
+        let (by_lines, all) = (
+            counted(&path).unwrap(),
+            summarize_run(&whole.records, &whole.header),
+        );
+        assert_eq!(
+            (by_lines.requests, by_lines.errors, by_lines.bytes_down),
+            (all.requests, all.errors, all.bytes_down)
+        );
     }
 
     #[test]

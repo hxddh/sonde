@@ -720,8 +720,9 @@ export interface Limit {
   ms: number;
   wallMs: number;
   second?: string;
-  /** With `unknown`, why it cannot be told; with `failed`, why every request failed (41.0). */
-  why?: "untimed" | "nothing" | "unreachable" | "refused" | "keysRefused" | "noBucket" | "allFailed";
+  /** With `unknown`, why it cannot be told; with `failed`, why every request failed (41.0), or `unheard`: an answer the
+   * program did not get took most of it (47.0). */
+  why?: "untimed" | "nothing" | "unreachable" | "refused" | "keysRefused" | "noBucket" | "allFailed" | "unheard";
   /** The run's time by what it went to, in ms: they add up to `wallMs`. */
   parts?: Parts;
   phrases: Phrase[];
