@@ -114,6 +114,7 @@ pub(super) fn print(
             By::Order => ("order", serde_json::json!(a.why.order)),
             By::Publish => ("publishing", serde_json::json!(a.why.publishing)),
             By::History => ("history", serde_json::json!(a.why.history)),
+            By::Origin => ("origins", serde_json::json!(a.why.origins)),
             _ => ("whole", serde_json::json!(a.why.whole)),
         };
         let mut doc = serde_json::json!({
@@ -136,6 +137,7 @@ pub(super) fn print(
         By::Order => order(a),
         By::Publish => publishing(a),
         By::History => history(a),
+        By::Origin => origins(a),
         _ => states(a, color),
     };
     if lines.is_empty() {
@@ -157,6 +159,7 @@ fn none(by: By) -> &'static str {
         By::Data => "no byte of an object was read or written",
         By::Publish => "it wrote no marker beside data, and deleted nothing before its replacement",
         By::History => "it wrote no object more than once",
+        By::Origin => "no key it asked for came of an answer before: nothing it shows had to wait",
         By::Order => {
             "nothing went one after another: ten requests or more, each sent once the one before it was answered"
         }
@@ -411,6 +414,56 @@ fn publishing(a: &Analysis) -> Vec<String> {
     let mut out = vec![w.text.clone(), String::new()];
     let table = output::table(&["", "", "requests", "from", "to", "at"], &rows).to_string();
     out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    out
+}
+
+/// Where the keys came from, a row a kind of request and folder.
+fn origins(a: &Analysis) -> Vec<String> {
+    use sonde_analysis::origins::How;
+    let Some(o) = &a.why.origins else {
+        return Vec::new();
+    };
+    let from = |ms: f64| format!("+{}", output::duration(ms));
+    let rows: Vec<Vec<String>> = (o.steps.iter().enumerate())
+        .filter_map(|(i, s)| {
+            let (first, last) = (s.spans.first()?, s.spans.last()?);
+            let of = match s.from {
+                Some(f) if f == i => " the one before".into(),
+                Some(f) => format!(" {}", f + 1),
+                None => String::new(),
+            };
+            Some(vec![
+                (i + 1).to_string(),
+                s.kind.clone(),
+                s.on.clone(),
+                match s.how {
+                    How::Given => "the program's own".into(),
+                    How::Named => format!("named by{of}"),
+                    How::Listed => format!("listed by{of}"),
+                    How::Page => "the page before".into(),
+                    How::Written => format!("written by{of}"),
+                },
+                output::grouped(s.requests as u64),
+                output::grouped(s.at_once as u64),
+                s.could.map_or(String::new(), |n| output::grouped(n as u64)),
+                from(first.from_ms),
+                from(last.to_ms),
+                s.place.clone().unwrap_or_default(),
+            ])
+        })
+        .collect();
+    let mut out = vec![o.text.clone(), String::new()];
+    let heads = [
+        "", "kind", "on", "its keys", "requests", "at once", "could", "from", "to", "at",
+    ];
+    let table = output::table(&heads, &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    if o.more_steps > 0 {
+        out.push(format!(
+            "… and {} more",
+            output::grouped(o.more_steps as u64)
+        ));
+    }
     out
 }
 

@@ -402,13 +402,17 @@
           "type": "integer",
           "description": "Keys this run wrote that a listing left out. Absent when 0."
         },
+        "late": {
+          "type": "integer",
+          "description": "Objects a listing left out as if they had come after it (`late-object`). Absent when 0."
+        },
         "relisted": {
           "type": "integer",
-          "description": "Of `stale`, the ones a later listing showed. Absent when 0."
+          "description": "Of `stale` or `late`, the ones a later listing showed. Absent when 0."
         },
         "missed": {
           "type": "integer",
-          "description": "Of `stale`, the ones the program then never read as its clean run did. Absent when 0."
+          "description": "Of `stale`, the ones the program then never read as its clean run did; of `late`, the ones it did not read and its later listings go on past. Absent when 0."
         },
         "rewrote": {
           "type": "integer",

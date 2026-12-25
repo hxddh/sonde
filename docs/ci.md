@@ -15,13 +15,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: hxddh/sonde@v46
+      - uses: hxddh/sonde@v47
         with:
           run: python etl.py --day 2
           run-args: --url ${{ vars.S3_URL }}
 ```
 
-Runs on Linux and macOS runners. Each push to `main` keeps its run as an artifact; a pull request is checked against
+Runs on Linux and macOS (Apple silicon) runners; on Intel macOS ones, `@v46` is the last. Each push to `main` keeps its run as an artifact; a pull request is checked against
 the newest one. The first push, with no run kept yet and no limit in `sonde.toml`, has nothing to be checked against:
 it passes with a notice, and its run is kept as the baseline. To hold every run to limits from the first, commit the
 `sonde.toml` that `sonde check RUN --init` writes.
@@ -83,7 +83,7 @@ Outputs: `passed` (`true`/`false`; `false` when unclear), `file` (the run's), `r
 
 ### Versions
 
-Tag `@v46` installs the newest 46.x; `@v46.2.0` that release. At a branch (`@main`): the newest release of the major
+Tag `@v47` installs the newest 47.x; `@v47.0.0` that release. At a branch (`@main`): the newest release of the major
 its `Cargo.toml` says (none released yet fails the step). At a commit (`@<40-hex sha>`): the release its `Cargo.toml`
 says. `latest` is refused at a branch or a commit.
 

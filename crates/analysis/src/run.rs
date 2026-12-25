@@ -268,6 +268,18 @@ pub struct LogChunk {
 #[derive(Serialize, Deserialize)]
 struct LogLine {
     log: LogChunk,
+    /// The request before whose answer the program did not take (47.0): the
+    /// text says so for a sonde that does not know this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unheard: Option<reqlog::Unheard>,
+}
+
+/// What a log line of a run file says of a request before it.
+pub(crate) fn unheard_in(line: &[u8]) -> Option<reqlog::Unheard> {
+    if !line.windows(9).any(|w| w == b"\"unheard\"") {
+        return None;
+    }
+    serde_json::from_slice::<LogLine>(line).ok()?.unheard
 }
 
 /// Appends records to a run file. Each record is redacted, turned to JSON
@@ -641,6 +653,7 @@ impl RunWriter {
                 time: Utc::now(),
                 text: text.to_string(),
             },
+            unheard: None,
         }));
     }
 
@@ -698,6 +711,20 @@ impl Sink for RunWriter {
     /// (redacted on the writer's thread).
     fn write(&self, record: &Record) {
         self.send(Job::Record(Box::new(record.clone())));
+    }
+
+    fn unheard(&self, what: &reqlog::Unheard) {
+        self.send(Job::Log(LogLine {
+            log: LogChunk {
+                time: Utc::now(),
+                text: format!(
+                    "sonde: the answer to request {} did not reach the program: it was still waiting to be sent {:.1} s later\n",
+                    what.id,
+                    what.ms / 1000.0
+                ),
+            },
+            unheard: Some(what.clone()),
+        }));
     }
 }
 
@@ -1293,6 +1320,12 @@ impl RunFile {
                 if let Ok(x) = serde_json::from_str::<LogLine>(l)
                     && last_log.is_none_or(|t| x.log.time > t)
                 {
+                    if let Some(u) = &x.unheard
+                        && let Some(r) = self.records.iter_mut().find(|r| r.id == u.id)
+                        && r.rare().transport_error.is_none()
+                    {
+                        u.mark(r);
+                    }
                     self.logs.push(x.log);
                 }
             } else if crate::vitals::Line::is(l.as_bytes()) {
@@ -1311,9 +1344,8 @@ impl RunFile {
                     if let Some(n) = crate::moved::length_of(&r) {
                         crate::moved::mark_left(&mut r, n);
                     }
-                    if crate::moved::says_meta(&r) {
-                        crate::moved::mark_meta(&mut r);
-                    }
+                    let said = crate::moved::said_of(&r);
+                    crate::moved::mark_said(&mut r, said);
                     lean(&mut r);
                     calls.contents.add(&mut self.records, &mut r, tag);
                     if let Some(h) = take_call(&mut r) {
@@ -1870,6 +1902,8 @@ struct Block {
     /// … and [`crate::moved::tag`], of a read or a write that says what its key holds.
     held: Vec<u64>,
     logs: Vec<LogChunk>,
+    /// Answers the program did not take, of requests here or before.
+    unheard: Vec<reqlog::Unheard>,
     vitals: Vec<crate::vitals::Line>,
     /// How many lines it had, and the first that could not be read (its
     /// place in the block, and why): the lines after it are not read.
@@ -1882,6 +1916,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
         records: Vec::new(),
         calls: Vec::new(),
         tags: Vec::new(),
+        unheard: Vec::new(),
         held: Vec::new(),
         logs: Vec::new(),
         vitals: Vec::new(),
@@ -1909,8 +1944,12 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
         if l.starts_with("{\"log\":") {
             match serde_json::from_str::<LogLine>(l) {
                 // read either way (a line that is none is not a run's), kept when asked for
-                Ok(_) if keep == Keep::Analysis => {}
-                Ok(x) => out.logs.push(x.log),
+                Ok(x) => {
+                    out.unheard.extend(x.unheard);
+                    if keep != Keep::Analysis {
+                        out.logs.push(x.log);
+                    }
+                }
                 Err(e) => out.bad = Some((i, e.to_string())),
             }
             continue;
@@ -1926,7 +1965,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
         // hashed from the line and the record holds none ([`take_call`])
         // (nor its ETag: what differs of it is marked, [`mark_contents`])
         let (mut call, mut tag, mut held, mut length) = (0, 0, 0, None);
-        let mut meta = false;
+        let mut said = 0;
         let read = if keep.lean() {
             let lean = |n: &str| read_by_analysis(n) && !n.eq_ignore_ascii_case(CALL_HEADER);
             Record::from_line_seen(l, &lean, &mut |n, v| {
@@ -1937,7 +1976,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
                     tag = tag_of(v);
                     held = crate::moved::tag(v);
                 }
-                meta |= crate::moved::is_meta(n);
+                said |= crate::moved::said_by(n, v);
                 if n.eq_ignore_ascii_case("content-length") {
                     length = v.trim().parse().ok();
                 }
@@ -1956,9 +1995,7 @@ fn parse_block(bytes: &[u8], keep: Keep) -> Block {
                     if let Some(n) = length {
                         crate::moved::mark_left(&mut r, n);
                     }
-                    if meta {
-                        crate::moved::mark_meta(&mut r);
-                    }
+                    crate::moved::mark_said(&mut r, said);
                 }
                 out.records.push(r)
             }
@@ -2038,6 +2075,11 @@ impl Gathered {
                 self.held.push((base, b.held.clone()));
             }
         }
+        for u in &b.unheard {
+            if let Some(r) = self.records.iter_mut().rev().find(|r| r.id == u.id) {
+                u.mark(r);
+            }
+        }
         self.logs.extend(b.logs);
         for l in b.vitals {
             self.vitals.add(l);
@@ -2055,11 +2097,19 @@ fn read_blocks(
     all: &mut Gathered,
 ) -> Result<Option<String>, ReadError> {
     use std::sync::mpsc;
-    let (work, jobs) = mpsc::sync_channel::<(usize, Vec<u8>)>(workers * 2);
+    // so many blocks are held at once, from their reading to their gathering,
+    // however long one of them takes: what a thread let go of is kept for it
+    // by the allocator, and is no use to what comes after the reading (47.0:
+    // 20 MB at a million, and more of it on a busy machine)
+    let (more, turns) = mpsc::channel::<()>();
+    for _ in 0..workers + 2 {
+        let _ = more.send(());
+    }
+    let (work, jobs) = mpsc::sync_channel::<(usize, Vec<u8>)>(1);
     // the workers hold the jobs' end between them: when they are gone the
     // reader's next block has nowhere to go, and it stops
     let jobs = std::sync::Arc::new(std::sync::Mutex::new(jobs));
-    let (done, results) = mpsc::sync_channel::<(usize, Block)>(workers * 2);
+    let (done, results) = mpsc::sync_channel::<(usize, Block)>(1);
     std::thread::scope(|s| {
         for _ in 0..workers {
             let done = done.clone();
@@ -2079,6 +2129,10 @@ fn read_blocks(
         let reader = s.spawn(move || {
             let mut seq = 0;
             loop {
+                // (none once the gathering has stopped)
+                if turns.recv().is_err() {
+                    return Ok(None);
+                }
                 match lines.block() {
                     Ok(Some(b)) => {
                         if work.send((seq, b.to_vec())).is_err() {
@@ -2102,6 +2156,7 @@ fn read_blocks(
                 if gathered.is_ok() {
                     gathered = all.add(b);
                 }
+                let _ = more.send(());
             }
             if gathered.is_err() {
                 // stop reading: dropping the results ends the workers, and
@@ -2109,6 +2164,7 @@ fn read_blocks(
                 break;
             }
         }
+        drop(more);
         let read = reader
             .join()
             .unwrap_or_else(|_| Err(std::io::Error::other("reading failed")));

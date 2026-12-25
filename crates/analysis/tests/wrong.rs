@@ -648,12 +648,12 @@ fn a_pointer_looked_at_by_another_function_is_not_read_to_be_written_back() {
         let mut r = Run::default();
         for _ in 0..4 {
             for _ in 0..looks {
-                r.get("state/latest.json", 10);
+                r.get("state/counts.json", 10);
                 let caller = Header::new("x-sonde-caller", reader);
                 let g = r.records.last_mut().unwrap();
                 g.lists_mut().request_headers.push(caller);
             }
-            r.put("state/latest.json", 10);
+            r.put("state/counts.json", 10);
             let caller = Header::new("x-sonde-caller", "job.py:9 publish");
             let p = r.records.last_mut().unwrap();
             p.lists_mut().request_headers.push(caller);
@@ -664,4 +664,210 @@ fn a_pointer_looked_at_by_another_function_is_not_read_to_be_written_back() {
     // looked at once for each write, or by the function that writes it
     assert!(run(1, "job.py:3 serve").is_some());
     assert!(run(6, "job.py:3 publish").is_some());
+    // a pointer its one publisher reads for what it published last (47.0)
+    let mut one = Run::default();
+    for _ in 0..4 {
+        one.get("state/latest.json", 10);
+        one.put("state/latest.json", 10);
+    }
+    assert!(one.found("obs.rmw").is_none());
+}
+
+/// A header of a request.
+fn says(r: &mut Record, name: &str, value: &str) {
+    r.lists_mut().request_headers.push(Header::new(name, value));
+}
+
+/// The same records as a run's file is read for the app: its headers let
+/// go, but the marks of what they said.
+fn lean(r: &Run) -> Run {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x.sonde");
+    let mut lines =
+        vec![r#"{"format":"sonde-run","version":3,"created":"2026-01-01T00:00:00Z","endpoint":"e","url":"http://x/","region":"us-east-1"}"#.to_string()];
+    lines.extend(r.records.iter().map(|r| serde_json::to_string(r).unwrap()));
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    let app = sonde_analysis::run::RunFile::open_lean(&path).unwrap();
+    Run {
+        records: app.records.to_vec(),
+        ..Default::default()
+    }
+}
+
+/// `n` small objects, each made as `as_it_is` says.
+fn smalls(n: usize, as_it_is: impl Fn(&mut Record, usize)) -> Run {
+    let mut r = Run::default();
+    for i in 0..n {
+        as_it_is(r.send("PutObject", &format!("out/{i:04}.json"), 100), i);
+    }
+    r
+}
+
+#[test]
+fn small_files_that_are_each_one_of_its_own_are_no_small_files() {
+    let found = |r: &Run| {
+        let whole = r.found("obs.small").is_some();
+        assert_eq!(lean(r).found("obs.small").is_some(), whole, "read lean");
+        whole
+    };
+    assert!(found(&smalls(80, |_, _| {})));
+    let with = |name: &'static str, value: &'static str| {
+        found(&smalls(80, move |r, _| says(r, name, value)))
+    };
+    assert!(!with("content-type", "image/svg+xml"));
+    assert!(!with("Content-Type", "text/javascript; charset=utf-8"));
+    assert!(!with("x-amz-meta-operator", "kim"));
+    // what records are, and what a tool keeps of its own
+    assert!(with("content-type", "application/json"));
+    assert!(with("x-amz-meta-mtime", "1700000000"));
+    assert!(with("x-amz-meta-slatedbputid", "01M6"));
+    // a job's scratch: deleted again in the run
+    let mut scratch = smalls(80, |_, _| {});
+    scratch.delete(
+        &(0..80)
+            .map(|i| format!("out/{i:04}.json"))
+            .collect::<Vec<_>>(),
+    );
+    assert!(!found(&scratch));
+}
+
+#[test]
+fn keys_that_come_late_and_sort_before_the_cursor_are_found() {
+    let run = |after: &str, late: &str, read: bool| {
+        let mut r = Run::default();
+        r.put("in/0900-a.csv", 10);
+        r.put("in/0905-a.csv", 10);
+        r.list("in/", 2, false);
+        r.get("in/0900-a.csv", 10);
+        r.get("in/0905-a.csv", 10);
+        r.put(late, 10);
+        r.put(&late.replace("-b", "-c"), 10);
+        r.put("in/0910-a.csv", 10);
+        let l = r.list("in/", 1, false).lists_mut();
+        l.query.push(("start-after".into(), after.into()));
+        r.get("in/0910-a.csv", 10);
+        if read {
+            r.get(late, 10);
+            r.get(&late.replace("-b", "-c"), 10);
+        }
+        r.found("obs.latekeys")
+    };
+    let o = run("in/0905-a.csv", "in/0903-b.csv", false).unwrap();
+    assert_eq!((o.level, arg(&o, "n")), ("warn", "2".into()));
+    assert_eq!(arg(&o, "key"), "b/in/0903-b.csv");
+    // after the cursor, read by name, or gone back over
+    assert!(run("in/0905-a.csv", "in/0907-b.csv", false).is_none());
+    assert!(run("in/0905-a.csv", "in/0903-b.csv", true).is_none());
+    assert!(run("in/0850", "in/0903-b.csv", false).is_none());
+    assert!(run("", "in/0903-b.csv", false).is_none());
+}
+
+#[test]
+fn parts_of_a_longer_write_read_with_the_new_ones_are_found() {
+    let part = |i: usize| format!("t/day=1/part-{i:05}.parquet");
+    let run = |clean: bool, read: usize| {
+        let mut r = Run::default();
+        (0..12).for_each(|i| r.put(&part(i), 1000));
+        if clean {
+            r.delete(&(0..12).map(part).collect::<Vec<_>>());
+        }
+        (0..8).for_each(|i| r.put(&part(i), 1000));
+        r.list("t/day=1/", 12, false);
+        (0..read).for_each(|i| r.get(&part(i), 1000));
+        r.found("obs.leftover")
+    };
+    let o = run(false, 12).unwrap();
+    assert_eq!(
+        (o.level, arg(&o, "n"), arg(&o, "m")),
+        ("warn", "4".into(), "8".into())
+    );
+    assert_eq!(arg(&o, "key"), "b/t/day=1/part-00008.parquet");
+    assert!(run(true, 8).is_none());
+    assert!(run(false, 8).is_none());
+}
+
+#[test]
+fn what_a_replacing_copy_does_not_say_again_is_found() {
+    let run = |put: &[(&str, &str)], copy: &[(&str, &str)]| {
+        let mut r = Run::default();
+        let p = r.send("PutObject", "site/a.css", 100);
+        put.iter().for_each(|(n, v)| says(p, n, v));
+        let c = r.send("CopyObject", "site/a.css", 0);
+        says(c, "x-amz-copy-source", "b/site/a.css");
+        copy.iter().for_each(|(n, v)| says(c, n, v));
+        let of = |r: &Run| r.found("obs.metalost").map(|o| arg(&o, "what"));
+        assert_eq!(of(&r), of(&lean(&r)));
+        of(&r)
+    };
+    let made = [("content-type", "text/css"), ("content-encoding", "gzip")];
+    let replace = ("x-amz-metadata-directive", "REPLACE");
+    let cache = ("cache-control", "max-age=60");
+    assert_eq!(
+        run(&made, &[replace, cache]).unwrap(),
+        "Content-Type, Content-Encoding"
+    );
+    assert_eq!(
+        run(&made, &[replace, cache, made[0]]).unwrap(),
+        "Content-Encoding"
+    );
+    assert!(run(&made, &[replace, cache, made[0], made[1]]).is_none());
+    // the store's own copy keeps all; one that says nothing means to clear it
+    assert!(run(&made, &[cache]).is_none());
+    assert!(run(&made, &[replace]).is_none());
+    assert!(
+        run(
+            &[("content-type", "application/octet-stream")],
+            &[replace, cache]
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn small_or_short_lived_objects_in_a_cold_class_are_found() {
+    let run = |bytes: u64, class: &str, delete: bool| {
+        let mut r = Run::default();
+        let all = keys("tmp/", 20);
+        for k in &all {
+            says(r.send("PutObject", k, bytes), "x-amz-storage-class", class);
+        }
+        if delete {
+            r.delete(&all);
+        }
+        r.found("obs.coldsmall")
+            .map(|o| o.phrases[0].key.to_string())
+    };
+    assert_eq!(run(4096, "STANDARD_IA", false).unwrap(), "obs.coldsmall");
+    assert_eq!(
+        run(4 << 20, "GLACIER_IR", true).unwrap(),
+        "obs.coldsmall.gone"
+    );
+    assert!(run(4 << 20, "STANDARD_IA", false).is_none());
+    assert!(run(4096, "STANDARD", true).is_none());
+    assert!(run(4096, "INTELLIGENT_TIERING", true).is_none());
+}
+
+#[test]
+fn an_object_rewritten_a_piece_at_a_time_is_found() {
+    let run = |objects: usize, rounds: usize, grows: u64| {
+        let mut r = Run::default();
+        for o in 0..objects {
+            for i in 0..rounds as u64 {
+                let k = format!("a.zarr/c/{o}");
+                r.get(&k, (100 << 10) + i * grows);
+                r.put(&k, (100 << 10) + (i + 1) * grows);
+            }
+        }
+        (r.found("obs.piecemeal"), r.found("obs.rmw").is_some())
+    };
+    let (o, rmw) = run(1, 24, 0);
+    let o = o.unwrap();
+    assert_eq!((o.level, arg(&o, "n"), rmw), ("info", "24".into(), false));
+    // (once is what it takes)
+    assert_eq!(o.saves_requests, 46);
+    let (few, rmw) = run(1, 5, 0);
+    assert!(few.is_none() && rmw);
+    // chunks that compress to more as they fill; one log that grows
+    assert!(run(3, 24, 100 << 10).0.is_some());
+    assert!(run(1, 24, 100 << 10).0.is_none());
 }

@@ -133,7 +133,7 @@ case "$mode" in
     if have cargo-deny; then step "licences, sources and bans" cargo deny --locked check licenses bans sources; else skip "cargo deny" "not installed"; fi
     # action
     if have shellcheck; then
-      step "shellcheck" shellcheck action/*.sh install.sh scripts/release-wait*.sh scripts/changelog-section*.sh scripts/check-stripped*.sh scripts/check.sh
+      step "shellcheck" shellcheck action/*.sh install.sh scripts/release-wait*.sh scripts/changelog-section*.sh scripts/check-stripped*.sh scripts/check.sh scripts/cli-archive.sh
     else
       skip "shellcheck" "not installed"
     fi

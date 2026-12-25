@@ -376,6 +376,9 @@ struct Under {
     made: Arc<sonde_proxy::Made>,
     /// A trial of the data's ([`data`]): the write its program is ended at.
     crash: Option<Arc<sonde_proxy::crash::Crash>>,
+    /// The store it is recorded on, when not the endpoint's own: the demo's
+    /// trials have one of theirs.
+    client: Option<s3raw::S3Client>,
 }
 
 /// A program's run's header as the app's Run writes it (`policy` given):
@@ -428,7 +431,10 @@ async fn begin(
         return Err(busy());
     }
     let _starting = Starting;
-    let client = sonde().client(&endpoint).map_err(crate::state::err)?;
+    let client = match under.as_ref().and_then(|u| u.client.clone()) {
+        Some(c) => c,
+        None => sonde().client(&endpoint).map_err(crate::state::err)?,
+    };
     let (recording, view) = record(client, endpoint, policy, command, cwd, under).await?;
     *RECORDING.lock() = Some(recording);
     Ok(view)
@@ -2448,6 +2454,7 @@ async fn try_under(
     let held = plan.place == sonde_analysis::trial_plan::Place::Seen && !same_place;
     // a new trial replaces the last one's verdicts and runs
     let mut trying = sonde_analysis::trial::Trying::begin(&file, &clean.header).map_err(err_msg)?;
+    let own = data::own_store(clean).await?;
     for scenario in chosen {
         made.keep_to(held.then_some(scenario.name.as_str()));
         // stopped between two scenarios: the next does not run
@@ -2456,7 +2463,13 @@ async fn try_under(
             return Ok(json!({ "path": path, "trials": [], "cancelled": true }));
         }
         output.post(trial_event(&scenario.name, None));
+        // (from where the clean run started: what that one wrote is no work
+        // this one has done, 47.0)
+        if let Some(own) = &own {
+            own.restore();
+        }
         let under = Under {
+            client: own.as_ref().map(|o| o.client.clone()),
             path: trying.path(&scenario),
             of: of.clone(),
             scenario: scenario.clone(),
@@ -2514,6 +2527,7 @@ async fn try_under(
             words,
         },
         of_data,
+        own,
         clean,
         trying,
         output,

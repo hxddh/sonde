@@ -330,20 +330,27 @@ pub fn asks_of(records: &[Record], findings: &[Observation], objects: &[u64]) ->
 /// with ([`Ask::alone`]): of each ask, at most as many as `b` asks it less
 /// often. Each ask once, though two findings name it. Not one less: a
 /// finding still there (60 of 600 small objects read) is the workload's
-/// doing as much as a fix's.
+/// doing as much as a fix's. But small files of a kind that `b` writes none
+/// of were packed, though it writes a few of another (47.0).
 pub fn freed(findings: &[FindingChange], a: &Run, b: &Run) -> usize {
     let mut by_ask: HashMap<&str, usize> = HashMap::new();
-    for ask in findings
+    for (ask, now) in findings
         .iter()
-        .filter(|f| f.state == State::Fixed)
-        .filter_map(|f| a.asks.get(&f.identity))
-        .flatten()
+        .filter(|f| matches!(f.state, State::Fixed | State::Less))
+        .filter_map(|f| Some((f.state, a.asks.get(&f.identity)?)))
+        .flat_map(|(state, asks)| asks.iter().map(move |ask| (state, ask)))
+        .filter_map(|(state, ask)| {
+            let now = b.counts.get(&ask.asked).copied().unwrap_or(0);
+            let packed = now == 0 && ask.asked.starts_with("PutObject ");
+            (state == State::Fixed || packed).then_some((ask, now))
+        })
     {
-        let now = b.counts.get(&ask.asked).copied().unwrap_or(0);
         // small files written as fewer are a fix whoever read them: the
         // reads of them go with them (39.0: a JSONL fix read as a smaller
-        // workload, its verdict never told)
-        let of = if ask.asked.starts_with("PutObject ") {
+        // workload, its verdict never told). And a job's scratch no longer
+        // deleted one by one was written as fewer, or not at all (47.0)
+        let one_by_one = ["PutObject ", "DeleteObject "];
+        let of = if one_by_one.iter().any(|op| ask.asked.starts_with(op)) {
             ask.saved
         } else {
             ask.alone

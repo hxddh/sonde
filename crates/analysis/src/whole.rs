@@ -598,7 +598,19 @@ pub(crate) fn whole(
         })
         .collect();
     let (processes, more_processes) = lanes(records, vitals, (from, start, to));
-    let phrases = said(&parts);
+    let mut phrases = said(&parts);
+    // (most of that wait an answer sonde had: not the store's)
+    let store = parts
+        .iter()
+        .find(|p| p.state == Store)
+        .map_or(0.0, |p| p.ms);
+    if crate::signals::unheard(records).is_some_and(|(_, waited)| waited * 2.0 >= store) {
+        for p in &mut phrases {
+            if p.key == Store.most() {
+                p.key = "whole.most.unheard";
+            }
+        }
+    }
     Some(Whole {
         from_ms: ms(from - start),
         ms: ms(total),

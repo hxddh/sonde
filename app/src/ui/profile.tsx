@@ -22,7 +22,7 @@ import { isFolded, setFolded } from "./sizes";
 import { Icon } from "./icon";
 import { diagnosesOf, findingMarks, headOf, runMs, StatusMark } from "./runview";
 import { observationText, say } from "../phrases";
-import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, PublishOrder, hasPublishing, publishingLegend, publishingSaid, ObjectLives, hasHistory, historyLegend, historySaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
+import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, PublishOrder, hasPublishing, publishingLegend, publishingSaid, KeyOrigins, hasOrigins, originsLegend, originsSaid, ObjectLives, hasHistory, historyLegend, historySaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
 
 /** How far the board scrolls before it is away from its top, and how near the top it is back (points). */
 const AWAY = 48;
@@ -526,6 +526,20 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       legend: () => orderLegend(props.view.why!.order!),
       rows: () => ({ columns: ["kind", "on", "place", "requests", "now_ms", "at_once_ms", "rounds", "waiting"], rows: props.view.why!.order!.loops.map((l) => [l.kind, l.on, l.place ?? "", l.requests, l.nowMs, l.atOnceMs, l.rounds.length + (l.moreRounds ?? 0), l.waits.reduce((n, w) => n + w.requests, 0)]) }),
       body: () => <OrderRounds why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+    },
+    {
+      // what gave it the keys it asked for: what had to wait, and what could go at once
+      id: "origins",
+      group: "whole",
+      wide: true,
+      testID: "origins-chart",
+      when: () => hasOrigins(props.view.why),
+      title: () => t("origins.title"),
+      text: () => originsSaid(props.view.why!.origins!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("origins.hint"),
+      legend: () => originsLegend(props.view.why!.origins!),
+      rows: () => ({ columns: ["kind", "on", "place", "requests", "how", "from", "hop", "at_once", "could", "from_ms", "to_ms"], rows: props.view.why!.origins!.steps.map((s) => [s.kind, s.on, s.place ?? "", s.requests, s.how, s.from === undefined ? "" : `${props.view.why!.origins!.steps[s.from].kind} ${props.view.why!.origins!.steps[s.from].on}`, s.hop, s.atOnce, s.could ?? "", s.spans[0].fromMs, s.spans[s.spans.length - 1].toMs]) }),
+      body: () => <KeyOrigins why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
     },
     {
       // what it wrote, marked and deleted, and when a crash would leave what it should not

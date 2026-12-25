@@ -41,7 +41,7 @@ fn sdk_of(agent: &str) -> String {
 /// warning). A PUT, an upload completed onto it and a copy onto it each
 /// write it back. A cycle seen to overlap another is found however few (one
 /// lost update is one too many, 42.0); the rest, three or more.
-pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
+pub(super) fn rmw(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
     let total = ctx.total;
     // a key read and then written back with no condition (If-Match): a write
@@ -85,11 +85,30 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     }
     let mut writers: HashMap<(Option<String>, Option<&str>), u32> = HashMap::new();
     let mut slot: HashMap<(&str, &str), u32> = HashMap::new();
-    for r in records.iter().filter(|r| writes_back(r) && !r.is_error()) {
+    // (a cycle is of a key both read and written: looked for among those of
+    // the fewer requests, so a million written once are not held)
+    let reads = |r: &Record| r.kind == "GetObject" && header(r, "range").is_none();
+    let written = |r: &Record| writes_back(r);
+    let count = |of: &dyn Fn(&Record) -> bool| records.iter().filter(|r| of(r)).count();
+    let (few, others): (&dyn Fn(&Record) -> bool, &dyn Fn(&Record) -> bool) =
+        match count(&reads) < count(&written) {
+            true => (&reads, &written),
+            false => (&written, &reads),
+        };
+    for r in records.iter().filter(|r| few(r) && !r.is_error()) {
         if let Some(k) = at(r) {
-            let n = slot.len() as u32;
-            slot.entry(k).or_insert(n);
+            slot.insert(k, 0);
         }
+    }
+    for r in records.iter().filter(|r| others(r) && !r.is_error()) {
+        if let Some(both) = at(r).and_then(|k| slot.get_mut(&k)) {
+            *both = 1;
+        }
+    }
+    slot.retain(|_, both| *both == 1);
+    slot.shrink_to_fit();
+    for (n, i) in slot.values_mut().enumerate() {
+        *i = n as u32;
     }
     let mut keys: Vec<Key> = vec![FRESH; slot.len()];
     // (a cycle: the key's place, the read it writes back and the write)
@@ -188,6 +207,14 @@ pub(super) fn rmw(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             }
         }
         let several = keys[i].flags & (INTERLEAVED | WRITERS) != 0;
+        // the one publisher of a pointer (`current`, `latest.json`) reads it
+        // for what it published last: said when another writes it too (47.0)
+        if !several && crate::publish::is_current(k) && !ctx.any {
+            continue;
+        }
+        if !several && group.iter().any(|c| claims.pieces.contains(&c.2)) {
+            continue;
+        }
         let ids = group.iter().flat_map(|c| [c.1, c.2]).collect();
         cycles.push((format!("{b}/{k}"), ids, several));
     }

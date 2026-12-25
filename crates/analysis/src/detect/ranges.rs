@@ -71,6 +71,7 @@ pub(super) fn again(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
             continue;
         }
         let mut read_again = false;
+        let (before, kept_before, bytes_before) = (again.len(), firsts.len(), again_bytes);
         for range in object.chunk_by(|a, b| a.3 == b.3) {
             let mut first: Option<&Record> = None;
             // (the first of each stretch is kept only when it is read
@@ -78,8 +79,10 @@ pub(super) fn again(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
             let (from, again_from) = (firsts.len(), again.len());
             for (b, k, _, _, i) in range {
                 let r = &records[*i as usize];
-                let changed = first
-                    .is_some_and(|f| writes.key_written_between(b, k, order_of(f), order_of(r)));
+                let other = changed;
+                let changed = first.is_some_and(|f| {
+                    writes.key_written_between(b, k, order_of(f), order_of(r)) || other(f, r)
+                });
                 match first {
                     Some(_) if !changed => {
                         again.push(r.id);
@@ -95,6 +98,21 @@ pub(super) fn again(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
             if again.len() == again_from {
                 firsts.truncate(from);
             }
+        }
+        // a table file's footer looked at twice by one scan (its schema, then
+        // its groups): the reader's own way, nothing its program keeps (47.0)
+        let one_scan = again.len() == before + 1
+            && !any
+            && [".parquet", ".orc"]
+                .iter()
+                .any(|x| object[0].1.ends_with(x))
+            && in_time.len() > 1
+            && (in_time[in_time.len() - 1].time - in_time[0].time).num_milliseconds() <= IDLE;
+        if one_scan {
+            again.truncate(before);
+            firsts.truncate(kept_before);
+            again_bytes = bytes_before;
+            continue;
         }
         if read_again {
             objects += 1;
@@ -313,6 +331,12 @@ pub(super) fn near(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
                 continue;
             }
             let mut ids: Vec<u64> = group.iter().map(|x| x.6).collect();
+            // one object downloaded in pieces side by side, several at once:
+            // what a transfer manager does, and quicker than one request
+            let pieces = skipped == 0 && group.iter().all(|x| x.5 - x.4 + 1 >= PIECE || x.5 == end);
+            if pieces && at_once(ids.iter().filter_map(|id| by_id.get(id))) >= 3 {
+                continue;
+            }
             ids.sort_unstable();
             // one request in their place: the first sent
             near_kept.push(ids[0]);
@@ -377,6 +401,31 @@ pub(super) fn near(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
             o.saves_bytes = near_twice;
         }
     }
+}
+
+/// A piece of a download split on purpose, at least (47.0).
+const PIECE: u64 = 256 << 10;
+
+/// How many of these requests were under way at once, at most.
+fn at_once<'a>(of: impl Iterator<Item = &'a Record>) -> usize {
+    let mut edges: Vec<(i64, i32)> = of
+        .flat_map(|r| {
+            [
+                (crate::profile::start_us(r), 1),
+                (crate::profile::end_us(r), -1),
+            ]
+        })
+        .collect();
+    edges.sort_unstable();
+    let mut now = 0;
+    edges
+        .into_iter()
+        .map(|(_, d)| {
+            now += d;
+            now.max(0) as usize
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// What a ranged read asked for: its bytes as its answer placed them

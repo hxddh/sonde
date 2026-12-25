@@ -55,8 +55,8 @@ jobs:
               # static: runs on any Linux, Alpine and distroless included
               (0, "ubuntu-24.04", "x86_64-unknown-linux-musl", "linux-x86_64-musl", ""),
               (1, "ubuntu-24.04-arm", "aarch64-unknown-linux-gnu", "linux-aarch64", jammy),
-              (1, "macos-26", "aarch64-apple-darwin", "macos-aarch64", ""),
-              (1, "macos-26-intel", "x86_64-apple-darwin", "macos-x86_64", ""),
+              # (macOS's is built in the app's job, below: one runner of GitHub's scarcest, and the crates both
+              # share compiled once; Apple silicon alone since 47.0, D-814)
               # sonde.exe in a .zip: CI on Windows
               # (Windows pinned, not -latest: a label that moves to a new image moves the build with it unannounced)
               (1, "windows-2025", "x86_64-pc-windows-msvc", "windows-x86_64", ""),
@@ -83,7 +83,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.cli) }}
     runs-on: ${{ matrix.os }}
-    # (none where it is empty: the musl, macOS and Windows builds run on the runner itself)
+    # (none where it is empty: the musl and Windows builds run on the runner itself)
     container: ${{ matrix.container }}
     defaults:
       run: { shell: bash }
@@ -131,18 +131,9 @@ jobs:
           else
             docker run --rm -v "$PWD/$BIN:/sonde:ro" alpine:3.24 /sonde --version
           fi
-      - name: Check the binary on macOS
-        if: runner.os == 'macOS'
-        run: otool -L target/${{ matrix.target }}/release/sonde
       - name: Check the binary on Windows
         if: runner.os == 'Windows'
         run: target/${{ matrix.target }}/release/sonde.exe --version
-      - name: sonde share has its viewer
-        # one file: its viewer, and Native Shell's linked stylesheet set in it
-        run: |
-          target/${{ matrix.target }}/release/sonde share crates/analysis/tests/fixtures/delta.sonde -o share-check.html
-          grep -q 'id="sonde-files"' share-check.html && grep -q '<style>' share-check.html
-          if grep -q '<link rel="stylesheet"' share-check.html; then echo "::error::the shared page links a stylesheet"; exit 1; fi
       # before it is zipped: the archive holds the signed sonde.exe
       - name: Sign sonde.exe (skipped without the signing secrets)
         if: runner.os == 'Windows'
@@ -156,28 +147,8 @@ jobs:
           endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
           account: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
           profile: ${{ secrets.AZURE_SIGNING_PROFILE }}
-      - name: Package
-        run: |
-          mkdir -p dist
-          name=sonde-${{ matrix.name }}
-          # beside the binary: its completions, and (not on Windows) its manual pages
-          mkdir -p dist/completions
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp target/${{ matrix.target }}/release/sonde.exe dist/sonde.exe
-            dist/sonde.exe completions powershell > dist/completions/sonde.ps1
-            (cd dist && 7z a -tzip -bso0 $name.zip sonde.exe completions)
-            # "<sha>  <file>", as shasum writes it elsewhere (no "*" of binary mode)
-            (cd dist && echo "$(sha256sum < $name.zip | cut -d' ' -f1)  $name.zip" > $name.zip.sha256)
-          else
-            cp target/${{ matrix.target }}/release/sonde dist/sonde
-            dist/sonde man dist/man/man1
-            dist/sonde completions bash > dist/completions/sonde.bash
-            dist/sonde completions zsh > dist/completions/_sonde
-            dist/sonde completions fish > dist/completions/sonde.fish
-            tar -C dist -czf dist/$name.tar.gz sonde man completions
-            (cd dist && shasum -a 256 $name.tar.gz > $name.tar.gz.sha256)
-          fi
-          cat dist/$name.*.sha256
+      - name: Package (its viewer checked)
+        run: scripts/cli-archive.sh "target/${{ matrix.target }}/release/sonde${{ runner.os == 'Windows' && '.exe' || '' }}" ${{ matrix.name }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonde-${{ matrix.name }}
@@ -261,6 +232,17 @@ jobs:
       - uses: ./.github/actions/nsh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: sonde-viewer, path: viewer/.nsh/out/sonde-viewer }
+      # the CLI first: what a red of the app's packaging does not take with it
+      - name: Build sonde (the CLI)
+        run: cargo build --release --locked -p sonde-cli
+      - name: Package the CLI (its viewer checked)
+        run: |
+          otool -L target/release/sonde
+          scripts/cli-archive.sh target/release/sonde macos-aarch64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonde-macos-aarch64
+          path: dist/sonde-macos-aarch64.tar.gz*
       # signed ad hoc (nsh 0.10 leaves an app unsigned, and archives no
       # unsigned app for the updater), then with Developer ID below
       - name: Package the .app

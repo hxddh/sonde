@@ -979,8 +979,6 @@ pub fn raise_open_files() {
     }
 }
 
-/// Serves one connection until it closes, or until the proxy stops: then
-/// the request it is on is answered and recorded first.
 /// How long a connection from another machine (`--allow-remote`) may take
 /// to say it is TLS and get through its handshake.
 const HANDSHAKE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -998,17 +996,153 @@ fn handshake_within(cfg: &ProxyConfig) -> std::time::Duration {
 /// How long a request's head may take to come, from another machine.
 const HEADER_READ: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The last answer of a connection, until all of it was handed to the
+/// system to send (47.0): a program that hangs with an answer sonde has
+/// recorded is told apart from one whose answer never left.
+struct Sending {
+    /// Its record, and when it was done with.
+    waits: parking_lot::Mutex<Option<(reqlog::Unheard, Instant)>>,
+    log: RequestLog,
+    /// Its request asked for a `100 Continue` and has no body, so hyper
+    /// sends none: [`Told`] does, before the answer. A boto3 of 2024 that
+    /// gets a 200 with none before it reads the connection's next answer
+    /// wrong, and waits its whole 60 s for a body that is not coming.
+    continues: std::sync::atomic::AtomicBool,
+}
+
+impl Sending {
+    const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+    /// The largest answer watched: a larger one waits on a program that
+    /// reads it as it goes, which is no fault.
+    const SMALL: u64 = 16 << 10;
+    /// How long an answer may wait before it is said.
+    const LONG: std::time::Duration = std::time::Duration::from_secs(1);
+
+    /// All that was to be sent was, or never will be.
+    fn done(&self) {
+        let waited = self.waits.lock().take();
+        if let Some((mut what, since)) = waited
+            && since.elapsed() >= Self::LONG
+        {
+            what.ms = since.elapsed().as_secs_f64() * 1000.0;
+            self.log.unheard(what);
+        }
+    }
+}
+
+/// A connection that tells [`Sending`] when what was written to it went.
+struct Told<I> {
+    io: I,
+    sending: Arc<Sending>,
+    /// All that was written was sent: what comes next begins an answer.
+    flushed: bool,
+    /// What is left to write of [`Sending::CONTINUE`].
+    first: &'static [u8],
+}
+
+impl<I: tokio::io::AsyncWrite + Unpin> Told<I> {
+    /// Writes the `100 Continue` an answer owes, whole, before it.
+    fn poll_continue(&mut self, cx: &mut std::task::Context<'_>) -> Poll<()> {
+        use std::sync::atomic::Ordering::Relaxed;
+        // (never in the middle of an answer)
+        if self.sending.continues.swap(false, Relaxed) && self.flushed {
+            self.first = Sending::CONTINUE;
+        }
+        self.flushed = false;
+        while !self.first.is_empty() {
+            let n = std::task::ready!(std::pin::Pin::new(&mut self.io).poll_write(cx, self.first))?;
+            if n == 0 {
+                return std::task::Poll::Ready(Err(std::io::ErrorKind::WriteZero.into()));
+            }
+            self.first = &self.first[n..];
+        }
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+impl<I> Drop for Told<I> {
+    fn drop(&mut self) {
+        self.sending.done();
+    }
+}
+
+type Poll<T> = std::task::Poll<std::io::Result<T>>;
+
+impl<I: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Told<I> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<()> {
+        std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Told<I> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> Poll<usize> {
+        std::task::ready!(self.poll_continue(cx))?;
+        std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<usize> {
+        std::task::ready!(self.poll_continue(cx))?;
+        std::pin::Pin::new(&mut self.io).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<()> {
+        // (hyper flushes once its own buffer is written: all of the answer)
+        let flushed = std::pin::Pin::new(&mut self.io).poll_flush(cx);
+        if let std::task::Poll::Ready(Ok(())) = flushed {
+            self.flushed = true;
+            self.sending.done();
+        }
+        flushed
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> Poll<()> {
+        std::pin::Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+/// Serves one connection until it closes, or until the proxy stops: then
+/// the request it is on is answered and recorded first.
 async fn serve<I>(shared: Arc<Shared>, io: I, mut stopping: tokio::sync::watch::Receiver<bool>)
 where
     I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let remote = shared.cfg.allow_remote;
+    let sending = Arc::new(Sending {
+        waits: parking_lot::Mutex::new(None),
+        log: shared.log.clone(),
+        continues: Default::default(),
+    });
+    let io = Told {
+        io,
+        sending: sending.clone(),
+        flushed: true,
+        first: &[],
+    };
     // the requests this connection has carried: its first is marked
     // ([`reqlog::CONN_HEADER`]), so a program that opens one a request is seen
     let carried = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let svc = service_fn(move |req| {
         let first = carried.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
-        handle(shared.clone(), req, first)
+        handle(shared.clone(), req, first, sending.clone())
     });
     let mut builder = hyper::server::conn::http1::Builder::new();
     // taking other machines' requests (`--allow-remote`), a request's head
@@ -1834,8 +1968,16 @@ async fn handle(
     shared: Arc<Shared>,
     req: Request<Incoming>,
     first: bool,
+    sending: Arc<Sending>,
 ) -> Result<Response<Out>, Infallible> {
     let (parts, body) = req.into_parts();
+    let expects = |v: &http::HeaderValue| v.as_bytes().eq_ignore_ascii_case(b"100-continue");
+    if parts.version == http::Version::HTTP_11
+        && parts.headers.get("expect").is_some_and(expects)
+        && hyper::body::Body::is_end_stream(&body)
+    {
+        (sending.continues).store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let busy = match &shared.cfg.crash {
         Some(c) => match c.enter() {
             None => return Ok(unanswered(body).await),
@@ -2277,9 +2419,9 @@ async fn handle(
             record.rare_mut().injected = Some(name);
             after = After::CutBody(met);
         }
-        Some((name, fault::Verdict::HideWritten)) => {
+        Some((name, fault::Verdict::Hide)) => {
             record.rare_mut().injected = Some(name);
-            after = After::HideWritten;
+            after = After::Hide;
         }
         None => {}
     }
@@ -2765,7 +2907,7 @@ async fn handle(
     let plain = !headers
         .iter()
         .any(|(k, _)| k.eq_ignore_ascii_case("content-encoding"));
-    if after == After::HideWritten
+    if after == After::Hide
         && status.is_success()
         && plain
         && resp.content_length().is_none_or(|n| n <= 16 << 20)
@@ -2785,7 +2927,7 @@ async fn handle(
                 .any(|(k, v)| k == "encoding-type" && v.eq_ignore_ascii_case("url"));
             let stale = faults
                 .zip(std::str::from_utf8(&body).ok())
-                .and_then(|(f, text)| f.hide(bucket.as_deref().unwrap_or(""), text, url));
+                .and_then(|(f, text)| f.hide(bucket.as_deref().unwrap_or(""), &query, text, url));
             let name = record.rare().injected.clone().unwrap_or_default();
             let sent: Bytes = match stale {
                 Some((text, hidden)) => {
@@ -2830,7 +2972,7 @@ async fn handle(
                 .expect("valid response"));
         }
     }
-    if after == After::HideWritten {
+    if after == After::Hide {
         // an error, or a listing too large or compressed: the store's own
         record.rare_mut().injected = None;
         after = After::Forward;
@@ -2983,6 +3125,7 @@ async fn handle(
         made: made_on_answer,
         record: Some(record),
         log: shared.clone(),
+        sending,
         received,
         fetched,
         read: 0,
@@ -3099,8 +3242,8 @@ enum After {
     LoseAnswer,
     /// The answer's body stops part way.
     CutBody(fault::Met),
-    /// The listing leaves out keys this run wrote.
-    HideWritten,
+    /// The listing leaves out keys this run wrote, or its first.
+    Hide,
 }
 
 /// A header sonde says its own words in (`x-sonde-…`): a store's answer
@@ -3888,6 +4031,8 @@ fn quiet_limited(
 struct Pending {
     record: Option<Record>,
     log: Arc<Shared>,
+    /// The connection its answer goes out on.
+    sending: Arc<Sending>,
     received: Instant,
     fetched: std::time::Duration,
     read: u64,
@@ -3999,7 +4144,12 @@ impl Drop for Pending {
                     .response_headers
                     .push(Header::new(reqlog::NAMED_HEADER, id.to_string()));
             }
+            let mut unheard = (self.read <= Sending::SMALL).then(|| reqlog::Unheard::of(&r));
             let id = self.log.log.push(r);
+            if let Some(mut u) = unheard.take() {
+                u.id = id;
+                *self.sending.waits.lock() = Some((u, Instant::now()));
+            }
             if let Some(n) = self.names.take() {
                 n.logged(id);
             }

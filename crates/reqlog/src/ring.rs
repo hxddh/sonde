@@ -6,7 +6,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::Record;
+use crate::{Header, Record};
 
 /// The ring buffer's default capacity.
 pub const DEFAULT_CAPACITY: usize = 5000;
@@ -90,6 +90,54 @@ impl Filter {
 /// Where records go besides the ring (the SQLite file).
 pub trait Sink: Send + Sync {
     fn write(&self, record: &Record);
+
+    /// The answer to a request written before did not reach the program.
+    fn unheard(&self, _: &Unheard) {}
+}
+
+/// On a request whose answer the program did not take: the ms it waited.
+pub const UNHEARD_HEADER: &str = "x-sonde-unheard";
+
+/// An answer the program did not take: still waiting to be sent `ms` after
+/// its request was done with, when it went after all or the connection
+/// closed. Known only then: its request was written before.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unheard {
+    pub id: u64,
+    pub ms: f64,
+    /// What its record said before: when it ended (µs since 1970), whether
+    /// it had failed already, the bytes it got. For who counts a run a line
+    /// at a time, that record gone by.
+    pub ended_us: i64,
+    pub failed: bool,
+    pub bytes: u64,
+}
+
+impl Unheard {
+    /// `r`'s answer, if it turns out not to be heard.
+    pub fn of(r: &Record) -> Unheard {
+        Unheard {
+            id: r.id,
+            ms: 0.0,
+            ended_us: r.time.timestamp_micros() + r.latency_us(),
+            failed: r.is_error(),
+            bytes: r.response_bytes.get().unwrap_or(0),
+        }
+    }
+
+    /// Marks the request it is of: failed, for the program, and waited for
+    /// that long.
+    pub fn mark(&self, r: &mut Record) {
+        r.latency_ms += self.ms;
+        r.lists_mut()
+            .response_headers
+            .push(Header::new(UNHEARD_HEADER, format!("{:.1}", self.ms)));
+        r.rare_mut().transport_error = Some(format!(
+            "answered, and still waiting to be sent {:.1} s later: the answer did not reach the program",
+            self.ms / 1000.0
+        ));
+    }
 }
 
 struct Inner {
@@ -171,6 +219,18 @@ impl RequestLog {
         }
         let _ = self.tx.send(id);
         id
+    }
+
+    /// The answer to a request pushed before did not reach the program.
+    pub fn unheard(&self, what: Unheard) {
+        let mut inner = self.inner.write();
+        if let Some(r) = inner.records.iter_mut().rev().find(|r| r.id == what.id) {
+            what.mark(r);
+        }
+        drop(inner);
+        if let Some(sink) = self.sink.read().as_ref() {
+            sink.unheard(&what);
+        }
     }
 
     /// Ids of records as they are pushed.

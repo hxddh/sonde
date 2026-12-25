@@ -300,7 +300,7 @@ pub fn write_run_json(
         &eps,
         &s.vitals,
         &s.header,
-        &waits,
+        waits,
         prices,
         &reckoning.by_id,
         &profile.chains,
@@ -314,7 +314,6 @@ pub fn write_run_json(
         &diagnoses,
         &observations,
     );
-    drop(waits);
     let mut time = crate::summary::time_account(&s.records, &summary, &profile, &s.header);
     crate::summary::said_once(&mut time, &mut limit);
     let mut w = JsonOut::new(out, false);

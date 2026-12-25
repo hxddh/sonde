@@ -60,7 +60,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ steps.ci.outputs.run }}
         run: |
-          for n in sonde-linux-x86_64 sonde-linux-x86_64-musl sonde-linux-aarch64 sonde-macos-aarch64 sonde-macos-x86_64 \
+          for n in sonde-linux-x86_64 sonde-linux-x86_64-musl sonde-linux-aarch64 sonde-macos-aarch64 \
             sonde-windows-x86_64 sonde-desktop-linux-x86_64 sonde-desktop-windows-x86_64 sonde-macos-app; do
             gh run download "$RUN" -R "${{ github.repository }}" -n "$n" -D dist
           done
@@ -68,7 +68,7 @@ jobs:
         run: |
           shopt -s nullglob
           cd dist && ls -la
-          for f in sonde-{linux-x86_64,linux-x86_64-musl,linux-aarch64,macos-aarch64,macos-x86_64}.tar.gz sonde-windows-x86_64.zip \
+          for f in sonde-{linux-x86_64,linux-x86_64-musl,linux-aarch64,macos-aarch64}.tar.gz sonde-windows-x86_64.zip \
             sonde-macos.dmg "sonde-$VERSION-linux-x86_64.tar.gz" "sonde-$VERSION-windows-x86_64.zip"; do
             [ -f "$f" ] && [ -f "$f.sha256" ] || { echo "::error::$f (or its .sha256) is missing"; exit 1; }
           done

@@ -30,5 +30,5 @@ pub use record::{
     MAX_REQUEST_BODY, MORE_HEADER, NAMED_HEADER, Rare, Record, RecordSummary, SENT_HEADER, Text,
     is_control_operation, is_listing,
 };
-pub use ring::{DEFAULT_CAPACITY, Filter, RequestLog, Sink, StatusFilter};
+pub use ring::{DEFAULT_CAPACITY, Filter, RequestLog, Sink, StatusFilter, UNHEARD_HEADER, Unheard};
 pub use size::{Millis, Size};

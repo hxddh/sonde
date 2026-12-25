@@ -396,10 +396,9 @@ fn an_object_replaced_as_it_is_read_is_of_one_version_with_the_fix() {
     assert!(!kinds(&now).contains(&"\"obs.mixedread\"".into()), "{now}");
 }
 
-/// A prefix with its slash takes its own folder alone; a listing is gone
-/// through to its last page; and what it says of each object needs no HEAD.
+/// A prefix with its slash takes its own folder alone.
 #[test]
-fn a_listing_says_all_and_only_what_is_asked_as_the_fixes_say() {
+fn a_prefix_with_its_slash_takes_its_own_folder_as_the_fix_says() {
     if !boto3() {
         return;
     }
@@ -407,17 +406,133 @@ fn a_listing_says_all_and_only_what_is_asked_as_the_fixes_say() {
     let bad = "keys = [o[\"Key\"] for o in s3.list_objects_v2(Bucket=b, Prefix=p)[\"Contents\"]]\n";
     let clean = "s3.delete_objects(Bucket=b, Delete={\"Objects\": [{\"Key\": k} for k in keys]})\nleft = s3.list_objects_v2(Bucket=b, Prefix=\"tmp/\")[\"KeyCount\"]\nassert left == (12 if p.endswith(\"/\") else 6), left\n";
     mended("obs.siblings", "5", put, bad, clean);
+}
 
+/// A listing is gone through to its last page.
+#[test]
+fn a_listing_is_gone_through_to_its_last_page_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
     let put = "from concurrent.futures import ThreadPoolExecutor\np = \"in/\"\nlist(ThreadPoolExecutor(16).map(lambda i: s3.put_object(Bucket=b, Key=f\"in/{i:04}\", Body=b\"x\"), range(1040)))\n";
+    let bad = "keys = [o[\"Key\"] for o in s3.list_objects_v2(Bucket=b, Prefix=p)[\"Contents\"]]\n";
     let sum = "for k in keys[-60:]:\n    s3.get_object(Bucket=b, Key=k)[\"Body\"].read()\nprint(len(keys))\n";
     let (was, now, _) = mended("obs.firstpage", "1", put, bad, sum);
     assert_eq!(requests(&now) - requests(&was), 1, "{now}");
+}
 
+/// What a listing says of each object needs no HEAD.
+#[test]
+fn what_a_listing_says_is_not_asked_again_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
     let put = "p = \"in/\"\nfor i in range(30):\n    s3.put_object(Bucket=b, Key=f\"in/{i:02}\", Body=b\"x\" * i)\n";
     let bad = "found = {}\nfor o in s3.list_objects_v2(Bucket=b, Prefix=p)[\"Contents\"]:\n    h = s3.head_object(Bucket=b, Key=o[\"Key\"])\n    found[o[\"Key\"]] = h[\"ContentLength\"], h[\"LastModified\"], h[\"ETag\"]\n";
     let said = "assert [n for n, _, _ in found.values()] == list(range(30))\n";
     let (was, now, _) = mended("obs.headlisted", "5", put, bad, said);
     assert_eq!(requests(&was) - requests(&now), 30, "{now}");
+}
+
+/// What was done is remembered, not the last key: a file that comes late is
+/// found wherever its name sorts (47.0).
+#[test]
+fn a_file_that_comes_late_is_found_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let put = r#"p = "in/"
+def arrive(names):
+    for n in names:
+        s3.put_object(Bucket=b, Key=p + n, Body=b"x")
+arrive(["08-a", "08-b", "09-a"])
+keys = [o["Key"] for o in s3.list_objects_v2(Bucket=b, Prefix=p)["Contents"]]
+arrive(["08-c", "08-d", "10-a"])
+"#;
+    let bad = "new = [o[\"Key\"] for o in s3.list_objects_v2(Bucket=b, Prefix=p, StartAfter=keys[-1])[\"Contents\"]]\n";
+    let after = r#"for k in new:
+    s3.get_object(Bucket=b, Key=k)["Body"].read()
+if "done" in globals():
+    assert sorted(new) == ["in/08-c", "in/08-d", "in/10-a"], new
+"#;
+    mended("obs.latekeys", "5", put, bad, after);
+}
+
+/// What a longer write before left is deleted once the new parts are there.
+#[test]
+fn what_a_longer_write_left_is_gone_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let put = r#"prefix = "t/day=1/"
+for i in range(9):
+    s3.put_object(Bucket=b, Key=f"{prefix}part-{i:03}", Body=b"old")
+bodies = {f"{prefix}part-{i:03}": b"new" for i in range(5)}
+"#;
+    let bad = "for k, v in bodies.items():\n    s3.put_object(Bucket=b, Key=k, Body=v)\n";
+    let after = r#"there = [o["Key"] for o in s3.list_objects_v2(Bucket=b, Prefix=prefix)["Contents"]]
+read = {s3.get_object(Bucket=b, Key=k)["Body"].read() for k in there}
+if "left" in globals():
+    assert (len(there), read) == (5, {b"new"}), there
+"#;
+    mended("obs.leftover", "5", put, bad, after);
+}
+
+/// A copy onto itself that changes one thing keeps the rest.
+#[test]
+fn a_copy_that_replaces_keeps_what_the_object_had_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let put = r#"k = "site/a.css"
+s3.put_object(Bucket=b, Key=k, Body=b"x", ContentType="text/css", ContentEncoding="gzip", Metadata={"by": "kim"})
+"#;
+    let bad = "s3.copy_object(Bucket=b, Key=k, CopySource={\"Bucket\": b, \"Key\": k}, MetadataDirective=\"REPLACE\", CacheControl=\"max-age=60\")\n";
+    let after = r#"h = s3.head_object(Bucket=b, Key=k)
+if "kept" in globals():
+    assert (h["ContentType"], h["ContentEncoding"], h["Metadata"]) == ("text/css", "gzip", {"by": "kim"}), h
+    assert h["CacheControl"] == "max-age=31536000", h
+"#;
+    mended("obs.metalost", "5", put, bad, after);
+}
+
+/// Small objects go to STANDARD.
+#[test]
+fn small_objects_leave_the_cold_class_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let put = "bodies = {f\"cold/{i:02}\": b\"x\" * 900 for i in range(12)}\n";
+    let bad = "for k, v in bodies.items():\n    s3.put_object(Bucket=b, Key=k, Body=v, StorageClass=\"STANDARD_IA\")\n";
+    let after = "for k, v in bodies.items():\n    assert s3.get_object(Bucket=b, Key=k)[\"Body\"].read() == v\n";
+    mended("obs.coldsmall", "5", put, bad, after);
+}
+
+/// A chunk filled a step at a time is read once and written once, and holds
+/// the same.
+#[test]
+fn a_chunk_is_written_once_as_the_fix_says() {
+    if !boto3() {
+        return;
+    }
+    let put = r#"step = 16 << 10
+keys = ["a.zarr/c/0"]
+s3.put_object(Bucket=b, Key=keys[0], Body=bytes(12 * step))
+def fill(data, n):
+    return data[:n * step] + b"1" * step + data[(n + 1) * step:]
+def changed(data):
+    for n in range(12):
+        data = fill(data, n)
+    return data
+"#;
+    let bad = r#"for n in range(12):
+    data = s3.get_object(Bucket=b, Key=keys[0])["Body"].read()
+    s3.put_object(Bucket=b, Key=keys[0], Body=fill(data, n))
+"#;
+    let after =
+        "assert s3.get_object(Bucket=b, Key=keys[0])[\"Body\"].read() == b\"1\" * 12 * step\n";
+    let (was, now, _) = mended("obs.piecemeal", "20", put, bad, after);
+    assert_eq!(requests(&was) - requests(&now), 22, "{now}");
 }
 
 /// A log written whole for each line: written as the fix says, it reads the

@@ -182,6 +182,11 @@ pub struct Trial {
     /// (`rewrote`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub stale: usize,
+    /// Objects a listing left out as if they had come after it; of them, the
+    /// ones a later listing showed (`relisted`), and the ones none could, for
+    /// it went on from a key past them (`missed`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub late: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub relisted: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -1614,6 +1619,11 @@ pub fn judge(
     // a listing that left out keys this run wrote: what the program did
     // with each key after, against what the clean run did with it
     let (mut stale, mut relisted, mut missed, mut rewrote, mut unused) = (0, 0, 0, 0, 0);
+    // … or an object that came late: read as the clean run read it, shown
+    // by a later listing and not read, or listed for the one time there was
+    let comes_late =
+        (scenario.rules.iter()).any(|r| r.effect == sonde_proxy::fault::Effect::LateObject);
+    let (mut shown, mut once) = (0, 0);
     let mut at_stale: Option<&Record> = None;
     let listings: Vec<&Record> = in_time
         .iter()
@@ -1627,21 +1637,39 @@ pub fn judge(
     for l in in_time.iter().filter(|r| !hidden(r).is_empty()) {
         for key in hidden(l) {
             stale += 1;
-            // listed again, past where the stale one left it out
-            let again = listings.iter().any(|x| {
+            // listed again, past where the stale one left it out: anew, not
+            // the next page of one listing, nor from a key past it
+            let of = |x: &Record, name: &str| {
+                let value = x.query().iter().find(|(k, _)| k == name);
+                value.map_or(String::new(), |(_, v)| v.to_string())
+            };
+            let paged = response_header(l, reqlog::MORE_HEADER).is_some();
+            let mut later = listings.iter().filter(|x| {
                 (x.time, x.id) > (l.time, l.id)
                     && x.bucket == l.bucket
-                    && x.query()
-                        .iter()
-                        .find(|(k, _)| k == "prefix")
-                        .is_none_or(|(_, p)| key.starts_with(p.as_str()))
+                    && key.starts_with(&of(x, "prefix"))
+                    && of(x, "continuation-token").is_empty()
+                    && of(x, "marker").is_empty()
+                    && !(paged && !of(x, "start-after").is_empty())
             });
+            let listed_later = later.clone().next().is_some();
+            let again = later.any(|x| of(x, "start-after").as_str() < key);
             relisted += again as usize;
             // the requests of the key, in this run and in the clean run
             let of_key = of_place
                 .get(&(l.bucket.as_deref(), Some(key)))
                 .map_or(&[][..], Vec::as_slice);
             let mut ids: BTreeSet<String> = of_key.iter().map(|x| named(x)).collect();
+            if comes_late && ids.is_empty() {
+                // never asked for: its read's name in the clean run
+                ids.insert(named(&Record {
+                    method: "GET".into(),
+                    kind: "GetObject".into(),
+                    bucket: l.bucket.clone(),
+                    key: Some(key.into()),
+                    ..Default::default()
+                }));
+            }
             let clean_key = ids.iter().find_map(|id| clean_place.get(id)).copied();
             if let Some(place) = clean_key {
                 ids.extend(at_clean_place[&place].iter().map(|id| id.to_string()));
@@ -1660,7 +1688,19 @@ pub fn judge(
                     used |= want > 0;
                 }
             }
-            if short > 0 {
+            if comes_late {
+                if !used {
+                    unused += 1;
+                } else if short == 0 {
+                    // it was read
+                } else if !listed_later {
+                    once += 1;
+                } else {
+                    let at = if again { &mut shown } else { &mut missed };
+                    *at += 1;
+                    keep(&mut at_stale, l);
+                }
+            } else if short > 0 {
                 missed += 1;
                 keep(&mut at_stale, l);
             } else if more > 0 {
@@ -1784,7 +1824,21 @@ pub fn judge(
         standing.raise(Standing::Broke);
         let mut args = n_of(missed);
         args.push(("was", if missed == 1 { "was" } else { "were" }.to_string()));
-        why.push(vec![Said::new("trial.why.missed", &args)]);
+        why.push(vec![match comes_late {
+            true => Said::new("trial.why.late", &args),
+            false => Said::new("trial.why.missed", &args),
+        }]);
+    }
+    if shown > 0 {
+        // the next run may read it: this one does not say
+        standing.raise(Standing::Unclear);
+        why.push(said("trial.why.lateShown", shown));
+    }
+    if comes_late && once > 0 && once + unused == stale && standing == Standing::Survived {
+        // a program that lists once does its work at one moment: an object
+        // that comes after it is the next run's
+        standing = Standing::Untested;
+        why.push(said("trial.why.lateOnce", once));
     }
     if unrun > 0 {
         let mut args = n_of(unrun);
@@ -1825,7 +1879,10 @@ pub fn judge(
     if stale > 0 && unused == stale && faults == 0 && standing == Standing::Survived {
         // a listing nothing after it turned on: no reading of it to judge
         standing = Standing::Untested;
-        why.push(said("trial.why.staleUnused", stale));
+        why.push(match comes_late {
+            true => said("trial.why.lateUnused", stale),
+            false => said("trial.why.staleUnused", stale),
+        });
     }
     if clean_exit != 0 && standing == Standing::Survived {
         // a program that fails without faults says nothing by its exit
@@ -1857,6 +1914,16 @@ pub fn judge(
                 &[("op", op), ("answer", answer)],
             )]
         }));
+    }
+    // an object came late and the program said it is not all there, by
+    // its exit: what else it left undone is that it stopped, and nothing
+    // was passed over (47.0)
+    if comes_late && stale > 0 && clean_exit == 0 && exit != 0 {
+        standing = Standing::Degraded;
+        why = vec![vec![Said::new(
+            "trial.why.lateStopped",
+            &[("exit", exit.to_string())],
+        )]];
     }
     // the recording policy refused what the clean run did not ask for: the
     // policy's doing, not the fault's, whatever followed
@@ -1896,7 +1963,9 @@ pub fn judge(
     let at_reason = |key: &str| match key {
         "trial.why.reads" => at_read,
         "trial.why.waited" => at_wait,
-        "trial.why.rewrote" | "trial.why.missed" => at_stale,
+        "trial.why.rewrote" | "trial.why.missed" | "trial.why.late" | "trial.why.lateShown" => {
+            at_stale
+        }
         "trial.why.lost" | "trial.why.writes" => at_write,
         "trial.why.absent" => at_write.or(at_read),
         "trial.why.taken" | "trial.why.holes" => at_cut,
@@ -1956,7 +2025,10 @@ pub fn judge(
             } else if lost_race(r) {
                 Said::new("trial.advice.race", &[])
             } else if !hidden(r).is_empty() {
-                Said::new("trial.advice.list", &[])
+                match comes_late {
+                    true => Said::new("trial.advice.late", &[]),
+                    false => Said::new("trial.advice.list", &[]),
+                }
             } else if at_wait.is_some_and(|w| w.id == r.id) {
                 Said::new("trial.advice.timeout", &[])
             } else if code_of(r) == Some("RequestTimeTooSkewed") {
@@ -2022,7 +2094,8 @@ pub fn judge(
         reuploaded,
         held,
         waited,
-        stale,
+        stale: if comes_late { 0 } else { stale },
+        late: if comes_late { stale } else { 0 },
         relisted,
         missed,
         rewrote,
@@ -2548,6 +2621,17 @@ impl Trial {
             );
             if self.relisted > 0 {
                 said.push_str(&format!(": {} listed again", self.relisted));
+            }
+            parts.push(said);
+        }
+        if self.late > 0 {
+            let mut said = format!(
+                "{} object{} came after the first listing of its place",
+                self.late,
+                plural(self.late)
+            );
+            if self.relisted > 0 {
+                said.push_str(&format!(": {} listed later", self.relisted));
             }
             parts.push(said);
         }
@@ -4966,6 +5050,47 @@ mod tests {
         let t = judge(&stale_scenario(), &clean, 0, &run, 0);
         assert_eq!(t.standing, Standing::Untested, "{}", t.line());
         assert!(t.reasons()[0].starts_with("a listing left out 1 key this run wrote"));
+    }
+
+    #[test]
+    fn an_object_that_comes_late_is_read_passed_over_shown_or_the_next_runs() {
+        let late = sonde_proxy::fault::scenario("late-object").unwrap();
+        let from = |mut r: Record, after: &str| {
+            let q = &mut r.lists_mut().query;
+            q.push(("start-after".into(), after.into()));
+            r
+        };
+        let clean = vec![
+            listing(1, 0, "in/", &[]),
+            get(2, 10, "in/1", 200),
+            get(3, 20, "in/2", 200),
+            from(listing(4, 30, "in/", &[]), "in/2"),
+        ];
+        let judged = |rest: Vec<Record>| {
+            let mut all = vec![listing(1, 0, "in/", &["in/1"]), get(2, 10, "in/2", 200)];
+            all.extend(rest);
+            let t = judge(&late, &clean, 0, &all, 0);
+            let why = t.reasons().first().cloned().unwrap_or_default();
+            assert_eq!((t.stale, t.late), (0, 1), "{}", t.line());
+            (t.standing, t.missed, why, t.advice().map(|a| a.key.clone()))
+        };
+        // its next listing goes on from past it
+        let (standing, missed, why, advice) =
+            judged(vec![from(listing(3, 30, "in/", &[]), "in/2")]);
+        assert_eq!((standing, missed), (Standing::Broke, 1));
+        assert!(why.contains("go on from a key past"), "{why}");
+        assert_eq!(advice.as_deref(), Some("trial.advice.late"));
+        // listed whole again and read
+        let read = vec![listing(3, 30, "in/", &[]), get(4, 40, "in/1", 200)];
+        assert_eq!(judged(read).0, Standing::Survived);
+        // shown and left; and listed the once
+        assert_eq!(
+            judged(vec![listing(3, 30, "in/", &[])]).0,
+            Standing::Unclear
+        );
+        let (standing, _, why, _) = judged(vec![]);
+        assert_eq!(standing, Standing::Untested);
+        assert!(why.contains("lists each place once"), "{why}");
     }
 
     #[test]

@@ -645,6 +645,12 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await stops.at("03y-publish", { charts: true });
   await boardTo("id:history-chart", "whole");
   await stops.at("03z-history", { charts: true });
+  // a program that reads a listing, the manifests it shows, and the files they name: where its keys came from
+  await openRow("catalog.py", "catalog.py");
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  await boardTo("id:origins-chart", "whole");
+  await stops.at("03z2-origins", { charts: true });
   await app.press("id:run-pane-mode-operations");
 
   await go("store");

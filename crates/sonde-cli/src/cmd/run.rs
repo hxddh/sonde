@@ -63,7 +63,7 @@ pub struct RunArgs {
     /// it commits on a condition, a stale listing if it lists what it
     /// wrote), or sonde.toml's scenarios. `--trial=S,…` tries those by name:
     /// slowdown, error, skew, lost-answer, fail-complete, complete-500,
-    /// cut-body, slow-first-byte, lost-race, stale-list, slow, s3-limits, or
+    /// cut-body, slow-first-byte, lost-race, stale-list, late-object, slow, s3-limits, or
     /// one of sonde.toml's; `slowdown:3` and `error:3` fail each request's
     /// first three attempts rather than its first (1 to 5). The command runs
     /// several times, so give each run a place of its own: `{trial}` in the
@@ -579,7 +579,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
         callers: !a.no_callers && project.file.record.name_callers != Some(false),
         made: Arc::default(),
     };
-    // the demo store as it was: the trials of the data start from it each time
+    // the demo store as it was: every trial starts from it
     let before = (trying && demo)
         .then(|| sonde_core::demo::builtin_server().map(|d| d.snapshot()))
         .transpose()
@@ -703,6 +703,11 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             limit: None,
             again: false,
         };
+        // (from where the clean run started: what that one wrote is no
+        // work this one has done, 47.0)
+        if let (Some(b), Ok(d)) = (&before, sonde_core::demo::builtin_server()) {
+            d.restore(b);
+        }
         let ran = run_once(s, a, Some(&under), &ctx).await?;
         if let Some(signal) = ran.signal {
             // half a run says nothing of the program: no verdict, no file

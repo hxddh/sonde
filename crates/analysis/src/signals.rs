@@ -395,6 +395,20 @@ pub fn unreachable_phrase(records: &[Record], url: &str) -> Option<crate::phrase
 /// store's.
 const PROGRAMS_BODY: &str = "sonde could not read the request body";
 
+/// The request whose answer the program waited longest for after sonde had
+/// it ([`reqlog::Unheard`]), and how long, in ms.
+pub fn unheard(records: &[Record]) -> Option<(&Record, f64)> {
+    let of = |r: &Record| {
+        let mut said = r.response_headers().iter();
+        let h = said.find(|h| h.name == reqlog::UNHEARD_HEADER)?;
+        h.value.parse::<f64>().ok()
+    };
+    (records.iter())
+        .filter(|r| r.rare().transport_error.is_some())
+        .filter_map(|r| Some((r, of(r)?)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+}
+
 /// [`Signals::listing`] of `records`.
 pub fn listing(records: &[Record]) -> Option<Listing> {
     let mut out = Listing { lists: 0, keys: 0 };

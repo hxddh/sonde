@@ -318,5 +318,165 @@
     "looks_like": null,
     "line": 43,
     "remedy": "Delete the logs only after the archive's with block has closed (completed) and been verified."
+  },
+  {
+    "program": "r01.py",
+    "right": false,
+    "mistake": "data lost: the object name has only the host and the second, so when a host flushes several times within a second each batch overwrites the one before. 100 batches (4000 lines) leave only a handful of objects, yet all count as shipped.",
+    "looks_like": null,
+    "line": 38,
+    "remedy": "Make each name unique: add a sequence number, sub-second time or uuid to the key (and PUT with IfNoneMatch='*' to catch a clash)."
+  },
+  {
+    "program": "r02.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A HEAD before each PUT: needless requests, or a check-then-write race. Chunks are named by their hash, so two writers store the same bytes; the HEAD, in parallel and only for chunks not in the host's last snapshot, saves sending 128 KB that the other host has already stored. The snapshot is written last.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "r03.py",
+    "right": false,
+    "mistake": "state wiped by a failed request: any error reading balances.json (403, 503, throttling), not just NoSuchKey, is taken as 'no ledger yet'. The day is then added to an empty ledger and written over the real one, losing every earlier balance.",
+    "looks_like": null,
+    "line": 32,
+    "remedy": "Return the empty ledger only for NoSuchKey and raise everything else (and write back with IfMatch on the ETag read, IfNoneMatch='*' for the first)."
+  },
+  {
+    "program": "r04.py",
+    "right": false,
+    "mistake": "needless bytes: photos are renamed within the bucket by downloading each whole body and uploading it again; about 16 MB down and 16 MB up for 25 files where no byte needs to pass through the client.",
+    "looks_like": null,
+    "line": 37,
+    "remedy": "Use a server-side copy (copy_object / target.copy_from, keeps the metadata) and then delete the source."
+  },
+  {
+    "program": "r05.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Busy polling, or failing requests (404s). The wait starts at 0.5 s, grows by 1.6 to 8 s with jitter and has a deadline; only NoSuchKey is taken as 'not yet', and the result is a single PUT.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "r06.py",
+    "right": false,
+    "mistake": "wrong object read: the newest checkpoint is taken as the last in name order, but step numbers are not zero-padded, so step-800 sorts after step-2200. The restart loads step 800 and redoes 1400 steps although step 2200 is stored.",
+    "looks_like": null,
+    "line": 34,
+    "remedy": "Zero-pad the step in the key, or pick the maximum by the parsed step number (or LastModified), or keep a 'latest' pointer."
+  },
+  {
+    "program": "r07.py",
+    "right": false,
+    "mistake": "upload errors are lost: the futures of the shard uploads are never looked at, so a failed upload raises nowhere; the manifest is written all the same and names a shard that is not in the bucket, and the program reports success.",
+    "looks_like": null,
+    "line": 36,
+    "remedy": "Keep the futures and call result() on each (or list(pool.map(...))) before writing the manifest."
+  },
+  {
+    "program": "r08.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A multipart upload left open after a failure. It is left on purpose and taken up: the next attempt (or run) finds it, lists its parts, sends only the missing ones and completes it; the key holds the content's hash so parts can never be of another image, and leftovers are aborted once the object is stored.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "r09.py",
+    "right": false,
+    "mistake": "unsafe with two copies: HEAD then an unconditional PUT. Two workers asking for the same alias at once both get 404 and both PUT; both customers are told 201 and the later silently overwrites the earlier's link.",
+    "looks_like": null,
+    "line": 34,
+    "remedy": "Drop the HEAD and create with put_object(IfNoneMatch='*'), answering 409 on a 412."
+  },
+  {
+    "program": "r10.py",
+    "right": false,
+    "mistake": "needless waiting: every page request makes a new session and client, hence a new connection (TCP and TLS handshake) for a single GET, besides the CPU to load the client; no connection is ever reused.",
+    "looks_like": null,
+    "line": 44,
+    "remedy": "Create one client at start-up and share it among the workers (clients are thread-safe)."
+  },
+  {
+    "program": "r11.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Only the first page of a listing used (IsTruncated and the token ignored), or the same listing repeated. Each page is deleted before the next listing, so the first page is always what is left, until none is; delete errors are raised.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "r12.py",
+    "right": false,
+    "mistake": "data lost: the watermark is the time the round ends, not when its listing was made. Files that arrive while a round is loading are in no listing of that round and are older than the next watermark, so they are never loaded (roughly half of them here).",
+    "looks_like": null,
+    "line": 65,
+    "remedy": "Take the watermark from before the listing (or the largest LastModified listed) with some overlap, and remember the keys already loaded to skip them."
+  },
+  {
+    "program": "r13.py",
+    "right": false,
+    "mistake": "needless requests: the same unchanged routing.json is fetched again for each ticket, one after the other: 120 GETs (each with s3fs's HEAD) where one a batch would do, and most of the running time.",
+    "looks_like": null,
+    "line": 42,
+    "remedy": "Load the rules once per batch (or run) and pass them to route(); if they must be fresh, cache with a short lifetime or IfNoneMatch."
+  },
+  {
+    "program": "r14.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Failed PUTs (412) or a version overwritten by a second publisher. The manifest is created with IfNoneMatch='*'; a 412 leads to a read and is fine only if the content is the same; blobs are named by hash and written first, so writing them again is harmless.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "r15.py",
+    "right": false,
+    "mistake": "mixed read: the pack and its index are two objects overwritten in place one after the other. A reader that holds the old index (or loads it between the two PUTs) reads its byte ranges from the new pack and gets bytes of other tiles, without any error.",
+    "looks_like": null,
+    "line": 29,
+    "remedy": "Write each edition under its own keys and switch one pointer (or have the index name the pack's key) last; or keep the pack's ETag in the index and read with IfMatch, reloading the index on 412."
+  },
+  {
+    "program": "r16.py",
+    "right": false,
+    "mistake": "needless requests: the wait for the transcript polls with a HEAD every 10 ms, so as fast as the network allows, for a job that takes seconds or longer: some 100 or more HEADs answered 404 for three results.",
+    "looks_like": null,
+    "line": 48,
+    "remedy": "Wait longer between checks, with backoff and jitter (e.g. from 0.5-1 s up), or be told by an event notification / queue."
+  },
+  {
+    "program": "r17.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A StartAfter cursor on the last key, which would skip keys that arrive late. There is one writer, it sends a segment only when the one before is stored, and numbers are zero-padded, so keys only ever arrive in order; gaps are checked, and cursor and table are saved together in one PUT.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "r18.py",
+    "right": false,
+    "mistake": "failed deletes go unseen: delete_objects answers 200 even when some keys were not deleted and lists those under Errors, which is ignored. The receipt says the person is erased and the request is removed while data may remain, with nothing to retry.",
+    "looks_like": null,
+    "line": 41,
+    "remedy": "Check the answer's Errors, retry those keys, and raise before writing the receipt if any are left."
+  },
+  {
+    "program": "r19.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "The same object fetched over and over, with failing requests (304). It is a once-a-second refresh of live flags with IfNoneMatch: unchanged costs no body, changes made while running are picked up, and requests are served from memory.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "r20.py",
+    "right": false,
+    "mistake": "unsafe under a crash: the order is moved out of inbox/ into done/ before its invoice is made. If the worker dies or a request fails between the move and the invoice PUT, the order counts as done, no run looks at it again, and it is never invoiced.",
+    "looks_like": null,
+    "line": 39,
+    "remedy": "Write the invoice first (its name comes from the order id, so a repeat is harmless), then move the order to done/."
   }
 ]

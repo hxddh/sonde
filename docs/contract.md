@@ -205,6 +205,13 @@ Within a major:
   - A diagnosis's `simulated` spans what the program's own work may take on another machine, not two ways of timing its requests
     alone: wider than 45.0's, and it holds what the change saves ([measured](accuracy.md#from-the-problem-to-its-end)).
   - `why.whole` and `why.own` of a Java program say what its hook saw, no longer its CPU.
+- **47.0**:
+  - No release for Macs with an Intel processor: `sonde-macos-x86_64.tar.gz` is gone, 46.2.0 is the last with it. The Action
+    stays at `@v46` on an Intel macOS runner.
+  - Findings: `obs.latekeys`, `obs.leftover`, `obs.metalost`, `obs.coldsmall` and `obs.piecemeal` are new, and `check` fails on the first
+    three until each is fixed; `obs.small`, `obs.rmw`, `obs.rangeagain` and `obs.nearranges` are said of fewer runs. A budget of findings
+    (`[check.findings]`) may need them.
+  - A trial's `missed` of a late object: one a later listing went on from past.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

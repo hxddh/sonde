@@ -70,7 +70,7 @@ impl Version {
 #[derive(Clone, Default)]
 struct Meta {
     content_type: Option<String>,
-    /// `x-amz-meta-*`, as sent.
+    /// `x-amz-meta-*`, and how it is to be served ([`SERVED`]), as sent.
     user: Vec<(String, String)>,
     /// The checksum stored: its algorithm, its value (`-N` for a
     /// composite) and its type.
@@ -949,6 +949,15 @@ fn key_brought(v: &Version, brought: Option<&str>) -> Option<Resp> {
     }
 }
 
+/// What an object is served with, as it was written: given back on a read.
+const SERVED: [&str; 5] = [
+    "cache-control",
+    "content-disposition",
+    "content-encoding",
+    "content-language",
+    "expires",
+];
+
 /// S3's limit on user metadata: 2 KB of names and values.
 const META_LIMIT: usize = 2048;
 
@@ -956,7 +965,7 @@ const META_LIMIT: usize = 2048;
 /// and retention), or why S3 would refuse it.
 fn meta_of(b: &Bucket, headers: &[(String, String)], digest: bool) -> Result<Meta, Resp> {
     let header = |n: &str| headers.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
-    let user: Vec<(String, String)> = headers
+    let mut user: Vec<(String, String)> = headers
         .iter()
         .filter(|(k, _)| k.starts_with("x-amz-meta-"))
         .cloned()
@@ -968,6 +977,15 @@ fn meta_of(b: &Bucket, headers: &[(String, String)], digest: bool) -> Result<Met
             "MetadataTooLarge",
             "Your metadata headers exceed the maximum allowed metadata size",
         ));
+    }
+    for name in SERVED {
+        let Some(value) = header(name) else { continue };
+        // (how the body was sent is not what the object is)
+        let own = |v: &&str| *v != "aws-chunked";
+        let value: Vec<&str> = value.split(',').map(str::trim).filter(own).collect();
+        if !value.is_empty() {
+            user.push((name.into(), value.join(", ")));
+        }
     }
     let retention = match (
         header("x-amz-object-lock-mode"),

@@ -43,6 +43,48 @@ pub(super) fn on_demo(run: &RunFile) -> bool {
             })
 }
 
+/// A demo trial's own store, as the demo was before the clean run, so that
+/// what a person does in the demo meanwhile stays.
+pub(super) struct OwnStore {
+    server: DemoServer,
+    from: sonde_core::demo::Snapshot,
+    pub client: s3raw::S3Client,
+}
+
+impl OwnStore {
+    pub fn restore(&self) {
+        self.server.restore(&self.from);
+    }
+}
+
+/// None for a run of any other store.
+pub(super) async fn own_store(clean: &RunFile) -> Result<Option<OwnStore>, String> {
+    if !on_demo(clean) {
+        return Ok(None);
+    }
+    let from = sonde_core::demo::builtin_server()?.snapshot().before(
+        clean.header.program_start.unwrap_or(clean.header.created),
+        clean
+            .records
+            .iter()
+            .filter(|r| sonde_analysis::data::changes(r))
+            .filter_map(|r| Some((r.bucket.as_deref()?, r.key.as_deref()?))),
+    );
+    let server = background(sonde_core::demo::start())
+        .await
+        .map_err(err_msg)?
+        .map_err(err_msg)?;
+    let client = (sonde().client(&clean.header.endpoint))
+        .map_err(crate::state::err)?
+        .with_endpoint(&server.url())
+        .map_err(err_msg)?;
+    Ok(Some(OwnStore {
+        server,
+        from,
+        client,
+    }))
+}
+
 /// What is tried: the clean run, and how its program runs.
 pub(super) struct Tried {
     pub file: PathBuf,
@@ -65,6 +107,7 @@ enum Said {
 pub(super) async fn run(
     tried: Tried,
     plan: &Plan,
+    own: Option<OwnStore>,
     clean: &RunFile,
     mut trying: Trying,
     output: &Callback<JsonValue>,
@@ -74,26 +117,9 @@ pub(super) async fn run(
     }
     STOPS.store(0, SeqCst);
     let endpoint = clean.header.endpoint.clone();
-    let client = sonde().client(&endpoint).map_err(crate::state::err)?;
-    // the demo's: a store of the trial's own, as the demo was before the
-    // clean run, so that what a person does in the demo meanwhile stays
-    let (client, demo) = if on_demo(clean) {
-        let from = sonde_core::demo::builtin_server()?.snapshot().before(
-            clean.header.program_start.unwrap_or(clean.header.created),
-            clean
-                .records
-                .iter()
-                .filter(|r| sonde_analysis::data::changes(r))
-                .filter_map(|r| Some((r.bucket.as_deref()?, r.key.as_deref()?))),
-        );
-        let server = background(sonde_core::demo::start())
-            .await
-            .map_err(err_msg)?
-            .map_err(err_msg)?;
-        let client = client.with_endpoint(&server.url()).map_err(err_msg)?;
-        (client, Some((server, from)))
-    } else {
-        (client, None)
+    let client = match &own {
+        Some(o) => o.client.clone(),
+        None => sonde().client(&endpoint).map_err(crate::state::err)?,
     };
     let wall_ms = clean
         .header
@@ -106,7 +132,7 @@ pub(super) async fn run(
         endpoint,
         made: sonde_proxy::Made::of(&clean.records).into(),
         client: client.clone(),
-        demo,
+        demo: own,
         tried,
         say,
     };
@@ -157,7 +183,7 @@ struct App {
     /// What the runs made: no-delete lets them remove it.
     made: Arc<sonde_proxy::Made>,
     /// The trial's own store and what it holds at each start.
-    demo: Option<(DemoServer, sonde_core::demo::Snapshot)>,
+    demo: Option<OwnStore>,
     say: tokio::sync::mpsc::UnboundedSender<Said>,
 }
 
@@ -285,6 +311,7 @@ impl Host for App {
             path: once.path.clone(),
             made: self.made.clone(),
             crash: once.crash.clone(),
+            client: None,
         };
         let (r, _) = record(
             self.client.clone(),
@@ -312,8 +339,8 @@ impl Host for App {
     }
 
     fn restore(&self) {
-        if let Some((d, s)) = &self.demo {
-            d.restore(s);
+        if let Some(d) = &self.demo {
+            d.restore();
         }
     }
 

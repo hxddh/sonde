@@ -382,6 +382,69 @@ async fn program(what: &str) -> i32 {
             }
             0
         }
+        // writes three objects, then lists twice and reads what is new to
+        // it: `goes-on` lists from the last key it saw, `remembers` lists
+        // all of it and leaves out what it has read
+        // or, `strict`, will not go on with fewer than it wrote
+        "goes-on" | "remembers" | "strict" => {
+            for k in ["in/1", "in/2", "in/3"] {
+                if !ok(app.send_raw(put(k, "rows")).await) {
+                    return 1;
+                }
+            }
+            let mut read: Vec<String> = Vec::new();
+            for _ in 0..2 {
+                let mut list = S3Request::new("ListObjectsV2", http::Method::GET)
+                    .bucket("data")
+                    .query("list-type", "2")
+                    .query("prefix", "in/");
+                if let (true, Some(last)) = (what == "goes-on", read.iter().max()) {
+                    list = list.query("start-after", last);
+                }
+                let Ok(r) = app.send_raw(list).await else {
+                    return 1;
+                };
+                let listed: Vec<String> = r
+                    .text()
+                    .split("<Key>")
+                    .skip(1)
+                    .filter_map(|k| k.split("</Key>").next())
+                    .map(str::to_string)
+                    .collect();
+                if what == "strict" && listed.len() < 3 {
+                    return 3;
+                }
+                for k in listed {
+                    if !read.contains(&k) {
+                        if !ok(app.send_raw(get(&k)).await) {
+                            return 1;
+                        }
+                        read.push(k);
+                    }
+                }
+            }
+            0
+        }
+        // writes what is not there yet (`E2E_BUCKET`)
+        "once" => {
+            let bucket = env("E2E_BUCKET");
+            for k in ["once/1", "once/2"] {
+                let head = S3Request::new("HeadObject", http::Method::HEAD)
+                    .bucket(&bucket)
+                    .key(k);
+                if ok(app.send(head).await) {
+                    continue;
+                }
+                let it = S3Request::new("PutObject", http::Method::PUT)
+                    .bucket(&bucket)
+                    .key(k)
+                    .body(Body::from("rows".to_string()));
+                if !ok(app.send(it).await) {
+                    return 1;
+                }
+            }
+            0
+        }
         // writes what it reads on its input
         "stdin" => {
             use std::io::Read;
@@ -1903,6 +1966,23 @@ async fn a_listing_that_does_not_show_a_write_yet_is_listed_again_or_broke() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_object_that_comes_late_is_passed_by_a_program_that_goes_on_from_the_last_key() {
+    let b = Bench::new().await;
+    for (what, code, standing) in [
+        ("goes-on", 1, "broke"),
+        ("remembers", 0, "survived"),
+        ("strict", 0, "degraded"),
+    ] {
+        let file = format!("{what}.sonde");
+        let args = ["run", "--policy", "allow", "--trial=late-object", "-o"];
+        let o = b.run(Some(what), &[&args[..], &[&file]].concat()).await;
+        assert_eq!(o.code, Some(code), "{what}: {}", o.stderr);
+        let t = trial(&trials(&b.path(&file)), "late-object").clone();
+        assert_eq!(t["standing"], standing, "{t:#}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn with_the_runs_name_in_its_key_a_program_that_never_retries_still_broke() {
     let b = Bench::new().await;
     // the docs' own form: a place for each run, by {trial}
@@ -2877,6 +2957,35 @@ async fn an_upload_under_lost_answers_survives_on_the_demo_store_as_on_s3() {
         o.stderr
     );
     assert!(!o.stderr.contains("refused"), "{}", o.stderr);
+}
+
+/// Every trial on the demo store starts from where the clean run did: a
+/// program that leaves what is there already writes it all again (47.0).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_skips_what_is_there_is_tried_on_the_store_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = tokio::process::Command::new(env!("CARGO_BIN_EXE_sonde"));
+    c.current_dir(dir.path())
+        .env("SONDE_CONFIG_DIR", dir.path().join("config"))
+        .env("SONDE_DATA_DIR", dir.path().join("data"))
+        .env("SONDE_E2E", "once")
+        .env("E2E_BUCKET", "demo")
+        .stdin(Stdio::null())
+        .args([
+            "run",
+            "--demo",
+            "--trial=slowdown,error",
+            "-o",
+            "once.sonde",
+        ])
+        .arg("--")
+        .args(the_program_command());
+    let o = out(c.output().await.unwrap());
+    assert_eq!(o.code, Some(0), "{}", o.stderr);
+    for t in trials(&dir.path().join("once.sonde")) {
+        assert_eq!(t["standing"], "survived", "{t:#}");
+        assert!(t["faults"].as_u64() > Some(0), "{t:#}");
+    }
 }
 
 /// Keys the store holds under `data`.

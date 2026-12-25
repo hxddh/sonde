@@ -79,7 +79,7 @@ pub fn is_pointer(key: &str) -> bool {
 
 /// Whether a key's name says that it names the version to be read now: what
 /// it names has to be there, where a manifest may be a plan.
-fn is_current(key: &str) -> bool {
+pub(crate) fn is_current(key: &str) -> bool {
     let name = name_of(key).to_ascii_lowercase();
     let word = name.trim_start_matches('_');
     let word = word
@@ -100,7 +100,7 @@ fn extension(key: &str) -> &str {
 }
 
 /// The keys the run's deletes took, with the place of each one's request.
-fn deleted<'a>(
+pub(crate) fn deleted<'a>(
     records: &'a [Record],
     batches: &'a [(usize, Vec<Deleted>)],
 ) -> Vec<(usize, &'a str, &'a str)> {
@@ -360,7 +360,7 @@ pub fn early(records: &[Record]) -> Vec<Early> {
 
 /// The steps told, the stretches of each and the gaps; the rest are counted.
 const STEPS: usize = 10;
-const SPANS: usize = 24;
+pub(crate) const SPANS: usize = 24;
 
 /// The order a run published in: what it wrote, what it deleted and the
 /// markers it put, each over the run's time, and the stretches in which a
@@ -436,8 +436,16 @@ fn is_zero(n: &usize) -> bool {
 }
 
 /// Stretches as at most `most`, the nearest put together first.
-fn joined(mut spans: Vec<(i64, i64)>, most: usize) -> Vec<(i64, i64)> {
+pub(crate) fn joined(mut spans: Vec<(i64, i64)>, most: usize) -> Vec<(i64, i64)> {
     spans.sort_unstable();
+    joined_in_order(spans.into_iter(), most)
+}
+
+/// [`joined`] of spans already in the order they start.
+pub(crate) fn joined_in_order(
+    spans: impl Iterator<Item = (i64, i64)>,
+    most: usize,
+) -> Vec<(i64, i64)> {
     let mut out: Vec<(i64, i64)> = Vec::new();
     for (a, b) in spans {
         match out.last_mut().filter(|l| a <= l.1) {

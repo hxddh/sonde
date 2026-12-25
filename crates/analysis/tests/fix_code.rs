@@ -1250,6 +1250,8 @@ import ast, asyncio, inspect, json, os, sys, tempfile, types
 class Body:
     def __init__(self, data): self.data = data
     async def read(self): return self.data
+    async def __aenter__(self): return self
+    async def __aexit__(self, *_): pass
 class S3:
     def __init__(self, **objects):
         self.objects = {k: v for k, v in objects.items()}
@@ -1267,13 +1269,13 @@ class S3:
     async def head_object(self, Bucket, Key):
         await self.asked("HEAD", Key)
         return {"ETag": '"e"', "ContentLength": 9}
-    async def put_object(self, Bucket, Key, Body, IfMatch=None):
+    async def put_object(self, Bucket, Key, Body, IfMatch=None, StorageClass=None):
         assert Key not in self.writing, f"{Key} written twice at once"
         self.writing.add(Key)
         await self.asked("PUT", Key)
         self.writing.discard(Key)
         self.objects[Key] = Body
-    async def copy_object(self, CopySource, Bucket, Key): await self.asked("COPY", Key)
+    async def copy_object(self, CopySource, Bucket, Key, **_): await self.asked("COPY", Key)
     async def delete_object(self, Bucket, Key): await self.asked("DELETE", Key)
     async def delete_objects(self, Bucket, Delete):
         await self.asked("DELETES", None)

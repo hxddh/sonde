@@ -575,6 +575,11 @@ fn gap_us(before: &Record, r: &Record) -> i64 {
     }
 }
 
+/// The object a copy reads, its key decoded.
+pub(crate) fn copied_from(r: &Record) -> Option<(&str, Cow<'_, str>)> {
+    Depends::source(r)
+}
+
 /// What the requests of a chain touched, and the level each is at
 /// ([`Chain::levels`]): whether the next one depends on one of them (a read
 /// or a write of a key one of them wrote, a write of a key one read, a
@@ -2468,6 +2473,11 @@ const OF_BUCKET: &[&str] = &[
     "obs.mixedread",
     "obs.headlisted",
     "obs.growing",
+    "obs.latekeys",
+    "obs.leftover",
+    "obs.metalost",
+    "obs.coldsmall",
+    "obs.piecemeal",
 ];
 
 /// The argument of a finding's phrase that names its buckets when its
@@ -2888,6 +2898,11 @@ pub const FINDING_KINDS: &[&str] = &[
     "obs.mixedread",
     "obs.siblings",
     "obs.firstpage",
+    "obs.latekeys",
+    "obs.leftover",
+    "obs.metalost",
+    "obs.coldsmall",
+    "obs.piecemeal",
     "obs.rename",
     "obs.markers",
     "obs.throttled",

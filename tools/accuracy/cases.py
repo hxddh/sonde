@@ -912,5 +912,121 @@ def a_log_in_pieces(t):
         put(f"{t}run/{i:04}.log", b"l" * 70 * KB)
 
 
+def of_its_own(k, n=0):
+    return f"{k}{n}".encode() + BIG
+
+
+def arrives(t, sites, hours):
+    many(lambda at: put(f"{t}in/{at[1]:02}-{at[0]}.csv", of_its_own(at)), [(s, h) for s in sites for h in hours])
+
+
+def polled(t, new):
+    """A tick at a time: two sites on time, one an hour late."""
+    for h in range(8, 14):
+        arrives(t, ("ams", "lon"), [h])
+        arrives(t, ("dub",), [h - 1])
+        many(get, new())
+
+
+@case
+def files_that_come_late_behind_the_last_key_seen(t):
+    seen = [f"{t}in/"]
+
+    def new():
+        page = s3.list_objects_v2(Bucket=B, Prefix=f"{t}in/", StartAfter=seen[0])
+        keys = [o["Key"] for o in page.get("Contents", [])]
+        seen[0] = max(keys, default=seen[0])
+        return keys
+
+    polled(t, new)
+
+
+@case
+def files_that_come_late_told_by_what_was_done(t):
+    done = set()
+
+    def new():
+        page = s3.list_objects_v2(Bucket=B, Prefix=f"{t}in/")
+        keys = [o["Key"] for o in page.get("Contents", []) if o["Key"] not in done]
+        done.update(keys)
+        return keys
+
+    polled(t, new)
+
+
+def built_twice(t, clean):
+    def build(n):
+        keys = [f"{t}day=1/part-{i:04}.bin" for i in range(n)]
+        many(lambda k: put(k, of_its_own(k, n)), keys)
+        return keys
+
+    before, now = build(24), build(15)
+    if clean:
+        left = [k for k in before if k not in now]
+        s3.delete_objects(Bucket=B, Delete={"Objects": [{"Key": k} for k in left]})
+    page = s3.list_objects_v2(Bucket=B, Prefix=f"{t}day=1/")
+    many(get, [o["Key"] for o in page["Contents"]])
+
+
+@case
+def a_shorter_build_over_a_longer_one(t):
+    built_twice(t, False)
+
+
+@case
+def a_shorter_build_and_the_rest_deleted(t):
+    built_twice(t, True)
+
+
+def site(t, **again):
+    keys = [f"{t}site/{i:02}.css" for i in range(12)]
+    many(lambda k: put(k, BIG, ContentType="text/css", ContentEncoding="gzip"), keys)
+    copy = {"MetadataDirective": "REPLACE", "CacheControl": "max-age=60", **again}
+    many(lambda k: s3.copy_object(Bucket=B, Key=k, CopySource={"Bucket": B, "Key": k}, **copy), keys)
+
+
+@case
+def a_cache_time_that_drops_the_type(t):
+    site(t)
+
+
+@case
+def a_cache_time_and_all_it_had(t):
+    site(t, ContentType="text/css", ContentEncoding="gzip")
+
+
+def partials(t, bytes, **kw):
+    keys = [f"{t}tmp/{i:02}.bin" for i in range(20)]
+    many(lambda k: put(k, b"p" * bytes, **kw), keys)
+    put(f"{t}all.bin", b"".join(many(get, keys)))
+    s3.delete_objects(Bucket=B, Delete={"Objects": [{"Key": k} for k in keys]})
+
+
+@case
+def a_jobs_scratch_in_a_cold_class(t):
+    partials(t, 200, StorageClass="STANDARD_IA")
+
+
+@case
+def a_jobs_scratch_in_standard(t):
+    partials(t, 200)
+
+
+@case
+def a_chunk_filled_a_step_at_a_time(t):
+    k = f"{t}a.zarr/c/0"
+    put(k, b"0" * 24 * 32 * KB)
+    for step in range(24):
+        chunk = bytearray(get(k))
+        chunk[step * 32 * KB : (step + 1) * 32 * KB] = b"1" * 32 * KB
+        put(k, bytes(chunk))
+
+
+@case
+def a_chunk_filled_and_then_written(t):
+    chunk = b"".join(b"1" * 32 * KB for _ in range(24))
+    put(f"{t}a.zarr/c/0", chunk)
+
+
 if __name__ == "__main__":
     CASES[sys.argv[1]](sys.argv[2])

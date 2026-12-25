@@ -22,29 +22,148 @@ const WAS_HEADER: &str = "x-sonde-was";
 /// … and of a read left before its end: how long its body was.
 const LENGTH_HEADER: &str = "x-sonde-length";
 
-/// … and of a HEAD that answered with metadata of the program's own
-/// (`x-amz-meta-*`), which no listing says.
-const META_HEADER: &str = "x-sonde-meta";
+/// … and of a write, or a HEAD's answer: what it said the object is kept
+/// with ([`said`]), as words, never the values.
+const SAID_HEADER: &str = "x-sonde-said";
+
+/// What is kept with an object beside its bytes, a bit each: said by the
+/// write that made it, or by a HEAD's answer.
+pub(crate) mod said {
+    pub const TYPE: u16 = 1;
+    pub const ENCODING: u16 = 1 << 1;
+    pub const DISPOSITION: u16 = 1 << 2;
+    pub const LANGUAGE: u16 = 1 << 3;
+    pub const CACHE: u16 = 1 << 4;
+    /// Metadata of the program's (`x-amz-meta-*`).
+    pub const META: u16 = 1 << 5;
+    /// … none of it a tool's (a file's mode or time, a digest, a put's id).
+    pub const OWN: u16 = 1 << 6;
+    /// A page's file, asked for by its URL: an image, a script, a style.
+    pub const PAGE: u16 = 1 << 7;
+    /// A copy that takes none of what its source has.
+    pub const REPLACE: u16 = 1 << 8;
+    pub(super) const WORDS: [&str; 9] = [
+        "type",
+        "encoding",
+        "disposition",
+        "language",
+        "cache",
+        "meta",
+        "own",
+        "page",
+        "replace",
+    ];
+}
+
+/// Metadata a tool keeps of its own: no word of the program's on the object.
+const TOOLS: [&str; 12] = [
+    "mtime",
+    "atime",
+    "ctime",
+    "mode",
+    "uid",
+    "gid",
+    "attrs",
+    "md5",
+    "md5chksum",
+    "sha256",
+    "crc32c",
+    "putid",
+];
+
+/// What a header says is kept with the object.
+pub(crate) fn said_by(name: &str, value: &str) -> u16 {
+    let first = name.as_bytes().first().map(u8::to_ascii_lowercase);
+    if !matches!(first, Some(b'c' | b'x')) {
+        return 0;
+    }
+    let is = |n: &str| name.eq_ignore_ascii_case(n);
+    if is("content-type") {
+        let t = value.trim().to_ascii_lowercase();
+        // (what an SDK says unasked is nobody's word)
+        if t.is_empty() || t.ends_with("/octet-stream") || t.ends_with("form-urlencoded") {
+            return 0;
+        }
+        let page = [
+            "image/",
+            "font/",
+            "video/",
+            "audio/",
+            "text/css",
+            "text/html",
+        ];
+        let page = page.iter().any(|p| t.starts_with(p)) || t.contains("javascript");
+        said::TYPE | if page { said::PAGE } else { 0 }
+    } else if is("content-encoding") {
+        let real = |e: &str| !matches!(e.trim(), "" | "aws-chunked" | "identity");
+        u16::from(value.split(',').any(real)) * said::ENCODING
+    } else if is("content-disposition") {
+        said::DISPOSITION
+    } else if is("content-language") {
+        said::LANGUAGE
+    } else if is("cache-control") {
+        said::CACHE
+    } else if is("x-amz-metadata-directive") {
+        u16::from(value.trim().eq_ignore_ascii_case("replace")) * said::REPLACE
+    } else if is_meta(name) {
+        let name = name.to_ascii_lowercase();
+        let tool = TOOLS.iter().any(|t| name.ends_with(t));
+        said::META | if tool { 0 } else { said::OWN }
+    } else {
+        0
+    }
+}
 
 /// Whether `name` is the program's own metadata of an object.
-pub(crate) fn is_meta(name: &str) -> bool {
+fn is_meta(name: &str) -> bool {
     const META: &str = "x-amz-meta-";
     (name.get(..META.len())).is_some_and(|n| n.eq_ignore_ascii_case(META))
 }
 
-/// Whether a HEAD's answer had metadata of the program's own.
-pub(crate) fn says_meta(r: &Record) -> bool {
-    (r.response_headers().iter()).any(|h| h.name == META_HEADER || is_meta(&h.name))
+/// Whether a request says what its object is kept with: in its own headers,
+/// or (a HEAD) in its answer's.
+fn says(r: &Record) -> Option<&[reqlog::Header]> {
+    match r.kind.as_str() {
+        "PutObject" | "CopyObject" | "CreateMultipartUpload" => Some(r.request_headers()),
+        "HeadObject" => Some(r.response_headers()),
+        _ => None,
+    }
 }
 
-/// Marks a HEAD whose answer had metadata of the program's own.
-pub(crate) fn mark_meta(r: &mut Record) {
-    if r.kind == "HeadObject" {
-        r.lists_mut()
-            .response_headers
-            .push(reqlog::Header::new(META_HEADER, "true"));
-        r.share_lists();
+/// What a write said its object is kept with, or a HEAD's answer.
+pub(crate) fn said_of(r: &Record) -> u16 {
+    let Some(headers) = says(r) else { return 0 };
+    let of = |h: &reqlog::Header| match h.name == SAID_HEADER {
+        true => (h.value.split(','))
+            .filter_map(|w| said::WORDS.iter().position(|x| *x == w))
+            .fold(0, |all, i| all | 1 << i),
+        false => said_by(&h.name, &h.value),
+    };
+    headers.iter().fold(0, |all, h| all | of(h))
+}
+
+/// Whether a HEAD's answer had metadata of the program's own.
+pub(crate) fn says_meta(r: &Record) -> bool {
+    r.kind == "HeadObject" && said_of(r) & said::META != 0
+}
+
+/// Marks a write or a HEAD with what it said its object is kept with.
+pub(crate) fn mark_said(r: &mut Record, what: u16) {
+    if what == 0 || says(r).is_none() {
+        return;
     }
+    let words: Vec<&str> = (said::WORDS.iter().enumerate())
+        .filter(|(i, _)| what & 1 << i != 0)
+        .map(|(_, w)| *w)
+        .collect();
+    let mark = reqlog::Header::new(SAID_HEADER, words.join(","));
+    let head = r.kind == "HeadObject";
+    let lists = r.lists_mut();
+    match head {
+        true => lists.response_headers.push(mark),
+        false => lists.request_headers.push(mark),
+    }
+    r.share_lists();
 }
 
 /// What a write wrote, where an answer before it had said the same.
@@ -277,9 +396,7 @@ pub(crate) fn mark_of(records: &mut [Record]) {
         if let Some(n) = length_of(r) {
             mark_left(r, n);
         }
-        if says_meta(r) {
-            mark_meta(r);
-        }
+        mark_said(r, said_of(r));
     }
 }
 

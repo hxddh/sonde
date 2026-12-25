@@ -920,6 +920,7 @@ async fn every_json_output_is_as_its_schema_says() {
         now.held = 2;
         now.waited = 1;
         now.stale = 3;
+        now.late = 1;
         now.relisted = 1;
         now.missed = 1;
         now.rewrote = 1;
@@ -1703,7 +1704,7 @@ async fn every_json_output_is_as_its_schema_says() {
             holds("show", &b.json(&args, 0).await);
         }
         for by in [
-            "path", "state", "critical", "retry", "data", "order", "publish", "history",
+            "path", "state", "critical", "retry", "data", "order", "publish", "history", "origin",
         ] {
             let args = ["show", ways, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
@@ -1715,7 +1716,7 @@ async fn every_json_output_is_as_its_schema_says() {
         let mut at = of.time + chrono::Duration::seconds(1);
         let mut send = |kind: &str, key: String, ms: f64| {
             let method = match kind {
-                "GetObject" => "GET",
+                "GetObject" | "ListObjectsV2" => "GET",
                 "DeleteObject" => "DELETE",
                 _ => "PUT",
             };
@@ -1748,6 +1749,11 @@ async fn every_json_output_is_as_its_schema_says() {
             send("PutObject", key.into(), 9.0);
             send("DeleteObject", key.into(), 9.0);
         }
+        // more folders of a listing read than are told (47.0)
+        send("ListObjectsV2", String::new(), 9.0);
+        for folder in 'a'..='n' {
+            send("GetObject", format!("told/{folder}/x.json"), 9.0);
+        }
         let file = b.path("published.sonde");
         sonde_analysis::import::save(&published, &file).unwrap();
         let file = file.to_str().unwrap();
@@ -1762,6 +1768,23 @@ async fn every_json_output_is_as_its_schema_says() {
             let args = ["show", file, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
         }
+        // a listing, the manifests it shows, and the files they name (47.0)
+        let catalog = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../app/tests/fixtures/runs/20261028-063000-catalog.sonde");
+        let file = b.path("catalog.sonde");
+        std::fs::copy(catalog, &file).unwrap();
+        let file = file.to_str().unwrap();
+        holds("show", &b.json(&["show", file, "-f", "json"], 0).await);
+        let args = ["show", file, "--by", "origin", "-f", "json"];
+        let by = b.json(&args, 0).await;
+        holds("show-by", &by);
+        let steps = by["origins"]["steps"].as_array().unwrap();
+        let how: Vec<_> = steps.iter().map(|s| s["how"].as_str().unwrap()).collect();
+        assert_eq!(how, ["given", "listed", "named"]);
+        assert_eq!(
+            (&steps[2]["atOnce"], &steps[2]["could"]),
+            (&1.into(), &16.into())
+        );
         // one of its requests throttled twice, and sent again (46.0)
         let mut throttled = sonde_analysis::run::RunFile::open(Path::new(ways)).unwrap();
         let of = throttled.records.last().unwrap().clone();

@@ -4,7 +4,7 @@
 |---|---|---|
 | `sonde-linux-x86_64.tar.gz`, `sonde-linux-aarch64.tar.gz` | `build.yml` in an Ubuntu 22.04 container on Ubuntu 24.04 (x86_64 and arm64 runners), checked to need no glibc newer than 2.35 | `cargo build --release -p sonde-cli`: the CLI, the web viewer `sonde share` writes embedded. Dynamically linked: needs glibc 2.35 or newer. There is no static aarch64 build: `install.sh` refuses aarch64 on musl or an older glibc, saying so. |
 | `sonde-linux-x86_64-musl.tar.gz` | `build.yml` on Ubuntu 24.04, `--target x86_64-unknown-linux-musl` (musl-tools) | The same, statically linked: runs on Alpine, distroless, old distributions (checked in `alpine`). `install.sh` takes it on musl systems, with `SONDE_STATIC=1`, or when the glibc build cannot start (glibc older than 2.35). |
-| `sonde-macos-aarch64.tar.gz`, `sonde-macos-x86_64.tar.gz` | `build.yml` on macOS 26 (arm64) and macOS 26 Intel | The same. |
+| `sonde-macos-aarch64.tar.gz` | `build.yml` on macOS 26 (arm64), in the job that makes the app (below) | The same. Macs with an Intel processor: until 46.2.0 (`install.sh` says so, D-814). |
 | `sonde-windows-x86_64.zip` | `build.yml` on Windows (`x86_64-pc-windows-msvc`) | The same, `sonde.exe` (signed when the signing secrets are set, below) in a `.zip`. |
 | `sonde-macos.dmg` | `build.yml` on macOS 26 | `nsh package app/App.tsx --target macos` (`sonde.app`, AppKit runner with sonde's crate), then signed and notarized (below), and `scripts/macos-dmg.sh`. |
 | `sonde-<version>-macos-<arch>.tar.gz` | `build.yml` on macOS 26 | The signed, stapled `.app` archived for the updater. |
@@ -92,7 +92,7 @@ the viewer's web runtime is kept by that commit and Rust's version. `fuzz.yml` r
    at work are waited for an hour at most — and publishes that run's files (`scripts/release-wait.sh`). The release has the changelog
    section (`latest.json` carries its Chinese part as `notes.zh.md`), what it skipped for want of secrets (signing, notarization, Windows' Authenticode, the signed package),
    `SHA256SUMS` and a `.sha256` per file; each file is attested.
-3. `action-tag.yml` then moves the major tag (`v46`) to the release, so `uses: hxddh/sonde@v46` installs it (a
+3. `action-tag.yml` then moves the major tag (`v47`) to the release, so `uses: hxddh/sonde@v47` installs it (a
    pre-release does not move it; to repair one: Actions › Action tag › Run workflow with `x.y.z`), and
    `action-live.yml` runs the Action against it.
 

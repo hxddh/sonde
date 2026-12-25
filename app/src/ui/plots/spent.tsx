@@ -32,7 +32,7 @@ export const partsOf = (x: Parts): Record<SplitKey, number> => ({ ...none(), pro
  * requests' (`tail`: their own times, added up, split the same way). None where the run's times are not known. */
 export function splitRows(limit: Limit | null | undefined, tail: Tail | null | undefined): SplitRow[] {
   const out: SplitRow[] = [];
-  if (limit?.parts && !limit.why) {
+  if (limit?.parts && (!limit.why || limit.why === "unheard")) {
     const parts = partsOf(limit.parts);
     const total = SPLIT_KEYS.reduce((n, k) => n + parts[k], 0);
     if (total > 0) out.push({ name: t("spent.run"), parts, total, figure: duration(limit.wallMs) });
