@@ -99,8 +99,8 @@ pub trait Sink: Send + Sync {
 pub const UNHEARD_HEADER: &str = "x-sonde-unheard";
 
 /// An answer the program did not take: still waiting to be sent `ms` after
-/// its request was done with, when it went after all or the connection
-/// closed. Known only then: its request was written before.
+/// its request was done with, when the connection closed. Known only then:
+/// its request was written before.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Unheard {

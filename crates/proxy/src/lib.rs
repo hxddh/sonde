@@ -1018,8 +1018,13 @@ impl Sending {
     /// How long an answer may wait before it is said.
     const LONG: std::time::Duration = std::time::Duration::from_secs(1);
 
-    /// All that was to be sent was, or never will be.
-    fn done(&self) {
+    /// All that was to be sent was: late or not, the answer went.
+    fn sent(&self) {
+        *self.waits.lock() = None;
+    }
+
+    /// The connection is closed: what still waited never went.
+    fn closed(&self) {
         let waited = self.waits.lock().take();
         if let Some((mut what, since)) = waited
             && since.elapsed() >= Self::LONG
@@ -1062,7 +1067,7 @@ impl<I: tokio::io::AsyncWrite + Unpin> Told<I> {
 
 impl<I> Drop for Told<I> {
     fn drop(&mut self) {
-        self.sending.done();
+        self.sending.closed();
     }
 }
 
@@ -1106,7 +1111,7 @@ impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Told<I> {
         let flushed = std::pin::Pin::new(&mut self.io).poll_flush(cx);
         if let std::task::Poll::Ready(Ok(())) = flushed {
             self.flushed = true;
-            self.sending.done();
+            self.sending.sent();
         }
         flushed
     }
@@ -4469,6 +4474,48 @@ mod tests {
 #[cfg(test)]
 mod budget_tests {
     use super::*;
+
+    /// An answer that waited for room and then went did reach the program
+    /// (Windows makes a connection's room larger as it goes); one still
+    /// waiting as its connection closes did not.
+    #[tokio::test]
+    async fn an_answer_that_went_late_is_not_said_lost() {
+        use tokio::io::AsyncWriteExt;
+        let log = RequestLog::default();
+        let id = log.push(Record::default());
+        let sending = Arc::new(Sending {
+            waits: Default::default(),
+            log: log.clone(),
+            continues: Default::default(),
+        });
+        let wait = || {
+            let mut what = reqlog::Unheard::of(&log.get(id).unwrap());
+            what.id = id;
+            let long_ago = Instant::now() - 2 * Sending::LONG;
+            *sending.waits.lock() = Some((what, long_ago));
+        };
+        let said = || log.get(id).unwrap().rare().transport_error.is_some();
+        let mut told = Told {
+            io: tokio::io::sink(),
+            sending: sending.clone(),
+            flushed: true,
+            first: &[],
+        };
+        wait();
+        told.flush().await.unwrap();
+        assert!(!said(), "it went");
+        drop(told);
+        assert!(!said(), "and nothing waits as the connection closes");
+        let told = Told {
+            io: tokio::io::sink(),
+            sending: sending.clone(),
+            flushed: true,
+            first: &[],
+        };
+        wait();
+        drop(told);
+        assert!(said());
+    }
 
     #[test]
     fn a_body_takes_its_size_from_the_budget_and_an_unsized_one_the_most() {
