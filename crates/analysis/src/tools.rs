@@ -53,6 +53,9 @@ pub(crate) const KNOWN: &[&str] = &[
 /// speaks for no other library: a tenth that do are enough (Arrow's are sent
 /// from threads of its own, and a busy machine looks at fewer of them), as
 /// the finding's line is said of the same ones.
+/// Of those, a look between two calls of the line names the line and no library: a
+/// tenth that name one are enough again (48.0: one look in nine, and Arrow's own
+/// change went unsaid in one run of twenty).
 pub fn library<'a>(rs: &[&'a Record]) -> Option<&'a str> {
     let mut n: Vec<(&str, usize)> = Vec::new();
     for p in rs.iter().filter_map(|r| sonde_proxy::callers::package(r)) {
@@ -61,10 +64,13 @@ pub fn library<'a>(rs: &[&'a Record]) -> Option<&'a str> {
             None => n.push((p, 1)),
         }
     }
+    let looked = (rs.iter().filter(|r| sonde_proxy::callers::looked(r))).count();
     let named: usize = n.iter().map(|e| e.1).sum();
     n.into_iter()
         .max_by_key(|e| e.1)
-        .filter(|(p, k)| k * 2 >= named && k * 10 >= rs.len().max(1) && !SDKS.contains(p))
+        .filter(|(p, k)| {
+            k * 2 >= named && k * 10 >= looked && looked * 10 >= rs.len() && !SDKS.contains(p)
+        })
         .map(|(p, _)| p)
 }
 
@@ -111,4 +117,45 @@ pub fn fix_for(key: &str, library: &str, at: &str) -> Option<Fix> {
         code: code.into(),
         setting: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Forty requests of threads of a library's own: `looks` name the
+    /// program's line, the first `named` of them the library too.
+    fn sent(looks: usize, named: usize) -> Vec<Record> {
+        let by = sonde_proxy::callers::LOOKED;
+        (0..40)
+            .map(|i| {
+                let mut r = Record {
+                    id: i as u64 + 1,
+                    kind: "ListObjectsV2".into(),
+                    ..Default::default()
+                };
+                if i < looks {
+                    let said = match i < named {
+                        true => format!("{by} pyarrow"),
+                        false => by.to_string(),
+                    };
+                    let h = reqlog::Header::new(sonde_proxy::callers::CALLER_BY_HEADER, said);
+                    r.lists_mut().request_headers.push(h);
+                }
+                r
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_looks_that_name_the_line_say_whose_call_it_is() {
+        let of = |looks, named| {
+            let rs = sent(looks, named);
+            library(&rs.iter().collect::<Vec<_>>()).map(String::from)
+        };
+        assert_eq!(of(20, 12).as_deref(), Some("pyarrow"));
+        assert_eq!(of(9, 1).as_deref(), Some("pyarrow"));
+        // too few looks, or too few of them inside it
+        assert_eq!((of(3, 3), of(20, 1), of(9, 0)), (None, None, None));
+    }
 }

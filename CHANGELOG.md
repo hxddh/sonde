@@ -45,6 +45,7 @@ A failure that is passed over is seen too.
 - The demo store said when an object was written to the millisecond; S3 says it to the second, and so does it now.
 - A trial could say "never written" of an output whose name holds an id that was digits alone by chance.
 - Inputs deleted one by one, each once its output is written, were told to be deleted as a batch.
+- A pyarrow program was now and then shown no change for its finding, where few looks at it fell inside the library.
 
 ### 中文
 
@@ -66,6 +67,7 @@ A failure that is passed over is seen too.
 - 修复：演示存储曾把写入时间精确到毫秒；S3 只到秒，现在与 S3 一致。
 - 修复：输出名字里的 id 碰巧全是数字时，试验可能误说它「从未写出」。
 - 修复：处理完一个就删除一个输入的程序，曾被建议改成批量删除。
+- 修复：pyarrow 程序的发现偶尔没有给出改法（采样很少落在库内部时）。
 
 ## [47.0.0] - 2026-12-25
 
