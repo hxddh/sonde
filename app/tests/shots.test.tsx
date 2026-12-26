@@ -110,7 +110,8 @@ for (const v of variants) {
     };
     await walk(app, v, width, height, String(here.os ?? ""), stops);
     // a whole tour of the app: minutes on a slow runner, not seconds
-    // (ten minutes: a macOS runner takes nearly five for a half of the tour, the small window's six on Linux and
-    // more where a table under the pane's middle has the window resized to scroll past it; a hang still fails)
-  }, 600000);
+    // (fifteen minutes: a variant's sixty pictures take a macOS runner ten and a Windows one nearly as long, the
+    // small window's more where a table under the pane's middle has the window resized to scroll past it; a hang
+    // still fails)
+  }, 900000);
 }

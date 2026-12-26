@@ -599,7 +599,7 @@ jobs:
           - { os: windows-2025, name: windows }
     name: shots (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    # (a variant takes five to seven minutes, its build aside, which is about 35 on a cold runner: its cache is not kept)
+    # (a variant takes seven to eleven minutes, its build aside, which is about 45 on a cold runner: its cache is not kept)
     timeout-minutes: 100
     defaults:
       run: { shell: bash }
