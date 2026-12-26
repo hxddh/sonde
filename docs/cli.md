@@ -373,7 +373,7 @@ row is `unclear` (`unclear` in JSON) and passes: one run's timing.
 `baseline = "auto"` (this run, when the program has none); `max-requests` and `max-errors` (the run's, or its
 baseline's, plus `tolerance` rounded up: one request of room at least, but none over a baseline of 0 requests), so a CI without the baseline still holds a limit; `[check.findings]`
 (`obs.connections` counted 1). What puts data at risk (`obs.rmw`, `obs.deletedfirst`,
-`obs.earlymarker`, `obs.mixedread`, `obs.siblings`, `obs.firstpage`, `obs.latekeys`, `obs.leftover`, `obs.metalost`,
+`obs.earlymarker`, `obs.mixedread`, `obs.siblings`, `obs.firstpage`, `obs.latekeys`, `obs.leftover`, `obs.metalost`, 48.0's but `obs.tagged`,
 a `trial` that broke) is never known: it fails until fixed
 (`notKnown`). No
 trials.
@@ -530,6 +530,12 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.raced` | a key two looked for at once, both told it was missing, and both wrote, with no condition; a warning | `If-None-Match: *` |
 | `obs.passedover` | objects that came while a round was at work, which the next round, going on from a time taken when the last was done, never read; a warning | the time taken before the listing |
 | `obs.movedfirst` | inputs copied away and deleted, and only then read and made into something; a warning | make it first, move what is done |
+| `obs.overlap` | ranges of one object each beginning at the byte the one before ended with, 3+ joints: that byte is read twice, and joined, the copy is longer; a warning | `bytes=0-99`, then `100-199`: a range's end is its last byte |
+| `obs.laterlook` | a write held to the ETag of a HEAD the same function sent just before, when the object had changed since it was read; a warning | the ETag of the read it was made from |
+| `obs.deletednewer` | an object read, sent anew by another, then deleted by its name, among others of its folder that were not; a warning | `If-Match` on the delete, or the version read |
+| `obs.untyped` | a web site's files stored with no `Content-Type`: a browser downloads them; a warning | the type, by the file's name |
+| `obs.cachedlong` | an object written 3+ times with other contents, each told to be kept by caches for a week or longer; a warning | `no-cache`; a long life for names that never change |
+| `obs.tagged` | 10+ objects written, then tagged by a request each; 1% | `Tagging` on the write |
 | `obs.leftover` | parts written over, fewer of them, and those left of the longer write before read with the new ones; a warning | delete what the new write did not make |
 | `obs.metalost` | a copy with `MetadataDirective` REPLACE that does not say again what the object had (content type, encoding, metadata…); a warning | say it again, from a HEAD |
 | `obs.coldsmall` | 10+ objects written to STANDARD_IA, ONEZONE_IA or GLACIER_IR that are under 64 KiB, or deleted in the same run: each billed as 128 KiB for 30 days (90) at least; a warning | STANDARD, and a lifecycle rule |
@@ -582,10 +588,11 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
   are deleted once done with (a queue).
 - `obs.rangeagain`, `obs.nearranges` (47.0): not a Parquet or ORC file's end read twice by one scan, nor a download split in
   parts sent at once.
-- `obs.clockkeys`, `obs.nameorder`, `obs.raced` and `obs.passedover` (48.0) are said of what happened in the run, not of what could:
+- `obs.clockkeys`, `obs.nameorder`, `obs.raced`, `obs.passedover`, `obs.laterlook` and `obs.deletednewer` (48.0) are said of what happened in the run, not of what could:
   two writes of one second that did not meet, a race that one copy won, are none.
 - A batch of deletes whose `Errors` nobody reads is no finding: a run where every key was deleted does not show it.
   [`--trial=denied`](trials.md#its-data-after-a-crash-and-of-two-at-once) does.
+- `obs.untyped`: only of a folder with a page (`.html`) in it, and of a program that says no type of any of them.
 - `obs.latekeys` is what a run shows of itself; [`--trial=late-object`](trials.md#scenarios) tries it of a program whose
   data all came in time.
 - `obs.polled`: none when its waits already grow (1.4× each, or half a minute).

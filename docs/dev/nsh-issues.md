@@ -1,22 +1,12 @@
 # Native Shell issues found by sonde
 
-Drafts for `longbridge/nsh`, last checked at `v0.10.1` (`b799cb0`, sonde's pin since 41.0): those below still stand (the
-macOS backdrop one waits on CI's macOS pictures: 0.10 sets the application's appearance too, #5270). 0.10.0 resolved
-three more, gone from here: GTK reports a window's own size as it opens (#5552: `laidOutAtOwnSize` went, D-560), Linux's
+Drafts for `longbridge/nsh`, last checked at `v0.11.0` (`02c8f4f`, sonde's pin since 48.0): those below still stand (the
+macOS backdrop one waits on CI's macOS pictures: `set_appearance` now covers the root, the app's own windows and the application).
+0.11.0 resolved one, a theme's font token kept only the first family of its list, and part of another (a `DataTable` says and
+takes its scroll offset). 0.10.0 resolved three more, gone from here: GTK reports a window's own size as it opens (#5552: `laidOutAtOwnSize` went, D-560), Linux's
 menu shortcuts reach the app's own windows (#6009: the keys bound by hand are Windows' alone, D-556), and the file
 dialogs and the file manager are in TSX too (#5230, #5442, #5152; sonde's Rust calls stay, as they work). 0.9.0 resolved
 three before them. sonde works around the rest in its own code (FINDINGS 18, 19, 23) and does not patch Native Shell.
-
-## A theme font token keeps only the first family of its list
-
-- **What**: `"font-mono": "SF Mono, Menlo, Consolas, monospace"` sets `font-mono` text in the proportional default
-  font on Linux and Windows.
-- **Why**: `nsh-base/src/theme.rs` `font_family` keeps `value.split(',').next()` (`SF Mono`, macOS only). The
-  platforms resolve lists (`nsh-platform-linux/src/text.rs` `resolve_family`, `nsh-platform-windows/src/text.rs`
-  `family_names`) but never get one.
-- **Expected**: the token keeps the list, as `fontFamily` does (`nsh_core::font_families`).
-- **Repro**: `"font-mono": "SF Mono, monospace"`; `<Text class="font-mono">0123 iiii WWWW</Text>` on GTK is proportional.
-  Still so at `v0.10.0`.
 
 ## setColorScheme leaves the main window's backdrop in the system's appearance (macOS)
 
@@ -98,12 +88,11 @@ three before them. sonde works around the rest in its own code (FINDINGS 18, 19,
 - **What**: a `DataTable` column title is `flex-1`, so the chevrons sit at the column's far end.
 - **Expected**: the button beside the title, or a `headerContent` part the app can size.
 
-## DataTable cannot open at its end, or tell where its viewport starts
+## DataTable cannot open at its end and follow it
 
-- **What**: `List` has `initialScrollAtEnd` and `measureScrollPosition()` (0.5.0); `DataTable` has only
-  `scrollToRow`, `visibleRows()`, `onVisibleRowsChange`.
-- **Expected**: the same two on `DataTable`: open at and follow the end; a viewport start (`{ row, offset }`) that
-  `scrollToRow` can restore.
+- **What**: `List` has `initialScrollAtEnd`; `DataTable` does not. (Where its viewport starts can be read and set since
+  0.11.0, `scrollOffset` and `scrollToOffset`: sonde's operations come back where they were left.)
+- **Expected**: the same on `DataTable`: open at and follow the end.
 - **Would remove**: `OperationsTable`'s `follow` bookkeeping.
 
 ## A DataTable's screen reader tree has unnamed parts
@@ -131,7 +120,7 @@ three before them. sonde works around the rest in its own code (FINDINGS 18, 19,
 - **sonde today**: the Time pane's tables (its answers, prefixes and kinds) stop a wheel over them; the pane scrolls
   with the pointer beside them. The tour reaches a chart by the board's group strip (its group's head at the top),
   then scrolls by the wheel only where no table is under the pointer, upward from the next group's head when the
-  chart sits under a table (`boardTo`, `app/tests/tour.ts`). Still so at `v0.10.0`.
+  chart sits under a table (`boardTo`, `app/tests/tour.ts`). `pan_by_wheel` still says nothing of whether it moved at `v0.11.0`.
 
 ## `nsh test --jobs` does not help an app with Rust code
 
@@ -167,11 +156,7 @@ three before them. sonde works around the rest in its own code (FINDINGS 18, 19,
 
 ## Debug builds warn of signal writes the app does not make
 
-- **What** (0.10.0, #6257): `nsh test` logs "a signal was written in an effect" / "in a component body" about 970
-  times over sonde's desktop tests (82), 790 over its screens tests (29) and 5,300 over its run tests (42), and none of
-  them follows a `.set` or `.update` of the app's own (each such call logged with its stack, sonde's few moved to
-  `linkedSignal`, `computed` or an untracked step in 40.0). They come from writes inside Native Shell (its components'
-  bodies and effects), and a handler that `Select`'s `onChange` or a toolbar `Button`'s `onPress` calls is now and then
-  reported as in an effect. The message names no signal or place.
-- **Expected**: Native Shell's own writes not reported (or reported once, as its own); the message naming the
-  signal's place (the JS stack of the write) so an app can find its own.
+- **What** (0.10.0, #6257; 0.11.0 took out its own plots' and names each place): `nsh test` logs "a signal was written in an
+  effect" of two places of sonde's that mean it: `setLocale` in the effect that hands on the language setting
+  (`app/src/i18n.ts`), and a write in `App.tsx`'s. Both write once for a change.
+- **Expected**: a call of Native Shell's own (`setLocale`) in an effect not reported as the app's write.

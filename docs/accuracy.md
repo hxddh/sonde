@@ -176,9 +176,12 @@ know the rules are run once, and what sonde said that first time stays here, wha
 | 46.2 (the same; its programs `q01`–`q20`) | 20 | 5 of 14 | 2 of 6 |
 | 47.0 (the same; its programs `r01`–`r20`) | 20 | 4 of 13 | 4 of 7 |
 | … each request taking 30 ms, and `late-object` too | the same 20 | 4 of 13 | 2 of 7 |
+| 48.0 (`denied` too; its programs `s01`–`s20`) | 20 | 2 of 13 | 4 of 7 |
+| … each request taking 30 ms, and `late-object` too | the same 20 | 2 of 13 | 4 of 7 |
 
-Fewer right programs are spoken of than before 47.0; no more of the mistakes are found. sonde sees about one in three of what a
-stranger gets wrong, and says so of the kinds it knows: silence is not a clean bill.
+48.0 set out to find half of them and leave three in four of the right ones alone. **It did neither.** Each set is
+asked for mistakes other than those before it, and sonde knows the kinds it has rules for: of what a stranger gets wrong it has
+found about a third since 46.1, and here less than one in six. Silence is not a clean bill.
 
 ### 46.1's
 
@@ -226,6 +229,23 @@ Written the same way, by one who had the forty before in sight and was asked for
 Mended since, so no measure of the next stranger's: every trial on the demo store starts where the clean run did; a program that
 stops on data not there yet is `degraded`. Not mended: whether more objects under new names are meant, or the same rows twice, is not told by what is left
 (tried, and it would have taken back what is rightly said of two open-source jobs).
+
+### 48.0's
+
+Written the same way, by one who had the sixty before in sight and did not know the rules. The new trial (`denied`) and the
+first five new findings found none of its mistakes: one was of their kinds (s06), and the demo store's times, to the millisecond, hid it.
+
+| | |
+|---|---|
+| Found | previews deleted one request each (s08); a lock that a killed run leaves held for good (s12, `crash`) |
+| Missed | whole recordings read for the first 44 bytes of each (s02); a write held to the ETag of a HEAD just before it, not of its read (s03; a HEAD more than needed was said, of the very line); a site with no content types (s05); a time to go on from that S3 says to the second (s06); a delivery sent anew, then deleted by name (s09); ranges that share a byte (s11); fresh files deleted as nobody's (s14); tags sent after each object (s15); a playlist cached for a year (s17); a whole library listed for each photo (s18); a 412 taken for "stored already" (s20) |
+| Right, and spoken of | a table's log that a refused write leaves short while the program ends well (s01, `denied`: a thread that dies unheard, so there is something in it); small labels, and a spool emptied one delete each (s07) |
+| Not tried | one that tags what it writes (s04): the demo store took `?tagging` for the object itself, and wrote the tags over it. s15 was called broken for the same reason |
+| … and at 30 ms | the same, but two called broken by `late-object` for another number in an id (s01, s03) |
+
+Mended since, so no measure of the next stranger's: s03, s05, s06, s09, s11, s15 and s17 are found, by rules made with them in
+sight; the demo store keeps tags, and says a time to the second; an id of digits alone is an id; inputs deleted each as its
+turn is done are no word (s07). Not found still: s02, s14, s18 and s20.
 
 ## What the figures say, and do not
 

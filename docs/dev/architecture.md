@@ -72,6 +72,8 @@ The proxy (`sonde-proxy`) re-signs each request, answers in the store's place un
 | `whole.rs` | the run's every moment by what the program was doing (its hook's word, its CPU, the requests in flight), each process, the ways through the program to its requests, two runs step by step |
 | `why.rs` | what the program was doing: its operations, each kind's growth, its own time, the timeline, the run at a store's latency |
 | `moved.rs` | which writes put a content some answer before had said (a copy, the same again), and which answers were left |
+| `aftermath.rs` | what became of each failure: answered when sent again, sent again later, given up, passed over |
+| `over.rs` | what wrote over what: a content put where another stood, by whom, and whether anything had read it |
 | `used.rs` | what became of the bytes, by folder and line |
 | `order.rs` | the requests one after another, timed again 8 at once where nothing waits |
 | `critical.rs` | the requests that decided how long the run took: from its end back, each the last to end before the one after it began |

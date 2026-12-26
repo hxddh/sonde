@@ -217,8 +217,11 @@ Within a major:
     request refused for good and ends well without its clean run's data. 47.0 said nothing of it. `--trial=…` names what to run;
     `denied = false` under `[data]` leaves it out.
   - A trial's `standing` may be `leftovers`: objects more that the program never reads itself. 47.0 said `degraded` of them.
-  - Findings: `obs.clockkeys`, `obs.nameorder`, `obs.raced`, `obs.passedover` and `obs.movedfirst` are new, and `check` fails on each until it
-    is fixed; `obs.connections` is also said of one line's requests.
+  - The demo store keeps object tags, says a time to the second as S3 does, and answers 501 to what it does not hold of an object
+    (`?acl`, `?retention`…): 47.0 took such a request for one of the object itself.
+  - Findings: `obs.clockkeys`, `obs.nameorder`, `obs.raced`, `obs.passedover`, `obs.movedfirst`, `obs.overlap`,
+    `obs.laterlook`, `obs.deletednewer`, `obs.untyped` and `obs.cachedlong` are new, and `check` fails on each until it is fixed;
+    `obs.tagged` is new, a saving; `obs.connections` is also said of one line's requests.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.
