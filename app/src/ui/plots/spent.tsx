@@ -92,7 +92,7 @@ export const splitLegend = (rows: SplitRow[]): LegendItem[] => SPLIT_KEYS.filter
  * after). The bar's figure stands past its end. */
 export function TimeSplit(props: { rows: SplitRow[]; share?: boolean }) {
   const scale = (r: SplitRow, k: SplitKey) => (props.share ? (r.total > 0 ? (100 * r.parts[k]) / r.total : 0) : r.parts[k]);
-  const rows = () => props.rows.map((r) => ({ ...r, ...Object.fromEntries(SPLIT_KEYS.map((k) => [k, scale(r, k)])), end: props.share ? 100 : r.total }));
+  const rows = computed(() => props.rows.map((r) => ({ ...r, ...Object.fromEntries(SPLIT_KEYS.map((k) => [k, scale(r, k)])), end: props.share ? 100 : r.total })));
   const top = () => Math.max(1e-9, ...rows().map((r) => r.end)) * 1.35;
   const hovered = signal<number | null>(null);
   const label = () => splitSaid(props.rows);
@@ -199,7 +199,7 @@ export function savingSaid(s: { measure: SavingMeasure; rows: SavingRow[] }, cur
  * `onOpen`, a bar pressed opens its finding (with Return, the one that saves the most). */
 export function FixSavings(props: { saving: { measure: SavingMeasure; rows: SavingRow[] }; currency: string; onOpen?: (index: number) => void }) {
   const rows = () => props.saving.rows;
-  const top = () => Math.max(1e-12, ...rows().map((r) => Math.max(r.value, r.high ?? 0))) * 1.45;
+  const top = computed(() => Math.max(1e-12, ...rows().map((r) => Math.max(r.value, r.high ?? 0))) * 1.45);
   const hovered = signal<number | null>(null);
   const label = () => savingSaid(props.saving, props.currency);
   const tip = () => {
@@ -339,7 +339,7 @@ function saturationVerdict(s: Saturation): string {
 export function Saturation(props: { saturation: Saturation; binMs: number; focus?: Focus }) {
   const s = () => props.saturation;
   const xTop = () => Math.max(1, ...s().points.map((q) => q.x)) * 1.08;
-  const yTop = () => Math.max(1e-9, ...s().points.map((q) => q.y));
+  const yTop = computed(() => Math.max(1e-9, ...s().points.map((q) => q.y)));
   const reference = computed(() => {
     const x = Math.min(xTop(), (yTop() * HEADROOM.plot) / Math.max(s().slope, 1e-12));
     return [

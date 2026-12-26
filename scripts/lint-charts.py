@@ -41,6 +41,8 @@ a chart bypasses the system:
   contrast check of 3:1 against each other and against the card, light and dark;
   a heat map's ramp (`heat-low` to `heat-high`) has its busiest end 3:1 from the
   card and its quietest end seen on it (1.4:1 in light; 2:1 in dark, where its legend's swatch sat unseen on near-black at 1.6:1);
+- once a change, not once a mark: a list a chart's per-mark callback (`value=`, `label=`, `format=`…) reads is `computed`:
+  a plain `() => x.map(…)` there is worked out whole for every mark, the square of them (48.0: a heat map's);
 - colour-blind safe: lint-palette.py (every set of colours a chart draws together,
   for every eye, light and dark; 37.0: it took over the two pairs checked here).
 Run by lint-kit.py, so CI's lint step covers it.
@@ -226,6 +228,20 @@ def contrast(x, y):
     hi, lo = sorted([luminance(x), luminance(y)], reverse=True)
     return (hi + 0.05) / (lo + 0.05)
 
+
+LISTED = re.compile(r"\.(map|filter|reduce|flatMap|sort|slice)\(|prefixNames\(|Array\.from")
+for p in SYSTEM:
+    text = p.read_text()
+    for m in re.finditer(r"^(?:export )?function \w+\(", text, re.M):
+        body = text[m.start() : text.find("\n}\n", m.end())]
+        # each plain `const x = () => …` of the component, to its last line; one that reads a list is one
+        plain = dict(re.findall(r"\n  const (\w+) = \(\)[^=\n]*=>((?:.*(?:\n(?:    .*|  [)\]}].*|(?=\n)))*))", body))
+        lists = {k for k, v in plain.items() if LISTED.search(v)}
+        for _ in plain:
+            lists |= {k for k, v in plain.items() if any(re.search(rf"(?<![\w.]){x}\(\)", v) for x in lists)}
+        for c in re.finditer(r"\b(?!on[A-Z])(\w+)=\{\([^()]+\) =>((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}", body):
+            for x in sorted(x for x in lists if re.search(rf"(?<![\w.]){x}\(\)", c[2])):
+                say(p, text.count("\n", 0, m.start() + c.start()) + 1, f"`{c[1]}=` runs once a mark and works `{x}()` out each time: make it `computed`")
 
 theme = json.loads((root / "app" / "theme.json").read_text())["cssVars"]
 tones = []

@@ -157,7 +157,7 @@ export function RetryChains(props: { why: Why; currency: string; picked: Picked 
   };
   const inSpan = (c: Retried["chains"][number]) => !props.domainMs || (c.attempts[0].atMs < props.domainMs[1] && c.attempts[0].atMs + took(c) > props.domainMs[0]);
   const matching = computed(() => r().chains.filter((c) => c.attempts.length > 0 && inSpan(c) && (c.group < 0 || groupLit(c.group))).sort((a, b) => took(b) - took(a)));
-  const calls = () => matching().slice(0, CALLS);
+  const calls = computed(() => matching().slice(0, CALLS));
   const at = (i: number) => calls().length - 1 - i;
   const dots = computed(() =>
     calls().flatMap((c, i) => c.attempts.map((a, k) => ({ x: a.atMs + a.ms - c.attempts[0].atMs, y: at(i), call: i, nth: k + 1, id: a.id, ms: a.ms, atMs: a.atMs, status: a.status, tone: k + 1 < c.attempts.length || c.gaveUp ? "fail" : toneOf({ id: a.id, status: a.status ?? null }) }))),

@@ -186,6 +186,22 @@ export function runText(n: number, command: string, created: string, throttled =
   return `${lines.join("\n")}\n`;
 }
 
+/** A run that keeps `folders` folders busy for `seconds`, a read of each every second: the heat maps' fullest grid. */
+export function gridText(folders: number, seconds: number, created: string): string {
+  const t0 = Date.parse(created);
+  const lines = [JSON.stringify({ format: "sonde-run", version: 2, created, endpoint: "demo", url: "http://127.0.0.1:1/", region: "us-east-1", command: "python spread.py", cwd: "/home/me/job" })];
+  for (let i = 0; i < folders * seconds; i++) {
+    const key = `lake/table-${i % folders}/part-${i}.parquet`;
+    lines.push(
+      JSON.stringify({
+        id: i + 1, time: new Date(t0 + Math.floor(i / folders) * 1000 + (i % folders) * 90).toISOString(), endpoint: "demo", kind: "GetObject", method: "GET", url: `http://127.0.0.1:1/demo/${key}`, bucket: "demo", key, query: [], status: 200,
+        latencyMs: 5 + (i % 17), retries: 0, requestId: `G${i}`, hostId: "h", requestHeaders: [], responseHeaders: [{ name: "content-length", value: "4096" }], requestBytes: 0, responseBytes: 4096, firstByteMs: 4,
+      }),
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 /** A Python program's run that commits `n` times to a Delta table from one line, reading `log(i)` files of its log
  * before the `i`th — the text of a `.sonde` file, for `importRun`. */
 export function commitsText(n: number, log: (i: number) => number, created: string): string {

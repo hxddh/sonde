@@ -1,6 +1,6 @@
 // Errors: what failed over the run, by class.
 
-import { signal, Text } from "nsh";
+import { computed, signal, Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Bar, Line, Plot, PlotAxis, Rule } from "nsh/base/plot";
 import { count, duration, factor, percent } from "../../format";
@@ -31,7 +31,7 @@ export function failureLegend(s: Signals): LegendItem[] {
 export function ErrorRate(props: { signals: Signals; range?: [number, number] | null; focus?: Focus; /** the share of the run's requests the project's `max-errors` allows: its line */ budgetShare?: number | null }) {
   const s = () => props.signals;
   const e = () => s().errors;
-  const rows = () =>
+  const rows = computed(() =>
     stretch(
       e().series.map((_, i) => {
         // the slice's requests, from its rate (a second's worth) and its length
@@ -41,8 +41,8 @@ export function ErrorRate(props: { signals: Signals; range?: [number, number] | 
       }),
       // the run's one selection of time zooms it, as every chart over time: never a zoom of its own
       props.range,
-    );
-  const peak = () => Math.max(0.01, ...rows().map((r) => r.share));
+    ));
+  const peak = computed(() => Math.max(0.01, ...rows().map((r) => r.share)));
   // one failure, one colour: in the client's tone where every failure was the program's own (4xx), as the counts beside draw it
   const tone = () => {
     const c = e().counts;
@@ -57,7 +57,7 @@ export function ErrorRate(props: { signals: Signals; range?: [number, number] | 
     const r = hovered() === null ? null : rows()[hovered()!];
     return r ? { title: sinceTick(r.tMs), lines: [t("errorRate.line", { pct: percent(r.share), failed: count(r.failed), n: count(r.n) })] } : null;
   };
-  const focused = () => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null);
+  const focused = computed(() => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null));
   return (
     <If when={rows().some((r) => r.failed > 0)} else={<NoneInStretch />}>
       <Plot
@@ -113,9 +113,9 @@ export function ErrorsOverTime(props: { signals: Signals; range?: [number, numbe
   const s = () => props.signals;
   const e = () => s().errors;
   // the run's one selection of time zooms it, as the share's chart beside it
-  const rows = () => stretch(e().series.map((_, i) => ({ tMs: slotMs(s(), i), throttled: e().throttled[i] ?? 0, server: e().server[i] ?? 0, client: e().client[i] ?? 0, transport: e().transport[i] ?? 0, injected: e().injected[i] ?? 0, retries: e().retries[i] ?? 0 })), props.range);
+  const rows = computed(() => stretch(e().series.map((_, i) => ({ tMs: slotMs(s(), i), throttled: e().throttled[i] ?? 0, server: e().server[i] ?? 0, client: e().client[i] ?? 0, transport: e().transport[i] ?? 0, injected: e().injected[i] ?? 0, retries: e().retries[i] ?? 0 })), props.range));
   const total = (r: ReturnType<typeof rows>[number]) => r.throttled + r.server + r.client + r.transport + r.injected;
-  const top = () => Math.max(1, ...rows().map(total)) * HEADROOM.plot;
+  const top = computed(() => Math.max(1, ...rows().map(total)) * HEADROOM.plot);
   // what the retries made of the program's requests, slice by slice: every attempt for each first one (×1: none sent
   // again), on a scale of its own whose bottom is ×1; drawn where any was sent again
   const amp = () => amplification(s(), props.range);
@@ -135,7 +135,7 @@ export function ErrorsOverTime(props: { signals: Signals; range?: [number, numbe
     const x = amp()[hovered()!];
     return { title: `+${duration(r.tMs)}`, lines: [parts.length ? parts.join(" · ") : t("signal.noErrors"), ...(r.retries > 0 ? [`${t("failures.retries", { n: count(r.retries) })} · ${t("failures.amplified", { x: times(x ?? 1) })}`] : []), ...(props.onFailures && total(r) > 0 ? [t("failures.press")] : [])] };
   };
-  const focused = () => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null);
+  const focused = computed(() => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null));
   return (
     <If when={rows().some((r) => total(r) + r.retries > 0)} else={<NoneInStretch />}>
       <BaseButton

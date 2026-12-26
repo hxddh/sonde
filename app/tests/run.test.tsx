@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { live, pressFor, commitsText, copiesText, passedOverText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, scrollTo, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
+import { live, pressFor, commitsText, copiesText, passedOverText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, gridText, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, scrollTo, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -590,6 +590,16 @@ test("a program over its runs: history, a baseline, and the flows of its request
   // (half of it is the Time pane dragged from its top to its end at a hand's pace: 12 s on Linux, 30 on a macOS runner)
 }, 120000);
 
+
+// (a cell's value worked out the whole grid again: the square of its cells, over the two seconds a call has. CI, 48.0)
+test("the heat maps' fullest grid is drawn, eight folders over eight minutes", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "grid.sonde", gridText(8, 480, "2026-02-10T10:00:00Z"));
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  await reach(app, "id:heat");
+  await reach(app, "id:prefix-latency");
+}, 120000);
 
 test("a shared run is one file, opened by the system, never as a file: address", async () => {
   // the system's opener stood in for: what sonde asks it to open
