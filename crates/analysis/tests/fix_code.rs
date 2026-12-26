@@ -382,6 +382,19 @@ fn every_setting_is_lines_of_properties_or_a_command() {
 
 // ---- with the language's parser
 
+/// A fix is pasted into a file its compiler may read in the system's own
+/// encoding (Windows' javac, Python before 3.15): plain letters alone.
+#[test]
+fn a_fix_is_ascii() {
+    let sdks = ["python", "python-asyncio", "javascript", "go", "java"];
+    let odd: Vec<String> = of(&sdks)
+        .into_iter()
+        .filter(|s| !s.fix.code.is_ascii())
+        .map(|s| format!("{}: {}", s.id, s.fix.code))
+        .collect();
+    assert!(odd.is_empty(), "{}", odd.join("\n"));
+}
+
 #[test]
 fn every_python_fix_parses() {
     if !have("python3", "--version") {

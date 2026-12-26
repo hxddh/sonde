@@ -98,7 +98,7 @@ pub fn fix_for(key: &str, library: &str, at: &str) -> Option<Fix> {
             "# one file for the frames at hand, not one each\nimport polars as pl\npl.concat(frames).write_parquet(\"{at}/all.parquet\")"
         ),
         ("obs.small" | "obs.hot.many", "zarr") => "# larger chunks: an object each, sized to what one read asks for\nimport zarr\na = zarr.create_array(store, shape=shape, chunks=(1000, 1000), dtype=\"f4\")\n# or read a block once and index it in memory\nblock = a[start:stop]".into(),
-        ("obs.small.parts", "pandas" | "pyarrow" | "pyiceberg") => "# one PUT for a small file: the upload in parts starts only once it is large\nimport pyarrow.fs as fs\ns3 = fs.S3FileSystem(allow_delayed_open=True)\npq.write_table(table, \"bucket/key.parquet\", filesystem=s3)  # pandas: df.to_parquet(…, filesystem=s3)".into(),
+        ("obs.small.parts", "pandas" | "pyarrow" | "pyiceberg") => "# one PUT for a small file: the upload in parts starts only once it is large\nimport pyarrow.fs as fs\ns3 = fs.S3FileSystem(allow_delayed_open=True)\npq.write_table(table, \"bucket/key.parquet\", filesystem=s3)  # pandas: df.to_parquet(..., filesystem=s3)".into(),
         ("obs.listed", "pyarrow") => "# find the dataset's files once, and filter that one\nimport pyarrow.dataset as ds\ndataset = ds.dataset(path, filesystem=s3, format=\"parquet\", partitioning=\"hive\")  # before the loop\nfor day in days:\n    dataset.to_table(filter=ds.field(\"day\") == day)".into(),
         ("obs.serial.reads", "polars") => format!(
             "# one scan of the folder: its files are read at once, not one after another\nimport polars as pl\ndf = pl.scan_parquet(\"{at}/*.parquet\").collect()"

@@ -603,7 +603,7 @@ while let Some(page) = pages.try_next().await? {
         "obs.copied" => vec![
             f(
                 "python",
-                "# the store copies it: its bytes never leave it (up to 5 GB; s3.copy(…) for any size, with a HEAD first)\ns3.copy_object(CopySource={\"Bucket\": b, \"Key\": k}, Bucket=b, Key=key)",
+                "# the store copies it: its bytes never leave it (up to 5 GB; s3.copy(...) for any size, with a HEAD first)\ns3.copy_object(CopySource={\"Bucket\": b, \"Key\": k}, Bucket=b, Key=key)",
             ),
             f(
                 "java",

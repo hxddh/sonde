@@ -1626,7 +1626,7 @@
  "phrase.trial.data.denied.stopped": " · it stopped with an error in %{n}",
  "phrase.trial.data.denied.right": " · it left its clean run's data all the same in %{n}",
  "phrase.trial.data.denied.wrong": " · it went on, and said nothing, in %{n}",
- "phrase.trial.advice.denied.read": "take only a 404 (NoSuchKey) as “not there yet”: let any other error end the run, or what it could not read is taken for empty and written over",
+ "phrase.trial.advice.denied.read": "take only a 404 (NoSuchKey) as \"not there yet\": let any other error end the run, or what it could not read is taken for empty and written over",
  "phrase.trial.advice.denied.write": "look at each write's result before what names it is written, and end the run with an error when one failed",
  "phrase.trial.advice.denied.deletes": "a batch of deletes answers 200 and names what it did not delete under Errors: read it, and take a key in it as still there",
  "phrase.trial.data.leftovers": " · objects more than its clean run leaves after %{n} (%{key}, up to %{most}): it never reads that kind whole itself, so leftovers, unless something else takes every object there for data",
