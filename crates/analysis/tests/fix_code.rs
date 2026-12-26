@@ -541,8 +541,10 @@ import (
 	"hash/crc32"
 	"io"
 	"math/rand"
+	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -566,6 +568,8 @@ var (
 	_ = context.Background
 	_ = errors.As
 	_ = rand.Uint32
+	_ = mime.TypeByExtension
+	_ = path.Ext
 	_ = regexp.MustCompile
 	_ = strconv.Atoi
 	_ = fmt.Sprintf
@@ -633,6 +637,7 @@ fn every_go_fix_parses() {
 
 const JAVA_IMPORTS: &str = r#"
 import java.io.*;
+import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -1279,18 +1284,21 @@ class S3:
     async def get_object(self, Bucket, Key, Range=None, IfMatch=None):
         await self.asked("GET", Key)
         data = self.objects.get(Key, b'{"a": 1}\n{"a": 2}\n')
+        if Range:
+            first, last = Range.removeprefix("bytes=").split("-")
+            data = data[int(first):int(last) + 1] if first and last else data
         return {"Body": Body(data), "ETag": '"e"', "ContentLength": len(data)}
     async def head_object(self, Bucket, Key):
         await self.asked("HEAD", Key)
-        return {"ETag": '"e"', "ContentLength": 9}
-    async def put_object(self, Bucket, Key, Body, IfMatch=None, StorageClass=None, IfNoneMatch=None):
+        return {"ETag": '"e"', "ContentLength": len(self.objects.get(Key, b'{"a": 1}\n{"a": 2}\n'))}
+    async def put_object(self, Bucket, Key, Body, IfMatch=None, StorageClass=None, IfNoneMatch=None, CacheControl=None, ContentType=None, Tagging=None):
         assert Key not in self.writing, f"{Key} written twice at once"
         self.writing.add(Key)
         await self.asked("PUT", Key)
         self.writing.discard(Key)
         self.objects[Key] = Body
     async def copy_object(self, CopySource, Bucket, Key, **_): await self.asked("COPY", Key)
-    async def delete_object(self, Bucket, Key): await self.asked("DELETE", Key)
+    async def delete_object(self, Bucket, Key, IfMatch=None): await self.asked("DELETE", Key)
     async def delete_objects(self, Bucket, Delete):
         await self.asked("DELETES", None)
         return {}

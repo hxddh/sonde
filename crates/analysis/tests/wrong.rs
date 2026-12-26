@@ -1071,3 +1071,175 @@ fn one_line_that_makes_a_client_each_time() {
     assert!(o.text.contains("app.py:44 page"), "{}", o.text);
     assert!(run(false).is_none());
 }
+
+/// What is found of a run, the same whether its records are whole or as its
+/// file is read for a report.
+fn both(r: &Run, key: &str) -> Option<Observation> {
+    let (whole, file) = (r.found(key), lean(r).found(key));
+    let said = |o: &Option<Observation>| o.as_ref().map(|o| o.text.clone());
+    assert_eq!(said(&whole), said(&file));
+    whole
+}
+
+fn etag(r: &mut Record, tag: &str) {
+    (r.lists_mut().response_headers).push(Header::new("etag", format!("\"{tag}\"")));
+}
+
+#[test]
+fn ranges_that_share_a_byte() {
+    let run = |over: u64| {
+        let mut r = Run::default();
+        for i in 0..5u64 {
+            let (a, b) = (i * 1000, i * 1000 + 999 + over);
+            says(
+                r.send("GetObject", "a.log", 1000),
+                "range",
+                &format!("bytes={a}-{b}"),
+            );
+        }
+        both(&r, "obs.overlap")
+    };
+    let o = run(1).unwrap();
+    assert!(o.text.starts_with("4 ranges of b/a.log"), "{}", o.text);
+    assert!(run(0).is_none());
+    // a window that goes back over what it read is no joint
+    assert!(run(100).is_none());
+}
+
+#[test]
+fn a_write_held_to_a_later_look_than_its_read() {
+    let run = |changed: bool, looks: &str| {
+        let mut r = Run::default();
+        etag(r.send("PutObject", "team.json", 10), "v1");
+        etag(r.send("GetObject", "team.json", 10), "v1");
+        if changed {
+            etag(r.send("PutObject", "team.json", 10), "v2");
+        }
+        let now = if changed { "v2" } else { "v1" };
+        let h = r.send("HeadObject", "team.json", 0);
+        etag(h, now);
+        says(h, "x-sonde-caller", &format!("app.py:9 {looks}"));
+        let w = r.send("PutObject", "team.json", 10);
+        etag(w, "v3");
+        says(w, "if-match", &format!("\"{now}\""));
+        says(w, "x-sonde-caller", "app.py:10 save");
+        both(&r, "obs.laterlook")
+    };
+    let o = run(true, "save").unwrap();
+    assert!(o.text.starts_with("1 write held"), "{}", o.text);
+    assert!(run(false, "save").is_none());
+    // a watcher's look is not the writer's
+    assert!(run(true, "watch").is_none());
+}
+
+#[test]
+fn an_input_sent_anew_and_deleted_unread() {
+    let run = |held: bool, all: bool| {
+        let mut r = Run::default();
+        for i in 0..4 {
+            let k = format!("inbox/{}.csv", ["alder", "birch", "cedar", "maple"][i]);
+            etag(r.send("PutObject", &k, 10), &format!("a{i}"));
+            etag(r.send("GetObject", &k, 10), &format!("a{i}"));
+            if i == 1 || all {
+                etag(r.send("PutObject", &k, 10), &format!("b{i}"));
+            }
+            let d = r.send("DeleteObject", &k, 0);
+            if held {
+                says(d, "if-match", &format!("\"a{i}\""));
+            }
+        }
+        both(&r, "obs.deletednewer")
+    };
+    let o = run(false, false).unwrap();
+    assert!(o.text.starts_with("1 object under b/inbox/"), "{}", o.text);
+    assert!(o.text.contains("birch"), "{}", o.text);
+    assert!(run(true, false).is_none());
+    // its own scratch, written again each time
+    assert!(run(false, true).is_none());
+}
+
+#[test]
+fn a_sites_files_with_no_type() {
+    let run = |keys: &[&str], kind: Option<&str>| {
+        let mut r = Run::default();
+        for k in keys {
+            let w = r.send("PutObject", k, 10);
+            if let Some(kind) = kind {
+                says(w, "content-type", kind);
+            }
+        }
+        both(&r, "obs.untyped")
+    };
+    let site = ["www/index.html", "www/site.css", "www/app.js"];
+    let o = run(&site, None).unwrap();
+    assert!(
+        o.text.starts_with("3 files of a web site under b/www/"),
+        "{}",
+        o.text
+    );
+    assert!(run(&site, Some("binary/octet-stream")).is_some());
+    assert!(run(&site, Some("text/html")).is_none());
+    // a crawler's pages are data
+    assert!(run(&["raw/1.html", "raw/2.html", "raw/3.html"], None).is_none());
+}
+
+#[test]
+fn an_object_written_again_and_kept_for_a_year() {
+    let run = |cache: &str, new: bool| {
+        let mut r = Run::default();
+        for i in 0..4 {
+            let w = r.send("PutObject", "live/index.m3u8", 10);
+            etag(w, &format!("v{}", if new { i } else { 0 }));
+            says(w, "cache-control", cache);
+        }
+        both(&r, "obs.cachedlong")
+    };
+    let o = run("public, max-age=31536000, immutable", true).unwrap();
+    assert!(
+        o.text.contains("(b/live/index.m3u8, 4 times)"),
+        "{}",
+        o.text
+    );
+    assert!(run("max-age=31536000", false).is_none());
+    assert!(run("max-age=5", true).is_none());
+    assert!(run("no-cache, max-age=31536000", true).is_none());
+}
+
+#[test]
+fn tags_sent_apart_from_their_object() {
+    let run = |scanned: bool| {
+        let mut r = Run::default();
+        for i in 0..30 {
+            let k = format!("in/{i}.pdf");
+            r.put(&k, 10);
+            if scanned {
+                r.get(&k, 10);
+            }
+            r.send("PutObjectTagging", &k, 10);
+        }
+        both(&r, "obs.tagged")
+    };
+    let o = run(false).unwrap();
+    assert!(o.text.starts_with("30 objects under b/in/"), "{}", o.text);
+    assert!(run(true).is_none());
+}
+
+#[test]
+fn an_input_deleted_in_its_turn_is_no_batch() {
+    let run = |turn: bool| {
+        let mut r = Run::default();
+        for i in 0..40 {
+            r.get(&format!("spool/{i}.json"), 10);
+            r.put(&format!("labels/{i}.pdf"), 10);
+            if turn {
+                r.send("DeleteObject", &format!("spool/{i}.json"), 0);
+            }
+        }
+        for i in (0..40).filter(|_| !turn) {
+            r.send("DeleteObject", &format!("spool/{i}.json"), 0);
+        }
+        r.found("obs.deletes")
+    };
+    assert!(run(false).is_some());
+    assert!(run(true).is_none());
+}

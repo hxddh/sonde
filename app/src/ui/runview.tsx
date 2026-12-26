@@ -909,6 +909,9 @@ type OpRow = { status: StatusTone; time: string; format: string; title: string; 
 /** The most rows' words kept made: past it they are made again as they come (a long scroll through a large run). */
 const MADE_MOST = 20_000;
 
+// where each run's table was left, and what it showed then: its pane is made anew each time it is come back to
+const leftAt = new WeakMap<Operations, { y: number; of: string }>();
+
 export function OperationsTable(props: {
   view: RunView;
   /** The rows: a window over however many operations there are, sorted and narrowed where they are kept. */
@@ -928,7 +931,9 @@ export function OperationsTable(props: {
   const hurt = computed(() => new Set(props.view.injected ?? []));
   const notes = (e: EpisodeRow) => episodeNotes(e, props.view.sharedNotes).join(" · ");
   // the slowest or busiest first, at a press on their column's title: sorted where the operations are kept
-  const sort = signal<DataTableSort | null>(null);
+  // (as it was left: its operations are still sorted so)
+  const asked = untracked(() => props.source.query());
+  const sort = signal<DataTableSort | null>(asked.sort ? { key: asked.sort, direction: asked.descending ? "descending" : "ascending" } : null);
   const sortBy = (next: DataTableSort | null) => {
     sort.set(next);
     const { sort: _, descending: __, ...rest } = props.source.query();
@@ -946,6 +951,13 @@ export function OperationsTable(props: {
       known = n;
     });
   });
+  const reading = () => JSON.stringify(untracked(() => props.source.query()));
+  const comeBack = (r: DataTableRef) => {
+    const left = leftAt.get(props.source);
+    // (an operation chosen meanwhile, a request pressed on a chart, comes into view instead)
+    if (left && !untracked(() => props.follow || props.inspecting) && left.of === reading()) setTimeout(() => r.scrollToOffset({ x: 0, y: left.y }), 0);
+  };
+  const leaveAt = () => void table?.scrollOffset().then(({ y }) => leftAt.set(props.source, { y, of: reading() }));
   const held = () => props.source.rows();
   const start = () => props.source.start();
   // a column of tags only where they tell rows apart: none where no row has one, nor where every row has the same
@@ -1083,6 +1095,7 @@ export function OperationsTable(props: {
     <DataTable
       ref={(r) => {
         table = r;
+        comeBack(r);
         props.ref?.(r);
       }}
       testID="operations"
@@ -1095,6 +1108,7 @@ export function OperationsTable(props: {
       rowCount={props.source.total()}
       onVisibleRowsChange={({ range }) => {
         endSeen = range.end;
+        leaveAt();
         props.source.show(range.start, range.end);
       }}
       fontSize={TYPE.body}

@@ -15,6 +15,7 @@ use crate::profile::Profile;
 pub(crate) mod asyncio;
 mod kept;
 mod passed;
+mod said;
 mod wrong;
 pub use asyncio::ASYNCIO;
 
@@ -722,6 +723,7 @@ let part = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")
         "obs.clockkeys" | "obs.nameorder" | "obs.raced" | "obs.passedover" | "obs.movedfirst" => {
             passed::for_key(key)
         }
+        "obs.overlap" | "obs.laterlook" | "obs.deletednewer" | "obs.untyped" | "obs.cachedlong" | "obs.tagged" => said::for_key(key),
         "obs.latekeys" | "obs.leftover" | "obs.metalost" | "obs.coldsmall" | "obs.coldsmall.gone"
         | "obs.piecemeal" => kept::for_key(key),
         _ => wrong::for_key(key),
@@ -2857,6 +2859,12 @@ fn kind_name(key: &str) -> &'static str {
         "obs.raced" => "a key looked for and written by two at once",
         "obs.passedover" => "objects a time cursor passes over",
         "obs.movedfirst" => "inputs moved away before their output",
+        "obs.overlap" => "ranges that share a byte",
+        "obs.laterlook" => "a write held to a later look than its read",
+        "obs.deletednewer" => "newer objects deleted unread",
+        "obs.untyped" => "a site's files with no type",
+        "obs.cachedlong" => "objects written again, kept in caches for long",
+        "obs.tagged" => "tags sent apart from their object",
         "obs.latekeys" => "keys that come late, never listed",
         "obs.leftover" => "parts of a longer write left",
         "obs.metalost" => "metadata lost by a copy",

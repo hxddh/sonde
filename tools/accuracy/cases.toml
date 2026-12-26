@@ -419,3 +419,47 @@ trial = { denied = "broke" }
 
 [a-missing-key-alone-taken-for-nothing-there-yet]
 trial = { denied = "survived" }
+
+# ---- what a request says wrong (48.0)
+
+[ranges-that-end-where-the-next-begins]
+finds = ["obs.overlap"]
+
+[ranges-that-end-a-byte-before-the-next]
+finds = []
+
+[an-edit-held-to-a-look-just-before-it-is-saved]
+finds = ["obs.laterlook"]
+
+[an-edit-held-to-the-version-it-was-made-from]
+finds = []
+
+[an-inbox-emptied-by-name]
+finds = ["obs.deletednewer"]
+
+[an-inbox-emptied-of-what-was-read]
+finds = []
+
+[a-site-sent-with-no-types]
+finds = ["obs.untyped"]
+
+[a-site-sent-with-its-types]
+finds = []
+
+[a-playlist-kept-in-caches-for-a-year]
+finds = ["obs.cachedlong"]
+
+[a-playlist-asked-for-anew-each-time]
+finds = []
+
+[tags-sent-after-each-object]
+finds = ["obs.tagged"]
+
+[tags-sent-with-each-object]
+finds = []
+
+[files-later-than-the-newest-seen]
+finds = ["obs.passedover"]
+
+[files-of-the-newest-second-seen-looked-at-again]
+finds = []

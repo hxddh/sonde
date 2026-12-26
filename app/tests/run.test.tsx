@@ -1029,6 +1029,29 @@ test("Run with no command says why on press", async () => {
   expect(app.shows("id:run-pane")).toBe(false);
 });
 
+test("the operations are where they were left, sorted as they were, once another pane was looked at", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "left.sonde", runText(600, "python left.py", "2026-01-04T09:00:00Z"));
+  await runView(app);
+  await app.press("id:run-pane-mode-operations");
+  await app.waitFor("id:operations");
+  const shown = () => app.texts().filter((x) => /^GetObject .*part-\d+/.test(x));
+  await app.waitUntil(() => shown().length > 5, { timeout: 10000 });
+  const top = shown()[0];
+  // the longest first, then down to rows the top does not show
+  await app.press("id:sort:duration");
+  await app.waitUntil(() => shown().length > 5 && shown()[0] !== top, { timeout: 10000 });
+  const sorted = shown()[0];
+  await app.scroll("id:operations", 3000);
+  await app.waitUntil(() => shown().length > 5 && shown()[0] !== sorted, { timeout: 10000 });
+  const took = () => app.texts().filter((x) => /^[\d.]+\sms$/.test(x))[0];
+  const [left, ms] = [shown()[0], took()];
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:operations", { state: "gone" });
+  await app.press("id:run-pane-mode-operations");
+  await app.waitUntil(() => shown()[0] === left && took() === ms, { timeout: 10000 });
+}, 120000);
+
 test("a count of thousands is grouped in the sidebar, in English and Chinese (1,500 requests)", async () => {
   const app = await open("../App.tsx", desktop);
   await importRun(app, "grouped.sonde", runText(1500, "python grouped_counts.py", "2026-01-03T09:00:00Z"));
