@@ -114,6 +114,7 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
     const d = props.domainMs;
     return d ? xs.filter((b) => b.tMs >= d[0] && b.tMs < d[1]) : xs;
   };
+  const domain = (): [number, number] => props.domainMs ?? runSpan(props.profile, props.profile.rate.length);
   // from under the fastest median to over the slowest drawn: a decade at least
   const yRange = computed((): [number, number] => {
     const v = [...inView(points()), ...beforeLines().flat()];
@@ -129,7 +130,6 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
     return decades(Math.ceil(a - 1e-9), b).filter((d) => d >= a && d <= b);
   };
   const hovered = signal<number | null>(null);
-  const domain = (): [number, number] => props.domainMs ?? runSpan(props.profile, props.profile.rate.length);
   // what a screen reader hears of it: the stretch shown, and its last slice
   // the stretch shown, then its last slice with a tail ("now")
   const label = () => {
