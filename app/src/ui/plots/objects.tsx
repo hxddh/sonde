@@ -64,10 +64,10 @@ export function PublishOrder(props: { why: Why; picked: Picked | null; onPick: (
     ...p().steps.map((s) => ({ does: s.does, name: s.on, place: s.place, requests: s.requests, marks: s.spans.map((x) => seen({ from: x.fromMs, to: x.toMs }, most())), lines: [`${t(`publish.${s.does}`)} · ${t("runs.requestsN", { n: s.requests })}`, `+${duration(s.spans[0].fromMs)} – +${duration(s.spans[s.spans.length - 1].toMs)}`, ...(s.place ? [s.place] : [])] })),
     ...(p().gaps.length ? [{ does: "risk" as const, name: t("publish.atRisk"), requests: 0, marks: p().gaps.map((g) => seen({ from: g.fromMs, to: g.toMs }, most())), lines: [...p().gaps.slice(0, 3).map(riskSaid), ...(p().gaps.length > 3 ? ["…"] : [])] }] : []),
   ]);
+  const lit = (r: Row) => !props.picked || r.does === "risk" || (r.place !== undefined && picksPlace(props.picked, r.place, props.why));
   const tone = (r: Row) => (lit(r) ? DOES[r.does].tone : "around");
   const laid = computed(() => rows().map((r) => pieces(r.marks.map((m) => ({ ...m, tone: tone(r) })), "track", 0, most())));
   const deepest = () => Math.max(0, ...laid().map((x) => x.length));
-  const lit = (r: Row) => !props.picked || r.does === "risk" || (r.place !== undefined && picksPlace(props.picked, r.place, props.why));
   const hovered = signal<number | null>(null);
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
