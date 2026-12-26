@@ -587,7 +587,8 @@ test("a program over its runs: history, a baseline, and the flows of its request
   await reach(app, "text:/^Half took .* or less; the slowest .* · of only 2 requests$/");
   await reach(app, "id:flows");
   expect(app.shows("label:/^2 requests: 50% answered/")).toBe(true);
-});
+  // (half of it is the Time pane dragged from its top to its end at a hand's pace: 12 s on Linux, 30 on a macOS runner)
+}, 120000);
 
 
 test("a shared run is one file, opened by the system, never as a file: address", async () => {
