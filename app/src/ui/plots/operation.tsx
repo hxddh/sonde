@@ -48,15 +48,15 @@ export function stragglersOf(records: RecordSummary[]): Map<number, number> {
 
 export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: number) => void; /** the parts that held an upload up, by id, with how many times the median each took: said at their bar's end, and the slowest drawn when not all can be */ stragglers?: Map<number, number> }) {
   // a loop, not a spread: an operation may hold more requests than a call takes arguments
-  const t0 = () => props.records.reduce((m, r) => Math.min(m, new Date(r.time).getTime()), Infinity);
+  const t0 = computed(() => props.records.reduce((m, r) => Math.min(m, new Date(r.time).getTime()), Infinity));
   /** With stragglers and more requests than rows: the slowest (the stragglers among them), in time order. */
   const slowest = () => !!props.stragglers?.size && props.records.length > WATERFALL_ROWS;
-  const shown = () => {
+  const shown = computed(() => {
     if (!slowest()) return props.records.slice(0, WATERFALL_ROWS);
     const keep = new Set([...props.records].sort((a, b) => b.latencyMs - a.latencyMs).slice(0, WATERFALL_ROWS).map((r) => r.id));
     return props.records.filter((r) => keep.has(r.id));
-  };
-  const rows = () =>
+  });
+  const rows = computed(() =>
     // the first few (or the slowest), in the order the list below has them: a bar is its row
     shown().map((r) => {
       const s = new Date(r.time).getTime() - t0();
@@ -64,7 +64,7 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
       const first = r.firstByteMs != null && r.firstByteMs < r.latencyMs ? r.firstByteMs : null;
       const late = props.stragglers?.get(r.id);
       return { id: r.id, op: r.kind, target: r.target, start: s, firstEnd: s + (first ?? Math.max(r.latencyMs, 0.3)), end: s + Math.max(r.latencyMs, 0.3), part: r.part, tone: statusTone(r.status, r.errorIn2xx), status: r.status, ms: r.latencyMs, first, late: late === undefined ? "" : t("waterfall.times", { n: factor(late) }) };
-    });
+    }));
   // a row by its key's end; where two rows would read the same, by both ends of the key, and requests of one object
   // (an upload's parts) by what each of them is
   const names = computed(() => {

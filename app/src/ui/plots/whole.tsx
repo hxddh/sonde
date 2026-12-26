@@ -368,7 +368,7 @@ export function expectedSaid(rows: ExpectedRow[]): string {
 export function Expected(props: { rows: ExpectedRow[]; onOpen?: (index: number) => void }) {
   // (a run that was, in one grey; what the changes take off it, and the run with them, in one blue)
   const tone = (r: ExpectedRow) => ({ run: "around", saves: "store", expected: "own", measured: "around" })[r.kind];
-  const top = () => Math.max(1e-9, ...props.rows.map((r) => r.to)) * 1.45;
+  const top = computed(() => Math.max(1e-9, ...props.rows.map((r) => r.to)) * 1.45);
   const hovered = signal<number | null>(null);
   const tip = () => {
     const r = hovered() === null ? null : props.rows[hovered()!];

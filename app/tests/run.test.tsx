@@ -3,7 +3,7 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { live, pressFor, commitsText, copiesText, passedOverText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
+import { live, pressFor, commitsText, copiesText, passedOverText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, gridText, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, scrollTo, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
@@ -316,8 +316,7 @@ test("a run as a timeline, replayed from the app, and the answers compared", asy
   expect(app.shows("id:store-latency")).toBe(true);
   expect(app.shows("text:Were the same requests slower on one store?")).toBe(true);
   // where else it runs as it is: a store's answer to each thing relied on, and what that rests on
-  for (let i = 0; i < 20 && !app.shows("id:stores"); i++) await app.scroll("id:history-pane", 300);
-  await app.waitFor("id:stores", { timeout: 5000 });
+  await scrollTo(app, "id:history-pane", "id:stores", 300);
   expect(app.shows("label:/^Its own requests, replayed, .*: pass$/i")).toBe(true);
   await app.press("id:stores-0-0");
   await app.waitFor("id:stores-evidence");
@@ -588,8 +587,19 @@ test("a program over its runs: history, a baseline, and the flows of its request
   await reach(app, "text:/^Half took .* or less; the slowest .* · of only 2 requests$/");
   await reach(app, "id:flows");
   expect(app.shows("label:/^2 requests: 50% answered/")).toBe(true);
-});
+  // (half of it is the Time pane dragged from its top to its end at a hand's pace: 12 s on Linux, 30 on a macOS runner)
+}, 120000);
 
+
+// (a cell's value worked out the whole grid again: the square of its cells, over the two seconds a call has. CI, 48.0)
+test("the heat maps' fullest grid is drawn, eight folders over eight minutes", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "grid.sonde", gridText(8, 480, "2026-02-10T10:00:00Z"));
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  await reach(app, "id:heat");
+  await reach(app, "id:prefix-latency");
+}, 120000);
 
 test("a shared run is one file, opened by the system, never as a file: address", async () => {
   // the system's opener stood in for: what sonde asks it to open
@@ -1078,8 +1088,7 @@ test("the Time pane lays the program's lines and its operations over its request
   // a line of the program, and the operations it did, over one time
   expect(app.shows("label:/commit_orders.py:12 save/") || said("commit_orders.py:12 save")).toBe(true);
   const reach = async (id: string) => {
-    for (let i = 0; i < 20 && !app.shows(id); i++) await app.scroll("id:time-pane", 250);
-    await app.waitFor(id, { timeout: 5000 });
+    await scrollTo(app, "id:time-pane", id, 250);
   };
   await reach("id:op-kinds");
   expect(said("9 commits to demo/orders")).toBe(true);
@@ -1215,8 +1224,7 @@ test("History draws what each run's time went to, and says which commit changed 
   const runs: [number, string][] = [[200, "aaaaaaa1"], [200, "aaaaaaa1"], [900, "bbbbbbb2"], [900, "bbbbbbb2"]];
   for (const [k, [nap, commit]] of runs.entries()) await importRun(app, `makeup${k}.sonde`, pathsText(nap, `2026-03-0${k + 1}T10:00:00Z`, commit).replace("walk_paths.py", "walk_history.py"));
   await app.press("id:run-pane-mode-runs");
-  for (let i = 0; i < 20 && !app.shows("id:makeup"); i++) await app.scroll("id:history-pane", 250);
-  await app.waitFor("id:makeup", { timeout: 10000 });
+  await scrollTo(app, "id:history-pane", "id:makeup", 250);
   expect(app.shows("text:/^bbbbbbb changed it most: 820\\sms → 1\\.52\\ss \\(\\+85%\\), above all: sleeping$/")).toBe(true);
 }, 120000);
 
@@ -1227,10 +1235,9 @@ test("History says since which run one commit takes more, and draws it over the 
   await app.press("id:run-pane-mode-runs");
   await app.waitFor("id:history-worse", { timeout: 10000 });
   expect(app.texts().some((x) => x.includes("1 commit to demo/orders: 4 → 16, worse since 1 run ago"))).toBe(true);
-  for (let i = 0; i < 20 && !app.shows("id:trend-trend-0"); i++) await app.scroll("id:history-pane", 250);
-  await app.waitFor("id:trend-trend-0", { timeout: 5000 });
+  await scrollTo(app, "id:history-pane", "id:trend-trend-0", 250);
   // that run, opened from there
-  for (let i = 0; i < 20 && !app.shows("id:history-worse-open"); i++) await app.scroll("id:history-pane", -400);
+  await scrollTo(app, "id:history-pane", "id:history-worse-open", -400);
   await app.press("id:history-worse-open >> nth=0");
   await app.waitUntil(() => !app.shows("id:history-worse-open") || app.texts().some((x) => x.includes("worse since this run")), { timeout: 10000 });
 }, 120000);

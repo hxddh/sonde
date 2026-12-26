@@ -59,15 +59,15 @@ const riskSaid = (g: Publishing["gaps"][number]) => t(`publish.risk.${g.as}`, { 
 export function PublishOrder(props: { why: Why; picked: Picked | null; onPick: (p: Picked | null) => void }) {
   const p = () => props.why.publishing!;
   type Row = { does: Does; name: string; place?: string; requests: number; marks: Mark[]; lines: string[] };
-  const most = () => Math.max(1e-9, ...p().steps.flatMap((s) => s.spans.map((x) => x.toMs)), ...p().gaps.map((g) => g.toMs));
+  const most = computed(() => Math.max(1e-9, ...p().steps.flatMap((s) => s.spans.map((x) => x.toMs)), ...p().gaps.map((g) => g.toMs)));
   const rows = computed((): Row[] => [
     ...p().steps.map((s) => ({ does: s.does, name: s.on, place: s.place, requests: s.requests, marks: s.spans.map((x) => seen({ from: x.fromMs, to: x.toMs }, most())), lines: [`${t(`publish.${s.does}`)} · ${t("runs.requestsN", { n: s.requests })}`, `+${duration(s.spans[0].fromMs)} – +${duration(s.spans[s.spans.length - 1].toMs)}`, ...(s.place ? [s.place] : [])] })),
     ...(p().gaps.length ? [{ does: "risk" as const, name: t("publish.atRisk"), requests: 0, marks: p().gaps.map((g) => seen({ from: g.fromMs, to: g.toMs }, most())), lines: [...p().gaps.slice(0, 3).map(riskSaid), ...(p().gaps.length > 3 ? ["…"] : [])] }] : []),
   ]);
-  const tone = (r: Row) => (lit(r) ? DOES[r.does].tone : "around");
-  const laid = () => rows().map((r) => pieces(r.marks.map((m) => ({ ...m, tone: tone(r) })), "track", 0, most()));
-  const deepest = () => Math.max(0, ...laid().map((x) => x.length));
   const lit = (r: Row) => !props.picked || r.does === "risk" || (r.place !== undefined && picksPlace(props.picked, r.place, props.why));
+  const tone = (r: Row) => (lit(r) ? DOES[r.does].tone : "around");
+  const laid = computed(() => rows().map((r) => pieces(r.marks.map((m) => ({ ...m, tone: tone(r) })), "track", 0, most())));
+  const deepest = () => Math.max(0, ...laid().map((x) => x.length));
   const hovered = signal<number | null>(null);
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
@@ -155,10 +155,10 @@ export function KeyOrigins(props: { why: Why; picked: Picked | null; onPick: (p:
   const o = () => props.why.origins!;
   type Step = Origins["steps"][number];
   type Row = Step & { name: string; marks: Mark[] };
-  const most = () => Math.max(1e-9, ...o().steps.flatMap((s) => s.spans.map((x) => x.toMs)));
+  const most = computed(() => Math.max(1e-9, ...o().steps.flatMap((s) => s.spans.map((x) => x.toMs))));
   const rows = computed((): Row[] => o().steps.map((s) => ({ ...s, name: stepName(s), marks: s.spans.map((x) => seen({ from: x.fromMs, to: x.toMs }, most())) })));
   const lit = (r: Row) => !props.picked || (r.place !== undefined && picksPlace(props.picked, r.place, props.why));
-  const laid = () => rows().map((r) => pieces(r.marks.map((m) => ({ ...m, tone: lit(r) ? HOW[r.how].tone : "around" })), "track", 0, most()));
+  const laid = computed(() => rows().map((r) => pieces(r.marks.map((m) => ({ ...m, tone: lit(r) ? HOW[r.how].tone : "around" })), "track", 0, most())));
   const deepest = () => Math.max(0, ...laid().map((x) => x.length));
   const hovered = signal<number | null>(null);
   const source = (s: Step) => (s.from === undefined ? null : `${o().steps[s.from].kind} ${o().steps[s.from].on}`);
@@ -238,7 +238,7 @@ export function ObjectLives(props: { why: Why; picked: Picked | null; onPick: (p
   );
   const lit = (r: Row) => !props.picked || (r.life.place !== undefined && picksPlace(props.picked, r.life.place, props.why));
   // (a read past the version's end is laid after its lane; one sent before the write was answered starts it)
-  const laid = () => rows().map((r) => pieces(r.reads.map((x) => ({ from: Math.max(x.from, r.there.from), to: x.to, tone: !lit(r) ? "around" : x.outlived ? "waiting" : "store" })), "track", r.there.from, r.there.to));
+  const laid = computed(() => rows().map((r) => pieces(r.reads.map((x) => ({ from: Math.max(x.from, r.there.from), to: x.to, tone: !lit(r) ? "around" : x.outlived ? "waiting" : "store" })), "track", r.there.from, r.there.to)));
   const deepest = () => Math.max(0, ...laid().map((x) => x.length));
   const hovered = signal<number | null>(null);
   const readsOf = (l: Life) => l.reads.length + (l.moreReads ?? 0);

@@ -210,14 +210,14 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
   const hovered = signal<number | null>(null);
   // zoomed: the slices from `range[0]` to `range[1]`, wider each
   const from = () => props.range?.[0] ?? 0;
-  const rows = () => {
+  const rows = computed(() => {
     const all = slices(props.profile, props.injected);
     return props.range ? all.slice(props.range[0], props.range[1] + 1) : all;
-  };
-  const top = () => Math.max(1, ...rows().map((r) => r.ok + r.miss + r.client + r.server + r.injected));
+  });
+  const top = computed(() => Math.max(1, ...rows().map((r) => r.ok + r.miss + r.client + r.server + r.injected)));
   // the plot's own top: room over the busiest slice for the scale's words, where it is written
   const room = () => (props.axis && !props.strip ? HEADROOM.plot : 1);
-  const ceiling = () => top() * room();
+  const ceiling = computed(() => top() * room());
   // the most in flight: the run's own figure (`peak`, what the In flight tile says) while
   // the whole run shows, the stretch's own when zoomed
   const flightTop = () => (props.range ? Math.max(0, ...rows().map((r) => r.inFlight)) : (props.peak ?? props.profile.peakInFlight));
@@ -229,7 +229,7 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
   // in flight: zero at the plot's bottom, the most a little under the band's top
   const flightCeiling = () => (band() ? Math.max(1, flightTop()) / (FLIGHT_BAND * 0.8) : Math.max(1, flightTop()) * room());
   // where the findings happened: their numbers over the slices they start in
-  const marked = () => {
+  const marked = computed(() => {
     const m = new Map<number, number[]>();
     // numbers a few slices apart would print over each other: they share the first one's place
     const near = Math.max(2, Math.round(rows().length / 40));
@@ -246,7 +246,7 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
       last = i;
     }
     return m;
-  };
+  });
   // the failures' burst, as slices shown: its first and its last, and which of its edges are in what is shown (one
   // before or after the stretch shown is not drawn at its edge as if the burst began there)
   const bursted = () => {
@@ -261,8 +261,8 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
   // the stretch shown, in ms: what the one time axis names
   const shownMs = (): [number, number] => [rows()[0]?.tMs ?? 0, (rows()[rows().length - 1]?.tMs ?? 0) + props.profile.binMs];
   // the slices a fault scenario answered a request in
-  const faulted = () => new Set((props.faults ?? []).map((ms) => Math.min(sliceAt(props.profile, ms), slices(props.profile).length - 1) - from()).filter((i) => i >= 0 && i < rows().length));
-  const focused = () => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null);
+  const faulted = computed(() => new Set((props.faults ?? []).map((ms) => Math.min(sliceAt(props.profile, ms), slices(props.profile).length - 1) - from()).filter((i) => i >= 0 && i < rows().length)));
+  const focused = computed(() => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null));
   const peakBin = () => {
     const at = props.profile.peakAtMs;
     const i = sliceAt(props.profile, at) - from();
@@ -442,9 +442,9 @@ export function Sparkline(props: { shape: number[]; id: string; class?: string; 
  * below it, on the timeline's slices. */
 export function BytesOverTime(props: { signals: Signals; range?: [number, number] | null; focus?: Focus }) {
   const s = () => props.signals;
-  const rows = () => stretch(s().bytes.up.map((up, i) => ({ tMs: slotMs(s(), i), up, down: -(s().bytes.down[i] ?? 0) })), props.range);
+  const rows = computed(() => stretch(s().bytes.up.map((up, i) => ({ tMs: slotMs(s(), i), up, down: -(s().bytes.down[i] ?? 0) })), props.range));
   // room for the scale's words over the most sent and under the most received: each half a plot of its own
-  const top = () => Math.max(1, ...rows().map((r) => r.up)) * HEADROOM.strip;
+  const top = computed(() => Math.max(1, ...rows().map((r) => r.up)) * HEADROOM.strip);
   const bottom = () => Math.min(-1, ...rows().map((r) => r.down)) * HEADROOM.strip;
   const hovered = signal<number | null>(null);
   const label = () => bytesSaid(s(), props.range);
@@ -452,7 +452,7 @@ export function BytesOverTime(props: { signals: Signals; range?: [number, number
     const r = hovered() === null ? null : rows()[hovered()!];
     return r ? { title: `+${duration(r.tMs)}`, lines: [transfer(r.up, -r.down, bytesRate)] } : null;
   };
-  const focused = () => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null);
+  const focused = computed(() => (hovered() === null ? nearest(rows(), props.focus?.() ?? null) : null));
   return (
     <If when={rows().some((r) => r.up > 0 || r.down < 0)} else={<NoneInStretch />}>
       <Plot
@@ -502,11 +502,11 @@ export function sizesLegend(s: Signals): LegendItem[] {
  * bars per size (each twice the one before), by how many. */
 export function Sizes(props: { signals: Signals }) {
   const z = () => props.signals.sizes;
-  const rows = () => {
+  const rows = computed(() => {
     const les = [...new Set([...z().request, ...z().response].map((b) => b.leBytes))].sort((a, b) => a - b);
     const of = (list: Signals["sizes"]["request"], le: number) => list.find((b) => b.leBytes === le);
     return les.map((le) => ({ le, name: sizeLabel(le), up: of(z().request, le)?.count ?? 0, down: of(z().response, le)?.count ?? 0, upBytes: of(z().request, le)?.bytes ?? 0, downBytes: of(z().response, le)?.bytes ?? 0 }));
-  };
+  });
   const hovered = signal<number | null>(null);
   const most = () => [...rows()].filter((r) => r.le > 0).sort((a, b) => b.up + b.down - (a.up + a.down))[0] ?? rows()[0];
   const label = () => (most() ? t("sizes.text", { size: most().name, n: count(most().up + most().down) }) : "");
@@ -556,7 +556,7 @@ export function Sizes(props: { signals: Signals }) {
 /** Time against size: how fast bodies of each size moved, by kind (the
  * median of each, in MiB a second) — a row an operation and a size. */
 export function Throughput(props: { signals: Signals; max?: number }) {
-  const rows = () => props.signals.sizes.throughput.slice(0, props.max ?? 10).map((x) => ({ ...x, name: `${x.kind} · ${sizeLabel(x.bucket)}` }));
+  const rows = computed(() => props.signals.sizes.throughput.slice(0, props.max ?? 10).map((x) => ({ ...x, name: `${x.kind} · ${sizeLabel(x.bucket)}` })));
   const hovered = signal<number | null>(null);
   const speed = (v: number) => t("throughput.speed", { n: rate(v) });
   const label = () => (props.signals.sizes.mibPerSec == null ? "" : t("throughput.text", { speed: speed(props.signals.sizes.mibPerSec) }));

@@ -590,7 +590,7 @@ fn names_callers(dir: Option<&Path>) -> Result<bool, String> {
 /// (same length, same modification time): reopening a run, its
 /// records, its output or a live recording that has not grown costs nothing.
 struct Cached {
-    stamp: (u64, Option<std::time::SystemTime>),
+    version: Version,
     /// For a growing (uncompressed) file: where its unread lines start.
     read_to: Option<u64>,
     used: u64,
@@ -612,6 +612,14 @@ static USE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A version of a run's file: its length and when it was last written.
 type Stamp = (u64, Option<std::time::SystemTime>);
+
+/// The version of its file a run was read from, and whether that one was whole (compressed: a finished run). Said by
+/// the reading, never asked of the file after it: a program can end meanwhile.
+#[derive(Clone, Copy)]
+struct Version {
+    at: Stamp,
+    whole: bool,
+}
 
 fn stamp(path: &Path) -> Result<Stamp, String> {
     let m = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -714,13 +722,13 @@ fn cached_run(path: &str) -> Result<(Arc<RunFile>, bool), String> {
 }
 
 /// [`cached_run`], with the version of the file it is of.
-fn cached_stamped(path: &str) -> Result<(Arc<RunFile>, bool, Stamp), String> {
+fn cached_stamped(path: &str) -> Result<(Arc<RunFile>, bool, Version), String> {
     cached_stamped_within(path, 3)
 }
 
 /// [`cached_stamped`], a whole file written again as it is read read again
 /// up to `tries` times in all.
-fn cached_stamped_within(path: &str, tries: u8) -> Result<(Arc<RunFile>, bool, Stamp), String> {
+fn cached_stamped_within(path: &str, tries: u8) -> Result<(Arc<RunFile>, bool, Version), String> {
     let p = Path::new(path);
     let now = stamp(p)?;
     let used = USE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -730,13 +738,13 @@ fn cached_stamped_within(path: &str, tries: u8) -> Result<(Arc<RunFile>, bool, S
     let grown = {
         let mut cache = CACHE.lock();
         match cache.get_mut(p) {
-            Some(c) if c.stamp == now => {
+            Some(c) if c.version.at == now => {
                 c.used = used;
-                return Ok((c.run.clone(), c.lean, now));
+                return Ok((c.run.clone(), c.lean, c.version));
             }
             // a live recording that grew: read only what it appended (taken
             // out of the cache so that, unshared, it grows without a copy)
-            Some(c) if !compressed && now.0 > c.stamp.0 && c.read_to.is_some() => cache
+            Some(c) if !compressed && now.0 > c.version.at.0 && c.read_to.is_some() => cache
                 .remove(p)
                 .map(|c| (c.run, c.read_to.unwrap_or(0), c.lean, c.calls)),
             _ => None,
@@ -787,6 +795,10 @@ fn cached_stamped_within(path: &str, tries: u8) -> Result<(Arc<RunFile>, bool, S
             (Arc::new(s), to, lean, calls)
         }
     };
+    let version = Version {
+        at: now,
+        whole: compressed,
+    };
     let mut cache = CACHE.lock();
     if cache.len() >= KEEP && !cache.contains_key(p) {
         let oldest = cache
@@ -800,7 +812,7 @@ fn cached_stamped_within(path: &str, tries: u8) -> Result<(Arc<RunFile>, bool, S
     cache.insert(
         p.to_path_buf(),
         Cached {
-            stamp: now,
+            version,
             read_to,
             used,
             run: run.clone(),
@@ -809,7 +821,7 @@ fn cached_stamped_within(path: &str, tries: u8) -> Result<(Arc<RunFile>, bool, S
             analysis: None,
         },
     );
-    Ok((run, lean, now))
+    Ok((run, lean, version))
 }
 
 /// A run and what it amounts to (its operations, findings, signals),
@@ -832,7 +844,7 @@ fn analysis_at(path: &str, at: Option<&str>) -> Result<(Arc<RunFile>, Arc<Analys
     }
     let (s, a, now) = analysis_stamped(path)?;
     match at {
-        Some(want) if stamp_text(&now) != want => Err(changed(path)),
+        Some(want) if stamp_text(&now.at) != want => Err(changed(path)),
         _ => Ok((s, a)),
     }
 }
@@ -858,11 +870,11 @@ fn analysis_shown(path: &str, at: Option<&str>) -> Result<(Arc<RunFile>, Arc<Ana
 }
 
 /// [`analysis_of`], with the version of the file it is of.
-fn analysis_stamped(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Stamp), String> {
+fn analysis_stamped(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Version), String> {
     let (s, a, now) = analysis_worked_out(path)?;
     let p = Path::new(path);
     let mut shown = LIVE_SHOWN.lock();
-    if sonde_analysis::run::is_compressed(p) {
+    if now.whole {
         // finished: its views name their version from now on
         shown.remove(p);
     } else {
@@ -874,7 +886,7 @@ fn analysis_stamped(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Stamp), 
     Ok((s, a, now))
 }
 
-fn analysis_worked_out(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Stamp), String> {
+fn analysis_worked_out(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Version), String> {
     let (s, _, now) = cached_stamped(path)?;
     let p = Path::new(path);
     if let Some(a) = CACHE
@@ -1027,13 +1039,20 @@ fn toml_plan_of(path: &str) -> Result<Option<TomlPlan>, String> {
 /// What [`Runs::view`] returns: the totals, the findings and the first
 /// page of operations, built from the analysis kept.
 fn view_of(path: &str) -> Result<JsonValue, String> {
-    let (s, a, at) = analysis_stamped(path)?;
+    view_read(path, analysis_stamped(path)?)
+}
+
+/// [`view_of`] what was read.
+fn view_read(
+    path: &str,
+    (s, a, version): (Arc<RunFile>, Arc<Analysis>, Version),
+) -> Result<JsonValue, String> {
     let mut view = a.view(path, &s.header);
     // the version of the file it is of, given back with every page asked of
     // it: a finished run's (compressed) only, as one still written grows
     // between a view and its pages (34.8.0's review)
-    if sonde_analysis::run::is_compressed(Path::new(path)) {
-        view.insert("stamp".into(), json!(stamp_text(&at)));
+    if version.whole {
+        view.insert("stamp".into(), json!(stamp_text(&version.at)));
     }
     // the SDK that sent most of its requests ("boto3 1.34"), for the header
     view.insert(
@@ -4902,6 +4921,33 @@ mod tests {
         sonde_analysis::run::compress(&path).unwrap();
         assert!(std::fs::metadata(&path).unwrap().len() > live);
         assert_eq!(open_run(&p).unwrap().records.len(), 1);
+    }
+
+    /// A program that ends while its run is analysed: what was read before is no finished run's, so its view names no
+    /// version. (Named, the finished file read next was another version, and the app let go of what was chosen: the
+    /// demo's fix closed as it opened, 48.0.)
+    #[test]
+    fn a_view_read_before_its_run_ended_names_no_version() {
+        use reqlog::Sink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ends.sonde");
+        let w = RunWriter::create(&path, &RunHeader::new("ep", "http://s3", "", None)).unwrap();
+        w.write(&reqlog::Record {
+            id: 1,
+            time: chrono::Utc::now(),
+            kind: "GetObject".into(),
+            ..Default::default()
+        });
+        w.flush().unwrap();
+        let p = path.to_string_lossy().into_owned();
+        let live = analysis_stamped(&p).unwrap();
+        drop(w);
+        sonde_analysis::run::compress(&path).unwrap();
+        assert_eq!(view_read(&p, live).unwrap().get("stamp"), None);
+        // an operation chosen under it is of what it showed; the finished file's view names its version
+        assert!(LIVE_SHOWN.lock().contains_key(&path));
+        assert!(view_of(&p).unwrap()["stamp"].is_string());
+        assert!(!LIVE_SHOWN.lock().contains_key(&path));
     }
 
     /// A run of `n` requests, each an operation of its own, the later

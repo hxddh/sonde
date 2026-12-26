@@ -41,6 +41,8 @@ a chart bypasses the system:
   contrast check of 3:1 against each other and against the card, light and dark;
   a heat map's ramp (`heat-low` to `heat-high`) has its busiest end 3:1 from the
   card and its quietest end seen on it (1.4:1 in light; 2:1 in dark, where its legend's swatch sat unseen on near-black at 1.6:1);
+- once a change, not once a mark: a list a chart's per-mark callback (`value=`, `label=`, `format=`…) reads is `computed`:
+  a plain `() => x.map(…)` there is worked out whole for every mark, the square of them (48.0: a heat map's); and what a `computed` reads is defined before it (it is worked out as it is made);
 - colour-blind safe: lint-palette.py (every set of colours a chart draws together,
   for every eye, light and dark; 37.0: it took over the two pairs checked here).
 Run by lint-kit.py, so CI's lint step covers it.
@@ -226,6 +228,39 @@ def contrast(x, y):
     hi, lo = sorted([luminance(x), luminance(y)], reverse=True)
     return (hi + 0.05) / (lo + 0.05)
 
+
+def reads(name, text):
+    # (`...rows()` is a read; `x.rows()` is another's)
+    return re.search(rf"(?<!\w)(?<!(?<!\.\.)\.){name}\(", text)
+
+
+LISTED = re.compile(r"\.(map|filter|reduce|flatMap|sort|slice)\(|prefixNames\(|Array\.from")
+for p in SYSTEM:
+    text = p.read_text()
+    for m in re.finditer(r"^(?:export )?function \w+\(", text, re.M):
+        body = text[m.start() : text.find("\n}\n", m.end())]
+        # each plain `const x = () => …` of the component, to its last line; one that reads a list is one
+        plain = dict(re.findall(r"\n  const (\w+) = \(\)[^=\n]*=>((?:.*(?:\n(?:    .*|  [)\]}].*|(?=\n)))*))", body))
+        lists = {k for k, v in plain.items() if LISTED.search(v)}
+        for _ in plain:
+            lists |= {k for k, v in plain.items() if any(reads(x, v) for x in lists)}
+        for c in re.finditer(r"\b(?!on[A-Z])(\w+)=\{\([^()]+\) =>((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}", body):
+            for x in sorted(x for x in lists if reads(x, c[2])):
+                say(p, text.count("\n", 0, m.start() + c.start()) + 1, f"`{c[1]}=` runs once a mark and works `{x}()` out each time: make it `computed`")
+        # a computed is worked out as it is made: what it reads, itself or through another, stands before it
+        names = list(re.finditer(r"\n  const (\w+) = ", body))
+        ends = [n.start() for n in names[1:]] + [len(body)]
+        code = {n[1]: re.sub(r"//.*|/\*.*?\*/", "", body[n.end() : min(e, max(n.end(), body.find("\n  return ", n.end())) or e)], flags=re.S) for n, e in zip(names, ends)}
+        at = {n[1]: n.start() for n in names}
+        for made in (n for n in code if code[n].startswith("computed(")):
+            seen, todo = {made}, [made]
+            while todo:
+                now = todo.pop()
+                new = {x for x in code if x not in seen and reads(x, code[now])}
+                seen |= new
+                todo += new
+            for x in sorted(x for x in seen if at[x] > at[made]):
+                say(p, text.count("\n", 0, m.start() + at[made]) + 2, f"`{made}` is computed as it is made and reads `{x}`, defined after it")
 
 theme = json.loads((root / "app" / "theme.json").read_text())["cssVars"]
 tones = []
