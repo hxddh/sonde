@@ -386,7 +386,7 @@ fn every_setting_is_lines_of_properties_or_a_command() {
 /// encoding (Windows' javac, Python before 3.15): plain letters alone.
 #[test]
 fn a_fix_is_ascii() {
-    let sdks = ["python", "python-asyncio", "javascript", "go", "java"];
+    let sdks = ["python", "python-asyncio", "js", "go", "java", "rust"];
     let odd: Vec<String> = of(&sdks)
         .into_iter()
         .filter(|s| !s.fix.code.is_ascii())
