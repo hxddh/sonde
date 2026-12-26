@@ -552,8 +552,9 @@ jobs:
     if: ${{ github.event_name != 'pull_request' }}
     name: shots (linux)
     runs-on: ubuntu-24.04
-    # (the build, then four variants of about five minutes each; one hung for six hours once)
-    timeout-minutes: 60
+    # (four variants of about seven minutes each after the app's build, about 16 cold, and nsh's own, 17 the first
+    # time a new one is used; one hung for six hours once)
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust

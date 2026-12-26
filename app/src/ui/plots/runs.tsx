@@ -48,15 +48,15 @@ export function TrialOverClean(props: { trial: Profile; clean: Profile; faults: 
   const sentTop = () => Math.max(1, ...trial().map((r) => r.sent), ...clean().map((r) => r.sent));
   // the median on a log scale, as every other chart of latency: a decade a step, from under the fastest to over the
   // slowest slice of either run
-  const answered = () => [...trial(), ...clean()].filter((r) => r.has);
-  const p50Scale = (): [number, number] => {
+  const answered = computed(() => [...trial(), ...clean()].filter((r) => r.has));
+  const p50Scale = computed((): [number, number] => {
     const v = answered();
     if (!v.length) return [-1, 1];
     const lo = log10(Math.min(...v.map((r) => r.p50)));
     const hi = log10(Math.max(...v.map((r) => r.p50)));
     const spare = Math.max(0, 1 - (hi - lo)) / 2;
     return [lo - spare - 0.1, hi + spare + (hi + spare - lo) * (HEADROOM.strip - 1)];
-  };
+  });
   // (its words stand over their hairline: a decade near the strip's top would be cut there)
   const p50Ticks = () => {
     const [a, b] = p50Scale();
@@ -161,7 +161,7 @@ export function trialLegend(faults: boolean, names?: [string, string], failed = 
 /** The same requests on two stores: each kind's p95 on one beside the other,
  * the kind that slowed most first; the median as a dot on each bar. */
 export function StoreLatency(props: { changes: LatencyChange[]; names: [string, string]; max?: number }) {
-  const rows = () => props.changes.slice(0, props.max ?? 8).map((c) => ({ ...c, name: groupName(c), a95: c.p95Ms[0], b95: c.p95Ms[1], a50: c.p50Ms[0], b50: c.p50Ms[1] }));
+  const rows = computed(() => props.changes.slice(0, props.max ?? 8).map((c) => ({ ...c, name: groupName(c), a95: c.p95Ms[0], b95: c.p95Ms[1], a50: c.p50Ms[0], b50: c.p50Ms[1] })));
   const hovered = signal<number | null>(null);
   const ratio = (c: LatencyChange) => c.p95Ms[1] / Math.max(c.p95Ms[0], 0.01);
   const label = () => {
@@ -213,11 +213,11 @@ export function StoreLatency(props: { changes: LatencyChange[]; names: [string, 
 
 /** Two runs of a program by kind of request: the requests before (muted) and after (in color). */
 export function RunBars(props: { change: RunChange; max?: number; /** two different programs: fewer is not better, more is not worse */ neutral?: boolean }) {
-  const rows = () =>
+  const rows = computed(() =>
     props.change.groups
       .filter((g) => g.requests[0] !== g.requests[1] || Math.abs(g.waitingMs[0] - g.waitingMs[1]) >= 1)
       .slice(0, props.max ?? 8)
-      .map((g) => ({ name: groupName(g), before: g.requests[0], after: g.requests[1], tone: props.neutral ? "plain" : g.requests[1] < g.requests[0] ? "fewer" : g.requests[1] > g.requests[0] ? "more" : "same" }));
+      .map((g) => ({ name: groupName(g), before: g.requests[0], after: g.requests[1], tone: props.neutral ? "plain" : g.requests[1] < g.requests[0] ? "fewer" : g.requests[1] > g.requests[0] ? "more" : "same" })));
   const peak = () => Math.max(1, ...rows().map((r) => Math.max(r.before, r.after)));
   const hovered = signal<number | null>(null);
   const tip = () => {
@@ -281,11 +281,11 @@ export function RunBars(props: { change: RunChange; max?: number; /** two differ
 export function PrefixChangeMap(props: { prefixes: { prefix: string; requests: [number, number] }[]; /** two different programs: fewer is not better, more is not worse */ neutral?: boolean }) {
   // a change as a share of the larger run, from −1 (all gone) to +1 (all new)
   const change = (a: number, b: number) => (a === b ? 0 : (b - a) / Math.max(a, b));
-  const named = () => prefixNames(props.prefixes, 28);
-  const rows = () =>
+  const named = computed(() => prefixNames(props.prefixes, 28));
+  const rows = computed(() =>
     props.prefixes
       .filter((x) => x.requests[0] + x.requests[1] > 0)
-      .map((x) => ({ id: x.prefix, parent: "", label: named().name(x.prefix), value: Math.max(x.requests[1], x.requests[0] > 0 && x.requests[1] === 0 ? x.requests[0] : 0), change: change(x.requests[0], x.requests[1]), x }));
+      .map((x) => ({ id: x.prefix, parent: "", label: named().name(x.prefix), value: Math.max(x.requests[1], x.requests[0] > 0 && x.requests[1] === 0 ? x.requests[0] : 0), change: change(x.requests[0], x.requests[1]), x })));
   // the areas with room for their name whole: the others say nothing (their tooltip does), and Native Shell writes a figure only under a name
   const size = signal<[number, number]>([0, 0]);
   const room = computed(() => areasWithRoom(rows(), size()[0], size()[1], TIP.areaGap, 0, (i) => rows()[i].label.length));
@@ -364,11 +364,11 @@ export const when = (s: string | undefined, other: string | undefined): string =
 export function RunTrend(props: { history: ProgramHistory; measure: Measure | `trend-${number}`; /** its figure of a run, where it is none of a run's own ([`Trend`]) */ of?: (r: RunPoint) => number | null | undefined; title: string; format: (v: number) => string; /** the figures' unit where the format does not say it (a cost's): in the sentence, not the title */ unit?: string; onOpen?: (path: string) => void; /** the project's own limit on this measure (sonde.toml's `max-waiting`): its line */ budget?: number | null }) {
   const at = (r: RunPoint): number => (props.of ? props.of(r) : (r[props.measure as Measure] as number | undefined)) ?? 0;
   const runs = () => props.history.runs;
-  const values = () => runs().map((r) => at(r));
-  const base = () => {
+  const values = computed(() => runs().map((r) => at(r)));
+  const base = computed(() => {
     const b = props.history.baselinePoint ?? runs().find((r) => r.path === props.history.baseline);
     return b && (!props.of || typeof props.of(b) === "number") ? at(b) : null;
-  };
+  });
   // what a run may grow to before sonde check fails it (no band for warnings)
   const limit = () => {
     const l = props.history.limits;

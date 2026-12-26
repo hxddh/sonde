@@ -2,7 +2,7 @@
 // legend, tooltip and note, the tones of an outcome, and the moment shared
 // by a pane's charts. Here and nowhere else (scripts/lint-charts.py counts them).
 
-import { type JSX, signal, Text, token, View } from "nsh";
+import { computed, type JSX, signal, Text, token, View } from "nsh";
 import { Grid, PlotAxis } from "nsh/base/plot";
 import { count, duration, middle, percent } from "../../format";
 import { t } from "../../i18n";
@@ -265,7 +265,7 @@ export function TimeAxis(props: { domain: [number, number]; slices?: number; len
   const say = (ms: number) => (props.lengths ? (ms === 0 ? "0" : duration(ms)) : sinceTick(ms));
   const width = () => (props.domain[1] - props.domain[0]) / Math.max(1, props.slices ?? 1);
   // a slice's index for each moment (the last slice for the stretch's end)
-  const places = () => ticks().map((ms) => Math.min((props.slices ?? 1) - 1, Math.max(0, Math.floor((ms - props.domain[0]) / width() + 1e-9))));
+  const places = computed(() => ticks().map((ms) => Math.min((props.slices ?? 1) - 1, Math.max(0, Math.floor((ms - props.domain[0]) / width() + 1e-9)))));
   return (
     <If when={props.slices !== undefined} else={<PlotAxis tickValues={ticks()} format={(v) => (v < props.domain[0] - 1e-9 ? "" : say(v))} labelClass={LABEL.time} />}>
       <PlotAxis tickValues={[...new Set(places())]} format={(i) => say(ticks()[places().indexOf(i)] ?? 0)} labelClass={LABEL.time} />

@@ -114,22 +114,22 @@ export function LatencyBand(props: { profile: Profile; class?: string; testID?: 
     const d = props.domainMs;
     return d ? xs.filter((b) => b.tMs >= d[0] && b.tMs < d[1]) : xs;
   };
+  const domain = (): [number, number] => props.domainMs ?? runSpan(props.profile, props.profile.rate.length);
   // from under the fastest median to over the slowest drawn: a decade at least
-  const yRange = (): [number, number] => {
+  const yRange = computed((): [number, number] => {
     const v = [...inView(points()), ...beforeLines().flat()];
     const tails = inView(rows().filter(tells));
     const lo = lg(Math.min(...v.map((b) => b.p50Ms), ...tails.map((b) => b.p50Ms), 1e9));
     const hi = lg(Math.max(...v.map((b) => b.p50Ms), ...tails.map((b) => b.p99Ms), 0.01));
     const spare = Math.max(0, 1 - (hi - lo)) / 2;
     return [lo - spare - 0.1, hi + spare + 0.15];
-  };
+  });
   // a decade's line and its words (1 ms, 10 ms…); a scale under a decade wide names its two ends
   const ticks = () => {
     const [a, b] = yRange();
     return decades(Math.ceil(a - 1e-9), b).filter((d) => d >= a && d <= b);
   };
   const hovered = signal<number | null>(null);
-  const domain = (): [number, number] => props.domainMs ?? runSpan(props.profile, props.profile.rate.length);
   // what a screen reader hears of it: the stretch shown, and its last slice
   // the stretch shown, then its last slice with a tail ("now")
   const label = () => {
@@ -218,7 +218,7 @@ export function LatencyHeat(props: { profile: Profile; range?: [number, number] 
     return Array.from({ length: hi - lo + 1 }, (_, i) => hi - i);
   };
   const edge = (bucket: number) => 10 ** (bucket / PER_DECADE);
-  const rows = () => cells().map((c) => ({ x: `${c.bin}`, y: `${c.bucket}`, n: c.n, bin: c.bin, bucket: c.bucket }));
+  const rows = computed(() => cells().map((c) => ({ x: `${c.bin}`, y: `${c.bucket}`, n: c.n, bin: c.bin, bucket: c.bucket })));
   const max = () => cells().reduce((m, c) => Math.max(m, c.n), 1);
   const hovered = signal<number | null>(null);
   const tip = () => {
@@ -270,7 +270,7 @@ export function LatencyHeat(props: { profile: Profile; range?: [number, number] 
 export function Chains(props: { profile: Profile; max?: number; /** the stretch chosen on the timeline (ms from the start): the chains in it, over it */ domainMs?: [number, number] | null }) {
   const span = (): [number, number] => props.domainMs ?? runSpan(props.profile, props.profile.rate.length);
   const inSpan = (c: { startMs: number; endMs: number }) => !props.domainMs || (c.endMs > props.domainMs[0] && c.startMs < props.domainMs[1]);
-  const rows = () => (props.profile.chains ?? []).filter(inSpan).slice(0, props.max ?? 5).map((c, i) => ({ ...c, name: t("chains.row", { i: i + 1, n: c.requests }), soon: c.startMs + c.atOnceMs }));
+  const rows = computed(() => (props.profile.chains ?? []).filter(inSpan).slice(0, props.max ?? 5).map((c, i) => ({ ...c, name: t("chains.row", { i: i + 1, n: c.requests }), soon: c.startMs + c.atOnceMs })));
   const hovered = signal<number | null>(null);
   // "59 ms · ≈ 10 ms at once": past the bars where there is more room after them than before
   const figures = (c: { startMs: number; endMs: number; atOnceMs: number }) => `${duration(c.endMs - c.startMs)} · ${t("chains.bar", { fast: duration(c.atOnceMs) })}`;
@@ -328,7 +328,7 @@ export function Chains(props: { profile: Profile; max?: number; /** the stretch 
 /** Where a run's time went: a bar per kind of request, its share of the time the program waited. */
 export function TimeSpent(props: { profile: Profile; max?: number }) {
   // (by line of the program, the waiting is Group by's table: "Which lines of the program were slow or failed?")
-  const rows = () => props.profile.groups.slice(0, props.max ?? 8).map((g) => ({ ...g, name: groupName(g) }));
+  const rows = computed(() => props.profile.groups.slice(0, props.max ?? 8).map((g) => ({ ...g, name: groupName(g) })));
   const hovered = signal<number | null>(null);
   const label = () => {
     const top = rows()[0];
@@ -385,8 +385,8 @@ export function TimeSpent(props: { profile: Profile; max?: number }) {
  * p95 and p99 named above it. */
 export function Distribution(props: { profile: Profile; /** the bucket chosen (the edge under it and its own, null: the last), and a press on a bar: the operations with a request that took that long (pressed again, let go) */ selected?: [number, number | null] | null; onSelect?: (bucket: [number, number | null] | null) => void }) {
   const buckets = () => props.profile.latency ?? [];
-  const total = () => Math.max(1, buckets().reduce((s, b) => s + b.n, 0));
-  const rows = () => {
+  const total = computed(() => Math.max(1, buckets().reduce((s, b) => s + b.n, 0)));
+  const rows = computed(() => {
     let run = 0;
     return buckets().map((b, i) => {
       run += b.n;
@@ -394,9 +394,9 @@ export function Distribution(props: { profile: Profile; /** the bucket chosen (t
       const name = b.leMs === null ? `> ${duration(prev ?? 0)}` : `≤ ${duration(b.leMs)}`;
       return { name, n: b.n, cum: (run * 100) / total(), p95: b.leMs === null || b.leMs >= (props.profile.p95Ms ?? 0), bucket: [prev ?? 0, b.leMs] as [number, number | null] };
     });
-  };
+  });
   /** The bar chosen, by its upper edge. */
-  const chosen = () => (props.selected ? rows().findIndex((r) => r.bucket[1] === props.selected![1]) : -1);
+  const chosen = computed(() => (props.selected ? rows().findIndex((r) => r.bucket[1] === props.selected![1]) : -1));
   const label = () => t("dist.text", { p50: duration(props.profile.p50Ms ?? 0), p95: duration(props.profile.p95Ms ?? 0), p99: duration(props.profile.p99Ms ?? 0) });
   const hovered = signal<number | null>(null);
   const tip = () => {
@@ -411,10 +411,10 @@ export function Distribution(props: { profile: Profile; /** the bucket chosen (t
     props.onSelect?.(i === chosen() ? null : r.bucket);
   };
   // the tail in its own color: the buckets at or past the p95
-  const first95 = () => rows().findIndex((r) => r.p95);
+  const first95 = computed(() => rows().findIndex((r) => r.p95));
   // what those buckets hold of the requests: said as it is, not as "5%" (a bucket is not cut at the p95)
   const tailShare = () => (first95() < 0 ? 0 : rows().slice(first95()).reduce((n, r) => n + r.n, 0) / total());
-  const peak = () => Math.max(1, ...rows().map((r) => r.n));
+  const peak = computed(() => Math.max(1, ...rows().map((r) => r.n)));
   // between the first bucket that holds a request and the last
   const inside = (i: number) => rows().findIndex((r) => r.n > 0) < i && i < rows().length - 1 - [...rows()].reverse().findIndex((r) => r.n > 0);
   return (
@@ -594,7 +594,7 @@ export function sizeTicks([a, b]: [number, number]): number[] {
 /** The wait for an answer's first byte against the rest of the request, by
  * kind: a row each, the two stacked (medians). */
 export function FirstByte(props: { signals: Signals; max?: number }) {
-  const rows = () => (props.signals.firstByte?.kinds ?? []).slice(0, props.max ?? 8);
+  const rows = computed(() => (props.signals.firstByte?.kinds ?? []).slice(0, props.max ?? 8));
   const hovered = signal<number | null>(null);
   const label = () => t("firstByte.text", { pct: percent(props.signals.firstByte?.share ?? 0), n: count(props.signals.firstByte?.count ?? 0) });
   const line = (r: ReturnType<typeof rows>[number]) => t("firstByte.line", { first: duration(r.firstByteMs), rest: duration(r.restMs) });

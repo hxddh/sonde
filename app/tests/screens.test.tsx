@@ -1,7 +1,7 @@
 // The key path of each screen, in the desktop form, on the built-in demo.
 
 import { expect, test } from "nsh/test";
-import { openDemo, openExample, desktop, place, withDemo, open } from "./helpers";
+import { openDemo, openExample, desktop, place, withDemo, open, scrollTo } from "./helpers";
 
 test("a run's request in the inspector: details, copy as curl without a signature", async () => {
   const app = await open("../App.tsx", desktop);
@@ -227,8 +227,7 @@ test("sonde:// links keep a stretch of time: a run opens on its Time pane over i
   expect(held.summary.requests).toBeGreaterThan(0);
   expect(held.summary.requests).toBeLessThan(172);
   const reckoned = "text:/ · in \\+.* – \\+200\u00a0ms$/";
-  for (let i = 0; i < 20 && !app.shows(reckoned); i++) await app.scroll("id:time-pane", 300);
-  await app.waitFor(reckoned, { timeout: 5000 });
+  await scrollTo(app, "id:time-pane", reckoned, 300);
 });
 
 test("language: Chinese strings", async () => {

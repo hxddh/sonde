@@ -76,11 +76,11 @@ const OUTCOME_TO: Record<string, string> = { ok: "to-bar/40", "not found": "to-s
  * widths are requests; the pointer over a node keeps its flows and fades the rest.
  */
 export function Flows(props: { profile: Profile }) {
-  const nodes = () => {
+  const nodes = computed(() => {
     const names: string[] = [];
     for (const f of props.profile.flows) for (const n of [f.source, f.target]) if (!names.includes(n)) names.push(n);
     return names.map((name) => ({ name, stage: OUTCOME_FILL[name] ? 2 : props.profile.groups.some((g) => g.kind === name) || name === "other operations" ? 0 : 1 }));
-  };
+  });
   const links = () => {
     const at = new Map(nodes().map((n, i) => [n.name, i]));
     return props.profile.flows.map((f) => ({ source: at.get(f.source)!, target: at.get(f.target)!, value: f.value }));
@@ -97,7 +97,7 @@ export function Flows(props: { profile: Profile }) {
     return Math.max(sum("source"), sum("target"));
   };
   // the middle column's nodes (the prefixes), most requests first, each with its count: what their labels would say
-  const ranked = () => nodes().filter((n) => n.stage === 1).sort((a, b) => through(b) - through(a));
+  const ranked = computed(() => nodes().filter((n) => n.stage === 1).sort((a, b) => through(b) - through(a)));
   const middle = () => ranked().map((n, i) => `${i + 1}: ${name(n)} ${count(through(n))}`);
   // a middle node's label: its number in the note (a name there would stand over the ribbons that cross its column)
   const rank = (n: { name: string }) => ranked().findIndex((x) => x.name === n.name) + 1;
@@ -169,13 +169,13 @@ export function Heat(props: { profile: Profile; range?: [number, number] | null 
   const to = () => props.range?.[1] ?? p().rate.length - 1;
   const bins = () => p().rate.map((_, i) => `${i}`).slice(from(), to() + 1);
   // a row's name keeps its end (what tells two prefixes apart); the tooltip has it whole
-  const named = () => prefixNames(p().prefixes, GUTTER_CHARS);
-  const names = () => p().prefixes.map((x) => (x.prefix === "other" ? t("flows.otherPrefixes") : named().name(x.prefix)));
+  const named = computed(() => prefixNames(p().prefixes, GUTTER_CHARS));
+  const names = computed(() => p().prefixes.map((x) => (x.prefix === "other" ? t("flows.otherPrefixes") : named().name(x.prefix))));
   const whole = (i: number) => {
     const x = p().prefixes[i];
     return !x ? "" : x.prefix === "other" ? t("flows.otherPrefixes") : prefixTitle(x);
   };
-  const rows = () => p().heat.filter((c) => c.bin >= from() && c.bin <= to()).map((c) => ({ x: `${c.bin}`, y: names()[c.prefix] ?? "", n: c.n, bin: c.bin, prefix: c.prefix }));
+  const rows = computed(() => p().heat.filter((c) => c.bin >= from() && c.bin <= to()).map((c) => ({ x: `${c.bin}`, y: names()[c.prefix] ?? "", n: c.n, bin: c.bin, prefix: c.prefix })));
   const hovered = signal<number | null>(null);
   // of the whole run, so a stretch keeps the colors it had
   const max = () => p().heat.reduce((m, r) => Math.max(m, r.n), 1);
@@ -323,15 +323,15 @@ const WRITES_PER_S = 3500;
  * second and its share of the limit; a prefix past half its limit in the warning tone. (What they cost is "What
  * did the requests cost?".) */
 export function PrefixUse(props: { profile: Profile; /** each prefix's busiest second against S3's limit, as the signals count it */ rates?: Signals["prefixes"]; max?: number; /** the prefix chosen, and a press on a bar: the operations with a request under it (pressed again, let go) */ selected?: string | null; onSelect?: (prefix: string | null) => void }) {
-  const items = () => props.profile.prefixes.filter((x) => x.prefix !== "other" && x.requests > 0).sort((a, b) => b.requests - a.requests);
-  const rows = () => items().slice(0, props.max ?? 8);
+  const items = computed(() => props.profile.prefixes.filter((x) => x.prefix !== "other" && x.requests > 0).sort((a, b) => b.requests - a.requests));
+  const rows = computed(() => items().slice(0, props.max ?? 8));
   // of S3's limit for a prefix: the signals' count, or the profile's peaks
   const limit = (x: Profile["prefixes"][number]) => nearestLimit(props.rates?.find((r) => r.prefix === x.prefix) ?? { readShare: x.peakReads / READS_PER_S, writeShare: x.peakWrites / WRITES_PER_S });
   const share = (x: Profile["prefixes"][number]) => limit(x).share;
   const hot = (x: Profile["prefixes"][number]) => share(x) >= 0.5;
   const nearest = () => [...items()].sort((a, b) => share(b) - share(a))[0];
   // prefixes by what tells them apart; what they share is said once under the chart
-  const named = () => prefixNames(items(), GUTTER_CHARS);
+  const named = computed(() => prefixNames(items(), GUTTER_CHARS));
   const hovered = signal<number | null>(null);
   const tip = () => {
     const x = hovered() === null ? null : rows()[hovered()!];
@@ -347,7 +347,7 @@ export function PrefixUse(props: { profile: Profile; /** each prefix's busiest s
     };
   };
   /** The bar chosen; what it leaves out turns the track's. */
-  const chosen = () => (props.selected == null ? -1 : rows().findIndex((x) => x.prefix === props.selected));
+  const chosen = computed(() => (props.selected == null ? -1 : rows().findIndex((x) => x.prefix === props.selected)));
   /** A bar pressed (under the pointer; with Return, the busiest): its operations, or, pressed again, all of them. */
   const press = () => {
     const i = pressedRow(hovered(), rows(), (x) => x.requests);
@@ -407,11 +407,11 @@ export function PrefixUse(props: { profile: Profile; /** each prefix's busiest s
  * first, with its share of the whole. */
 export function CostBy(props: { signals: Signals; max?: number }) {
   const c = () => props.signals.cost;
-  const rows = () => c().kinds.filter((x) => x.cost > 0).slice(0, props.max ?? 8);
+  const rows = computed(() => c().kinds.filter((x) => x.cost > 0).slice(0, props.max ?? 8));
   const hovered = signal<number | null>(null);
   const label = () => (rows()[0] ? t("costBy.text", { op: rows()[0].kind, pct: percent(rows()[0].share), total: cost(c().amount, c().currency) }) : "");
   // every row's cost in one unit (all of them thousandths of a cent, or none): the figure at the bar, the unit once under the chart
-  const parts = () => rows().map((r) => costParts(r.cost, c().currency));
+  const parts = computed(() => rows().map((r) => costParts(r.cost, c().currency)));
   const unit = () => (parts().length && parts().every((x) => x.per1000 === parts()[0].per1000) ? parts()[0].unit : null);
   const money = (v: number) => (unit() ? costParts(v, c().currency).figure : cost(v, c().currency));
   const tip = () => {
@@ -458,7 +458,7 @@ export function CostOverTime(props: { profile: Profile; range?: [number, number]
   const currency = () => p().cost.currency;
   const rows = () => stretch(costTimeRows(p()), props.range);
   const total = (r: { requests: number; transfer: number }) => r.requests + r.transfer;
-  const top = () => Math.max(1e-9, ...rows().map(total)) * HEADROOM.plot;
+  const top = computed(() => Math.max(1e-9, ...rows().map(total)) * HEADROOM.plot);
   const hovered = signal<number | null>(null);
   const label = () => costTimeSaid(p(), props.range);
   const money = (v: number) => cost(v, currency());
