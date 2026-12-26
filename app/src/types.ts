@@ -971,7 +971,7 @@ export interface CodeChange {
 export interface Trial {
   scenario: string;
   about: string;
-  standing: "survived" | "degraded" | "broke" | "untested" | "refused" | "unclear";
+  standing: "survived" | "leftovers" | "degraded" | "broke" | "untested" | "refused" | "unclear";
   exit: number;
   cleanExit: number;
   faults: number;
@@ -1005,7 +1005,7 @@ export interface Trial {
   /** The attempts in a row it failed at each request, when asked to press harder than once (`slowdown:3`). */
   times?: number | null;
   /** A trial of the data (`crash`, `two-copies`): what the store was left with, against what a clean run leaves. */
-  data?: { tried: number; writes: number; objects: number; varying: number; /** of them, those nothing else tells of (absent before 44.0) */ untold?: number; wrong: { missing: number; different: number; extra: number; key?: string }[] };
+  data?: { tried: number; /** `denied`: of them, those the program stopped at with an error */ stopped?: number | null; writes: number; objects: number; varying: number; /** of them, those nothing else tells of (absent before 44.0) */ untold?: number; wrong: { missing: number; different: number; extra: number; key?: string }[] };
   /** Why it is not "survived", where and what to change: also said as a finding of the run (`kind` `trial`). */
   finding?: {
     /** Each reason a sentence of phrases (`trial.why.*`). */
@@ -1477,6 +1477,30 @@ export interface Origins {
   text: string;
 }
 
+/** What became of each call that failed (`Why.aftermath`). `wentOn`: never answered, the program ended with exit code 0;
+ * `stopped`: with another; `told`: the answer to a condition. `first`: the last attempt of the first of them. */
+export interface Aftermath {
+  calls: number;
+  groups: { kind: string; failed: string; place?: string; became: "wentOn" | "stopped" | "unknown" | "again" | "told"; calls: number; attempts: number; injected?: number; first: number }[];
+  more?: number;
+  exitCode?: number;
+  basis: Basis;
+  phrases?: Phrase[];
+  text: string;
+}
+
+/** Which of a run's writes took the place of another (`Why.over`), by the line that wrote first and the one after. */
+export interface Overwritten {
+  writes: number;
+  unread: number;
+  keys: number;
+  groups: { first?: string; then?: string; on: string; key: string; was: "unread" | "read" | "same"; writes: number; atOnce?: number }[];
+  more?: number;
+  basis: Basis;
+  phrases?: Phrase[];
+  text: string;
+}
+
 /** What a few of a run's objects went through: each version, and the reads that saw it (`Why.history`). */
 export interface ObjectHistory {
   objects: {
@@ -1527,6 +1551,8 @@ export interface Why {
   publishing?: Publishing;
   history?: ObjectHistory;
   origins?: Origins;
+  aftermath?: Aftermath;
+  over?: Overwritten;
   /** The run on a store as far as S3 is, modelled: `saves` by diagnosis. */
   atStore?: { firstByteMs: number; wallMs: number; /** the least it takes, its requests as many at once all through as at its most */ leastMs?: number; waitingMs: number; saves: Record<string, number>; phrases?: Phrase[]; text: string };
 }

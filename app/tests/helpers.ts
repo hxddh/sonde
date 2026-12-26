@@ -5,9 +5,15 @@ import host from "./host.env.json";
 
 export const desktop = { platform: "macos" as const, width: 1280, height: 860 };
 
-/** Opens the app at the size `options` say (the desktop's, unless they say). */
+/** A test that runs a program (or sonde's demo job) while the app watches: on the system's clock, which the program is
+ * on too. */
+export const live = { ...desktop, clock: undefined };
+
+/** Opens the app at the size `options` say (the desktop's, unless they say), on a clock its steps move: a scroll is
+ * played at 60 frames a second, 10 points each, and then waited out for 100 ms, so on the system's clock 300 points of
+ * the Time pane took 600 ms whatever they built, and a test that reached four charts half a minute of waiting. */
 export function open(entry: string, options: Parameters<typeof openEntry>[1] = desktop): Promise<App> {
-  return openEntry(entry, options);
+  return openEntry(entry, { clock: {}, ...options });
 }
 
 /** A file's URL as a file manager drops it: `file:///C:/a%20b/x.sonde` on Windows, `file:///tmp/x.sonde` elsewhere. */
@@ -232,6 +238,32 @@ export function pathsText(nap: number, created: string, commit?: string): string
     );
   }
   return `${lines.join("\n")}\n`;
+}
+/** A run whose failures ended differently, and that wrote over its own: `drops` deletes refused and passed over, one read
+ * answered at its second attempt, and a log flushed `flushes` times to one key, each time with other contents, unread. */
+export function passedOverText(drops: number, flushes: number, created: string): string {
+  const t0 = Date.parse(created);
+  const lines: string[] = [];
+  let at = 20;
+  const send = (kind: "GetObject" | "PutObject" | "DeleteObject", key: string, status: number, caller: string, call = "") => {
+    const id = lines.length + 1;
+    const headers = { "user-agent": "Boto3/1.45.0 md/Botocore#1.45.0 lang/python#3.13", "x-sonde-caller": caller, "x-sonde-pid": "6", ...(call ? { "amz-sdk-invocation-id": call } : {}) };
+    lines.push(
+      JSON.stringify({
+        id, time: new Date(t0 + at).toISOString(), endpoint: "demo", kind, method: kind === "GetObject" ? "GET" : kind === "PutObject" ? "PUT" : "DELETE", url: `http://127.0.0.1:1/demo/${key}`, bucket: "demo", key, query: [], status, latencyMs: 9, retries: 0, requestId: `P${id}`, hostId: "h",
+        requestHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })), responseHeaders: status === 200 ? [{ name: "etag", value: `"${id}"` }] : [], requestBytes: kind === "PutObject" ? 500 : 0, responseBytes: kind === "GetObject" ? 500 : 0, firstByteMs: 8,
+        ...(status === 403 ? { errorCode: "AccessDenied" } : status === 503 ? { errorCode: "SlowDown" } : {}),
+      }),
+    );
+    at += 20;
+  };
+  send("GetObject", "in/orders.csv", 503, "sweep.py:4 read", "call-1");
+  send("GetObject", "in/orders.csv", 200, "sweep.py:4 read", "call-1");
+  for (let i = 0; i < flushes; i++) send("PutObject", "log/today.jsonl", 200, "sweep.py:9 flush");
+  for (let i = 0; i < drops; i++) send("DeleteObject", `old/${i}`, 403, "sweep.py:14 drop");
+  send("PutObject", "done", 200, "sweep.py:20 main");
+  const head = JSON.stringify({ format: "sonde-run", version: 3, created, endpoint: "demo", url: "http://127.0.0.1:1/", region: "us-east-1", command: "python sweep.py", cwd: "/home/me/job", programStart: created, programMs: at + 50, exitCode: 0 });
+  return `${[head, ...lines].join("\n")}\n`;
 }
 /** A run throttled on its way: `calls` puts one after another, each answered 503 SlowDown and sent again half a second
  * (and `i` tenths) later, its processors and memory looked at every 0.1 s. */

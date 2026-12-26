@@ -871,3 +871,375 @@ fn an_object_rewritten_a_piece_at_a_time_is_found() {
     assert!(run(3, 24, 100 << 10).0.is_some());
     assert!(run(1, 24, 100 << 10).0.is_none());
 }
+
+// what a program takes for granted of names, times and order (48.0)
+
+impl Run {
+    /// A write whose answer says `etag`, sent at `at` ms and taking `ms`.
+    fn put_at(&mut self, at: i64, ms: f64, key: &str, etag: &str) -> &mut Record {
+        self.at = at - 60;
+        let r = self.send("PutObject", key, 100);
+        r.latency_ms = ms;
+        r.lists_mut()
+            .response_headers
+            .push(Header::new("etag", etag));
+        r
+    }
+
+    fn miss_at(&mut self, at: i64, key: &str) -> &mut Record {
+        self.at = at - 60;
+        let r = self.send("HeadObject", key, 0);
+        r.status = Some(404);
+        r.latency_ms = 10.0;
+        r
+    }
+}
+
+#[test]
+fn two_writes_of_one_second_under_a_name_from_the_clock() {
+    // (the run begins at 22:13:20 UTC)
+    let run = |names: [&str; 3], etags: [&str; 3], read: bool| {
+        let mut r = Run::default();
+        r.put_at(100, 20.0, names[0], etags[0]);
+        if read {
+            r.get(names[0], 100);
+        }
+        r.put_at(400, 20.0, names[1], etags[1]);
+        r.put_at(700, 20.0, names[2], etags[2]);
+        r.found("obs.clockkeys")
+    };
+    let one = ["log/web-221320.gz"; 3];
+    let o = run(one, ["1", "2", "3"], false).unwrap();
+    assert!(o.text.starts_with("2 writes under"), "{}", o.text);
+    // the same contents sent again, one read before, a name of its own each
+    assert!(run(one, ["1", "1", "1"], false).is_none());
+    assert!(run(one, ["1", "2", "2"], true).is_none());
+    let own = ["log/221320-a.gz", "log/221320-b.gz", "log/221320-c.gz"];
+    assert!(run(own, ["1", "2", "3"], false).is_none());
+    // a name that is no clock's, written over: its own business
+    assert!(run(["state.json"; 3], ["1", "2", "3"], false).is_none());
+}
+
+#[test]
+fn the_last_by_name_is_not_the_newest_past_nine() {
+    let run = |numbers: &[&str], read: &[&str]| {
+        let mut r = Run::default();
+        for n in numbers {
+            r.put(&format!("ck/step-{n}.npz"), 100);
+        }
+        r.list("ck/", numbers.len(), false);
+        for n in read {
+            r.get(&format!("ck/step-{n}.npz"), 100);
+        }
+        r.found("obs.nameorder")
+    };
+    let o = run(&["8", "9", "10", "11"], &["9"]).unwrap();
+    assert!(o.text.contains("step-11.npz"), "{}", o.text);
+    // the newest, all of them, one asked for that is no last, and of a width
+    assert!(run(&["8", "9", "10", "11"], &["11"]).is_none());
+    assert!(run(&["8", "9", "10", "11"], &["8", "9", "10", "11"]).is_none());
+    assert!(run(&["8", "9", "10", "11"], &["10"]).is_none());
+    assert!(run(&["08", "09", "10", "11"], &["09"]).is_none());
+}
+
+#[test]
+fn a_key_two_look_for_and_both_write() {
+    let run = |second_look: i64, guarded: bool| {
+        let mut r = Run::default();
+        r.miss_at(100, "links/sale.json");
+        r.miss_at(second_look, "links/sale.json");
+        for (at, etag) in [(130, "1"), (145, "2")] {
+            let put = r.put_at(at.max(second_look + 15), 20.0, "links/sale.json", etag);
+            if guarded {
+                put.lists_mut()
+                    .request_headers
+                    .push(Header::new("if-none-match", "*"));
+            }
+        }
+        r.records.sort_by_key(|x| x.time);
+        r
+    };
+    assert!(run(105, false).found("obs.raced").is_some());
+    assert!(run(105, true).found("obs.raced").is_none());
+    // one waits for a key a job writes twice: by two lines of its code
+    let mut waits = run(105, false);
+    for (i, line) in [(2, "job.py:10 start"), (3, "job.py:40 end")] {
+        waits.records[i]
+            .lists_mut()
+            .request_headers
+            .push(Header::new("x-sonde-caller", line));
+    }
+    assert!(waits.found("obs.raced").is_none());
+}
+
+#[test]
+fn what_comes_while_a_round_is_at_work_is_passed_over() {
+    let run = |passes: bool| {
+        let mut r = Run::default();
+        for round in 0..3 {
+            r.list("in/", 4 * round, false);
+            if round > 0 {
+                for i in 0..4 {
+                    // (two came while the round before was at work)
+                    if i >= 2 || !passes {
+                        r.get(&format!("in/{}{i}.json", round - 1), 100);
+                    }
+                }
+            }
+            for i in 0..4 {
+                r.put(&format!("in/{round}{i}.json"), 100);
+            }
+        }
+        r.list("in/", 12, false);
+        for i in 0..4 {
+            if i >= 2 || !passes {
+                r.get(&format!("in/2{i}.json"), 100);
+            }
+        }
+        r
+    };
+    let o = run(true).found("obs.passedover").unwrap();
+    assert!(o.text.starts_with("6 objects"), "{}", o.text);
+    assert!(run(false).found("obs.passedover").is_none());
+    // one read of every two, whatever its time: chosen by something else
+    let mut some = run(false);
+    some.records.retain(|x| {
+        x.kind != "GetObject" || x.key.as_deref().is_some_and(|k| k.ends_with("1.json"))
+    });
+    assert!(some.found("obs.passedover").is_none());
+}
+
+#[test]
+fn an_input_moved_away_before_its_output_is_there() {
+    let run = |first: bool, on: bool| {
+        let mut r = Run::default();
+        for i in 0..4 {
+            let (from, to) = (format!("in/{i}.json"), format!("done/{i}.json"));
+            if !first {
+                r.get(&from, 100);
+                r.put(&format!("out/{i}.json"), 100);
+            }
+            let c = r.send("CopyObject", &to, 0);
+            c.lists_mut()
+                .request_headers
+                .push(Header::new("x-amz-copy-source", format!("b/{from}")));
+            r.send("DeleteObject", &from, 0);
+            if first {
+                r.get(&to, 100);
+                r.put(&format!("out/{i}.json"), 100);
+            }
+            if on {
+                r.send("DeleteObject", &to, 0);
+            }
+        }
+        r.found("obs.movedfirst")
+    };
+    let o = run(true, false).unwrap();
+    assert!(
+        o.text.starts_with("4 objects moved to b/done/"),
+        "{}",
+        o.text
+    );
+    assert!(run(false, false).is_none());
+    // taken in hand, and out of it once it is dealt with
+    assert!(run(true, true).is_none());
+}
+
+#[test]
+fn one_line_that_makes_a_client_each_time() {
+    let run = |own: bool| {
+        let mut r = Run::default();
+        for i in 0..60 {
+            let page = i % 2 == 0;
+            let x = r.send("GetObject", &format!("p/{i}"), 100);
+            let l = x.lists_mut();
+            let line = if page {
+                "app.py:44 page"
+            } else {
+                "app.py:9 meta"
+            };
+            l.request_headers.push(Header::new("x-sonde-caller", line));
+            l.request_headers
+                .push(Header::new("user-agent", "Boto3/1.43 md/Botocore#1.43"));
+            if i == 1 || (page && own) {
+                l.response_headers.push(Header::new("x-sonde-conn", "new"));
+            }
+        }
+        r.found("obs.connections.line")
+    };
+    let o = run(true).unwrap();
+    assert!(o.text.contains("app.py:44 page"), "{}", o.text);
+    assert!(run(false).is_none());
+}
+
+/// What is found of a run, the same whether its records are whole or as its
+/// file is read for a report.
+fn both(r: &Run, key: &str) -> Option<Observation> {
+    let (whole, file) = (r.found(key), lean(r).found(key));
+    let said = |o: &Option<Observation>| o.as_ref().map(|o| o.text.clone());
+    assert_eq!(said(&whole), said(&file));
+    whole
+}
+
+fn etag(r: &mut Record, tag: &str) {
+    (r.lists_mut().response_headers).push(Header::new("etag", format!("\"{tag}\"")));
+}
+
+#[test]
+fn ranges_that_share_a_byte() {
+    let run = |over: u64| {
+        let mut r = Run::default();
+        for i in 0..5u64 {
+            let (a, b) = (i * 1000, i * 1000 + 999 + over);
+            says(
+                r.send("GetObject", "a.log", 1000),
+                "range",
+                &format!("bytes={a}-{b}"),
+            );
+        }
+        both(&r, "obs.overlap")
+    };
+    let o = run(1).unwrap();
+    assert!(o.text.starts_with("4 ranges of b/a.log"), "{}", o.text);
+    assert!(run(0).is_none());
+    // a window that goes back over what it read is no joint
+    assert!(run(100).is_none());
+}
+
+#[test]
+fn a_write_held_to_a_later_look_than_its_read() {
+    let run = |changed: bool, looks: &str| {
+        let mut r = Run::default();
+        etag(r.send("PutObject", "team.json", 10), "v1");
+        etag(r.send("GetObject", "team.json", 10), "v1");
+        if changed {
+            etag(r.send("PutObject", "team.json", 10), "v2");
+        }
+        let now = if changed { "v2" } else { "v1" };
+        let h = r.send("HeadObject", "team.json", 0);
+        etag(h, now);
+        says(h, "x-sonde-caller", &format!("app.py:9 {looks}"));
+        let w = r.send("PutObject", "team.json", 10);
+        etag(w, "v3");
+        says(w, "if-match", &format!("\"{now}\""));
+        says(w, "x-sonde-caller", "app.py:10 save");
+        both(&r, "obs.laterlook")
+    };
+    let o = run(true, "save").unwrap();
+    assert!(o.text.starts_with("1 write held"), "{}", o.text);
+    assert!(run(false, "save").is_none());
+    // a watcher's look is not the writer's
+    assert!(run(true, "watch").is_none());
+}
+
+#[test]
+fn an_input_sent_anew_and_deleted_unread() {
+    let run = |held: bool, all: bool| {
+        let mut r = Run::default();
+        for i in 0..4 {
+            let k = format!("inbox/{}.csv", ["alder", "birch", "cedar", "maple"][i]);
+            etag(r.send("PutObject", &k, 10), &format!("a{i}"));
+            etag(r.send("GetObject", &k, 10), &format!("a{i}"));
+            if i == 1 || all {
+                etag(r.send("PutObject", &k, 10), &format!("b{i}"));
+            }
+            let d = r.send("DeleteObject", &k, 0);
+            if held {
+                says(d, "if-match", &format!("\"a{i}\""));
+            }
+        }
+        both(&r, "obs.deletednewer")
+    };
+    let o = run(false, false).unwrap();
+    assert!(o.text.starts_with("1 object under b/inbox/"), "{}", o.text);
+    assert!(o.text.contains("birch"), "{}", o.text);
+    assert!(run(true, false).is_none());
+    // its own scratch, written again each time
+    assert!(run(false, true).is_none());
+}
+
+#[test]
+fn a_sites_files_with_no_type() {
+    let run = |keys: &[&str], kind: Option<&str>| {
+        let mut r = Run::default();
+        for k in keys {
+            let w = r.send("PutObject", k, 10);
+            if let Some(kind) = kind {
+                says(w, "content-type", kind);
+            }
+        }
+        both(&r, "obs.untyped")
+    };
+    let site = ["www/index.html", "www/site.css", "www/app.js"];
+    let o = run(&site, None).unwrap();
+    assert!(
+        o.text.starts_with("3 files of a web site under b/www/"),
+        "{}",
+        o.text
+    );
+    assert!(run(&site, Some("binary/octet-stream")).is_some());
+    assert!(run(&site, Some("text/html")).is_none());
+    // a crawler's pages are data
+    assert!(run(&["raw/1.html", "raw/2.html", "raw/3.html"], None).is_none());
+}
+
+#[test]
+fn an_object_written_again_and_kept_for_a_year() {
+    let run = |cache: &str, new: bool| {
+        let mut r = Run::default();
+        for i in 0..4 {
+            let w = r.send("PutObject", "live/index.m3u8", 10);
+            etag(w, &format!("v{}", if new { i } else { 0 }));
+            says(w, "cache-control", cache);
+        }
+        both(&r, "obs.cachedlong")
+    };
+    let o = run("public, max-age=31536000, immutable", true).unwrap();
+    assert!(
+        o.text.contains("(b/live/index.m3u8, 4 times)"),
+        "{}",
+        o.text
+    );
+    assert!(run("max-age=31536000", false).is_none());
+    assert!(run("max-age=5", true).is_none());
+    assert!(run("no-cache, max-age=31536000", true).is_none());
+}
+
+#[test]
+fn tags_sent_apart_from_their_object() {
+    let run = |scanned: bool| {
+        let mut r = Run::default();
+        for i in 0..30 {
+            let k = format!("in/{i}.pdf");
+            r.put(&k, 10);
+            if scanned {
+                r.get(&k, 10);
+            }
+            r.send("PutObjectTagging", &k, 10);
+        }
+        both(&r, "obs.tagged")
+    };
+    let o = run(false).unwrap();
+    assert!(o.text.starts_with("30 objects under b/in/"), "{}", o.text);
+    assert!(run(true).is_none());
+}
+
+#[test]
+fn an_input_deleted_in_its_turn_is_no_batch() {
+    let run = |turn: bool| {
+        let mut r = Run::default();
+        for i in 0..40 {
+            r.get(&format!("spool/{i}.json"), 10);
+            r.put(&format!("labels/{i}.pdf"), 10);
+            if turn {
+                r.send("DeleteObject", &format!("spool/{i}.json"), 0);
+            }
+        }
+        for i in (0..40).filter(|_| !turn) {
+            r.send("DeleteObject", &format!("spool/{i}.json"), 0);
+        }
+        r.found("obs.deletes")
+    };
+    assert!(run(false).is_some());
+    assert!(run(true).is_none());
+}

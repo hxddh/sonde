@@ -41,6 +41,11 @@ use sonde_proxy::fault::{Condition, commit_family, condition_of, identity, ident
 pub enum Standing {
     /// Every fault was retried, the exit is the clean run's, nothing left.
     Survived,
+    /// It left its clean run's data, and beside it objects of a kind its
+    /// clean run never reads whole: more of what a killed run had begun, or
+    /// what a refused delete did not take (48.0). Nothing of its own reads
+    /// them as data; whether another program does, its requests cannot say.
+    Leftovers,
     /// It finished, but gave up on a read or left something behind.
     Degraded,
     /// It exited with an error, or dropped a write and said nothing.
@@ -64,10 +69,11 @@ impl Standing {
         let worse = |s: Standing| match s {
             Standing::Survived => 0,
             Standing::Untested => 1,
-            Standing::Unclear => 2,
-            Standing::Degraded => 3,
-            Standing::Broke => 4,
-            Standing::Refused => 5,
+            Standing::Leftovers => 2,
+            Standing::Unclear => 3,
+            Standing::Degraded => 4,
+            Standing::Broke => 5,
+            Standing::Refused => 6,
         };
         if worse(to) > worse(*self) {
             *self = to;
@@ -77,6 +83,7 @@ impl Standing {
     pub fn label(self) -> &'static str {
         match self {
             Standing::Survived => "survived",
+            Standing::Leftovers => "leftovers",
             Standing::Degraded => "degraded",
             Standing::Broke => "broke",
             Standing::Unclear => "unclear",
@@ -2242,13 +2249,14 @@ pub fn load(run: &std::path::Path) -> Vec<Trial> {
 }
 
 /// A run's trials in a word: the worst standing among them (broke, then
-/// degraded, refused, unclear, then survived; untested when none met a request).
+/// degraded, refused, unclear, leftovers, then survived; untested when none met a request).
 pub fn worst(trials: &[Trial]) -> Option<Standing> {
     [
         Standing::Broke,
         Standing::Degraded,
         Standing::Refused,
         Standing::Unclear,
+        Standing::Leftovers,
         Standing::Survived,
         Standing::Untested,
     ]
@@ -2843,6 +2851,30 @@ fn fixes_for(advice: &Said) -> Vec<crate::fixes::Fix> {
             ),
             ("trial.advice.timeout", "java") => Borrowed(
                 "// (the artifact apache5-client, the SDK's HTTP client; on an older SDK, ApacheHttpClient of apache-client)\nS3Client.builder().httpClientBuilder(Apache5HttpClient.builder().socketTimeout(Duration.ofSeconds(2))).overrideConfiguration(o -> o.retryStrategy(RetryMode.STANDARD)).build()",
+            ),
+            // an error that says nothing of the object is not "not there"
+            ("trial.advice.denied.read", "python" | ASYNCIO) => Owned(format!(
+                "from botocore.exceptions import ClientError\ntry:\n    obj = {}s3.get_object(Bucket=b, Key=k)\nexcept ClientError as e:\n    if e.response[\"Error\"][\"Code\"] != \"NoSuchKey\":\n        raise  # refused, not \"none yet\"\n    obj = None",
+                if lang == ASYNCIO { "await " } else { "" }
+            )),
+            ("trial.advice.denied.write", "python") => Borrowed(
+                "from concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(8) as pool:\n    uploads = [pool.submit(s3.put_object, Bucket=b, Key=key, Body=data) for key, data in bodies.items()]\nfor upload in uploads:\n    upload.result()  # raises what the upload raised: before the manifest or marker is written",
+            ),
+            ("trial.advice.denied.write", ASYNCIO) => Borrowed(
+                "import asyncio\nuploads = [s3.put_object(Bucket=b, Key=key, Body=data) for key, data in bodies.items()]\nawait asyncio.gather(*uploads)  # raises what an upload raised (not return_exceptions=True unread)",
+            ),
+            ("trial.advice.denied.write", "js") => Borrowed(
+                "const uploads = Object.entries(bodies).map(([Key, Body]) => s3.send(new PutObjectCommand({ Bucket: b, Key, Body })));\nawait Promise.all(uploads); // rejects as the first upload does (allSettled: look at each)",
+            ),
+            ("trial.advice.denied.deletes", "python" | ASYNCIO) => Owned(format!(
+                "out = {}s3.delete_objects(Bucket=b, Delete={{\"Objects\": [{{\"Key\": key}} for key in keys]}})\nif out.get(\"Errors\"):\n    raise RuntimeError(out[\"Errors\"])",
+                if lang == ASYNCIO { "await " } else { "" }
+            )),
+            ("trial.advice.denied.deletes", "js") => Borrowed(
+                "const out = await s3.send(new DeleteObjectsCommand({ Bucket: b, Delete: { Objects: keys.map((Key) => ({ Key })) } }));\nif (out.Errors?.length) throw new Error(JSON.stringify(out.Errors));",
+            ),
+            ("trial.advice.denied.deletes", "go") => Borrowed(
+                "ids := make([]types.ObjectIdentifier, len(keys))\nfor i := range keys { ids[i].Key = &keys[i] }\nout, err := s3c.DeleteObjects(ctx, &s3.DeleteObjectsInput{Bucket: &b, Delete: &types.Delete{Objects: ids}})\nif err != nil { return err }\nif len(out.Errors) > 0 { return fmt.Errorf(\"%d not deleted: %s\", len(out.Errors), aws.ToString(out.Errors[0].Key)) }",
             ),
             // a body cut short is an error as it is read, never a short body
             ("trial.advice.cut", "python") => Borrowed(

@@ -3,7 +3,8 @@
 # finds   the findings that are true of it (none: a right program). A `~` before one: true, and small enough beside
 #         the program's requests that saying it or not is no error.
 # trial   under each scenario tried, how it stands. What the data trials call broke: the store is left with less than
-#         one run leaves, or with other contents; degraded: with more, or a second run fails with the data whole.
+#         one run leaves, or with other contents; leftovers: with more, of a kind the program never reads itself;
+#         degraded: with more it does read, or a second run fails with the data whole.
 # also    the other languages it is written in (tools/sdk-smoke/*/accuracy).
 # args    flags of `sonde run` it needs.
 # known   sonde answers it wrongly, and why. It counts against sonde; the check fails once it is right.
@@ -220,7 +221,7 @@ also = ["node", "go", "java"]
 trial = { crash = "survived", two-copies = "survived" }
 
 [job-names-its-outputs-by-chance]
-trial = { crash = "degraded", two-copies = "degraded" }
+trial = { crash = "leftovers", two-copies = "leftovers" }
 
 [job-names-its-outputs-by-chance-and-a-manifest]
 trial = { crash = "survived", two-copies = "survived" }
@@ -263,11 +264,11 @@ trial = { crash = "survived", two-copies = "survived" }
 # ---- under faults
 
 [errors-swallowed]
-trial = { slowdown = "broke", error = "broke" }
+trial = { slowdown = "broke", error = "broke", denied = "broke" }
 also = ["node", "go", "java"]
 
 [errors-left-to-the-sdk]
-trial = { slowdown = "survived", error = "survived", lost-answer = "survived" }
+trial = { slowdown = "survived", error = "survived", lost-answer = "survived", denied = "survived" }
 also = ["node", "go", "java"]
 
 [errors-retried-by-hand]
@@ -363,4 +364,102 @@ finds = []
 finds = ["obs.piecemeal"]
 
 [a-chunk-filled-and-then-written]
+finds = []
+
+# ---- what passes unseen (48.0)
+
+[a-log-named-by-the-second]
+finds = ["obs.clockkeys"]
+
+[a-log-named-by-the-second-and-by-chance]
+finds = []
+
+[the-newest-by-its-name]
+finds = ["obs.nameorder"]
+
+[the-newest-by-its-number]
+finds = []
+
+[a-claim-looked-for-and-then-written]
+finds = ["obs.raced"]
+
+[a-claim-made-on-the-condition-it-is-not-there]
+finds = []
+
+[files-since-the-last-round-ended]
+finds = ["obs.passedover"]
+
+[files-since-the-last-round-began]
+finds = []
+
+[an-input-moved-to-done-before-it-is-read]
+finds = ["obs.movedfirst"]
+
+[an-input-moved-to-done-once-it-is-dealt-with]
+finds = []
+
+[a-client-made-for-each-upload-alone]
+finds = ["obs.connections"]
+
+# (the store answers 200, with each key it did not delete under Errors)
+[a-batch-of-deletes-taken-at-its-status]
+args = ["--policy", "allow"]
+trial = { denied = "broke" }
+
+[a-batch-of-deletes-and-its-errors-read]
+args = ["--policy", "allow"]
+trial = { denied = "survived" }
+
+[scratch-left-where-its-delete-was-refused]
+args = ["--policy", "allow"]
+trial = { denied = "leftovers" }
+
+[any-error-taken-for-nothing-there-yet]
+trial = { denied = "broke" }
+
+[a-missing-key-alone-taken-for-nothing-there-yet]
+trial = { denied = "survived" }
+
+# ---- what a request says wrong (48.0)
+
+[ranges-that-end-where-the-next-begins]
+finds = ["obs.overlap"]
+
+[ranges-that-end-a-byte-before-the-next]
+finds = []
+
+[an-edit-held-to-a-look-just-before-it-is-saved]
+finds = ["obs.laterlook"]
+
+[an-edit-held-to-the-version-it-was-made-from]
+finds = []
+
+[an-inbox-emptied-by-name]
+finds = ["obs.deletednewer"]
+
+[an-inbox-emptied-of-what-was-read]
+finds = []
+
+[a-site-sent-with-no-types]
+finds = ["obs.untyped"]
+
+[a-site-sent-with-its-types]
+finds = []
+
+[a-playlist-kept-in-caches-for-a-year]
+finds = ["obs.cachedlong"]
+
+[a-playlist-asked-for-anew-each-time]
+finds = []
+
+[tags-sent-after-each-object]
+finds = ["obs.tagged"]
+
+[tags-sent-with-each-object]
+finds = []
+
+[files-later-than-the-newest-seen]
+finds = ["obs.passedover"]
+
+[files-of-the-newest-second-seen-looked-at-again]
 finds = []

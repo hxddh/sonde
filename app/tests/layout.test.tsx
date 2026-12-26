@@ -139,7 +139,7 @@ for (const v of variants) {
     // (the machine's own look: scripts/ui-tests.sh says which; Linux's when it did not)
     const os = String(host.os ?? "") || "linux";
     const platform = os === "macos" || os === "windows" ? os : "linux";
-    const app: App = await open("../App.tsx", { platform, width: v.width, height: v.height, locale: v.lang ? "zh-CN" : "en-US", reducedMotion: true });
+    const app: App = await open("../App.tsx", { platform, width: v.width, height: v.height, locale: v.lang ? "zh-CN" : "en-US", reducedMotion: true, clock: {} });
     await app.setViewport(v.width, v.height);
     const found: string[] = [];
     const stops: Stops = {

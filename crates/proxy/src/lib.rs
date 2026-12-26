@@ -2403,6 +2403,37 @@ async fn handle(
             shared.log.push(record);
             return Ok(fault_error(status, &code, &msg, &name));
         }
+        Some((name, fault::Verdict::DeleteNone { code })) => {
+            if let Some(mut body) = body.take() {
+                while let Some(Ok(_)) = body.frame().await {}
+            }
+            let msg = format!("sonde answered in the store's place (scenario {name})");
+            let rare = record.rare();
+            let keys: Vec<String> = (rare.request_body.as_deref())
+                .map(reqlog::deleted_objects)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect();
+            let answer = fault::none_deleted(&keys, &code, &msg);
+            record.rare_mut().injected = Some(name.clone());
+            record.status = Some(200);
+            record.latency_ms = received.elapsed().as_secs_f64() * 1000.0;
+            record
+                .lists_mut()
+                .response_headers
+                .push(Header::new("x-sonde-fault", &name));
+            let mut scan = reqlog::AnswerScan::of("DeleteObjects");
+            scan.feed(answer.as_bytes());
+            scan.finish().mark(&mut record);
+            shared.log.push(record);
+            return Ok(Response::builder()
+                .status(200)
+                .header("content-type", "application/xml")
+                .header("x-sonde-fault", name)
+                .body(full(Bytes::from(answer)))
+                .expect("static response"));
+        }
         Some((name, fault::Verdict::Wait(d))) => {
             record.rare_mut().injected = Some(name);
             // a program that stops waiting closes its connection, and this

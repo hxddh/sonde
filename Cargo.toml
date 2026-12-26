@@ -23,7 +23,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "47.0.0"
+version = "48.0.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.97"
@@ -74,7 +74,7 @@ crc32fast = "1"
 crc32c = "0.6"
 crc64fast-nvme = "1"
 dirs = "7"
-parking_lot = "0.12"
+parking_lot = "0.13"
 tracing = "0.1"
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"
@@ -90,8 +90,8 @@ tempfile = "3"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 # Native Shell, pinned to one commit of longbridge/nsh (docs/dev/decisions.md D-207): its tag
-# v0.10.1 (b799cb0). The one place for the pin: CI reads nsh-core's (.github/actions/nsh).
-nsh-core = { git = "https://github.com/longbridge/nsh", rev = "b799cb02bf7b01ffec81b2d2df6b42fee56f9b74" }
+# v0.11.0 (02c8f4f). The one place for the pin: CI reads nsh-core's (.github/actions/nsh).
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "02c8f4fbae450c705340178e1ce34e49a44961c8" }
 
 [profile.release]
 lto = "thin"

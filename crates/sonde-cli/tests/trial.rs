@@ -606,6 +606,20 @@ async fn program(what: &str) -> i32 {
             }
             1
         }
+        // three outputs, each of its own input: a write that failed is said
+        // on the console and passed over, or stops the program
+        "passes-over" | "stops-at-it" => {
+            for n in 1..=3 {
+                let key = format!("{}/out/{n}", given());
+                if !ok(app.send_raw(put(&key, "rows")).await) {
+                    eprintln!("could not write {key}");
+                    if what == "stops-at-it" {
+                        return 1;
+                    }
+                }
+            }
+            0
+        }
         // starts a process of its own and waits for it, under a trial
         "spawns-under-trial" => {
             let _ = app.send_raw(put("a", "1")).await;
@@ -779,7 +793,7 @@ async fn a_program_that_retries_survives_every_scenario() {
     assert!(o.stderr.contains("each trial is a run: "), "{}", o.stderr);
     assert!(o.stderr.contains(&hint), "{}", o.stderr);
     // the verdicts, not the clean run's summary again: its head line alone
-    assert!(o.stderr.contains("  survived  slowdown"), "{}", o.stderr);
+    assert!(o.stderr.contains("  survived   slowdown"), "{}", o.stderr);
     for not in [
         "your program's own",
         "kind ",
@@ -945,7 +959,7 @@ async fn a_program_that_never_retries_and_writes_a_key_twice_did_not_survive() {
         "{}",
         c.stdout
     );
-    assert!(!c.stdout.contains("broke     slowdown"), "{}", c.stdout);
+    assert!(!c.stdout.contains("broke      slowdown"), "{}", c.stdout);
     assert!(c.stdout.contains("\nbroke under a trial\n"), "{}", c.stdout);
     assert!(
         c.stdout
@@ -1220,7 +1234,11 @@ async fn a_clean_run_that_fails_is_not_tried_and_a_scenario_that_meets_nothing_i
     assert!(!o.stderr.contains("did not break"), "{}", o.stderr);
     let c = b.run(None, &["check", run.to_str().unwrap()]).await;
     assert_eq!(c.code, Some(0), "{}", c.stdout);
-    assert!(c.stdout.contains("untested  fail-complete"), "{}", c.stdout);
+    assert!(
+        c.stdout.contains("untested   fail-complete"),
+        "{}",
+        c.stdout
+    );
     assert!(
         c.stdout.trim_end().ends_with("nothing was tried"),
         "{}",
@@ -1440,7 +1458,7 @@ async fn a_sonde_toml_that_says_what_sonde_does_not_know_is_an_error() {
         )
         .await;
     assert_eq!(o.code, Some(0), "{}", o.stderr);
-    assert!(o.stderr.contains("survived  flaky-puts"), "{}", o.stderr);
+    assert!(o.stderr.contains("survived   flaky-puts"), "{}", o.stderr);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2744,7 +2762,7 @@ async fn a_refusal_by_the_policy_under_a_trial_is_its_own_outcome() {
     assert_eq!(t["standing"], "refused", "{t:#}");
     // its keys carry the trial's name already: not told to add it
     assert_eq!(t["finding"]["advice"]["key"], "trial.advice.policy.placed");
-    assert!(o.stderr.contains("refused   slowdown"), "{}", o.stderr);
+    assert!(o.stderr.contains("refused    slowdown"), "{}", o.stderr);
     assert!(
         o.stderr
             .contains("refused by the recording policy (no-delete)"),
@@ -2753,7 +2771,7 @@ async fn a_refusal_by_the_policy_under_a_trial_is_its_own_outcome() {
     );
     let c = b.run(None, &["check", "run.sonde"]).await;
     assert_eq!(c.code, Some(0), "{}", c.stdout);
-    assert!(c.stdout.contains("refused   slowdown"), "{}", c.stdout);
+    assert!(c.stdout.contains("refused    slowdown"), "{}", c.stdout);
 }
 
 /// Broke, changed, tried again: every scenario runs again, what broke is a
@@ -2800,7 +2818,7 @@ async fn trying_again_reads_what_broke_fixed_and_says_it_survived_since() {
     // the verdicts say it: survived now, broke before
     for s in &broke {
         assert!(
-            again.stderr.contains(&format!("  survived  {s}")),
+            again.stderr.contains(&format!("  survived   {s}")),
             "{s}: {}",
             again.stderr
         );
@@ -3101,6 +3119,31 @@ async fn a_programs_data_after_a_crash_and_of_two_copies_is_held_against_its_cle
     assert_eq!(crash["standing"], "degraded", "{crash}");
     assert_eq!(crash["data"]["wrong"][0]["exit"], 3, "{crash}");
     assert!(o.stderr.contains("degraded under"), "{}", o.stderr);
+}
+
+/// A request refused for good (48.0): passed over, the program ends well
+/// without its data, and broke; a program that stops at it survived.
+#[tokio::test]
+async fn a_program_that_passes_over_a_refused_write_broke_and_one_that_stops_survived() {
+    let run = async |program: &'static str| {
+        let b = Bench::new().await;
+        let args = ["run", "--trial=denied", "-o", "r.sonde"];
+        let o = run_keyed(&b, program, "etl-{trial}", &args).await;
+        let t = trial(&trials(&b.path("r.sonde")), "denied").clone();
+        (o, t)
+    };
+    let ((over, t), (stops, s)) = tokio::join!(run("passes-over"), run("stops-at-it"));
+    assert_eq!(over.code, Some(1), "{}", over.stderr);
+    assert_eq!(t["standing"], "broke", "{t}");
+    let wrong = &t["data"]["wrong"][0];
+    assert_eq!(
+        (&wrong["missing"], &wrong["refused"]),
+        (&1.into(), &"PutObject".into()),
+        "{t}"
+    );
+    assert_eq!(stops.code, Some(0), "{}", stops.stderr);
+    assert_eq!(s["standing"], "survived", "{s}");
+    assert_eq!(s["data"]["stopped"], s["data"]["tried"], "{s}");
 }
 
 /// What the trials of the data wrote goes however they end: a clean run

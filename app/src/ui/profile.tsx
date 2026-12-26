@@ -22,7 +22,7 @@ import { isFolded, setFolded } from "./sizes";
 import { Icon } from "./icon";
 import { diagnosesOf, findingMarks, headOf, runMs, StatusMark } from "./runview";
 import { observationText, say } from "../phrases";
-import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, PublishOrder, hasPublishing, publishingLegend, publishingSaid, KeyOrigins, hasOrigins, originsLegend, originsSaid, ObjectLives, hasHistory, historyLegend, historySaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
+import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, PublishOrder, hasPublishing, publishingLegend, publishingSaid, KeyOrigins, hasOrigins, originsLegend, originsSaid, AfterFailures, aftermathLegend, aftermathSaid, hasAftermath, hasOver, overLegend, overSaid, WroteOver, ObjectLives, hasHistory, historyLegend, historySaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
 
 /** How far the board scrolls before it is away from its top, and how near the top it is back (points). */
 const AWAY = 48;
@@ -105,6 +105,7 @@ function Statuses(props: { signals: Signals; /** the answer chosen, and a press 
         fill={1}
         selected={chosen()}
         onSelect={props.onSelect ? (i) => props.onSelect!(i === null || i === chosen() || !all()[i] ? null : pickOf(all()[i])) : undefined}
+        drawn={[0, ...(injected() ? [3] : [])]}
         cell={(c) =>
           c.column === 0 ? (
             <StatusMark status={c.text === "—" ? null : Number(c.text)} code={c.cells[1] === (REASON[Number(c.text)] ?? t("statuses.unnamed")) ? null : c.cells[1]} />
@@ -178,6 +179,7 @@ export function GroupTable(props: { rows: GroupRow[]; title: string; currency: s
         selected={at()}
         onSelect={props.onSelect ? (i) => props.onSelect!(i === null ? null : (props.rows[i]?.name ?? null)) : undefined}
         // a share that failed: its dot in the failure's tone, the figure read as every other
+        drawn={hasErrors() ? [2] : []}
         cell={(c) =>
           hasErrors() && c.column === 2 && c.text !== "0%" && c.text !== "—" ? (
             <View class="flex-1 flex-row items-center justify-end gap-1">
@@ -554,6 +556,20 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       legend: () => publishingLegend(props.view.why!.publishing!),
       rows: () => ({ columns: ["does", "on", "place", "requests", "from_ms", "to_ms"], rows: [...props.view.why!.publishing!.steps.map((s) => [s.does, s.on, s.place ?? "", s.requests, s.spans[0].fromMs, s.spans[s.spans.length - 1].toMs]), ...props.view.why!.publishing!.gaps.map((g) => [`risk:${g.as}`, "", "", g.objects, g.fromMs, g.toMs])] }),
       body: () => <PublishOrder why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+    },
+    {
+      // the lines whose writes were replaced, and the lines whose writes took their place
+      id: "over",
+      group: "whole",
+      wide: true,
+      testID: "over-chart",
+      when: () => hasOver(props.view.why),
+      title: () => t("over.title"),
+      text: () => overSaid(props.view.why!.over!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("over.hint"),
+      legend: () => overLegend(props.view.why!.over!),
+      rows: () => ({ columns: ["first", "then", "on", "was", "writes", "at_once", "key"], rows: props.view.why!.over!.groups.map((g) => [g.first ?? "", g.then ?? "", g.on, g.was, g.writes, g.atOnce ?? 0, g.key]) }),
+      body: () => <WroteOver why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
     },
     {
       // a few objects: each version from its write to the next, and the reads that saw it
@@ -947,6 +963,20 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       legend: () => failureLegend(zs()),
       rows: () => ({ columns: ["ms", "client", "server", "throttled", "transport", "injected", "retries"], rows: zs().errors.series.map((_, i) => [slotMs(zs(), i), zs().errors.client[i] ?? 0, zs().errors.server[i] ?? 0, zs().errors.throttled[i] ?? 0, zs().errors.transport[i] ?? 0, zs().errors.injected[i] ?? 0, zs().errors.retries[i] ?? 0]) }),
       body: () => <ErrorsOverTime signals={zs()} range={zr()} focus={focus} onFailures={props.onFailures ? (ms) => props.onFailures!(ms) : undefined} />,
+    },
+    {
+      // each failure, and what came of it: answered on another try, the program ended, or it went on regardless
+      id: "aftermath",
+      group: "errors",
+      wide: true,
+      testID: "aftermath-chart",
+      when: () => hasAftermath(props.view.why),
+      title: () => t("aftermath.title"),
+      text: () => aftermathSaid(props.view.why!.aftermath!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("aftermath.hint"),
+      legend: () => aftermathLegend(props.view.why!.aftermath!),
+      rows: () => ({ columns: ["kind", "failed", "place", "became", "calls", "attempts", "injected", "first"], rows: props.view.why!.aftermath!.groups.map((g) => [g.kind, g.failed, g.place ?? "", g.became, g.calls, g.attempts, g.injected ?? 0, g.first]) }),
+      body: () => <AfterFailures why={props.view.why!} onRequest={props.onRequest} />,
     },
     {
       // each call that was sent again, first failure to last answer, and what each line lost to it

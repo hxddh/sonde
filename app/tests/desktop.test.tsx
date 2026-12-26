@@ -1,7 +1,7 @@
 // The desktop form, headless (`platform: "macos"`, a window-sized viewport).
 
 import { expect, test } from "nsh/test";
-import { openDemo, openExample, desktop, goneOrBusy, place, open, slow } from "./helpers";
+import { openDemo, openExample, desktop, live, goneOrBusy, place, open, slow } from "./helpers";
 import type { Signals } from "../src/types";
 // the commands program.rs's scrub_command is held to, as the app shows them
 import scrubCorpus from "../../tests/scrub-corpus.json";
@@ -9,7 +9,7 @@ import enWords from "../locales/en.json";
 import zhWords from "../locales/zh.json";
 
 test("a first launch welcomes; its demo runs, opens on its diagnosis's fix in the inspector, and the fix applied says what it saved", async () => {
-  const app = await open("../App.tsx", desktop);
+  const app = await open("../App.tsx", live);
   expect(app.shows("id:welcome")).toBe(true);
   // (on Windows the real cursor moves on a focus change and can cancel a simulated press: pressed again only while
   // the welcome is still there and its button is not at work)

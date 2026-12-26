@@ -29,11 +29,11 @@ trial = { crash = "unclear", two-copies = "unclear" }
 # the data is whole, and its log of loads has one more
 [dlt-replace]
 finds = []
-trial = { crash = "degraded", two-copies = "degraded" }
+trial = { crash = "leftovers", two-copies = "leftovers" }
 
 [dlt-append]
 finds = []
-trial = { crash = "degraded", two-copies = "degraded" }
+trial = { crash = "leftovers", two-copies = "leftovers" }
 
 [duckdb-one-file]
 finds = []
@@ -44,10 +44,10 @@ trial = { crash = "survived", two-copies = "survived" }
 finds = []
 trial = { crash = "survived", two-copies = "survived" }
 
-# each file named by a UUID: run again, there twice
+# each file named by a UUID: run again, there twice (the job itself never reads them: what does is not sonde's to see)
 [duckdb-partitions-appended]
 finds = []
-trial = { crash = "degraded", two-copies = "degraded" }
+trial = { crash = "leftovers", two-copies = "leftovers" }
 
 [polars-one-file]
 finds = []

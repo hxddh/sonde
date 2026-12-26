@@ -53,6 +53,9 @@ pub(crate) const KNOWN: &[&str] = &[
 /// speaks for no other library: a tenth that do are enough (Arrow's are sent
 /// from threads of its own, and a busy machine looks at fewer of them), as
 /// the finding's line is said of the same ones.
+/// Of those, a look between two calls of the line names the line and no library: a
+/// tenth that name one are enough again (48.0: one look in nine, and Arrow's own
+/// change went unsaid in one run of twenty).
 pub fn library<'a>(rs: &[&'a Record]) -> Option<&'a str> {
     let mut n: Vec<(&str, usize)> = Vec::new();
     for p in rs.iter().filter_map(|r| sonde_proxy::callers::package(r)) {
@@ -61,10 +64,13 @@ pub fn library<'a>(rs: &[&'a Record]) -> Option<&'a str> {
             None => n.push((p, 1)),
         }
     }
+    let looked = (rs.iter().filter(|r| sonde_proxy::callers::looked(r))).count();
     let named: usize = n.iter().map(|e| e.1).sum();
     n.into_iter()
         .max_by_key(|e| e.1)
-        .filter(|(p, k)| k * 2 >= named && k * 10 >= rs.len().max(1) && !SDKS.contains(p))
+        .filter(|(p, k)| {
+            k * 2 >= named && k * 10 >= looked && looked * 10 >= rs.len() && !SDKS.contains(p)
+        })
         .map(|(p, _)| p)
 }
 
@@ -92,7 +98,7 @@ pub fn fix_for(key: &str, library: &str, at: &str) -> Option<Fix> {
             "# one file for the frames at hand, not one each\nimport polars as pl\npl.concat(frames).write_parquet(\"{at}/all.parquet\")"
         ),
         ("obs.small" | "obs.hot.many", "zarr") => "# larger chunks: an object each, sized to what one read asks for\nimport zarr\na = zarr.create_array(store, shape=shape, chunks=(1000, 1000), dtype=\"f4\")\n# or read a block once and index it in memory\nblock = a[start:stop]".into(),
-        ("obs.small.parts", "pandas" | "pyarrow" | "pyiceberg") => "# one PUT for a small file: the upload in parts starts only once it is large\nimport pyarrow.fs as fs\ns3 = fs.S3FileSystem(allow_delayed_open=True)\npq.write_table(table, \"bucket/key.parquet\", filesystem=s3)  # pandas: df.to_parquet(…, filesystem=s3)".into(),
+        ("obs.small.parts", "pandas" | "pyarrow" | "pyiceberg") => "# one PUT for a small file: the upload in parts starts only once it is large\nimport pyarrow.fs as fs\ns3 = fs.S3FileSystem(allow_delayed_open=True)\npq.write_table(table, \"bucket/key.parquet\", filesystem=s3)  # pandas: df.to_parquet(..., filesystem=s3)".into(),
         ("obs.listed", "pyarrow") => "# find the dataset's files once, and filter that one\nimport pyarrow.dataset as ds\ndataset = ds.dataset(path, filesystem=s3, format=\"parquet\", partitioning=\"hive\")  # before the loop\nfor day in days:\n    dataset.to_table(filter=ds.field(\"day\") == day)".into(),
         ("obs.serial.reads", "polars") => format!(
             "# one scan of the folder: its files are read at once, not one after another\nimport polars as pl\ndf = pl.scan_parquet(\"{at}/*.parquet\").collect()"
@@ -111,4 +117,45 @@ pub fn fix_for(key: &str, library: &str, at: &str) -> Option<Fix> {
         code: code.into(),
         setting: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Forty requests of threads of a library's own: `looks` name the
+    /// program's line, the first `named` of them the library too.
+    fn sent(looks: usize, named: usize) -> Vec<Record> {
+        let by = sonde_proxy::callers::LOOKED;
+        (0..40)
+            .map(|i| {
+                let mut r = Record {
+                    id: i as u64 + 1,
+                    kind: "ListObjectsV2".into(),
+                    ..Default::default()
+                };
+                if i < looks {
+                    let said = match i < named {
+                        true => format!("{by} pyarrow"),
+                        false => by.to_string(),
+                    };
+                    let h = reqlog::Header::new(sonde_proxy::callers::CALLER_BY_HEADER, said);
+                    r.lists_mut().request_headers.push(h);
+                }
+                r
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_looks_that_name_the_line_say_whose_call_it_is() {
+        let of = |looks, named| {
+            let rs = sent(looks, named);
+            library(&rs.iter().collect::<Vec<_>>()).map(String::from)
+        };
+        assert_eq!(of(20, 12).as_deref(), Some("pyarrow"));
+        assert_eq!(of(9, 1).as_deref(), Some("pyarrow"));
+        // too few looks, or too few of them inside it
+        assert_eq!((of(3, 3), of(20, 1), of(9, 0)), (None, None, None));
+    }
 }

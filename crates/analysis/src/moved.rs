@@ -42,7 +42,9 @@ pub(crate) mod said {
     pub const PAGE: u16 = 1 << 7;
     /// A copy that takes none of what its source has.
     pub const REPLACE: u16 = 1 << 8;
-    pub(super) const WORDS: [&str; 9] = [
+    /// To be kept by a cache for a week or longer, unasked.
+    pub const LONG: u16 = 1 << 9;
+    pub(super) const WORDS: [&str; 10] = [
         "type",
         "encoding",
         "disposition",
@@ -52,6 +54,7 @@ pub(crate) mod said {
         "own",
         "page",
         "replace",
+        "long",
     ];
 }
 
@@ -102,7 +105,7 @@ pub(crate) fn said_by(name: &str, value: &str) -> u16 {
     } else if is("content-language") {
         said::LANGUAGE
     } else if is("cache-control") {
-        said::CACHE
+        said::CACHE | if kept_long(value) { said::LONG } else { 0 }
     } else if is("x-amz-metadata-directive") {
         u16::from(value.trim().eq_ignore_ascii_case("replace")) * said::REPLACE
     } else if is_meta(name) {
@@ -112,6 +115,21 @@ pub(crate) fn said_by(name: &str, value: &str) -> u16 {
     } else {
         0
     }
+}
+
+/// Whether a `Cache-Control` tells a shared or a browser's cache to keep the
+/// object for a week or longer without asking.
+fn kept_long(value: &str) -> bool {
+    let said = value.to_ascii_lowercase();
+    let mut long = false;
+    for d in said.split(',').map(str::trim) {
+        if matches!(d, "no-cache" | "no-store") {
+            return false;
+        }
+        let age = d.strip_prefix("max-age=").and_then(|n| n.parse().ok());
+        long |= d == "immutable" || age.is_some_and(|n: u64| n >= 7 * 86_400);
+    }
+    long
 }
 
 /// Whether `name` is the program's own metadata of an object.

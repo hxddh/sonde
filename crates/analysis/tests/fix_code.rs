@@ -382,6 +382,19 @@ fn every_setting_is_lines_of_properties_or_a_command() {
 
 // ---- with the language's parser
 
+/// A fix is pasted into a file its compiler may read in the system's own
+/// encoding (Windows' javac, Python before 3.15): plain letters alone.
+#[test]
+fn a_fix_is_ascii() {
+    let sdks = ["python", "python-asyncio", "js", "go", "java", "rust"];
+    let odd: Vec<String> = of(&sdks)
+        .into_iter()
+        .filter(|s| !s.fix.code.is_ascii())
+        .map(|s| format!("{}: {}", s.id, s.fix.code))
+        .collect();
+    assert!(odd.is_empty(), "{}", odd.join("\n"));
+}
+
 #[test]
 fn every_python_fix_parses() {
     if !have("python3", "--version") {
@@ -536,11 +549,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
+	"math/rand"
+	"mime"
 	"net/http"
 	"net/url"
+	"path"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -560,6 +579,12 @@ var (
 	_ = bufio.NewScanner
 	_ = bytes.NewReader
 	_ = context.Background
+	_ = errors.As
+	_ = rand.Uint32
+	_ = mime.TypeByExtension
+	_ = path.Ext
+	_ = regexp.MustCompile
+	_ = strconv.Atoi
 	_ = fmt.Sprintf
 	_ = crc32.ChecksumIEEE
 	_ = sha256.Sum256
@@ -585,6 +610,8 @@ var (
 	s3c                                           *s3.Client
 	cfg                                           aws.Config
 	b, k, key, prefix, name, uploadID, batchID    string
+	out, done                                     string
+	body                                          []byte
 	keys, prefixes                                []string
 	bodies, files                                 map[string][]byte
 	rounds                                        [][]string
@@ -623,10 +650,13 @@ fn every_go_fix_parses() {
 
 const JAVA_IMPORTS: &str = r#"
 import java.io.*;
+import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Function;
 import java.util.stream.*;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
@@ -646,7 +676,8 @@ import software.amazon.awssdk.transfer.s3.S3TransferManager;
 const JAVA_NAMES: &str = r#"
     S3Client s3;
     S3AsyncClient s3Async;
-    String b, k, key, prefix, p, name, uploadId, batchId;
+    String b, k, key, prefix, p, name, uploadId, batchId, out, done;
+    byte[] body;
     long deadline;
     List<String> keys, prefixes;
     Map<String, byte[]> bodies;
@@ -896,6 +927,7 @@ import pLimit from "p-limit";
 
 // what a fix names and does not declare: the program's own
 declare const s3: S3Client;
+declare const out: string, done: string, body: Uint8Array;
 declare const b: string, k: string, key: string, p: string, prefix: string, name: string;
 declare const batchId: string, uploadId: string, start: number, end: number, deadline: number;
 declare const keys: string[], prefixes: string[], batch: unknown[], files: unknown;
@@ -971,7 +1003,7 @@ const RUST_AWS_USES: &str = r#"
 "#;
 
 /// What a fix for the AWS SDK for Rust names and does not declare.
-const RUST_AWS_NAMES: &str = "s3: &Client, b: &str, k: &str, key: &str, p: &str, prefix: &str, name: &str, upload_id: &str, batch_id: &str, keys: Vec<String>, prefixes: Vec<String>, bodies: &HashMap<String, Bytes>, rounds: Vec<Vec<String>>, written: Vec<HashMap<String, Bytes>>, chunks: Vec<Bytes>, batch: Vec<String>, start: u64, end: u64, deadline: u64";
+const RUST_AWS_NAMES: &str = "s3: &Client, b: &str, k: &str, key: &str, p: &str, prefix: &str, name: &str, out: &str, done: &str, body: Bytes, upload_id: &str, batch_id: &str, keys: Vec<String>, prefixes: Vec<String>, bodies: &HashMap<String, Bytes>, rounds: Vec<Vec<String>>, written: Vec<HashMap<String, Bytes>>, chunks: Vec<Bytes>, batch: Vec<String>, start: u64, end: u64, deadline: u64";
 
 const RUST_STORE_USES: &str = r#"
     use super::*;
@@ -1089,7 +1121,7 @@ for name, code in fixes:
     SENT = []
     scope = {
         "boto3": boto3, "s3": client("s3"), "b": "demo", "k": "k", "key": "k", "p": "p/", "prefix": "p/",
-        "name": "n", "keys": ["a", "b"], "prefixes": ["p/", "q/"], "batch": [{"a": 1}], "batch_id": "1",
+        "name": "n", "out": "out", "done": "done", "body": b"x", "keys": ["a", "b"], "prefixes": ["p/", "q/"], "batch": [{"a": 1}], "batch_id": "1",
         "bodies": {"a": b"x", "b": b"y"}, "chunks": [b"1", b"2", b"3"], "upload_id": "u", "files": [("f", tmp.name)],
         "rounds": [["a", "b"], ["a", "b"]], "written": [{"a": tmp.name, "b": tmp.name}] if "transfer" in name else [{"a": b"x"}, {"a": b"y"}],
         "paths": {"a": tmp.name, "b": tmp.name}, "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9, "deadline": 5, "uri": "s3://demo/t",
@@ -1265,18 +1297,21 @@ class S3:
     async def get_object(self, Bucket, Key, Range=None, IfMatch=None):
         await self.asked("GET", Key)
         data = self.objects.get(Key, b'{"a": 1}\n{"a": 2}\n')
+        if Range:
+            first, last = Range.removeprefix("bytes=").split("-")
+            data = data[int(first):int(last) + 1] if first and last else data
         return {"Body": Body(data), "ETag": '"e"', "ContentLength": len(data)}
     async def head_object(self, Bucket, Key):
         await self.asked("HEAD", Key)
-        return {"ETag": '"e"', "ContentLength": 9}
-    async def put_object(self, Bucket, Key, Body, IfMatch=None, StorageClass=None):
+        return {"ETag": '"e"', "ContentLength": len(self.objects.get(Key, b'{"a": 1}\n{"a": 2}\n'))}
+    async def put_object(self, Bucket, Key, Body, IfMatch=None, StorageClass=None, IfNoneMatch=None, CacheControl=None, ContentType=None, Tagging=None):
         assert Key not in self.writing, f"{Key} written twice at once"
         self.writing.add(Key)
         await self.asked("PUT", Key)
         self.writing.discard(Key)
         self.objects[Key] = Body
     async def copy_object(self, CopySource, Bucket, Key, **_): await self.asked("COPY", Key)
-    async def delete_object(self, Bucket, Key): await self.asked("DELETE", Key)
+    async def delete_object(self, Bucket, Key, IfMatch=None): await self.asked("DELETE", Key)
     async def delete_objects(self, Bucket, Delete):
         await self.asked("DELETES", None)
         return {}
@@ -1317,7 +1352,7 @@ async def run(name, code):
     keys = [f"k{i}" for i in range(20)]
     scope = {
         "s3": s3, "b": "demo", "k": "k", "key": "to", "p": "p/", "prefix": "p/", "keys": keys, "prefixes": keys,
-        "batch": [{"a": 1}], "batch_id": "1", "bodies": {k: b"x" for k in keys}, "rounds": [keys, keys, keys],
+        "out": "out", "done": "done", "body": b"x", "batch": [{"a": 1}], "batch_id": "1", "bodies": {k: b"x" for k in keys}, "rounds": [keys, keys, keys],
         "written": [{k: str(i).encode() for k in keys} for i in range(3)], "chunks": [str(n).encode() for n in range(12)],
         "upload_id": "u", "files": [("f", tmp.name)], "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9,
         "deadline": 5, "work": work,

@@ -455,6 +455,17 @@
             "obs.mixedread",
             "obs.siblings",
             "obs.firstpage",
+            "obs.clockkeys",
+            "obs.nameorder",
+            "obs.raced",
+            "obs.passedover",
+            "obs.movedfirst",
+            "obs.overlap",
+            "obs.laterlook",
+            "obs.deletednewer",
+            "obs.untyped",
+            "obs.cachedlong",
+            "obs.tagged",
             "obs.latekeys",
             "obs.leftover",
             "obs.metalost",
@@ -880,13 +891,14 @@
           "type": "string",
           "enum": [
             "survived",
+            "leftovers",
             "degraded",
             "broke",
             "untested",
             "unclear",
             "refused"
           ],
-          "description": "`refused`: the recording policy refused what the program did under the scenario (and not in its clean run): not judged, never `broke`."
+          "description": "`leftovers` (48.0): its clean run's data, and beside it more objects of a kind it never reads whole. `refused`: the recording policy refused what the program did under the scenario (and not in its clean run): not judged, never `broke`."
         },
         "exit": {
           "type": "integer",
@@ -1066,15 +1078,19 @@
         },
         "data": {
           "type": "object",
-          "description": "A trial of the data's figures (`crash`, `two-copies`; 42.0): what the store was left with, held against what clean runs leave from the same start. `faults` and the retries are then 0.",
+          "description": "A trial of the data's figures (`denied`, 48.0; `crash`, `two-copies`; 42.0): what the store was left with, held against what clean runs leave from the same start. `faults` and the retries are then 0.",
           "properties": {
             "tried": {
               "type": "integer",
-              "description": "Writes the program was killed after, one a try (`two-copies`: how many times two ran at once)."
+              "description": "Writes the program was killed after, one a try (`two-copies`: how many times two ran at once; `denied`: kinds of request refused, one a try)."
+            },
+            "stopped": {
+              "type": "integer",
+              "description": "`denied` alone (48.0): of `tried`, those the program stopped at with an error, as it should."
             },
             "writes": {
               "type": "integer",
-              "description": "Writes its clean run made: `tried` of them were tried."
+              "description": "Writes its clean run made: `tried` of them were tried (`denied`: kinds of request it sent)."
             },
             "objects": {
               "type": "integer",
@@ -1117,6 +1133,10 @@
                     "type": "integer",
                     "description": "Which of the clean run's writes that is, from 1."
                   },
+                  "refused": {
+                    "type": "string",
+                    "description": "The kind of request it was refused (`denied`; 48.0): `after` is the request."
+                  },
                   "missing": {
                     "type": "integer",
                     "description": "Objects a clean run leaves that are not there."
@@ -1128,6 +1148,14 @@
                   "extra": {
                     "type": "integer",
                     "description": "Objects more than a clean run leaves."
+                  },
+                  "read": {
+                    "type": "boolean",
+                    "description": "Present (true) when they are of a kind its clean run reads whole: data to it, not leftovers (48.0)."
+                  },
+                  "claimed": {
+                    "type": "string",
+                    "description": "What it then wrote under the name of what a refused delete left there, a receipt or a mark: it took it for deleted (`denied`; 48.0)."
                   },
                   "key": {
                     "type": "string",
@@ -1196,6 +1224,7 @@
                 "type": "string",
                 "enum": [
                   "survived",
+                  "leftovers",
                   "degraded",
                   "broke",
                   "untested",
@@ -3683,6 +3712,12 @@
         "origins": {
           "$ref": "#/$defs/origins"
         },
+        "aftermath": {
+          "$ref": "#/$defs/aftermath"
+        },
+        "over": {
+          "$ref": "#/$defs/over"
+        },
         "history": {
           "$ref": "#/$defs/history"
         }
@@ -4668,6 +4703,187 @@
       "required": [
         "steps",
         "gaps",
+        "basis",
+        "text"
+      ]
+    },
+    "aftermath": {
+      "type": "object",
+      "description": "What became of each call that failed (48.0): a call is all its attempts. A key that is not there (a 404 to a read) is no failure. Absent when nothing failed.",
+      "properties": {
+        "calls": {
+          "type": "integer",
+          "description": "The calls that failed."
+        },
+        "groups": {
+          "type": "array",
+          "description": "By kind, answer, line and what came of them; those never answered first; 10 at most.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "failed": {
+                "type": "string",
+                "description": "How the first attempt failed: `503 SlowDown`, `500`, `no answer`."
+              },
+              "place": {
+                "type": "string",
+                "description": "The line that sent them. Absent when not known."
+              },
+              "became": {
+                "type": "string",
+                "enum": [
+                  "wentOn",
+                  "stopped",
+                  "unknown",
+                  "again",
+                  "told"
+                ],
+                "description": "`again`: sent or asked for again, and answered; `told`: the answer to a condition (`If-Match`…), or a bucket there already; the rest were never answered, and the program ended with exit code 0 (`wentOn`), with another (`stopped`), or it is not known how (`unknown`)."
+              },
+              "calls": {
+                "type": "integer"
+              },
+              "attempts": {
+                "type": "integer",
+                "description": "The attempts of them that failed."
+              },
+              "injected": {
+                "type": "integer",
+                "description": "Those a trial made to fail. Absent when none."
+              },
+              "first": {
+                "type": "integer",
+                "description": "The id of the first of them: its last attempt."
+              }
+            },
+            "required": [
+              "kind",
+              "failed",
+              "became",
+              "calls",
+              "attempts",
+              "first"
+            ]
+          }
+        },
+        "more": {
+          "type": "integer",
+          "description": "The calls of the groups past those. Absent when none."
+        },
+        "exitCode": {
+          "type": "integer",
+          "description": "The program's. Absent when not known."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "calls",
+        "groups",
+        "basis",
+        "text"
+      ]
+    },
+    "over": {
+      "type": "object",
+      "description": "Which of the run's writes took the place of another of them (48.0). Absent where none did, and of a run with no times.",
+      "properties": {
+        "writes": {
+          "type": "integer",
+          "description": "The writes whose place another took."
+        },
+        "unread": {
+          "type": "integer",
+          "description": "Of them, those whose contents were other than what replaced them, and never read by the run before."
+        },
+        "keys": {
+          "type": "integer",
+          "description": "The keys written so."
+        },
+        "groups": {
+          "type": "array",
+          "description": "By the line that wrote first, the line that wrote over it, the folder and what was of it; those never read first; 12 at most.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "first": {
+                "type": "string",
+                "description": "The line whose writes were replaced. Absent when not known."
+              },
+              "then": {
+                "type": "string",
+                "description": "The line whose writes took their place. Absent when not known."
+              },
+              "on": {
+                "type": "string",
+                "description": "Their folder, its numbers as `{n}`."
+              },
+              "key": {
+                "type": "string",
+                "description": "The first of the keys, `bucket/key`."
+              },
+              "was": {
+                "type": "string",
+                "enum": [
+                  "unread",
+                  "read",
+                  "same"
+                ],
+                "description": "`unread`: other contents took its place, and the run never read it; `read`: read before; `same`: the same contents, or none said to tell by."
+              },
+              "writes": {
+                "type": "integer"
+              },
+              "atOnce": {
+                "type": "integer",
+                "description": "Those whose second was sent before the first was answered. Absent when none."
+              }
+            },
+            "required": [
+              "on",
+              "key",
+              "was",
+              "writes"
+            ]
+          }
+        },
+        "more": {
+          "type": "integer",
+          "description": "The writes of the groups past those. Absent when none."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "writes",
+        "unread",
+        "keys",
+        "groups",
         "basis",
         "text"
       ]

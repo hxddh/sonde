@@ -3,14 +3,14 @@
 import { computed, signal, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Bar, Plot, PlotAxis, PlotLabel, Sankey } from "nsh/base/plot";
-import { bytes, count, duration, percent } from "../../format";
+import { bytes, count, duration, middle, percent } from "../../format";
 import { t } from "../../i18n";
 import { say } from "../../phrases";
 import type { DataUsed, Became, OrderNeeded, Why } from "../../types";
 import { SimpleTable, textual } from "../kit";
 import { type Picked, picksPlace } from "./picked";
 import { PrefixNote, prefixNames } from "./where";
-import { AXIS_LABEL, axisName, BARS, ChartNote, ChartTip, CROSS_BAND, FLOWS, GUTTER, GUTTER_BOTH, GUTTER_CHARS, INACTIVE, LABEL, layerTones, type LegendItem, MOTION, pressedRow, ROW_FIGURE, rowsHeight, TIP, tipValue } from "./system";
+import { AXIS_LABEL, axisName, BARS, ChartTip, CROSS_BAND, FLOWS, GUTTER, GUTTER_BOTH, GUTTER_CHARS, INACTIVE, LABEL, layerTones, type LegendItem, MOTION, pressedRow, ROW_FIGURE, rowsHeight, TIP, tipValue } from "./system";
 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -65,6 +65,9 @@ export function dataGraph(d: DataUsed): { nodes: Node[]; links: Flow[] } {
   return { nodes, links };
 }
 
+/** A line of the program as it stands over the ribbons: its file and number ("etl.py:41"), without its function. */
+const lineName = (place: string) => middle(place.split(" ")[0].split("/").pop()!, 18);
+
 /** The bytes read and the bytes written, each a bar by what became of them; under them their way, from the folder read
  * through the line of the program to the folder written, each ribbon in the tone of what became of it. */
 export function DataFlow(props: { why: Why; picked: Picked | null; onPick: (p: Picked | null) => void }) {
@@ -86,9 +89,6 @@ export function DataFlow(props: { why: Why; picked: Picked | null; onPick: (p: P
     const sum = (end: "source" | "target") => graph().links.reduce((n, l) => (l[end] === i ? n + l.value : n), 0);
     return Math.max(sum("source"), sum("target"));
   };
-  // the lines by number, as the flows' middle column: a name there would stand over the ribbons
-  const ranked = computed(() => graph().nodes.map((n, i) => ({ n, i })).filter((x) => x.n.stage === 1).sort((a, b) => through(b.i) - through(a.i)));
-  const rank = (i: number) => ranked().findIndex((x) => x.i === i) + 1;
   // folders by what tells them apart; what they share is said once under the chart
   const folders = computed(() => [...new Set(d().ways.flatMap((w) => (w.folder ? [w.folder] : [])))].map((prefix) => ({ prefix })));
   const named = computed(() => prefixNames(folders(), GUTTER_CHARS - 9));
@@ -163,12 +163,11 @@ export function DataFlow(props: { why: Why; picked: Picked | null; onPick: (p: P
               nodeClass={(n: Node) => (n.own ? "fill-muted-foreground/45" : lit(n) ? "fill-bar" : "fill-bar/40")}
               linkBackgroundClass={(l) => `bg-linear-to-r ${FROM[(l as Flow).use]}`}
               hoverDim={1 - INACTIVE}
-              nodeLabel={(n: Node, i) => (n.stage === 1 ? `${rank(i)}` : `${axisName(n.folder ? named().name(n.folder) : n.name)} · ${bytes(through(i))}`)}
+              nodeLabel={(n: Node, i) => (n.stage === 1 ? lineName(n.name) : `${axisName(n.folder ? named().name(n.folder) : n.name)} · ${bytes(through(i))}`)}
               nodeLabelClass={LABEL.node}
             />
           </Plot>
         </BaseButton>
-        <ChartNote gutter testID="data-lines">{t("data.lines", { list: ranked().map((x, k) => `${k + 1}: ${x.n.name} ${bytes(through(x.i))}`).join(" · ") })}</ChartNote>
         <PrefixNote prefixes={folders()} common={named().common} gutter />
       </View>
     </If>

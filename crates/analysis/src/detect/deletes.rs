@@ -9,6 +9,11 @@ pub(super) fn deletes(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     // one (a commit's renames and markers' deletes are their own findings)
     let (_, deletes) = ctx.renamed();
     let renamed: std::collections::HashSet<u64> = deletes.iter().copied().collect();
+    // (an input taken away once its own output is there, each in its turn:
+    // left for a batch at the end, a stop before it would do them all again)
+    if in_turn(records) {
+        return;
+    }
     let mut by_bucket: HashMap<&str, Vec<u64>> = HashMap::new();
     let mut under: Option<String> = None;
     for r in records
@@ -63,4 +68,51 @@ pub(super) fn deletes(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
             .across(by_bucket.keys().copied()),
         );
     }
+}
+
+/// Whether the objects deleted one request each are inputs, each read and
+/// then something written before its own delete: as many writes between the
+/// first delete and the last as there are deletes, near enough.
+fn in_turn(records: &[Record]) -> bool {
+    let mut read: HashMap<(&str, &str), i64> = HashMap::new();
+    let mut wrote: Vec<i64> = Vec::new();
+    let mut gone: Vec<(i64, (&str, &str))> = Vec::new();
+    for r in records.iter().filter(|r| !r.is_error()) {
+        let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
+            continue;
+        };
+        match r.kind.as_str() {
+            "DeleteObject" => gone.push((crate::profile::start_us(r), (b, k))),
+            "GetObject" => {}
+            _ if crate::publish::writes_object(r) => wrote.push(crate::profile::end_us(r)),
+            _ => {}
+        }
+    }
+    let keys: HashSet<(&str, &str)> = gone.iter().map(|(_, at)| *at).collect();
+    for r in records
+        .iter()
+        .filter(|r| r.kind == "GetObject" && !r.is_error())
+    {
+        if let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref())
+            && keys.contains(&(b, k))
+        {
+            read.insert((b, k), crate::profile::end_us(r));
+        }
+    }
+    wrote.sort_unstable();
+    // a write between the read of it and its delete, and one for each
+    let own = gone.iter().filter(|(at, key)| {
+        read.get(key).is_some_and(|from| {
+            let after = wrote.partition_point(|w| w <= from);
+            wrote.get(after).is_some_and(|w| w <= at)
+        })
+    });
+    let (Some(first), Some(last)) = (
+        gone.iter().map(|(at, _)| *at).min(),
+        gone.iter().map(|(at, _)| *at).max(),
+    ) else {
+        return false;
+    };
+    let between = wrote.partition_point(|w| *w <= last) - wrote.partition_point(|w| *w < first);
+    own.count() * 10 >= gone.len() * 9 && between * 10 >= gone.len() * 8
 }

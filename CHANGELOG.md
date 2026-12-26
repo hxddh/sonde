@@ -2,6 +2,73 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [48.0.0] - 2026-12-26
+
+A failure that is passed over is seen too.
+
+### Added
+
+- **A trial of a request refused for good** (`denied`): one request of each kind is answered 403 however often it is sent (a batch
+  of deletes: 200 with `Errors`). A program that stops with an error is right; one that goes on and ends well is held to its
+  clean run's data.
+- **Eleven findings**, each with its fix. What passes unseen: one name by the second for several contents (`obs.clockkeys`); the
+  last by name taken for the highest number (`obs.nameorder`); a key two looked for and both wrote (`obs.raced`); objects a round
+  passed over (`obs.passedover`); inputs moved to done before they are read (`obs.movedfirst`). What a request says wrong: ranges
+  that share a byte (`obs.overlap`); a write held to an ETag looked up after its read (`obs.laterlook`); a newer object deleted by
+  its name (`obs.deletednewer`); a web site with no content types (`obs.untyped`); an object rewritten again and again that caches
+  are told to keep for long (`obs.cachedlong`); tags sent apart from the object (`obs.tagged`).
+- `obs.connections` is also said of the one line that makes a client for each request, where the rest of the program keeps its own.
+- **Two charts**: what became of each failure (answered when sent again, given up, passed over), and what wrote over what (*Time*
+  and the shared page). Where the bytes went names lines of code; an object's history says who wrote over it.
+- The demo store keeps object tags.
+- Accuracy on twenty more programs sonde had never seen ([figures](docs/accuracy.md#programs-it-had-never-seen)): **2 of 13 mistakes
+  found**, 4 of 7 right programs left alone, as they came out the first time: short of what this release aimed at (half, and
+  three in four). Seven of the missed are found since.
+- For readers of the JSON: `why.aftermath`, `why.over`; a trial's `exit` and `cleanExit`, and its `standing` `leftovers`; new
+  values of a finding's `kind` (the eleven above) and of a scenario's name (`denied`).
+
+### Changed
+
+- **`--trial` alone runs `denied` too** of a program that writes, and one that passes over a refused request `broke`: a job that
+  passed with 47.0 may fail. `denied = false` under `[data]` of sonde.toml leaves it out.
+- **Objects more that the program never reads itself are `leftovers`** after a trial, no longer `degraded`.
+- `check` fails on each of the new findings but `obs.tagged` until it is fixed: `--init` never writes them as known.
+- The app is on Native Shell 0.11: its tables draw faster, an update downloads what changed alone where it can, and a run's
+  operations come back where they were left, in the order they were sorted.
+- Where the bytes went names each line of code beside its bar: the note under it ("By line: …") is gone.
+- A release waits for the app's tests on macOS.
+
+### Fixed
+
+- The demo store took `?tagging`, `?acl` and the like for the object itself: `PUT ?tagging` wrote the tags over it. What it does
+  not hold is answered 501.
+- The demo store said when an object was written to the millisecond; S3 says it to the second, and so does it now.
+- A trial could say "never written" of an output whose name holds an id that was digits alone by chance.
+- Inputs deleted one by one, each once its output is written, were told to be deleted as a batch.
+- A pyarrow program was now and then shown no change for its finding, where few looks at it fell inside the library.
+
+### 中文
+
+失败被悄悄跳过，也能看见。
+
+- 新增：请求被永久拒绝的试验（`denied`）：每一类请求挑一个，无论重发多少次都回 403（批量删除则回 200 并带 `Errors`）。报错退出的程序是对的；继续运行并正常结束的，会拿它留下的数据与正常运行比对。
+- 新增十一类发现及其改法。悄悄发生的：同一秒的名字写了几份不同内容（`obs.clockkeys`）；把按名字排在最后的当成编号最大的（`obs.nameorder`）；两方都先查后写同一个键（`obs.raced`）；被一轮处理漏过的对象（`obs.passedover`）；还没读就先移到「已完成」的输入（`obs.movedfirst`）。请求本身说错的：范围首尾重叠一个字节（`obs.overlap`）；写入条件用的是读取之后才查到的 ETag（`obs.laterlook`）；按名字删掉了更新的对象（`obs.deletednewer`）；网站文件没有内容类型（`obs.untyped`）；反复改写的对象却让缓存长期保留（`obs.cachedlong`）；标签与对象分开发送（`obs.tagged`）。
+- `obs.connections` 现在也会指出「每个请求新建一个客户端」的那一行，即使程序其余部分都复用客户端。
+- 新增两张图：每个失败后来怎样了（重发后成功、放弃、被跳过），以及谁覆盖了谁（「时间」页与分享页）。字节去向图标出代码行；对象的历史会说明它被谁覆盖。
+- 演示存储支持对象标签。
+- 在另外二十个从未见过的程序上的准确率，按首次结果公布：**13 个错误只找到 2 个**，7 个正确的程序有 4 个没有被误说。没有达到本版本的目标（一半，以及四分之三）。漏掉的错误中有 7 个现在已能找到。
+- 变更：单独的 `--trial` 对会写入的程序也运行 `denied`，跳过被拒请求的程序会判为「未通过」：在 47.0 上通过的任务可能会失败。在 sonde.toml 的 `[data]` 下写 `denied = false` 可以关闭。
+- 变更：试验后多出来、而程序自己从不读取的对象，标为「残留」，不再标为「降级」。
+- 变更：除 `obs.tagged` 外，新发现修好之前 `check` 一直不通过：`--init` 从不把它们记为已知。
+- 变更：应用升级到 Native Shell 0.11：表格绘制更快，更新在可行时只下载有变化的部分，切换面板后操作列表会回到原来的位置和排序。
+- 变更：字节去向图把代码行直接写在图上，图下方「按行」的注释随之去掉。
+- 变更：发布前必须通过应用在 macOS 上的测试。
+- 修复：演示存储曾把 `?tagging`、`?acl` 等请求当成对象本身：`PUT ?tagging` 会用标签覆盖对象。它不支持的，现在回 501。
+- 修复：演示存储曾把写入时间精确到毫秒；S3 只到秒，现在与 S3 一致。
+- 修复：输出名字里的 id 碰巧全是数字时，试验可能误说它「从未写出」。
+- 修复：处理完一个就删除一个输入的程序，曾被建议改成批量删除。
+- 修复：pyarrow 程序的发现偶尔没有给出改法（采样很少落在库内部时）。
+
 ## [47.0.0] - 2026-12-25
 
 Fewer false words, and what comes late is seen. The last with an Intel macOS build was 46.2.0.

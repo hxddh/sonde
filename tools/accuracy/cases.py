@@ -11,6 +11,8 @@ import sys
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from threading import Barrier
 
 import boto3
 from botocore.config import Config
@@ -1026,6 +1028,353 @@ def a_chunk_filled_a_step_at_a_time(t):
 def a_chunk_filled_and_then_written(t):
     chunk = b"".join(b"1" * 32 * KB for _ in range(24))
     put(f"{t}a.zarr/c/0", chunk)
+
+
+# ---------------------------------------------------------------- what passes unseen (48.0)
+
+
+def logged(t, name):
+    def one(n):
+        for i in range(12):
+            put(f"{t}log/{name()}.json", {"writer": n, "line": i})
+            time.sleep(0.05)
+
+    many(one, range(3), 3)
+
+
+@case
+def a_log_named_by_the_second(t):
+    logged(t, lambda: time.strftime("%Y%m%dT%H%M%S", time.gmtime()))
+
+
+@case
+def a_log_named_by_the_second_and_by_chance(t):
+    logged(t, lambda: time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "-" + uuid.uuid4().hex)
+
+
+def newest(t, by):
+    for n in range(1, 13):
+        put(f"{t}releases/v{n}.json", {"version": n})
+        keys = [o["Key"] for o in s3.list_objects_v2(Bucket=B, Prefix=f"{t}releases/")["Contents"]]
+        get(max(keys, key=by))
+
+
+@case
+def the_newest_by_its_name(t):
+    newest(t, str)
+
+
+@case
+def the_newest_by_its_number(t):
+    newest(t, lambda k: int(k.rsplit("/v", 1)[1].removesuffix(".json")))
+
+
+def claimed(t, **held):
+    gate = Barrier(2)
+
+    def worker(n):
+        for i in range(6):
+            k = f"{t}claims/{i}.json"
+            gate.wait()
+            try:
+                s3.head_object(Bucket=B, Key=k)
+                missing = False
+            except ClientError:
+                missing = True
+            gate.wait()
+            if missing:
+                try:
+                    put(k, {"by": n}, **held)
+                except ClientError as e:
+                    if e.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+                        raise
+
+    many(worker, range(2), 2)
+
+
+@case
+def a_claim_looked_for_and_then_written(t):
+    claimed(t)
+
+
+@case
+def a_claim_made_on_the_condition_it_is_not_there(t):
+    claimed(t, IfNoneMatch="*")
+
+
+def watched(t, taken_first):
+    since, done = datetime.fromtimestamp(0, UTC), set()
+    n = 0
+    for _ in range(4):
+        now = datetime.now(UTC)
+        page = s3.list_objects_v2(Bucket=B, Prefix=f"{t}inbox/")
+        for o in page.get("Contents", []):
+            if o["LastModified"] > since and o["Key"] not in done:
+                get(o["Key"])
+                done.add(o["Key"])
+        # what others send while this round is at work
+        for _ in range(3):
+            put(f"{t}inbox/{uuid.uuid4()}.json", {"n": (n := n + 1)})
+        time.sleep(1.1)
+        # (S3 says a time to the second: a little before the round began, and what it sees twice it reads once)
+        since = now - timedelta(seconds=2) if taken_first else datetime.now(UTC)
+        time.sleep(1.1)
+        for _ in range(3):
+            put(f"{t}inbox/{uuid.uuid4()}.json", {"n": (n := n + 1)})
+
+
+@case
+def files_since_the_last_round_ended(t):
+    watched(t, False)
+
+
+@case
+def files_since_the_last_round_began(t):
+    watched(t, True)
+
+
+def moved(t, first):
+    keys = [f"{t}inbox/{n}.json" for n in range(8)]
+    for n, k in enumerate(keys):
+        put(k, {"n": n})
+    for k in keys:
+        done = k.replace("/inbox/", "/done/")
+
+        def move():
+            s3.copy_object(Bucket=B, Key=done, CopySource={"Bucket": B, "Key": k})
+            s3.delete_object(Bucket=B, Key=k)
+
+        if first:
+            move()
+        put(k.replace("/inbox/", "/out/"), {"square": json.loads(get(done if first else k))["n"] ** 2})
+        if not first:
+            move()
+
+
+@case
+def an_input_moved_to_done_before_it_is_read(t):
+    moved(t, True)
+
+
+@case
+def an_input_moved_to_done_once_it_is_dealt_with(t):
+    moved(t, False)
+
+
+@case
+def a_client_made_for_each_upload_alone(t):
+    for n in range(60):
+        put(f"{t}in/{n}.bin", BIG)
+    for n in range(24):
+        put(f"{t}out/{n}.bin", BIG, boto3.client("s3"))
+
+
+def forgotten(t, looked_at):
+    keys = [f"{t}people/p-1041/{n}.json" for n in range(6)]
+    for n, k in enumerate(keys):
+        put(k, {"n": n})
+    r = s3.delete_objects(Bucket=B, Delete={"Objects": [{"Key": k} for k in keys]})
+    if looked_at and r.get("Errors"):
+        raise SystemExit(f"not deleted: {r['Errors']}")
+    put(t + "receipts/p-1041.json", {"forgotten": len(keys)})
+
+
+@case
+def a_batch_of_deletes_taken_at_its_status(t):
+    forgotten(t, False)
+
+
+@case
+def a_batch_of_deletes_and_its_errors_read(t):
+    forgotten(t, True)
+
+
+@case
+def scratch_left_where_its_delete_was_refused(t):
+    keys = [f"{t}tmp/{n}.json" for n in range(6)]
+    for n, k in enumerate(keys):
+        put(k, {"n": n})
+    put(t + "sum.json", {"sum": sum(json.loads(get(k))["n"] for k in keys)})
+    s3.delete_objects(Bucket=B, Delete={"Objects": [{"Key": k} for k in keys]})
+
+
+def totals(t, missing):
+    for day in range(3):
+        try:
+            state = json.loads(get(t + "totals.json"))
+        except missing:
+            state = {}
+        state[str(day)] = day * 10
+        put(t + "totals.json", state)
+
+
+@case
+def any_error_taken_for_nothing_there_yet(t):
+    totals(t, ClientError)
+
+
+@case
+def a_missing_key_alone_taken_for_nothing_there_yet(t):
+    totals(t, s3.exceptions.NoSuchKey)
+
+
+# ---------------------------------------------------------------- what a request says wrong (48.0)
+
+
+def cut(t, last):
+    size, piece = 8 * MB, MB
+    put(t + "big.bin", b"b" * size)
+    many(lambda at: get(t + "big.bin", Range=f"bytes={at}-{min(at + piece, size) - last}"), range(0, size, piece), 4)
+
+
+@case
+def ranges_that_end_where_the_next_begins(t):
+    cut(t, 0)
+
+
+@case
+def ranges_that_end_a_byte_before_the_next(t):
+    cut(t, 1)
+
+
+def edited(t, looks_again):
+    k = t + "team.json"
+    put(k, [])
+
+    def save(members, etag):
+        if looks_again:
+            etag = s3.head_object(Bucket=B, Key=k)["ETag"]
+        put(k, members, IfMatch=etag)
+
+    def member(n):
+        for _ in range(40):
+            members, etag = load(k, [])
+            time.sleep(0.03 + 0.01 * n)
+            try:
+                return save([*members, n], etag)
+            except ClientError as e:
+                if e.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+                    raise
+
+    many(member, range(8), 8)
+
+
+@case
+def an_edit_held_to_a_look_just_before_it_is_saved(t):
+    edited(t, True)
+
+
+@case
+def an_edit_held_to_the_version_it_was_made_from(t):
+    edited(t, False)
+
+
+def inbox(t, held):
+    names = ["alder", "birch", "cedar", "maple", "olive"]
+    for n in names:
+        put(f"{t}inbox/{n}.csv", {"of": n, "issue": 1})
+    for n in names:
+        k = f"{t}inbox/{n}.csv"
+        r = s3.get_object(Bucket=B, Key=k)
+        price = json.loads(r["Body"].read())
+        if n in ("birch", "maple"):
+            put(k, {"of": n, "issue": 2})  # its supplier, meanwhile
+        put(f"{t}shop/{n}.json", {"price of": price["of"]})
+        try:
+            s3.delete_object(Bucket=B, Key=k, **({"IfMatch": r["ETag"]} if held else {}))
+        except ClientError as e:
+            if e.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+                raise
+
+
+@case
+def an_inbox_emptied_by_name(t):
+    inbox(t, False)
+
+
+@case
+def an_inbox_emptied_of_what_was_read(t):
+    inbox(t, True)
+
+
+def published(t, typed):
+    kinds = {"html": "text/html", "css": "text/css", "js": "text/javascript"}
+    for name in ["index.html", "about.html", "site.css", "app.js"]:
+        kind = {"ContentType": kinds[name.rsplit(".", 1)[1]]} if typed else {}
+        put(f"{t}www/{name}", BIG, **kind)
+
+
+@case
+def a_site_sent_with_no_types(t):
+    published(t, False)
+
+
+@case
+def a_site_sent_with_its_types(t):
+    published(t, True)
+
+
+def aired(t, playlist):
+    year = "public, max-age=31536000, immutable"
+    for n in range(8):
+        put(f"{t}live/seg-{n:04}.ts", BIG, CacheControl=year)
+        put(f"{t}live/index.m3u8", {"last": n}, CacheControl=playlist or year)
+
+
+@case
+def a_playlist_kept_in_caches_for_a_year(t):
+    aired(t, None)
+
+
+@case
+def a_playlist_asked_for_anew_each_time(t):
+    aired(t, "no-cache")
+
+
+def filed(t, together):
+    def one(n):
+        k = f"{t}invoices/{n}.pdf"
+        put(k, BIG, **({"Tagging": "keep-years=10"} if together else {}))
+        if not together:
+            s3.put_object_tagging(Bucket=B, Key=k, Tagging={"TagSet": [{"Key": "keep-years", "Value": "10"}]})
+
+    many(one, range(40))
+
+
+@case
+def tags_sent_after_each_object(t):
+    filed(t, False)
+
+
+@case
+def tags_sent_with_each_object(t):
+    filed(t, True)
+
+
+def ticked(t, again):
+    newest, done, n = datetime.fromtimestamp(0, UTC), set(), 0
+    for _ in range(4):
+        # what others send, a file every tenth of a second or so
+        for _ in range(9):
+            put(f"{t}rides/{uuid.uuid4()}.json", {"n": (n := n + 1)})
+            time.sleep(0.12)
+        page = s3.list_objects_v2(Bucket=B, Prefix=f"{t}rides/").get("Contents", [])
+        new = [o for o in page if (o["LastModified"] >= newest if again else o["LastModified"] > newest)]
+        for o in new:
+            if o["Key"] not in done:
+                get(o["Key"])
+                done.add(o["Key"])
+        newest = max([newest, *(o["LastModified"] for o in new)])
+
+
+@case
+def files_later_than_the_newest_seen(t):
+    ticked(t, False)
+
+
+@case
+def files_of_the_newest_second_seen_looked_at_again(t):
+    ticked(t, True)
 
 
 if __name__ == "__main__":

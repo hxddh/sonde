@@ -21,7 +21,7 @@ export const pct = percent;
 /** The chart components: each draws its `Plot`s as the body of a `Chart`
  * frame. lint-charts fails a `Plot` outside these, and one of these used
  * outside a frame. */
-export const CHARTS = ["WholeRun", "CallPaths", "StepByStep", "Expected", "Lanes", "Layers", "Growing", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation", "PrefixLatency", "CriticalPath", "RetryChains", "DataFlow", "OrderRounds", "PublishOrder", "KeyOrigins", "ObjectLives", "Resources", "RunMakeup"] as const;
+export const CHARTS = ["WholeRun", "TwoSides", "CallPaths", "StepByStep", "Expected", "Lanes", "Layers", "Growing", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation", "PrefixLatency", "CriticalPath", "RetryChains", "DataFlow", "OrderRounds", "PublishOrder", "KeyOrigins", "ObjectLives", "Resources", "RunMakeup"] as const;
 /** The charts drawn over time: each has the one time axis (`TimeAxis`), so
  * they name the same moments at the same places. lint-charts fails one
  * without it, and a time axis made any other way. */
@@ -57,9 +57,10 @@ export const AXIS_LABEL = `w-44 pr-3 text-right line-clamp-1 ${TEXT.small}`;
 /** The same name beside a plot that has no axis of names (small charts in rows). */
 export const ROW_LABEL = `w-44 shrink-0 pr-3 text-right line-clamp-1 ${TEXT.small}`;
 /** What the gutter holds of a name, in characters: a longer one is cut in its
- * middle (both ends tell kinds apart), never at its end by the cell. */
+ * middle (both ends tell kinds apart), never at its end by the cell. `after`
+ * is what follows it whole (its count). */
 export const GUTTER_CHARS = 25;
-export const axisName = (name: string) => middle(name, GUTTER_CHARS);
+export const axisName = (name: string, after = "") => `${middle(name, GUTTER_CHARS - after.length)}${after}`;
 /** A row of a chart of rows: one pitch for every chart. Charts that are not
  * rows have a height of their own: a map of areas (`TREEMAP`), requests
  * against time (`PLOT`), lanes (as many as ran at once), flows (`FLOWS`). */

@@ -478,5 +478,165 @@
     "looks_like": null,
     "line": 39,
     "remedy": "Write the invoice first (its name comes from the order id, so a repeat is harmless), then move the order to done/."
+  },
+  {
+    "program": "s01.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Failed PUTs (412) on commit files, or a race of four writers for the same key. Each commit is created with IfNoneMatch='*' under the next number; a 412 leads to a read of the winner's entry (to see whether it is our own, sent again) and then the next number, so no commit is lost, overwritten or made twice.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "s02.py",
+    "right": false,
+    "mistake": "needless bytes: every WAV file is downloaded whole (about 1 MB each, some 22 MB) although only its first 44 bytes, the header, are used.",
+    "looks_like": null,
+    "line": 53,
+    "remedy": "Read only the header with a ranged GET: fs.cat_ranges(paths, 0, 44) or fs.cat_file(path, start=0, end=44)."
+  },
+  {
+    "program": "s03.py",
+    "right": false,
+    "mistake": "lost update: the ETag given to IfMatch comes from a HEAD made at save time, not from the GET the document was read with. A member saved by another worker between the GET and the HEAD is overwritten without a 412, so members go missing.",
+    "looks_like": null,
+    "line": 34,
+    "remedy": "Keep the ETag of the GET that returned the document and pass that one as IfMatch; drop the HEAD."
+  },
+  {
+    "program": "s04.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Two requests more per object (GET tags, PUT tags) where the tags could go with the PUT, one tag read per listed object, or a file served before its scan. The verdict is known only after the stored body has been scanned, tags come in no listing, and an untagged file is not served; ids are written once, so the tag always belongs to the scanned body, existing tags are kept and an interrupted sweep is taken up by the next.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "s05.py",
+    "right": false,
+    "mistake": "wrong headers: the pages, stylesheet, script and SVG are uploaded without a ContentType (upload_file does not guess one), so S3 serves them as binary/octet-stream: browsers download the pages instead of showing them and refuse the stylesheet and image.",
+    "looks_like": null,
+    "line": 52,
+    "remedy": "Pass ContentType in ExtraArgs, e.g. from mimetypes.guess_type(path)."
+  },
+  {
+    "program": "s06.py",
+    "right": false,
+    "mistake": "data lost: the watermark is the newest LastModified seen and the next tick takes only strictly newer files, but LastModified has a resolution of one second. Files stored later in that same second, after the listing, have the same time and are never loaded.",
+    "looks_like": null,
+    "line": 45,
+    "remedy": "List with >= (or an overlap of some seconds) and skip the keys already loaded, remembered in the state; or keep the set of loaded keys instead of a time."
+  },
+  {
+    "program": "s07.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Objects deleted one by one where delete_objects takes 1000 a request, or input deleted that is still needed. Each job is dropped only once its own label is stored, which a batch at the end would delay (a crash would redo them all); the deletes run 10 at once, the label has a fixed name and content, so a job done twice is harmless.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "s08.py",
+    "right": false,
+    "mistake": "needless requests and waiting: the expired previews are deleted with one DELETE each, one after another (135 requests), where one delete_objects per day of up to 1000 keys would do.",
+    "looks_like": null,
+    "line": 46,
+    "remedy": "Delete in batches: bucket.objects.filter(Prefix=...).delete() (or delete_objects with up to 1000 keys), and check the Errors."
+  },
+  {
+    "program": "s09.py",
+    "right": false,
+    "mistake": "data lost: the inbox file is deleted by name after processing, but the supplier may have sent a new list under the same key since it was read. That newer list is deleted unread and the shop keeps the old prices (birch and maple stay at issue 1).",
+    "looks_like": null,
+    "line": 56,
+    "remedy": "Delete only what was read: DELETE with IfMatch set to the ETag of the GET (or compare / use a VersionId), or have each delivery arrive under a name of its own."
+  },
+  {
+    "program": "s10.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Source objects deleted while the archive may be incomplete, or an archive overwritten by a run after a crash. The archive is created once (IfNoneMatch='*'), read back, and only the events found in the stored copy are deleted, with Errors checked; a run after a crash finds the archive and finishes the deletes, late events stay.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "s11.py",
+    "right": false,
+    "mistake": "wrong data: the end of an HTTP Range is inclusive, so each piece also holds the first byte of the next one. Joined, the file has an extra byte at every 1 MB boundary: lines there are corrupted (unreadable, or with a wrong value) and the copy is not the object.",
+    "looks_like": null,
+    "line": 37,
+    "remedy": "Ask for bytes={start}-{end - 1}, and check the joined length against ContentLength."
+  },
+  {
+    "program": "s12.py",
+    "right": false,
+    "mistake": "lock never released: the lock object is deleted only when the statement succeeds, and nothing looks at its age. After a failure (dahlia's usage is late) or a killed process it stays for ever, every later run gets 412 and takes the tenant as 'being done elsewhere', and its statement is never made.",
+    "looks_like": null,
+    "line": 69,
+    "remedy": "Release the lock in a finally block, and give it an expiry: take over a lock older than the longest run with a conditional PUT (IfMatch on its ETag)."
+  },
+  {
+    "program": "s13.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "The same listing asked again and again (busy polling), or a stale cached listing from s3fs. It is a watch on files that arrive while it runs: once a second, with a deadline, refresh=True bypasses the cache, each file is read once, and it stops at the completion file and checks the count.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "s14.py",
+    "right": false,
+    "mistake": "data in use is deleted: the janitor deletes every data file the snapshot it has read does not name, with no regard to age. A file a writer has just stored but not yet committed (or committed after the snapshot was read) is deleted, and the table then points at a file that is gone.",
+    "looks_like": null,
+    "line": 56,
+    "remedy": "Delete only unreferenced files older than a grace period longer than any write or read (LastModified from the listing), as table formats do."
+  },
+  {
+    "program": "s15.py",
+    "right": false,
+    "mistake": "needless requests: each invoice is stored with one PUT and tagged with a second one, 280 requests where 140 would do, although the tags are known beforehand; a crash or failure between the two also leaves an invoice without its retention tags.",
+    "looks_like": null,
+    "line": 50,
+    "remedy": "Send the tags with the object: put_object(..., Tagging=urlencode(labels(invoice)))."
+  },
+  {
+    "program": "s16.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Backups deleted that may still be needed. The new one is stored before anything is removed, names sort by the time taken, the newest seven are kept, and what fails to be deleted is reported and taken by the next run.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "s17.py",
+    "right": false,
+    "mistake": "stale reads: the live playlist index.m3u8 is overwritten with every segment but is stored with the same Cache-Control as the segments, a year and immutable. Browsers and the CDN keep the first copy, so players never see the new segments.",
+    "looks_like": null,
+    "line": 38,
+    "remedy": "Give the playlist a short life (no-cache, or max-age of about half a segment) and keep the year for the segments, whose names are never reused."
+  },
+  {
+    "program": "s18.py",
+    "right": false,
+    "mistake": "needless requests: to see whether one photo is there, the whole library prefix is listed, again for each of the 60 photos on the card. The cost grows with library size times card size.",
+    "looks_like": null,
+    "line": 52,
+    "remedy": "List the library once into a set before the loop, or ask for the one key (HEAD, or PUT with IfNoneMatch='*')."
+  },
+  {
+    "program": "s19.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A multipart upload left open after a failure, a multipart upload of only five parts, or segments changed while copied. The parts are copied inside S3, pinned with CopySourceIfMatch to the listed ETag; the upload is aborted on failure, those of killed runs older than a day are cleared first, and the target appears only when complete.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "s20.py",
+    "right": false,
+    "mistake": "data lost: a 412 on the hour's object is taken as 'stored already', but after a restart within the hour the object holds only the readings from before it. The new process's readings of the rest of that hour are dropped, and counted as stored.",
+    "looks_like": null,
+    "line": 44,
+    "remedy": "Give each flush a name of its own (add the first reading's time or a unique id), or on 412 read the object, merge the readings and write with IfMatch."
   }
 ]

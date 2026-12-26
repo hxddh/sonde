@@ -26,5 +26,50 @@ pub(super) fn connections(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>)
             )
             .weigh(n, 0, total),
         );
+        return;
+    }
+    // … or one line's requests alone, among those of a program that keeps
+    // its client everywhere else: the line that opens the most (48.0)
+    let least = ctx.at(MANY_CONNECTIONS, 2);
+    if opened.len() * 5 <= least * 4 || !sent_by_sdk(records) {
+        return;
+    }
+    let opened: HashSet<u64> = opened.into_iter().collect();
+    // (every line of the way that led to it: one that sends through a helper
+    // makes its client there, while the helper's own line sends the others' too)
+    // (read again of each record, not kept: a million ways are 13 MiB)
+    let mut lines: HashMap<String, (usize, usize, usize)> = HashMap::new();
+    for r in records {
+        for (depth, line) in sonde_proxy::callers::path(r).into_iter().enumerate() {
+            let n = lines.entry(line).or_default();
+            n.0 += usize::from(opened.contains(&r.id));
+            n.1 += 1;
+            n.2 = n.2.max(depth);
+        }
+    }
+    let worst = lines
+        .into_iter()
+        .filter(|(_, (n, all, _))| *all >= least && n * 5 > all * 4)
+        .max_by_key(|(line, (n, _, depth))| (*n, std::cmp::Reverse((*depth, line.clone()))));
+    if let Some((line, (n, all, _))) = worst {
+        let mut ids = records
+            .iter()
+            .filter(|r| opened.contains(&r.id))
+            .filter(|r| sonde_proxy::callers::path(r).contains(&line))
+            .map(|r| r.id);
+        out.push(
+            info(
+                p(
+                    "obs.connections.line",
+                    &[
+                        ("n", n.to_string()),
+                        ("total", all.to_string()),
+                        ("line", line.to_string()),
+                    ],
+                ),
+                ctx.of_records(&mut ids),
+            )
+            .weigh(n, 0, total),
+        );
     }
 }

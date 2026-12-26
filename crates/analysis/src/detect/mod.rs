@@ -35,10 +35,12 @@ mod hot;
 mod kept;
 mod listed;
 mod moved;
+mod passed;
 mod polled;
 mod ranges;
 mod rename;
 mod rmw;
+mod said;
 pub(crate) mod serial;
 mod small;
 mod table;
@@ -88,7 +90,18 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("mixedread", wrong::mixed_read),
     ("siblings", wrong::siblings),
     ("firstpage", wrong::first_page),
+    ("clockkeys", passed::clock_keys),
+    ("nameorder", passed::name_order),
+    ("raced", passed::raced),
     ("latekeys", kept::late_keys),
+    ("passedover", passed::passed_over),
+    ("movedfirst", passed::moved_first),
+    ("overlap", said::overlap),
+    ("laterlook", said::later_look),
+    ("deletednewer", said::deleted_newer),
+    ("untyped", said::untyped),
+    ("cachedlong", said::cached_long),
+    ("tagged", said::tagged),
     ("leftover", kept::leftover),
     ("metalost", kept::meta_lost),
     ("coldsmall", kept::cold_small),

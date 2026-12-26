@@ -88,7 +88,8 @@ pub fn left_where<'a>(
 ) -> Left {
     let mut in_time: Vec<&Record> = records.into_iter().collect();
     in_time.sort_by_key(|r| (r.time, r.id));
-    let read = |key: &str| crate::profile::stable(&trial_names(key, names));
+    // (an id of hex digits is all digits now and then: read as a number is)
+    let read = |key: &str| crate::profile::stable(&trial_names(key, names)).replace("{id}", "{n}");
     // Each key the run changed, by a hash of its name (a run of a million
     // writes keeps sixteen bytes a key, not the keys): how it reads
     // ([`crate::profile::stable`], kept once per reading), whether it
@@ -339,6 +340,13 @@ mod tests {
 
     fn put(id: u64, key: &str) -> Record {
         rec(id, "PUT", "PutObject", Some(key), 200)
+    }
+
+    /// Two runs' ids of eight hex digits, one of them all digits: one kind.
+    #[test]
+    fn an_id_that_is_all_digits_is_an_id() {
+        let of = |id: &str| left(&[put(1, &format!("t-{id}/log/1.json"))], &[]).objects;
+        assert_eq!(of("48198512"), of("5bde9242"));
     }
 
     #[test]

@@ -3,14 +3,14 @@
 
 import { expect, test } from "nsh/test";
 import { pauseName, sh } from "./shell";
-import { pressFor, commitsText, copiesText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
+import { live, pressFor, commitsText, copiesText, passedOverText, pathsText, reachUp, throttledText, elsewhereCommand, fileUrl, importRun, language, openDemo, openExample, desktop, place, reach, runCommand, runText, runView, runAction, runMenu, open, slow, pressable } from "./helpers";
 
 // tests whose programs are POSIX shell's own (gzip, flock, mv; a command shown and scrubbed as sh reads it): skipped,
 // and said so, where Run starts programs in cmd.exe
 const posix = sh.cmd ? test.skip : test;
 
 async function demo() {
-  const app = await open("../App.tsx", desktop);
+  const app = await open("../App.tsx", live);
   await place(app, "endpoints");
   await openDemo(app);
   await app.waitFor("text:Demo (built-in)", { timeout: 10000 });
@@ -680,14 +680,17 @@ test("a run tried under faults: said before it runs, followed on its History as 
   // a clock skew only for an SDK that retries it (curl does not)
   expect(app.shows("id:trial-scenario-skew")).toBe(false);
   expect(app.shows("id:trial-scenario-lost-answer")).toBe(true);
+  // and one request refused for good, which every program can meet
+  expect(app.shows("id:trial-scenario-denied")).toBe(true);
   expect(app.shows("id:trial-scenario-fail-complete")).toBe(false);
   // it writes, and on the demo's store each run starts from the same data: a crash and two copies too
   expect(app.shows("id:trial-scenario-crash")).toBe(true);
-  expect(app.shows("label:Run 5 trials")).toBe(true);
+  expect(app.shows("label:Run 6 trials")).toBe(true);
   // one scenario taken off, the others run (the recording policy is the only limit)
   // the command names no {trial}: the runs write where the clean run wrote
   expect(app.shows("id:trial-shares")).toBe(true);
   await app.press("id:trial-scenario-error");
+  await app.press("id:trial-scenario-denied");
   await app.press("id:trial-scenario-crash");
   await app.press("id:trial-scenario-two-copies");
   await app.waitFor("label:Run 2 trials");
@@ -741,7 +744,7 @@ test("a program killed after a write and run again: what it lost is said on its 
   await runAction(app, "Try under faults…");
   await app.waitFor("id:trial-plan", { timeout: 10000 });
   // the data's alone
-  for (const name of ["slowdown", "error", "lost-answer"]) await app.press(`id:trial-scenario-${name}`);
+  for (const name of ["slowdown", "error", "denied", "lost-answer"]) await app.press(`id:trial-scenario-${name}`);
   await app.waitFor("label:Run 2 trials");
   await app.press("id:trial-start");
   await app.waitFor("id:trial-dialog", { state: "gone", timeout: 10000 });
@@ -838,7 +841,7 @@ test("what broke under faults is a finding of the run, its fix in the inspector;
   const slowdownAlone = async () => {
     await runAction(app, "Try under faults…");
     await app.waitFor("id:trial-plan", { timeout: 10000 });
-    for (const s of ["error", "skew", "lost-answer", "crash", "two-copies"]) if (app.shows(`id:trial-scenario-${s}`)) await app.press(`id:trial-scenario-${s}`);
+    for (const s of ["error", "denied", "skew", "lost-answer", "crash", "two-copies"]) if (app.shows(`id:trial-scenario-${s}`)) await app.press(`id:trial-scenario-${s}`);
     await app.waitFor("label:Run 1 trial");
     await app.press("id:trial-start");
     await app.waitFor("id:trial-dialog", { state: "gone", timeout: 10000 });
@@ -1026,6 +1029,29 @@ test("Run with no command says why on press", async () => {
   expect(app.shows("id:run-pane")).toBe(false);
 });
 
+test("the operations are where they were left, sorted as they were, once another pane was looked at", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "left.sonde", runText(600, "python left.py", "2026-01-04T09:00:00Z"));
+  await runView(app);
+  await app.press("id:run-pane-mode-operations");
+  await app.waitFor("id:operations");
+  const shown = () => app.texts().filter((x) => /^GetObject .*part-\d+/.test(x));
+  await app.waitUntil(() => shown().length > 5, { timeout: 10000 });
+  const top = shown()[0];
+  // the longest first, then down to rows the top does not show
+  await app.press("id:sort:duration");
+  await app.waitUntil(() => shown().length > 5 && shown()[0] !== top, { timeout: 10000 });
+  const sorted = shown()[0];
+  await app.scroll("id:operations", 3000);
+  await app.waitUntil(() => shown().length > 5 && shown()[0] !== sorted, { timeout: 10000 });
+  const took = () => app.texts().filter((x) => /^[\d.]+\sms$/.test(x))[0];
+  const [left, ms] = [shown()[0], took()];
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:operations", { state: "gone" });
+  await app.press("id:run-pane-mode-operations");
+  await app.waitUntil(() => shown()[0] === left && took() === ms, { timeout: 10000 });
+}, 120000);
+
 test("a count of thousands is grouped in the sidebar, in English and Chinese (1,500 requests)", async () => {
   const app = await open("../App.tsx", desktop);
   await importRun(app, "grouped.sonde", runText(1500, "python grouped_counts.py", "2026-01-03T09:00:00Z"));
@@ -1157,6 +1183,31 @@ test("the Time pane says what became of the bytes, and what could go at once and
   expect(said("read and written elsewhere as it was")).toBe(true);
   expect(said("in/ ·") && said("out/ ·")).toBe(true);
   expect(app.texts().filter((x) => x.includes("%{"))).toEqual([]);
+}, 120000);
+
+test("the Time pane says what became of each failure, down to its request, and which line wrote over which", async () => {
+  const app = await open("../App.tsx", desktop);
+  await importRun(app, "sweep.sonde", passedOverText(5, 6, "2026-01-08T10:00:00Z"));
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  const said = (text: string) => app.texts().some((x) => x.includes(text));
+  // five of the six writes replaced the one before, which nothing had read
+  await reach(app, "id:over");
+  expect(said("5 writes took the place of another of the run, on 1 key")).toBe(true);
+  expect(said("sweep.py:9 flush · 5")).toBe(true);
+  // a line pressed (with no pointer, the first) is every chart's choice; again lets it go
+  await app.press("id:over-press");
+  await app.waitFor("label:Show all, not sweep.py:9 flush", { timeout: 5000 });
+  await app.press("id:over-press");
+  await app.waitFor("label:Show all, not sweep.py:9 flush", { state: "gone", timeout: 5000 });
+  // five deletes refused, and the program went on and ended well; the read was sent again and answered
+  await reach(app, "id:aftermath");
+  expect(said("Went on regardless · 5")).toBe(true);
+  expect(said("Sent again, answered · 1")).toBe(true);
+  expect(app.texts().filter((x) => x.includes("%{"))).toEqual([]);
+  // a failure pressed is its first request, in full
+  await app.press("id:aftermath-press");
+  await app.waitFor("id:record-detail", { timeout: 5000 });
 }, 120000);
 
 test("History draws what each run's time went to, and says which commit changed it", async () => {

@@ -62,9 +62,9 @@ runs `sonde --version` in `debian:bookworm-slim`.
 
 | Run | `ci.yml` jobs | `build.yml` builds |
 |---|---|---|
-| Pull request, Dependabot's too (a newer push cancels it) | the decisive jobs (`decisive.needs` in `ci.yml`) but the macOS and Windows unit tests, `timed` and `ui-perf` | Linux x86_64 (glibc, musl, desktop) |
+| Pull request, Dependabot's too (a newer push cancels it) | the decisive jobs (`decisive.needs` in `ci.yml`) but the macOS and Windows unit tests, the macOS UI tests (`ui (macos)`), `timed` and `ui-perf` | Linux x86_64 (glibc, musl, desktop) |
 | Push to `main` | every decisive job, and Linux's tour (`shots`, `shots-report`) | everything a release ships |
-| Actions › CI › Run workflow | the same, and what informs: every platform's tour and UI tests, `advisories`, `java` (Maven Central), `minio` | everything a release ships |
+| Actions › CI › Run workflow | the same, and what informs: every platform's tour, the Windows UI tests, `advisories`, `java` (Maven Central), `minio` | everything a release ships |
 | Nightly | as by hand; its decisive `build` is a pull request's, and the rest a release ships is built in `build-rest` (`build (nightly)`), which informs: a macOS runner GitHub cannot give is not a red | everything a release ships |
 
 The nightly and a push to `main` are rerun once, by `ci-rerun.yml`, when the first attempt is red only because GitHub gave a macOS job
@@ -92,7 +92,7 @@ the viewer's web runtime is kept by that commit and Rust's version. `fuzz.yml` r
    at work are waited for an hour at most — and publishes that run's files (`scripts/release-wait.sh`). The release has the changelog
    section (`latest.json` carries its Chinese part as `notes.zh.md`), what it skipped for want of secrets (signing, notarization, Windows' Authenticode, the signed package),
    `SHA256SUMS` and a `.sha256` per file; each file is attested.
-3. `action-tag.yml` then moves the major tag (`v47`) to the release, so `uses: hxddh/sonde@v47` installs it (a
+3. `action-tag.yml` then moves the major tag (`v48`) to the release, so `uses: hxddh/sonde@v48` installs it (a
    pre-release does not move it; to repair one: Actions › Action tag › Run workflow with `x.y.z`), and
    `action-live.yml` runs the Action against it.
 

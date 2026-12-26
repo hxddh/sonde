@@ -4,7 +4,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("a shared run reads as in the app: operations and a request", async () => {
-  const app = await open("../Demo.tsx", { width: 1280, height: 800 });
+  const app = await open("../Demo.tsx", { width: 1280, height: 800, clock: {} });
   await app.waitFor("id:viewer");
   // the run's figures as the app shows them: one line, each figure's detail where the pointer rests
   expect(app.shows("id:run-summary")).toBe(true);
@@ -21,7 +21,7 @@ test("a shared run reads as in the app: operations and a request", async () => {
 });
 
 test("a shared page has the app's Time pane: its charts, titles and sentences", async () => {
-  const app = await open("../Demo.tsx", { width: 1280, height: 800 });
+  const app = await open("../Demo.tsx", { width: 1280, height: 800, clock: {} });
   await app.waitFor("id:viewer");
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
@@ -40,7 +40,7 @@ test("a shared page has the app's Time pane: its charts, titles and sentences", 
 // left (scrolled from the top each time, passes over the whole board took 30 s, a test's whole time, on a slow macOS
 // runner)
 const onTime = async () => {
-  const app = await open("../Demo.tsx", { width: 1280, height: 800 });
+  const app = await open("../Demo.tsx", { width: 1280, height: 800, clock: {} });
   await app.waitFor("id:viewer");
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
@@ -92,7 +92,7 @@ test("a shared page narrows its operations by an answer and by a latency, each f
 
 test("42: on a phone the inspector lies over the run, and Escape closes it on any screen", async () => {
   for (const width of [390, 1280]) {
-    const app = await open("../Demo.tsx", { width, height: 800 });
+    const app = await open("../Demo.tsx", { width, height: 800, clock: {} });
     await app.waitFor("id:viewer");
     await app.press("text:/^commit 2/");
     await app.waitFor("id:operation-detail");

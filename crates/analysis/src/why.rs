@@ -1080,6 +1080,12 @@ pub struct Why {
     /// (47.0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origins: Option<crate::origins::Origins>,
+    /// What became of each call that failed (48.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aftermath: Option<crate::aftermath::Aftermath>,
+    /// Which of its writes took the place of another (48.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub over: Option<crate::over::Over>,
     /// What its time went to, to be held against another run's (45.0).
     #[serde(skip)]
     pub went: Vec<crate::whole::Went>,
@@ -1106,6 +1112,7 @@ pub(crate) fn why(
         return Why {
             kinds,
             data: crate::used::used(records),
+            aftermath: crate::aftermath::aftermath(records, header.program_exit),
             ..Default::default()
         };
     }
@@ -1172,6 +1179,8 @@ pub(crate) fn why(
         publishing: crate::publish::publishing(records, start),
         history: crate::history::history(records, start),
         origins: crate::origins::origins(records, start),
+        aftermath: crate::aftermath::aftermath(records, header.program_exit),
+        over: crate::over::over(records),
         went,
         at_store,
     }

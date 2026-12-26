@@ -58,12 +58,13 @@ pub struct RunArgs {
     /// Then run the command again under faults, and say whether it survived
     /// each. `--trial` alone: the faults chosen from what it did (a 503 on
     /// each distinct request's first attempt, a skewed clock if it signs, a lost
-    /// answer on each write, a failed completion if it uploads in parts, a
+    /// answer on each write, one request of each kind refused for good if it
+    /// writes, a failed completion if it uploads in parts, a
     /// body cut short or a late first byte if it downloads, a lost race if
     /// it commits on a condition, a stale listing if it lists what it
     /// wrote), or sonde.toml's scenarios. `--trial=S,…` tries those by name:
     /// slowdown, error, skew, lost-answer, fail-complete, complete-500,
-    /// cut-body, slow-first-byte, lost-race, stale-list, late-object, slow, s3-limits, or
+    /// cut-body, slow-first-byte, lost-race, stale-list, late-object, denied, slow, s3-limits, or
     /// one of sonde.toml's; `slowdown:3` and `error:3` fail each request's
     /// first three attempts rather than its first (1 to 5). The command runs
     /// several times, so give each run a place of its own: `{trial}` in the
@@ -700,6 +701,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             scenario,
             place: None,
             crash: None,
+            aim: None,
             limit: None,
             again: false,
         };
@@ -929,6 +931,7 @@ async fn again(
         path: sonde_analysis::run::fresh_path(&dir, &format!("{stem}.again")),
         place: Some(sonde_analysis::trial_plan::CLEAN.into()),
         crash: None,
+        aim: None,
         // (ten times as long as it took: hung, not slow)
         limit: Some(std::time::Duration::from_secs_f64(
             (was.wall_ms / 100.0).max(60.0),
@@ -990,6 +993,7 @@ impl data_trial::Host for Tried<'_> {
             scenario: once.scenario,
             place: Some(once.place),
             crash: once.crash,
+            aim: once.aim,
             limit: Some(once.limit),
             again: false,
         };
@@ -1073,6 +1077,10 @@ fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
                 "The program did not break, but was degraded under {degraded} of {judged}: check what it left{rest}."
             )
         }
+        (_, 0) if unjudged.is_empty() && count(Standing::Leftovers) > 0 => format!(
+            "The program did not break; it left more objects than its clean run under {}.",
+            count(Standing::Leftovers)
+        ),
         (_, 0) if unjudged.is_empty() => "The program did not break.".to_string(),
         (_, 0) => {
             format!("The program did not break under the {judged} judged; not judged: {unjudged}.")
@@ -1088,7 +1096,7 @@ fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
 pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool, width: usize) -> String {
     use sonde_analysis::trial::Standing;
     let code = match t.standing {
-        Standing::Survived => "32",
+        Standing::Survived | Standing::Leftovers => "32",
         Standing::Degraded => "33",
         Standing::Broke => "31",
         Standing::Untested | Standing::Unclear => "2",
@@ -1096,7 +1104,7 @@ pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool, width: usize) -
     };
     format!(
         "  {}  {:<w$} {}",
-        paint(&format!("{:<8}", t.standing.label()), code, color),
+        paint(&format!("{:<9}", t.standing.label()), code, color),
         t.asked(),
         t.line(),
         w = width.max(14)
@@ -1670,7 +1678,12 @@ pub(super) async fn run_once(
     said_late(&started.writer);
     let held = started.writer.hold();
     drop(started);
-    let _ = sonde_analysis::run::finish_as(&file, Some((began_at, wall_ms)), lost > 0);
+    let ended = sonde_analysis::run::Ended {
+        start: began_at,
+        ms: wall_ms,
+        exit: Some(code),
+    };
+    let _ = sonde_analysis::run::finish_as(&file, Some(ended), lost > 0);
     drop(held);
     if target.is_some() {
         note_recorded(s, &file);

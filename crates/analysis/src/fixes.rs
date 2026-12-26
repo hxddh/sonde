@@ -14,6 +14,8 @@ use crate::profile::Profile;
 
 pub(crate) mod asyncio;
 mod kept;
+mod passed;
+mod said;
 mod wrong;
 pub use asyncio::ASYNCIO;
 
@@ -263,7 +265,7 @@ let span = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")
 let parts: Vec<Bytes> = ranges.iter().map(|&(a, z)| span.slice((a - start) as usize..=(z - start) as usize)).collect();"##,
             ),
         ],
-        "obs.connections" => vec![
+        "obs.connections" | "obs.connections.line" => vec![
             f(
                 "python",
                 "# one client for the whole program, made once: each new client opens connections of its own\ns3 = boto3.client(\"s3\")\n\ndef fetch(key):\n    return s3.get_object(Bucket=b, Key=key)[\"Body\"].read()",
@@ -601,7 +603,7 @@ while let Some(page) = pages.try_next().await? {
         "obs.copied" => vec![
             f(
                 "python",
-                "# the store copies it: its bytes never leave it (up to 5 GB; s3.copy(…) for any size, with a HEAD first)\ns3.copy_object(CopySource={\"Bucket\": b, \"Key\": k}, Bucket=b, Key=key)",
+                "# the store copies it: its bytes never leave it (up to 5 GB; s3.copy(...) for any size, with a HEAD first)\ns3.copy_object(CopySource={\"Bucket\": b, \"Key\": k}, Bucket=b, Key=key)",
             ),
             f(
                 "java",
@@ -718,6 +720,10 @@ let size = s3.head_object().bucket(b).key(k).send().await?.content_length();
 let part = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")).send().await?.body.collect().await?.into_bytes();"##,
             ),
         ],
+        "obs.clockkeys" | "obs.nameorder" | "obs.raced" | "obs.passedover" | "obs.movedfirst" => {
+            passed::for_key(key)
+        }
+        "obs.overlap" | "obs.laterlook" | "obs.deletednewer" | "obs.untyped" | "obs.cachedlong" | "obs.tagged" => said::for_key(key),
         "obs.latekeys" | "obs.leftover" | "obs.metalost" | "obs.coldsmall" | "obs.coldsmall.gone"
         | "obs.piecemeal" => kept::for_key(key),
         _ => wrong::for_key(key),
@@ -2848,6 +2854,17 @@ fn kind_name(key: &str) -> &'static str {
         "obs.mixedread" => "an object read in two versions",
         "obs.siblings" | "obs.siblings.read" => "a prefix without its slash",
         "obs.firstpage" | "obs.firstpage.asked" => "a listing cut at its first page",
+        "obs.clockkeys" => "objects written over under a name from the clock",
+        "obs.nameorder" => "numbers put in the order of names",
+        "obs.raced" => "a key looked for and written by two at once",
+        "obs.passedover" => "objects a time cursor passes over",
+        "obs.movedfirst" => "inputs moved away before their output",
+        "obs.overlap" => "ranges that share a byte",
+        "obs.laterlook" => "a write held to a later look than its read",
+        "obs.deletednewer" => "newer objects deleted unread",
+        "obs.untyped" => "a site's files with no type",
+        "obs.cachedlong" => "objects written again, kept in caches for long",
+        "obs.tagged" => "tags sent apart from their object",
         "obs.latekeys" => "keys that come late, never listed",
         "obs.leftover" => "parts of a longer write left",
         "obs.metalost" => "metadata lost by a copy",
@@ -2856,7 +2873,9 @@ fn kind_name(key: &str) -> &'static str {
         "obs.headlisted" => "a HEAD for each key listed",
         "obs.growing" => "an object that grows, written whole each time",
         "obs.serial" => "requests one after another",
-        "obs.connections" | "obs.connections.cli" => "a connection opened for each request",
+        "obs.connections" | "obs.connections.cli" | "obs.connections.line" => {
+            "a connection opened for each request"
+        }
         "obs.pool" | "obs.pool.untold" => "requests queued for the client's pool",
         _ => "another",
     }

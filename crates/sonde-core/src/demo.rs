@@ -72,6 +72,8 @@ struct Meta {
     content_type: Option<String>,
     /// `x-amz-meta-*`, and how it is to be served ([`SERVED`]), as sent.
     user: Vec<(String, String)>,
+    /// Its tags (`x-amz-tagging`, `PUT ?tagging`), in the order sent.
+    tags: Vec<(String, String)>,
     /// The checksum stored: its algorithm, its value (`-N` for a
     /// composite) and its type.
     checksum: Option<(Algorithm, String, &'static str)>,
@@ -170,8 +172,10 @@ fn enc(s: &str, url: bool) -> String {
     }
 }
 
+/// A time as S3 says it: to the second, whatever its form says (a program
+/// that goes on from the newest it saw meets here what it would there).
 fn ts(t: DateTime<Utc>) -> String {
-    t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+    t.format("%Y-%m-%dT%H:%M:%S.000Z").to_string()
 }
 
 /// S3's ETag of a single write: the MD5 of its bytes.
@@ -1022,6 +1026,14 @@ fn meta_of(b: &Bucket, headers: &[(String, String)], digest: bool) -> Result<Met
     Ok(Meta {
         content_type: header("content-type"),
         user,
+        tags: match header("x-amz-tagging") {
+            Some(t) => tag_set(
+                url::form_urlencoded::parse(t.as_bytes())
+                    .into_owned()
+                    .collect(),
+            )?,
+            None => vec![],
+        },
         checksum: None,
         sse_c: customer_key(headers, SSE_C)?,
         retention,
@@ -1133,6 +1145,16 @@ fn handle(state: &Mutex<State>, line: &str, headers: &[(String, String)], body: 
             &bucket, b, &key, up, method, &q, headers, body, source, seq_id, now,
         );
     }
+    if q.contains_key("tagging") {
+        return tagging(b, &key, q.get("versionId"), method, &body);
+    }
+    // what is asked of an object's settings is never answered with the
+    // object, nor written over it
+    if let Some(sub) = SETTINGS.iter().find(|s| q.contains_key(**s))
+        && !(*sub == "retention" && method == "GET")
+    {
+        return err(501, "NotImplemented", "not in the demo server");
+    }
     match method {
         "GET" if q.contains_key("retention") => retention(b, &key, q.get("versionId")),
         "GET" | "HEAD" => read(b, &key, &q, headers),
@@ -1179,6 +1201,9 @@ fn handle(state: &Mutex<State>, line: &str, headers: &[(String, String)], body: 
                     if !replace {
                         meta.content_type = v.meta.content_type.clone();
                         meta.user = v.meta.user.clone();
+                    }
+                    if header("x-amz-tagging-directive").is_none_or(|d| d != "REPLACE") {
+                        meta.tags = v.meta.tags.clone();
                     }
                     // the source's checksum goes with it, or the one asked for
                     let checksum = match header("x-amz-checksum-algorithm")
@@ -1821,6 +1846,82 @@ fn copy_source(
     Ok((data, v))
 }
 
+/// An object's settings S3 has at a query of its own, and the demo has not.
+const SETTINGS: &[&str] = &[
+    "acl",
+    "attributes",
+    "encryption",
+    "legal-hold",
+    "restore",
+    "retention",
+    "select",
+    "torrent",
+];
+
+/// Tags as S3 takes them: ten at most, a key at most once.
+fn tag_set(tags: Vec<(String, String)>) -> Result<Vec<(String, String)>, Resp> {
+    if tags.len() > 10 {
+        return Err(err(
+            400,
+            "BadRequest",
+            "Object tags cannot be greater than 10",
+        ));
+    }
+    let mut keys: Vec<&str> = tags.iter().map(|(k, _)| k.as_str()).collect();
+    keys.sort_unstable();
+    if keys.windows(2).any(|w| w[0] == w[1]) {
+        return Err(err(
+            400,
+            "InvalidTag",
+            "Cannot provide multiple Tags with the same key",
+        ));
+    }
+    Ok(tags)
+}
+
+/// `?tagging` of an object: its tags read, set whole, or taken away. The
+/// object stays what it is: its ETag and its time too.
+fn tagging(b: &mut Bucket, key: &str, version: Option<&String>, method: &str, body: &[u8]) -> Resp {
+    let v = match find(b, key, version) {
+        Ok((_, v)) => v,
+        Err(e) => return e,
+    };
+    let mut h = vec![];
+    if b.versioning.is_some() {
+        h.push(("x-amz-version-id".to_string(), v.id.clone()));
+    }
+    let (status, set) = match method {
+        "GET" => {
+            let set: String = (v.meta.tags.iter())
+                .map(|(k, v)| format!("<Tag><Key>{}</Key><Value>{}</Value></Tag>", esc(k), esc(v)))
+                .collect();
+            let mut r = xml(format!("<Tagging><TagSet>{set}</TagSet></Tagging>"));
+            r.1.extend(h);
+            return r;
+        }
+        "PUT" => {
+            let doc = String::from_utf8_lossy(body);
+            let one =
+                |t: &str, n: &str| tags(t, n).first().map(|x| unescape(x)).unwrap_or_default();
+            let set = tags(&doc, "Tag")
+                .into_iter()
+                .map(|t| (one(t, "Key"), one(t, "Value")))
+                .collect();
+            match tag_set(set) {
+                Ok(set) => (200, set),
+                Err(e) => return e,
+            }
+        }
+        "DELETE" => (204, vec![]),
+        _ => return err(501, "NotImplemented", "not in the demo server"),
+    };
+    let mut all = b.objects.get_mut(key).into_iter().flatten();
+    if let Some(x) = all.find(|x| x.id == v.id) {
+        x.meta.tags = set;
+    }
+    (status, h, vec![])
+}
+
 /// GetObjectRetention: the version's Object Lock retention.
 fn retention(b: &Bucket, key: &str, version: Option<&String>) -> Resp {
     if !b.lock {
@@ -1900,6 +2001,9 @@ fn read(b: &Bucket, key: &str, q: &BTreeMap<String, String>, headers: &[(String,
     if let Some(md5) = &v.meta.sse_c {
         h.push((format!("{SSE_C}algorithm"), "AES256".into()));
         h.push((format!("{SSE_C}key-md5"), md5.clone()));
+    }
+    if !v.meta.tags.is_empty() {
+        h.push(("x-amz-tagging-count".into(), v.meta.tags.len().to_string()));
     }
     if let Some((mode, until)) = &v.meta.retention {
         h.push(("x-amz-object-lock-mode".into(), mode.clone()));
@@ -2770,6 +2874,43 @@ mod commits {
         );
         let got = c.get_object("demo", key, None).await.unwrap();
         assert_eq!(got.body.as_ref(), b"two");
+    }
+
+    #[tokio::test]
+    async fn an_objects_tags_are_its_own_and_never_the_object() {
+        let (_s, c) = demo().await;
+        let ask = |m: http::Method, body: &str| {
+            S3Request::new("ObjectTagging", m)
+                .bucket("demo")
+                .key("tagged.txt")
+                .query("tagging", "")
+                .body(body.as_bytes().to_vec())
+        };
+        c.send(put("tagged.txt", "words").header("x-amz-tagging", "tenant=t1&kind=a%20b"))
+            .await
+            .unwrap();
+        let said = c.send(ask(http::Method::GET, "")).await.unwrap().text();
+        assert!(said.contains("<Key>kind</Key><Value>a b</Value>"), "{said}");
+        let set = "<Tagging><TagSet><Tag><Key>scan</Key><Value>clean &amp; dry</Value></Tag></TagSet></Tagging>";
+        c.send(ask(http::Method::PUT, set)).await.unwrap();
+        let said = c.send(ask(http::Method::GET, "")).await.unwrap().text();
+        assert!(
+            said.contains("clean &amp; dry") && !said.contains("tenant"),
+            "{said}"
+        );
+        // the object is what it was
+        let get = |sub: Option<&'static str>| {
+            let r = S3Request::new("GetObject", http::Method::GET)
+                .bucket("demo")
+                .key("tagged.txt");
+            sub.into_iter().fold(r, |r, s| r.query(s, ""))
+        };
+        assert_eq!(c.send(get(None)).await.unwrap().text(), "words");
+        // a setting it does not have is refused, not answered with the object
+        assert!(c.send(get(Some("acl"))).await.is_err());
+        c.send(ask(http::Method::DELETE, "")).await.unwrap();
+        let said = c.send(ask(http::Method::GET, "")).await.unwrap().text();
+        assert!(said.contains("<TagSet></TagSet>"), "{said}");
     }
 
     #[tokio::test]
