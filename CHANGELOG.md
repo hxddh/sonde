@@ -46,6 +46,8 @@ A failure that is passed over is seen too.
 - A trial could say "never written" of an output whose name holds an id that was digits alone by chance.
 - Inputs deleted one by one, each once its output is written, were told to be deleted as a batch.
 - A pyarrow program was now and then shown no change for its finding, where few looks at it fell inside the library.
+- In the app, what was chosen in a run (a finding with its fix, an operation) could close by itself as its program ended: now and
+  then the demo's fix, just opened.
 
 ### 中文
 
@@ -68,6 +70,7 @@ A failure that is passed over is seen too.
 - 修复：输出名字里的 id 碰巧全是数字时，试验可能误说它「从未写出」。
 - 修复：处理完一个就删除一个输入的程序，曾被建议改成批量删除。
 - 修复：pyarrow 程序的发现偶尔没有给出改法（采样很少落在库内部时）。
+- 修复：应用里，程序结束的那一刻，在运行中选中的内容（一条发现及其改法、一个操作）可能自己关掉：演示刚打开的修复面板偶尔就会这样。
 
 ## [47.0.0] - 2026-12-25
 
