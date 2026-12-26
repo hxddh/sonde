@@ -35,6 +35,7 @@ A failure that is passed over is seen too.
 - `check` fails on each of the new findings but `obs.tagged` until it is fixed: `--init` never writes them as known.
 - The app is on Native Shell 0.11: its tables draw faster, an update downloads what changed alone where it can, and a run's
   operations come back where they were left, in the order they were sorted.
+- Where the bytes went names each line of code beside its bar: the note under it ("By line: …") is gone.
 - A release waits for the app's tests on macOS.
 
 ### Fixed
@@ -59,6 +60,7 @@ A failure that is passed over is seen too.
 - 变更：试验后多出来、而程序自己从不读取的对象，标为「残留」，不再标为「降级」。
 - 变更：除 `obs.tagged` 外，新发现修好之前 `check` 一直不通过：`--init` 从不把它们记为已知。
 - 变更：应用升级到 Native Shell 0.11：表格绘制更快，更新在可行时只下载有变化的部分，切换面板后操作列表会回到原来的位置和排序。
+- 变更：字节去向图把代码行直接写在图上，图下方「按行」的注释随之去掉。
 - 变更：发布前必须通过应用在 macOS 上的测试。
 - 修复：演示存储曾把 `?tagging`、`?acl` 等请求当成对象本身：`PUT ?tagging` 会用标签覆盖对象。它不支持的，现在回 501。
 - 修复：演示存储曾把写入时间精确到毫秒；S3 只到秒，现在与 S3 一致。
