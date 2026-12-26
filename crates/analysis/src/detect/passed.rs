@@ -131,6 +131,11 @@ fn family<'a>(b: &'a str, key: &'a str) -> Option<(&'a str, &'a str, &'a str)> {
 /// another has a greater number (`v9` after `v10`): `obs.nameorder`.
 pub(super) fn name_order(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     let records = ctx.records;
+    // (`v9`, not `v09`: with noughts before them names are in their numbers' order)
+    let plain = |k: &str| numbered(k).is_some_and(|(_, n, _)| !n.starts_with('0'));
+    if !(records.iter()).any(|r| r.kind == "GetObject" && r.key.as_deref().is_some_and(plain)) {
+        return;
+    }
     // what each listing was followed by: the one key read of what it lists
     struct Look<'a> {
         id: u64,
@@ -140,6 +145,8 @@ pub(super) fn name_order(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) 
         read: Option<(&'a str, u64)>,
         more: bool,
     }
+    // (one key was read after it, and that one numbered)
+    let told = |l: &Look| !l.more && l.read.is_some_and(|(k, _)| plain(k));
     let mut looks: HashMap<At, Look> = HashMap::new();
     let mut lengths: BTreeSet<usize> = BTreeSet::new();
     let mut alone: Vec<(&str, Look)> = Vec::new();
@@ -160,7 +167,8 @@ pub(super) fn name_order(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) 
                 read: None,
                 more: false,
             };
-            alone.extend(looks.insert((b, prefix), new).map(|l| (b, l)));
+            let last = looks.insert((b, prefix), new);
+            alone.extend(last.filter(told).map(|l| (b, l)));
         } else if r.kind == "GetObject"
             && let Some(k) = r.key.as_deref()
         {
@@ -180,12 +188,15 @@ pub(super) fn name_order(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) 
             }
         }
     }
-    alone.extend(looks.into_iter().map(|((b, _), l)| (b, l)));
+    alone.extend(
+        looks
+            .into_iter()
+            .map(|((b, _), l)| (b, l))
+            .filter(|(_, l)| told(l)),
+    );
     let alone: Vec<(&str, &str, i64, [u64; 2])> = alone
         .into_iter()
-        .filter(|(_, l)| !l.more)
         .filter_map(|(b, l)| l.read.map(|(k, id)| (b, k, l.at, [l.id, id])))
-        .filter(|(_, k, ..)| numbered(k).is_some_and(|(_, n, _)| !n.starts_with('0')))
         .collect();
     if alone.is_empty() {
         return;
@@ -356,16 +367,14 @@ pub(super) fn passed_over(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>)
             .any(|n| rounds.contains_key(&(b, &k[..*n])))
     };
     // each object under them: when it was written, how often, and read
-    #[derive(Default)]
+    // (a run may write a million: small, its write by its place)
     struct Came {
-        from: i64,
-        to: i64,
-        id: u64,
-        writes: usize,
-        read: Option<i64>,
+        write: u32,
+        once: bool,
+        read: bool,
     }
     let mut came: HashMap<At, Came> = HashMap::new();
-    for r in records {
+    for (i, r) in records.iter().enumerate() {
         let write = writes_object(r) && done(r);
         if !write && r.kind != "GetObject" && !r.kind.starts_with("Delete") {
             continue;
@@ -374,27 +383,32 @@ pub(super) fn passed_over(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>)
             continue;
         };
         if write {
-            let o = came.entry(at).or_default();
-            (o.from, o.to, o.id) = (start_us(r), end_us(r), r.id);
-            o.writes += 1;
+            came.entry(at)
+                .and_modify(|o| o.once = false)
+                .or_insert(Came {
+                    write: i as u32,
+                    once: true,
+                    read: false,
+                });
         } else if let Some(o) = came.get_mut(&at) {
             // (taken away is dealt with, as read is)
-            o.read.get_or_insert(start_us(r));
+            o.read = true;
         }
     }
     let mut passed: BTreeMap<At, u64> = BTreeMap::new();
     let mut ids: BTreeSet<u64> = BTreeSet::new();
     'places: for ((b, prefix), all) in &mut rounds {
         all.sort_unstable();
+        let write = |o: &Came| &records[o.write as usize];
         let mut here: Vec<(&str, &Came)> = came
             .iter()
-            .filter(|((cb, k), o)| cb == b && k.starts_with(*prefix) && o.writes == 1)
+            .filter(|((cb, k), o)| cb == b && k.starts_with(*prefix) && o.once)
             .map(|((_, k), o)| (*k, o))
             .collect();
-        here.sort_by_key(|(k, o)| (o.to, *k));
+        here.sort_by_key(|(k, o)| (end_us(write(o)), *k));
         let shapes: HashSet<String> = here
             .iter()
-            .filter(|(_, o)| o.read.is_some())
+            .filter(|(_, o)| o.read)
             .map(|(k, _)| crate::profile::stable(k))
             .collect();
         here.retain(|(k, _)| shapes.contains(&crate::profile::stable(k)));
@@ -403,20 +417,20 @@ pub(super) fn passed_over(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>)
             let (since, until) = (w[0].1, w[1].0);
             let round: Vec<&(&str, &Came)> = here
                 .iter()
-                .filter(|(_, o)| o.from >= since && o.to <= until)
+                .filter(|(_, o)| start_us(write(o)) >= since && end_us(write(o)) <= until)
                 .collect();
-            let first = round.iter().position(|(_, o)| o.read.is_some());
+            let first = round.iter().position(|(_, o)| o.read);
             // (a round that read none of what came says nothing)
             let Some(first) = first else { continue };
             // and those after the first read were read too: a time tells
             // them apart, and nothing else
-            let from = round[first].1.from;
-            if (round[first..].iter()).any(|(_, o)| o.read.is_none() && o.from > from) {
+            let from = start_us(write(round[first].1));
+            if (round[first..].iter()).any(|(_, o)| !o.read && start_us(write(o)) > from) {
                 continue 'places;
             }
-            over.extend(round[..first].iter().map(|(k, o)| (*k, o.id)));
+            over.extend(round[..first].iter().map(|(k, o)| (*k, write(o).id)));
             if first > 0 {
-                ids.insert(round[first].1.id);
+                ids.insert(write(round[first].1).id);
             }
         }
         for (k, id) in over {
