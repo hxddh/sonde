@@ -18,9 +18,11 @@ use std::time::Duration;
 use futures::StreamExt;
 use reqlog::Record;
 use sonde_proxy::crash::Crash;
-use sonde_proxy::fault::{COPIES, COPIES_HOLD_MS, CRASH, Effect, Scenario, data_scenario};
+use sonde_proxy::fault::{
+    Aim, COPIES, COPIES_HOLD_MS, CRASH, DENIED, Effect, Scenario, data_scenario,
+};
 
-use crate::data::{self, Baseline, Data, Point, Rules, State, Wrong};
+use crate::data::{self, Baseline, Data, Point, Rules, State, Target, Wrong};
 use crate::phrase::{Phrase, p};
 use crate::run::RunFile;
 use crate::trial::{Trial, Trying};
@@ -39,6 +41,8 @@ pub struct Once {
     pub place: String,
     /// The write its program is ended at.
     pub crash: Option<Arc<Crash>>,
+    /// The request it is refused for good.
+    pub aim: Option<Arc<Aim>>,
     /// The longest its program may run.
     pub limit: Duration,
 }
@@ -79,7 +83,7 @@ pub trait Host {
     fn judged(&self, trial: &Trial);
 }
 
-pub const NAMES: &[&str] = &[CRASH, COPIES];
+pub const NAMES: &[&str] = &[DENIED, CRASH, COPIES];
 
 /// About how long the tries of a crash may take together, unless their
 /// count is asked for.
@@ -92,6 +96,16 @@ pub struct Asked {
     /// `crash:20`: how many writes to try.
     tries: Option<usize>,
     copies: bool,
+    denied: bool,
+    /// `denied:20`: how many kinds of request to refuse.
+    refusals: Option<usize>,
+}
+
+/// The count after a trial's name (`crash:20`).
+fn count_of(name: &str, n: &str, of: &str) -> Result<usize, String> {
+    (n.parse().ok())
+        .filter(|n| (1..=data::TRIES_MAX).contains(n))
+        .ok_or_else(|| format!("{name}: {of} are a count from 1 to {}", data::TRIES_MAX))
 }
 
 impl Asked {
@@ -110,17 +124,12 @@ impl Asked {
             (CRASH, None) => self.crash = true,
             (CRASH, Some(n)) => {
                 self.crash = true;
-                self.tries = Some(
-                    n.parse()
-                        .ok()
-                        .filter(|n| (1..=data::TRIES_MAX).contains(n))
-                        .ok_or_else(|| {
-                            format!(
-                                "{name}: the writes to try a crash after are a count from 1 to {}",
-                                data::TRIES_MAX
-                            )
-                        })?,
-                );
+                self.tries = Some(count_of(name, n, "the writes to try a crash after")?);
+            }
+            (DENIED, None) => self.denied = true,
+            (DENIED, Some(n)) => {
+                self.denied = true;
+                self.refusals = Some(count_of(name, n, "the kinds of request to refuse")?);
             }
             _ => return Ok(false),
         }
@@ -128,7 +137,7 @@ impl Asked {
     }
 
     fn any(&self) -> bool {
-        self.crash || self.copies
+        self.crash || self.copies || self.denied
     }
 }
 
@@ -143,6 +152,10 @@ pub struct Plan {
     crash: Option<Vec<Point>>,
     writes: usize,
     copies: bool,
+    /// The requests refused for good, one a try, and how many kinds the run
+    /// has.
+    denied: Option<Vec<Target>>,
+    kinds: usize,
     rules: Rules,
     /// On a store of the user's: each run's objects go once compared.
     own: bool,
@@ -160,8 +173,12 @@ impl NoPlace {
 impl Plan {
     /// The trials it holds, as the scenarios are named.
     pub fn scenarios(&self) -> Vec<Scenario> {
-        [(self.crash.is_some(), CRASH), (self.copies, COPIES)]
-            .into_iter()
+        let on = [
+            (self.denied.is_some(), DENIED),
+            (self.crash.is_some(), CRASH),
+            (self.copies, COPIES),
+        ];
+        on.into_iter()
             .filter(|(on, _)| *on)
             .filter_map(|(_, name)| data_scenario(name))
             .collect()
@@ -188,11 +205,12 @@ pub fn plan(
     };
     // (named, or by default when nothing is)
     let default = no_fault_asked && !asked.any();
+    let denied = asked.denied || (default && rules.denied != Some(false));
     let (mut crash, copies) = (
         asked.crash || (default && rules.crash != Some(false)),
         asked.copies || (default && rules.two_copies != Some(false)),
     );
-    if !crash && !copies {
+    if !crash && !copies && !denied {
         return Ok(out);
     }
     let most = asked
@@ -223,6 +241,13 @@ pub fn plan(
     out.crash = crash.then_some(points);
     out.writes = writes;
     out.copies = copies;
+    if denied {
+        let most = asked
+            .refusals
+            .unwrap_or_else(|| ((TRIES_MS / wall_ms.max(1.0)) as usize).clamp(2, data::TRIES));
+        let (targets, kinds) = data::targets(clean, most);
+        (out.denied, out.kinds) = ((!targets.is_empty()).then_some(targets), kinds);
+    }
     Ok(out)
 }
 
@@ -237,6 +262,18 @@ struct Try {
     requests: usize,
     /// The run after it did all of it again, on its own ([`data::on_its_own`]).
     alone: bool,
+}
+
+/// One request refused for good, before it is judged.
+struct Refusal {
+    kind: String,
+    at: Option<crate::trial::Where>,
+    left: State,
+    claimed: Option<String>,
+    exit: i32,
+    endless: bool,
+    file: PathBuf,
+    requests: usize,
 }
 
 /// Two copies run at once, before they are judged.
@@ -303,6 +340,7 @@ impl<H: Host> Runs<'_, H> {
         file: &str,
         place: &str,
         crash: Option<Arc<Crash>>,
+        aim: Option<Arc<Aim>>,
     ) -> Result<(Ended, Vec<Record>), H::Error> {
         let stem = crate::trial::run_stem(
             &self.of,
@@ -316,6 +354,7 @@ impl<H: Host> Runs<'_, H> {
             scenario: scenario.clone(),
             place: place.into(),
             crash,
+            aim,
             limit: self.limit,
         };
         let ran = self.host.run(once).await?;
@@ -541,7 +580,7 @@ pub async fn run<H: Host>(
     wall_ms: f64,
     trying: &mut Trying,
 ) -> Result<Option<&'static str>, H::Error> {
-    if plan.crash.is_none() && !plan.copies {
+    if plan.crash.is_none() && !plan.copies && plan.denied.is_none() {
         return Ok(None);
     }
     let runs = Runs {
@@ -591,9 +630,19 @@ async fn tried<H: Host>(
 ) -> Result<Tried, H::Error> {
     let stopped = |under| Ok(Tried::Stopped(under));
     let points = plan.crash.as_deref().unwrap_or(&[]);
+    let targets = plan.denied.as_deref().unwrap_or(&[]);
     runs.host.plans(&format!(
         "Its data, each time from the same start: {}. {} more runs.",
         [
+            (!targets.is_empty()).then(|| match targets.len() {
+                1 => "a request refused for good".to_string(),
+                n if n == plan.kinds =>
+                    format!("one request of each of its {n} kinds refused for good"),
+                n => format!(
+                    "one request of {n} of its {} kinds refused for good",
+                    plan.kinds
+                ),
+            }),
             (!points.is_empty()).then(|| format!(
                 "killed after {} write{}, one a time, and run again",
                 match points.len() {
@@ -609,15 +658,22 @@ async fn tried<H: Host>(
         .collect::<Vec<_>>()
         .join("; "),
         // two with nothing done to them say what is the same from run to run
-        2 + 2 * points.len() + 4 * usize::from(plan.copies)
+        2 + targets.len() + 2 * points.len() + 4 * usize::from(plan.copies)
     ));
     let crash = data_scenario(CRASH).expect("built in");
     let copies = data_scenario(COPIES).expect("built in");
-    runs.host.begins(if plan.crash.is_some() {
-        &crash
-    } else {
-        &copies
-    });
+    let denied = data_scenario(DENIED).expect("built in");
+    let first = match (plan.denied.is_some(), plan.crash.is_some()) {
+        (true, _) => &denied,
+        (_, true) => &crash,
+        _ => &copies,
+    };
+    runs.host.begins(first);
+    let under_first = match (plan.denied.is_some(), plan.crash.is_some()) {
+        (true, _) => DENIED,
+        (_, true) => CRASH,
+        _ => COPIES,
+    };
     let quiet = Scenario {
         rules: Vec::new(),
         ..crash.clone()
@@ -628,13 +684,14 @@ async fn tried<H: Host>(
         .map(|n| runs.name(n))
         .chain([runs.name(&format!("{COPIES}-late"))])
         .chain((1..=points.len()).map(|i| runs.name(&format!("{CRASH}-{i}"))))
+        .chain((1..=targets.len()).map(|i| runs.name(&format!("{DENIED}-{i}"))))
         .chain([crate::trial_plan::CLEAN.to_string()])
         .collect();
     let mut controls: Vec<State> = Vec::new();
     let mut untold: Option<Phrase> = None;
     for i in 1..=2 {
         match control(runs, &quiet, i, plan.own).await? {
-            Control::Stopped => return stopped(CRASH),
+            Control::Stopped => return stopped(under_first),
             Control::Not(why) => {
                 untold = Some(why);
                 break;
@@ -642,13 +699,50 @@ async fn tried<H: Host>(
             Control::Ran(state) => controls.push(state),
         }
     }
-    let mut base = Baseline::of(&controls, names.clone(), plan.rules.clone());
+    let mut base = Baseline::of(&controls, names.clone(), plan.rules.clone())
+        .reading(&controls, &clean_run.records);
     if untold.is_none() && base.unknown {
         untold = Some(p("trial.note.batch", &[]));
     }
     if let Some(why) = untold {
         runs.host.say(why);
         return Ok(Tried::Judged(Vec::new()));
+    }
+    let mut refusals: Vec<Refusal> = Vec::new();
+    for (i, target) in targets.iter().enumerate() {
+        let file = format!("{DENIED}-{}", i + 1);
+        let place = runs.name(&file);
+        runs.host.restore();
+        let aim = Arc::new(Aim::new(data::is_target(target.clone(), place.clone())));
+        let (ran, records) = runs
+            .one(&denied, &file, &place, None, Some(aim.clone()))
+            .await?;
+        if ran.cut {
+            return stopped(DENIED);
+        }
+        // it did not send that request this time: nothing was tried
+        if !aim.met() {
+            let _ = std::fs::remove_file(&ran.file);
+            continue;
+        }
+        let at = data::refused(&records).map(crate::trial::where_of);
+        let claimed = data::claimed(&records);
+        let Some(state) = runs.left(&place, &records, Some(&base)).await else {
+            return stopped(DENIED);
+        };
+        refusals.push(Refusal {
+            kind: target.kind.clone(),
+            at,
+            left: state,
+            claimed,
+            exit: ran.code,
+            endless: ran.over,
+            file: ran.file,
+            requests: records.len(),
+        });
+    }
+    if plan.denied.is_some() && plan.crash.is_some() {
+        runs.host.begins(&crash);
     }
     let mut tries: Vec<Try> = Vec::new();
     for (i, point) in points.iter().enumerate() {
@@ -657,7 +751,13 @@ async fn tried<H: Host>(
         runs.host.restore();
         let at = Arc::new(Crash::new(data::at_point(point.clone(), place.clone())));
         let (ran, mut records) = runs
-            .one(&crash, &format!("{CRASH}-{n}"), &place, Some(at.clone()))
+            .one(
+                &crash,
+                &format!("{CRASH}-{n}"),
+                &place,
+                Some(at.clone()),
+                None,
+            )
             .await?;
         if ran.cut {
             return stopped(CRASH);
@@ -669,7 +769,7 @@ async fn tried<H: Host>(
         }
         let after = data::found(point, &place, &records);
         let (ran, again) = runs
-            .one(&quiet, &format!("{CRASH}-{n}-again"), &place, None)
+            .one(&quiet, &format!("{CRASH}-{n}-again"), &place, None, None)
             .await?;
         if ran.cut {
             return stopped(CRASH);
@@ -693,7 +793,7 @@ async fn tried<H: Host>(
         });
     }
     let mut both: Vec<Both> = Vec::new();
-    if plan.copies && plan.crash.is_some() {
+    if plan.copies && (plan.crash.is_some() || plan.denied.is_some()) {
         runs.host.begins(&copies);
     }
     // begun together, then one begun half-way through the other (a schedule
@@ -742,7 +842,7 @@ async fn tried<H: Host>(
         });
         let (one, two) = futures::join!(
             async {
-                let ran = runs.one(&copies, &name, &place, watch).await;
+                let ran = runs.one(&copies, &name, &place, watch, None).await;
                 // (it ended sooner: the other begins after it)
                 begins();
                 ran
@@ -751,7 +851,7 @@ async fn tried<H: Host>(
                 if i == 1 {
                     let _ = begin.await;
                 }
-                runs.one(&unlike, &other, &place, None).await
+                runs.one(&unlike, &other, &place, None, None).await
             },
         );
         let ((one, mut records), (two, other)) = (one?, two?);
@@ -776,17 +876,20 @@ async fn tried<H: Host>(
     // contents that differ are held against a third run with nothing done
     // to it: what two had the same by chance is not the program's to keep
     let differs = |base: &Baseline, s: &State| base.against(s).is_some_and(|w| w.different > 0);
-    if tries.iter().any(|t| differs(&base, &t.left)) || both.iter().any(|b| differs(&base, &b.left))
+    if tries.iter().any(|t| differs(&base, &t.left))
+        || both.iter().any(|b| differs(&base, &b.left))
+        || (refusals.iter()).any(|t| t.exit == 0 && differs(&base, &t.left))
     {
         // (its writes held as two copies' are: a time it took, written down,
         // is not the same then)
         let held = if plan.copies { &copies } else { &quiet };
         match control(runs, held, 3, plan.own).await? {
-            Control::Stopped => return stopped(CRASH),
+            Control::Stopped => return stopped(under_first),
             Control::Not(_) => {}
             Control::Ran(state) => {
                 controls.push(state);
-                base = Baseline::of(&controls, names, plan.rules.clone());
+                base = Baseline::of(&controls, names, plan.rules.clone())
+                    .reading(&controls, &clean_run.records);
             }
         }
     }
@@ -798,6 +901,7 @@ async fn tried<H: Host>(
         // (each run after a crash did a clean run's work, on nothing the one
         // before it left: contents that cannot be compared are a clean run's)
         untold: if alone { 0 } else { base.untold() },
+        stopped: None,
         wrong,
     };
     let requests = clean_run.records.len();
@@ -807,6 +911,42 @@ async fn tried<H: Host>(
         runs.host.judged(t);
     };
     let mut wrong_places: Vec<String> = Vec::new();
+    if plan.denied.is_some() {
+        // one that ends with an error said what went wrong: what it left
+        // undone is no one's surprise. One that ends well is held to its
+        // clean run's data
+        let mut wrong: Vec<(Wrong, &Refusal)> = Vec::new();
+        for t in refusals.iter().filter(|t| t.exit == 0 || t.endless) {
+            let Some(mut w) = base.against(&t.left).or(t.endless.then(Wrong::default)) else {
+                continue;
+            };
+            w.endless = t.endless;
+            w.after = t.at.clone();
+            w.refused = Some(t.kind.clone());
+            w.claimed = t.claimed.clone().filter(|_| w.extra > 0);
+            wrong.push((w, t));
+            wrong_places.push(t.left.name.clone());
+        }
+        let stopped = (refusals.iter())
+            .filter(|t| t.exit != 0 && !t.endless)
+            .count();
+        let shown = wrong
+            .iter()
+            .min_by_key(|(w, _)| data::rank(w))
+            .map(|(_, t)| *t)
+            .or(refusals.first());
+        let data = Data {
+            stopped: Some(stopped),
+            ..figures(
+                refusals.len(),
+                plan.kinds,
+                wrong.iter().map(|(w, _)| w.clone()).collect(),
+                stopped == refusals.len(),
+            )
+        };
+        let t = data::verdict(&denied, data, (shown.map_or(0, |t| t.requests), requests));
+        keep(t, shown.map(|t| &t.file));
+    }
     if plan.crash.is_some() {
         let mut wrong: Vec<(Wrong, &Try)> = Vec::new();
         for t in &tries {
@@ -886,7 +1026,9 @@ async fn control<H: Host>(
 ) -> Result<Control, H::Error> {
     let place = runs.name(&format!("clean-{i}"));
     runs.host.restore();
-    let (ran, records) = runs.one(quiet, &format!("clean-{i}"), &place, None).await?;
+    let (ran, records) = runs
+        .one(quiet, &format!("clean-{i}"), &place, None, None)
+        .await?;
     if ran.cut {
         return Ok(Control::Stopped);
     }
@@ -925,6 +1067,8 @@ mod tests {
         assert!(a.named("two-copies", &[]).unwrap());
         assert!(a.named("crash:20", &[]).unwrap());
         assert_eq!((a.copies, a.crash, a.tries), (true, true, Some(20)));
+        assert!(a.named("denied:3", &[]).unwrap());
+        assert_eq!((a.denied, a.refusals), (true, Some(3)));
         assert!(!a.named("slowdown", &[]).unwrap());
         assert!(a.named("crash:0", &[]).is_err() && a.named("crash:x", &[]).is_err());
     }

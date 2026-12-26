@@ -122,11 +122,11 @@ policy = "no-delete"      # what the program may do: allow (default; a trial: no
 name-callers = true       # name the code that sent each request (Python, Node.js, Java); false: off
 tls = false               # also serve TLS, with a certificate the program is told to trust
 
-[data]                    # what `crash` and `two-copies` hold what is left to: trials.md
+[data]                    # what `denied`, `crash` and `two-copies` hold what is left to: trials.md
 ignore = ["logs/"]        # not compared
 may-repeat = ["out/*.parquet"]   # more of these than a clean run leaves is right
-exact = ["events/"]       # one more of these is broke, not degraded
-two-copies = false        # never two at once: not tried (`crash = false` likewise)
+exact = ["events/"]       # one more of these is broke, not leftovers or degraded
+two-copies = false        # never two at once: not tried (`crash = false`, `denied = false` likewise)
 
 [[scenario]]              # trials.md
 name = "flaky-wal"

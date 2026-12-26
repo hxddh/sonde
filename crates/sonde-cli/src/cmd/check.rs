@@ -1427,12 +1427,12 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
         println!(
             "{}  {}{}",
             paint(
-                &format!("{:<8}", t.standing.label()),
+                &format!("{:<9}", t.standing.label()),
                 match t.standing {
                     Standing::Broke => "31",
                     Standing::Degraded => "33",
                     Standing::Untested | Standing::Unclear => "2",
-                    Standing::Survived => "32",
+                    Standing::Survived | Standing::Leftovers => "32",
                     Standing::Refused => "33",
                 },
                 color

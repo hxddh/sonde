@@ -952,6 +952,7 @@ async fn every_json_output_is_as_its_schema_says() {
             &crash,
             sonde_analysis::data::Data {
                 tried: 8,
+                stopped: Some(5),
                 writes: 12,
                 objects: 7,
                 varying: 1,
@@ -967,6 +968,9 @@ async fn every_json_output_is_as_its_schema_says() {
                     exit: Some(1),
                     endless: true,
                     exact: false,
+                    read: true,
+                    claimed: Some("receipts/p-1041.json".into()),
+                    refused: Some("DeleteObjects".into()),
                     commits: 1,
                 }],
             },
@@ -1704,7 +1708,17 @@ async fn every_json_output_is_as_its_schema_says() {
             holds("show", &b.json(&args, 0).await);
         }
         for by in [
-            "path", "state", "critical", "retry", "data", "order", "publish", "history", "origin",
+            "path",
+            "state",
+            "critical",
+            "retry",
+            "data",
+            "order",
+            "publish",
+            "history",
+            "origin",
+            "failure",
+            "overwrite",
         ] {
             let args = ["show", ways, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
@@ -1754,6 +1768,32 @@ async fn every_json_output_is_as_its_schema_says() {
         for folder in 'a'..='n' {
             send("GetObject", format!("told/{folder}/x.json"), 9.0);
         }
+        // written over at once, by many lines, each in a folder of its own,
+        // and as many kinds of failure left as they were (48.0)
+        let mut lines = 0;
+        for folder in 'a'..='n' {
+            for _ in 0..2 {
+                send("PutObject", format!("over/{folder}/x.json"), 900.0);
+                lines += 1;
+            }
+        }
+        for status in 500..512 {
+            send("GetObject", format!("failed/{status}.json"), 9.0);
+        }
+        let n = published.records.len();
+        for r in &mut published.records[n - 12..] {
+            let key = r.key.as_deref().unwrap();
+            r.status = key[7..10].parse().ok();
+        }
+        for (i, r) in published.records[n - 12 - lines..n - 12]
+            .iter_mut()
+            .enumerate()
+        {
+            let headers = &mut r.lists_mut().response_headers;
+            headers.retain(|h| !h.name.eq_ignore_ascii_case("etag"));
+            headers.push(reqlog::Header::new("ETag", format!("\"{i}\"")));
+        }
+        published.header.program_exit = Some(0);
         let file = b.path("published.sonde");
         sonde_analysis::import::save(&published, &file).unwrap();
         let file = file.to_str().unwrap();
@@ -1764,7 +1804,9 @@ async fn every_json_output_is_as_its_schema_says() {
         assert!(gaps.iter().any(|g| g["as"] == "early"), "{gaps:?}");
         let object = &shown["why"]["history"]["objects"][0];
         assert_eq!(object["outlived"], 1, "{object}");
-        for by in ["publish", "history"] {
+        assert_eq!(shown["why"]["over"]["unread"], 14);
+        assert_eq!(shown["why"]["aftermath"]["groups"][0]["became"], "wentOn");
+        for by in ["publish", "history", "overwrite"] {
             let args = ["show", file, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
         }
@@ -1808,8 +1850,14 @@ async fn every_json_output_is_as_its_schema_says() {
         let trend = b.json(&["runs", "trend", file, "-f", "json"], 0).await;
         assert!(trend["runs"][0]["retryMs"].is_number(), "{trend}");
         holds("runs-trend", &trend);
-        let args = ["show", file, "--by", "retry", "-f", "json"];
-        holds("show-by", &b.json(&args, 0).await);
+        for by in ["retry", "failure"] {
+            let args = ["show", file, "--by", by, "-f", "json"];
+            let by = b.json(&args, 0).await;
+            holds("show-by", &by);
+            if let Some(g) = by["aftermath"]["groups"].get(0) {
+                assert_eq!((&g["became"], &g["attempts"]), (&"again".into(), &2.into()));
+            }
+        }
     }
     // a finding an engine's setting acts on: the setting, and where the
     // program's folder sets it (a SlateDB reader polling its manifest every

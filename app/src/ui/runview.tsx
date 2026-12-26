@@ -902,6 +902,8 @@ export function operationColumns(width: number, wanted: { format: boolean; bar: 
   return { shown: ["status", "title", "duration", ...ranked], title: width > 0 ? Math.max(COLUMN.titleLeast, width - used - 2) : COLUMN.title, widths };
 }
 
+/** A figure's cell: even digits, at the table's own drawing. */
+const FIGURES = `${TEXT.small} tabular-nums`;
 /** An operation as a row of the table: its words, made once (`OperationsTable`'s `data`). */
 type OpRow = { status: StatusTone; time: string; format: string; title: string; requests: string; duration: string; bar: string; notes: string };
 /** The most rows' words kept made: past it they are made again as they come (a long scroll through a large run). */
@@ -973,22 +975,22 @@ export function OperationsTable(props: {
     const column = (key: OpColumn) => {
       switch (key) {
         case "status":
-          return { key, title: "", width: l.widths.status, resizable: false, selectable: false };
+          return { key, title: "", width: l.widths.status, resizable: false, selectable: false, renderCell: cell };
         case "title":
           // the room the others leave, as the table lays them out
-          return { key, title: t("column.operation"), width: COLUMN.titleLeast, minWidth: COLUMN.titleLeast, grow: 1 };
+          return { key, title: t("column.operation"), width: COLUMN.titleLeast, minWidth: COLUMN.titleLeast, grow: 1, renderCell: cell };
         case "duration":
-          return { key, title: t("runs.took"), width: l.widths.duration, align: "end" as const, sortable: true };
+          return { key, title: t("runs.took"), width: l.widths.duration, align: "end" as const, sortable: true, cellClass: FIGURES };
         case "requests":
-          return { key, title: t("column.requests"), width: l.widths.requests, align: "end" as const, sortable: true };
+          return { key, title: t("column.requests"), width: l.widths.requests, align: "end" as const, sortable: true, cellClass: FIGURES };
         case "time":
-          return { key, title: t("column.time"), width: l.widths.time, sortable: true };
+          return { key, title: t("column.time"), width: l.widths.time, sortable: true, cellClass: TEXT.time };
         case "bar":
-          return { key, title: t("column.when"), width: l.widths.bar, minWidth: COLUMN.whenLeast };
+          return { key, title: t("column.when"), width: l.widths.bar, minWidth: COLUMN.whenLeast, renderCell: cell };
         case "format":
-          return { key, title: t("column.format"), width: l.widths.format };
+          return { key, title: t("column.format"), width: l.widths.format, renderCell: cell };
         case "notes":
-          return { key, title: t("column.notes"), width: l.widths.notes, minWidth: COLUMN.notesLeast };
+          return { key, title: t("column.notes"), width: l.widths.notes, minWidth: COLUMN.notesLeast, cellClass: TEXT.note };
       }
     };
     // every column, those with no room (or not wanted) hidden rather than taken out: a column keeps the width it was
@@ -1025,6 +1027,7 @@ export function OperationsTable(props: {
       return row;
     });
   };
+  // (the cells of the columns that are more than text; the figures, times and notes are the table's own)
   const cell = (c: { row: number; key: string; text: string }) => {
     const e = ep(c.row);
     if (!e) return <Text class="text-body">{c.text}</Text>;
@@ -1066,15 +1069,6 @@ export function OperationsTable(props: {
           </View>
         );
       }
-      case "notes":
-        return <Text class={`${TEXT.note} line-clamp-1`}>{c.text}</Text>;
-      case "time":
-        // from the episode, not the cell's text: DataTable fits that to the column with its own font
-        return <Text class={TEXT.time}>{clock(e.start)}</Text>;
-      case "requests":
-      case "duration":
-        // even figures line up at their end, under their titles
-        return <View class="flex-1 items-end justify-center"><Text class={`${TEXT.small} tabular-nums`}>{c.text}</Text></View>;
       default:
         return <Text class={`${TEXT.body} line-clamp-1`}>{c.text}</Text>;
     }
@@ -1111,7 +1105,6 @@ export function OperationsTable(props: {
       }}
       classes={tableClasses}
       rowClasses={held().map((e) => (props.highlight?.includes(e.index) ? SELECTED : ""))}
-      renderCell={cell}
       renderHeaderCell={titleCells(columns)}
       rowSelectable
       sort={sort()}

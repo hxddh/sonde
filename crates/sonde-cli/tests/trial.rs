@@ -779,7 +779,7 @@ async fn a_program_that_retries_survives_every_scenario() {
     assert!(o.stderr.contains("each trial is a run: "), "{}", o.stderr);
     assert!(o.stderr.contains(&hint), "{}", o.stderr);
     // the verdicts, not the clean run's summary again: its head line alone
-    assert!(o.stderr.contains("  survived  slowdown"), "{}", o.stderr);
+    assert!(o.stderr.contains("  survived   slowdown"), "{}", o.stderr);
     for not in [
         "your program's own",
         "kind ",
@@ -945,7 +945,7 @@ async fn a_program_that_never_retries_and_writes_a_key_twice_did_not_survive() {
         "{}",
         c.stdout
     );
-    assert!(!c.stdout.contains("broke     slowdown"), "{}", c.stdout);
+    assert!(!c.stdout.contains("broke      slowdown"), "{}", c.stdout);
     assert!(c.stdout.contains("\nbroke under a trial\n"), "{}", c.stdout);
     assert!(
         c.stdout
@@ -1220,7 +1220,11 @@ async fn a_clean_run_that_fails_is_not_tried_and_a_scenario_that_meets_nothing_i
     assert!(!o.stderr.contains("did not break"), "{}", o.stderr);
     let c = b.run(None, &["check", run.to_str().unwrap()]).await;
     assert_eq!(c.code, Some(0), "{}", c.stdout);
-    assert!(c.stdout.contains("untested  fail-complete"), "{}", c.stdout);
+    assert!(
+        c.stdout.contains("untested   fail-complete"),
+        "{}",
+        c.stdout
+    );
     assert!(
         c.stdout.trim_end().ends_with("nothing was tried"),
         "{}",
@@ -1440,7 +1444,7 @@ async fn a_sonde_toml_that_says_what_sonde_does_not_know_is_an_error() {
         )
         .await;
     assert_eq!(o.code, Some(0), "{}", o.stderr);
-    assert!(o.stderr.contains("survived  flaky-puts"), "{}", o.stderr);
+    assert!(o.stderr.contains("survived   flaky-puts"), "{}", o.stderr);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2744,7 +2748,7 @@ async fn a_refusal_by_the_policy_under_a_trial_is_its_own_outcome() {
     assert_eq!(t["standing"], "refused", "{t:#}");
     // its keys carry the trial's name already: not told to add it
     assert_eq!(t["finding"]["advice"]["key"], "trial.advice.policy.placed");
-    assert!(o.stderr.contains("refused   slowdown"), "{}", o.stderr);
+    assert!(o.stderr.contains("refused    slowdown"), "{}", o.stderr);
     assert!(
         o.stderr
             .contains("refused by the recording policy (no-delete)"),
@@ -2753,7 +2757,7 @@ async fn a_refusal_by_the_policy_under_a_trial_is_its_own_outcome() {
     );
     let c = b.run(None, &["check", "run.sonde"]).await;
     assert_eq!(c.code, Some(0), "{}", c.stdout);
-    assert!(c.stdout.contains("refused   slowdown"), "{}", c.stdout);
+    assert!(c.stdout.contains("refused    slowdown"), "{}", c.stdout);
 }
 
 /// Broke, changed, tried again: every scenario runs again, what broke is a
@@ -2800,7 +2804,7 @@ async fn trying_again_reads_what_broke_fixed_and_says_it_survived_since() {
     // the verdicts say it: survived now, broke before
     for s in &broke {
         assert!(
-            again.stderr.contains(&format!("  survived  {s}")),
+            again.stderr.contains(&format!("  survived   {s}")),
             "{s}: {}",
             again.stderr
         );

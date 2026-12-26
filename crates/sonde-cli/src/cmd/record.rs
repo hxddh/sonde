@@ -66,6 +66,8 @@ pub(super) struct Under {
     pub(super) place: Option<String>,
     /// The write its program is ended at.
     pub(super) crash: Option<Arc<sonde_proxy::crash::Crash>>,
+    /// The request refused for good.
+    pub(super) aim: Option<Arc<sonde_proxy::fault::Aim>>,
     /// The longest its program may run.
     pub(super) limit: Option<std::time::Duration>,
     /// No trial: the run before it once more, to confirm its time.
@@ -242,7 +244,9 @@ pub(super) async fn start_under(
             listen,
             policy,
             allow_remote,
-            faults: under.map(|u| Arc::new(sonde_proxy::fault::Faults::new(&u.scenario))),
+            faults: under.map(|u| {
+                Arc::new(sonde_proxy::fault::Faults::new(&u.scenario).aimed(u.aim.clone()))
+            }),
             tls,
             made,
             crash: under.and_then(|u| u.crash.clone()),

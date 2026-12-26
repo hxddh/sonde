@@ -1723,13 +1723,14 @@ export const FIT_PADDING = 16;
  * scrolls (every row is there: none is left out). `end` names the columns of
  * figures, set at their cell's end under their titles; `fill` the one column
  * that takes the room the others leave, so the table is as wide as its
- * place; `cell` draws a cell its own way (a status with its dot), and
- * returns nothing for the cells it leaves as text. From `ranked` on, the
+ * place; `cell` draws the cells of the columns `drawn` its own way (a status
+ * with its dot), and returns nothing for those it leaves as text; every other
+ * column's are the table's own text, a view fewer or two for each. From `ranked` on, the
  * columns go by rank where the table is narrow (`fitColumns`: the last
  * first, whole, never clipped). With `onSelect` a row is chosen by a press
  * (by its place in `rows`, whatever the sort; again lets it go), marked as
  * `selected`. */
-export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?: boolean; max?: number; end?: number[]; fill?: number; ranked?: number; selected?: number | null; onSelect?: (row: number | null) => void; label?: string; cell?: (c: { column: number; text: string; /** the row's cells, as text */ cells: string[] }) => JSX.Element | undefined; testID?: string; /** inside a card or a chart: no box of its own, hairlines between its rows only */ bare?: boolean }) {
+export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?: boolean; max?: number; end?: number[]; fill?: number; ranked?: number; selected?: number | null; onSelect?: (row: number | null) => void; label?: string; /** the columns `cell` draws, by their place */ drawn?: number[]; cell?: (c: { column: number; text: string; /** the row's cells, as text */ cells: string[] }) => JSX.Element | undefined; testID?: string; /** inside a card or a chart: no box of its own, hairlines between its rows only */ bare?: boolean }) {
   const sort = signal<DataTableSort | null>(null);
   const width = signal(0);
   // each column as wide as Native Shell measures what it holds once the rows are in (CJK, mono and proportional
@@ -1754,7 +1755,7 @@ export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?:
     const kept = new Set(fitColumns(width(), own.reduce((n, w, c) => (c < from ? n + w : n), 2), 0, own.slice(from).map((w, k) => ({ key: `${from + k}`, width: w }))));
     // (the one that fills grows from its least into the room the others leave; one with no room is hidden, not
     // taken out, so its place and width stay)
-    return props.columns.map((title, c) => ({ key: `c${c}`, title, width: own[c], grow: c === props.fill ? 1 : undefined, sortable: true, align: props.end?.includes(c) ? ("end" as const) : undefined, fitPadding: FIT_PADDING + (props.cell ? FIT_PADDING : 0), hidden: c >= from && !kept.has(`${c}`) }));
+    return props.columns.map((title, c) => ({ key: `c${c}`, title, width: own[c], grow: c === props.fill ? 1 : undefined, sortable: true, align: props.end?.includes(c) ? ("end" as const) : undefined, cellClass: props.end?.includes(c) ? "tabular-nums" : undefined, renderCell: props.cell && props.drawn?.includes(c) ? cell : undefined, fitPadding: FIT_PADDING + (props.drawn?.includes(c) ? FIT_PADDING : 0), hidden: c >= from && !kept.has(`${c}`) }));
   };
   // the rows by their place in `rows`, in the order the sort says
   const order = () => sortRows(props.rows.map((_, i) => i), sort(), (i, key) => sortValue(props.rows[i][Number(key.slice(1))] ?? ""));
@@ -1766,7 +1767,6 @@ export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?:
     const i = order()[row];
     if (i !== undefined) props.onSelect?.(i === props.selected ? null : i);
   };
-  const custom = () => (!!props.cell || !!props.end?.length);
   const cell = (c: { row: number; key: string; text: string }) => {
     const column = Number(c.key.slice(1));
     const own = props.cell?.({ column, text: c.text, cells: sorted()[c.row] ?? [] });
@@ -1789,7 +1789,6 @@ export function SimpleTable(props: { columns: string[]; rows: string[][]; mono?:
       fontFamily={props.mono ? token("font-mono") : tableFace()}
       rowHeight={rowHeight(ROW.dense)}
       classes={props.bare ? BARE_TABLE : TABLE}
-      renderCell={custom() ? cell : undefined}
       renderHeaderCell={titleCells(columns)}
       accessibilityLabel={props.label}
       rowSelectable={!!props.onSelect}

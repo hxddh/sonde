@@ -20,6 +20,7 @@
 //! listing with a key this run wrote left out, once.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -285,6 +286,11 @@ pub const CRASH: &str = "crash";
 /// The trial of two copies of the program at once.
 pub const COPIES: &str = "two-copies";
 
+/// The trial of a refusal: one request of a kind answered 403 AccessDenied
+/// each time it is asked, once a kind tried. What to refuse is the run's
+/// ([`Aim`]), not a rule's.
+pub const DENIED: &str = "denied";
+
 /// How long [`COPIES`] holds each write on its way: what the other copy
 /// does between a read and the write that follows it is done in that time.
 pub const COPIES_HOLD_MS: u64 = 200;
@@ -300,6 +306,10 @@ pub fn data_scenario(name: &str) -> Option<Scenario> {
     Some(match name {
         CRASH => s(
             "killed just after a write, then run again: is the data the clean run's?",
+            vec![],
+        ),
+        DENIED => s(
+            "one request of each kind refused for good: does the program say so, or go on and end as if well?",
             vec![],
         ),
         COPIES => s(
@@ -785,6 +795,44 @@ pub enum Verdict {
     /// Send it on, and leave out of the listing it answers the keys this
     /// run wrote, or its first ([`Faults::hide`]).
     Hide,
+    /// Answer a DeleteObjects as a store that deletes none of its keys does:
+    /// 200, each key under `Errors`.
+    DeleteNone { code: String },
+}
+
+/// Which request a run refuses for good ([`DENIED`]): the first `at` says,
+/// and every attempt at it after.
+pub struct Aim {
+    at: Box<dyn Fn(&Asked<'_>) -> bool + Send + Sync>,
+    /// The request, once it came ([`identity`]).
+    met: Mutex<Option<String>>,
+}
+
+impl Aim {
+    pub fn new(at: impl Fn(&Asked<'_>) -> bool + Send + Sync + 'static) -> Self {
+        Aim {
+            at: Box::new(at),
+            met: Mutex::new(None),
+        }
+    }
+
+    /// Whether the request came, and was refused.
+    pub fn met(&self) -> bool {
+        self.met.lock().is_some()
+    }
+
+    fn hits(&self, a: &Asked<'_>) -> bool {
+        let id = || identity(a.method, a.op, a.bucket, a.key, a.query, a.body_hash);
+        let mut met = self.met.lock();
+        match &*met {
+            Some(m) => *m == id(),
+            None if (self.at)(a) => {
+                *met = Some(id());
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 /// What a verdict counted, to be taken back when the fault could not be
@@ -825,6 +873,23 @@ impl<'a> Asked<'a> {
     }
 }
 
+/// The answer of a store that deleted none of `keys`: 200, and an `<Error>`
+/// for each.
+pub fn none_deleted(keys: &[String], code: &str, message: &str) -> String {
+    let (code, message) = (crate::xml_text(code), crate::xml_text(message));
+    let mut body = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<DeleteResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">",
+    );
+    for k in keys {
+        body.push_str(&format!(
+            "<Error><Key>{}</Key><Code>{code}</Code><Message>{message}</Message></Error>",
+            crate::xml_text(k)
+        ));
+    }
+    body.push_str("</DeleteResult>");
+    body
+}
+
 /// A scenario's rules at work in one proxy, with what they have counted.
 pub struct Faults {
     pub name: String,
@@ -844,6 +909,8 @@ pub struct Faults {
     /// The commit each numbered log was told it lost and has not made
     /// since, by family ([`commit_slot`]): a create past it is held.
     owed: Mutex<HashMap<String, u64>>,
+    /// The one request refused for good, beside the rules.
+    aim: Option<Arc<Aim>>,
 }
 
 /// What a listing asks for the first page of: its bucket, prefix and
@@ -900,7 +967,14 @@ impl Faults {
             written: Mutex::new(HashMap::new()),
             late: Mutex::new(HashSet::new()),
             owed: Mutex::new(HashMap::new()),
+            aim: None,
         }
+    }
+
+    /// With the request `aim` says refused for good.
+    pub fn aimed(mut self, aim: Option<Arc<Aim>>) -> Self {
+        self.aim = aim;
+        self
     }
 
     /// The store's answer showed an object at `bucket/key` (a read or a
@@ -1040,6 +1114,13 @@ impl Faults {
             key,
             ..
         } = *a;
+        if self.aim.as_ref().is_some_and(|aim| aim.hits(a)) {
+            let code = "AccessDenied".to_string();
+            return Some(match op {
+                "DeleteObjects" => Verdict::DeleteNone { code },
+                _ => Verdict::Answer { status: 403, code },
+            });
+        }
         let condition = condition(a.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         let write = matches!(method, "PUT" | "POST" | "DELETE");
         for (i, r) in self.rules.iter().enumerate() {
@@ -1183,6 +1264,34 @@ impl Faults {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_request_aimed_at_is_refused_each_time_and_no_other_is() {
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        let aim = Arc::new(Aim::new(move |a| {
+            a.op == "PutObject" && seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1
+        }));
+        let f = Faults::new(&data_scenario(DENIED).unwrap()).aimed(Some(aim.clone()));
+        let ask = |op, key| f.decide(&Asked::new("PUT", op, Some("b"), Some(key)));
+        assert_eq!(ask("PutObject", "a"), None);
+        assert!(!aim.met());
+        let refused = Some(Verdict::Answer {
+            status: 403,
+            code: "AccessDenied".into(),
+        });
+        assert_eq!(ask("PutObject", "b"), refused);
+        assert!(aim.met());
+        // a third request is another's; the one refused is refused again
+        assert_eq!(ask("PutObject", "c"), None);
+        assert_eq!(ask("PutObject", "b"), refused);
+        let all = Faults::new(&data_scenario(DENIED).unwrap())
+            .aimed(Some(Arc::new(Aim::new(|a| a.op == "DeleteObjects"))));
+        let v = all.decide(&Asked::new("POST", "DeleteObjects", Some("b"), None));
+        assert!(matches!(v, Some(Verdict::DeleteNone { .. })));
+        let body = none_deleted(&["a&b".into(), "c".into()], "AccessDenied", "no");
+        assert_eq!(body.matches("<Error>").count(), 2);
+        assert!(body.contains("<Key>a&amp;b</Key>"));
+    }
 
     #[test]
     fn a_late_object_is_left_out_of_the_first_listing_of_its_place_alone() {

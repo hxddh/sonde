@@ -804,6 +804,7 @@ mod tests {
     fn a_shared_page_never_carries_a_secret_set_before_the_program() {
         let s = crate::run::RunFile {
             header: crate::run::RunHeader {
+                program_exit: None,
                 format: "sonde-run".into(),
                 version: 1,
                 sonde: None,

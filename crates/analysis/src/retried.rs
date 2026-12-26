@@ -99,7 +99,7 @@ fn ms(us: i64) -> f64 {
     (us as f64 / 100.0).round() / 10.0
 }
 
-fn failed_as(r: &Record) -> String {
+pub(crate) fn failed_as(r: &Record) -> String {
     let code = r.rare().error_body.as_deref().and_then(|b| {
         let at = b.find("<Code>")? + 6;
         Some(&b[at..at + b[at..].find("</Code>")?])
@@ -112,7 +112,7 @@ fn failed_as(r: &Record) -> String {
 }
 
 /// The attempts of each call that was sent again, in order, by index.
-fn chains(records: &[Record]) -> Vec<Vec<usize>> {
+pub(crate) fn chains(records: &[Record]) -> Vec<Vec<usize>> {
     let links = crate::signals::retry_links(records);
     let next: HashMap<usize, usize> = links.iter().copied().collect();
     let retry: std::collections::HashSet<usize> = links.iter().map(|l| l.1).collect();

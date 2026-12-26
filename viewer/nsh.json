@@ -2,7 +2,7 @@
   "name": "sonde-viewer",
   "id": "dev.sonde.viewer",
   "version": "47.0.0",
-  "nsh": ">=0.10, <0.11",
+  "nsh": ">=0.11, <0.12",
   "theme": "../app/theme.json",
   "tailwind": {
     "fontSize": {

@@ -138,12 +138,12 @@ for key, job in jobs.items():
             bad.append(f"{key}'s run {n!r} is not matched as {key}")
         if key not in pats and hit:
             bad.append(f"{key} informs, and its run {n!r} reads as decisive {hit} (give it another name)")
-want = {"lint": "lint", "unit (ubuntu-24.04)": "unit", "unit (macos-26)": "unit-desktops", "build / linux-x86_64": "build",
+want = {"lint": "lint", "unit (ubuntu-24.04)": "unit", "unit (macos-26)": "unit-desktops", "ui (macos)": "ui-macos", "build / linux-x86_64": "build",
         "timed": "timed", "ui-perf": "ui-perf", "ui (linux, desktop)": "ui", "ui (linux, screens run)": "ui", "ui (linux, layout viewer)": "ui", "integration (ceph ceph21 rustfs)": "integration", "viewer": "viewer", "decisive": "decisive"}
 for n, k in want.items():
     if k not in match(n):
         bad.append(f"{n!r} does not read as decisive {k}")
-for n in ["ui (macos)", "ui (windows)", "shots (linux)", "advisories", "java (nightly)", "minio (nightly)", "shots (macos)", "build (nightly) / macos-app"]:
+for n in ["ui (windows)", "shots (linux)", "advisories", "java (nightly)", "minio (nightly)", "shots (macos)", "build (nightly) / macos-app"]:
     if match(n):
         bad.append(f"{n!r} reads as decisive {match(n)}")
 print("\n".join(bad) or "ok")

@@ -14,6 +14,7 @@ use crate::profile::Profile;
 
 pub(crate) mod asyncio;
 mod kept;
+mod passed;
 mod wrong;
 pub use asyncio::ASYNCIO;
 
@@ -263,7 +264,7 @@ let span = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")
 let parts: Vec<Bytes> = ranges.iter().map(|&(a, z)| span.slice((a - start) as usize..=(z - start) as usize)).collect();"##,
             ),
         ],
-        "obs.connections" => vec![
+        "obs.connections" | "obs.connections.line" => vec![
             f(
                 "python",
                 "# one client for the whole program, made once: each new client opens connections of its own\ns3 = boto3.client(\"s3\")\n\ndef fetch(key):\n    return s3.get_object(Bucket=b, Key=key)[\"Body\"].read()",
@@ -718,6 +719,9 @@ let size = s3.head_object().bucket(b).key(k).send().await?.content_length();
 let part = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")).send().await?.body.collect().await?.into_bytes();"##,
             ),
         ],
+        "obs.clockkeys" | "obs.nameorder" | "obs.raced" | "obs.passedover" | "obs.movedfirst" => {
+            passed::for_key(key)
+        }
         "obs.latekeys" | "obs.leftover" | "obs.metalost" | "obs.coldsmall" | "obs.coldsmall.gone"
         | "obs.piecemeal" => kept::for_key(key),
         _ => wrong::for_key(key),
@@ -2848,6 +2852,11 @@ fn kind_name(key: &str) -> &'static str {
         "obs.mixedread" => "an object read in two versions",
         "obs.siblings" | "obs.siblings.read" => "a prefix without its slash",
         "obs.firstpage" | "obs.firstpage.asked" => "a listing cut at its first page",
+        "obs.clockkeys" => "objects written over under a name from the clock",
+        "obs.nameorder" => "numbers put in the order of names",
+        "obs.raced" => "a key looked for and written by two at once",
+        "obs.passedover" => "objects a time cursor passes over",
+        "obs.movedfirst" => "inputs moved away before their output",
         "obs.latekeys" => "keys that come late, never listed",
         "obs.leftover" => "parts of a longer write left",
         "obs.metalost" => "metadata lost by a copy",
@@ -2856,7 +2865,9 @@ fn kind_name(key: &str) -> &'static str {
         "obs.headlisted" => "a HEAD for each key listed",
         "obs.growing" => "an object that grows, written whole each time",
         "obs.serial" => "requests one after another",
-        "obs.connections" | "obs.connections.cli" => "a connection opened for each request",
+        "obs.connections" | "obs.connections.cli" | "obs.connections.line" => {
+            "a connection opened for each request"
+        }
         "obs.pool" | "obs.pool.untold" => "requests queued for the client's pool",
         _ => "another",
     }

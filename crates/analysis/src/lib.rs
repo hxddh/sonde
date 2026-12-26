@@ -10,6 +10,7 @@
 //! The recording itself, the endpoint, its policy, faults and TLS, are
 //! `sonde-proxy`'s.
 
+pub mod aftermath;
 pub mod code;
 pub mod critical;
 pub mod data;
@@ -30,6 +31,7 @@ pub mod month;
 pub mod moved;
 pub mod order;
 pub mod origins;
+pub mod over;
 pub mod phrase;
 pub mod pointed;
 pub mod pool;

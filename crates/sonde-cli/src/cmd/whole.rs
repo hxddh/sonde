@@ -115,6 +115,8 @@ pub(super) fn print(
             By::Publish => ("publishing", serde_json::json!(a.why.publishing)),
             By::History => ("history", serde_json::json!(a.why.history)),
             By::Origin => ("origins", serde_json::json!(a.why.origins)),
+            By::Failure => ("aftermath", serde_json::json!(a.why.aftermath)),
+            By::Overwrite => ("over", serde_json::json!(a.why.over)),
             _ => ("whole", serde_json::json!(a.why.whole)),
         };
         let mut doc = serde_json::json!({
@@ -138,6 +140,8 @@ pub(super) fn print(
         By::Publish => publishing(a),
         By::History => history(a),
         By::Origin => origins(a),
+        By::Failure => aftermath(a),
+        By::Overwrite => over(a),
         _ => states(a, color),
     };
     if lines.is_empty() {
@@ -160,6 +164,8 @@ fn none(by: By) -> &'static str {
         By::Publish => "it wrote no marker beside data, and deleted nothing before its replacement",
         By::History => "it wrote no object more than once",
         By::Origin => "no key it asked for came of an answer before: nothing it shows had to wait",
+        By::Failure => "no request failed",
+        By::Overwrite => "no write took the place of another of the run's",
         By::Order => {
             "nothing went one after another: ten requests or more, each sent once the one before it was answered"
         }
@@ -463,6 +469,82 @@ fn origins(a: &Analysis) -> Vec<String> {
             "… and {} more",
             output::grouped(o.more_steps as u64)
         ));
+    }
+    out
+}
+
+/// What became of the calls that failed, a row a kind, line and end.
+fn aftermath(a: &Analysis) -> Vec<String> {
+    use sonde_analysis::aftermath::Fate;
+    let Some(x) = &a.why.aftermath else {
+        return Vec::new();
+    };
+    let rows: Vec<Vec<String>> = (x.groups.iter())
+        .map(|g| {
+            vec![
+                output::grouped(g.calls as u64),
+                g.kind.clone(),
+                g.failed.clone(),
+                match g.became {
+                    Fate::WentOn => "never answered; went on".into(),
+                    Fate::Stopped => "never answered; ended with an error".into(),
+                    Fate::Unknown => "never answered".into(),
+                    Fate::Again => "sent again, answered".into(),
+                    Fate::Told => "a condition not met".into(),
+                },
+                output::grouped(g.attempts as u64),
+                format!("#{}", g.first),
+                g.place.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    let mut out = vec![x.text.clone(), String::new()];
+    let heads = ["calls", "kind", "failed", "then", "attempts", "first", "at"];
+    let table = output::table(&heads, &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    if x.more > 0 {
+        out.push(format!("… and {} more", output::grouped(x.more as u64)));
+    }
+    out
+}
+
+/// Which writes took the place of others, a row a pair of lines.
+fn over(a: &Analysis) -> Vec<String> {
+    use sonde_analysis::over::Was;
+    let Some(x) = &a.why.over else {
+        return Vec::new();
+    };
+    let rows: Vec<Vec<String>> = (x.groups.iter())
+        .map(|g| {
+            vec![
+                output::grouped(g.writes as u64),
+                g.on.clone(),
+                g.first.clone().unwrap_or_default(),
+                g.then.clone().unwrap_or_default(),
+                match g.was {
+                    Was::Unread => "never read".into(),
+                    Was::Read => "read before".into(),
+                    Was::Same => "the same contents".into(),
+                },
+                output::grouped(g.at_once as u64),
+                g.key.clone(),
+            ]
+        })
+        .collect();
+    let mut out = vec![x.text.clone(), String::new()];
+    let heads = [
+        "writes",
+        "on",
+        "of",
+        "replaced by",
+        "it was",
+        "at once",
+        "such as",
+    ];
+    let table = output::table(&heads, &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    if x.more > 0 {
+        out.push(format!("… and {} more", output::grouped(x.more as u64)));
     }
     out
 }

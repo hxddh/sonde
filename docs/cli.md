@@ -129,9 +129,9 @@ in full, and the trial runs' path (`sonde show …/trials/<run>.<scenario>.sonde
 
 - `--trial` alone: the scenarios chosen from what the clean run did (or `sonde.toml`'s). `--trial=S,…` names them:
   `slowdown`, `error`, `skew`, `lost-answer`, `fail-complete`, `complete-500`, `cut-body`, `slow-first-byte`,
-  `lost-race`, `stale-list`, `late-object`, `slow`, `s3-limits`, `crash`, `two-copies`, or a `sonde.toml` scenario. `slowdown:N` and
-  `error:N` (1–5) fail the first N attempts; `crash:N` (1–100) kills after N of the writes. `crash` and `two-copies`
-  look at [the data left](trials.md#its-data-after-a-crash-and-of-two-at-once).
+  `lost-race`, `stale-list`, `late-object`, `slow`, `s3-limits`, `denied`, `crash`, `two-copies`, or a `sonde.toml` scenario.
+  `slowdown:N` and `error:N` (1–5) fail the first N attempts; `crash:N` (1–100) kills after N of the writes, `denied:N` refuses N
+  kinds of request for good. `denied`, `crash` and `two-copies` look at [the data left](trials.md#its-data-after-a-crash-and-of-two-at-once).
 - `{trial}` in the command and `SONDE_TRIAL` are `clean`, then the scenario. A program that writes with neither (nor
   `SONDE_TRIAL` in every key it wrote) is tried all the same, warned: every run writes to the same place
   ([what runs](trials.md#what-runs)).
@@ -238,6 +238,8 @@ Exit 4 when the dry run would delete any.
 | `--by publish` | The order it published in: what it wrote, its markers and pointers (`_SUCCESS`, `latest.json`) and what it deleted, with the stretches in which a crash leaves less than there was, or a marker of data not there yet. |
 | `--by history` | What a few of its objects went through: each version of those written more than once, from its write until it was replaced, and how many reads saw it. |
 | `--by origin` | Where its keys came from (47.0): its requests by kind and folder, what gave each its keys (a listing, an object read before, a write of its own, nothing it shows), the most in flight at once, and the most had each been sent as soon as its key was known. Modelled. |
+| `--by failure` | What became of each call that failed (48.0): sent again and answered, or never answered, and then the program ended with an error or went on and ended with exit code 0. |
+| `--by overwrite` | Which of its writes took the place of another (48.0): the line that wrote first, the line that wrote over it, and whether what is gone was ever read. |
 | `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Like the ones above, not with `--errors`, `--requests`, `--all` or `--since`. |
 | `-f json` | What an agent acts on ([below](#show--f-json)). |
 
@@ -523,6 +525,11 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.siblings` | a prefix listed with no slash at its end, and other names' keys (`job-1`, `job-10`) deleted by it (a warning) or read (a note) beside its own | the slash |
 | `obs.firstpage` | a listing cut short whose next page was never asked for; a note where the program chose the page's size | the SDK's paginator |
 | `obs.latekeys` | 2+ objects written after a folder was listed, whose names sort before the key its next listings go on from (`StartAfter`), and that nothing read; a warning | remember what was done, not the last key |
+| `obs.clockkeys` | 2+ writes lost: objects named by the second they were written in, another of the same second taking the name with other contents, nothing having read the first; a warning | a name no other write makes (a UUID, nanoseconds, a count) |
+| `obs.nameorder` | a listing followed by a read of the last by name of numbered objects, though another has a greater number (`v9` after `v10`); a warning | the greatest number, or numbers of one width |
+| `obs.raced` | a key two looked for at once, both told it was missing, and both wrote, with no condition; a warning | `If-None-Match: *` |
+| `obs.passedover` | objects that came while a round was at work, which the next round, going on from a time taken when the last was done, never read; a warning | the time taken before the listing |
+| `obs.movedfirst` | inputs copied away and deleted, and only then read and made into something; a warning | make it first, move what is done |
 | `obs.leftover` | parts written over, fewer of them, and those left of the longer write before read with the new ones; a warning | delete what the new write did not make |
 | `obs.metalost` | a copy with `MetadataDirective` REPLACE that does not say again what the object had (content type, encoding, metadata…); a warning | say it again, from a HEAD |
 | `obs.coldsmall` | 10+ objects written to STANDARD_IA, ONEZONE_IA or GLACIER_IR that are under 64 KiB, or deleted in the same run: each billed as 128 KiB for 30 days (90) at least; a warning | STANDARD, and a lifecycle rule |
@@ -539,7 +546,7 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.polled` | a key asked for 5+ times while missing (404); 1% against backing off from 1 s to 1 min | back off, a waiter, an event |
 | `obs.throttled` | requests throttled (503, 429), or a prefix near S3's rate | adaptive retries, jittered backoff; keys over more prefixes |
 | `obs.serial` | requests one after another, one code line and key shape, that 8 at once would finish 100 ms sooner | send them at once, as the operation they are; keys written again and again, a round at a time |
-| `obs.connections` | 20+ requests, four in five on a new connection; one a run | one client, made once; each body read to its end |
+| `obs.connections` | 20+ requests, four in five on a new connection; or those of one line of a program that keeps its client everywhere else (48.0); one a run | one client, made once; each body read to its end |
 | `obs.checksum` | uploads a non-AWS store refused for a checksum the SDK added unasked; a warning | `when_required`, or `AWS_REQUEST_CHECKSUM_CALCULATION=when_required` |
 | `obs.pool` | the limit is `concurrency` and more at once got more done, or it cannot be told (`obs.pool.untold`) | a pool twice the most at once ([what limits a run](#what-limits-a-run)) |
 | `obs.unfinished` | multipart uploads never completed or aborted | a lifecycle rule |
@@ -575,6 +582,10 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
   are deleted once done with (a queue).
 - `obs.rangeagain`, `obs.nearranges` (47.0): not a Parquet or ORC file's end read twice by one scan, nor a download split in
   parts sent at once.
+- `obs.clockkeys`, `obs.nameorder`, `obs.raced` and `obs.passedover` (48.0) are said of what happened in the run, not of what could:
+  two writes of one second that did not meet, a race that one copy won, are none.
+- A batch of deletes whose `Errors` nobody reads is no finding: a run where every key was deleted does not show it.
+  [`--trial=denied`](trials.md#its-data-after-a-crash-and-of-two-at-once) does.
 - `obs.latekeys` is what a run shows of itself; [`--trial=late-object`](trials.md#scenarios) tries it of a program whose
   data all came in time.
 - `obs.polled`: none when its waits already grow (1.4× each, or half a minute).

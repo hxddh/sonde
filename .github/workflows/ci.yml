@@ -4,13 +4,13 @@ name: CI
 # release is said once: the `needs` of the `decisive` job at the end (a
 # release takes main's run of its commit once that job is green:
 # scripts/release-wait.sh). A pull request runs that same set, so main is
-# green by construction, but for the macOS and Windows unit tests, the timed
-# tests and ui-perf (main's pushes, the nightly and by hand) and builds Linux x86_64 alone; main's run
+# green by construction, but for the macOS and Windows unit tests, the macOS
+# UI tests, the timed tests and ui-perf (main's pushes, the nightly and by hand) and builds Linux x86_64 alone; main's run
 # and one by hand build everything a release ships, decisively, and the nightly
 # builds it too, informing (build-rest). What reaches
 # a service that may not answer (the advisory database, Maven Central, MinIO
-# built from its source) and what is too slow for every change (the macOS and
-# Windows UI tests) run on the nightly and by hand, and
+# built from its source) and what is too slow for every change (the Windows
+# UI tests) run on the nightly and by hand, and
 # inform; so does the tour (its pictures are a record, not a gate), on main's
 # pushes too. A Dependabot update's run is a pull request's like any other.
 #
@@ -514,31 +514,34 @@ jobs:
       - env: { PART: "${{ matrix.part }}" }
         run: read -ra parts <<<"$PART" && scripts/ui-tests.sh "${parts[@]}"
 
-  ui-desktops:
-    # the app's tests on macOS and Windows: the nightly and by hand (on any branch: Actions › CI › Run workflow),
-    # never a pull request's or a push's (an hour of macOS and Windows runners each time). They inform and do not
-    # hold a release (scripts/release-wait.sh).
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-26, name: macos }
-          - { os: windows-2025, name: windows }
-    name: ui (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    # (their app is built cold each night, its cache not kept: above)
+  ui-macos:
+    # the app's tests on macOS: main's pushes, the nightly and by hand, not a pull request's. They hold a release, as
+    # Linux's do: 46.2.0 and 47.0.0 were released while the nightly's were red (D-822).
+    if: ${{ github.event_name != 'pull_request' }}
+    name: ui (macos)
+    runs-on: macos-26
+    # (its app is built cold, its cache not kept: above)
     timeout-minutes: 90
-    # (Git's bash on Windows, as the tour's job)
-    defaults:
+    defaults: &ui-shell
       run: { shell: bash }
-    steps:
+    steps: &ui-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust
       # (no Rust cache: the app is built cold. Its macOS and Windows caches, 2 to 3 GB each and read by the nightly
       # alone, evicted the Linux ones pull requests read: the top of this file. nsh is kept: .github/actions/nsh)
       - uses: ./.github/actions/nsh
       - run: scripts/ui-tests.sh
+
+  ui-windows:
+    # the same on Windows: the nightly and by hand (on any branch: Actions › CI › Run workflow), never a pull
+    # request's or a push's (an hour of its runner). It informs and does not hold a release (scripts/release-wait.sh).
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    name: ui (windows)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    # (Git's bash, as the tour's job)
+    defaults: *ui-shell
+    steps: *ui-steps
 
   shots:
     # the tour (scripts/shots.sh): the app on a real window, GTK under Xvfb, every place, wide and at the least size,
@@ -696,9 +699,9 @@ jobs:
     # What holds a release, said here and nowhere else: the jobs it needs (scripts/decisive-jobs.py reads them for
     # scripts/release-wait.sh, which takes main's run of a commit once this job is green, its other jobs at work or
     # not). It ends once every job it needs has, and is green only when each is green, or skipped on a pull request
-    # by design (unit-desktops, timed and ui-perf run on main's pushes, the nightly and by hand). A job not named here informs. A
+    # by design (unit-desktops, ui-macos, timed and ui-perf run on main's pushes, the nightly and by hand). A job not named here informs. A
     # matrix's every row is needed: `ui` is its three parts.
-    needs: [lint, msrv, unit, unit-desktops, fixes, budgets, timed, ui-perf, supply, action, integration, accuracy, record, ui, viewer, build]
+    needs: [lint, msrv, unit, unit-desktops, fixes, budgets, timed, ui-perf, supply, action, integration, accuracy, record, ui, ui-macos, viewer, build]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -11,7 +11,7 @@ The contract starts at 19.0 (D-138). A break comes only in a major, in the major
 |---|---|---|---|
 | Run files | The `.sonde` format: header, records, log lines, versioning | [run-format.md](dev/run-format.md) | `the_format_as_its_spec_says` (`crates/analysis/src/run.rs`) |
 | JSON outputs | Every `-f json` output: required fields, types, meanings | [schemas/](schemas/), one JSON Schema (draft 2020-12) each | `crates/sonde-cli/tests/schemas.rs` |
-| `sonde.toml` | `[check]` (`max-requests`, `max-waiting`, `max-errors`, `max-transfer`, `findings`, `tolerance`, `baseline`), `[program]` (`name`, `runs`, `runs-per-month`), `[record]` (`policy`, `name-callers`, `tls`), `[[scenario]]` (`name`, `fault`, `on`, `prefix`, `times`), `[data]` (`ignore`, `may-repeat`, `exact`, `crash`, `two-copies`), and each value's meaning | [configuration.md](configuration.md#sondetoml), [cli.md](cli.md) (`check`), [trials.md](trials.md#a-projects-own-scenarios), [recording.md](recording.md#what-a-recorded-program-may-do) | `crates/analysis/src/project.rs` (one reader for CLI and app) |
+| `sonde.toml` | `[check]` (`max-requests`, `max-waiting`, `max-errors`, `max-transfer`, `findings`, `tolerance`, `baseline`), `[program]` (`name`, `runs`, `runs-per-month`), `[record]` (`policy`, `name-callers`, `tls`), `[[scenario]]` (`name`, `fault`, `on`, `prefix`, `times`), `[data]` (`ignore`, `may-repeat`, `exact`, `crash`, `two-copies`, `denied`), and each value's meaning | [configuration.md](configuration.md#sondetoml), [cli.md](cli.md) (`check`), [trials.md](trials.md#a-projects-own-scenarios), [recording.md](recording.md#what-a-recorded-program-may-do) | `crates/analysis/src/project.rs` (one reader for CLI and app) |
 | `config.toml` | Its place, `[settings]` (`theme`, `language`, `prices`), `[[endpoint]]` (`id`, `name`, `url`, `region`, `vendor`, `path-style`, `ca-file`, `buckets`, `sign-payload`, `credentials`, `egress`), and each value's meaning | [configuration.md](configuration.md#configtoml), [credentials.md](credentials.md) | `crates/sonde-core/src/config.rs` |
 | Exit codes | Each code's meaning | [cli.md](cli.md#exit-codes) | `crates/sonde-cli/tests/cli.rs` |
 | Commands and flags | Subcommands, flags, arguments, `-f` formats, the environment a recorded program gets | [cli.md](cli.md), [recording.md](recording.md) | `crates/sonde-cli/tests/cli.rs` |
@@ -212,6 +212,13 @@ Within a major:
     three until each is fixed; `obs.small`, `obs.rmw`, `obs.rangeagain` and `obs.nearranges` are said of fewer runs. A budget of findings
     (`[check.findings]`) may need them.
   - A trial's `missed` of a late object: one a later listing went on from past.
+- **48.0**:
+  - `run --trial` alone also runs `denied` of a program that writes: more runs, and exit 1 for a program that goes on after a
+    request refused for good and ends well without its clean run's data. 47.0 said nothing of it. `--trial=…` names what to run;
+    `denied = false` under `[data]` leaves it out.
+  - A trial's `standing` may be `leftovers`: objects more that the program never reads itself. 47.0 said `degraded` of them.
+  - Findings: `obs.clockkeys`, `obs.nameorder`, `obs.raced`, `obs.passedover` and `obs.movedfirst` are new, and `check` fails on each until it
+    is fixed; `obs.connections` is also said of one line's requests.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

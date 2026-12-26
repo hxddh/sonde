@@ -12,7 +12,7 @@
 //! sample) is no error: two clean runs say what is the same from run to run
 //! ([`Baseline`]), and only that is held against a trial's.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use reqlog::Record;
 use serde::{Deserialize, Serialize};
@@ -199,6 +199,16 @@ fn steady(text: &str) -> String {
         let n = text[i..].bytes().take_while(u8::is_ascii_digit).count();
         (n >= 6 && text[i + n..].starts_with('"')).then_some(i..i + n)
     }));
+    // … and so is a folder's name of as many digits as an id has
+    // (`db-43380037/wal/…`: of eight hex digits, one in forty-three)
+    spans.extend(text.match_indices('/').filter_map(|(end, _)| {
+        let n = (text[..end].bytes().rev())
+            .take_while(u8::is_ascii_digit)
+            .count();
+        let start = end - n;
+        let alone = !(text[..start].bytes().next_back()).is_some_and(|b| b.is_ascii_alphanumeric());
+        (matches!(n, 8 | 12 | 16 | 32) && alone).then_some(start..end)
+    }));
     spans.sort_by_key(|s| s.start);
     for span in spans {
         if span.start < from {
@@ -297,6 +307,8 @@ pub struct Rules {
     pub crash: Option<bool>,
     /// Never two at once: `two-copies` is not tried.
     pub two_copies: Option<bool>,
+    /// Its requests are not refused for good: `denied` is not tried.
+    pub denied: Option<bool>,
     /// Objects that are not its data (logs, reports of the run).
     #[serde(default)]
     pub ignore: Vec<String>,
@@ -478,6 +490,243 @@ pub fn found(point: &Point, name: &str, records: &[Record]) -> Option<Where> {
     made.into_iter().find(|r| at(r)).map(where_of)
 }
 
+/// A request refused for good: how its kind and place read, and which of
+/// those that read so it is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Target {
+    pub kind: String,
+    reading: String,
+    nth: usize,
+}
+
+/// What a program may be refused, and be told so: its listings, its reads,
+/// its writes and its deletes. An upload in parts is refused as it begins, as
+/// a store that lets no one write there does.
+const DENIABLE: &[&str] = &[
+    "GetObject",
+    "HeadObject",
+    "ListObjects",
+    "ListObjectsV2",
+    "PutObject",
+    "CopyObject",
+    "CreateMultipartUpload",
+    "DeleteObject",
+    "DeleteObjects",
+];
+
+fn place_reading(kind: &str, bucket: Option<&str>, at: &str, names: &[&str]) -> String {
+    format!("{kind} {}/{}", bucket.unwrap_or(""), stable_key(at, names))
+}
+
+/// The requests of a clean run to refuse, one of each kind and place, `most`
+/// of them, in the order they came; and how many kinds there are. Each is
+/// the middle one of its kind, which has others before and after it. First
+/// the reads of what the program also writes (a state, a ledger: refused,
+/// some take it for empty and begin it anew), then its writes and batches of
+/// deletes, then what else it reads, then its listings.
+pub fn targets(clean: &[Record], most: usize) -> (Vec<Target>, usize) {
+    let names = [crate::trial_plan::CLEAN];
+    let mut sent: Vec<&Record> = clean
+        .iter()
+        .filter(|r| DENIABLE.contains(&r.kind.as_str()))
+        .collect();
+    sent.sort_by_key(|r| (r.time, r.id));
+    let wrote: HashSet<(Option<&str>, Option<&str>)> = clean
+        .iter()
+        .filter(|r| changes(r) && r.key.is_some())
+        .map(|r| (r.bucket.as_deref(), r.key.as_deref()))
+        .collect();
+    struct Of<'a> {
+        n: usize,
+        /// Those the store did: which of its kind each was.
+        done: Vec<(usize, &'a Record)>,
+    }
+    let mut kinds: BTreeMap<String, Of> = BTreeMap::new();
+    for r in sent {
+        let at = match r.key.as_deref() {
+            Some(k) => k,
+            None => crate::episode::query(r, "prefix").unwrap_or(""),
+        };
+        let reading = place_reading(&r.kind, r.bucket.as_deref(), at, &names);
+        let of = kinds.entry(reading).or_insert(Of {
+            n: 0,
+            done: Vec::new(),
+        });
+        of.n += 1;
+        if crate::left::made(r) {
+            of.done.push((of.n, r));
+        }
+    }
+    let mut all: Vec<(u8, chrono::DateTime<chrono::Utc>, Target)> = kinds
+        .into_iter()
+        .filter_map(|(reading, of)| {
+            let (nth, r) = *of.done.get(of.done.len() / 2)?;
+            let rank = match r.kind.as_str() {
+                "GetObject" if wrote.contains(&(r.bucket.as_deref(), r.key.as_deref())) => 0,
+                "PutObject" | "CopyObject" | "CreateMultipartUpload" | "DeleteObjects" => 1,
+                "GetObject" => 2,
+                _ => 3,
+            };
+            let kind = r.kind.to_string();
+            Some((rank, r.time, Target { kind, reading, nth }))
+        })
+        .collect();
+    let n = all.len();
+    all.sort_by_key(|(rank, at, _)| (*rank, *at));
+    all.truncate(most);
+    all.sort_by_key(|(_, at, _)| *at);
+    (all.into_iter().map(|(.., t)| t).collect(), n)
+}
+
+/// Says of each request a run sends, as it comes, whether it is `target`:
+/// what [`sonde_proxy::fault::Aim`] asks.
+pub fn is_target(
+    target: Target,
+    name: String,
+) -> impl Fn(&sonde_proxy::fault::Asked<'_>) -> bool + Send + Sync {
+    let seen = std::sync::atomic::AtomicUsize::new(0);
+    move |a| {
+        if a.op != target.kind {
+            return false;
+        }
+        let prefix = a.query.iter().find(|(k, _)| k == "prefix");
+        let at = a.key.or(prefix.map(|(_, v)| v.as_str())).unwrap_or("");
+        let names = [name.as_str(), crate::trial_plan::CLEAN];
+        place_reading(a.op, a.bucket, at, &names) == target.reading
+            && seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == target.nth
+    }
+}
+
+/// The kinds of object (bucket and [`stable_key`]) a clean run reads whole:
+/// after a listing, more than half of those that were there are read before
+/// it is listed again. Judged at the listing that had the most of the kind,
+/// so that one that reads the newest alone is told from one that reads all.
+/// More of a kind read whole is more data to the program itself; more of any
+/// other is not. `own`: a prefix no other run lists.
+pub fn read_whole(
+    clean: &[Record],
+    names: &[&str],
+    own: impl Fn(&str) -> bool,
+) -> BTreeSet<(String, String)> {
+    struct Listing<'a> {
+        at: i64,
+        bucket: &'a str,
+        prefix: &'a str,
+        after: &'a str,
+        /// When the same place is listed anew.
+        until: i64,
+    }
+    // (the pages of one listing are one: those that go on from a token)
+    let mut listings: Vec<Listing> = clean
+        .iter()
+        .filter(|r| reqlog::is_listing(&r.kind) && crate::left::made(r))
+        .filter(|r| crate::episode::query(r, "continuation-token").is_none())
+        .filter(|r| !own(crate::episode::query(r, "prefix").unwrap_or("")))
+        .filter_map(|r| {
+            Some(Listing {
+                at: crate::profile::start_us(r),
+                bucket: r.bucket.as_deref()?,
+                prefix: crate::episode::query(r, "prefix").unwrap_or(""),
+                after: (crate::episode::query(r, "start-after"))
+                    .or_else(|| crate::episode::query(r, "marker"))
+                    .unwrap_or(""),
+                until: i64::MAX,
+            })
+        })
+        .collect();
+    listings.sort_by_key(|l| l.at);
+    let mut next: HashMap<(&str, &str), i64> = HashMap::new();
+    for l in listings.iter_mut().rev() {
+        if let Some(t) = next.insert((l.bucket, l.prefix), l.at) {
+            l.until = t;
+        }
+    }
+    // each object: when it was first there, and the reads of it
+    type Seen<'a> = (i64, Vec<i64>);
+    let mut kinds: BTreeMap<(String, String), BTreeMap<&str, Seen>> = BTreeMap::new();
+    for r in clean.iter().filter(|r| crate::left::made(r)) {
+        let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
+            continue;
+        };
+        let read = r.kind == "GetObject";
+        if !read && (!changes(r) || r.kind.starts_with("Delete")) {
+            continue;
+        }
+        let kind = (b.to_string(), stable_key(k, names));
+        let seen = (kinds.entry(kind).or_default().entry(k)).or_insert((i64::MAX, Vec::new()));
+        if read {
+            // (read and never written by this run: there before it)
+            seen.1.push(crate::profile::start_us(r));
+        } else {
+            seen.0 = seen.0.min(crate::profile::end_us(r));
+        }
+    }
+    kinds
+        .into_iter()
+        .filter(|((bucket, _), objects)| {
+            let most = listings
+                .iter()
+                .filter(|l| l.bucket == bucket)
+                .filter_map(|l| {
+                    let there = objects.iter().filter(|(k, (made, _))| {
+                        k.starts_with(l.prefix)
+                            && **k > l.after
+                            && (*made == i64::MAX || *made <= l.at)
+                    });
+                    let (mut n, mut read) = (0, 0);
+                    for (_, (_, reads)) in there {
+                        n += 1;
+                        read += usize::from(reads.iter().any(|t| (l.at..l.until).contains(t)));
+                    }
+                    (n > 0).then_some((n, read))
+                })
+                .max();
+            most.is_some_and(|(n, read)| 2 * read > n)
+        })
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// What a run wrote after its refused delete, elsewhere, under the name of
+/// a folder the delete left standing (`receipts/p-1041.json` of
+/// `people/p-1041/…`).
+pub fn claimed(records: &[Record]) -> Option<String> {
+    let refused = refused(records).filter(|r| r.kind.starts_with("DeleteObject"))?;
+    let failed = refused.not_deleted();
+    let keys: Vec<&str> = match refused.key.as_deref() {
+        Some(k) => vec![k],
+        None => failed.keys.clone(),
+    };
+    let after = crate::profile::end_us(refused);
+    // (a run's own name, and a word short enough to be any folder's, name no
+    // one thing: at least three letters, one of them a digit)
+    let folders: BTreeSet<&str> = keys
+        .iter()
+        .filter_map(|k| k.rsplit_once('/'))
+        .flat_map(|(folder, _)| folder.split('/'))
+        .filter(|w| w.len() >= 3 && w.bytes().any(|b| b.is_ascii_digit()))
+        .collect();
+    records
+        .iter()
+        .filter(|r| r.kind == "PutObject" && crate::left::made(r))
+        .filter(|r| crate::profile::start_us(r) >= after)
+        .filter_map(|r| r.key.as_deref())
+        .find(|k| {
+            let name = k.rsplit('/').next().unwrap_or(k);
+            let stem = name.split_once('.').map_or(name, |(s, _)| s);
+            folders.contains(stem)
+        })
+        .map(str::to_string)
+}
+
+/// The request a run was refused, among its records.
+pub fn refused(records: &[Record]) -> Option<&Record> {
+    records
+        .iter()
+        .filter(|r| crate::trial::faulted(r))
+        .min_by_key(|r| (r.time, r.id))
+}
+
 /// How a kind of object is told right.
 #[derive(Debug, Clone, PartialEq)]
 enum By {
@@ -519,6 +768,8 @@ pub struct Baseline {
     names: Vec<String>,
     rules: Rules,
     pub unknown: bool,
+    /// Kinds the clean run reads whole ([`read_whole`]).
+    whole: BTreeSet<(String, String)>,
 }
 
 type Kinds<'a> = BTreeMap<(String, String), Vec<&'a Object>>;
@@ -534,6 +785,7 @@ impl Baseline {
             names,
             rules,
             unknown: runs.iter().any(|s| s.unknown),
+            whole: BTreeSet::new(),
         };
         let read: Vec<Kinds> = runs.iter().map(|s| out.read(s)).collect();
         let none = Vec::new();
@@ -638,6 +890,25 @@ impl Baseline {
             .sum()
     }
 
+    /// With what its clean run read ([`read_whole`]), to tell data from
+    /// leftovers.
+    pub fn reading(mut self, runs: &[State], clean: &[Record]) -> Baseline {
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        // a folder a run makes anew under a name of its own is listed by no
+        // other: what one run left there, no other run finds
+        let own = |prefix: &str| {
+            let place = |k: &str| crate::left::trial_names(k, &names);
+            let here = place(prefix);
+            !crate::profile::id_spans(prefix).is_empty()
+                && !runs
+                    .iter()
+                    .flat_map(|s| &s.objects)
+                    .any(|o| place(&o.key).starts_with(&here))
+        };
+        self.whole = read_whole(clean, &names, own);
+        self
+    }
+
     pub fn objects(&self) -> usize {
         self.kinds.values().map(|k| k.most).sum()
     }
@@ -724,6 +995,7 @@ impl Baseline {
             if extra > 0 && !Rules::any(&self.rules.may_repeat, &k.1) {
                 w.extra += extra;
                 w.exact |= exact;
+                w.read |= self.whole.contains(k);
                 note(2, k, there.last().map(|o| o.by.clone()));
             }
         }
@@ -827,6 +1099,9 @@ pub struct Wrong {
     /// The write that left it, when it is there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Where>,
+    /// The kind of request it was refused (`denied`'s try).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
     /// What the program run again exited, when not 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit: Option<i32>,
@@ -837,6 +1112,14 @@ pub struct Wrong {
     /// Extra ones are where `[data] exact` says none may be.
     #[serde(skip)]
     pub exact: bool,
+    /// The extra ones are of a kind its clean run reads whole ([`read_whole`]):
+    /// they are data to it, not leftovers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read: bool,
+    /// `denied`: what it wrote afterwards under the name of what the refused
+    /// delete left there (a receipt, a mark): it took it for deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed: Option<String>,
     /// How many of the extra ones are a table's commits.
     #[serde(skip)]
     pub commits: usize,
@@ -859,6 +1142,10 @@ pub struct Data {
     /// by its commits): with any, "survived" is not known (44.0).
     #[serde(default)]
     pub untold: usize,
+    /// `denied`: of `tried`, those the program stopped at with an error, as
+    /// it should.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<usize>,
     /// The tries that left other data, or did not end well.
     #[serde(default)]
     pub wrong: Vec<Wrong>,
@@ -891,7 +1178,8 @@ pub fn verdict(
     requests: (usize, usize),
 ) -> Trial {
     let crash = scenario.name == sonde_proxy::fault::CRASH;
-    let worst = data.wrong.iter().min_by_key(|w| rank(w));
+    let denied = scenario.name == sonde_proxy::fault::DENIED;
+    let worst = (data.wrong.iter()).min_by_key(|w| (rank(w), w.claimed.is_none()));
     let standing = match worst {
         None if data.tried == 0 => Standing::Untested,
         None if data.untold > 0 => Standing::Unclear,
@@ -900,11 +1188,12 @@ pub fn verdict(
             if data
                 .wrong
                 .iter()
-                .any(|w| rank(w) < 2 || (w.extra > 0 && w.exact)) =>
+                .any(|w| rank(w) < 2 || w.claimed.is_some() || (w.extra > 0 && w.exact)) =>
         {
             Standing::Broke
         }
         Some(_) if data.wrong.iter().all(commits_alone) => Standing::Unclear,
+        Some(_) if data.wrong.iter().all(leftovers) => Standing::Leftovers,
         Some(_) => Standing::Degraded,
     };
     let s = |n: usize| if n == 1 { "" } else { "s" }.to_string();
@@ -924,7 +1213,16 @@ pub fn verdict(
                     callers: Vec::new(),
                 };
             }
-            let mut why = vec![if crash {
+            let mut why = vec![if denied {
+                Said::new(
+                    "trial.why.data.denied",
+                    &[
+                        ("op", w.refused.clone().unwrap_or_default()),
+                        ("wrong", data.wrong.len().to_string()),
+                        ("tried", data.tried.to_string()),
+                    ],
+                )
+            } else if crash {
                 Said::new(
                     "trial.why.data.crash",
                     &[
@@ -951,7 +1249,14 @@ pub fn verdict(
             if !key.is_empty() {
                 why.push(Said::new("trial.why.data.key", &[("key", key)]));
             }
+            if let Some(claimed) = &w.claimed {
+                why.push(Said::new(
+                    "trial.why.data.claimed",
+                    &[("key", claimed.clone())],
+                ));
+            }
             let end = match w.exit {
+                _ if w.endless && denied => Some(Said::new("trial.why.data.denied.endless", &[])),
                 _ if w.endless => Some(Said::new("trial.why.data.endless", &[])),
                 Some(x) => Some(Said::new("trial.why.data.exit", &[("exit", x.to_string())])),
                 None => None,
@@ -963,6 +1268,14 @@ pub fn verdict(
                 why.push(end);
             }
             let advice = match (crash, rank(w)) {
+                _ if denied => match w.refused.as_deref() {
+                    Some("DeleteObjects") => "trial.advice.denied.deletes",
+                    Some("GetObject" | "HeadObject" | "ListObjects" | "ListObjectsV2") => {
+                        "trial.advice.denied.read"
+                    }
+                    _ => "trial.advice.denied.write",
+                },
+                _ if standing == Standing::Leftovers => "trial.advice.data.leftovers",
                 (_, 2) if w.commits > 0 => "trial.advice.data.commits",
                 (false, 0..=2) => "trial.advice.data.copies",
                 (_, 0) => "trial.advice.data.missing",
@@ -972,11 +1285,18 @@ pub fn verdict(
             };
             // the line to change is the write that left the wrong object, else
             // the one the program was ended after
-            let at = w.by.clone().or_else(|| w.after.clone());
+            // (of a refusal, the one refused: what took its error for nothing)
+            let at = match denied {
+                true => w.after.clone(),
+                false => w.by.clone().or_else(|| w.after.clone()),
+            };
             let mut callers: Vec<(String, usize)> = Vec::new();
             for w in at
                 .iter()
-                .chain(data.wrong.iter().filter_map(|w| w.by.as_ref()))
+                .chain(data.wrong.iter().filter_map(|w| match denied {
+                    true => w.after.as_ref(),
+                    false => w.by.as_ref(),
+                }))
             {
                 if let Some(c) = &w.caller {
                     match callers.iter_mut().find(|(x, _)| x == c) {
@@ -1009,9 +1329,57 @@ pub fn verdict(
     }
 }
 
+/// Whether a try left nothing amiss but objects more, of a kind nothing of
+/// the program's reads whole.
+fn leftovers(w: &Wrong) -> bool {
+    rank(w) == 2
+        && w.commits == 0
+        && !w.read
+        && w.claimed.is_none()
+        && w.exit.is_none()
+        && !w.endless
+}
+
+/// ` · objects more than its clean run leaves after 3 (b/x/{uuid}.json, up to 16): …`.
+fn leftovers_line(d: &Data) -> String {
+    let most = d.wrong.iter().max_by_key(|w| w.extra);
+    p(
+        "trial.data.leftovers",
+        &[
+            ("n", d.wrong.len().to_string()),
+            ("key", most.and_then(|w| w.key.clone()).unwrap_or_default()),
+            ("most", most.map_or(0, |w| w.extra).to_string()),
+        ],
+    )
+    .en()
+}
+
 /// The figures of a trial of the data, in its line.
 pub fn line(t: &Trial, d: &Data) -> String {
     let crash = t.scenario == sonde_proxy::fault::CRASH;
+    if let Some(stopped) = d.stopped {
+        let n = |n: usize| [("n", n.to_string())];
+        let mut out = p("trial.data.denied", &[("tried", d.tried.to_string())]).en();
+        if stopped > 0 {
+            out.push_str(&p("trial.data.denied.stopped", &n(stopped)).en());
+        }
+        let right = d.tried - stopped.min(d.tried) - d.wrong.len().min(d.tried - stopped);
+        if right > 0 && t.standing != Standing::Unclear {
+            out.push_str(&p("trial.data.denied.right", &n(right)).en());
+        }
+        if t.standing == Standing::Leftovers {
+            out.push_str(&leftovers_line(d));
+        } else if !d.wrong.is_empty() {
+            out.push_str(&p("trial.data.denied.wrong", &n(d.wrong.len())).en());
+        }
+        if t.standing == Standing::Unclear {
+            for said in t.reasons() {
+                out.push_str(" · ");
+                out.push_str(&said);
+            }
+        }
+        return out;
+    }
     let mut out = if crash {
         p(
             if d.tried == d.writes {
@@ -1031,7 +1399,9 @@ pub fn line(t: &Trial, d: &Data) -> String {
     if d.wrong.is_empty() && d.tried > 0 && t.standing != Standing::Unclear {
         out.push_str(&p("trial.data.same", &[("n", d.objects.to_string())]).en());
     }
-    if crash && !d.wrong.is_empty() {
+    if t.standing == Standing::Leftovers {
+        out.push_str(&leftovers_line(d));
+    } else if crash && !d.wrong.is_empty() {
         out.push_str(&p("trial.data.wrong", &[("n", d.wrong.len().to_string())]).en());
     }
     // (no finding says why it cannot be told: said here)
@@ -1081,6 +1451,7 @@ mod tests {
             objects: 3,
             varying: untold,
             untold,
+            stopped: None,
             wrong,
         };
         assert_eq!(of(data(0, vec![])).standing, Standing::Survived);
@@ -1389,5 +1760,164 @@ mod tests {
             let w = base.against(&of("crash-1", bytes, "c"));
             assert_eq!(w.is_none(), right, "{bytes}");
         }
+    }
+
+    fn got(id: u64, op: &str, key: &str) -> Record {
+        let mut r = put(id, key, "\"g\"");
+        r.method = if op == "DeleteObjects" { "POST" } else { "GET" }.into();
+        r.kind = op.into();
+        r
+    }
+
+    fn listed(id: u64, prefix: &str) -> Record {
+        let mut r = got(id, "ListObjectsV2", "");
+        r.key = None;
+        r.lists_mut().query = vec![("prefix".into(), prefix.into())];
+        r
+    }
+
+    #[test]
+    fn a_folder_named_by_digits_as_an_id_is_reads_as_one() {
+        let text = |id: &str| {
+            text_of(
+                format!("{{\"last\": \"r/db-{id}/wal/12.json\"}}").as_bytes(),
+                &[],
+            )
+        };
+        assert_eq!(text("43380037"), text("45b552d9"));
+        // a number the program counts with is kept
+        let n = |n: &str| text_of(format!("{{\"rows\": {n}}}").as_bytes(), &[]);
+        assert_ne!(n("43380037"), n("43380038"));
+    }
+
+    #[test]
+    fn one_of_each_kind_is_refused_the_middle_one_and_reads_of_its_own_state_first() {
+        let mut clean = vec![got(1, "GetObject", "state/ledger.json")];
+        clean.extend((2..7).map(|i| put(i, &format!("out/part-{i}.json"), "\"p\"")));
+        clean.push(put(7, "state/ledger.json", "\"l\""));
+        clean.push(listed(8, "in/"));
+        let (all, kinds) = targets(&clean, 8);
+        assert_eq!(kinds, 4);
+        let ops: Vec<(&str, usize)> = all.iter().map(|t| (t.kind.as_str(), t.nth)).collect();
+        // (in the order the run sends them; of five parts, the third)
+        assert_eq!(
+            ops,
+            [
+                ("GetObject", 1),
+                ("PutObject", 3),
+                ("PutObject", 1),
+                ("ListObjectsV2", 1)
+            ]
+        );
+        let (two, _) = targets(&clean, 1);
+        assert_eq!(two[0].kind, "GetObject");
+        // the third part it sends is the one, whatever its name
+        let hit = is_target(all[1].clone(), "denied-1".into());
+        let ask = |k: &str| {
+            hit(&sonde_proxy::fault::Asked::new(
+                "PUT",
+                "PutObject",
+                Some("b"),
+                Some(k),
+            ))
+        };
+        let came = ["part-9", "part-4", "part-2", "part-3"].map(|k| ask(&format!("out/{k}.json")));
+        assert_eq!(came, [false, false, true, false]);
+        assert!(!ask("other/x.json"));
+    }
+
+    #[test]
+    fn a_kind_is_read_whole_when_most_of_one_listing_is_read() {
+        let kinds = |clean: &[Record]| read_whole(clean, &[], |_| false).len();
+        let parts =
+            |from: u64| (0..4).map(move |i| put(from + i, &format!("out/{i}.json"), "\"p\""));
+        let read = |from: u64, n: u64| {
+            (0..n).map(move |i| got(from + i, "GetObject", &format!("out/{i}.json")))
+        };
+        let mut all: Vec<Record> = parts(1).collect();
+        assert_eq!(kinds(&all), 0);
+        all.push(listed(5, "out/"));
+        all.extend(read(6, 1));
+        assert_eq!(kinds(&all), 0, "the newest alone");
+        // (one read after each of four listings is still one of each)
+        for i in 1..4 {
+            all.push(listed(10 + 2 * i, "out/"));
+            all.push(got(11 + 2 * i, "GetObject", &format!("out/{i}.json")));
+        }
+        assert_eq!(kinds(&all), 0);
+        all.push(listed(30, "out/"));
+        all.extend(read(31, 3));
+        assert_eq!(kinds(&all), 1);
+        assert!(read_whole(&all, &[], |_| true).is_empty(), "its own folder");
+    }
+
+    #[test]
+    fn a_refusal_gone_on_from_is_judged_by_what_it_left() {
+        let denied = sonde_proxy::fault::data_scenario(sonde_proxy::fault::DENIED).unwrap();
+        let of = |w: Wrong| {
+            let data = Data {
+                tried: 4,
+                writes: 4,
+                stopped: Some(3),
+                wrong: vec![w],
+                ..Data::default()
+            };
+            verdict(&denied, data, (1, 1))
+        };
+        let more = || Wrong {
+            extra: 10,
+            refused: Some("DeleteObjects".into()),
+            key: Some("b/old/{n}.json".into()),
+            ..Wrong::default()
+        };
+        let left = of(more());
+        assert_eq!(left.standing, Standing::Leftovers);
+        let said = left.line();
+        assert!(said.contains("it stopped with an error in 3"), "{said}");
+        assert!(said.contains("leftovers"), "{said}");
+        let said_gone = of(Wrong {
+            claimed: Some("receipts/p-1041.json".into()),
+            ..more()
+        });
+        assert_eq!(said_gone.standing, Standing::Broke);
+        assert!(
+            said_gone
+                .reasons()
+                .concat()
+                .contains("receipts/p-1041.json")
+        );
+        let lost = of(Wrong {
+            missing: 1,
+            refused: Some("PutObject".into()),
+            ..Wrong::default()
+        });
+        assert_eq!(lost.standing, Standing::Broke);
+        assert_eq!(lost.advice().unwrap().key, "trial.advice.denied.write");
+        assert!(!lost.line().contains("all the same"), "{}", lost.line());
+    }
+
+    #[test]
+    fn a_mark_written_for_what_a_refused_delete_left_is_a_claim() {
+        let mut gone = got(2, "DeleteObjects", "");
+        gone.key = None;
+        gone.rare_mut().injected = Some("denied".into());
+        let mut push = |n: &str, v: &str| {
+            let h = reqlog::Header::new(n, v);
+            gone.lists_mut().response_headers.push(h);
+        };
+        push("x-sonde-fault", "denied");
+        push(reqlog::DELETE_ERRORS_HEADER, "1");
+        push(reqlog::NOT_DELETED_HEADER, "people/p-1041/avatar/1.bin");
+        let receipt = put(3, "receipts/p-1041.json", "\"r\"");
+        let other = put(3, "receipts/p-2207.json", "\"r\"");
+        let at = |rs: &[&Record]| claimed(&rs.iter().map(|r| (*r).clone()).collect::<Vec<_>>());
+        assert_eq!(
+            at(&[&gone, &receipt]).as_deref(),
+            Some("receipts/p-1041.json")
+        );
+        assert_eq!(at(&[&gone, &other]), None);
+        // (written before the delete: no word on it)
+        let before = put(1, "receipts/p-1041.json", "\"r\"");
+        assert_eq!(at(&[&before, &gone]), None);
     }
 }

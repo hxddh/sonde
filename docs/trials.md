@@ -2,7 +2,7 @@
 
 `sonde run --trial` runs a program once normally (the **clean run**), then once per fault scenario, with sonde
 answering chosen requests in the store's place. From the requests that follow it judges each scenario
-**survived**, **degraded**, **broke** or **untested**, or leaves it unjudged as **refused**.
+**survived**, **leftovers**, **degraded**, **broke** or **untested**, or leaves it unjudged as **refused**.
 
 ```sh
 sonde run --trial -- python etl.py 's3://scratch/etl-{trial}/'
@@ -110,8 +110,8 @@ those named; duplicates run once.
 
 ## Its data, after a crash and of two at once
 
-Two trials are of what the program **leaves**, not of how it retries. `--trial` alone runs them of any program that
-writes; `--trial=crash`, `crash:N`, `two-copies` name them.
+Three trials are of what the program **leaves**, not of how it retries. `--trial` alone runs them of any program that
+writes; `--trial=denied`, `denied:N`, `crash`, `crash:N`, `two-copies` name them.
 
 ```text
 Its data, each time from the same start: killed after each of its 2 writes, one a time, and run again; two copies at once, twice. 10 more runs.
@@ -122,6 +122,7 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
 | Trial | What sonde does |
 |---|---|
 | `crash` | Lets the store make one write, kills the program before it hears so, and runs the same command again in the same place. Then again from the start, at another write: 2 to 8 of them in about a minute, or `N` (`crash:20`, at most 100): the first, the last, those the clean run shows a gap at (a write between a delete and its replacement, a marker ahead of its data: 46.2), those written once of their kind, over again or on a condition (a marker, a state, a commit), the rest spread |
+| `denied` (48.0) | Refuses one request for good: 403 AccessDenied, each time it is sent (a batch of deletes: 200, with every key under `Errors`, as S3 answers it). One kind of request a try, a kind being an operation and a place (`PutObject out/{n}.json`), the middle one of its kind: 2 to 8 of them in about a minute, or `N` (`denied:20`): first the reads of what the program also writes, then its writes and batches of deletes, then its other reads and its listings |
 | `two-copies` | Runs the command twice at once in one place, each write held 0.2 s in one and 0.13 s in the other, so that they overlap: begun together, then one begun half-way through the other |
 
 - **Held against its own clean runs.** Two more clean runs (a third when their contents differ) say what is the same
@@ -134,7 +135,13 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
   own under `{trial}` (`crash-3-xkqd`), and what those runs left there is deleted afterwards (objects and uploads
   whose key or bucket holds that name). A run whose data was wrong keeps it, to look at. So your store needs
   `{trial}` (or `SONDE_TRIAL` in every key).
-- **Broke**: an object is missing, or holds something else. **Degraded**: there is more than a clean run leaves, or the
+- **`denied` holds a program to what it says of itself**: one that stops with an error has said so, and its data is not
+  held against it (*it stopped with an error in N*). One that goes on and exits 0 is held to the clean run's data: *broke*
+  when an object is missing or holds something else, though the program ended well. Nor is a marker or a manifest written after the
+  failure for what is not there forgiven by a later error.
+- **Broke**: an object is missing, or holds something else. **Leftovers** (48.0): objects more than a clean run leaves, of a kind
+  the program never reads whole itself: a file under a random name that no manifest names. Not held against it, and said with
+  how many: what else reads that folder is not sonde's to see. **Degraded**: there is more, of a kind the program does read, or the
   data is whole and the program run again fails, or has not ended after ten times its time (a minute at least: a lock
   its killed run held). **Unclear** (44.0): all it left more is a table's commits (right for a job that overwrites; for one
   that appends, its rows twice); or the objects are the clean run's, and the contents of some differ from run to run: a
@@ -210,6 +217,7 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
 |---|---|
 | **survived** | every owed retry sent; every cut body read to its end; every lost race run again (or fenced, taken as made); every stall cut short; every hidden key still read; nothing left beyond the clean run; same exit |
 | **degraded** | finished, but gave up a read, left an upload unfinished, waited out a stall, re-uploaded a completed upload, rewrote a hidden key, or after a lost race left extra objects or resent the same `If-Match` |
+| **leftovers** (48.0) | [its data](#its-data-after-a-crash-and-of-two-at-once) is whole, with objects more that the program itself never reads |
 | **broke** | another exit; a failed write never resent with exit 0; half a body taken as whole; a lost race never run again with the clean exit; a lost commit made twice; the contested key overwritten unconditionally; a hidden key never read |
 | **untested** | no request met the fault, or hidden keys mattered to nothing. Only untested: exit 0, *Nothing was tried* |
 | **unclear** | [its data](#its-data-after-a-crash-and-of-two-at-once) could not be held against the clean run's: said with what to look at |

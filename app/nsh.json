@@ -3,7 +3,7 @@
   "id": "dev.sonde.app",
   "version": "47.0.0",
   "build": 34,
-  "nsh": ">=0.10, <0.11",
+  "nsh": ">=0.11, <0.12",
   "icon": {
     "macos": "assets/icon-macos.png",
     "windows": "assets/icon-fill.png",

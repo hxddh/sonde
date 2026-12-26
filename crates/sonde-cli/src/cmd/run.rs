@@ -700,6 +700,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             scenario,
             place: None,
             crash: None,
+            aim: None,
             limit: None,
             again: false,
         };
@@ -929,6 +930,7 @@ async fn again(
         path: sonde_analysis::run::fresh_path(&dir, &format!("{stem}.again")),
         place: Some(sonde_analysis::trial_plan::CLEAN.into()),
         crash: None,
+        aim: None,
         // (ten times as long as it took: hung, not slow)
         limit: Some(std::time::Duration::from_secs_f64(
             (was.wall_ms / 100.0).max(60.0),
@@ -990,6 +992,7 @@ impl data_trial::Host for Tried<'_> {
             scenario: once.scenario,
             place: Some(once.place),
             crash: once.crash,
+            aim: once.aim,
             limit: Some(once.limit),
             again: false,
         };
@@ -1073,6 +1076,10 @@ fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
                 "The program did not break, but was degraded under {degraded} of {judged}: check what it left{rest}."
             )
         }
+        (_, 0) if unjudged.is_empty() && count(Standing::Leftovers) > 0 => format!(
+            "The program did not break; it left more objects than its clean run under {}.",
+            count(Standing::Leftovers)
+        ),
         (_, 0) if unjudged.is_empty() => "The program did not break.".to_string(),
         (_, 0) => {
             format!("The program did not break under the {judged} judged; not judged: {unjudged}.")
@@ -1088,7 +1095,7 @@ fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
 pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool, width: usize) -> String {
     use sonde_analysis::trial::Standing;
     let code = match t.standing {
-        Standing::Survived => "32",
+        Standing::Survived | Standing::Leftovers => "32",
         Standing::Degraded => "33",
         Standing::Broke => "31",
         Standing::Untested | Standing::Unclear => "2",
@@ -1096,7 +1103,7 @@ pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool, width: usize) -
     };
     format!(
         "  {}  {:<w$} {}",
-        paint(&format!("{:<8}", t.standing.label()), code, color),
+        paint(&format!("{:<9}", t.standing.label()), code, color),
         t.asked(),
         t.line(),
         w = width.max(14)
@@ -1670,7 +1677,12 @@ pub(super) async fn run_once(
     said_late(&started.writer);
     let held = started.writer.hold();
     drop(started);
-    let _ = sonde_analysis::run::finish_as(&file, Some((began_at, wall_ms)), lost > 0);
+    let ended = sonde_analysis::run::Ended {
+        start: began_at,
+        ms: wall_ms,
+        exit: Some(code),
+    };
+    let _ = sonde_analysis::run::finish_as(&file, Some(ended), lost > 0);
     drop(held);
     if target.is_some() {
         note_recorded(s, &file);

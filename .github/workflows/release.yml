@@ -124,14 +124,22 @@ jobs:
         run: |
           echo "::warning title=Not signed::no NSH_PACKAGE_KEY and NSH_PACKAGE_CERT: this release has no signed .nshpkg, and installed apps update only by a new app"
       - name: The manifest the app's updater reads (latest.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
           cd app
           pkg=(../dist/sonde-*.nshpkg)
           zh=(../notes.zh.md)
+          # the release before's archives: from each, a patch to this one's (<archive>.from-<version>.patch), which an
+          # installed sonde of that version downloads in the archive's place. None there: whole archives, as before
+          gh release download -R "$GITHUB_REPOSITORY" -D ../previous -p 'sonde-[0-9]*' || echo "no release before to patch from"
+          rm -f ../previous/*.sha256
+          before=(../previous/sonde-[0-9]*.tar.gz ../previous/sonde-[0-9]*.zip)
+          previous=(); for a in "${before[@]}"; do previous+=(--previous "$a"); done
           # each language's notes are written beside latest.json (notes.zh.md), their SHA-256 in it
           nsh update-manifest ../dist/sonde-[0-9]*.tar.gz ../dist/sonde-[0-9]*.zip \
-            ${pkg:+--package "${pkg[0]}"} \
+            "${previous[@]}" ${pkg:+--package "${pkg[0]}"} \
             --notes ../notes.md ${zh:+--notes "zh=${zh[0]}"} \
             --base-url "https://github.com/${{ github.repository }}/releases/download/v$VERSION" \
             -o ../dist
@@ -151,6 +159,7 @@ jobs:
             dist/*.zip
             dist/*.dmg
             dist/*.nshpkg
+            dist/*.patch
             dist/latest.json
       - name: The attestation failed once; asking again
         if: steps.attest.outcome == 'failure'
@@ -173,6 +182,7 @@ jobs:
             dist/latest.json
             dist/notes.*.md
             dist/*.nshpkg
+            dist/*.patch
             dist/*.sha256
             dist/SHA256SUMS
 

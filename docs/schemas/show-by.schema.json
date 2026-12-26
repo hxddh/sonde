@@ -186,6 +186,28 @@
         }
       ],
       "description": "`--by origin` (47.0): as `show`'s `why.origins`, in place of `split`. Null where none of its keys came of a listing or of an object read before."
+    },
+    "aftermath": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/aftermath"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by failure` (48.0): as `show`'s `why.aftermath`, in place of `split`. Null where nothing failed."
+    },
+    "over": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/over"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by overwrite` (48.0): as `show`'s `why.over`, in place of `split`. Null where no write took the place of another."
     }
   },
   "required": [

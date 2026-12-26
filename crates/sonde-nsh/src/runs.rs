@@ -43,9 +43,13 @@ impl Recording {
     /// [`Recording::finish`] of a program's run: its header given when the
     /// program started and how long it ran (as `sonde run`'s,
     /// [`sonde_analysis::run::finish`]).
-    async fn finish_program(self, began: Began) -> (String, Option<String>) {
-        let ran = began.1.elapsed().as_secs_f64() * 1000.0;
-        self.finish_with(SHUTDOWN_GRACE, Some((began.0, ran))).await
+    async fn finish_program(self, began: Began, exit: Option<i32>) -> (String, Option<String>) {
+        let ended = sonde_analysis::run::Ended {
+            start: began.0,
+            ms: began.1.elapsed().as_secs_f64() * 1000.0,
+            exit,
+        };
+        self.finish_with(SHUTDOWN_GRACE, Some(ended)).await
     }
 
     /// [`Recording::finish`], waiting `grace` for the requests in flight.
@@ -57,7 +61,7 @@ impl Recording {
     async fn finish_with(
         mut self,
         grace: std::time::Duration,
-        program: Option<(chrono::DateTime<chrono::Utc>, f64)>,
+        program: Option<sonde_analysis::run::Ended>,
     ) -> (String, Option<String>) {
         // compressing renames a new file over this one: a connection still
         // writing would write to a file nobody reads
@@ -376,6 +380,8 @@ struct Under {
     made: Arc<sonde_proxy::Made>,
     /// A trial of the data's ([`data`]): the write its program is ended at.
     crash: Option<Arc<sonde_proxy::crash::Crash>>,
+    /// … and the request refused for good.
+    aim: Option<Arc<sonde_proxy::fault::Aim>>,
     /// The store it is recorded on, when not the endpoint's own: the demo's
     /// trials have one of theirs.
     client: Option<s3raw::S3Client>,
@@ -492,7 +498,7 @@ async fn record(
     header.policy = Some(policy.name().into());
     let faults = under
         .as_ref()
-        .map(|u| Arc::new(sonde_proxy::fault::Faults::new(&u.scenario)));
+        .map(|u| Arc::new(sonde_proxy::fault::Faults::new(&u.scenario).aimed(u.aim.clone())));
     let made = under.as_ref().map(|u| u.made.clone()).unwrap_or_default();
     let crash = under.as_ref().and_then(|u| u.crash.clone());
     // (a convenience: a runs folder that cannot be written to keeps the
@@ -1775,6 +1781,7 @@ async fn run_recorded(
         return Err(busy());
     };
     let trial = under.as_ref().map(|u| u.scenario.name.clone());
+    let of_trial = trial.is_some();
     let dir = crate::run::folder(cwd);
     let callers = names_callers(dir.as_deref())?;
     let demo = demo_job(command, &endpoint);
@@ -1908,10 +1915,14 @@ async fn run_recorded(
     // resolves once the file is whole: what reads it next reads all of it
     if let Some(r) = own
         && let Ok((_, Some(lost))) =
-            background(r.finish_program((began.0, std::time::Instant::now() - ran))).await
+            background(r.finish_program((began.0, std::time::Instant::now() - ran), code)).await
     {
         // said where the run's output is, as the CLI says it
         output.post(json!({ "data": format!("\r\nsonde: {lost}\r\n") }));
+    }
+    // kept in its folder's index: a later trial judges against it
+    if !of_trial {
+        keep_exit(&path, code);
     }
     Ok((code, path))
 }
@@ -2016,7 +2027,7 @@ async fn play_demo_job(
         g.take_if(|r| r.path == Path::new(&path))
     };
     if let Some(r) = own {
-        let _ = background(r.finish_program(began)).await;
+        let _ = background(r.finish_program(began, code)).await;
     }
     Ok((code, path))
 }
@@ -2475,6 +2486,7 @@ async fn try_under(
             scenario: scenario.clone(),
             made: made.clone(),
             crash: None,
+            aim: None,
         };
         let ran = run_recorded(
             &plan.command,
@@ -2969,8 +2981,6 @@ impl Runs {
             true,
         )
         .await?;
-        // kept in its folder's index: a later trial judges against it
-        keep_exit(&path, code);
         Ok(json!({ "exit": code, "path": path }))
     }
 
@@ -3005,7 +3015,6 @@ impl Runs {
             true,
         )
         .await?;
-        keep_exit(&path, code);
         Ok(json!({ "exit": code, "path": path }))
     }
 
@@ -3909,17 +3918,16 @@ impl Runs {
     /// [`Runs::import_path`]: read here, never through the app's script
     /// engine, however large. `None` when cancelled.
     pub async fn pick(runs_kind: String, traffic_kind: String) -> Result<Option<String>, String> {
-        use nsh_core::file_dialog::{FileFilter, OpenDialog};
-        let dialog = OpenDialog::files()
+        use nsh_core::file_dialog::{FileDialog, FileFilter};
+        let picked = FileDialog::new()
             .filter(FileFilter::new(runs_kind, ["sonde"]))
             .filter(FileFilter::new(
                 traffic_kind,
                 ["log", "txt", "json", "jsonl", "har"],
-            ));
-        let Some(paths) = nsh_core::element::pick_paths(dialog).await? else {
-            return Ok(None);
-        };
-        let Some(path) = paths.into_iter().next() else {
+            ))
+            .open_file()
+            .await?;
+        let Some(path) = picked else {
             return Ok(None);
         };
         Self::import_path(path.to_string_lossy().into_owned())
@@ -3930,11 +3938,10 @@ impl Runs {
     /// The system's folder dialog, for the folder a program runs in. `None`
     /// when cancelled.
     pub async fn pick_folder() -> Result<Option<String>, String> {
-        use nsh_core::file_dialog::OpenDialog;
-        let picked = nsh_core::element::pick_paths(OpenDialog::folders()).await?;
-        Ok(picked
-            .and_then(|p| p.into_iter().next())
-            .map(|p| p.to_string_lossy().into_owned()))
+        let picked = nsh_core::file_dialog::FileDialog::new()
+            .open_folder()
+            .await?;
+        Ok(picked.map(|p| p.to_string_lossy().into_owned()))
     }
 
     /// Adds a run file at `path` (dropped on the window, opened from the

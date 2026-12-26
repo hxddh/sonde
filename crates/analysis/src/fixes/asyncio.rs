@@ -50,7 +50,7 @@ obj = await s3.get_object(Bucket=b, Key=k, Range=f"bytes={start}-{end}")
 span = await obj["Body"].read()
 parts = [span[a - start:z - start + 1] for a, z in ranges]"##
         }
-        "obs.connections" => {
+        "obs.connections" | "obs.connections.line" => {
             "# one client for the whole program, opened once: each new client opens connections of its own\nfrom aiobotocore.session import get_session\nasync with get_session().create_client(\"s3\") as s3:\n    await work(s3)  # the program, on this one client; each body read to its end"
         }
         "obs.checksum" => {

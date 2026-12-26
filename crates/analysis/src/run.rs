@@ -93,6 +93,11 @@ pub struct RunHeader {
     pub program_start: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program_ms: Option<f64>,
+    /// The code it ended with (128 and the signal's number for one ended by
+    /// a signal), written with them (48.0): a trial's run says how its
+    /// program ended wherever its file goes.
+    #[serde(default, rename = "exitCode", skip_serializing_if = "Option::is_none")]
+    pub program_exit: Option<i32>,
     /// The findings of the run's timing alone (requests one after another)
     /// its program's run before had, by identity, as `sonde run` and the
     /// app's Run found them when it began ([`crate::fixloop::hold`]): each is found in this run down to half its threshold
@@ -203,6 +208,7 @@ impl RunHeader {
             policy: None,
             program_start: None,
             program_ms: None,
+            program_exit: None,
             held_findings: Vec::new(),
             pool_before: None,
             incomplete: false,
@@ -967,16 +973,26 @@ pub fn compared_ms(header: &RunHeader, records: &[reqlog::Record]) -> Option<f64
 /// [`compress`], its header given the program's time (`run`'s, at its
 /// exit: [`RunHeader::program_ms`]): the run ended whole.
 pub fn finish(path: &Path, program: Option<(DateTime<Utc>, f64)>) -> std::io::Result<()> {
-    finish_as(path, program, false)
+    let ended = program.map(|(start, ms)| Ended {
+        start,
+        ms,
+        exit: None,
+    });
+    finish_as(path, ended, false)
+}
+
+/// What a run's file says of the program that made it, once it ended.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ended {
+    pub start: DateTime<Utc>,
+    /// How long it ran.
+    pub ms: f64,
+    pub exit: Option<i32>,
 }
 
 /// [`finish`], the run said whole or not ([`RunHeader::incomplete`]: it
 /// lost requests, or sonde was stopped as it recorded).
-pub fn finish_as(
-    path: &Path,
-    program: Option<(DateTime<Utc>, f64)>,
-    incomplete: bool,
-) -> std::io::Result<()> {
+pub fn finish_as(path: &Path, program: Option<Ended>, incomplete: bool) -> std::io::Result<()> {
     if is_compressed(path) {
         return Ok(());
     }
@@ -996,9 +1012,10 @@ pub fn finish_as(
         src.read_until(b'\n', &mut first)?;
         let line = match serde_json::from_slice::<RunHeader>(&first) {
             Ok(mut h) if program.is_some() || h.incomplete != incomplete => {
-                if let Some((start, ms)) = program {
-                    h.program_start = Some(start);
-                    h.program_ms = Some(program_ms(ms));
+                if let Some(ended) = program {
+                    h.program_start = Some(ended.start);
+                    h.program_ms = Some(program_ms(ended.ms));
+                    h.program_exit = ended.exit;
                 }
                 h.incomplete = incomplete;
                 let mut l = serde_json::to_vec(&h).map_err(std::io::Error::from)?;
@@ -2226,7 +2243,16 @@ mod tests {
         // requests lost: finished, and not whole
         let lost = dir.path().join("lost.sonde");
         drop(RunWriter::create(&lost, &h).unwrap());
-        finish_as(&lost, Some((Utc::now(), 10.0)), true).unwrap();
+        finish_as(
+            &lost,
+            Some(Ended {
+                start: Utc::now(),
+                ms: 10.0,
+                exit: None,
+            }),
+            true,
+        )
+        .unwrap();
         // finished just now, and so compressed: on every system no
         // recording, though written this minute (Windows keeps no locks)
         assert!(is_compressed(&lost));

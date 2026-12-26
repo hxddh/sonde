@@ -311,6 +311,7 @@ impl Host for App {
             path: once.path.clone(),
             made: self.made.clone(),
             crash: once.crash.clone(),
+            aim: once.aim.clone(),
             client: None,
         };
         let (r, _) = record(
@@ -328,7 +329,8 @@ impl Host for App {
         } else {
             self.program(&once, &r).await
         };
-        let _ = r.finish_program(began).await;
+        let exit = ran.as_ref().ok().and_then(|(code, _)| *code);
+        let _ = r.finish_program(began, exit).await;
         let (code, over) = ran?;
         Ok(Ended {
             file: once.path,

@@ -651,6 +651,14 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await app.waitFor("id:time-pane");
   await boardTo("id:origins-chart", "whole");
   await stops.at("03z2-origins", { charts: true });
+  // a program whose deletes are refused and that goes on, and whose lines write over each other's objects
+  await openRow("ingest.py", "ingest.py");
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  await boardTo("id:over-chart", "whole");
+  await stops.at("03z3-over", { charts: true });
+  await boardTo("id:aftermath-chart", "errors");
+  await stops.at("03z4-aftermath", { charts: true });
   await app.press("id:run-pane-mode-operations");
 
   await go("store");

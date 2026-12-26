@@ -25,7 +25,7 @@ import { runName } from "./manage";
 export { scenarioLabel };
 
 
-export const STANDING = { survived: "ok", degraded: "warn", broke: "fail", untested: "quiet", unclear: "quiet", refused: "refused" } as const;
+export const STANDING = { survived: "ok", leftovers: "ok", degraded: "warn", broke: "fail", untested: "quiet", unclear: "quiet", refused: "refused" } as const;
 
 /** When a verdict was given: its time of day where that is today, else its day and time. */
 const moment = (at: string) => {
@@ -67,8 +67,14 @@ export function trialText(x: Trial): string {
   const d = x.data;
   if (d) {
     const p = (key: string, args: Record<string, string> = {}) => say([{ key: `trial.data.${key}`, args }], "");
+    const most = x.standing === "leftovers" ? d.wrong.reduce((a, b) => (b.extra >= a.extra ? b : a)) : null;
+    const left = most ? p("leftovers", { n: count(d.wrong.length), key: most.key ?? "", most: count(most.extra) }) : "";
+    if (d.stopped !== undefined && d.stopped !== null) {
+      const right = d.tried - d.stopped - d.wrong.length;
+      return p("denied", { tried: count(d.tried) }) + (d.stopped ? p("denied.stopped", { n: count(d.stopped) }) : "") + (right > 0 && x.standing !== "unclear" ? p("denied.right", { n: count(right) }) : "") + (left ? left : d.wrong.length ? p("denied.wrong", { n: count(d.wrong.length) }) : "");
+    }
     const done = x.scenario === "crash" ? p(d.tried === d.writes ? "crash.all" : "crash", { tried: count(d.tried), writes: count(d.writes) }) : p("copies");
-    const found = d.wrong.length ? (x.scenario === "crash" ? p("wrong", { n: count(d.wrong.length) }) : "") : d.tried && x.standing !== "unclear" ? p("same", { n: count(d.objects) }) : "";
+    const found = left ? left : d.wrong.length ? (x.scenario === "crash" ? p("wrong", { n: count(d.wrong.length) }) : "") : d.tried && x.standing !== "unclear" ? p("same", { n: count(d.objects) }) : "";
     return done + found + (d.varying && x.standing !== "unclear" ? p("varying", { n: count(d.varying) }) : "");
   }
   const parts: string[] = [];

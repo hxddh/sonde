@@ -536,11 +536,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -560,6 +564,10 @@ var (
 	_ = bufio.NewScanner
 	_ = bytes.NewReader
 	_ = context.Background
+	_ = errors.As
+	_ = rand.Uint32
+	_ = regexp.MustCompile
+	_ = strconv.Atoi
 	_ = fmt.Sprintf
 	_ = crc32.ChecksumIEEE
 	_ = sha256.Sum256
@@ -585,6 +593,8 @@ var (
 	s3c                                           *s3.Client
 	cfg                                           aws.Config
 	b, k, key, prefix, name, uploadID, batchID    string
+	out, done                                     string
+	body                                          []byte
 	keys, prefixes                                []string
 	bodies, files                                 map[string][]byte
 	rounds                                        [][]string
@@ -625,8 +635,10 @@ const JAVA_IMPORTS: &str = r#"
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Function;
 import java.util.stream.*;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
@@ -646,7 +658,8 @@ import software.amazon.awssdk.transfer.s3.S3TransferManager;
 const JAVA_NAMES: &str = r#"
     S3Client s3;
     S3AsyncClient s3Async;
-    String b, k, key, prefix, p, name, uploadId, batchId;
+    String b, k, key, prefix, p, name, uploadId, batchId, out, done;
+    byte[] body;
     long deadline;
     List<String> keys, prefixes;
     Map<String, byte[]> bodies;
@@ -896,6 +909,7 @@ import pLimit from "p-limit";
 
 // what a fix names and does not declare: the program's own
 declare const s3: S3Client;
+declare const out: string, done: string, body: Uint8Array;
 declare const b: string, k: string, key: string, p: string, prefix: string, name: string;
 declare const batchId: string, uploadId: string, start: number, end: number, deadline: number;
 declare const keys: string[], prefixes: string[], batch: unknown[], files: unknown;
@@ -971,7 +985,7 @@ const RUST_AWS_USES: &str = r#"
 "#;
 
 /// What a fix for the AWS SDK for Rust names and does not declare.
-const RUST_AWS_NAMES: &str = "s3: &Client, b: &str, k: &str, key: &str, p: &str, prefix: &str, name: &str, upload_id: &str, batch_id: &str, keys: Vec<String>, prefixes: Vec<String>, bodies: &HashMap<String, Bytes>, rounds: Vec<Vec<String>>, written: Vec<HashMap<String, Bytes>>, chunks: Vec<Bytes>, batch: Vec<String>, start: u64, end: u64, deadline: u64";
+const RUST_AWS_NAMES: &str = "s3: &Client, b: &str, k: &str, key: &str, p: &str, prefix: &str, name: &str, out: &str, done: &str, body: Bytes, upload_id: &str, batch_id: &str, keys: Vec<String>, prefixes: Vec<String>, bodies: &HashMap<String, Bytes>, rounds: Vec<Vec<String>>, written: Vec<HashMap<String, Bytes>>, chunks: Vec<Bytes>, batch: Vec<String>, start: u64, end: u64, deadline: u64";
 
 const RUST_STORE_USES: &str = r#"
     use super::*;
@@ -1089,7 +1103,7 @@ for name, code in fixes:
     SENT = []
     scope = {
         "boto3": boto3, "s3": client("s3"), "b": "demo", "k": "k", "key": "k", "p": "p/", "prefix": "p/",
-        "name": "n", "keys": ["a", "b"], "prefixes": ["p/", "q/"], "batch": [{"a": 1}], "batch_id": "1",
+        "name": "n", "out": "out", "done": "done", "body": b"x", "keys": ["a", "b"], "prefixes": ["p/", "q/"], "batch": [{"a": 1}], "batch_id": "1",
         "bodies": {"a": b"x", "b": b"y"}, "chunks": [b"1", b"2", b"3"], "upload_id": "u", "files": [("f", tmp.name)],
         "rounds": [["a", "b"], ["a", "b"]], "written": [{"a": tmp.name, "b": tmp.name}] if "transfer" in name else [{"a": b"x"}, {"a": b"y"}],
         "paths": {"a": tmp.name, "b": tmp.name}, "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9, "deadline": 5, "uri": "s3://demo/t",
@@ -1269,7 +1283,7 @@ class S3:
     async def head_object(self, Bucket, Key):
         await self.asked("HEAD", Key)
         return {"ETag": '"e"', "ContentLength": 9}
-    async def put_object(self, Bucket, Key, Body, IfMatch=None, StorageClass=None):
+    async def put_object(self, Bucket, Key, Body, IfMatch=None, StorageClass=None, IfNoneMatch=None):
         assert Key not in self.writing, f"{Key} written twice at once"
         self.writing.add(Key)
         await self.asked("PUT", Key)
@@ -1317,7 +1331,7 @@ async def run(name, code):
     keys = [f"k{i}" for i in range(20)]
     scope = {
         "s3": s3, "b": "demo", "k": "k", "key": "to", "p": "p/", "prefix": "p/", "keys": keys, "prefixes": keys,
-        "batch": [{"a": 1}], "batch_id": "1", "bodies": {k: b"x" for k in keys}, "rounds": [keys, keys, keys],
+        "out": "out", "done": "done", "body": b"x", "batch": [{"a": 1}], "batch_id": "1", "bodies": {k: b"x" for k in keys}, "rounds": [keys, keys, keys],
         "written": [{k: str(i).encode() for k in keys} for i in range(3)], "chunks": [str(n).encode() for n in range(12)],
         "upload_id": "u", "files": [("f", tmp.name)], "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9,
         "deadline": 5, "work": work,

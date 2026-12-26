@@ -338,13 +338,14 @@
           "type": "string",
           "enum": [
             "survived",
+            "leftovers",
             "degraded",
             "broke",
             "untested",
             "unclear",
             "refused"
           ],
-          "description": "`refused`: the recording policy refused what the program did under the scenario (and not in its clean run): not judged, never `broke`."
+          "description": "`leftovers` (48.0): its clean run's data, and beside it more objects of a kind it never reads whole. `refused`: the recording policy refused what the program did under the scenario (and not in its clean run): not judged, never `broke`."
         },
         "exit": {
           "type": "integer",
@@ -524,15 +525,19 @@
         },
         "data": {
           "type": "object",
-          "description": "A trial of the data's figures (`crash`, `two-copies`; 42.0): what the store was left with, held against what clean runs leave from the same start. `faults` and the retries are then 0.",
+          "description": "A trial of the data's figures (`denied`, 48.0; `crash`, `two-copies`; 42.0): what the store was left with, held against what clean runs leave from the same start. `faults` and the retries are then 0.",
           "properties": {
             "tried": {
               "type": "integer",
-              "description": "Writes the program was killed after, one a try (`two-copies`: how many times two ran at once)."
+              "description": "Writes the program was killed after, one a try (`two-copies`: how many times two ran at once; `denied`: kinds of request refused, one a try)."
+            },
+            "stopped": {
+              "type": "integer",
+              "description": "`denied` alone (48.0): of `tried`, those the program stopped at with an error, as it should."
             },
             "writes": {
               "type": "integer",
-              "description": "Writes its clean run made: `tried` of them were tried."
+              "description": "Writes its clean run made: `tried` of them were tried (`denied`: kinds of request it sent)."
             },
             "objects": {
               "type": "integer",
@@ -575,6 +580,10 @@
                     "type": "integer",
                     "description": "Which of the clean run's writes that is, from 1."
                   },
+                  "refused": {
+                    "type": "string",
+                    "description": "The kind of request it was refused (`denied`; 48.0): `after` is the request."
+                  },
                   "missing": {
                     "type": "integer",
                     "description": "Objects a clean run leaves that are not there."
@@ -586,6 +595,14 @@
                   "extra": {
                     "type": "integer",
                     "description": "Objects more than a clean run leaves."
+                  },
+                  "read": {
+                    "type": "boolean",
+                    "description": "Present (true) when they are of a kind its clean run reads whole: data to it, not leftovers (48.0)."
+                  },
+                  "claimed": {
+                    "type": "string",
+                    "description": "What it then wrote under the name of what a refused delete left there, a receipt or a mark: it took it for deleted (`denied`; 48.0)."
                   },
                   "key": {
                     "type": "string",
@@ -654,6 +671,7 @@
                 "type": "string",
                 "enum": [
                   "survived",
+                  "leftovers",
                   "degraded",
                   "broke",
                   "untested",
