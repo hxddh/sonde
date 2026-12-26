@@ -335,24 +335,23 @@ export async function pressFor(app: App, query: string, then: string) {
   await app.waitFor(then);
 }
 
-/** Scrolls the Time pane down until `query` shows: its board builds a chart as it comes into view. */
-export async function reach(app: App, query: string) {
-  for (let i = 0; i < 40 && !app.shows(query); i++) {
-    await app.scroll("id:time-pane", 300);
+/** Scrolls `pane` by `by` at a time until `query` shows. A pane whose content has not come yet cannot be scrolled, and
+ * `app.scroll` throws there (macOS's History, "at 0 of 0", 48.0): it is looked at again, for ten seconds. */
+export async function scrollTo(app: App, pane: string, query: string, by = 300) {
+  for (let still = 0; still < 200 && !app.shows(query); ) {
+    // (moved: the count starts again)
+    still = await app.scroll(pane, by).then(() => 0, () => still + 1);
     // (the chart it brought built)
     await app.waitFor(query, { timeout: 50 }).catch(() => {});
   }
   await app.waitFor(query);
 }
 
+/** Scrolls the Time pane down until `query` shows: its board builds a chart as it comes into view. */
+export const reach = (app: App, query: string) => scrollTo(app, "id:time-pane", query);
+
 /** Scrolls the Time pane back up until `query` shows. */
-export async function reachUp(app: App, query: string) {
-  for (let i = 0; i < 40 && !app.shows(query); i++) {
-    await app.scroll("id:time-pane", -300);
-    await app.waitFor(query, { timeout: 50 }).catch(() => {});
-  }
-  await app.waitFor(query);
-}
+export const reachUp = (app: App, query: string) => scrollTo(app, "id:time-pane", query, -300);
 /** A run that copies `n` objects through itself, then writes a state of three keys in `rounds` rounds, one request after
  * another: bytes that go round for nothing, and a loop of which each round could go at once (46.1). */
 export function copiesText(n: number, rounds: number, created: string): string {
