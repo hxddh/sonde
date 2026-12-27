@@ -198,6 +198,16 @@ pub struct Trial {
     pub relisted: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub missed: usize,
+    /// Objects another writer stored again between a look at them and what
+    /// went by it (`other-writer`); of them, those the program then wrote
+    /// over, deleted or read on in pieces with no condition, and those whose
+    /// condition was refused and that it read again.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub others: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unasked: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub looked_again: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rewrote: usize,
     /// Downloads whose body sonde cut short; of them, the ones made good by
@@ -1628,8 +1638,12 @@ pub fn judge(
     let (mut stale, mut relisted, mut missed, mut rewrote, mut unused) = (0, 0, 0, 0, 0);
     // … or an object that came late: read as the clean run read it, shown
     // by a later listing and not read, or listed for the one time there was
-    let comes_late =
-        (scenario.rules.iter()).any(|r| r.effect == sonde_proxy::fault::Effect::LateObject);
+    let comes_late = (scenario.rules.iter()).any(|r| {
+        use sonde_proxy::fault::Effect::{LateObject, NewFile};
+        matches!(r.effect, LateObject | NewFile)
+    });
+    let midway = (scenario.rules.iter()).any(|r| r.effect == sonde_proxy::fault::Effect::NewFile);
+    let mut passed = 0;
     let (mut shown, mut once) = (0, 0);
     let mut at_stale: Option<&Record> = None;
     let listings: Vec<&Record> = in_time
@@ -1651,7 +1665,7 @@ pub fn judge(
                 value.map_or(String::new(), |(_, v)| v.to_string())
             };
             let paged = response_header(l, reqlog::MORE_HEADER).is_some();
-            let mut later = listings.iter().filter(|x| {
+            let later = listings.iter().filter(|x| {
                 (x.time, x.id) > (l.time, l.id)
                     && x.bucket == l.bucket
                     && key.starts_with(&of(x, "prefix"))
@@ -1660,7 +1674,25 @@ pub fn judge(
                     && !(paged && !of(x, "start-after").is_empty())
             });
             let listed_later = later.clone().next().is_some();
-            let again = later.any(|x| of(x, "start-after").as_str() < key);
+            // (the rounds after that were to show it, each read from)
+            let rounds: Vec<&&Record> = (later.clone())
+                .filter(|x| of(x, "start-after").as_str() < key)
+                .collect();
+            let read_from = (rounds.iter().enumerate())
+                .filter(|(i, x)| {
+                    let until = rounds.get(i + 1).map(|n| (n.time, n.id));
+                    in_time.iter().any(|g| {
+                        let at = (g.time, g.id);
+                        g.kind == "GetObject"
+                            && g.bucket == x.bucket
+                            && at > (x.time, x.id)
+                            && until.is_none_or(|u| at < u)
+                            && (g.key.as_deref())
+                                .is_some_and(|k| k != key && k.starts_with(&of(x, "prefix")))
+                    })
+                })
+                .count();
+            let again = !rounds.is_empty();
             relisted += again as usize;
             // the requests of the key, in this run and in the clean run
             let of_key = of_place
@@ -1695,6 +1727,23 @@ pub fn judge(
                     used |= want > 0;
                 }
             }
+            // (named by chance or by the clock, the clean run's was another
+            // name: one to read where this run read others of its shape)
+            if comes_late && !used {
+                let shape = crate::profile::stable(key);
+                let like = (in_time.iter())
+                    .filter(|x| x.kind == "GetObject" && done(x) && x.bucket == l.bucket)
+                    .filter(|x| {
+                        (x.key.as_deref())
+                            .is_some_and(|k| k != key && crate::profile::stable(k) == shape)
+                    })
+                    .take(2)
+                    .count();
+                if like > 1 {
+                    used = true;
+                    short = usize::from(!of_key.iter().any(|x| !is_write(x) && answered(x)));
+                }
+            }
             if comes_late {
                 if !used {
                     unused += 1;
@@ -1703,7 +1752,11 @@ pub fn judge(
                 } else if !listed_later {
                     once += 1;
                 } else {
-                    let at = if again { &mut shown } else { &mut missed };
+                    let at = match again {
+                        true if midway && read_from > 1 => &mut passed,
+                        true => &mut shown,
+                        false => &mut missed,
+                    };
                     *at += 1;
                     keep(&mut at_stale, l);
                 }
@@ -1715,6 +1768,50 @@ pub fn judge(
                 keep(&mut at_stale, l);
             } else if !used && !again {
                 unused += 1;
+            }
+        }
+    }
+
+    // an object another stored again before this request went on: gone by
+    // with no condition, or refused by one and then looked at again
+    let of_other = scenario.name == "other-writer"
+        || (scenario.rules.iter()).any(|r| r.effect == sonde_proxy::fault::Effect::OtherWriter);
+    let (mut others, mut looked_again) = (0, 0);
+    let (mut over, mut gone, mut pieces, mut given_over) = (0, 0, 0, 0);
+    // (refused, never looked at again, and the program ended by it)
+    let mut turned_back = 0;
+    let mut at_other: Option<&Record> = None;
+    let stored_again = |r: &&&Record| {
+        (r.request_headers().iter()).any(|h| {
+            h.name
+                .eq_ignore_ascii_case(sonde_proxy::fault::OTHER_HEADER)
+        })
+    };
+    for r in in_time.iter().filter(stored_again).filter(|_| of_other) {
+        others += 1;
+        if done(r) {
+            // (with a condition that held after all: on another thing)
+            if condition_of(r).is_some() {
+                continue;
+            }
+            *match r.kind.as_str() {
+                "GetObject" => &mut pieces,
+                "DeleteObject" => &mut gone,
+                _ => &mut over,
+            } += 1;
+            keep(&mut at_other, r);
+        } else if r.status == Some(412) {
+            let again = of_place[&(r.bucket.as_deref(), r.key.as_deref())]
+                .iter()
+                .any(|x| (x.time, x.id) > (r.time, r.id) && !is_write(x) && done(x));
+            if again {
+                looked_again += 1;
+            } else if exit == clean_exit && is_write(r) {
+                given_over += 1;
+                keep(&mut at_other, r);
+            } else if exit != clean_exit {
+                turned_back += 1;
+                keep(&mut at_other, r);
             }
         }
     }
@@ -1751,7 +1848,7 @@ pub fn judge(
     };
     let said = |key: &str, n: usize| vec![Said::new(key, &n_of(n))];
     let mut standing = Standing::Survived;
-    let any = run.iter().any(|r| r.rare().injected.is_some());
+    let any = others > 0 || run.iter().any(|r| r.rare().injected.is_some());
     if !any {
         standing = Standing::Untested;
         why.push(vec![Said::new("trial.why.notMet", &[])]);
@@ -1836,6 +1933,22 @@ pub fn judge(
             false => Said::new("trial.why.missed", &args),
         }]);
     }
+    if passed > 0 {
+        standing.raise(Standing::Broke);
+        why.push(said("trial.why.passed", passed));
+    }
+    for (key, n) in [
+        ("trial.why.otherOver", over),
+        ("trial.why.otherGone", gone),
+        ("trial.why.otherPieces", pieces),
+        ("trial.why.otherGiven", given_over),
+    ] {
+        if n > 0 {
+            // with one writer it is never so: tried only by name
+            standing.raise(Standing::Broke);
+            why.push(said(key, n));
+        }
+    }
     if shown > 0 {
         // the next run may read it: this one does not say
         standing.raise(Standing::Unclear);
@@ -1871,8 +1984,9 @@ pub fn judge(
         standing.raise(Standing::Broke);
         why.push(said("trial.why.doubled", doubled));
     }
+    // (what an object the next run would find leaves unmade: that run's too)
     if let Some((n, key)) = &absent
-        && standing != Standing::Broke
+        && !matches!(standing, Standing::Broke | Standing::Untested)
         && exit == clean_exit
     {
         // said only where nothing else did: an exit unlike the clean run's,
@@ -1932,6 +2046,15 @@ pub fn judge(
             &[("exit", exit.to_string())],
         )]];
     }
+    // told by its condition that another had written, it stopped, and wrote
+    // nothing wrong (49.0)
+    if turned_back > 0 && clean_exit == 0 && exit != 0 && over + gone + pieces + given_over == 0 {
+        standing = Standing::Degraded;
+        why = vec![vec![Said::new(
+            "trial.why.otherStopped",
+            &[("exit", exit.to_string())],
+        )]];
+    }
     // the recording policy refused what the clean run did not ask for: the
     // policy's doing, not the fault's, whatever followed
     let by_policy = |rs: &[Record]| {
@@ -1970,9 +2093,11 @@ pub fn judge(
     let at_reason = |key: &str| match key {
         "trial.why.reads" => at_read,
         "trial.why.waited" => at_wait,
-        "trial.why.rewrote" | "trial.why.missed" | "trial.why.late" | "trial.why.lateShown" => {
-            at_stale
-        }
+        "trial.why.rewrote"
+        | "trial.why.missed"
+        | "trial.why.late"
+        | "trial.why.lateShown"
+        | "trial.why.passed" => at_stale,
         "trial.why.lost" | "trial.why.writes" => at_write,
         "trial.why.absent" => at_write.or(at_read),
         "trial.why.taken" | "trial.why.holes" => at_cut,
@@ -1981,6 +2106,7 @@ pub fn judge(
         | "trial.why.unrun"
         | "trial.why.overwrote"
         | "trial.why.doubled" => at_race,
+        k if k.starts_with("trial.why.other") => at_other,
         _ => None,
     };
     let first_reason = why
@@ -1994,6 +2120,7 @@ pub fn judge(
             .or(at_cut)
             .or(at_race)
             .or(at_stale)
+            .or(at_other)
             .or(at_read)
             .or(at_wait)
             .or_else(|| (exit != clean_exit).then(last_failed).flatten()),
@@ -2001,10 +2128,12 @@ pub fn judge(
     // (a request that was sent again, or owed no retry, has no advice:
     // the exit is all that is known of it)
     let given_up = |r: &Record| {
-        [at_write, at_cut, at_race, at_stale, at_read, at_wait]
-            .iter()
-            .flatten()
-            .any(|x| x.id == r.id)
+        [
+            at_write, at_cut, at_race, at_stale, at_read, at_wait, at_other,
+        ]
+        .iter()
+        .flatten()
+        .any(|x| x.id == r.id)
     };
     let advice = if standing == Standing::Refused {
         // a key with the run's name in it has its place already
@@ -2031,6 +2160,8 @@ pub fn judge(
                 Said::new("trial.advice.cut", &[])
             } else if lost_race(r) {
                 Said::new("trial.advice.race", &[])
+            } else if at_other.is_some_and(|o| o.id == r.id) {
+                Said::new("trial.advice.other", &[])
             } else if !hidden(r).is_empty() {
                 match comes_late {
                     true => Said::new("trial.advice.late", &[]),
@@ -2105,6 +2236,9 @@ pub fn judge(
         late: if comes_late { stale } else { 0 },
         relisted,
         missed,
+        others,
+        unasked: over + gone + pieces,
+        looked_again,
         rewrote,
         cut,
         resumed,
@@ -2640,6 +2774,20 @@ impl Trial {
             );
             if self.relisted > 0 {
                 said.push_str(&format!(": {} listed later", self.relisted));
+            }
+            parts.push(said);
+        }
+        if self.others > 0 {
+            let mut said = format!(
+                "{} object{} stored again by another between a look and what went by it",
+                self.others,
+                plural(self.others)
+            );
+            if self.looked_again > 0 {
+                said.push_str(&format!(
+                    ": {} refused, and looked at again",
+                    self.looked_again
+                ));
             }
             parts.push(said);
         }

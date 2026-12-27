@@ -20,6 +20,7 @@ pub mod fault;
 pub mod jvm;
 mod named;
 pub mod op;
+mod other;
 pub mod part;
 pub mod tls;
 
@@ -656,6 +657,8 @@ struct Shared {
     regions: parking_lot::Mutex<std::collections::HashMap<String, String>>,
     /// The objects read last, for the keys they name.
     answers: named::Answers,
+    /// The objects the run's listings have named.
+    told: parking_lot::Mutex<reqlog::Told>,
 }
 
 const MIB: usize = 1 << 20;
@@ -753,6 +756,7 @@ impl Proxy {
             buffered,
             regions: Default::default(),
             answers: Default::default(),
+            told: Default::default(),
         });
         let (stop, stopping) = tokio::sync::watch::channel(false);
         let (alive, open) = tokio::sync::mpsc::channel::<()>(1);
@@ -2459,6 +2463,15 @@ async fn handle(
             record.rare_mut().injected = Some(name);
             after = After::Hide;
         }
+        Some((_, fault::Verdict::Other { key })) => {
+            let b = bucket.as_deref().unwrap_or("");
+            if other::store_again(&shared.client, b, &key).await {
+                record
+                    .lists_mut()
+                    .request_headers
+                    .push(Header::new(fault::OTHER_HEADER, &key));
+            }
+        }
         None => {}
     }
     // from here a program that stops waiting (its connection goes, and this
@@ -2927,6 +2940,18 @@ async fn handle(
     {
         f.stands(bucket.as_deref(), key.as_deref());
     }
+    if let Some(f) = faults
+        && status.is_success()
+        && matches!(operation.as_str(), "GetObject" | "HeadObject")
+        && !query.iter().any(|(k, _)| k == "versionId")
+    {
+        let range = (app_headers.iter()).find(|(k, _)| k.eq_ignore_ascii_case("range"));
+        f.looked(
+            bucket.as_deref(),
+            key.as_deref(),
+            range.map(|(_, v)| v.as_str()),
+        );
+    }
     if let After::CutBody(met) = &after {
         let whole = resp.content_length();
         match whole.and_then(fault::cut_at) {
@@ -2996,7 +3021,13 @@ async fn handle(
             if reqlog::is_listing(&record.kind) {
                 let mut keys = reqlog::KeyCounter::default();
                 keys.feed(&sent);
-                record.lists_mut().response_headers.extend(keys.headers());
+                let mut names = reqlog::NameScan::new(url);
+                names.feed(&sent);
+                let told =
+                    (shared.told.lock()).headers(bucket.as_deref().unwrap_or(""), &names.finish());
+                let l = record.lists_mut();
+                l.response_headers.extend(keys.headers());
+                l.response_headers.extend(told);
             }
             record.response_bytes = Some(sent.len() as u64).into();
             record.first_byte_ms = Some(record.latency_ms).into();
@@ -3147,8 +3178,12 @@ async fn handle(
     // gone through (or the program stopped reading it), its time the whole
     // exchange's
     record.first_byte_ms = Some(record.latency_ms).into();
-    let keys =
-        (reqlog::is_listing(&record.kind) && status.is_success()).then(reqlog::KeyCounter::default);
+    let listing = reqlog::is_listing(&record.kind) && status.is_success();
+    let keys = listing.then(|| {
+        let url =
+            (query.iter()).any(|(k, v)| k == "encoding-type" && v.eq_ignore_ascii_case("url"));
+        (reqlog::KeyCounter::default(), reqlog::NameScan::new(url))
+    });
     // a 2xx that may say it failed in its body, read as it goes past
     let answer =
         (status.is_success() && method != "HEAD" && reqlog::may_answer_error(&record.kind))
@@ -4078,7 +4113,7 @@ struct Pending {
     /// The cut sonde makes itself (a trial's scenario).
     cutting: Option<Cutting>,
     /// A listing's keys, as its body goes through.
-    keys: Option<reqlog::KeyCounter>,
+    keys: Option<(reqlog::KeyCounter, reqlog::NameScan)>,
     /// A 2xx that may be an `<Error>` (or a batch's keys not deleted), read
     /// as its body goes through.
     answer: Option<reqlog::AnswerScan>,
@@ -4111,8 +4146,9 @@ impl MadeOnAnswer {
 impl Pending {
     fn count(&mut self, piece: &[u8]) {
         self.read += piece.len() as u64;
-        if let Some(k) = &mut self.keys {
+        if let Some((k, names)) = &mut self.keys {
             k.feed(piece);
+            names.feed(piece);
         }
         if let Some(a) = &mut self.answer {
             a.feed(piece);
@@ -4156,12 +4192,17 @@ impl Drop for Pending {
                 ));
             }
             // (a listing cut short listed no number of keys)
-            if let Some(k) = self
+            if let Some((k, names)) = self
                 .keys
                 .take()
                 .filter(|_| r.rare().transport_error.is_none())
             {
-                r.lists_mut().response_headers.extend(k.headers());
+                let bucket = r.bucket.clone();
+                let told = (self.log.told.lock())
+                    .headers(bucket.as_deref().unwrap_or(""), &names.finish());
+                let l = r.lists_mut();
+                l.response_headers.extend(k.headers());
+                l.response_headers.extend(told);
             }
             // what the body said of the request, read whole: an answer cut
             // short says nothing, and made nothing sonde can tell

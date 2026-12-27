@@ -597,6 +597,19 @@ pub fn is_target(
     }
 }
 
+/// A folder a run makes anew under a name of its own is listed by no other:
+/// what one run left there, no other run finds.
+fn own_folder(prefix: &str, runs: &[State], names: &[&str]) -> bool {
+    let place = |k: &str| crate::left::trial_names(k, names);
+    let here = place(prefix);
+    // (an id of hex digits is all digits now and then: 49.0, its folder was
+    // every run's)
+    let digits = |w: &str| w.len() >= 8 && w.bytes().all(|b| b.is_ascii_digit());
+    let named = !crate::profile::id_spans(prefix).is_empty()
+        || prefix.split(['/', '-', '_', '.']).any(digits);
+    named && !(runs.iter().flat_map(|s| &s.objects)).any(|o| place(&o.key).starts_with(&here))
+}
+
 /// The kinds of object (bucket and [`stable_key`]) a clean run reads whole:
 /// after a listing, more than half of those that were there are read before
 /// it is listed again. Judged at the listing that had the most of the kind,
@@ -894,17 +907,7 @@ impl Baseline {
     /// leftovers.
     pub fn reading(mut self, runs: &[State], clean: &[Record]) -> Baseline {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
-        // a folder a run makes anew under a name of its own is listed by no
-        // other: what one run left there, no other run finds
-        let own = |prefix: &str| {
-            let place = |k: &str| crate::left::trial_names(k, &names);
-            let here = place(prefix);
-            !crate::profile::id_spans(prefix).is_empty()
-                && !runs
-                    .iter()
-                    .flat_map(|s| &s.objects)
-                    .any(|o| place(&o.key).starts_with(&here))
-        };
+        let own = |prefix: &str| own_folder(prefix, runs, &names);
         self.whole = read_whole(clean, &names, own);
         self
     }
@@ -1824,6 +1827,15 @@ mod tests {
         let came = ["part-9", "part-4", "part-2", "part-3"].map(|k| ask(&format!("out/{k}.json")));
         assert_eq!(came, [false, false, true, false]);
         assert!(!ask("other/x.json"));
+    }
+
+    #[test]
+    fn a_folder_named_by_an_id_is_its_runs_own_were_it_all_digits() {
+        let own = |prefix: &str| own_folder(prefix, &[], &[]);
+        assert!(own("t/45b552d9/in/"));
+        assert!(own("t/43380037/in/"));
+        assert!(!own("t/in/"));
+        assert!(!own("t/2024/in/"));
     }
 
     #[test]

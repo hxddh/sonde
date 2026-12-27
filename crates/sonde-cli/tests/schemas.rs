@@ -922,6 +922,9 @@ async fn every_json_output_is_as_its_schema_says() {
         now.stale = 3;
         now.late = 1;
         now.relisted = 1;
+        now.others = 2;
+        now.unasked = 1;
+        now.looked_again = 1;
         now.missed = 1;
         now.rewrote = 1;
         now.cut = 2;
@@ -1719,6 +1722,9 @@ async fn every_json_output_is_as_its_schema_says() {
             "origin",
             "failure",
             "overwrite",
+            "premise",
+            "arrival",
+            "listing",
         ] {
             let args = ["show", ways, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
@@ -1807,6 +1813,156 @@ async fn every_json_output_is_as_its_schema_says() {
         assert_eq!(shown["why"]["over"]["unread"], 14);
         assert_eq!(shown["why"]["aftermath"]["groups"][0]["became"], "wentOn");
         for by in ["publish", "history", "overwrite"] {
+            let args = ["show", file, "--by", by, "-f", "json"];
+            holds("show-by", &b.json(&args, 0).await);
+        }
+        // what comes while a folder is read, and an edit nothing holds (49.0)
+        published.records.clear();
+        let mut id = 0;
+        let mut send = |to: &mut Vec<reqlog::Record>,
+                        kind: &str,
+                        key: &str,
+                        second: i64,
+                        said: Option<String>| {
+            let mut r = of.clone();
+            id += 1;
+            (r.id, r.kind, r.status, r.latency_ms) = (id, kind.into(), Some(200), 9.0);
+            r.method = if kind == "PutObject" { "PUT" } else { "GET" }.into();
+            r.time = of.time + chrono::Duration::milliseconds(second * 1000 + id as i64);
+            r.key = said.is_none().then(|| key.into());
+            r.lists_mut().request_headers.clear();
+            r.lists_mut().response_headers.clear();
+            if let Some(said) = said {
+                let keys = said.lines().count().to_string();
+                let l = r.lists_mut();
+                l.query.push(("prefix".into(), key.into()));
+                l.response_headers
+                    .push(reqlog::Header::new("x-sonde-keys", keys));
+                l.response_headers
+                    .push(reqlog::Header::new(reqlog::LISTED_HEADER, said));
+            }
+            to.push(r);
+        };
+        let start = of.time.timestamp();
+        send(
+            &mut published.records,
+            "ListObjectsV2",
+            "in/",
+            0,
+            Some(String::new()),
+        );
+        for round in 1..4 {
+            let keys: Vec<i64> = (0..4).map(|n| round * 4 + n).collect();
+            let said = keys
+                .iter()
+                .map(|n| format!("{} 10 in/{n}.json\n", start + round * 10 - 4));
+            send(
+                &mut published.records,
+                "ListObjectsV2",
+                "in/",
+                round * 10,
+                Some(said.collect()),
+            );
+            for n in keys.iter().filter(|n| **n != 9) {
+                send(
+                    &mut published.records,
+                    "GetObject",
+                    &format!("in/{n}.json"),
+                    round * 10,
+                    None,
+                );
+            }
+        }
+        send(&mut published.records, "GetObject", "state.json", 40, None);
+        send(&mut published.records, "PutObject", "state.json", 41, None);
+        let came = published.clone();
+        // the same in more folders, more files and more edits than are said,
+        // and one edit another's write came in (each edit a line of its own)
+        for n in 0..400 {
+            let at = 50 + n;
+            if n % 40 == 0 {
+                let said =
+                    (n..n + 40).map(|k| format!("{} 10 in/{}.json\n", start + 49 + n, k + 100));
+                send(
+                    &mut published.records,
+                    "ListObjectsV2",
+                    "in/",
+                    at,
+                    Some(said.collect()),
+                );
+            }
+            send(
+                &mut published.records,
+                "GetObject",
+                &format!("in/{}.json", n + 100),
+                at,
+                None,
+            );
+        }
+        for n in 0..12 {
+            send(
+                &mut published.records,
+                "ListObjectsV2",
+                &format!("part{}/", "x".repeat(n)),
+                500,
+                Some(String::new()),
+            );
+        }
+        for n in 0..70 {
+            send(
+                &mut published.records,
+                "HeadObject",
+                &format!("edits/{n}.json"),
+                600 + 2 * n,
+                None,
+            );
+            published.records.last_mut().unwrap().status = Some(404);
+            send(
+                &mut published.records,
+                "PutObject",
+                &format!("edits/{n}.json"),
+                601 + 2 * n,
+                None,
+            );
+            for r in published.records.iter_mut().rev().take(2) {
+                let place = format!("job.py:{} edit{}", 10 + n % 14, n % 14);
+                r.lists_mut()
+                    .request_headers
+                    .push(reqlog::Header::new("x-sonde-caller", place));
+            }
+        }
+        send(&mut published.records, "GetObject", "slow.json", 800, None);
+        send(&mut published.records, "PutObject", "slow.json", 801, None);
+        published.records.last_mut().unwrap().latency_ms = 3000.0;
+        send(&mut published.records, "PutObject", "slow.json", 802, None);
+        let many = b.path("came-many.sonde");
+        sonde_analysis::import::save(&published, &many).unwrap();
+        let shown = b
+            .json(&["show", many.to_str().unwrap(), "-f", "json"], 0)
+            .await;
+        holds("show", &shown);
+        assert_eq!(shown["why"]["premises"]["more"], 4);
+        let published = came;
+        let file = b.path("came.sonde");
+        sonde_analysis::import::save(&published, &file).unwrap();
+        let file = file.to_str().unwrap();
+        for all in [&["--all"][..], &[]] {
+            let args = [&["show", file, "-f", "json"], all].concat();
+            let shown = b.json(&args, 0).await;
+            holds("show", &shown);
+            let why = &shown["why"];
+            assert_eq!(
+                (&why["came"]["came"], &why["came"]["missed"]),
+                (&12.into(), &1.into())
+            );
+            assert_eq!(why["premises"]["premises"][0]["kind"], "alone");
+            assert_eq!(
+                why["premises"]["windows"][0]["key"],
+                format!("{}/state.json", of.bucket.as_deref().unwrap())
+            );
+            assert_eq!(why["taken"]["objects"], 12);
+        }
+        for by in ["premise", "arrival", "listing"] {
             let args = ["show", file, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
         }

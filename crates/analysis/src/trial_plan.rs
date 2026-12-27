@@ -186,7 +186,18 @@ impl Plan {
         let faults = if data.alone {
             Vec::new()
         } else {
-            self.named(&faults)?
+            let faults = self.named(&faults)?;
+            // (another's write into a store that is not one to try things on)
+            let stores = faults
+                .iter()
+                .find(|s| s.rules.iter().any(|r| r.effect.stores()));
+            if let Some(s) = stores.filter(|_| !demo && !here(&clean.header.url)) {
+                return Err(format!(
+                    "{}: sonde stores objects again itself in this trial, so it runs on --demo or a store on this machine alone",
+                    s.name
+                ));
+            }
+            faults
         };
         Ok((data, faults))
     }
@@ -217,6 +228,20 @@ impl Plan {
             })
             .collect()
     }
+}
+
+/// Whether a store's address is this machine's own.
+fn here(url: &str) -> bool {
+    let host = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = host.split(['/', '?']).next().unwrap_or("");
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || (host.parse::<std::net::IpAddr>()).is_ok_and(|ip| ip.is_loopback())
 }
 
 #[cfg(test)]

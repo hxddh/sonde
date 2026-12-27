@@ -861,6 +861,23 @@ pub(super) fn print_summary_of(
             say(paint(&format!("  {line}"), "2", color));
         }
     }
+    // what it takes for granted: no mistake, and no finding
+    if let Some(x) = (a.why.premises.as_ref()).filter(|x| !x.premises.is_empty()) {
+        const SAID: usize = 3;
+        say(format!("  {}:", x.text));
+        let said = if all { x.premises.len() } else { SAID };
+        for line in (x.premises.iter().take(said)).flat_map(|x| super::whole::premise(x, color)) {
+            say(format!("  {line}"));
+        }
+        let more = x.premises.len().saturating_sub(said) + x.more;
+        if more > 0 {
+            say(paint(
+                &format!("  … and {more} more: sonde show --by premise"),
+                "2",
+                color,
+            ));
+        }
+    }
     // where the slowest requests' time went (--all), and a prefix near
     // throttling (each one with --all)
     if all && let Some(t) = &a.tail {

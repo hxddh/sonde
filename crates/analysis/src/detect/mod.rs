@@ -35,6 +35,7 @@ mod hot;
 mod kept;
 mod listed;
 mod moved;
+mod outcome;
 mod passed;
 mod polled;
 mod ranges;
@@ -96,6 +97,7 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("latekeys", kept::late_keys),
     ("passedover", passed::passed_over),
     ("movedfirst", passed::moved_first),
+    ("neverread", outcome::never_read),
     ("overlap", said::overlap),
     ("laterlook", said::later_look),
     ("deletednewer", said::deleted_newer),
@@ -109,6 +111,8 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("written", moved::written),
     ("unread", moved::unread),
     ("headlisted", listed::head_listed),
+    ("unusednames", outcome::unused_names),
+    ("readagain", outcome::read_again),
     ("growing", moved::growing),
     ("connections", connections::connections),
     ("checksum", checksum::checksum),

@@ -806,6 +806,9 @@ pub(crate) fn mark(
     diagnoses: &[crate::fixes::Diagnosis],
     findings: &[crate::episode::Observation],
 ) {
+    // (one a finding says broke is a mistake, said there)
+    let broke = crate::premises::broke(findings.iter().map(|o| o.kind.as_ref()));
+    why.premises = why.premises.take().and_then(|x| x.without(&broke));
     let Some(t) = &mut why.timeline else { return };
     let (from, _, _) = span(records, header, &Vitals::default());
     for d in diagnoses.iter().take(PROBLEMS) {
@@ -1086,6 +1089,17 @@ pub struct Why {
     /// Which of its writes took the place of another (48.0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub over: Option<crate::over::Over>,
+    /// What came to a folder it lists while it ran, and what it never
+    /// asked for (49.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub came: Option<crate::came::Came>,
+    /// What must hold for it to have been right, and nothing in it makes
+    /// sure of (49.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub premises: Option<crate::premises::Premises>,
+    /// The names its listings gave, and those it asked for (49.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken: Option<crate::taken::Taken>,
     /// What its time went to, to be held against another run's (45.0).
     #[serde(skip)]
     pub went: Vec<crate::whole::Went>,
@@ -1163,6 +1177,12 @@ pub(crate) fn why(
     drop((spans, gaps));
     let critical = crate::critical::critical(records, &kinds, &kind_at, (from, start, to));
     let wall_ms = (to - from) as f64 / 1000.0;
+    let batches = crate::detect::batch_deletes(records);
+    let taken = crate::taken::taken(records, &batches);
+    let folders = crate::came::came(records, &batches);
+    let premises = crate::premises::premises(records, &batches, &folders, start);
+    drop(batches);
+    let came = crate::came::told(records, folders, start);
     let retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
     drop(kind_at);
     Why {
@@ -1181,6 +1201,9 @@ pub(crate) fn why(
         origins: crate::origins::origins(records, start),
         aftermath: crate::aftermath::aftermath(records, header.program_exit),
         over: crate::over::over(records),
+        came,
+        premises,
+        taken,
         went,
         at_store,
     }

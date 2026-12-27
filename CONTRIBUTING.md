@@ -45,9 +45,10 @@ bash scripts/ui-tests.sh layout          # its layout tests alone: the tour's ev
 bash scripts/ui-tests.sh screens run     # any of its parts, in order: desktop, screens, run, layout (or layout:min, layout:wide), viewer
                                          # (CI's ui (linux): `desktop layout:min`, `screens run`, `layout:wide viewer` side by side); `perf` alone is ui-perf's
 # action (then the action itself, with this commit's sonde)
-shellcheck action/*.sh install.sh scripts/release-wait*.sh scripts/changelog-section*.sh scripts/check-stripped*.sh scripts/check.sh && actionlint
+shellcheck action/*.sh install.sh scripts/release-wait*.sh scripts/nightly-word*.sh scripts/changelog-section*.sh scripts/check-stripped*.sh scripts/check.sh && actionlint
 bash action/test.sh                      # the GitHub Action's scripts
 bash scripts/release-wait.test.sh        # the release's wait, and the decisive set read from ci.yml
+bash scripts/nightly-word.test.sh        # what a red night opens, and a green one closes
 bash scripts/changelog-section.test.sh   # the release notes, English and Chinese
 bash scripts/check-stripped.test.sh      # a packaged app holds no symbols
 # integration (MinIO, built from its source, nightly)

@@ -1377,5 +1377,116 @@ def files_of_the_newest_second_seen_looked_at_again(t):
     ticked(t, True)
 
 
+
+def counted(t, by_count):
+    """Goes on from how many names it has dealt with: one that sorts among those done moves the count past another."""
+    folder, done = f"{t}orders/", []
+    for r in range(5):
+        for n in reversed(range(4)):
+            put(f"{folder}{(n * 5 + r):03}.json", {"order": n * 5 + r})
+        names = [o["Key"] for o in s3.list_objects_v2(Bucket=B, Prefix=folder).get("Contents", [])]
+        new = names[len(done) :] if by_count else [k for k in names if k not in done]
+        for k in new:
+            get(k)
+        done = names if by_count else done + new
+
+
+@case
+def files_told_new_by_their_count(t):
+    counted(t, True)
+
+
+@case
+def files_told_new_by_their_names(t):
+    counted(t, False)
+
+
+def seen_there(t, by_listing):
+    """Is each file it wrote there? By its folder's names, or by its own."""
+    folder = f"{t}library/"
+    many(lambda n: put(f"{folder}{n:04}.txt", {"n": n}), range(90))
+    for n in range(20):
+        k = f"{folder}new-{n}.txt"
+        put(k, {"new": n})
+        if by_listing:
+            assert k in {o["Key"] for o in s3.list_objects_v2(Bucket=B, Prefix=folder).get("Contents", [])}
+        else:
+            s3.head_object(Bucket=B, Key=k)
+
+
+@case
+def a_file_looked_for_among_its_folders_names(t):
+    seen_there(t, True)
+
+
+@case
+def a_file_looked_for_by_its_name(t):
+    seen_there(t, False)
+
+
+def rows_of(t, to_the_end):
+    k = f"{t}prices.bin"
+    put(k, bytes(range(256)) * (16 * KB))
+    for n in range(30):
+        start = n * 64 * KB
+        get(k, Range=f"bytes={start}-" if to_the_end else f"bytes={start}-{start + 64 * KB - 1}")
+
+
+@case
+def a_file_read_on_to_its_end_for_each_row(t):
+    rows_of(t, True)
+
+
+@case
+def a_file_read_a_row_at_a_time(t):
+    rows_of(t, False)
+
+
+# ---- what a right run rests on (49.0)
+
+
+@case
+def an_edit_no_other_may_make(t):
+    k = f"{t}report.json"
+    put(k, {"rows": []})
+    rows = json.loads(get(k))["rows"]
+    put(k, {"rows": [*rows, 1]})
+
+
+@case
+def an_edit_held_to_what_was_read(t):
+    k = f"{t}report.json"
+    put(k, {"rows": []})
+    while True:
+        r = s3.get_object(Bucket=B, Key=k)
+        rows = json.loads(r["Body"].read())["rows"]
+        try:
+            return put(k, {"rows": [*rows, 1]}, IfMatch=r["ETag"])
+        except ClientError as e:
+            if e.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+                raise
+
+
+def in_pieces(t, held):
+    k = f"{t}scan.bin"
+    put(k, b"x" * (6 * MB))
+    tag = {}
+    for n in range(3):
+        r = s3.get_object(Bucket=B, Key=k, Range=f"bytes={n * 2 * MB}-{(n + 1) * 2 * MB - 1}", **tag)
+        r["Body"].read()
+        if held:
+            tag = {"IfMatch": r["ETag"]}
+
+
+@case
+def a_file_read_in_pieces(t):
+    in_pieces(t, False)
+
+
+@case
+def a_file_read_in_pieces_of_one_version(t):
+    in_pieces(t, True)
+
+
 if __name__ == "__main__":
     CASES[sys.argv[1]](sys.argv[2])

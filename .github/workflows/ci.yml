@@ -335,10 +335,11 @@ jobs:
         run: |
           pip install -r .github/requirements.txt
           python3 -c "import yaml; a = yaml.safe_load(open('action.yml')); assert a['runs']['using'] == 'composite'"
-          shellcheck action/*.sh install.sh scripts/release-wait*.sh scripts/changelog-section*.sh scripts/check-stripped*.sh scripts/check.sh scripts/cli-archive.sh
+          shellcheck action/*.sh install.sh scripts/release-wait*.sh scripts/nightly-word*.sh scripts/changelog-section*.sh scripts/check-stripped*.sh scripts/check.sh scripts/cli-archive.sh
           actionlint
       - run: bash action/test.sh
       - run: bash scripts/release-wait.test.sh
+      - run: bash scripts/nightly-word.test.sh
       - run: bash scripts/changelog-section.test.sh
       - run: bash scripts/check-stripped.test.sh
       - uses: ./.github/actions/rust
@@ -530,7 +531,9 @@ jobs:
       # (no Rust cache: the app is built cold. Its macOS and Windows caches, 2 to 3 GB each and read by the nightly
       # alone, evicted the Linux ones pull requests read: the top of this file. nsh is kept: .github/actions/nsh)
       - uses: ./.github/actions/nsh
+      # (its build, 27 of its 45 minutes, is one; its tests, 18, two lanes side by side: 49.0)
       - run: scripts/ui-tests.sh
+        env: { UI_LANES: "2" }
 
   ui-windows:
     # the same on Windows: the nightly and by hand (on any branch: Actions › CI › Run workflow), never a pull

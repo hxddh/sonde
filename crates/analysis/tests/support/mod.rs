@@ -741,3 +741,39 @@ pub fn listings(n: usize, prefixes: usize, path: &Path) -> u64 {
     }
     out.finish()
 }
+
+/// A folder followed: every `each` objects that come to it are named by one
+/// listing (`x-sonde-listed`), each read once (a tenth of them never), and
+/// a total of its own read and written back after it. 2.9 requests a name.
+pub fn followed(names: usize, each: usize, path: &Path) -> u64 {
+    let mut out = Out::create(path, "synthetic follower");
+    let mut t = 0.0;
+    let mut get = |out: &mut Out, op: &str, method: &str, key: &str| {
+        // (each sent once the one before is answered)
+        t += 0.006;
+        out.write(plain(t, 0, op, method, key, &[], 200, 5.0, 2_000, 2_000));
+        t
+    };
+    for round in 0..names / each {
+        let at = get(&mut out, "HeadBucket", "HEAD", "");
+        let keys = || (0..each).map(move |i| format!("in/{round:05}-{i:05}.json"));
+        let q = [("list-type", "2".to_string()), ("prefix", "in/".into())];
+        let mut r = plain(at, 0, "ListObjectsV2", "GET", "", &q, 200, 5.0, 0, 600);
+        r.key = None;
+        let second = r.time.timestamp();
+        let said: String = keys().map(|k| format!("{second} 2000 {k}\n")).collect();
+        r.lists_mut()
+            .response_headers
+            .push(Header::new(reqlog::LISTED_HEADER, said));
+        out.write(r);
+        for (i, k) in keys().enumerate() {
+            if i % 10 != 3 {
+                get(&mut out, "GetObject", "GET", &k);
+            }
+            let total = format!("out/{round}/{i}.json");
+            get(&mut out, "GetObject", "GET", &total);
+            get(&mut out, "PutObject", "PUT", &total);
+        }
+    }
+    out.finish()
+}

@@ -1243,3 +1243,197 @@ fn an_input_deleted_in_its_turn_is_no_batch() {
     assert!(run(false).is_some());
     assert!(run(true).is_none());
 }
+
+fn named(r: &mut Run, prefix: &str, new: &[(&str, i64)], keys: usize) {
+    let at = 1_700_000_000;
+    let said: String = new
+        .iter()
+        .map(|(k, s)| format!("{} 10 {k}\n", at + s))
+        .collect();
+    let l = r.list(prefix, keys, false).lists_mut();
+    l.response_headers
+        .push(Header::new(reqlog::LISTED_HEADER, said));
+}
+
+/// Three rounds of a program that reads a folder others write in: each
+/// round's listing names what came since, and `skips` is never asked for.
+fn rounds(skips: &[&str]) -> Run {
+    let mut r = Run::default();
+    named(&mut r, "in/", &[], 0);
+    for round in 0..3 {
+        r.at = (round + 1) * 10_000;
+        let keys: Vec<String> = (0..4)
+            .map(|n| format!("in/{}.json", round * 4 + n))
+            .collect();
+        let new: Vec<(&str, i64)> = keys
+            .iter()
+            .enumerate()
+            .map(|(n, k)| (k.as_str(), round * 10 + 2 + n as i64))
+            .collect();
+        named(&mut r, "in/", &new, 4 * (round as usize + 1));
+        for k in keys.iter().filter(|k| !skips.contains(&k.as_str())) {
+            r.get(k, 10);
+        }
+    }
+    r
+}
+
+#[test]
+fn what_came_and_was_never_read_is_found_however_it_was_missed() {
+    let missed = rounds(&["in/2.json", "in/5.json"]);
+    let o = missed.found("obs.neverread").unwrap();
+    assert_eq!((o.level, arg(&o, "n")), ("warn", "2".into()));
+    assert_eq!(arg(&o, "key"), "b/in/2.json");
+    assert!(rounds(&[]).found("obs.neverread").is_none());
+    // one alone may be left on purpose; the last two, its next round may read
+    assert!(rounds(&["in/5.json"]).found("obs.neverread").is_none());
+    assert!(
+        rounds(&["in/10.json", "in/11.json"])
+            .found("obs.neverread")
+            .is_none()
+    );
+    let came = whole(&missed).came.unwrap();
+    assert_eq!(
+        (came.came, came.asked, came.missed, came.looks.len()),
+        (12, 10, 2, 4)
+    );
+    assert_eq!(came.folder, "b/in/");
+}
+
+fn whole(r: &Run) -> sonde_analysis::why::Why {
+    let at = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/python-paths.sonde"
+    );
+    let mut run = sonde_analysis::run::RunFile::open(std::path::Path::new(at)).unwrap();
+    run.records = r.records.clone();
+    sonde_analysis::view::Analysis::of(&run, &Default::default()).why
+}
+
+#[test]
+fn a_run_rests_on_what_nothing_in_it_makes_sure_of() {
+    use sonde_analysis::premises::Kind::{self, *};
+    let rests = |r: &Run| -> Vec<Kind> {
+        (whole(r).premises).map_or(Vec::new(), |x| x.premises.iter().map(|p| p.kind).collect())
+    };
+    let held = |r: &mut Run| {
+        let l = r.records.last_mut().unwrap().lists_mut();
+        l.request_headers.push(Header::new("if-match", "\"e\""));
+    };
+    // read, then written back
+    let edit = |held_to: bool| {
+        let mut r = Run::default();
+        r.get("s/report.json", 10);
+        r.put("s/report.json", 12);
+        if held_to {
+            held(&mut r);
+        }
+        r
+    };
+    assert_eq!(rests(&edit(false)), [Alone]);
+    assert_eq!(rests(&edit(true)), []);
+    let x = whole(&edit(false)).premises.unwrap();
+    assert_eq!(x.premises[0].trial, Some("other-writer"));
+    let w = &x.windows[0];
+    assert_eq!((w.look, w.act, w.broken, w.held), (1, 2, false, false));
+    // written with nothing read of it, or a listing alone: rests on nothing
+    let mut writes = Run::default();
+    writes.put("s/a.json", 10);
+    writes.put("s/b.json", 10);
+    assert_eq!(rests(&writes), []);
+}
+
+#[test]
+fn a_folder_of_names_listed_for_nothing_is_found() {
+    let run = |asked: usize| {
+        let mut r = Run::default();
+        for n in 0..12 {
+            // (with nothing written under it, it is a folder listed again)
+            r.put(&format!("lib/new-{n}.txt"), 10);
+            r.list("lib/", 100, false);
+            if n < asked {
+                (0..10).for_each(|i| r.get(&format!("lib/{n}-{i}.txt"), 10));
+            }
+        }
+        r
+    };
+    let o = run(0).found("obs.unusednames").unwrap();
+    assert_eq!(o.level, "warn");
+    assert!(run(12).found("obs.unusednames").is_none());
+}
+
+#[test]
+fn bytes_downloaded_again_by_ranges_that_overlap_are_found() {
+    const MB: u64 = 1 << 20;
+    let run = |to_the_end: bool| {
+        let mut r = Run::default();
+        for n in 0..12u64 {
+            let (start, end) = (
+                n * MB / 4,
+                if to_the_end { 8 * MB } else { (n + 1) * MB / 4 },
+            );
+            r.get("t/prices.bin", end - start);
+            let x = r.records.last_mut().unwrap();
+            x.status = Some(206);
+            let l = x.lists_mut();
+            l.request_headers
+                .push(Header::new("range", format!("bytes={start}-{}", end - 1)));
+            l.response_headers.push(Header::new("etag", "\"e\""));
+            l.response_headers.push(Header::new(
+                "content-range",
+                format!("bytes {start}-{}/{}", end - 1, 8 * MB),
+            ));
+        }
+        r
+    };
+    assert_eq!(run(true).found("obs.readagain").unwrap().level, "warn");
+    assert!(run(false).found("obs.readagain").is_none());
+}
+
+#[test]
+fn a_state_read_as_a_program_begins_and_saved_again_and_again_has_one_writer() {
+    let run = |writes: usize| {
+        let mut r = Run::default();
+        r.put("s/progress.json", 10);
+        for _ in 0..3 {
+            r.get("s/progress.json", 10);
+            r.get("s/progress.json", 10);
+            (0..writes).for_each(|_| r.put("s/progress.json", 10));
+        }
+        r
+    };
+    // two that read, then two that write: one of the changes is lost
+    assert_eq!(run(2).found("obs.rmw").unwrap().level, "warn");
+    // its own saves
+    assert_eq!(run(5).found("obs.rmw").unwrap().level, "info");
+}
+
+#[test]
+fn a_cursor_that_stays_behind_takes_no_order_for_granted() {
+    use sonde_analysis::premises::Kind;
+    // each look goes on from `back` names before the last one seen
+    let rests = |back: usize| {
+        let mut r = Run::default();
+        for n in [3, 6, 9] {
+            (n - 3..n).for_each(|i| r.put(&format!("s/{i:03}.json"), 10));
+            let l = r.list("s/", 3, false).lists_mut();
+            // (a name that sorts after them all is of another kind)
+            let names = (0..n).map(|i| format!("s/{i:03}.json"));
+            let said: Vec<String> = (names.chain(["s/_last".into()]))
+                .map(|k| format!("1704067200 10 {k}"))
+                .collect();
+            l.response_headers
+                .push(Header::new("x-sonde-listed", said.join("\n")));
+            if n > 3 {
+                let after = format!("s/{:03}.json", n - 4 - back);
+                l.query.push(("start-after".into(), after.into()));
+            }
+        }
+        (whole(&r).premises).map_or(0, |x| {
+            (x.premises.iter())
+                .filter(|p| p.kind == Kind::InOrder)
+                .count()
+        })
+    };
+    assert_eq!((rests(0), rests(1)), (1, 0));
+}

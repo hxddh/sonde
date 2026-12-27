@@ -308,13 +308,31 @@ slowdown now`, `· open`, `! new` (in `show`, among `since.findings`); `run` say
   or made a baseline); what to change is the trial finding's fix, in the inspector.
 - Injected requests are marked "Injected by sonde"; the runs list marks runs whose trial broke.
 
+## What it rests on
+
+Two trials put a [premise](cli.md#premises) to the test (49.0). They run only when named (`--trial=other-writer,new-file`):
+each does what the program may have been promised never happens. On the demo or a store of this machine alone.
+
+| Trial | What sonde does |
+|---|---|
+| `other-writer` | Between a read and the write that goes by it, stores the object again as another program would: its bytes the same, its ETag and time new. Once for each key, and for an object read in pieces, between two of them |
+| `new-file` | Between two listings of a folder, puts a file there: a copy of one the program read, under a name of the same shape that sorts among those already read |
+
+- **other-writer**. *Broke*: the write went over the other's, or the pieces joined are of two versions. *Survived*: every such
+  write was held to what was read (412), or the object was read again first. *Degraded*: refused so, it stopped with an error.
+  *Untested*: nothing is read and then written.
+- **new-file**. *Broke*: the program listed the folder again, read others, and never asked for it. *Survived*: it read it.
+  *Untested*: it lists each folder once.
+- *Broke* is no mistake where the premise holds: one writer by design, files that never come late. It says what the run is
+  worth when it does not.
+
 ## A project's own scenarios
 
 ```toml
 # sonde.toml
 [[scenario]]
 name = "flaky-wal"
-fault = "503 SlowDown"     # or "500", "404 NoSuchKey", "lost-answer", "cut-body", "lost-race", "stale-list", "late-object", "delay 200ms"
+fault = "503 SlowDown"     # or "500", "404 NoSuchKey", "lost-answer", "cut-body", "lost-race", "stale-list", "late-object", "other-writer", "new-file", "delay 200ms"
 on = ["PutObject"]         # kinds of request; "Put*" matches a prefix; all when omitted
 prefix = "db/wal/"         # keys under it; all when omitted
 times = 2                  # attempts per request that fail (default 1; 0 = every attempt)

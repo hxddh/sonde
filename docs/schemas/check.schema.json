@@ -690,6 +690,18 @@
               "run"
             ]
           }
+        },
+        "others": {
+          "type": "integer",
+          "description": "Objects sonde stored again, as another writer would, between a look at them and what went by it (`other-writer`). Absent when 0."
+        },
+        "unasked": {
+          "type": "integer",
+          "description": "Of `others`, those then written over, deleted or read on in pieces with no condition. Absent when 0."
+        },
+        "lookedAgain": {
+          "type": "integer",
+          "description": "Of `others`, those refused by the request's condition and then looked at again. Absent when 0."
         }
       },
       "required": [

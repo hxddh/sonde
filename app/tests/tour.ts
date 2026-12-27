@@ -163,7 +163,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // chart — upwards from the group after it where there is one, so a gesture never begins over the table that opens
   // Latency (a wheel over a table is the table's: docs/dev/nsh-issues.md) — and placed just under the strip: each stop
   // shows what it is named for at every size. (A chart the run does not draw: refused, with what the pane showed)
-  const GROUPS = ["whole", "traffic", "latency", "errors", "where"];
+  const GROUPS = ["whole", "data", "traffic", "latency", "errors", "where"];
   const MARKS = [...GROUPS.map((g) => `board-${g}`), ...["timeline", "bytes", "sizes", "throughput", "operations", "latency", "kinds", "scatter", "spent", "distribution", "firstByte", "chains", "errors", "errorRate", "statuses", "prefixes", "cost", "heat"].map((c) => `chart-${c}`), "paths-chart", "steps-chart", "expected-chart", "spent-chart", "saves-chart", "lanes-chart", "saturation-chart", "latency-heat-chart", "scatter-size-chart", "cost-time-chart", "flows-chart"];
   // (`until`: a chart further down the board; once it shows, `chart` is not on it: a run without a cost has no cost
   // chart, and the walk to the board's end, a pause at each step, took minutes on macOS)
@@ -628,7 +628,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await stops.at("03u-critical", { charts: true });
   await boardTo("id:order-chart", "whole");
   await stops.at("03w-order", { charts: true });
-  await boardTo("id:data-chart", "whole");
+  await boardTo("id:data-chart", "data");
   await stops.at("03x-data", { charts: true });
   await boardTo("id:paths-chart", "whole");
   await stops.at("03s-paths", { charts: true });
@@ -641,10 +641,13 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await openRow("publish.py", "publish.py");
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
-  await boardTo("id:publishing-chart", "whole");
+  await boardTo("id:publishing-chart", "data");
   await stops.at("03y-publish", { charts: true });
-  await boardTo("id:history-chart", "whole");
+  await boardTo("id:history-chart", "data");
   await stops.at("03z-history", { charts: true });
+  // what its answer rests on
+  await boardTo("id:premises-chart", "data");
+  await stops.at("03z1-premises", { charts: true });
   // a program that reads a listing, the manifests it shows, and the files they name: where its keys came from
   await openRow("catalog.py", "catalog.py");
   await app.press("id:run-pane-mode-time");
@@ -655,10 +658,21 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await openRow("ingest.py", "ingest.py");
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
-  await boardTo("id:over-chart", "whole");
+  await boardTo("id:over-chart", "data");
   await stops.at("03z3-over", { charts: true });
   await boardTo("id:aftermath-chart", "errors");
   await stops.at("03z4-aftermath", { charts: true });
+  // a program that follows a folder by how many it has read, and adds up in one object: how long what its answer
+  // rests on had to hold, what came and was never read, and how much of what it listed it used
+  await openRow("orders.py", "orders.py");
+  await app.press("id:run-pane-mode-time");
+  await app.waitFor("id:time-pane");
+  await boardTo("id:windows-chart", "data");
+  await stops.at("03z5-windows", { charts: true });
+  await boardTo("id:came-chart", "data");
+  await stops.at("03z6-came", { charts: true });
+  await boardTo("id:taken-chart", "data");
+  await stops.at("03z7-taken", { charts: true });
   await app.press("id:run-pane-mode-operations");
 
   await go("store");

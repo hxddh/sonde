@@ -222,6 +222,11 @@ Within a major:
   - Findings: `obs.clockkeys`, `obs.nameorder`, `obs.raced`, `obs.passedover`, `obs.movedfirst`, `obs.overlap`,
     `obs.laterlook`, `obs.deletednewer`, `obs.untyped` and `obs.cachedlong` are new, and `check` fails on each until it is fixed;
     `obs.tagged` is new, a saving; `obs.connections` is also said of one line's requests.
+- **49.0**:
+  - Findings: `obs.neverread`, `obs.unusednames` and `obs.readagain` are new warnings, and `check` fails on the first until it is fixed.
+  - A run keeps what its listings named (keys, times, sizes; 100,000 a run): a larger file, and more in it to
+    [hide before it is shared](security.md). `share` and `report` hide keys there as elsewhere.
+  - Premises (`why.premises`, `show --by premise`) are no findings: `check` does not fail on them.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

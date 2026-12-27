@@ -2,6 +2,57 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [49.0.0] - 2026-12-27
+
+What a run rests on, and what came of it.
+
+### Added
+
+- **Premises**: what must hold for a run to be right and nothing in it makes sure of ("no one else writes `state.json` between
+  its read and the write back"), each with its lines, what breaks it and how to make sure. Eight kinds. They are no
+  findings: `check` does not fail on them. After the findings of `sonde run`, in `show --by premise`, and in the app.
+- **Two trials that break a premise on purpose**, when named: `--trial=other-writer` (another program writes between a read and
+  the write that goes by it) and `new-file` (a file comes between two listings). On the demo or a store of this machine.
+- **Three findings by what came of it**, however the program went wrong: objects that came, were there to be listed and were
+  never read though later ones were (`obs.neverread`); a folder's names listed again and again for one in fifty of them
+  (`obs.unusednames`); most bytes downloaded twice by ranges that overlap (`obs.readagain`).
+- **A run keeps what its listings named**: each object's key, time and size, up to 100,000 a run. `share --redact` hides them as
+  it does other keys.
+- **Four charts, in a group of their own** (*Time › Data*, with those of the bytes, the order of publishing, an object's
+  history and what wrote over what): what the run rests on, how long each premise had to hold, when each file came and when it
+  was read (those missed in red), and how much of what was listed and downloaded was used. In the shared page too.
+- **Accuracy on twenty more programs sonde had never seen** ([figures](docs/accuracy.md#490s)): 2 of 13 mistakes found, 3 of 7
+  right programs left alone, no better than 48.0. Premises were one at most a program and seven of eight true, but none
+  named a mistake. The aim, half and three in four, is not met.
+- For readers of the JSON: `why.premises`, `why.came`, `why.taken`; `show --by premise`, `arrival` and `listing`; a trial's
+  `others`, `unasked` and `lookedAgain`.
+
+### Changed
+
+- `check` fails on `obs.neverread` until it is fixed: `--init` never writes it as known. The other two are warnings.
+- The charts of the bytes, publishing, histories and overwrites moved from *The run* to *Data*.
+- Native Shell 0.11.1.
+- A state read as a program begins and saved again and again has one writer: no more a warning that another's change is lost.
+- A run's own folder under an id that is all digits is its own, as any other: what a killed run leaves there is leftovers.
+- For contributors: a scheduled check that is red opens an issue that names each job and step, and the next green one closes it.
+
+### 中文
+
+一次运行的正确依赖什么，以及它最终造成了什么。
+
+- 新增**前提清单**：要让这次运行正确，有哪些事必须成立、而程序自己并没有保证（例如「从读取到写回之间，没有别人写 `state.json`」），每条都给出代码行、什么情况会打破它、怎样保证。共八类。它们不是发现，`check` 不会因此不通过。显示在 `sonde run` 的发现之后、`show --by premise` 和应用里。
+- 新增**两种专门打破前提的试验**，只在点名时运行：`--trial=other-writer`（在读取与据此写回之间，另一个程序先写了）和 `new-file`（两次列目录之间来了新文件）。只用于演示存储或本机上的存储。
+- 新增**三类按结果判断的发现**，不管程序是怎么错的：来过、列目录时也在、却从未被读取，而更晚来的反而读了（`obs.neverread`）；一个目录反复整个列出，用到的名字不到五十分之一（`obs.unusednames`）；范围互相重叠，下载的字节大多是重复的（`obs.readagain`）。
+- **运行记录会保存列目录列出了什么**：每个对象的键、时间和大小，每次运行最多 100,000 个。`share --redact` 会像其他键一样隐藏它们。
+- **新增四张图，并有了自己的分组**（「时间」页的「数据」组，原有的字节去向、发布顺序、对象历史、覆盖关系也归到这里）：这次运行依赖什么；每个前提要保持多久；每个文件何时到达、何时被读（漏掉的标红）；列出和下载的内容用掉了多少。分享页里也有。
+- **又用 20 个 sonde 从没见过的程序检验了准确度**（[数据](docs/accuracy.md#490s)）：13 处错误找到 2 处，7 个正确的程序有 3 个没被误报，不比 48.0 好。每个程序最多一条前提，八条里七条属实，但没有一条点中错误。原定目标（找到一半、四分之三不误报）没有达到。
+- 变更：`obs.neverread` 修好之前 `check` 一直不通过：`--init` 从不把它记为已知。另外两类是警告。
+- 变更：字节去向、发布顺序、对象历史与覆盖关系四张图，从「整次运行」移到「数据」组。
+- 变更：升级到 Native Shell 0.11.1。
+- 修复：程序启动时读一次状态、之后反复保存的，不再误报「另一个写入者的修改丢失」。
+- 修复：运行自己的目录名恰好全是数字时，也认作它自己的目录：被中断的运行留在那里的只算残留。
+- 参与开发者：定时检查变红时会自动开一条 issue，列出每个失败的任务与步骤，下一次恢复后自动关闭。
+
 ## [48.0.0] - 2026-12-26
 
 A failure that is passed over is seen too.

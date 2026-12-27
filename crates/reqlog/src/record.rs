@@ -394,6 +394,9 @@ struct ReadHeader<'a> {
 /// The longest a field read from a file is kept (a URL, a header's name or
 /// value, a key, a transport error): far past any sonde writes.
 pub const MAX_FIELD: usize = 8 * 1024;
+/// The longest a listing's names are kept ([`crate::LISTED_HEADER`], one a
+/// record): a page's 1,000 keys of 1,024 bytes, each with its time and size.
+pub const MAX_LISTED: usize = 1100 * 1024;
 /// The most entries a record's query, or one of its header lists, keeps
 /// when read from a file.
 const MAX_LIST_ITEMS: usize = 256;
@@ -405,6 +408,15 @@ const MAX_LIST_BYTES: usize = 64 * 1024;
 /// `s` cut to [`MAX_FIELD`] bytes (at a character's edge).
 fn cut(s: &str) -> &str {
     &s[..s.floor_char_boundary(MAX_FIELD)]
+}
+
+/// A listing's names cut to [`MAX_LISTED`] bytes, at a line's end.
+fn cut_listed(s: &str) -> &str {
+    if s.len() <= MAX_LISTED {
+        return s;
+    }
+    let s = &s[..s.floor_char_boundary(MAX_LISTED)];
+    &s[..s.rfind('\n').map_or(0, |i| i + 1)]
 }
 
 fn cut_text(t: &mut Text) {
@@ -443,7 +455,14 @@ impl Read<'_> {
         // bytes of gzip can say a field is gigabytes (D-1, 41.0)
         let headers = |hs: Vec<ReadHeader>| -> Vec<Header> {
             let mut room = MAX_LIST_BYTES;
-            hs.into_iter()
+            // (the first of them alone: a record has one)
+            let names = (hs.iter())
+                .find(|h| h.name == crate::LISTED_HEADER)
+                .map(|h| cut_listed(&h.value))
+                .filter(|_| keep.is_none_or(|keep| keep(crate::LISTED_HEADER)))
+                .map(|v| Header::new(crate::LISTED_HEADER, v));
+            let mut kept: Vec<Header> = (hs.into_iter())
+                .filter(|h| h.name != crate::LISTED_HEADER)
                 .filter(|h| keep.is_none_or(|keep| keep(&h.name)))
                 .take(MAX_LIST_ITEMS)
                 .take_while(|h| {
@@ -452,7 +471,11 @@ impl Read<'_> {
                     room > 0
                 })
                 .map(|h| Header::new(cut(&h.name), cut(&h.value)))
-                .collect()
+                .collect();
+            // (put after: a chain would make every record's list anew, four
+            // headers of room at the least)
+            kept.extend(names);
+            kept
         };
         let request_headers = std::mem::take(&mut self.request_headers);
         let owned = |t: Option<Cow<str>>| t.filter(|_| keep.is_none()).map(|t| cut(&t).to_owned());
@@ -1034,6 +1057,31 @@ mod tests {
             let bytes: usize = r.query().iter().map(|(k, v)| k.len() + v.len()).sum();
             assert!(bytes <= MAX_LIST_BYTES, "{bytes}");
             assert!(!r.query().is_empty());
+        }
+        // a listing's names, longer than any other field: a page of the
+        // longest keys whole, and no more than that, cut at a line's end
+        let of = |n: usize| -> String {
+            (0..n)
+                .map(|i| format!("1700000000 5000000000 {i:01024}\n"))
+                .collect()
+        };
+        for (n, kept) in [(1000, 1000), (1200, 1075)] {
+            let mut r = Record {
+                id: 3,
+                kind: "ListObjectsV2".into(),
+                ..Default::default()
+            };
+            let more = [
+                Header::new("x-sonde-keys", "1000"),
+                Header::new(crate::LISTED_HEADER, of(n)),
+            ];
+            r.lists_mut().response_headers.extend(more);
+            let line = serde_json::to_string(&r).unwrap();
+            let back = Record::from_line(&line, Some(&all)).unwrap();
+            let said = back.header(crate::LISTED_HEADER).unwrap();
+            assert!(said.len() <= MAX_LISTED && said.ends_with('\n'));
+            assert_eq!(crate::named(said).count(), kept);
+            assert_eq!(back.header("x-sonde-keys"), Some("1000"));
         }
         // what sonde writes reads back the same
         let mut r = Record {

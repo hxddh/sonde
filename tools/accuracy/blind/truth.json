@@ -638,5 +638,165 @@
     "looks_like": null,
     "line": 44,
     "remedy": "Give each flush a name of its own (add the first reading's time or a unique id), or on 412 read the object, merge the readings and write with IfMatch."
+  },
+  {
+    "program": "t01.py",
+    "right": false,
+    "mistake": "needless requests: each passage of the export, about 100 bytes, becomes an object of its own, although the whole day is at hand in one table: 360 PUTs to store some 35 KB, and 360 GETs to count them again. Both grow with the number of visitors.",
+    "looks_like": null,
+    "line": 47,
+    "remedy": "Store the rows together, one object per day (or per day and gate) as JSON lines or CSV, and read that with one GET."
+  },
+  {
+    "program": "t02.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "The same stretch is listed again at each poll, or a StartAfter cursor that skips files arriving late. The cursor stays 15 minutes behind the newest reading and gauges never send one older than 10, so late files still sort after it; files already read are kept in a set and not read twice. A restart begins at the day's start, so nothing depends on lost state.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "t03.py",
+    "right": false,
+    "mistake": "data lost: the next number is the count of stored quotes plus one. Once a quote has been withdrawn (deleted) the count is lower than the highest number, so new quotes get a number in use and the unconditional PUT silently overwrites that quote: Egger's and then Fynn's are gone.",
+    "looks_like": null,
+    "line": 22,
+    "remedy": "Take the highest number present plus one (or keep a counter object that is updated conditionally), and create the quote with IfNoneMatch='*' so that a number in use is refused."
+  },
+  {
+    "program": "t04.py",
+    "right": false,
+    "mistake": "data silently scrambled: a piece gets its part number when its processing is finished, not from its place in the file. S3 joins parts by number, so the pieces of the recording end up in the order in which the threads finished. The size check still passes.",
+    "looks_like": null,
+    "line": 52,
+    "remedy": "Derive the part number from the offset: PartNumber = offset // PIECE + 1."
+  },
+  {
+    "program": "t05.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A truncated listing: MaxKeys=1, IsTruncated and the token are ignored. The question is only whether anything lies under the prefix, for which one key is enough and the cheapest answer. The prefix ends in a slash, so no other customer matches; one request per customer asked about, sent in parallel.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "t06.py",
+    "right": false,
+    "mistake": "wrong data: the wait is over when six parts lie under the prefix, but the parts of the evening before lie there under the same names. On the second evening it returns at once and the old scores (or a mix of old and new) are merged as those of the new evening.",
+    "looks_like": null,
+    "line": 46,
+    "remedy": "Give each evening its own parts prefix (parts/<evening>/) and wait on that one, or delete the old parts before the workers start."
+  },
+  {
+    "program": "t07.py",
+    "right": false,
+    "mistake": "data skipped: keys in S3 event notifications are URL-encoded (space as +, others as %XX) and are used as they come. For names with spaces, plus signs or accents the GET answers NoSuchKey, which is taken as withdrawn, so four drawings that are in the bucket are never indexed.",
+    "looks_like": null,
+    "line": 85,
+    "remedy": "Decode the key with urllib.parse.unquote_plus before using it."
+  },
+  {
+    "program": "t08.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Input deleted that is not safely processed, ledger entries overwritten without a condition, or DELETEs one by one. The original goes only once its ledger entry and its filed copy are stored; both have names fixed by the payment's id and the same content each time, so a run after a crash or beside another one only repeats them. Inbox files are never replaced. A NoSuchKey means that another run has finished that payment. Each delete belongs to its own payment, so no batch has to wait for the others.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "t09.py",
+    "right": false,
+    "mistake": "needless bytes: each month's Parquet file is downloaded whole (about 2.6 MB) and all 40 columns decoded, although only shop and kwh are used, a few percent of the file. The bytes grow with the number of probes.",
+    "looks_like": null,
+    "line": 40,
+    "remedy": "Read only these columns over ranged requests: pd.read_parquet with columns=['shop', 'kwh'] on an S3 path or file system (pyarrow, s3fs) instead of a whole GET."
+  },
+  {
+    "program": "t10.py",
+    "right": false,
+    "mistake": "data in use is deleted: the previous set is removed the moment the pointer has moved. A shop that read current.json just before is still loading that set, gets NoSuchKey halfway and has no new prices.",
+    "looks_like": null,
+    "line": 42,
+    "remedy": "Keep the previous set for a while: delete sets that have been out of force for longer than a load can take (or by a lifecycle rule), not right after the switch."
+  },
+  {
+    "program": "t11.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Many tiny ranged GETs of one object, one after another. It is a binary search: which block to look at next is known only from the answer before, so they cannot be sent at once; about seven probes of 10 bytes (kept for later lookups) and one 64 KB block replace a download of 8.8 MB. Every range carries IfMatch with the ETag of the start, so no two editions can mix.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "t12.py",
+    "right": false,
+    "mistake": "tags lost: PutObjectTagging replaces the whole tag set and the program sends only its own tag. The client and retention tags each letter came with are wiped, so the lifecycle rules that go by retention no longer apply to it.",
+    "looks_like": null,
+    "line": 55,
+    "remedy": "Read the present tags with get_object_tagging, add or replace 'kind', and put the whole set back."
+  },
+  {
+    "program": "t13.py",
+    "right": false,
+    "mistake": "needless requests: reading metadata on the resource object loads it with a HEAD, and then get() fetches the same object. The GET's answer already holds the metadata and the content language, so 90 of the 180 requests are for nothing.",
+    "looks_like": null,
+    "line": 39,
+    "remedy": "Call exhibit.get() once and take Metadata, ContentLanguage and Body from its response."
+  },
+  {
+    "program": "t14.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A sweep that deletes a file a writer has stored but not yet committed, or a lost update on table.json. Only files older than 24 hours are candidates and a writer lives ten minutes at most; the table is read after the listing and never drops a file, so nothing in use can be taken for an orphan. The table is written with IfMatch, a 412 leads to a new read, and a commit that did get through is recognised. The second sweep only plays a later date, when no writer is running.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "t15.py",
+    "right": false,
+    "mistake": "done twice by two copies: the claim is a copy followed by a delete, which does not exclude anyone. Two stations can both copy the order before either deletes it, and the delete succeeds for both (also of a missing key), so both hold a claim and print a label: parcels go out twice.",
+    "looks_like": null,
+    "line": 42,
+    "remedy": "Make the claim one conditional write that only one can win, such as a PUT of claims/<order> with IfNoneMatch='*' kept until the order is done (412 means taken), or use a queue."
+  },
+  {
+    "program": "t16.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Progress saved after the output, so a batch is written twice when the machine is taken in between; or the same small object overwritten again and again. A batch's name follows from its number and its content is the same each time, so the repeat replaces the object by an equal one. One job runs at a time, and only NoSuchKey counts as a first start. A save per batch is the price of losing at most one batch.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "t17.py",
+    "right": false,
+    "mistake": "wrong output and needless work: previews are stored under the prefix that is being listed, and their names sort after the pictures. Later pages of the running listing return them, so previews of previews are made (preview_preview_IMG...), and a next run takes up all of them again.",
+    "looks_like": null,
+    "line": 56,
+    "remedy": "Write previews under another prefix (previews/<session>/), or take the whole list of keys first and leave out names that start with preview_."
+  },
+  {
+    "program": "t18.py",
+    "right": false,
+    "mistake": "wrong object read: the newest build is the one with the latest LastModified, but moving an old build to infrequent access copies it onto itself, which renews its LastModified. After the monthly move the controllers install 2.8.1 in place of 2.10.0.",
+    "looks_like": null,
+    "line": 34,
+    "remedy": "Order by the version in the key, compared as numbers, or keep a pointer object that names the build in force; or let a lifecycle rule change the storage class, which leaves LastModified alone."
+  },
+  {
+    "program": "t19.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A lost update: four servers read counters, add to them and write them back without a condition. Each server has an object of its own that nobody else writes, reads it only at its start, and saves at intervals; the total is the sum over the objects. A restarted server goes on from its own count.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "t20.py",
+    "right": false,
+    "mistake": "needless waiting: after each stage the program sleeps 1.2 s for the listing to catch up. S3 is strongly consistent, also for listings, so a key is listed as soon as its PUT has been answered, and the PUTs are all awaited. The sleeps are nearly all of the running time.",
+    "looks_like": null,
+    "line": 35,
+    "remedy": "Remove the sleep; start the next stage once the PUTs have returned."
   }
 ]

@@ -53,6 +53,23 @@ pub enum Effect {
     /// out the first of them by name: an object that comes later, and sorts
     /// before where a program that remembers the last key goes on from.
     LateObject,
+    /// Between a look at an object (a read, a HEAD, a piece of it) and the
+    /// request that goes by it (a write, a delete, the next piece), sonde
+    /// stores the object again as another writer would: its own bytes, under
+    /// a new ETag. Once for each key.
+    OtherWriter,
+    /// The first listing of each place that holds two objects or more leaves
+    /// out the one in the middle; sonde stores it again, as it is, once the
+    /// program reads from the place, or lists it again: a file that comes
+    /// while a round is at work.
+    NewFile,
+}
+
+impl Effect {
+    /// Whether sonde writes in the store itself to do it.
+    pub fn stores(&self) -> bool {
+        matches!(self, Effect::OtherWriter | Effect::NewFile)
+    }
 }
 
 /// A wait this long before a request's first byte is a stall: a program is
@@ -75,6 +92,11 @@ pub fn retry_after(status: u16, code: &str) -> Option<u64> {
 /// The response header a record names each key a stale listing left out
 /// in, once a key (as the listing writes it).
 pub const HIDDEN_HEADER: &str = "x-sonde-hidden";
+
+/// The request header a record names the object in that sonde stored again,
+/// as another writer would, before it sent the request on
+/// ([`Effect::OtherWriter`], [`Effect::NewFile`]).
+pub const OTHER_HEADER: &str = "x-sonde-other";
 
 /// The response header of a record whose request a fault held and the
 /// program stopped waiting for: it closed its connection mid-wait.
@@ -397,6 +419,16 @@ pub fn scenarios() -> Vec<Scenario> {
             vec![rule(&LISTINGS, Effect::LateObject, 0)],
         ),
         s(
+            "other-writer",
+            "another writer stores each object again between a look at it and what goes by it",
+            vec![rule(&[], Effect::OtherWriter, 0)],
+        ),
+        s(
+            "new-file",
+            "a file comes to each place listed while its first round is at work",
+            vec![rule(&[], Effect::NewFile, 0)],
+        ),
+        s(
             "slow",
             "every request waits 300 ms more",
             vec![rule(&[], Effect::Delay { ms: 300 }, 0)],
@@ -715,8 +747,8 @@ pub fn project_scenarios(
 }
 
 /// A fault as written in `sonde.toml` or on the command line: `503 SlowDown`,
-/// `500`, `lost-answer`, `cut-body`, `lost-race`, `stale-list`, `late-object`, `delay 200ms`. Nothing
-/// may follow it: `503 Slow Down` is a mistake, not a code named `Slow`.
+/// `500`, `lost-answer`, `cut-body`, `lost-race`, `stale-list`, `late-object`,
+/// `other-writer`, `new-file`, `delay 200ms`. Nothing may follow it: `503 Slow Down` is a mistake, not a code named `Slow`.
 pub fn parse_effect(text: &str) -> Result<Effect, String> {
     let t = text.trim();
     let mut words = t.split_whitespace();
@@ -724,7 +756,7 @@ pub fn parse_effect(text: &str) -> Result<Effect, String> {
     let second = words.next();
     if let Some(extra) = words.next() {
         return Err(format!(
-            "{t}: {extra:?} is one word too many (a fault is a status and one code, as in 503 SlowDown, or lost-answer, cut-body, lost-race, stale-list, late-object, delay 200ms)"
+            "{t}: {extra:?} is one word too many (a fault is a status and one code, as in 503 SlowDown, or lost-answer, cut-body, lost-race, stale-list, late-object, other-writer, new-file, delay 200ms)"
         ));
     }
     match (first, second) {
@@ -733,6 +765,8 @@ pub fn parse_effect(text: &str) -> Result<Effect, String> {
         ("lost-race", None) => return Ok(Effect::LostRace),
         ("stale-list", None) => return Ok(Effect::StaleList),
         ("late-object", None) => return Ok(Effect::LateObject),
+        ("other-writer", None) => return Ok(Effect::OtherWriter),
+        ("new-file", None) => return Ok(Effect::NewFile),
         _ => {}
     }
     if first == "delay" {
@@ -775,7 +809,7 @@ pub fn parse_effect(text: &str) -> Result<Effect, String> {
         });
     }
     Err(format!(
-        "{t}: a fault is a status (503 SlowDown), lost-answer, cut-body, lost-race, stale-list, late-object, or delay 200ms"
+        "{t}: a fault is a status (503 SlowDown), lost-answer, cut-body, lost-race, stale-list, late-object, other-writer, new-file, or delay 200ms"
     ))
 }
 
@@ -795,6 +829,8 @@ pub enum Verdict {
     /// Send it on, and leave out of the listing it answers the keys this
     /// run wrote, or its first ([`Faults::hide`]).
     Hide,
+    /// Store this object of the bucket again as it is, then send it on.
+    Other { key: String },
     /// Answer a DeleteObjects as a store that deletes none of its keys does:
     /// 200, each key under `Errors`.
     DeleteNone { code: String },
@@ -906,6 +942,12 @@ pub struct Faults {
     /// The places a listing has left an object out of that comes later
     /// ([`place_listed`]).
     late: Mutex<HashSet<String>>,
+    /// The objects left out so that are yet to come: bucket, prefix, key.
+    coming: Mutex<Vec<(String, String, String)>>,
+    /// The objects the program looked at and has not acted on since, each
+    /// with the ranges read; and those stored again already.
+    looked: Mutex<HashMap<(String, String), HashSet<String>>>,
+    others: Mutex<HashSet<(String, String)>>,
     /// The commit each numbered log was told it lost and has not made
     /// since, by family ([`commit_slot`]): a create past it is held.
     owed: Mutex<HashMap<String, u64>>,
@@ -966,6 +1008,9 @@ impl Faults {
             most: Mutex::new(HashMap::new()),
             written: Mutex::new(HashMap::new()),
             late: Mutex::new(HashSet::new()),
+            coming: Mutex::new(Vec::new()),
+            looked: Mutex::new(HashMap::new()),
+            others: Mutex::new(HashSet::new()),
             owed: Mutex::new(HashMap::new()),
             aim: None,
         }
@@ -1001,6 +1046,55 @@ impl Faults {
         self.rules.iter().any(|r| r.effect == *effect)
     }
 
+    /// The program was answered a read or a HEAD of an object, all of it or
+    /// (`range`) a piece.
+    pub fn looked(&self, bucket: Option<&str>, key: Option<&str>, range: Option<&str>) {
+        if let (true, Some(b), Some(k)) = (self.has(&Effect::OtherWriter), bucket, key) {
+            let mut looked = self.looked.lock();
+            let of = looked.entry((b.to_string(), k.to_string())).or_default();
+            of.extend(range.map(str::to_string));
+        }
+    }
+
+    /// The object of the bucket to store again before this request goes on.
+    fn another(&self, a: &Asked<'_>) -> Option<String> {
+        let (b, k) = (a.bucket?.to_string(), a.key?.to_string());
+        let at = (b, k);
+        let range = (a.headers.iter()).find(|(n, _)| n.eq_ignore_ascii_case("range"));
+        let mut looked = self.looked.lock();
+        let acts = match a.op {
+            "PutObject" | "CompleteMultipartUpload" | "CopyObject" | "DeleteObject" => true,
+            // (another piece of what it read a piece of)
+            "GetObject" => looked
+                .get(&at)
+                .is_some_and(|of| !of.is_empty() && range.is_some_and(|(_, r)| !of.contains(r))),
+            _ => false,
+        };
+        if !acts || looked.remove(&at).is_none() || !self.others.lock().insert(at.clone()) {
+            return None;
+        }
+        Some(at.1)
+    }
+
+    /// The object that comes now: its place is read from, or listed again.
+    fn comes(&self, a: &Asked<'_>) -> Option<String> {
+        let b = a.bucket?;
+        let of = |name: &str| a.query.iter().find(|(k, _)| k == name);
+        let prefix = of("prefix").map_or("", |(_, v)| v.as_str());
+        let mut coming = self.coming.lock();
+        let i = coming.iter().position(|(cb, p, k)| {
+            cb == b
+                && match (a.op, a.key) {
+                    ("GetObject", Some(key)) => key != k && key.starts_with(p.as_str()),
+                    (op, None) if LISTINGS.contains(&op) => {
+                        k.starts_with(prefix) && place_listed(a.bucket, a.query).is_some()
+                    }
+                    _ => false,
+                }
+        })?;
+        Some(coming.remove(i).2)
+    }
+
     /// The store made a write that a listing will show (`PutObject`,
     /// `CopyObject`, `CompleteMultipartUpload`, answered 2xx).
     pub fn wrote(&self, op: &str, bucket: Option<&str>, key: Option<&str>) {
@@ -1030,16 +1124,25 @@ impl Faults {
         // (its first object: a folder's marker is none; the only one, left
         // out, would leave a folder with nothing in it)
         let mut first = None;
+        let midway = self.has(&Effect::NewFile);
         if let Some(place) = place_listed(Some(bucket), query)
-            && self.has(&Effect::LateObject)
+            && (midway || self.has(&Effect::LateObject))
             && body.matches("<Contents>").count() > 1
             && !self.late.lock().contains(&place)
         {
-            first = (body.split("<Key>").skip(1))
+            let mut keys: Vec<String> = (body.split("<Key>").skip(1))
                 .filter_map(|k| Some(listed_key(k.split_once("</Key>")?.0, url)))
-                .find(|k| !k.ends_with('/'));
-            if first.is_some() {
+                .filter(|k| !k.ends_with('/'))
+                .collect();
+            let at = if midway { keys.len() / 2 } else { 0 };
+            first = (at < keys.len()).then(|| keys.swap_remove(at));
+            if let Some(k) = &first {
                 self.late.lock().insert(place);
+                if midway {
+                    let prefix = query.iter().find(|(k, _)| k == "prefix");
+                    let prefix = prefix.map_or("", |(_, v)| v.as_str());
+                    (self.coming.lock()).push((bucket.into(), prefix.into(), k.clone()));
+                }
             }
         }
         let mut out = String::with_capacity(body.len());
@@ -1152,7 +1255,18 @@ impl Faults {
                 }
                 continue;
             }
-            if r.effect == Effect::LateObject {
+            if r.effect == Effect::OtherWriter {
+                if let Some(key) = self.another(a) {
+                    return Some(Verdict::Other { key });
+                }
+                continue;
+            }
+            if r.effect == Effect::NewFile
+                && let Some(key) = self.comes(a)
+            {
+                return Some(Verdict::Other { key });
+            }
+            if matches!(r.effect, Effect::LateObject | Effect::NewFile) {
                 let place = place_listed(bucket, a.query);
                 if method == "GET"
                     && LISTINGS.contains(&op)
@@ -1252,7 +1366,11 @@ impl Faults {
                 Effect::Delay { ms } => Verdict::Wait(Duration::from_millis(*ms)),
                 Effect::CutBody => Verdict::CutBody { met: counted },
                 Effect::LostRace => lost,
-                Effect::Rate { .. } | Effect::StaleList | Effect::LateObject => {
+                Effect::Rate { .. }
+                | Effect::StaleList
+                | Effect::LateObject
+                | Effect::OtherWriter
+                | Effect::NewFile => {
                     unreachable!("handled above")
                 }
             });
@@ -1325,6 +1443,61 @@ mod tests {
         assert_eq!(asked(&q("out/", "out/1")), None);
         assert!(f.hide("b", &after, &shown, false).is_none());
         assert_eq!(asked(&q("out/", "out/")), Some(Verdict::Hide));
+    }
+
+    #[test]
+    fn another_writer_comes_between_a_look_and_what_goes_by_it_once_a_key() {
+        let f = Faults::new(&scenario("other-writer").unwrap());
+        let sent = |method: &str, op: &str, key: &str, range: Option<&str>| {
+            let headers: Vec<(String, String)> = range
+                .iter()
+                .map(|r| ("Range".into(), r.to_string()))
+                .collect();
+            let v = f.decide(&Asked {
+                headers: &headers,
+                ..Asked::new(method, op, Some("b"), Some(key))
+            });
+            if method == "GET" {
+                f.looked(Some("b"), Some(key), range);
+            }
+            v
+        };
+        let other = |key: &str| Some(Verdict::Other { key: key.into() });
+        // written with no look, looked at and written, and written again
+        assert_eq!(sent("PUT", "PutObject", "a", None), None);
+        assert_eq!(sent("GET", "GetObject", "a", None), None);
+        assert_eq!(sent("PUT", "PutObject", "a", None), other("a"));
+        assert_eq!(sent("GET", "GetObject", "a", None), None);
+        assert_eq!(sent("PUT", "PutObject", "a", None), None);
+        // another piece of it; the same one again is none
+        assert_eq!(sent("GET", "GetObject", "c", Some("bytes=0-9")), None);
+        assert_eq!(sent("GET", "GetObject", "c", Some("bytes=0-9")), None);
+        assert_eq!(
+            sent("GET", "GetObject", "c", Some("bytes=10-19")),
+            other("c")
+        );
+    }
+
+    #[test]
+    fn a_new_file_comes_once_its_place_is_read_from() {
+        let f = Faults::new(&scenario("new-file").unwrap());
+        let query = vec![("prefix".to_string(), "in/".to_string())];
+        let ask = |op: &str, key: Option<&str>, query: &[(String, String)]| {
+            f.decide(&Asked {
+                query,
+                ..Asked::new("GET", op, Some("b"), key)
+            })
+        };
+        let page: String = (1..4)
+            .map(|n| format!("<Contents><Key>in/{n}</Key></Contents>"))
+            .collect();
+        assert_eq!(ask("ListObjectsV2", None, &query), Some(Verdict::Hide));
+        let (_, hidden) = f.hide("b", &query, &page, false).unwrap();
+        assert_eq!(hidden, ["in/2"]);
+        assert_eq!(ask("GetObject", Some("out/1"), &[]), None);
+        let comes = Some(Verdict::Other { key: "in/2".into() });
+        assert_eq!(ask("GetObject", Some("in/1"), &[]), comes);
+        assert_eq!(ask("ListObjectsV2", None, &query), None);
     }
 
     #[test]

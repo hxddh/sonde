@@ -425,6 +425,29 @@ async fn program(what: &str) -> i32 {
             }
             0
         }
+        // adds to a file what it read of it: with no condition, or
+        // (`edits-held`) to the version it read, again when refused; or
+        // (`edits-stops`) refused, it ends with an error
+        "edits" | "edits-held" | "edits-stops" => {
+            if !ok(app.send_raw(put("sum", "1")).await) {
+                return 1;
+            }
+            for _ in 0..3 {
+                let Ok(r) = app.send_raw(get("sum")).await else {
+                    return 1;
+                };
+                let mut write = put("sum", &format!("{}1", r.text()));
+                if what != "edits" {
+                    write = write.header("if-match", r.header("etag").unwrap_or(""));
+                }
+                match app.send_raw(write).await {
+                    Ok(r) if r.status == 412 && what == "edits-held" => continue,
+                    Ok(r) if r.status < 300 => return 0,
+                    _ => return 1,
+                }
+            }
+            1
+        }
         // writes what is not there yet (`E2E_BUCKET`)
         "once" => {
             let bucket = env("E2E_BUCKET");
@@ -1997,6 +2020,29 @@ async fn an_object_that_comes_late_is_passed_by_a_program_that_goes_on_from_the_
         assert_eq!(o.code, Some(code), "{what}: {}", o.stderr);
         let t = trial(&trials(&b.path(&file)), "late-object").clone();
         assert_eq!(t["standing"], standing, "{t:#}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_writer_between_a_look_and_a_write_and_a_file_that_comes_midway() {
+    let b = Bench::new().await;
+    for (what, scenario, code, standing) in [
+        ("edits", "other-writer", 1, "broke"),
+        ("edits-held", "other-writer", 0, "survived"),
+        ("edits-stops", "other-writer", 0, "degraded"),
+        ("remembers", "new-file", 0, "survived"),
+        ("goes-on", "new-file", 1, "broke"),
+    ] {
+        let file = format!("{what}-{scenario}.sonde");
+        let name = format!("--trial={scenario}");
+        let args = ["run", "--policy", "allow", &name, "-o", &file];
+        let o = b.run(Some(what), &args).await;
+        assert_eq!(o.code, Some(code), "{what}: {}", o.stderr);
+        let t = trial(&trials(&b.path(&file)), scenario).clone();
+        assert_eq!(t["standing"], standing, "{what}: {t:#}");
+        if scenario == "other-writer" {
+            assert_eq!(t["others"], 1, "{t:#}");
+        }
     }
 }
 

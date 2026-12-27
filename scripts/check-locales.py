@@ -62,7 +62,7 @@ for f in sorted(root.glob("*.json")):
 # value in the template can be. A new member is added here with its words.
 FAMILIES = {
     "audit.action.": "abortUploads deleteVersions restoreObject deleteObjects putLifecycle runProbes",
-    "board.": "whole traffic latency errors where",
+    "board.": "whole data traffic latency errors where",
     "data.": "used idle over failed",
     "data.as.": "first again copied left new same replaced failed",
     "publish.": "write mark delete risk",
@@ -70,6 +70,9 @@ FAMILIES = {
     "aftermath.": "wentOn stopped unknown again told",
     "aftermath.about.": "wentOn stopped unknown again told",
     "over.": "unread read same of by",
+    "came.": "missed unlooked asked left",
+    "took.": "used left again",
+    "windows.": "broken open held",
     "origins.": "given named listed page written",
     "order.for.": "write read page list answer source upload",
     "byGroup.": "prefix size caller key",
@@ -86,8 +89,8 @@ FAMILIES = {
     "palette.": "light dark system",
     "prefixUse.limit.": "reads writes",
     "saves.basis.": "ms cost requests",
-    "scenario.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list late-object slow s3-limits denied crash two-copies",
-    "scenario.about.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list late-object slow s3-limits denied crash two-copies",
+    "scenario.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list late-object other-writer new-file slow s3-limits denied crash two-copies",
+    "scenario.about.": "slowdown error lost-answer fail-complete cut-body lost-race skew complete-500 slow-first-byte stale-list late-object other-writer new-file slow s3-limits denied crash two-copies",
     "settings.path.": "config exports downloads audit",
     "state.": "starting loading client computing store threads sleeping children network waiting ending unknown",
     "family.": "around computing store waiting",
@@ -96,7 +99,7 @@ FAMILIES = {
     "split.by.": "kind prefix size caller key",
     "trial.": "survived leftovers degraded broke untested refused unclear",
     "verdict.": "pass fail differs unsupported error skipped requests waiting cost transfer errors warnings p95",
-    "why.": "obs.unfinished obs.orphans obs.small obs.small.parts obs.commits obs.relog obs.hot obs.hot.many obs.hot.head obs.hot.mixed obs.rangeagain obs.nearranges obs.wholeread obs.smallreads obs.listed obs.crawl obs.headget obs.headget.one obs.deletes obs.rmw obs.rmw.log obs.rmw.one obs.polled obs.pages obs.copied obs.rewritten obs.unread obs.headlisted obs.growing obs.deletedfirst obs.earlymarker obs.mixedread obs.siblings obs.siblings.read obs.firstpage obs.firstpage.asked obs.clockkeys obs.nameorder obs.raced obs.passedover obs.movedfirst obs.overlap obs.laterlook obs.deletednewer obs.untyped obs.cachedlong obs.tagged obs.latekeys obs.leftover obs.metalost obs.coldsmall obs.coldsmall.gone obs.piecemeal obs.throttled obs.throttled.rate obs.serial obs.prefixrate obs.connections obs.connections.cli obs.connections.line obs.checksum obs.pool obs.pool.untold",
+    "why.": "obs.unfinished obs.orphans obs.small obs.small.parts obs.commits obs.relog obs.hot obs.hot.many obs.hot.head obs.hot.mixed obs.rangeagain obs.nearranges obs.wholeread obs.smallreads obs.listed obs.crawl obs.headget obs.headget.one obs.deletes obs.rmw obs.rmw.log obs.rmw.one obs.polled obs.pages obs.copied obs.rewritten obs.unread obs.headlisted obs.growing obs.deletedfirst obs.earlymarker obs.mixedread obs.siblings obs.siblings.read obs.firstpage obs.firstpage.asked obs.clockkeys obs.nameorder obs.raced obs.passedover obs.movedfirst obs.neverread obs.unusednames obs.readagain obs.overlap obs.laterlook obs.deletednewer obs.untyped obs.cachedlong obs.tagged obs.latekeys obs.leftover obs.metalost obs.coldsmall obs.coldsmall.gone obs.piecemeal obs.throttled obs.throttled.rate obs.serial obs.prefixrate obs.connections obs.connections.cli obs.connections.line obs.checksum obs.pool obs.pool.untold",
 }
 
 # used: the key's own text in the source, or a member of a listed family

@@ -247,7 +247,9 @@ impl Redactor {
             "user-agent" => self.user_agent(value),
             "x-amz-copy-source" => self.source(value, true),
             "x-amz-rename-source" => self.source(value, false),
-            reqlog::NOT_DELETED_HEADER | "x-sonde-hidden" => self.path(value),
+            reqlog::NOT_DELETED_HEADER | "x-sonde-hidden" | sonde_proxy::fault::OTHER_HEADER => {
+                self.path(value)
+            }
             "traceparent" => {
                 let p: Vec<&str> = value.split('-').collect();
                 let hex2 = |s: &str| s.len() == 2 && s.bytes().all(|b| b.is_ascii_hexdigit());
@@ -260,6 +262,7 @@ impl Redactor {
                     _ => self.token(value),
                 }
             }
+            reqlog::LISTED_HEADER => reqlog::renamed(value, &|k| self.path(k)),
             // a version, an ETag, a call, a caller's place, a body's hash: an
             // id, or one that names a file and line
             "x-amz-version-id"
@@ -295,6 +298,7 @@ impl Redactor {
             | "x-sonde-delete-errors"
             | "x-sonde-keys"
             | "x-sonde-more"
+            | reqlog::UNLISTED_HEADER
             | "x-sonde-content"
             | "x-sonde-given-up"
             | "x-sonde-proxy"
@@ -563,6 +567,10 @@ mod tests {
                 vec![
                     Header::new(reqlog::CONN_HEADER, reqlog::CONN_NEW),
                     Header::new(reqlog::KEYS_HEADER, "120"),
+                    Header::new(
+                        reqlog::LISTED_HEADER,
+                        "1700000000 7 2026/bob.parquet\n1700000000 9 2026/alice.parquet\n",
+                    ),
                 ],
             ),
             rec(
@@ -648,6 +656,13 @@ mod tests {
                 s.records[2].key.as_deref().unwrap().to_string()
             ))
         );
+        // what the listing named: the keys the run wrote, as they are redacted
+        let listed = s.records[0].header(reqlog::LISTED_HEADER).unwrap();
+        let named: Vec<(String, u64)> = reqlog::named(listed)
+            .map(|(k, _, size)| (k.into_owned(), size))
+            .collect();
+        let key = |i: usize| s.records[i].key.as_deref().unwrap().to_string();
+        assert_eq!(named, [(key(3), 7), (key(2), 9)]);
         // the SDK said, the program's own name and its host not
         let header = |i: usize, n: &str| {
             s.records[i]
