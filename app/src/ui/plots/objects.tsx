@@ -11,12 +11,12 @@ import { SimpleTable, textual } from "../kit";
 import { type Picked, picksPlace } from "./picked";
 import { AXIS_LABEL, axisName, BARS, ChartTip, CROSS_BAND, GUTTER, layerTones, type LegendItem, MOTION, pressedRow, rowsHeight, TICK_ROOM, TimeAxis, tipValue } from "./system";
 
-const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const none = undefined as unknown as number;
-type Mark = { from: number; to: number };
+export const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const none = undefined as unknown as number;
+export type Mark = { from: number; to: number };
 /** A row's marks as pieces laid end to end, `lane` between them: bars of a band would stand under one another. */
 type Piece<T> = { length: number; tone: T };
-function pieces<T>(marks: (Mark & { tone: T })[], lane: T, from: number, to: number): Piece<T>[] {
+export function pieces<T>(marks: (Mark & { tone: T })[], lane: T, from: number, to: number): Piece<T>[] {
   const out: Piece<T>[] = [];
   let at = from;
   const add = (end: number, tone: T) => {
@@ -35,7 +35,7 @@ function pieces<T>(marks: (Mark & { tone: T })[], lane: T, from: number, to: num
 }
 /** The least of the plot a mark takes: a request of a millisecond is seen in a run of an hour. */
 const SEEN = 0.004;
-const seen = (m: Mark, most: number): Mark => ({ from: Math.min(m.from, most * (1 - SEEN)), to: Math.max(m.to, Math.min(m.from, most * (1 - SEEN)) + most * SEEN) });
+export const seen = (m: Mark, most: number): Mark => ({ from: Math.min(m.from, most * (1 - SEEN)), to: Math.max(m.to, Math.min(m.from, most * (1 - SEEN)) + most * SEEN) });
 const layers = (n: number) => Array.from({ length: n }, (_, k) => k);
 
 // --- the order it published in ---

@@ -9,24 +9,32 @@
 #   layout    tests/layout.test.tsx: the tour's every stop held to fit
 #             (`layout:min`, `layout:wide`: the variants whose name starts so)
 #   viewer    the web viewer's (viewer/tests/viewer.test.tsx)
+# With UI_LANES=2 and no part named, desktop first (it builds), then `screens
+# run` beside `layout viewer`: ui (macos)'s, one runner that builds cold.
 # `ui-tests.sh perf` runs the performance tests alone (100,000 rows loaded and
 # scrolled; a run of 100,000 operations opened and scrolled; startup, and a still
 # Time pane's work; CI's nightly run).
 set -eu
-cd "$(dirname "$0")/../app"
+self="$(cd "$(dirname "$0")" && pwd)/ui-tests.sh"
+cd "$(dirname "$self")/../app"
 # (the folder crates/analysis/build.rs watches, made before the first build: made by that build, it is newer than
 # the build, and the next `nsh test` built the crates again, 40 s to a minute)
 mkdir -p ../viewer/.nsh/out
 tmp="$(mktemp -d)"
-# (the file the tests are told this machine by goes back to its committed form)
-trap 'rm -rf "$tmp"; printf '"'"'{ "os": "" }\n'"'"' > tests/host.env.json' EXIT
+# (the file the tests are told this machine by goes back to its committed form: by the run that wrote it, when its
+# lanes are done)
+if [ -n "${UI_LANE:-}" ]; then
+  trap 'rm -rf "$tmp"' EXIT
+else
+  trap 'rm -rf "$tmp"; printf '"'"'{ "os": "" }\n'"'"' > tests/host.env.json' EXIT
+fi
 # which shell Run starts a program in, told to the tests (tests/shell.ts): a file, as their VM has no environment
 case "$(uname -s)" in
   Darwin) os=macos ;;
   MINGW* | MSYS* | CYGWIN*) os=windows ;;
   *) os=linux ;;
 esac
-printf '{ "os": "%s" }\n' "$os" > tests/host.env.json
+[ -n "${UI_LANE:-}" ] || printf '{ "os": "%s" }\n' "$os" > tests/host.env.json
 export SONDE_CONFIG_DIR="$tmp/config" SONDE_DATA_DIR="$tmp/data"
 # the same credential chain everywhere: dummy keys from the environment, no
 # profiles, no instance metadata (a CI runner may answer IMDS)
@@ -57,6 +65,17 @@ layout() {
       nsh test tests/layout.test.tsx --filter "layout $v"
   done
 }
+if [ $# -eq 0 ] && [ "${UI_LANES:-1}" = 2 ]; then
+  export UI_LANE=1
+  sh "$self" desktop
+  sh "$self" screens run > "$tmp/beside.log" 2>&1 &
+  beside=$!
+  failed=0
+  sh "$self" layout viewer || failed=$?
+  wait "$beside" || failed=$?
+  cat "$tmp/beside.log"
+  exit "$failed"
+fi
 [ $# -gt 0 ] || set -- desktop screens run layout viewer
 # (every part named is known before any runs: a misspelt one fails at once, not after the others' minutes)
 for p in "$@"; do

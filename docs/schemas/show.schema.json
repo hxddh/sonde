@@ -460,6 +460,9 @@
             "obs.raced",
             "obs.passedover",
             "obs.movedfirst",
+            "obs.neverread",
+            "obs.unusednames",
+            "obs.readagain",
             "obs.overlap",
             "obs.laterlook",
             "obs.deletednewer",
@@ -1243,6 +1246,18 @@
               "run"
             ]
           }
+        },
+        "others": {
+          "type": "integer",
+          "description": "Objects sonde stored again, as another writer would, between a look at them and what went by it (`other-writer`). Absent when 0."
+        },
+        "unasked": {
+          "type": "integer",
+          "description": "Of `others`, those then written over, deleted or read on in pieces with no condition. Absent when 0."
+        },
+        "lookedAgain": {
+          "type": "integer",
+          "description": "Of `others`, those refused by the request's condition and then looked at again. Absent when 0."
         }
       },
       "required": [
@@ -3720,6 +3735,15 @@
         },
         "history": {
           "$ref": "#/$defs/history"
+        },
+        "came": {
+          "$ref": "#/$defs/came"
+        },
+        "premises": {
+          "$ref": "#/$defs/premises"
+        },
+        "taken": {
+          "$ref": "#/$defs/taken"
         }
       },
       "required": [
@@ -5123,6 +5147,363 @@
       },
       "required": [
         "objects",
+        "basis",
+        "text"
+      ]
+    },
+    "premises": {
+      "type": "object",
+      "description": "What must hold for the run to have been right, and that nothing in it makes sure of (49.0). No mistakes: findings are; `check` does not fail for them. One a finding says broke is not here. Absent when the run rests on nothing its requests show.",
+      "properties": {
+        "premises": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "oneVersion",
+                  "takenAsDone",
+                  "inOrder",
+                  "alone",
+                  "stillMissing",
+                  "nothingAfter",
+                  "noOnesInUse",
+                  "sameDeleted"
+                ],
+                "description": "`oneVersion`: an object read in pieces was the same one for each; `takenAsDone`: what another wrote (412) holds what this write would have; `inOrder`: each new key sorts after the last one seen (`StartAfter`); `alone`: no one wrote the key between its read and the write back; `stillMissing`: no one made it between the look that found nothing and the write; `nothingAfter`: what came after the last listing is another run's to read; `noOnesInUse`: what was deleted within the hour it was stored in is no one's; `sameDeleted`: the object deleted was the one read. In this order."
+              },
+              "times": {
+                "type": "integer",
+                "description": "How often the run rested on it."
+              },
+              "keys": {
+                "type": "integer",
+                "description": "On how many keys."
+              },
+              "key": {
+                "type": "string",
+                "description": "The first of them, `bucket/key`, or the folder listed."
+              },
+              "looked": {
+                "type": "string",
+                "description": "The line that looked. Absent when not known, or when there was no look."
+              },
+              "acted": {
+                "type": "string",
+                "description": "The line that went by it. Absent when not known."
+              },
+              "at": {
+                "type": "integer",
+                "description": "The id of the first request that did."
+              },
+              "windowMs": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "Two figures: how long it had to hold: half of the times at most the first, all of them at most the second. Absent when there was no look."
+              },
+              "text": {
+                "type": "string",
+                "description": "What must hold. Display text, not stable."
+              },
+              "breaks": {
+                "type": "string",
+                "description": "What breaks it, and what then goes wrong. Display text, not stable."
+              },
+              "ensure": {
+                "type": "string",
+                "description": "How to make sure of it. Display text, not stable."
+              },
+              "trial": {
+                "type": "string",
+                "enum": [
+                  "other-writer",
+                  "late-object",
+                  "new-file"
+                ],
+                "description": "The trial that breaks it on purpose. Absent when none does."
+              }
+            },
+            "required": [
+              "kind",
+              "times",
+              "keys",
+              "key",
+              "at",
+              "text",
+              "breaks",
+              "ensure"
+            ]
+          },
+          "description": "12 at most."
+        },
+        "more": {
+          "type": "integer",
+          "description": "Those past them. Absent when none."
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "oneVersion",
+                  "alone",
+                  "stillMissing",
+                  "sameDeleted"
+                ]
+              },
+              "fromMs": {
+                "type": "number",
+                "description": "When the look was answered, from the first request (the first piece sent, of `oneVersion`)."
+              },
+              "toMs": {
+                "type": "number",
+                "description": "When what went by it was answered."
+              },
+              "broken": {
+                "type": "boolean",
+                "description": "Another write of the key was answered in it. Absent when none was."
+              },
+              "held": {
+                "type": "boolean",
+                "description": "What went by it carried a condition. Absent when it did not."
+              },
+              "look": {
+                "type": "integer",
+                "description": "The look's id."
+              },
+              "act": {
+                "type": "integer",
+                "description": "The id of what went by it."
+              }
+            },
+            "required": [
+              "key",
+              "kind",
+              "fromMs",
+              "toMs",
+              "look",
+              "act"
+            ]
+          },
+          "description": "From each look at a key to what went by it: those another write came in first, then the longest; 60 at most. Absent when none."
+        },
+        "moreWindows": {
+          "type": "integer",
+          "description": "Those past them. Absent when none."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "premises",
+        "basis",
+        "text"
+      ]
+    },
+    "came": {
+      "type": "object",
+      "description": "What came to a folder the program lists, once it had listed it: when, and when it was asked for (49.0). Of the folder with the most missed. Absent when nothing came that was the program's to read.",
+      "properties": {
+        "folder": {
+          "type": "string",
+          "description": "`bucket/prefix`, as it was listed."
+        },
+        "came": {
+          "type": "integer"
+        },
+        "asked": {
+          "type": "integer"
+        },
+        "missed": {
+          "type": "integer",
+          "description": "Absent when 0."
+        },
+        "unlooked": {
+          "type": "integer",
+          "description": "Absent when 0."
+        },
+        "waitMs": {
+          "type": "number",
+          "description": "From coming to being asked for: the median. Absent when none was."
+        },
+        "looks": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "When it was listed, from the first request; 200 at most, evenly."
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "cameMs": {
+                "type": "number",
+                "description": "When it came, from the first request: its write was answered, or the store's clock says (to the second), where someone else wrote it."
+              },
+              "askedMs": {
+                "type": "number",
+                "description": "The first request for it. Absent when none."
+              },
+              "fate": {
+                "type": "string",
+                "enum": [
+                  "missed",
+                  "unlooked",
+                  "left",
+                  "asked"
+                ],
+                "description": "`missed`: a listing was to show it, others that came as late or later were asked for, and it never was; `unlooked`: it came after the last listing; `left`: not asked for, and nothing says it was to be."
+              },
+              "from": {
+                "type": "integer",
+                "description": "The id of its write, or of the listing that first named it."
+              },
+              "by": {
+                "type": "integer",
+                "description": "The id of the first request for it. Absent when none."
+              }
+            },
+            "required": [
+              "key",
+              "cameMs",
+              "fate",
+              "from"
+            ]
+          },
+          "description": "In the order they came: those missed, and the others evenly."
+        },
+        "more": {
+          "type": "integer",
+          "description": "Those not in `objects`. Absent when none."
+        },
+        "moreFolders": {
+          "type": "integer",
+          "description": "Other such folders. Absent when none."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "folder",
+        "came",
+        "asked",
+        "looks",
+        "objects",
+        "basis",
+        "text"
+      ]
+    },
+    "taken": {
+      "type": "object",
+      "description": "The names its listings gave, and how many of the objects it asked for (49.0). Absent when it listed nothing, or no answer said how many it gave.",
+      "properties": {
+        "names": {
+          "type": "integer"
+        },
+        "objects": {
+          "type": "integer",
+          "description": "Absent when the recording does not say (before 49.0)."
+        },
+        "asked": {
+          "type": "integer"
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "folder": {
+                "type": "string",
+                "description": "`bucket/prefix`, as it was listed."
+              },
+              "requests": {
+                "type": "integer"
+              },
+              "names": {
+                "type": "integer",
+                "description": "The names its listings gave, together."
+              },
+              "objects": {
+                "type": "integer",
+                "description": "The objects they were of. Absent when the recording does not say (before 49.0)."
+              },
+              "asked": {
+                "type": "integer",
+                "description": "The objects under it then asked for by name (read, looked at, copied, deleted)."
+              },
+              "place": {
+                "type": "string",
+                "description": "The line that listed it the most. Absent when not known."
+              }
+            },
+            "required": [
+              "folder",
+              "requests",
+              "names",
+              "asked"
+            ]
+          },
+          "description": "The most names first; 10 at most."
+        },
+        "more": {
+          "type": "integer",
+          "description": "The folders past them. Absent when none."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "names",
+        "asked",
+        "folders",
         "basis",
         "text"
       ]

@@ -11,6 +11,7 @@ pub mod copy;
 mod delete;
 pub mod export;
 mod list;
+mod listed;
 mod name;
 pub mod private;
 mod record;
@@ -24,6 +25,7 @@ pub use answer::{
 };
 pub use delete::{Deleted, deleted_objects, deleted_objects_strict};
 pub use list::Lists;
+pub use listed::{LISTED_HEADER, NameScan, Named, Told, UNLISTED_HEADER, named, renamed};
 pub use name::Name;
 pub use record::{
     CHUNK_HEADER, Header, KEYS_HEADER, KeyCounter, MAX_ERROR_BODY, MAX_LATENCY_MS,

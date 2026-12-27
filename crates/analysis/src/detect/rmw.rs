@@ -53,6 +53,9 @@ pub(super) fn rmw(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     const NOBODY: u32 = u32::MAX;
     const WRITERS: u8 = 2;
     const INTERLEAVED: u8 = 4;
+    // (two reads, then two writes, one after another: two cycles at once,
+    // unless it is written more often than read)
+    const SECOND: u8 = 8;
     /// The reads of a key for each of its cycles that make them a poll.
     const POLLS: usize = 5;
     #[derive(Clone, Copy)]
@@ -70,6 +73,9 @@ pub(super) fn rmw(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
         writer: u32,
         /// Its whole reads.
         reads: u16,
+        /// Its writes once it was read, and how many reads the last followed.
+        writes: u16,
+        before: u16,
         flags: u8,
     }
     const FRESH: Key = Key {
@@ -78,6 +84,8 @@ pub(super) fn rmw(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
         earlier: NONE,
         writer: NOBODY,
         reads: 0,
+        writes: 0,
+        before: 0,
         flags: 0,
     };
     fn at(r: &Record) -> Option<(&str, &str)> {
@@ -141,6 +149,10 @@ pub(super) fn rmw(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
                 }
                 continue;
             }
+            if key.reads > 0 {
+                key.writes = key.writes.saturating_add(1);
+                key.before = key.reads;
+            }
             let n = writers.len() as u32;
             let who = *writers.entry(writer(r)).or_insert(n);
             if key.writer == NOBODY {
@@ -168,11 +180,20 @@ pub(super) fn rmw(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
             {
                 // the write sent before the read it writes back ended, or
                 // a second write back of reads sent before either
-                if second || crate::profile::start_us(r) < ended {
+                if second {
+                    key.flags |= SECOND;
+                } else if crate::profile::start_us(r) < ended {
                     key.flags |= INTERLEAVED;
                 }
                 found.push((i, got, r.id));
             }
+        }
+    }
+    // one that saves what it holds again and again, its state read as it
+    // began: its second save writes back no read (49.0: a warning)
+    for key in &mut keys {
+        if key.flags & SECOND != 0 && key.writes <= key.before {
+            key.flags |= INTERLEAVED;
         }
     }
     // each key's cycles, together

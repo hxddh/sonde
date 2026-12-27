@@ -11,6 +11,7 @@
 //! `sonde-proxy`'s.
 
 pub mod aftermath;
+pub mod came;
 pub mod code;
 pub mod critical;
 pub mod data;
@@ -35,6 +36,7 @@ pub mod over;
 pub mod phrase;
 pub mod pointed;
 pub mod pool;
+pub mod premises;
 pub mod profile;
 pub mod program;
 pub mod project;
@@ -49,6 +51,7 @@ pub mod signals;
 pub mod split;
 pub mod stored;
 pub mod summary;
+pub mod taken;
 pub mod tools;
 pub mod trend;
 pub mod trial;

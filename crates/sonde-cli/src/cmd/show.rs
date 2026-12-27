@@ -81,6 +81,9 @@ pub(super) enum By {
     Origin,
     Failure,
     Overwrite,
+    Premise,
+    Arrival,
+    Listing,
 }
 
 fn by_arg(text: &str) -> Result<By, String> {
@@ -96,6 +99,9 @@ fn by_arg(text: &str) -> Result<By, String> {
         "origin" => return Ok(By::Origin),
         "failure" => return Ok(By::Failure),
         "overwrite" => return Ok(By::Overwrite),
+        "premise" => return Ok(By::Premise),
+        "arrival" => return Ok(By::Arrival),
+        "listing" => return Ok(By::Listing),
         _ => {}
     }
     Dimension::parse(text)
@@ -115,6 +121,9 @@ fn by_arg(text: &str) -> Result<By, String> {
                 "origin",
                 "failure",
                 "overwrite",
+                "premise",
+                "arrival",
+                "listing",
             ]);
             format!("{text:?} is not one of {}", all.join(", "))
         })

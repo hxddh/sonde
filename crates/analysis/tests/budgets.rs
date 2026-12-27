@@ -857,6 +857,38 @@ fn a_run_of_prefixes_each_listed_twice_is_reckoned_within_its_memory() {
 /// docs/dev/performance.md), and a tenth more.
 const LISTED_TWICE_MIB: u64 = 350;
 
+/// A folder of a hundred thousand names, all a run keeps, listed 200 times
+/// and followed ([`support::followed`], 49.0): what came to it and was
+/// never read, what the run rests on (as many windows as edits) and what
+/// was listed for nothing.
+#[test]
+#[ignore = "three hundred thousand requests: run in release, as CI does"]
+fn a_folder_of_a_hundred_thousand_names_followed_is_read_within_its_memory() {
+    let _alone = alone(false);
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = run(dir.path(), "followed-100000.sonde", |p| {
+        support::followed(100_000, 500, p)
+    });
+    peak_from_now();
+    let (took, read, a) = read_as_show(&path);
+    assert_eq!(read, 290_400);
+    // (what the first listing named was there already)
+    let came = a.why.came.as_ref().expect("what came");
+    assert_eq!((came.came, came.asked), (99_500, 89_550));
+    assert!(came.objects.len() < 1000, "{}", came.objects.len());
+    let rests = a.why.premises.as_ref().expect("what it rests on");
+    assert!(rests.windows.len() < 1000, "{}", rests.windows.len());
+    held(
+        "show of a folder of 100 thousand names followed",
+        took,
+        Duration::from_secs(12),
+        FOLLOWED_MIB,
+    );
+}
+
+/// What it may hold: what was measured (155–158 MiB), and a tenth more.
+const FOLLOWED_MIB: u64 = 172;
+
 /// An OpenTelemetry trace of one document (`{"resourceSpans": …}`, as an
 /// SDK's exporter writes one) of `n` spans of S3 calls, a few of the
 /// program's own among them. Returns how many are S3's, and the bytes.

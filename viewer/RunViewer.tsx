@@ -13,7 +13,7 @@ import { viewOfWhole, wholeOperations } from "../app/src/operations";
 import type { EpisodeRow, LogLine, Profile, RecordSummary, RequestRecord, RunChange, Signals, StatusPick, WholeRun } from "../app/src/types";
 import { RunChangeView } from "../app/src/ui/runchange";
 import { BREAK, Button, Muted, PanelHeader, Segmented, SPLIT_HANDLE, Strong, PANE, SidePanel, SIZES } from "../app/src/ui/kit";
-import { RunShape, SHAPE_STRIP, TICK_ROOM } from "../app/src/ui/plots";
+import { RestsOn, RunShape, SHAPE_STRIP, TICK_ROOM } from "../app/src/ui/plots";
 import { RecordView } from "../app/src/ui/record";
 import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, linesOf, OperationsTable, OperationView, OutputTable, RunHeader } from "../app/src/ui/runview";
 import { callerWords, latencyWords, statusWords, TimePane } from "../app/src/ui/profile";
@@ -93,8 +93,8 @@ export function RunViewer(props: { data: SharedRun }) {
   // a run shared against another opens on what changed
   const pane = signal<Pane>((hashRange || hashTime) && d.profile ? "time" : props.data.compare ? "compare" : "operations");
   // a signal pressed in the header: the Time pane, on its chart
-  const reveal = signal<{ id: SignalId; n: number } | null>(null);
-  const showSignal = (id: SignalId) => batch(() => (reveal.set({ id, n: (reveal()?.n ?? 0) + 1 }), pane.set("time")));
+  const reveal = signal<{ id: SignalId | "premises"; n: number } | null>(null);
+  const showSignal = (id: SignalId | "premises") => batch(() => (reveal.set({ id, n: (reveal()?.n ?? 0) + 1 }), pane.set("time")));
   let opsRef: DataTableRef | undefined;
   let outRef: DataTableRef | undefined;
 
@@ -235,6 +235,9 @@ export function RunViewer(props: { data: SharedRun }) {
       <View class="min-h-0 flex-1 gap-3">
         {strip()}
         {findings()}
+        <If when={!!d.profile && box().h >= BREAK.short}>
+          <RestsOn why={d.why} onPress={() => showSignal("premises")} />
+        </If>
         {operations()}
       </View>
     );

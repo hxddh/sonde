@@ -39,7 +39,7 @@ import type { Confirmed } from "../types";
 import { sinceLastOf, statesOf } from "../ui/fixloop";
 import { callerWords, latencyWords, statusWords, TimePane } from "../ui/profile";
 import type { SignalId } from "../signals";
-import { RunShape, SHAPE_STRIP, TICK_ROOM, faultMoments, began } from "../ui/plots";
+import { RestsOn, RunShape, SHAPE_STRIP, TICK_ROOM, faultMoments, began } from "../ui/plots";
 import { RecordDetail } from "../ui/request";
 import { type Range, rangeOnOpen, rangeParam, shownRange } from "../range";
 import { busy, lastRun, recordingPath, running, runAgain, stop, stoppable, stoppedRun } from "../run";
@@ -99,8 +99,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // a run from elsewhere, asked to run again: its command and folder, asked about before anything starts
   const askAgain = signal<Confirmed | null>(null);
   // a signal pressed in the header: the Time pane, on its chart
-  const reveal = signal<{ id: SignalId; n: number } | null>(null);
-  const showSignal = (id: SignalId) => batch(() => (reveal.set({ id, n: (reveal()?.n ?? 0) + 1 }), pane.set("time")));
+  const reveal = signal<{ id: SignalId | "premises"; n: number } | null>(null);
+  const showSignal = (id: SignalId | "premises") => batch(() => (reveal.set({ id, n: (reveal()?.n ?? 0) + 1 }), pane.set("time")));
   let opsRef: DataTableRef | undefined;
   let outRef: DataTableRef | undefined;
 
@@ -650,6 +650,9 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
       <View class="min-h-0 flex-1 gap-3">
         {strip(v)}
         {findings(v)}
+        <If when={box().h >= BREAK.short}>
+          <RestsOn why={v().why} onPress={() => showSignal("premises")} />
+        </If>
         {operations(v)}
       </View>
     );

@@ -112,7 +112,7 @@ for name in OVER_TIME + COUNTS:
 
 def functions(text):
     """(name, first line, last line) of each top-level function."""
-    starts = [(m.group(1), text[: m.start()].count("\n") + 1) for m in re.finditer(r"^(?:export )?function (\w+)\(", text, re.M)]
+    starts = [(m.group(1), text[: m.start()].count("\n") + 1) for m in re.finditer(r"^(?:export )?function (\w+)(?:<\w+>)?\(", text, re.M)]
     total = text.count("\n") + 1
     return [(name, a, (starts[i + 1][1] - 1) if i + 1 < len(starts) else total) for i, (name, a) in enumerate(starts)]
 

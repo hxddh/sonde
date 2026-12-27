@@ -21,7 +21,7 @@ export const pct = percent;
 /** The chart components: each draws its `Plot`s as the body of a `Chart`
  * frame. lint-charts fails a `Plot` outside these, and one of these used
  * outside a frame. */
-export const CHARTS = ["WholeRun", "TwoSides", "CallPaths", "StepByStep", "Expected", "Lanes", "Layers", "Growing", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation", "PrefixLatency", "CriticalPath", "RetryChains", "DataFlow", "OrderRounds", "PublishOrder", "KeyOrigins", "ObjectLives", "Resources", "RunMakeup"] as const;
+export const CHARTS = ["WholeRun", "TwoSides", "CallPaths", "StepByStep", "Expected", "Lanes", "Layers", "Growing", "RunShape", "LatencyBand", "Chains", "StoreLatency", "TimeSpent", "Waterfall", "RangeCoverage", "RunBars", "Flows", "Heat", "Distribution", "PrefixUse", "PrefixChangeMap", "RunTrend", "RequestScatter", "DistributionCompare", "BarChart", "StackBar", "PrefixMap", "BytesOverTime", "ErrorsOverTime", "ErrorRate", "LatencyHeat", "TrialOverClean", "FirstByte", "Sizes", "Throughput", "CostBy", "KindsOverTime", "CostOverTime", "TimeSplit", "FixSavings", "Saturation", "PrefixLatency", "CriticalPath", "RetryChains", "DataFlow", "OrderRounds", "PublishOrder", "KeyOrigins", "ObjectLives", "Resources", "RunMakeup", "Rows"] as const;
 /** The charts drawn over time: each has the one time axis (`TimeAxis`), so
  * they name the same moments at the same places. lint-charts fails one
  * without it, and a time axis made any other way. */
@@ -67,6 +67,8 @@ export const axisName = (name: string, after = "") => `${middle(name, GUTTER_CHA
 export const PITCH = 28;
 /** A chart of rows: its height for `n` of them. */
 export const rowsHeight = (n: number) => Math.max(1, n) * PITCH + 8;
+/** Rows too many for a name each: thin ones, from a strip's height to a tall chart's. */
+export const thinRowsHeight = (n: number) => Math.min(320, Math.max(96, n * 6 + 24));
 /** Every map of areas: one height. */
 export const TREEMAP = "h-56";
 /** Every plot against time or size that is not rows. */

@@ -1501,6 +1501,49 @@ export interface Overwritten {
   text: string;
 }
 
+/** What must hold for the run to have been right, and that nothing in it makes sure of (`Why.premises`). `phrases` of
+ * each: what must hold, what breaks it, how to make sure of it. */
+export interface Premises {
+  premises: { kind: "oneVersion" | "takenAsDone" | "inOrder" | "alone" | "stillMissing" | "nothingAfter" | "noOnesInUse" | "sameDeleted"; times: number; keys: number; key: string; looked?: string; acted?: string; at: number; windowMs?: [number, number]; text: string; breaks: string; ensure: string; phrases?: Phrase[]; trial?: string }[];
+  more?: number;
+  /** From each look at a key to what went by it: `broken`, another write came in it; `held`, a condition held it. */
+  windows?: { key: string; kind: string; fromMs: number; toMs: number; broken?: boolean; held?: boolean; look: number; act: number }[];
+  moreWindows?: number;
+  basis: Basis;
+  phrases?: Phrase[];
+  text: string;
+}
+
+/** What came to a folder a run lists, once it had listed it (`Why.came`). `missed`: a listing was to show it, and it
+ * was never asked for; `unlooked`: it came after the last listing. */
+export interface Came {
+  folder: string;
+  came: number;
+  asked: number;
+  missed?: number;
+  unlooked?: number;
+  waitMs?: number;
+  looks: number[];
+  objects: { key: string; cameMs: number; askedMs?: number; fate: "missed" | "unlooked" | "left" | "asked"; from: number; by?: number }[];
+  more?: number;
+  moreFolders?: number;
+  basis: Basis;
+  phrases?: Phrase[];
+  text: string;
+}
+
+/** The names a run's listings gave, and how many of the objects it asked for (`Why.taken`). */
+export interface Taken {
+  names: number;
+  objects?: number;
+  asked: number;
+  folders: { folder: string; requests: number; names: number; objects?: number; asked: number; place?: string }[];
+  more?: number;
+  basis: Basis;
+  phrases?: Phrase[];
+  text: string;
+}
+
 /** What a few of a run's objects went through: each version, and the reads that saw it (`Why.history`). */
 export interface ObjectHistory {
   objects: {
@@ -1553,6 +1596,9 @@ export interface Why {
   origins?: Origins;
   aftermath?: Aftermath;
   over?: Overwritten;
+  premises?: Premises;
+  came?: Came;
+  taken?: Taken;
   /** The run on a store as far as S3 is, modelled: `saves` by diagnosis. */
   atStore?: { firstByteMs: number; wallMs: number; /** the least it takes, its requests as many at once all through as at its most */ leastMs?: number; waitingMs: number; saves: Record<string, number>; phrases?: Phrase[]; text: string };
 }

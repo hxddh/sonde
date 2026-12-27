@@ -85,6 +85,7 @@ def ask(sonde, tmp, lang, words, name, case):
     return {
         "finds": sorted({m["kind"] for d in v["diagnoses"] for m in d["members"] if m["kind"] != "trial"}),
         "trials": {t["scenario"]: t["standing"] for t in v.get("trials") or []},
+        "rests": sorted({x["kind"] for x in ((v.get("why") or {}).get("premises") or {}).get("premises", [])}),
         "said": done.stderr,
         "requests": v["summary"]["requests"],
         "diagnoses": v["diagnoses"],
@@ -350,6 +351,8 @@ def main():
             by_lang[lang]["programs"] += 1
             by_lang[lang]["quiet"] += not true
             by_lang[lang]["quiet, and left alone"] += not true and not said
+        if "rests" in case and sorted(case["rests"]) != got["rests"]:
+            off.append(f"rests on {', '.join(got['rests']) or 'nothing'}, and does on {', '.join(case['rests']) or 'nothing'}")
         for scenario, want in case.get("trial", {}).items():
             have = got["trials"].get(scenario, "nothing")
             # an alarm where all was well, or none where it was not; or the wrong one of degraded and broke

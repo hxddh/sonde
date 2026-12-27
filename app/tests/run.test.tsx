@@ -948,7 +948,7 @@ test("a short pane's header folds only for a board that, given its room, still s
   await app.waitFor("id:run-headline");
   // every group folded: the board its strip and five names
   for (let pass = 0; pass < 4; pass++)
-    for (const g of ["whole", "traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`) === false && app.shows(`id:board-fold-${g}`)) await app.press(`id:board-fold-${g}`);
+    for (const g of ["whole", "data", "traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`) === false && app.shows(`id:board-fold-${g}`)) await app.press(`id:board-fold-${g}`);
   // the window made so that the board overflows its pane by 60 points, less than the header gives back when it folds
   const last = ["where", "errors", "latency", "traffic", "whole"].find((g) => app.shows(`id:board-${g}`))!;
   const over = () => app.layout(`id:board-${last}`)!.y + app.layout(`id:board-${last}`)!.height + 16 - (app.layout("id:time-pane")!.y + app.layout("id:time-pane")!.height);
@@ -964,7 +964,7 @@ test("a short pane's header folds only for a board that, given its room, still s
   }
   expect(seen.every((x) => x)).toBe(true);
   // (the groups opened again: what is folded is kept)
-  for (const g of ["whole", "traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`)) await app.press(`id:board-fold-${g}`);
+  for (const g of ["whole", "data", "traffic", "latency", "errors", "where"]) if (app.shows(`id:board-folded-${g}`)) await app.press(`id:board-fold-${g}`);
 });
 
 test("a program's newest run past its baseline says so in the sidebar", async () => {
@@ -1201,7 +1201,7 @@ test("the Time pane says what became of each failure, down to its request, and w
   await app.waitFor("id:time-pane");
   const said = (text: string) => app.texts().some((x) => x.includes(text));
   // five of the six writes replaced the one before, which nothing had read
-  await reach(app, "id:over");
+  await reach(app, "id:over-press");
   expect(said("5 writes took the place of another of the run, on 1 key")).toBe(true);
   expect(said("sweep.py:9 flush · 5")).toBe(true);
   // a line pressed (with no pointer, the first) is every chart's choice; again lets it go

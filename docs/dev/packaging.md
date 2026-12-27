@@ -73,7 +73,8 @@ job. A failure, a timeout, a job cancelled on its runner, or a second cancel kee
 is the same on every attempt. Both runs' summaries say it.
 
 The tour's pictures are a record, not a gate ([the tour](../../CONTRIBUTING.md#the-tour-and-its-pictures)); a red
-nightly job (an advisory, Maven, MinIO) holds nothing and is seen the next morning. Rust's caches are a few
+nightly job (an advisory, Maven, MinIO) holds nothing, and is told: an issue *CI, by schedule: red* names each job and its
+step, and the next green night closes it (`scripts/nightly-word.sh`, for Fuzz and nsh next too). Rust's caches are a few
 shared keys (`debug`, `release`, `lint`, `app`, …), each saved by one job of `main`'s runs, so a pull request's
 never push out the ones every run reads. The Native Shell commit is read from `Cargo.toml` (`.github/actions/nsh`);
 the viewer's web runtime is kept by that commit and Rust's version. `fuzz.yml` runs the fuzzers weekly,
@@ -92,7 +93,7 @@ the viewer's web runtime is kept by that commit and Rust's version. `fuzz.yml` r
    at work are waited for an hour at most — and publishes that run's files (`scripts/release-wait.sh`). The release has the changelog
    section (`latest.json` carries its Chinese part as `notes.zh.md`), what it skipped for want of secrets (signing, notarization, Windows' Authenticode, the signed package),
    `SHA256SUMS` and a `.sha256` per file; each file is attested.
-3. `action-tag.yml` then moves the major tag (`v48`) to the release, so `uses: hxddh/sonde@v48` installs it (a
+3. `action-tag.yml` then moves the major tag (`v49`) to the release, so `uses: hxddh/sonde@v49` installs it (a
    pre-release does not move it; to repair one: Actions › Action tag › Run workflow with `x.y.z`), and
    `action-live.yml` runs the Action against it.
 

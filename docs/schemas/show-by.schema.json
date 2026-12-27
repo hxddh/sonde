@@ -208,6 +208,39 @@
         }
       ],
       "description": "`--by overwrite` (48.0): as `show`'s `why.over`, in place of `split`. Null where no write took the place of another."
+    },
+    "premises": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/premises"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by premise` (49.0): as `show`'s `why.premises`, in place of `split`. Null where the run rests on nothing its requests show."
+    },
+    "came": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/came"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by arrival` (49.0): as `show`'s `why.came`, in place of `split`. Null where nothing came to a folder it had listed."
+    },
+    "taken": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/taken"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by listing` (49.0): as `show`'s `why.taken`, in place of `split`. Null where it listed nothing."
     }
   },
   "required": [

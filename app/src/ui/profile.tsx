@@ -22,7 +22,7 @@ import { isFolded, setFolded } from "./sizes";
 import { Icon } from "./icon";
 import { diagnosesOf, findingMarks, headOf, runMs, StatusMark } from "./runview";
 import { observationText, say } from "../phrases";
-import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, PublishOrder, hasPublishing, publishingLegend, publishingSaid, KeyOrigins, hasOrigins, originsLegend, originsSaid, AfterFailures, aftermathLegend, aftermathSaid, hasAftermath, hasOver, overLegend, overSaid, WroteOver, ObjectLives, hasHistory, historyLegend, historySaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
+import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, PublishOrder, hasPublishing, publishingLegend, publishingSaid, KeyOrigins, hasOrigins, originsLegend, originsSaid, Arrivals, cameLegend, cameSaid, hasCame, hasPremises, hasTaken, hasWindows, PremisesList, premisesSaid, TakenUsed, takenLegend, takenRows, takenSaid, Windows, windowsLegend, windowsSaid, AfterFailures, aftermathLegend, aftermathSaid, hasAftermath, hasOver, overLegend, overSaid, WroteOver, ObjectLives, hasHistory, historyLegend, historySaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
 
 /** How far the board scrolls before it is away from its top, and how near the top it is back (points). */
 const AWAY = 48;
@@ -32,7 +32,7 @@ const BACK = 8;
 const CENT = 0.01;
 
 /** The board's groups, in order: the whole run first, then the four a closer look is in. */
-const GROUPS = ["whole", "traffic", "latency", "errors", "where"] as const;
+const GROUPS = ["whole", "data", "traffic", "latency", "errors", "where"] as const;
 type Group = (typeof GROUPS)[number];
 
 /** A chart of the pane: its group, when it has anything to show, its frame's
@@ -72,7 +72,7 @@ type BoardRow = { key: string; group: Group; index: number } & ({ head: true; /*
 const foldOf = (g: Group) => `board-${g}`;
 
 /** The chart a signal's tile opens. */
-const SIGNAL_CHART: Record<SignalId, string> = { rate: "timeline", errors: "errors", latency: "latency", bytes: "bytes", inFlight: "lanes" };
+const SIGNAL_CHART: Record<SignalId | "premises", string> = { premises: "premises", rate: "timeline", errors: "errors", latency: "latency", bytes: "bytes", inFlight: "lanes" };
 
 
 /** Every answer the run got, as a table: its status, what S3 (or HTTP)
@@ -302,7 +302,7 @@ export const callerOfRow = (s: Split, name: string | null): string | null => {
 export const statusWords = (s: StatusPick) => [s.status === null ? t("statuses.noAnswer") : `${s.status}`, s.code].filter(Boolean).join(" ");
 
 /** The Time pane of a run. */
-export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** a split of the requests by a dimension (the app's bridge): with it, the by-kind table's title chooses what it is by */ splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the run against its program's run before it: the two step by step */ change?: RunChange | null; /** the program's run before this one, when it is read: its median over this one's (before → after) */ before?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch>; /** the run is still recorded: a chart once shown keeps its place until it ends, so the board does not jump as the run grows */ live?: boolean; /** Group by caller: a row pressed, that caller's operations */ onCaller?: (place: string) => void; /** a saving's bar pressed: its finding (by its place in the plan), in the inspector */ onFinding?: (index: number) => void; /** the board scrolled away from its top (true) or back to it: what holds the pane may fold its header */ onAway?: (away: boolean) => void; /** the room a fold of that header gives the board, at most (its height open) */ foldRoom?: number }) {
+export function TimePane(props: { /** an answer, a latency bucket, a prefix chosen (the operations narrowed to them), and a press on its row or bar: the operations it holds (pressed again, let go) */ status?: StatusPick | null; onStatus?: (s: StatusPick | null) => void; latency?: [number, number | null] | null; onLatency?: (b: [number, number | null] | null) => void; prefix?: string | null; onPrefix?: (p: string | null) => void; /** a split of the requests by a dimension (the app's bridge): with it, the by-kind table's title chooses what it is by */ splitOf?: (by: SplitBy) => Promise<Split>; /** the kind of request chosen (the operations narrowed to it), and a press on a kind's row: the operations of that kind */ kind?: string | null; onKind?: (kind: string | null) => void; view: RunView; onRequest?: (id: number) => void; /** a failure bar pressed: the operations that failed in its slice (from, to: ms from the run's start) */ onFailures?: (ms: [number, number]) => void; /** a stretch to open over (a link's), in ms from the run's start */ range?: Range | null; /** the stretch shown changed (null: the whole run): for a link to keep it */ onRange?: (r: Range | null) => void; /** the stretch chosen, as slices, when it is the run's one selection of time (the Operations strip's too); with `onStretch` the pane follows it and says its picks there */ stretch?: [number, number] | null; onStretch?: (s: [number, number] | null) => void; /** the program's budget in its project's sonde.toml: drawn as a line on the charts it is about */ budget?: ProjectBudget | null; /** a signal pressed in the header: its chart comes into view (`n` tells one press from the next) */ reveal?: { id: SignalId | "premises"; n: number } | null; /** a trial's run: the clean run it is judged against, when that run is still there */ clean?: RunView | null; /** the run against its program's run before it: the two step by step */ change?: RunChange | null; /** the program's run before this one, when it is read: its median over this one's (before → after) */ before?: RunView | null; /** the requests that started in a stretch, reckoned as a run (the app's bridge; a shared page has none, and says its charts not over time are of the whole run) */ stretchOf?: (fromMs: number, toMs: number) => Promise<Stretch>; /** the run is still recorded: a chart once shown keeps its place until it ends, so the board does not jump as the run grows */ live?: boolean; /** Group by caller: a row pressed, that caller's operations */ onCaller?: (place: string) => void; /** a saving's bar pressed: its finding (by its place in the plan), in the inspector */ onFinding?: (index: number) => void; /** the board scrolled away from its top (true) or back to it: what holds the pane may fold its header */ onAway?: (away: boolean) => void; /** the room a fold of that header gives the board, at most (its height open) */ foldRoom?: number }) {
   const p = () => props.view.profile;
   // the four signals, as Rust counted them (an older share: what its profile holds of them)
   const sig = () => signalsOf(props.view)!;
@@ -474,11 +474,6 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       title: () => t("whole.title"),
       text: () => wholeSaid(props.view.why!.whole!),
       how: () => t("whole.hint"),
-      action: () => (
-        <If when={layer()}>
-          {(x) => <Button small variant="outline" icon="x" label={t("whole.clear", { what: pickedName(props.view.why!, x()) })} onPress={() => layer.set(null)} testID="whole-clear" />}
-        </If>
-      ),
       legend: () => stateLegend(props.view.why!.whole!.states.map(familyOf)),
       rows: () => ({ columns: ["state", "ms", "share"], rows: props.view.why!.whole!.parts.map((x) => [x.state, x.ms, x.share]) }),
       body: () => <WholeRun why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} focus={focus} />,
@@ -544,62 +539,6 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       body: () => <KeyOrigins why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
     },
     {
-      // what it wrote, marked and deleted, and when a crash would leave what it should not
-      id: "publishing",
-      group: "whole",
-      wide: true,
-      testID: "publishing-chart",
-      when: () => hasPublishing(props.view.why),
-      title: () => t("publish.title"),
-      text: () => publishingSaid(props.view.why!.publishing!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
-      how: () => t("publish.hint"),
-      legend: () => publishingLegend(props.view.why!.publishing!),
-      rows: () => ({ columns: ["does", "on", "place", "requests", "from_ms", "to_ms"], rows: [...props.view.why!.publishing!.steps.map((s) => [s.does, s.on, s.place ?? "", s.requests, s.spans[0].fromMs, s.spans[s.spans.length - 1].toMs]), ...props.view.why!.publishing!.gaps.map((g) => [`risk:${g.as}`, "", "", g.objects, g.fromMs, g.toMs])] }),
-      body: () => <PublishOrder why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
-    },
-    {
-      // the lines whose writes were replaced, and the lines whose writes took their place
-      id: "over",
-      group: "whole",
-      wide: true,
-      testID: "over-chart",
-      when: () => hasOver(props.view.why),
-      title: () => t("over.title"),
-      text: () => overSaid(props.view.why!.over!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
-      how: () => t("over.hint"),
-      legend: () => overLegend(props.view.why!.over!),
-      rows: () => ({ columns: ["first", "then", "on", "was", "writes", "at_once", "key"], rows: props.view.why!.over!.groups.map((g) => [g.first ?? "", g.then ?? "", g.on, g.was, g.writes, g.atOnce ?? 0, g.key]) }),
-      body: () => <WroteOver why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
-    },
-    {
-      // a few objects: each version from its write to the next, and the reads that saw it
-      id: "history",
-      group: "whole",
-      wide: true,
-      testID: "history-chart",
-      when: () => hasHistory(props.view.why),
-      title: () => t("lives.title"),
-      text: () => historySaid(props.view.why!.history!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
-      how: () => t("lives.hint"),
-      legend: () => historyLegend(props.view.why!.history!),
-      rows: () => ({ columns: ["key", "version", "from_ms", "to_ms", "reads", "bytes"], rows: props.view.why!.history!.objects.flatMap((o) => o.lives.map((l) => [o.key, l.n, l.fromMs ?? "", l.toMs ?? "", l.reads.length + (l.moreReads ?? 0), l.bytes ?? ""])) }),
-      body: () => <ObjectLives why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
-    },
-    {
-      // what became of the bytes, and their way from folder through line to folder
-      id: "data",
-      group: "whole",
-      wide: true,
-      testID: "data-chart",
-      when: () => hasData(props.view.why),
-      title: () => t("data.title"),
-      text: () => dataSaid(props.view.why!.data!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
-      how: () => t("data.hint"),
-      legend: () => dataLegend(props.view.why!.data!),
-      rows: () => ({ columns: ["op", "folder", "place", "as", "bytes", "requests"], rows: props.view.why!.data!.ways.map((w) => [w.op, w.folder ?? "", w.place ?? "", w.as, w.bytes, w.requests]) }),
-      body: () => <DataFlow why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
-    },
-    {
       // what called what, down to the lines that sent the requests
       id: "paths",
       group: "whole",
@@ -635,6 +574,118 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       text: () => expectedSaid(expected()),
       how: () => t("expected.hint"),
       body: () => <Expected rows={expected()} onOpen={props.onFinding} />,
+    },
+    // --- the data: what the run takes for granted of it, what came, what of it was used, what was written and moved
+    {
+      // what must hold for the run to have been right, each with what breaks it and how to make sure of it
+      id: "premises",
+      group: "data",
+      wide: true,
+      testID: "premises-chart",
+      when: () => hasPremises(props.view.why),
+      title: () => t("premises.title"),
+      text: () => premisesSaid(props.view.why!.premises!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("premises.hint"),
+      rows: () => ({ columns: ["kind", "times", "keys", "key", "looked", "acted", "at", "half_ms", "most_ms", "trial"], rows: props.view.why!.premises!.premises.map((x) => [x.kind, x.times, x.keys, x.key, x.looked ?? "", x.acted ?? "", x.at, x.windowMs?.[0] ?? "", x.windowMs?.[1] ?? "", x.trial ?? ""]) }),
+      body: () => <PremisesList why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+    },
+    {
+      // from each look at a key to what went by it: how long the thing it rests on had to hold
+      id: "windows",
+      group: "data",
+      wide: true,
+      testID: "windows-chart",
+      when: () => hasWindows(props.view.why),
+      title: () => t("windows.title"),
+      text: () => windowsSaid(props.view.why!.premises!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("windows.hint"),
+      legend: () => windowsLegend(props.view.why!.premises!),
+      rows: () => ({ columns: ["key", "kind", "from_ms", "to_ms", "broken", "held", "look", "act"], rows: props.view.why!.premises!.windows!.map((w) => [w.key, w.kind, w.fromMs, w.toMs, w.broken ? 1 : 0, w.held ? 1 : 0, w.look, w.act]) }),
+      body: () => <Windows why={props.view.why!} onRequest={props.onRequest} />,
+    },
+    {
+      // what came to a folder it lists, and when each was asked for: those never are in red
+      id: "came",
+      group: "data",
+      wide: true,
+      testID: "came-chart",
+      when: () => hasCame(props.view.why),
+      title: () => t("came.title"),
+      text: () => cameSaid(props.view.why!.came!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("came.hint"),
+      legend: () => cameLegend(props.view.why!.came!),
+      rows: () => ({ columns: ["key", "came_ms", "asked_ms", "fate", "from", "by"], rows: props.view.why!.came!.objects.map((o) => [o.key, o.cameMs, o.askedMs ?? "", o.fate, o.from, o.by ?? ""]) }),
+      body: () => <Arrivals why={props.view.why!} onRequest={props.onRequest} />,
+    },
+    {
+      // of the bytes downloaded and the names listed, the part used
+      id: "taken",
+      group: "data",
+      wide: true,
+      testID: "taken-chart",
+      when: () => hasTaken(props.view.why),
+      title: () => t("took.title"),
+      text: () => takenSaid(props.view.why!.taken!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("took.hint"),
+      legend: () => takenLegend(props.view.why!),
+      rows: () => takenRows(props.view.why!),
+      body: () => <TakenUsed why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+    },
+    {
+      // what became of the bytes, and their way from folder through line to folder
+      id: "data",
+      group: "data",
+      wide: true,
+      testID: "data-chart",
+      when: () => hasData(props.view.why),
+      title: () => t("data.title"),
+      text: () => dataSaid(props.view.why!.data!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("data.hint"),
+      legend: () => dataLegend(props.view.why!.data!),
+      rows: () => ({ columns: ["op", "folder", "place", "as", "bytes", "requests"], rows: props.view.why!.data!.ways.map((w) => [w.op, w.folder ?? "", w.place ?? "", w.as, w.bytes, w.requests]) }),
+      body: () => <DataFlow why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+    },
+    {
+      // what it wrote, marked and deleted, and when a crash would leave what it should not
+      id: "publishing",
+      group: "data",
+      wide: true,
+      testID: "publishing-chart",
+      when: () => hasPublishing(props.view.why),
+      title: () => t("publish.title"),
+      text: () => publishingSaid(props.view.why!.publishing!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("publish.hint"),
+      legend: () => publishingLegend(props.view.why!.publishing!),
+      rows: () => ({ columns: ["does", "on", "place", "requests", "from_ms", "to_ms"], rows: [...props.view.why!.publishing!.steps.map((s) => [s.does, s.on, s.place ?? "", s.requests, s.spans[0].fromMs, s.spans[s.spans.length - 1].toMs]), ...props.view.why!.publishing!.gaps.map((g) => [`risk:${g.as}`, "", "", g.objects, g.fromMs, g.toMs])] }),
+      body: () => <PublishOrder why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+    },
+    {
+      // a few objects: each version from its write to the next, and the reads that saw it
+      id: "history",
+      group: "data",
+      wide: true,
+      testID: "history-chart",
+      when: () => hasHistory(props.view.why),
+      title: () => t("lives.title"),
+      text: () => historySaid(props.view.why!.history!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("lives.hint"),
+      legend: () => historyLegend(props.view.why!.history!),
+      rows: () => ({ columns: ["key", "version", "from_ms", "to_ms", "reads", "bytes"], rows: props.view.why!.history!.objects.flatMap((o) => o.lives.map((l) => [o.key, l.n, l.fromMs ?? "", l.toMs ?? "", l.reads.length + (l.moreReads ?? 0), l.bytes ?? ""])) }),
+      body: () => <ObjectLives why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+    },
+    {
+      // the lines whose writes were replaced, and the lines whose writes took their place
+      id: "over",
+      group: "data",
+      wide: true,
+      testID: "over-chart",
+      when: () => hasOver(props.view.why),
+      title: () => t("over.title"),
+      text: () => overSaid(props.view.why!.over!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("over.hint"),
+      legend: () => overLegend(props.view.why!.over!),
+      rows: () => ({ columns: ["first", "then", "on", "was", "writes", "at_once", "key"], rows: props.view.why!.over!.groups.map((g) => [g.first ?? "", g.then ?? "", g.on, g.was, g.writes, g.atOnce ?? 0, g.key]) }),
+      body: () => <WroteOver why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
     },
     // --- traffic: when, how many at once, how much
     {
@@ -1177,8 +1228,12 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       {/* the board's groups, over it as it scrolls: a press brings one into view, the one in view lit (a run with one
           group has nothing to jump between) */}
       <If when={board().length > 1}>
-        <View testID="board-strip" class="sticky top-0 z-10 flex-row bg-background pb-2" onLayout={(e) => stripMeasured.set(Math.round(e.bounds.size.height))}>
+        <View testID="board-strip" class="sticky top-0 z-10 flex-row items-center gap-2 bg-background pb-2" onLayout={(e) => stripMeasured.set(Math.round(e.bounds.size.height))}>
           <Segmented testID="board-groups" value={current()} items={board().map((b) => ({ value: b.group, title: t(`board.${b.group}`) }))} onChange={(g) => jump(g as Group)} />
+          {/* the line chosen on one chart is every group's: let go from wherever the board stands */}
+          <If when={layer()}>
+            {(x) => <Button small variant="outline" icon="x" label={t("whole.clear", { what: pickedName(props.view.why!, x()) })} onPress={() => layer.set(null)} class="min-w-0 shrink" testID="whole-clear" />}
+          </If>
         </View>
       </If>
       {/* a log without times (CloudTrail): when and what, never how long */}

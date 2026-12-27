@@ -1,6 +1,6 @@
 # Native Shell issues found by sonde
 
-Drafts for `longbridge/nsh`, last checked at `v0.11.0` (`02c8f4f`, sonde's pin since 48.0): those below still stand (the
+Drafts for `longbridge/nsh`, last checked at `v0.11.1` (`9b9260c`, sonde's pin since 49.0): those below still stand (the
 macOS backdrop one waits on CI's macOS pictures: `set_appearance` now covers the root, the app's own windows and the application).
 0.11.0 resolved one, a theme's font token kept only the first family of its list, and part of another (a `DataTable` says and
 takes its scroll offset). 0.10.0 resolved three more, gone from here: GTK reports a window's own size as it opens (#5552: `laidOutAtOwnSize` went, D-560), Linux's

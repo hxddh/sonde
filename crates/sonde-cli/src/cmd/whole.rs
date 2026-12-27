@@ -117,6 +117,9 @@ pub(super) fn print(
             By::Origin => ("origins", serde_json::json!(a.why.origins)),
             By::Failure => ("aftermath", serde_json::json!(a.why.aftermath)),
             By::Overwrite => ("over", serde_json::json!(a.why.over)),
+            By::Premise => ("premises", serde_json::json!(a.why.premises)),
+            By::Arrival => ("came", serde_json::json!(a.why.came)),
+            By::Listing => ("taken", serde_json::json!(a.why.taken)),
             _ => ("whole", serde_json::json!(a.why.whole)),
         };
         let mut doc = serde_json::json!({
@@ -142,6 +145,9 @@ pub(super) fn print(
         By::Origin => origins(a),
         By::Failure => aftermath(a),
         By::Overwrite => over(a),
+        By::Premise => premises(a),
+        By::Arrival => came(a),
+        By::Listing => taken(a),
         _ => states(a, color),
     };
     if lines.is_empty() {
@@ -166,6 +172,9 @@ fn none(by: By) -> &'static str {
         By::Origin => "no key it asked for came of an answer before: nothing it shows had to wait",
         By::Failure => "no request failed",
         By::Overwrite => "no write took the place of another of the run's",
+        By::Premise => "nothing its requests show it to rest on",
+        By::Arrival => "nothing came to a folder it had listed",
+        By::Listing => "it listed no folder, or no answer said how many names it gave",
         By::Order => {
             "nothing went one after another: ten requests or more, each sent once the one before it was answered"
         }
@@ -500,6 +509,133 @@ fn aftermath(a: &Analysis) -> Vec<String> {
         .collect();
     let mut out = vec![x.text.clone(), String::new()];
     let heads = ["calls", "kind", "failed", "then", "attempts", "first", "at"];
+    let table = output::table(&heads, &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    if x.more > 0 {
+        out.push(format!("… and {} more", output::grouped(x.more as u64)));
+    }
+    out
+}
+
+/// A premise in three lines: what must hold and where, what breaks it, how
+/// to make sure of it.
+pub(super) fn premise(x: &sonde_analysis::premises::Premise, color: bool) -> Vec<String> {
+    let at = match (&x.looked, &x.acted) {
+        (Some(l), Some(a)) if l != a => format!(" · {l} → {a}"),
+        (_, Some(a)) | (Some(a), None) => format!(" · {a}"),
+        _ => format!(" · #{}", x.at),
+    };
+    let dim = |s: String| super::record::paint(&s, "2", color);
+    let mut out = vec![
+        format!("- {}{}", x.text, dim(at)),
+        dim(format!("  breaks: {}", x.breaks)),
+        dim(format!("  ensure: {}", x.ensure)),
+    ];
+    if let Some(t) = x.trial {
+        out.push(dim(format!("  try it: sonde run --trial={t}")));
+    }
+    out
+}
+
+fn premises(a: &Analysis) -> Vec<String> {
+    use std::io::IsTerminal;
+    let Some(x) = &a.why.premises else {
+        return Vec::new();
+    };
+    let color = std::io::stdout().is_terminal();
+    let mut out = vec![x.text.clone()];
+    out.extend(x.premises.iter().flat_map(|x| premise(x, color)));
+    if x.more > 0 {
+        out.push(format!("… and {} more", output::grouped(x.more as u64)));
+    }
+    if !x.windows.is_empty() {
+        let rows: Vec<Vec<String>> = (x.windows.iter().take(12))
+            .map(|w| {
+                vec![
+                    w.key.clone(),
+                    output::duration(w.to_ms - w.from_ms),
+                    format!("#{} → #{}", w.look, w.act),
+                    match (w.broken, w.held) {
+                        (true, _) => "another write came in it".into(),
+                        (_, true) => "held to a condition".into(),
+                        _ => String::new(),
+                    },
+                ]
+            })
+            .collect();
+        out.push(String::new());
+        let table = output::table(&["key", "open for", "from → to", ""], &rows).to_string();
+        out.extend(table.lines().map(|l| l.trim_end().to_string()));
+        let more = x.windows.len().saturating_sub(12) + x.more_windows;
+        if more > 0 {
+            out.push(format!("… and {} more", output::grouped(more as u64)));
+        }
+    }
+    out
+}
+
+/// What came to a folder listed, those never asked for first.
+fn came(a: &Analysis) -> Vec<String> {
+    use sonde_analysis::came::Fate;
+    const ROWS: usize = 20;
+    let Some(x) = &a.why.came else {
+        return Vec::new();
+    };
+    let mut all: Vec<_> = x.objects.iter().collect();
+    all.sort_by_key(|o| o.fate);
+    let rows: Vec<Vec<String>> = (all.iter().take(ROWS))
+        .map(|o| {
+            vec![
+                o.key.clone(),
+                output::duration(o.came_ms),
+                (o.asked_ms).map_or(String::new(), |t| {
+                    output::duration((t - o.came_ms).max(0.0))
+                }),
+                match o.fate {
+                    Fate::Missed => "never asked for, though a listing was to show it".into(),
+                    Fate::Unlooked => "came after the last listing".into(),
+                    Fate::Left => "not asked for".into(),
+                    Fate::Asked => String::new(),
+                },
+            ]
+        })
+        .collect();
+    let mut out = vec![x.text.clone(), String::new()];
+    let table = output::table(&["key", "came at", "asked for after", ""], &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    let more = x.came - rows.len();
+    if more > 0 {
+        out.push(format!("… and {} more", output::grouped(more as u64)));
+    }
+    if x.more_folders > 0 {
+        out.push(format!(
+            "… and objects came to {} more folder{} it lists",
+            x.more_folders,
+            if x.more_folders == 1 { "" } else { "s" }
+        ));
+    }
+    out
+}
+
+/// The names its listings gave, a row a folder.
+fn taken(a: &Analysis) -> Vec<String> {
+    let Some(x) = &a.why.taken else {
+        return Vec::new();
+    };
+    let rows: Vec<Vec<String>> = (x.folders.iter())
+        .map(|f| {
+            vec![
+                f.folder.clone(),
+                output::grouped(f.requests as u64),
+                output::grouped(f.names),
+                f.objects.map(output::grouped).unwrap_or_default(),
+                output::grouped(f.asked),
+                f.place.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    let mut out = vec![x.text.clone(), String::new()];
+    let heads = ["folder", "listings", "names", "objects", "asked for", "at"];
     let table = output::table(&heads, &rows).to_string();
     out.extend(table.lines().map(|l| l.trim_end().to_string()));
     if x.more > 0 {

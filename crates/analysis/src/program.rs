@@ -1622,6 +1622,7 @@ pub const CORRECTNESS: &[&str] = &[
     "obs.raced",
     "obs.passedover",
     "obs.movedfirst",
+    "obs.neverread",
     "obs.overlap",
     "obs.laterlook",
     "obs.deletednewer",

@@ -100,6 +100,7 @@ and are worked out once the run held again for its savings is let go.
 | a footer read again with a write between each two reads, 400 thousand (`show`) | 174–186 MiB, 2.8 s | 210 MiB | 12 s |
 | 20 thousand prefixes listed in turn with a write between each two listings, 400 thousand | 224–234 MiB, 3.7–3.8 s | 260 MiB | 15 s |
 | 200 thousand prefixes each listed twice, reckoned as the run before (its traces) | 306–315 MiB, 4.6–5.0 s | 350 MiB | 30 s |
+| a folder of 100 thousand names listed 200 times and followed, 290 thousand requests (49.0) | 155–158 MiB, 6.0–6.3 s | 172 MiB | 12 s |
 | an import of an OpenTelemetry trace of one document, 300 thousand spans (240 MiB of text) | 17 MiB, 6.3 s | 32 MiB | 120 s |
 | an access log of 300 thousand lines, imported, read as `show` (three user agents, four requesters) | 145 MiB (debug build), 21 s | 165 MiB | 30 s |
 

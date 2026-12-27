@@ -363,8 +363,17 @@ export async function scrollTo(app: App, pane: string, query: string, by = 300) 
   await app.waitFor(query);
 }
 
-/** Scrolls the Time pane down until `query` shows: its board builds a chart as it comes into view. */
-export const reach = (app: App, query: string) => scrollTo(app, "id:time-pane", query);
+/** Scrolls the Time pane down until `query` shows, its middle in the pane: the board builds a chart a page or so ahead
+ * of the view, and a press on one below it presses nothing. */
+export async function reach(app: App, query: string) {
+  await scrollTo(app, "id:time-pane", query);
+  const below = () => {
+    const [at, pane] = [app.layout(`${query} >> nth=0`), app.layout("id:time-pane")];
+    return !!at && !!pane && at.y + at.height / 2 > pane.y + pane.height;
+  };
+  // (the board's end: it goes no further)
+  for (let i = 0; i < 60 && below(); i++) if (!(await app.scroll("id:time-pane", 200).then(() => true, () => false))) break;
+}
 
 /** Scrolls the Time pane back up until `query` shows. */
 export const reachUp = (app: App, query: string) => scrollTo(app, "id:time-pane", query, -300);

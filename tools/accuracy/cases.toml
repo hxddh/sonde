@@ -6,6 +6,7 @@
 #         one run leaves, or with other contents; leftovers: with more, of a kind the program never reads itself;
 #         degraded: with more it does read, or a second run fails with the data whole.
 # also    the other languages it is written in (tools/sdk-smoke/*/accuracy).
+# rests   what a right run of it rests on and nothing in it makes sure of (its premises), each kind.
 # args    flags of `sonde run` it needs.
 # known   sonde answers it wrongly, and why. It counts against sonde; the check fails once it is right.
 #
@@ -463,3 +464,43 @@ finds = ["obs.passedover"]
 
 [files-of-the-newest-second-seen-looked-at-again]
 finds = []
+
+# ---- by what came of it, and what it rests on (49.0)
+
+[files-told-new-by-their-count]
+finds = ["obs.neverread"]
+
+[files-told-new-by-their-names]
+finds = []
+rests = []
+
+[a-file-looked-for-among-its-folders-names]
+finds = ["obs.unusednames", "~obs.small"]
+
+[a-file-looked-for-by-its-name]
+finds = ["~obs.small"]
+
+[a-file-read-on-to-its-end-for-each-row]
+finds = ["obs.readagain"]
+
+[a-file-read-a-row-at-a-time]
+finds = ["~obs.nearranges"]
+
+[an-edit-no-other-may-make]
+finds = []
+rests = ["alone"]
+trial = { other-writer = "broke" }
+
+[an-edit-held-to-what-was-read]
+finds = []
+rests = []
+trial = { other-writer = "survived" }
+
+[a-file-read-in-pieces]
+finds = []
+rests = ["oneVersion"]
+trial = { other-writer = "broke" }
+
+[a-file-read-in-pieces-of-one-version]
+finds = []
+rests = []

@@ -129,7 +129,8 @@ in full, and the trial runs' path (`sonde show …/trials/<run>.<scenario>.sonde
 
 - `--trial` alone: the scenarios chosen from what the clean run did (or `sonde.toml`'s). `--trial=S,…` names them:
   `slowdown`, `error`, `skew`, `lost-answer`, `fail-complete`, `complete-500`, `cut-body`, `slow-first-byte`,
-  `lost-race`, `stale-list`, `late-object`, `slow`, `s3-limits`, `denied`, `crash`, `two-copies`, or a `sonde.toml` scenario.
+  `lost-race`, `stale-list`, `late-object`, `slow`, `s3-limits`, `denied`, `crash`, `two-copies`, `other-writer`, `new-file`, or a `sonde.toml` scenario.
+  The last two (49.0) run only when named, on the demo or a store of this machine: [what it rests on](trials.md#what-it-rests-on).
   `slowdown:N` and `error:N` (1–5) fail the first N attempts; `crash:N` (1–100) kills after N of the writes, `denied:N` refuses N
   kinds of request for good. `denied`, `crash` and `two-copies` look at [the data left](trials.md#its-data-after-a-crash-and-of-two-at-once).
 - `{trial}` in the command and `SONDE_TRIAL` are `clean`, then the scenario. A program that writes with neither (nor
@@ -240,6 +241,9 @@ Exit 4 when the dry run would delete any.
 | `--by origin` | Where its keys came from (47.0): its requests by kind and folder, what gave each its keys (a listing, an object read before, a write of its own, nothing it shows), the most in flight at once, and the most had each been sent as soon as its key was known. Modelled. |
 | `--by failure` | What became of each call that failed (48.0): sent again and answered, or never answered, and then the program ended with an error or went on and ended with exit code 0. |
 | `--by overwrite` | Which of its writes took the place of another (48.0): the line that wrote first, the line that wrote over it, and whether what is gone was ever read. |
+| `--by premise` | What must hold for the run to be right, and nothing in it makes sure of (49.0): each with its lines, what breaks it and what makes sure; and how long each had to hold. [Premises](#premises). |
+| `--by arrival` | What came to the folders it lists while it ran (49.0): when each object came, when it was asked for, and those that never were though later ones were. |
+| `--by listing` | How much of what it took it used (49.0): the names its listings gave and the objects of them asked for, the bytes downloaded and those downloaded before. |
 | `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Like the ones above, not with `--errors`, `--requests`, `--all` or `--since`. |
 | `-f json` | What an agent acts on ([below](#show--f-json)). |
 
@@ -373,7 +377,7 @@ row is `unclear` (`unclear` in JSON) and passes: one run's timing.
 `baseline = "auto"` (this run, when the program has none); `max-requests` and `max-errors` (the run's, or its
 baseline's, plus `tolerance` rounded up: one request of room at least, but none over a baseline of 0 requests), so a CI without the baseline still holds a limit; `[check.findings]`
 (`obs.connections` counted 1). What puts data at risk (`obs.rmw`, `obs.deletedfirst`,
-`obs.earlymarker`, `obs.mixedread`, `obs.siblings`, `obs.firstpage`, `obs.latekeys`, `obs.leftover`, `obs.metalost`, 48.0's but `obs.tagged`,
+`obs.earlymarker`, `obs.mixedread`, `obs.siblings`, `obs.firstpage`, `obs.latekeys`, `obs.leftover`, `obs.metalost`, 48.0's but `obs.tagged`, `obs.neverread`,
 a `trial` that broke) is never known: it fails until fixed
 (`notKnown`). No
 trials.
@@ -529,12 +533,15 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.nameorder` | a listing followed by a read of the last by name of numbered objects, though another has a greater number (`v9` after `v10`); a warning | the greatest number, or numbers of one width |
 | `obs.raced` | a key two looked for at once, both told it was missing, and both wrote, with no condition; a warning | `If-None-Match: *` |
 | `obs.passedover` | objects that came while a round was at work, which the next round, going on from a time taken when the last was done, never read; a warning | the time taken before the listing |
+| `obs.neverread` (49.0) | 2+ objects that came to a folder it lists, were there for a listing after to name, and were never asked for, though others that came later were: missed, however it was; a warning | go by the names done, not by a place, a count or a time |
 | `obs.movedfirst` | inputs copied away and deleted, and only then read and made into something; a warning | make it first, move what is done |
 | `obs.overlap` | ranges of one object each beginning at the byte the one before ended with, 3+ joints: that byte is read twice, and joined, the copy is longer; a warning | `bytes=0-99`, then `100-199`: a range's end is its last byte |
 | `obs.laterlook` | a write held to the ETag of a HEAD the same function sent just before, when the object had changed since it was read; a warning | the ETag of the read it was made from |
 | `obs.deletednewer` | an object read, sent anew by another, then deleted by its name, among others of its folder that were not; a warning | `If-Match` on the delete, or the version read |
 | `obs.untyped` | a web site's files stored with no `Content-Type`: a browser downloads them; a warning | the type, by the file's name |
 | `obs.cachedlong` | an object written 3+ times with other contents, each told to be kept by caches for a week or longer; a warning | `no-cache`; a long life for names that never change |
+| `obs.unusednames` (49.0) | a folder being written to, listed whole 10+ times, 1,000 names or more, and at most one in 50 of them asked for; a warning | ask for the one by its name (HEAD), or list it once |
+| `obs.readagain` (49.0) | 10+ GETs of ranges, and three quarters or more of all it downloaded, 16 MiB at least, bytes it had downloaded before: ranges that overlap; a warning | a range that ends where what is used ends |
 | `obs.tagged` | 10+ objects written, then tagged by a request each; 1% | `Tagging` on the write |
 | `obs.leftover` | parts written over, fewer of them, and those left of the longer write before read with the new ones; a warning | delete what the new write did not make |
 | `obs.metalost` | a copy with `MetadataDirective` REPLACE that does not say again what the object had (content type, encoding, metadata…); a warning | say it again, from a HEAD |
@@ -618,6 +625,26 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
   does.
 - `obs.checksum`: uploads only (`PutObject`, `UploadPart`, `CompleteMultipartUpload`, a POST); refused is a 501, or a 400 about the checksum; the SDK adds one unasked from boto3 1.36, Java 2.30,
   Go v2 and JS v3 of 2025 (by its user agent).
+
+### Premises
+
+What must hold for a run to be right, and nothing in it makes sure of (49.0). No mistake was seen: these are not findings,
+and `check` does not fail on them. `sonde run` says up to three; `sonde show --by premise` and the app's *Data* charts, all.
+
+| Kind | What must hold | What makes sure |
+|---|---|---|
+| `alone` | no one else writes an object between its read and the write back | `If-Match` with the ETag read |
+| `stillMissing` | no one else makes it between the look that found nothing and the write | `If-None-Match: *` |
+| `oneVersion` | no one writes an object while it is read in pieces | `If-Match` with the first answer's ETag |
+| `sameDeleted` | no one writes an object between its read and its delete | `If-Match` on the delete |
+| `takenAsDone` | an object already there (412) holds all this write would have | read it and compare |
+| `inOrder` | each new name sorts after the last one seen | go on from some way before it, skip the names done |
+| `nothingAfter` | what comes after the last listing is another run's to read | list until nothing new is there |
+| `noOnesInUse` | what was stored within the hour is no one's in use when it is deleted | delete only what is older |
+
+- One a finding says broke in this run is the finding's, not said again.
+- Read from the requests: a lock, or one writer by design, is not seen. [`--trial=other-writer,new-file`](trials.md#what-it-rests-on)
+  shows what the run is worth when one does not hold.
 
 ### Engine settings
 
