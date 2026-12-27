@@ -90,6 +90,51 @@ fn objects_written_as_they_were_read_are_copies() {
 }
 
 #[test]
+fn copies_of_one_content_side_by_side_are_each_told() {
+    // eight threads copy files that hold the same: as each writes what it has
+    // read, the others' reads of that content are on their way
+    let (threads, each) = (8, 5);
+    let mut rs: Vec<Record> = Vec::new();
+    for round in 0..each {
+        for t in 0..threads {
+            let (n, at) = (round * threads + t, round * 160 + t * 20);
+            for (op, dir, at) in [("GetObject", "in", at), ("PutObject", "out", at + 80)] {
+                let mut r = rec(0, op, &format!("{dir}/{n}"), "same", 1 << 20);
+                r.time = DateTime::from_timestamp_millis(1_700_000_000_000 + at as i64).unwrap();
+                r.latency_ms = 79.0;
+                rs.push(r);
+            }
+        }
+    }
+    rs.sort_by_key(|r| r.time);
+    for (i, r) in rs.iter_mut().enumerate() {
+        r.id = i as u64 + 1;
+    }
+    let o = found(&rs, "obs.copied").unwrap();
+    assert_eq!(arg(&o, "n"), (threads * each).to_string());
+}
+
+#[test]
+fn a_read_on_its_way_does_not_hide_what_a_key_was_seen_to_hold() {
+    // a key read by one, and by another as the first writes the same back
+    let mut rs: Vec<Record> = Vec::new();
+    for i in 0..30u64 {
+        for (n, op, at, ms) in [
+            (1, "GetObject", 0, 50.0),
+            (2, "GetObject", 55, 200.0),
+            (3, "PutObject", 60, 50.0),
+        ] {
+            let mut r = rec(3 * i + n, op, &format!("k/{i}"), &format!("e{i}"), 1 << 20);
+            r.time =
+                DateTime::from_timestamp_millis(1_700_000_000_000 + (i * 300 + at) as i64).unwrap();
+            r.latency_ms = ms;
+            rs.push(r);
+        }
+    }
+    assert_eq!(arg(&found(&rs, "obs.rewritten").unwrap(), "n"), "30");
+}
+
+#[test]
 fn a_write_of_what_the_key_held_is_said_and_one_of_something_new_is_not() {
     let writes = |same: bool| -> Vec<Record> {
         (0..30)

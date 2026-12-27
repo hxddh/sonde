@@ -36,6 +36,12 @@ What a run rests on, and what came of it.
 - A run's own folder under an id that is all digits is its own, as any other: what a killed run leaves there is leftovers.
 - For contributors: a scheduled check that is red opens an issue that names each job and step, and the next green one closes it.
 
+### Fixed
+
+- Files of the same content copied by several threads were counted short, and now and then not told at all (`obs.copied`): a
+  read of another thread's, still on its way, hid the one that had ended. So for what a key was read to hold
+  (`obs.rewritten`).
+
 ### 中文
 
 一次运行的正确依赖什么，以及它最终造成了什么。
@@ -51,6 +57,7 @@ What a run rests on, and what came of it.
 - 变更：升级到 Native Shell 0.11.1。
 - 修复：程序启动时读一次状态、之后反复保存的，不再误报「另一个写入者的修改丢失」。
 - 修复：运行自己的目录名恰好全是数字时，也认作它自己的目录：被中断的运行留在那里的只算残留。
+- 修复：多个线程同时复制内容相同的文件时，`obs.copied` 会少算份数，偶尔整条漏报：别的线程还没读完的那次读取，盖掉了已读完的那次。判断键里原有内容的 `obs.rewritten` 同样修正。
 - 参与开发者：定时检查变红时会自动开一条 issue，列出每个失败的任务与步骤，下一次恢复后自动关闭。
 
 ## [48.0.0] - 2026-12-26
