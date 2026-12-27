@@ -295,6 +295,29 @@ fn object(r: &Record) -> u64 {
     h.finish()
 }
 
+/// Lets go of the reads of one content (key, id, end; in the order they were
+/// sent) that no write sent from `now` on is told by: of those ended by then,
+/// the last stays, and the last of another key. Those on their way stay too:
+/// each may be the one a program's next write is a copy of.
+fn still_said(reads: &mut Vec<(u64, u64, i64)>, now: i64) {
+    let mut kept: [Option<u64>; 2] = [None; 2];
+    let mut at = reads.len();
+    while at > 0 {
+        at -= 1;
+        let (key, _, ended) = reads[at];
+        if ended > now {
+            continue;
+        }
+        match kept {
+            [None, _] => kept[0] = Some(key),
+            [Some(k), None] if k != key => kept[1] = Some(key),
+            _ => {
+                reads.remove(at);
+            }
+        }
+    }
+}
+
 /// Each write of a content an answer before it said, by its place in
 /// `records` (in any order); `tag` says each one's [`tag`] by its place. What is held is of
 /// contents said twice alone: of a run that writes a million objects once,
@@ -329,7 +352,8 @@ fn matched(records: &[Record], tag: impl Fn(usize) -> u64) -> Vec<(usize, Was)> 
     // what each key holds, and where each content was last read whole:
     // both by answers in before the write was sent
     let mut holds: HashMap<u64, (u64, u64, i64)> = HashMap::new();
-    let mut read: HashMap<u64, (u64, u64, i64)> = HashMap::new();
+    let mut before: HashMap<u64, (u64, i64)> = HashMap::new();
+    let mut read: HashMap<u64, Vec<(u64, u64, i64)>> = HashMap::new();
     let mut out = Vec::new();
     for i in order {
         let (r, t) = (&records[i as usize], tag(i as usize));
@@ -351,10 +375,16 @@ fn matched(records: &[Record], tag: impl Fn(usize) -> u64) -> Vec<(usize, Was)> 
         }
         let (sent, ended) = (start_us(r), end_us(r));
         if write {
-            let same = holds.get(&key).filter(|h| h.0 == t && h.2 <= sent);
-            let copy = read.get(&t).filter(|h| h.0 != key && h.2 <= sent);
+            let same = (holds.get(&key).filter(|h| h.0 == t)).and_then(|h| {
+                [Some((h.1, h.2)), before.get(&key).copied()]
+                    .into_iter()
+                    .flatten()
+                    .find(|h| h.1 <= sent)
+            });
+            let copy =
+                (read.get(&t).into_iter().flatten().rev()).find(|h| h.0 != key && h.2 <= sent);
             match (same, copy) {
-                (Some(h), _) => out.push((i as usize, Was::Same(h.1))),
+                (Some(h), _) => out.push((i as usize, Was::Same(h.0))),
                 (None, Some(h)) => out.push((i as usize, Was::Copy(h.1))),
                 _ => {}
             }
@@ -363,9 +393,24 @@ fn matched(records: &[Record], tag: impl Fn(usize) -> u64) -> Vec<(usize, Was)> 
             && crate::episode::query(r, "partNumber").is_none()
             && left_of(r).is_none()
         {
-            read.insert(t, (key, r.id, ended));
+            let of = read.entry(t).or_default();
+            still_said(of, sent);
+            of.push((key, r.id, ended));
         }
-        holds.insert(key, (t, r.id, ended));
+        // (a read on its way does not take the place of one that ended: the
+        // one before it, of the same content, is kept beside it)
+        let last = holds.insert(key, (t, r.id, ended));
+        match last.filter(|h| !write && h.0 == t) {
+            Some(h) => {
+                let of = before.entry(key).or_insert((h.1, h.2));
+                if h.2 <= sent || h.2 < of.1 {
+                    *of = (h.1, h.2);
+                }
+            }
+            None => {
+                before.remove(&key);
+            }
+        }
     }
     out
 }
