@@ -18,6 +18,7 @@ export { cost } from "../../format";
 export * from "./answers";
 export * from "./decided";
 export * from "./moved";
-export { hasHistory, hasOrigins, hasPublishing, historyLegend, historySaid, KeyOrigins, ObjectLives, originsLegend, originsSaid, PublishOrder, publishingLegend, publishingSaid } from "./objects";
+export { hasHistory, hasOrigins, hasPublishing, historyLegend, historySaid, KeyOrigins, LivesPart, originsLegend, originsSaid, PublishOrder, publishingLegend, publishingSaid } from "./objects";
 export * from "./arrived";
 export * from "./after";
+export * from "./lineage";

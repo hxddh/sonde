@@ -1795,6 +1795,9 @@ pub struct Observation {
     pub seen: Option<&'static str>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<Phrase>,
+    /// Such a fault as a picture: its objects, and what was done to them.
+    #[serde(default, rename = "picture", skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<crate::evidence::Evidence>,
     /// What the requests it would save cost, in the run's currency.
     #[serde(default, skip_serializing_if = "is_zero_ms")]
     pub saves_cost: f64,

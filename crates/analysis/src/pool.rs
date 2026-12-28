@@ -422,6 +422,7 @@ pub fn finding(
         kind: IDENTITY.into(),
         seen: None,
         needs: None,
+        evidence: None,
         saves_cost: 0.0,
         expected: None,
         simulated: None,

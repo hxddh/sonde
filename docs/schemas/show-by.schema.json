@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/hxddh/sonde/main/docs/schemas/show-by.schema.json",
   "title": "sonde show --by DIMENSION -f json",
-  "description": "A run's requests split by one dimension: each group's figures (as `summary.kinds` has them), and where the slow and the costly requests concentrate. `--by path`, `state` (45.0), `critical` and `retry` (46.0) say `paths`, `whole`, `critical` or `retries` in place of `split`: exactly one of the five is there.",
+  "description": "A run's requests split by one dimension: each group's figures (as `summary.kinds` has them), and where the slow and the costly requests concentrate. Every other dimension says one thing of its own in place of `split`: exactly one of them is there.",
   "type": "object",
   "properties": {
     "run": {
@@ -241,6 +241,17 @@
         }
       ],
       "description": "`--by listing` (49.0): as `show`'s `why.taken`, in place of `split`. Null where it listed nothing."
+    },
+    "lineage": {
+      "anyOf": [
+        {
+          "$ref": "show.schema.json#/$defs/lineage"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`--by lineage` (50.0): as `show`'s `why.lineage`, in place of `split`. Null where it wrote nothing of what it had read."
     }
   },
   "required": [

@@ -252,6 +252,10 @@ pub(super) fn json(r: &Review) -> serde_json::Value {
         .iter()
         .zip(v["claims"].as_array_mut().into_iter().flatten())
     {
+        // (the picture is the app's)
+        if let Some(of) = of.as_object_mut() {
+            of.remove("picture");
+        }
         for (f, to) in (c.facts.iter()).zip(of["facts"].as_array_mut().into_iter().flatten()) {
             to["text"] = f.text.en().into();
         }

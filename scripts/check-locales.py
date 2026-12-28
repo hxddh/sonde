@@ -70,6 +70,9 @@ FAMILIES = {
     "aftermath.": "wentOn stopped unknown again told",
     "aftermath.about.": "wentOn stopped unknown again told",
     "over.": "unread read same of by",
+    "lineage.": "stands used lost",
+    "evidence.": "read wrote deleted failed listed looked",
+    "review.": "proven evidence unproven",
     "came.": "missed unlooked asked left",
     "took.": "used left again",
     "windows.": "broken open held",
@@ -97,7 +100,7 @@ FAMILIES = {
     "paths.by.": "time requests bytes cost",
     "spent.": "program firstByte transfer throttled failed unsplit",
     "split.by.": "kind prefix size caller key",
-    "trial.": "survived leftovers degraded broke untested refused unclear",
+    "trial.": "survived told leftovers degraded broke untested refused unclear",
     "verdict.": "pass fail differs unsupported error skipped requests waiting cost transfer errors warnings p95",
     "why.": "obs.unfinished obs.orphans obs.small obs.small.parts obs.commits obs.relog obs.hot obs.hot.many obs.hot.head obs.hot.mixed obs.rangeagain obs.nearranges obs.wholeread obs.smallreads obs.listed obs.crawl obs.headget obs.headget.one obs.deletes obs.rmw obs.rmw.log obs.rmw.one obs.polled obs.pages obs.copied obs.rewritten obs.unread obs.headlisted obs.growing obs.deletedfirst obs.earlymarker obs.mixedread obs.siblings obs.siblings.read obs.firstpage obs.firstpage.asked obs.clockkeys obs.nameorder obs.raced obs.passedover obs.movedfirst obs.nameinuse obs.staleround obs.ownoutput obs.misspelt obs.deletedinuse obs.tagslost obs.renewed obs.notstored obs.neverread obs.unusednames obs.readagain obs.overlap obs.laterlook obs.deletednewer obs.untyped obs.cachedlong obs.tagged obs.latekeys obs.leftover obs.metalost obs.coldsmall obs.coldsmall.gone obs.piecemeal obs.throttled obs.throttled.rate obs.serial obs.prefixrate obs.connections obs.connections.cli obs.connections.line obs.checksum obs.pool obs.pool.untold",
 }

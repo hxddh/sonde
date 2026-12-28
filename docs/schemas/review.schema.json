@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hxddh/sonde/main/docs/schemas/review.schema.json",
+  "title": "sonde review -f json",
+  "description": "What an agent claims of a run, each claim held to the recording (50.0). Only with `--with` or `--answer`: without them the case is printed, as text.",
+  "type": "object",
+  "properties": {
+    "run": {
+      "type": "string",
+      "description": "The run's file."
+    },
+    "review": {
+      "$ref": "show.schema.json#/$defs/review"
+    }
+  },
+  "required": [
+    "run",
+    "review"
+  ]
+}

@@ -643,7 +643,7 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await app.waitFor("id:time-pane");
   await boardTo("id:publishing-chart", "data");
   await stops.at("03y-publish", { charts: true });
-  await boardTo("id:history-chart", "data");
+  await boardTo("id:over-chart", "data");
   await stops.at("03z-history", { charts: true });
   // what its answer rests on
   await boardTo("id:premises-chart", "data");
@@ -667,8 +667,8 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await openRow("orders.py", "orders.py");
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
-  await boardTo("id:windows-chart", "data");
-  await stops.at("03z5-windows", { charts: true });
+  await boardTo("id:lineage-chart", "data");
+  await stops.at("03z5-lineage", { charts: true });
   await boardTo("id:came-chart", "data");
   await stops.at("03z6-came", { charts: true });
   await boardTo("id:taken-chart", "data");

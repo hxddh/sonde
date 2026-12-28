@@ -3148,6 +3148,7 @@ pub fn findings(trials: &[Trial]) -> Vec<crate::episode::Observation> {
                 kind: TRIAL.to_string(),
                 seen: Some("could"),
                 needs: Some(p("needs.trial", &[])),
+                evidence: None,
                 saves_cost: 0.0,
                 expected: None,
                 simulated: None,

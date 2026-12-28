@@ -1607,6 +1607,9 @@ fn with_trials(mut v: JsonValue, path: &str) -> JsonValue {
                 with_trial_findings(o, &trials);
                 o.insert("trials".into(), to_json(trials));
             }
+            if let Some(r) = sonde_analysis::review::load(p) {
+                o.insert("review".into(), to_json(r));
+            }
         }
     }
     v

@@ -9,7 +9,7 @@ import { DataTable, type DataTableRef, type DataTableSort, TextView, type TextVi
 import { change, clock, count, date, duration, factor, middle, percent, shortKeys, transfer } from "../format";
 import { lang, t } from "../i18n";
 import { episodeNotes, episodeTitle, observationSaving, observationText, observationWhy, said as saidArg, say } from "../phrases";
-import { Chart, stragglersOf, timed, Waterfall } from "./plots";
+import { Chart, EvidencePicture, evidenceLegend, Legend, stragglersOf, timed, Waterfall } from "./plots";
 import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signals";
 import type { Operations } from "../operations";
 import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, ModelRange, Observation, RecordSummary, RunChange, RunView, SinceLast } from "../types";
@@ -543,6 +543,16 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
       </View>
       {/* a fault: seen in this run, or what has to happen for it */}
       <If when={seenSaid(o())}>{(s) => <Text testID="fix-seen" class={TEXT.note}>{s()}</Text>}</If>
+      {/* ... and drawn: its objects, and what was done to them */}
+      <If when={o().picture}>
+        {(e) => (
+          <View testID="fix-evidence" class="gap-1">
+            <Text class={TEXT.note}>{t("evidence.title")}</Text>
+            <EvidencePicture evidence={e()} />
+            <Legend items={evidenceLegend(e())} />
+          </View>
+        )}
+      </If>
       <If when={saving()}>
         {(v) => (
           <View class="flex-row items-center gap-1">

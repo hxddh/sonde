@@ -123,6 +123,9 @@ pub struct Judged {
     /// The lines that sent them.
     pub places: Vec<String>,
     pub facts: Vec<Checked>,
+    /// Its requests as a picture.
+    #[serde(default, rename = "picture", skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<crate::evidence::Evidence>,
     /// Why it stands as it does, where the facts do not say.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub because: Vec<Said>,
@@ -954,7 +957,13 @@ pub fn judge(
             .collect(),
         dir,
     };
+    let start = run.records.iter().map(start_us).min().unwrap_or(0);
+    let batches: Vec<_> = told.gone.iter().map(|(i, k)| (*i, k.clone())).collect();
     let mut all: Vec<Judged> = claims.into_iter().map(|c| one(&told, trials, c)).collect();
+    for c in all.iter_mut().filter(|c| c.standing != Standing::Unproven) {
+        let own = c.requests.iter().copied().collect();
+        c.evidence = crate::evidence::of(&run.records, &batches, &own, start);
+    }
     all.sort_by_key(|c| c.standing);
     let n = |s: Standing| all.iter().filter(|c| c.standing == s).count();
     Review {
@@ -1068,6 +1077,7 @@ fn one(told: &Told, trials: &[Trial], c: Claim) -> Judged {
         requests: ids.into_iter().collect(),
         places,
         facts,
+        evidence: None,
         because,
         trial,
     }

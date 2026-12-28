@@ -679,6 +679,8 @@ export interface Observation {
   /** Of a fault: it happened in this run, or would once `needs` does. */
   seen?: "happened" | "could";
   needs?: Phrase;
+  /** Such a fault as a picture. */
+  picture?: Evidence;
 }
 
 /** A run's money a month: an imported log's at the rate of its span, a program's run times `[program] runs-per-month`. */
@@ -1008,7 +1010,7 @@ export interface Trial {
   /** The attempts in a row it failed at each request, when asked to press harder than once (`slowdown:3`). */
   times?: number | null;
   /** A trial of the data (`crash`, `two-copies`): what the store was left with, against what a clean run leaves. */
-  data?: { tried: number; /** `denied`: of them, those the program stopped at with an error */ stopped?: number | null; writes: number; objects: number; varying: number; /** of them, those nothing else tells of (absent before 44.0) */ untold?: number; wrong: { missing: number; different: number; extra: number; key?: string }[] };
+  data?: { tried: number; /** `denied`: of them, those the program stopped at with an error */ stopped?: number | null; /** `denied`: of them, those it told of, with an error or a line (absent before 50.0) */ told?: number; writes: number; objects: number; varying: number; /** of them, those nothing else tells of (absent before 44.0) */ untold?: number; wrong: { missing: number; different: number; extra: number; key?: string }[] };
   /** Why it is not "survived", where and what to change: also said as a finding of the run (`kind` `trial`). */
   finding?: {
     /** Each reason a sentence of phrases (`trial.why.*`). */
@@ -1241,6 +1243,8 @@ export interface RunView {
   trial?: { scenario: string; of: string | null; clean: string | null };
   /** A clean run's trials, each with its own run's path. */
   trials?: Trial[];
+  /** What an agent said of it (`sonde review`). */
+  review?: Review;
   /** The requests a fault scenario answered, by id. */
   injected?: number[];
   /** The SDK that sent most of its requests, from their user agents ("boto3 1.34"). */
@@ -1535,6 +1539,37 @@ export interface Came {
   text: string;
 }
 
+/** What each of a run's outputs was made of, and what became of it (`Why.lineage`): those wrong first. `version`: which
+ * of the run's writes of the input was read (0: one there before it); `staleMs`: when it was replaced, before the output
+ * was written. */
+export interface Lineage {
+  made: number;
+  stale: number;
+  lost: number;
+  toMs: number;
+  outputs: { key: string; place?: string; request: number; wroteMs: number; toMs?: number; fate: "stands" | "used" | "lost"; inputs: { key: string; version: number; readMs: number; staleMs?: number; request: number }[]; moreInputs?: number }[];
+  more?: number;
+  basis: Basis;
+  phrases?: Phrase[];
+  text: string;
+}
+
+/** A finding's objects and what was done to them, its own requests marked. */
+export interface Evidence {
+  rows: { on: string; marks: { request: number; did: "read" | "looked" | "listed" | "wrote" | "deleted" | "failed"; fromMs: number; toMs: number; own?: boolean; place?: string }[] }[];
+  more?: number;
+}
+
+/** What an agent said of the run (`sonde review`), each claim held to the recording. */
+export interface Review {
+  by?: string;
+  at: string;
+  proven: number;
+  evidence: number;
+  unproven: number;
+  claims: { standing: "proven" | "evidence" | "unproven"; title: string; why?: string; change?: string; requests: number[]; places: string[]; facts: { is: string; holds: boolean; text: Phrase }[]; picture?: Evidence; because?: Phrase[]; trial?: string }[];
+}
+
 /** The names a run's listings gave, and how many of the objects it asked for (`Why.taken`). */
 export interface Taken {
   names: number;
@@ -1600,6 +1635,7 @@ export interface Why {
   aftermath?: Aftermath;
   over?: Overwritten;
   premises?: Premises;
+  lineage?: Lineage;
   came?: Came;
   taken?: Taken;
   /** The run on a store as far as S3 is, modelled: `saves` by diagnosis. */

@@ -364,6 +364,7 @@ impl Analysis {
         if let Some(w) = &mut what_if {
             w.add_work(&diagnoses, reckoning.wall_ms);
         }
+        crate::evidence::draw(&mut observations, &episodes, records);
         let at_store = crate::why::at_store(header, &reckoning, &observations, &diagnoses);
         let (mut limit, pool) = crate::pool::of_run(records, &reckoning, &summary, header);
         let waits = reckoning.waits;

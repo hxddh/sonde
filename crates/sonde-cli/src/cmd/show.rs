@@ -84,6 +84,7 @@ pub(super) enum By {
     Premise,
     Arrival,
     Listing,
+    Lineage,
 }
 
 fn by_arg(text: &str) -> Result<By, String> {
@@ -102,6 +103,7 @@ fn by_arg(text: &str) -> Result<By, String> {
         "premise" => return Ok(By::Premise),
         "arrival" => return Ok(By::Arrival),
         "listing" => return Ok(By::Listing),
+        "lineage" => return Ok(By::Lineage),
         _ => {}
     }
     Dimension::parse(text)
@@ -124,6 +126,7 @@ fn by_arg(text: &str) -> Result<By, String> {
                 "premise",
                 "arrival",
                 "listing",
+                "lineage",
             ]);
             format!("{text:?} is not one of {}", all.join(", "))
         })
@@ -775,7 +778,9 @@ pub fn summary_on_stderr(s: &Arc<Sonde>, file: &Path) -> anyhow::Result<i32> {
 /// `check` holds warnings), its saving as phrases (`savingText` says
 /// it), the per-kind table `summary` repeats (`waiting.byKind` is the one),
 /// a kind's latencies added up.
-const LEFT_OUT: [&str; 6] = ["phrases", "impact", "level", "saving", "kinds", "sumMs"];
+const LEFT_OUT: [&str; 7] = [
+    "picture", "phrases", "impact", "level", "saving", "kinds", "sumMs",
+];
 
 /// What the app's charts read of a run, as figures (its lines over time are
 /// the app's and the shared page's): failures by kind and the requests sent
@@ -993,6 +998,9 @@ fn finding_json(o: &sonde_analysis::episode::Observation, cwd: Option<&Path>) ->
     let mut v = serde_json::to_value(o).unwrap_or_default();
     if let Some(m) = v.as_object_mut() {
         m.insert("operationsTotal".into(), o.episodes.len().into());
+        if let Some(needs) = &o.needs {
+            m.insert("needs".into(), needs.en().into());
+        }
         let callers = callers_json(o, cwd);
         if !callers.is_empty() {
             m.insert("callers".into(), callers.into());

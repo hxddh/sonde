@@ -23,6 +23,7 @@ schema, and every property a schema names is in an output or listed there with w
 |---|---|
 | `sonde show -f json` (and `--since`, `--all`, `--errors`, `--requests`) | [show](schemas/show.schema.json) |
 | `sonde show --by DIM -f json` | [show-by](schemas/show-by.schema.json) |
+| `sonde review --with CMD -f json` (or `--answer FILE`) | [review](schemas/review.schema.json) |
 | `sonde check -f json` | [check](schemas/check.schema.json) |
 | `sonde check --init -f json` | [check-init](schemas/check-init.schema.json) |
 | `sonde runs -f json` | [runs](schemas/runs.schema.json) |
