@@ -91,7 +91,7 @@ and are worked out once the run held again for its savings is let go.
 
 | Budget | Measured | Peak memory, held at | Time, held at |
 | --- | --- | --- | --- |
-| a million read and analysed (`show`) | 333–368 MiB, 8.4–9.1 s | 400 MiB | 45 s |
+| a million read and analysed (`show`) | 333–339 MiB, 8.4–9.1 s | 375 MiB | 45 s |
 | two runs of a million compared | 490–548 MiB, 20–21 s | 560 MiB | 120 s |
 | an outage of 300 thousand | 217–234 MiB, 3.6–3.8 s | 275 MiB | 30 s |
 | small multipart uploads, 300 thousand | 195–199 MiB, 1.9–2.0 s | 270 MiB | 30 s |

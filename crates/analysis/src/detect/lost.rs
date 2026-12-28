@@ -199,6 +199,35 @@ pub(super) fn emptied(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     found(ctx, out, "obs.emptied", &[], &ids, &keys);
 }
 
+/// A listing, and which of the run's it is by its start.
+type Look<'a> = (usize, &'a Record);
+
+/// Listings by their start, with the earliest end up to each, and from each
+/// on: whether one ended before a time, or began and ended between two, is a
+/// search.
+struct Looks<'a> {
+    all: Vec<Look<'a>>,
+    first_end: Vec<i64>,
+    later_end: Vec<i64>,
+}
+
+impl<'a> Looks<'a> {
+    fn of(all: Vec<Look<'a>>) -> Self {
+        let mut first_end: Vec<i64> = all.iter().map(|(_, l)| end_us(l)).collect();
+        let mut later_end = first_end.clone();
+        for n in 1..all.len() {
+            first_end[n] = first_end[n].min(first_end[n - 1]);
+            let m = all.len() - 1 - n;
+            later_end[m] = later_end[m].min(later_end[m + 1]);
+        }
+        Looks {
+            all,
+            first_end,
+            later_end,
+        }
+    }
+}
+
 /// Objects that came after the listing a job read by, and that a later look
 /// deleted with those it had read (`obs.sweptunread`): nothing in the run
 /// ever read them. Said where more of the same kind were read than not.
@@ -249,13 +278,54 @@ pub(super) fn swept_unread(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>
         let kind = (*b, folder_of(k), extension(k), function(&records[*i]));
         kinds.entry(kind).or_default().push((*i, (*b, *k)));
     }
+    let mut by_prefix: BTreeMap<(&str, String), Vec<Look>> = BTreeMap::new();
+    for (n, l) in looks.iter().enumerate() {
+        if let Some((b, p)) = l.bucket.as_deref().zip(query(l, "prefix")) {
+            let of = by_prefix.entry((b, p.to_string())).or_default();
+            of.push((n, *l));
+        }
+    }
+    let mut whole_of: HashMap<(&str, Vec<&str>), Looks> = HashMap::new();
     let mut lost: BTreeMap<At, [u64; 2]> = BTreeMap::new();
     for ((b, folder, ..), all) in &kinds {
         let was = |i: usize, k: &At| read.get(k).is_some_and(|t| *t <= start_us(&records[i]));
-        let after: Vec<i64> = (all.iter())
+        let mut after: Vec<i64> = (all.iter())
             .filter(|(i, k)| was(*i, k))
             .map(|(_, k)| read[k])
             .collect();
+        if after.is_empty() {
+            continue;
+        }
+        after.sort_unstable();
+        // the looks at the whole folder, answered by a search and shared
+        // with the folders beside it; those at some names of it, one by one
+        // (each delete asking each of the run's listings was a third of a
+        // million requests' time)
+        let above: Vec<&str> = (0..=folder.len())
+            .filter_map(|n| folder.get(..n))
+            .filter(|p| by_prefix.contains_key(&(*b, p.to_string())))
+            .collect();
+        let shared = whole_of
+            .entry((*b, above))
+            .or_insert_with_key(|(b, above)| {
+                let mut all: Vec<Look> = (above.iter())
+                    .flat_map(|p| by_prefix[&(*b, p.to_string())].iter().copied())
+                    .collect();
+                all.sort_unstable_by_key(|(n, _)| *n);
+                Looks::of(all)
+            });
+        let Looks {
+            all: whole,
+            first_end,
+            later_end,
+        } = &*shared;
+        let mut some: Vec<(usize, &str, &Record)> = (by_prefix)
+            .range((*b, folder.to_string())..)
+            .take_while(|((of, p), _)| of == b && p.starts_with(folder))
+            .filter(|((_, p), _)| p != folder)
+            .flat_map(|((_, p), all)| all.iter().map(|(n, l)| (*n, p.as_str(), *l)))
+            .collect();
+        some.sort_unstable_by_key(|(n, ..)| *n);
         let mut unread: Vec<(At, [u64; 2])> = Vec::new();
         for (i, k) in all {
             if read.contains_key(k) || copied.contains(&(k.0.to_string(), k.1.to_string())) {
@@ -265,20 +335,21 @@ pub(super) fn swept_unread(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>
                 continue;
             };
             let delete = start_us(&records[*i]);
-            let covers = |l: &&&Record| {
-                l.bucket.as_deref() == Some(*b)
-                    && query(l, "prefix")
-                        .is_some_and(|p| folder.starts_with(p) || k.1.starts_with(p))
-            };
             // a look before it came, what that look named read, and it
             // deleted by one after
-            let before = looks.iter().filter(covers).find(|l| end_us(l) <= *t);
-            let seen =
-                (looks.iter().filter(covers)).any(|l| start_us(l) >= *t && end_us(l) <= delete);
-            if let Some(l) = before
-                && seen
-                && after.iter().any(|r| *r >= end_us(l) && *r <= delete)
-            {
+            let some = || some.iter().filter(|(_, p, _)| k.1.starts_with(p));
+            let before = (whole.get(first_end.partition_point(|e| e > t)).copied())
+                .into_iter()
+                .chain(some().map(|(n, _, l)| (*n, *l)).find(|l| end_us(l.1) <= *t))
+                .min_by_key(|(n, _)| *n);
+            let Some(before) = before.map(|(_, l)| end_us(l)) else {
+                continue;
+            };
+            let from = whole.partition_point(|(_, l)| start_us(l) < *t);
+            let seen = later_end.get(from).is_some_and(|e| *e <= delete)
+                || some().any(|(_, _, l)| start_us(l) >= *t && end_us(l) <= delete);
+            let next = after.partition_point(|r| *r < before);
+            if seen && after.get(next).is_some_and(|r| *r <= delete) {
                 unread.push((*k, [*by, records[*i].id]));
             }
         }

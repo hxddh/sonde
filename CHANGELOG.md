@@ -35,7 +35,7 @@ What the rules cannot know, an agent may say, and the recording is asked whether
 
 - **Breaking**: a refused write that the program printed of is **`told`**, where 49.0 said `broke`: `run --trial` and `check` do not
   fail for it. And `check` fails on the new warnings until they are fixed.
-- A million requests are read in 339 MiB, from 391; the budget is 350.
+- A million requests are read in 339 MiB, from 391; the budget is 375 (400).
 - An object's history is drawn with who wrote over whom, and how long each premise had to hold with the premises: two charts fewer
   that said the same.
 - tokio 1.55.1, flate2 1.2.0, syn, proc-macro2, thiserror. Native Shell stays at 0.11.1, its newest.
@@ -65,7 +65,7 @@ What the rules cannot know, an agent may say, and the recording is asked whether
 - **用 60 个全新程序和 10 个开源项目的任务检验了准确度**（[数据](docs/accuracy.md#500s)）。
   sonde 自己找到 45 个错误中的 8 个，25 个正确程序中有 14 个没有误报，**没有**达到目标（找到三分之一、四分之三不误报）。`sonde review` 配强模型找到 38 个，25 个全部没有误报；配小模型是 31 个和 24 个。
 - 不兼容变更：写入被拒而程序有报告的，结论从「被破坏」改为**「已告知」**（`told`），`run --trial` 和 `check` 不会因此不通过。新增的警告修好之前，`check` 不通过。
-- 变更：读取一百万个请求从 391 MiB 降到 339 MiB，上限定为 350 MiB。
+- 变更：读取一百万个请求从 391 MiB 降到 339 MiB，上限从 400 MiB 降到 375 MiB。
 - 变更：对象历史并入「谁覆盖了谁」，前提要保持多久并入「前提」，少了两张重复的图。
 - 变更：升级 tokio 1.55.1、flate2 1.2.0、syn、proc-macro2、thiserror；Native Shell 0.11.1 已是最新。
 - 修复了多处不实的提示：只旁观的线程不再算另一个写入者；从随机名字开始的列目录不再算分页太小；用来确认对象有没有变的 HEAD 不再算多余；多数对象都加工过时，少数原样写出的不再算复制；空对象不再算小文件；探测用的写入和删除不再算过早删除；写入者自己删掉的不再算误删新文件。
