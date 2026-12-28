@@ -269,11 +269,29 @@ pub(super) fn pages(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) 
             lists.entry(asks).or_default().push(r);
         }
     }
+    let after: HashSet<&str> = (lists.values().flatten())
+        .filter_map(|r| query(r, "start-after"))
+        .collect();
+    // of those, the names that a listing gave (empty: no recording of names)
+    let mut given: HashSet<String> = HashSet::new();
+    if !after.is_empty() {
+        for l in ctx.records.iter() {
+            if let Some(said) = l.header(reqlog::LISTED_HEADER) {
+                given.extend(reqlog::named(said).map(|(k, ..)| k.into_owned()));
+            }
+        }
+    }
     let mut found: Vec<(Asks, usize, Vec<u64>, Vec<u64>)> = Vec::new();
     for (asks, mut rs) in lists {
         rs.sort_by_key(|r| order_of(r));
-        let (later, first): (Vec<&Record>, Vec<&Record>) =
-            rs.iter().copied().partition(|r| later_page(r));
+        // (begun after a name no answer gave: a look from there, not the
+        // page after another)
+        let (later, first): (Vec<&Record>, Vec<&Record>) = rs.iter().copied().partition(|r| {
+            later_page(r)
+                && (query(r, "continuation-token").is_some()
+                    || query(r, "start-after")
+                        .is_none_or(|k| given.is_empty() || given.contains(k)))
+        });
         // each time gone through, its pages at S3's own size
         let times = first.len().max(1);
         let each = (rs.len().div_ceil(times)) as u64;

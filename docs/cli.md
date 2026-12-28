@@ -580,6 +580,11 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.offsetlost` (50.0) | a file read before answers 416 to an offset past its end, as it is shorter now, and is not read from its start again; a warning | start from 0 when it is shorter |
 | `obs.abortedinuse` (50.0) | an upload found by `ListMultipartUploads` and aborted, whose sender's next part is refused; a warning | abort by age, or a lifecycle rule |
 | `obs.classlost` (50.0) | 2+ objects of another class than STANDARD moved by a copy that names none; a warning | name the class |
+| `obs.metaignored` (50.0) | a copy sent with `x-amz-meta-*` and no `x-amz-metadata-directive: REPLACE`: S3 keeps the source's; a warning | `MetadataDirective="REPLACE"` |
+| `obs.storedasked` (50.0) | 10+ objects asked for with HEAD by who had just stored them, 1% of the requests or cost; information | no waiter: an answered write is there |
+| `obs.mirrored` (50.0) | 2+ copies the run made, then listed and deleted unread, their sources still there; a warning | hold what a target should have to all of its sources |
+| `obs.stoppedatgap` (50.0) | reads that count up and end at the first 404, with 2+ higher numbers there and never read; a warning | list the prefix |
+| `obs.elsewhere` (50.0) | 5+ names answered 404, half or more of what the function asks for, that stand in another folder and are never read; a warning | one way to work out the folder, the same in each process |
 | `obs.movedfirst` | inputs copied away and deleted, and only then read and made into something; a warning | make it first, move what is done |
 | `obs.overlap` | ranges of one object each beginning at the byte the one before ended with, 3+ joints: that byte is read twice, and joined, the copy is longer; a warning | `bytes=0-99`, then `100-199`: a range's end is its last byte |
 | `obs.laterlook` | a write held to the ETag of a HEAD the same function sent just before, when the object had changed since it was read; a warning | the ETag of the read it was made from |

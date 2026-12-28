@@ -87,6 +87,17 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
         // asks for what they say (is it new, how large), and those that are
         // followed by one are the few it goes on with: no HEAD to drop
         let mut asked: HashMap<(&str, &str), HashSet<&str>> = HashMap::new();
+        let mut heads: HashMap<(&str, &str), usize> = HashMap::new();
+        let mut gets: HashMap<(&str, &str), usize> = HashMap::new();
+        let mut held: HashSet<(&str, &str)> = HashSet::new();
+        for (_, get) in &found {
+            if let (Some(b), Some(k)) = (get.bucket.as_deref(), get.key.as_deref()) {
+                *gets.entry((b, folder_of(k))).or_default() += 1;
+                if header(get, "if-match").is_some() {
+                    held.insert((b, folder_of(k)));
+                }
+            }
+        }
         for r in records.iter().filter(|r| r.kind == "HeadObject") {
             let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
                 continue;
@@ -94,6 +105,7 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
             let folder = (b, folder_of(k));
             if !r.is_error() && read.contains_key(&folder) {
                 asked.entry(folder).or_default().insert(k);
+                *heads.entry(folder).or_default() += 1;
             }
         }
         for (head, get) in found {
@@ -102,6 +114,11 @@ pub(super) fn scan(ctx: &Ctx) -> HeadGet {
             };
             let folder = (b, folder_of(k));
             if read[&folder].len() * 2 < asked[&folder].len() {
+                continue;
+            }
+            // (asked at each use, and read when it had changed or for a use
+            // not made yet: a check of its own)
+            if held.contains(&folder) && heads[&folder] > gets[&folder] * 3 {
                 continue;
             }
             pairs.extend([head.id, get.id]);

@@ -36,6 +36,7 @@ mod hot;
 mod kept;
 mod listed;
 mod lost;
+mod missed;
 mod moved;
 mod outcome;
 mod passed;
@@ -115,6 +116,11 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("offsetlost", lost::offset_lost),
     ("abortedinuse", lost::aborted_in_use),
     ("classlost", lost::class_lost),
+    ("metaignored", missed::meta_ignored),
+    ("storedasked", missed::stored_asked),
+    ("mirrored", missed::mirrored),
+    ("stoppedatgap", missed::stopped_at_gap),
+    ("elsewhere", missed::elsewhere),
     ("overlap", said::overlap),
     ("laterlook", said::later_look),
     ("deletednewer", said::deleted_newer),

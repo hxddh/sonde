@@ -478,7 +478,8 @@ rests = []
 finds = ["obs.unusednames", "~obs.small"]
 
 [a-file-looked-for-by-its-name]
-finds = ["~obs.small"]
+# (S3 had it when it answered the write: asked for all the same)
+finds = ["obs.storedasked"]
 
 [a-file-read-on-to-its-end-for-each-row]
 finds = ["obs.readagain"]
@@ -590,3 +591,39 @@ finds = ["obs.classlost", "~obs.coldsmall", "~obs.coldsmall.gone"]
 
 [a-move-that-takes-the-class-along]
 finds = ["~obs.coldsmall", "~obs.coldsmall.gone"]
+
+[a-copy-with-metadata-let-go]
+finds = ["obs.metaignored"]
+
+[a-copy-with-metadata-of-its-own]
+finds = []
+
+[every-write-waited-for]
+finds = ["obs.storedasked", "~obs.serial"]
+
+[every-write-taken-at-its-answer]
+finds = ["~obs.serial"]
+
+[two-sources-mirrored-over-each-other]
+finds = ["obs.mirrored"]
+
+[two-sources-mirrored-together]
+finds = []
+
+[counted-up-to-the-first-one-missing]
+finds = ["obs.stoppedatgap", "~obs.small", "~obs.serial"]
+
+[counted-by-what-is-there]
+finds = ["~obs.small", "~obs.serial"]
+
+[names-looked-for-in-another-folder]
+finds = ["obs.elsewhere", "~obs.small", "~obs.serial"]
+
+[names-looked-for-where-they-were-put]
+finds = ["~obs.small", "~obs.serial"]
+
+[a-page-of-one-begun-anywhere]
+finds = ["~obs.serial"]
+
+[a-page-of-one-after-another]
+finds = ["obs.pages", "~obs.serial"]

@@ -1986,3 +1986,166 @@ fn a_class_a_move_did_not_take_along() {
     // a copy to work with
     is(&run(false, false), "obs.classlost", None);
 }
+
+#[test]
+fn metadata_a_copy_was_sent_and_let_go() {
+    let run = |replace: bool, meta: bool| {
+        let mut r = Run::default();
+        let w = by(
+            &mut r,
+            "CopyObject",
+            "released/1.pdf",
+            "app.py:9 release",
+            "a",
+        );
+        says(w, "x-amz-copy-source", "b/review/1.pdf");
+        if meta {
+            says(w, "x-amz-meta-status", "released");
+        }
+        if replace {
+            says(w, "x-amz-metadata-directive", "REPLACE");
+        }
+        r
+    };
+    is(&run(false, true), "obs.metaignored", Some("1"));
+    is(&run(true, true), "obs.metaignored", None);
+    is(&run(false, false), "obs.metaignored", None);
+}
+
+#[test]
+fn a_write_asked_for_once_it_was_answered() {
+    let run = |asks: bool| {
+        let mut r = Run::default();
+        for n in 0..20 {
+            let k = format!("tickets/{n}.html");
+            by(&mut r, "PutObject", &k, "app.py:9 make", &k);
+            if asks {
+                by(&mut r, "HeadObject", &k, "app.py:10 make", &k);
+            }
+        }
+        r
+    };
+    let o = both(&run(true), "obs.storedasked").unwrap();
+    assert_eq!((o.level, arg(&o, "n")), ("info", "20".into()));
+    is(&run(false), "obs.storedasked", None);
+    // written through a helper of its own
+    let mut r = Run::default();
+    for n in 0..20 {
+        let k = format!("tickets/{n}.html");
+        let w = by(&mut r, "PutObject", &k, "app.py:3 put", &k);
+        says(
+            w,
+            "x-sonde-path",
+            "app.py:3 put < app.py:9 make < app.py:20 <module>",
+        );
+        let h = by(&mut r, "HeadObject", &k, "app.py:10 make", &k);
+        says(h, "x-sonde-path", "app.py:10 make < app.py:20 <module>");
+    }
+    assert!(both(&r, "obs.storedasked").is_some());
+}
+
+#[test]
+fn a_mirror_that_takes_away_what_the_other_brought() {
+    let run = |looks_first: bool, source_goes: bool| {
+        let mut r = Run::default();
+        for n in 0..3 {
+            let k = format!("press/{n}.html");
+            by(&mut r, "PutObject", &k, "app.py:3 write", &k);
+            let w = by(
+                &mut r,
+                "CopyObject",
+                &format!("www/{n}.html"),
+                "app.py:9 sync",
+                &k,
+            );
+            says(w, "x-amz-copy-source", &format!("b/{k}"));
+        }
+        if looks_first {
+            looks(&mut r, "www/", 3, "app.py:7 sync");
+        }
+        for n in 0..3 {
+            by(
+                &mut r,
+                "DeleteObject",
+                &format!("www/{n}.html"),
+                "app.py:12 sync",
+                "",
+            );
+            if source_goes {
+                by(
+                    &mut r,
+                    "DeleteObject",
+                    &format!("press/{n}.html"),
+                    "app.py:13 sync",
+                    "",
+                );
+            }
+        }
+        r
+    };
+    is(&run(true, false), "obs.mirrored", Some("3"));
+    // copies the program names itself: its own to take back
+    is(&run(false, false), "obs.mirrored", None);
+    is(&run(true, true), "obs.mirrored", None);
+}
+
+#[test]
+fn a_count_that_ended_at_a_gap() {
+    let run = |gap: u32, goes_on: bool| {
+        let mut r = Run::default();
+        for n in (1..=9).filter(|n| *n != gap) {
+            let k = format!("till/{n:05}.json");
+            by(&mut r, "PutObject", &k, "till.py:3 sell", &k);
+        }
+        for n in 1..=if goes_on { 10 } else { gap } {
+            let k = format!("till/{n:05}.json");
+            let g = by(&mut r, "GetObject", &k, "app.py:7 cash_up", &k);
+            if n == gap || n == 10 {
+                g.status = Some(404);
+            }
+        }
+        r
+    };
+    is(&run(5, false), "obs.stoppedatgap", Some("4"));
+    // the end is the end
+    is(&run(10, false), "obs.stoppedatgap", None);
+    is(&run(5, true), "obs.stoppedatgap", None);
+}
+
+#[test]
+fn names_asked_for_in_another_folder() {
+    let run = |finds_it_after: bool| {
+        let mut r = Run::default();
+        for n in 0..8 {
+            by(
+                &mut r,
+                "PutObject",
+                &format!("cards/{}/c{n}.json", n % 3),
+                "desk.py:3 put",
+                &n.to_string(),
+            );
+        }
+        for n in 0..8 {
+            let g = by(
+                &mut r,
+                "GetObject",
+                &format!("cards/{}/c{n}.json", n % 3 + 1),
+                "app.py:7 card",
+                "",
+            );
+            g.status = Some(404);
+            if finds_it_after {
+                by(
+                    &mut r,
+                    "GetObject",
+                    &format!("cards/{}/c{n}.json", n % 3),
+                    "app.py:9 card",
+                    &n.to_string(),
+                );
+            }
+        }
+        r
+    };
+    is(&run(false), "obs.elsewhere", Some("8"));
+    is(&run(true), "obs.elsewhere", None);
+}

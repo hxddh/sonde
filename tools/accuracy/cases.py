@@ -1850,5 +1850,144 @@ def a_move_that_takes_the_class_along(t):
     refile(t, True)
 
 
+def certificates(t, replaced):
+    """Drafts copied to where the released ones are, marked as such."""
+    how = {"MetadataDirective": "REPLACE"} if replaced else {}
+    for n in range(4):
+        k = f"{t}review/{n}.pdf"
+        put(k, b"%PDF" * 500, Metadata={"status": "draft"})
+        src = {"Bucket": B, "Key": k}
+        s3.copy_object(Bucket=B, Key=f"{t}released/{n}.pdf", CopySource=src, Metadata={"status": "released"}, **how)
+
+
+@case
+def a_copy_with_metadata_let_go(t):
+    certificates(t, False)
+
+
+@case
+def a_copy_with_metadata_of_its_own(t):
+    certificates(t, True)
+
+
+def tickets(t, waits):
+    for n in range(40):
+        put(f"{t}tickets/{n}.html", b"<h1>Row 1</h1>" * 6000)
+        if waits:
+            s3.get_waiter("object_exists").wait(Bucket=B, Key=f"{t}tickets/{n}.html")
+
+
+@case
+def every_write_waited_for(t):
+    tickets(t, True)
+
+
+@case
+def every_write_taken_at_its_answer(t):
+    tickets(t, False)
+
+
+def website(t, together):
+    """Two departments' pages brought into one website."""
+    names = lambda p: {  # noqa: E731
+        o["Key"].removeprefix(p) for o in s3.list_objects_v2(Bucket=B, Prefix=p).get("Contents", [])
+    }
+    of = {"press": [f"news/{n}.html" for n in range(5)], "clerk": [f"minutes/{n}.html" for n in range(3)]}
+    for who, pages in of.items():
+        for page in pages:
+            put(f"{t}{who}/{page}", b"<p>" * 900)
+    for who in of:
+        wanted = names(f"{t}{who}/")
+        for page in wanted:
+            s3.copy_object(Bucket=B, Key=f"{t}www/{page}", CopySource={"Bucket": B, "Key": f"{t}{who}/{page}"})
+        if together:
+            wanted = names(f"{t}press/") | names(f"{t}clerk/")
+        gone = names(f"{t}www/") - wanted
+        if gone:
+            s3.delete_objects(Bucket=B, Delete={"Objects": [{"Key": f"{t}www/{page}"} for page in gone]})
+
+
+@case
+def two_sources_mirrored_over_each_other(t):
+    website(t, False)
+
+
+@case
+def two_sources_mirrored_together(t):
+    website(t, True)
+
+
+def vouchers(t, until_one_is_missing):
+    for n in range(1, 20):
+        put(f"{t}vouchers/{n:05}.json", {"n": n})
+    s3.delete_object(Bucket=B, Key=f"{t}vouchers/00012.json")
+    if until_one_is_missing:
+        for n in range(1, 100):
+            try:
+                get(f"{t}vouchers/{n:05}.json")
+            except s3.exceptions.NoSuchKey:
+                break
+    else:
+        for o in s3.list_objects_v2(Bucket=B, Prefix=f"{t}vouchers/")["Contents"]:
+            get(o["Key"])
+
+
+@case
+def counted_up_to_the_first_one_missing(t):
+    vouchers(t, True)
+
+
+@case
+def counted_by_what_is_there(t):
+    vouchers(t, False)
+
+
+def cards(t, by_hash):
+    """Cards in folders by their name; who reads works the folder out anew."""
+    wrote = lambda name: sum(map(ord, name)) % 7  # noqa: E731
+    reads = (lambda name: (sum(map(ord, name)) + 3) % 7) if by_hash else wrote  # (a hash() of another process)
+    names = [f"cat-{n * 37:04}" for n in range(12)]
+    for name in names:
+        put(f"{t}cards/{wrote(name)}/{name}.json", {"name": name})
+    for name in names:
+        try:
+            get(f"{t}cards/{reads(name)}/{name}.json")
+        except s3.exceptions.NoSuchKey:
+            print("no card of", name)
+
+
+@case
+def names_looked_for_in_another_folder(t):
+    cards(t, True)
+
+
+@case
+def names_looked_for_where_they_were_put(t):
+    cards(t, False)
+
+
+def blobs(t, at_random):
+    """A few of many scans: from anywhere, or the first ones a page each."""
+    names = sorted(uuid.uuid5(uuid.NAMESPACE_URL, str(n)).hex for n in range(60))
+    for name in names:
+        put(f"{t}blobs/{name}", b"s" * 100_000)
+    after = f"{t}blobs/"
+    for n in range(20):
+        start = f"{t}blobs/{uuid.uuid5(uuid.NAMESPACE_DNS, str(n)).hex}" if at_random else after
+        found = s3.list_objects_v2(Bucket=B, Prefix=f"{t}blobs/", MaxKeys=1, StartAfter=start).get("Contents")
+        if found:
+            after = found[0]["Key"]
+
+
+@case
+def a_page_of_one_begun_anywhere(t):
+    blobs(t, True)
+
+
+@case
+def a_page_of_one_after_another(t):
+    blobs(t, False)
+
+
 if __name__ == "__main__":
     CASES[sys.argv[1]](sys.argv[2])

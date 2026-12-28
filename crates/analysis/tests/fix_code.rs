@@ -1310,6 +1310,7 @@ class S3:
         await self.asked("PUT", Key)
         self.writing.discard(Key)
         self.objects[Key] = Body
+        return {"ETag": '"e"'}
     async def copy_object(self, CopySource, Bucket, Key, **_): await self.asked("COPY", Key)
     async def delete_object(self, Bucket, Key, IfMatch=None): await self.asked("DELETE", Key)
     async def get_object_tagging(self, Bucket, Key):

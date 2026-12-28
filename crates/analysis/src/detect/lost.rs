@@ -13,7 +13,7 @@ use sonde_proxy::callers;
 // ended; an upload that another aborted under who sent it; a storage class
 // that a move did not take along. Each is said of what happened.
 
-fn found(
+pub(super) fn found(
     ctx: &Ctx,
     out: &mut Vec<Observation>,
     key: &'static str,
@@ -34,7 +34,7 @@ fn found(
     );
 }
 
-fn function(r: &Record) -> Option<String> {
+pub(super) fn function(r: &Record) -> Option<String> {
     Some(callers::path(r).first()?.rsplit_once(' ')?.1.to_string())
 }
 
@@ -43,7 +43,7 @@ fn extension(key: &str) -> Option<String> {
     Some(name.rsplit_once('.')?.1.to_ascii_lowercase())
 }
 
-fn sent<'a>(records: &'a [Record], of: &dyn Fn(&Record) -> bool) -> Vec<&'a Record> {
+pub(super) fn sent<'a>(records: &'a [Record], of: &dyn Fn(&Record) -> bool) -> Vec<&'a Record> {
     let mut all: Vec<&Record> = records.iter().filter(|r| of(r)).collect();
     all.sort_unstable_by_key(|r| (start_us(r), r.id));
     all

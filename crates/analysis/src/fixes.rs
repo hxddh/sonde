@@ -16,6 +16,7 @@ pub(crate) mod asyncio;
 mod consequence;
 mod kept;
 mod lost;
+mod missed;
 mod outcome;
 mod passed;
 mod said;
@@ -737,6 +738,9 @@ let part = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")
         }
         "obs.partlost" | "obs.emptied" | "obs.sweptunread" | "obs.offsetlost" | "obs.abortedinuse" | "obs.classlost" => {
             lost::for_key(key)
+        }
+        "obs.metaignored" | "obs.storedasked" | "obs.mirrored" | "obs.stoppedatgap" | "obs.elsewhere" => {
+            missed::for_key(key)
         }
         "obs.neverread" | "obs.unusednames" | "obs.readagain" => outcome::for_key(key),
         "obs.overlap" | "obs.laterlook" | "obs.deletednewer" | "obs.untyped" | "obs.cachedlong" | "obs.tagged" => said::for_key(key),
@@ -2889,6 +2893,11 @@ fn kind_name(key: &str) -> &'static str {
         "obs.offsetlost" => "a new file read from the old one's end",
         "obs.abortedinuse" => "an upload aborted while it was sent",
         "obs.classlost" => "a storage class lost by a copy",
+        "obs.metaignored" => "metadata a copy was sent, ignored",
+        "obs.storedasked" => "a HEAD after each write",
+        "obs.mirrored" => "a mirror's files removed by the next",
+        "obs.stoppedatgap" => "a count ended at a gap",
+        "obs.elsewhere" => "names asked for in another folder",
         "obs.readagain" => "the same bytes downloaded again and again",
         "obs.unusednames" => "a folder listed for a few of its names",
         "obs.movedfirst" => "inputs moved away before their output",

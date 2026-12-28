@@ -12,6 +12,14 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     let paired = &ctx.headget().paired;
     let writes = ctx.writes();
     let place = |i: &u32| ctx.place(i);
+    // (a key read under If-Match is one whose HEADs ask whether it changed)
+    let held: HashSet<_> = (0..records.len() as u32)
+        .filter(|i| {
+            let r = &records[*i as usize];
+            r.method == "GET" && r.key.is_some() && header(r, "if-match").is_some()
+        })
+        .map(|i| place(&i))
+        .collect();
     // the same key read again and again, and the same each time: what a
     // cache would answer as the store did (counted by the records' own
     // names: only a hot key's is written out)
@@ -26,6 +34,7 @@ pub(super) fn hot(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
                 // asked whether it changed and told no (304): what a cache
                 // that checks sends, not a read a cache would save
                 && r.status != Some(304)
+                && !(r.method == "HEAD" && !held.is_empty() && held.contains(&place(i)))
                 && !claims.table.contains(&r.id)
         })
         .collect();
