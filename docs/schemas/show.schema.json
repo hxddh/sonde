@@ -197,7 +197,7 @@
     },
     "review": {
       "$ref": "#/$defs/review",
-      "description": "The run's last review (`sonde review`, 50.0). Absent when it had none."
+      "description": "The run's last review (`sonde review`, 50.0; a shared page holds it too, 51.0). Absent when it had none."
     }
   },
   "required": [
@@ -5710,7 +5710,8 @@
           "description": "When, RFC 3339."
         },
         "proven": {
-          "type": "integer"
+          "type": "integer",
+          "description": "Claims that stand so, as `evidence` and `unproven` are."
         },
         "evidence": {
           "type": "integer"
@@ -5729,7 +5730,7 @@
                   "evidence",
                   "unproven"
                 ],
-                "description": "`proven`: a trial broke the data it speaks of, or the recording shows a write lost. `evidence`: every fact it rests on holds in the recording. `unproven`: neither; `check` never fails for one, nor for the others."
+                "description": "`proven`: a trial broke the data it speaks of, or the recording shows a write lost. `evidence`: the facts it rests on hold in the recording (all, or all but one of four or more). `unproven`: neither; `check` never fails for one, nor for the others."
               },
               "title": {
                 "type": "string",
@@ -5759,29 +5760,7 @@
                 "type": "array",
                 "description": "What it rests on, each held to the recording.",
                 "items": {
-                  "type": "object",
-                  "properties": {
-                    "is": {
-                      "type": "string",
-                      "description": "The fact's name, as the agent wrote it."
-                    },
-                    "holds": {
-                      "type": "boolean"
-                    },
-                    "text": {
-                      "type": "string",
-                      "description": "Display text, not stable."
-                    },
-                    "untold": {
-                      "type": "boolean",
-                      "description": "Present (true) where the recording does not hold what would tell, so it counts neither for the claim nor against it."
-                    }
-                  },
-                  "required": [
-                    "is",
-                    "holds",
-                    "text"
-                  ]
+                  "$ref": "#/$defs/reviewFact"
                 }
               },
               "because": {
@@ -5791,6 +5770,10 @@
               "trial": {
                 "type": "string",
                 "description": "The trial that would settle it, not run yet. Absent when none would, or it was."
+              },
+              "shown": {
+                "type": "boolean",
+                "description": "A fact of it that holds is itself data gone wrong (51.0). `false`: its facts are so, and that harm comes of them is the agent's word."
               }
             },
             "required": [
@@ -5798,9 +5781,17 @@
               "title",
               "requests",
               "places",
-              "facts"
+              "facts",
+              "shown"
             ]
           }
+        },
+        "again": {
+          "type": "boolean",
+          "description": "Present (true) when it was asked once more: a fact of a claim did not hold, or its answer could not be read (51.0)."
+        },
+        "since": {
+          "$ref": "#/$defs/reviewSince"
         }
       },
       "required": [
@@ -5808,6 +5799,130 @@
         "proven",
         "evidence",
         "unproven",
+        "claims"
+      ]
+    },
+    "reviewFact": {
+      "type": "object",
+      "properties": {
+        "is": {
+          "type": "string",
+          "description": "The fact's name, as the agent wrote it."
+        },
+        "holds": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        },
+        "untold": {
+          "type": "boolean",
+          "description": "Present (true) where the recording does not hold what would tell, so it counts neither for the claim nor against it."
+        }
+      },
+      "required": [
+        "is",
+        "holds",
+        "text"
+      ]
+    },
+    "reviewSince": {
+      "type": "object",
+      "description": "What became of an earlier run's claims (`review --since RUN`, 51.0). Absent when none was named.",
+      "properties": {
+        "run": {
+          "type": "string",
+          "description": "The earlier run's file name."
+        },
+        "gone": {
+          "type": "integer"
+        },
+        "still": {
+          "type": "integer"
+        },
+        "unknown": {
+          "type": "integer"
+        },
+        "claims": {
+          "type": "array",
+          "description": "The earlier run's claims, those `unproven` left out.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "now": {
+                "enum": [
+                  "gone",
+                  "still",
+                  "unknown"
+                ],
+                "description": "`gone`: the trial it named passed, this run no longer does what it rests on, or an agent says so and its facts hold. `still`: a trial broke it, this run shows it too, or an agent says so and its facts hold. `unknown`: neither the recording nor an answer whose facts hold tells."
+              },
+              "by": {
+                "enum": [
+                  "trial",
+                  "recording",
+                  "agent"
+                ],
+                "description": "What told. Absent when `unknown`."
+              },
+              "title": {
+                "type": "string",
+                "description": "The claim, as it stood in the earlier run."
+              },
+              "standing": {
+                "enum": [
+                  "proven",
+                  "evidence",
+                  "unproven"
+                ],
+                "description": "How it stood there."
+              },
+              "because": {
+                "type": "string",
+                "description": "Display text, not stable. Absent when there is nothing to add."
+              },
+              "why": {
+                "type": "string",
+                "description": "The agent's words of it now. Absent when it said none."
+              },
+              "facts": {
+                "type": "array",
+                "description": "What it is told by, held to this run. Absent when there are none.",
+                "items": {
+                  "$ref": "#/$defs/reviewFact"
+                }
+              },
+              "requests": {
+                "type": "array",
+                "description": "This run's requests it is told by.",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "places": {
+                "type": "array",
+                "description": "The lines that sent them.",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "now",
+              "title",
+              "standing",
+              "requests",
+              "places"
+            ]
+          }
+        }
+      },
+      "required": [
+        "run",
+        "gone",
+        "still",
+        "unknown",
         "claims"
       ]
     }

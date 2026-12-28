@@ -73,6 +73,8 @@ FAMILIES = {
     "lineage.": "stands used lost",
     "evidence.": "read wrote deleted failed listed looked",
     "review.": "proven evidence unproven",
+    "review.now.": "gone still unknown",
+    "review.failed.": "start ended late unread",
     "came.": "missed unlooked asked left",
     "took.": "used left again",
     "windows.": "broken open held",

@@ -3311,6 +3311,129 @@ async fn a_project_says_what_of_its_data_is_right() {
 /// and with `--prove` the trial it names run. Nothing is kept of an answer
 /// that is none, and with nobody to answer the case is only printed.
 #[tokio::test]
+async fn what_a_program_prints_is_kept_in_its_run_without_its_secrets_and_given_to_an_agent() {
+    let b = Bench::new().await;
+    let sh = |text: &str| match cfg!(windows) {
+        true => vec!["cmd".to_string(), "/c".into(), text.into()],
+        false => vec!["sh".to_string(), "-c".into(), text.into()],
+    };
+    // (a request, so that there is a run: without one nothing is kept)
+    let prints = async |args: &[&str], text: &str| {
+        let mut c = b.sonde(Some("data-marks"));
+        c.env("SAID", "x").args(["run", "--force"]).args(args);
+        let me = the_program_command().join(" ");
+        let all = format!("{text} && {me} E2E_KEY=out-{{trial}}");
+        out(c.arg("--").args(sh(&all)).output().await.unwrap())
+    };
+    let secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+    let text = format!("echo rows 12&& echo aws_secret_access_key={secret}&& echo oops 1>&2");
+    let o = prints(&["-o", "p.sonde"], &text).await;
+    assert_eq!(o.code, Some(0), "{}", o.stderr);
+    // the program's own output is as it was: what is masked is what is kept
+    assert!(o.stdout.contains("rows 12"), "{}", o.stdout);
+    assert!(o.stdout.contains(secret), "{}", o.stdout);
+    assert!(o.stderr.contains("oops"), "{}", o.stderr);
+    let run = sonde_analysis::run::RunFile::open(&b.path("p.sonde")).unwrap();
+    let kept: Vec<&str> = run.logs.iter().map(|l| l.text.as_str()).collect();
+    assert!(kept.iter().any(|l| l.contains("rows 12")), "{kept:?}");
+    assert!(kept.iter().any(|l| l.contains("oops")), "{kept:?}");
+    assert!(!kept.iter().any(|l| l.contains("wJalr")), "{kept:?}");
+    let case = b.run(None, &["review", "p.sonde"]).await;
+    assert!(case.stdout.contains("rows 12"), "{}", case.stdout);
+    assert!(!case.stdout.contains("wJalr"), "{}", case.stdout);
+    assert!(case.stderr.contains("of output"), "{}", case.stderr);
+
+    // none of it, when it is not to be kept: by the option, and by the project
+    let none = |file: &str| {
+        let run = sonde_analysis::run::RunFile::open(&b.path(file)).unwrap();
+        assert!(!run.records.is_empty());
+        run.logs.is_empty()
+    };
+    let o = prints(&["-o", "n.sonde", "--no-output"], "echo rows 12").await;
+    assert!(o.stdout.contains("rows 12"), "{}", o.stdout);
+    assert!(none("n.sonde"));
+    std::fs::write(b.path("sonde.toml"), "[record]\noutput = false\n").unwrap();
+    prints(&["-o", "c.sonde"], "echo rows 12").await;
+    assert!(none("c.sonde"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_follows_its_claims_to_the_program_as_changed_and_waits_only_so_long() {
+    let b = Bench::new().await;
+    // (in a folder of its own: what is done already is not done again)
+    for (file, key) in [("r.sonde", "etl-{trial}"), ("later.sonde", "etl2-{trial}")] {
+        let o = run_keyed(&b, "data-marks", key, &["run", "-o", file]).await;
+        assert_eq!(o.code, Some(0), "{}", o.stderr);
+    }
+    let run = sonde_analysis::run::RunFile::open(&b.path("r.sonde")).unwrap();
+    let put = run
+        .records
+        .iter()
+        .find(|r| r.kind == "PutObject")
+        .unwrap()
+        .id;
+    let later = sonde_analysis::run::RunFile::open(&b.path("later.sonde")).unwrap();
+    let put_later = later
+        .records
+        .iter()
+        .find(|r| r.kind == "PutObject")
+        .unwrap()
+        .id;
+    let fact = serde_json::json!({"is": "unconditional", "write": put});
+    let now = serde_json::json!({"is": "unconditional", "write": put_later});
+    let claim = serde_json::json!({"title": "It\n writes over what is there", "requests": [put], "facts": [fact]});
+    let write = |v: serde_json::Value| std::fs::write(b.path("a.json"), v.to_string()).unwrap();
+    // nothing was said of it yet
+    let since = ["review", "later.sonde", "--since", "r.sonde", "-f", "json"];
+    assert_ne!(b.run(None, &since).await.code, Some(0));
+    write(serde_json::json!({"claims": [claim]}));
+    let o = b
+        .run(None, &["review", "r.sonde", "--answer", "a.json"])
+        .await;
+    assert_eq!(o.code, Some(0), "{}", o.stderr);
+    assert!(o.stdout.contains("It writes over"), "{}", o.stdout);
+    let followed = async |args: &[&str]| {
+        let o = b.run(None, &[&since[..], args].concat()).await;
+        assert_eq!(o.code, Some(0), "{}", o.stderr);
+        let v: serde_json::Value = serde_json::from_str(&o.stdout).unwrap();
+        v["review"]["since"]["claims"][0].clone()
+    };
+    // no recording tells whether a write should have had a condition; an agent does, held to its facts
+    assert_eq!(followed(&[]).await["now"], "unknown");
+    write(
+        serde_json::json!({"claims": [], "before": [{"claim": 1, "now": "still", "facts": [now]}]}),
+    );
+    let still = followed(&["--answer", "a.json"]).await;
+    assert_eq!(
+        (&still["now"], &still["by"]),
+        (&"still".into(), &"agent".into())
+    );
+    write(
+        serde_json::json!({"claims": [], "before": [{"claim": 1, "now": "gone",
+        "facts": [{"is": "failed", "request": put_later}]}]}),
+    );
+    assert_eq!(followed(&["--answer", "a.json"]).await["now"], "unknown");
+
+    // the code of a run from elsewhere, in a folder the user names
+    std::fs::create_dir(b.path("src")).unwrap();
+    let not = b
+        .run(None, &["review", "r.sonde", "--code", "nowhere"])
+        .await;
+    assert_ne!(not.code, Some(0));
+    let both = ["review", "r.sonde", "--code", "src", "--redact"];
+    assert_eq!(b.run(None, &both).await.code, Some(64));
+    let slow = match cfg!(windows) {
+        true => "ping -n 30 127.0.0.1",
+        false => "sleep 30",
+    };
+    let began = std::time::Instant::now();
+    let late = ["review", "r.sonde", "--with", slow, "--timeout", "1"];
+    let o = b.run(None, &late).await;
+    assert_ne!(o.code, Some(0));
+    assert!(began.elapsed().as_secs() < 20, "{}", o.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_claim_is_held_to_the_run_and_proven_by_the_trial_it_names() {
     let b = Bench::new().await;
     let args = ["run", "-o", "r.sonde"];

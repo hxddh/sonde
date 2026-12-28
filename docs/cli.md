@@ -51,7 +51,7 @@ another's says so and leaves its `[check]` out; one given with `--config` applie
 
 ### sonde run
 
-`sonde run [-e E | --demo] [--policy P] [--tls] [--no-callers] [--name N] [--verdict] [--since RUN] [-o FILE [--force]] -- CMD…`
+`sonde run [-e E | --demo] [--policy P] [--tls] [--no-callers] [--no-output] [--name N] [--verdict] [--since RUN] [-o FILE [--force]] -- CMD…`
 runs `CMD` against a local endpoint that re-signs and records its S3 requests ([recording](recording.md)).
 
 | Option | |
@@ -65,6 +65,7 @@ runs `CMD` against a local endpoint that re-signs and records its S3 requests ([
 | `--policy allow\|no-delete\|read-only` | What the program may do ([which applies](recording.md#what-a-recorded-program-may-do)). |
 | `--tls` | Also serve TLS, with a certificate the program is told to trust (`[record] tls`). |
 | `--no-callers` | Do not name the [code line](recording.md#which-code-sent-a-request) that sent each request. |
+| `--no-output` | Do not keep what the program [prints](recording.md#what-the-program-prints) in the run (`[record] output`). |
 | `--name N` | The [program](#common)'s name. |
 | `--live` | Say as it runs what it is at: its requests, how many a second, the last one, the line it is at. Without it, only that nothing has happened for 10 s, and [where it is stuck](#what-the-program-was-doing). |
 | `--latency MS` | With `-e demo`: the demo store answers each request after MS (S3 in its own region: about 25), so the run's times are ones a store gives. |
@@ -319,34 +320,47 @@ operation. `--errors`: the failed `operations` (the summary stays the run's). `-
 
 ### sonde review
 
-`sonde review [RUN] [--with COMMAND | --answer FILE] [--redact] [--prove] [-f json]` (50.0) has an agent look for mistakes the rules
-cannot know, and holds what it says to the recording. sonde has no model and no key of its own, and sends nothing over the
-network: the case goes to the standard input of the command you name, or is printed.
+`sonde review [RUN] [--with COMMAND | --answer FILE] [--since RUN] [--code FOLDER] [--redact] [--prove] [-f json]` (50.0) has an
+agent look for mistakes the rules cannot know, and holds what it says to the recording. sonde has no model and no key of its own, and
+sends nothing over the network: the case goes to the standard input of the command you name, or is printed.
 
 ```sh
 sonde review run.sonde --with "claude -p"        # any command that reads a prompt on stdin and prints its answer
 sonde review run.sonde > case.txt                # or carry it yourself:
 sonde review run.sonde --answer answer.json      # `-` reads standard input
 sonde review run.sonde --with "claude -p" --prove   # and run the trials the claims name
+sonde review new.sonde --since run.sonde --with "claude -p"   # the program changed and run again: which claims are gone
 ```
 
 **The case** is a text: how to answer, the run's requests by number (all of a small run; of a large one, the first and last of each
-kind at each line), the program's code where it sent them, the end of its output, what the rules found and the trials' verdicts.
-Values that read as keys or passwords are masked. `--redact` also turns names into tokens and leaves out code and output.
+kind at each line), the program's code where it sent them, the end of [its output](recording.md#what-the-program-prints), what the
+rules found and the trials' verdicts. Before it goes, a line on stderr says what it holds, what it lacks (no code, no output), and
+how many values that read as [secrets](security.md#secrets) were masked. A run recorded elsewhere names code that is not here:
+`--code FOLDER` says where it is. `--redact` turns names into tokens and leaves out code and output.
 
 **An answer** is JSON: claims, each with its requests and facts about them (`lost-write`, `stale`, `unlisted`, `many`, `code`, …;
-the case lists them). sonde checks each fact against the recording, and each claim stands as:
+the case lists them). sonde checks each fact against the recording. Where some do not hold, or the answer cannot be read, the
+command is asked once more, told which (51.0). An agent that has not answered in `--timeout SECONDS` (600) is ended. Each claim
+stands as:
 
 | Standing | When |
 |---|---|
 | **proven** | a trial broke the data it speaks of, or the run itself shows a write lost |
-| **evidence** | every fact it rests on holds. What the recording cannot tell (`?`) counts neither way |
-| **unproven** | a fact does not hold, there is none about a request, or the trial that would show it survived |
+| **evidence** | the facts it rests on hold: all, or all but one of four or more, that one shown (51.0). What the recording cannot tell (`?`) counts neither way |
+| **unproven** | its facts do not hold, there is none about a request, or the trial that would show it survived |
 
-*Evidence* is not proof: the facts are true, and what the agent concludes is its own. `--prove` runs the program again under the trial
-each claim names (`crash`, `two-copies`, `denied`), as `run --trial` does, with its [conditions](trials.md#its-data-after-a-crash-and-of-two-at-once).
-`check` never fails for a review. The last one is kept with the run: `show` prints it, and the app lists its claims, each with a picture
-of its requests. How often it is right: [accuracy](accuracy.md). JSON: [review](schemas/review.schema.json).
+*Evidence* is not proof: the facts are true, and unless one of them is itself data gone wrong, that harm comes of them is the agent's
+word (it says so; JSON `shown: false`). `--prove` runs the program again under the trial each claim names (`crash`, `two-copies`,
+`denied`), as `run --trial` does, with its [conditions](trials.md#its-data-after-a-crash-and-of-two-at-once).
+
+**After the fix**, run the program again and give the earlier run as `--since`: each claim that stood is **gone**, **still** there or
+**unknown**. A trial it named tells first, then this run, where it shows data gone wrong as before; the rest an agent is asked, and
+only an answer whose facts hold in this run counts. Without `--with` or `--answer`, what the recording and its trials tell.
+
+`check` never fails for a review. The last one is kept with the run: `show` prints it, and a [shared page](#sonde-share) holds it. In
+the app, **Ask an agent…** on a run does the same: it finds the agents installed, shows the case before it is sent, and draws each
+claim's requests, before and after the fix. How often it is right: [accuracy](accuracy.md#with-an-agent-sonde-review). JSON:
+[review](schemas/review.schema.json).
 
 ### sonde check
 
@@ -454,8 +468,9 @@ the program. A browser opens a page of up to about 180 MB of the run unpacked: s
 
 - Two runs: it opens on what changed, as the app's Compare. BEFORE is as `check --baseline` takes it: a run,
   `auto` (the program's baseline) or an https URL.
+- What an agent said of the run ([review](#sonde-review)) is on the page (51.0).
 - `--redact`: bucket and key names become tokens; only the headers analysis reads are kept; bodies, URLs, request
-  ids, output, arguments and the compared run's file name go ([what stays](security.md#shared-runs)).
+  ids, output, arguments, the review and the compared run's file name go ([what stays](security.md#shared-runs)).
 
 ## Buckets
 

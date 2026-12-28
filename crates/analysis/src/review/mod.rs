@@ -5,7 +5,7 @@
 //! fact is one sonde can tell true or false from the recording ([`Fact`]).
 //! Nothing here sends anything anywhere, and nothing an agent says is taken
 //! at its word: a claim is `proven` by a trial that broke the same data or a
-//! write seen lost, `evidence` when every fact it rests on holds, and
+//! write seen lost, `evidence` when the facts it rests on hold, and
 //! `unproven` otherwise. An answer whose facts do not hold is asked about
 //! once more ([`again`]); a claim is followed to a later run of the changed
 //! program in [`after`].
@@ -42,6 +42,8 @@ const CODE: usize = 200_000;
 const AROUND: usize = 60;
 /// The lines of the program's output, the last.
 const OUTPUT: usize = 60;
+/// The facts that hold a claim up beside one that does not hold.
+const OTHERS: usize = 3;
 /// The claims read of an answer.
 const CLAIMS: usize = 40;
 
@@ -51,7 +53,8 @@ const CLAIMS: usize = 40;
 pub enum Standing {
     /// A trial broke the data it speaks of, or a write is seen lost.
     Proven,
-    /// Everything it rests on holds in the recording.
+    /// What it rests on holds in the recording: all of it, or all but one
+    /// of many.
     Evidence,
     /// It names nothing that can be held to the recording, or the recording
     /// says otherwise.
@@ -831,11 +834,9 @@ impl Judged {
     /// Whether the agent is worth asking about it again: it does not stand
     /// for what its facts are, not for what a trial showed.
     fn wants_again(&self) -> bool {
-        self.standing == Standing::Unproven
-            && !self
-                .because
-                .iter()
-                .any(|b| b.key == "review.because.survived")
+        let because = |key: &str| self.because.iter().any(|b| b.key == key);
+        because("review.because.others")
+            || self.standing == Standing::Unproven && !because("review.because.survived")
     }
 }
 
@@ -846,8 +847,34 @@ pub fn mended(first: Vec<Claim>, held: &Review, second: Vec<Claim>) -> Vec<Claim
     let mut out: Vec<Claim> = (first.into_iter())
         .filter(|c| !asked.iter().any(|a| a.title == plain(&c.title)))
         .collect();
-    out.extend(second.into_iter().take(asked.len()));
+    // (an agent may give them all again, those that stood too)
+    let kept: Vec<String> = out.iter().map(|c| plain(&c.title)).collect();
+    let new = second
+        .into_iter()
+        .filter(|c| !kept.contains(&plain(&c.title)));
+    out.extend(new.take(asked.len()));
     out
+}
+
+/// Why an agent is asked once more.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Again {
+    /// Its answer could not be read.
+    Unread(String),
+    /// So many of its claims rest on facts that do not hold.
+    Facts(usize),
+}
+
+impl std::fmt::Display for Again {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Again::Unread(why) => write!(f, "asking again: the answer could not be read: {why}"),
+            Again::Facts(1) => f.write_str("asking again: 1 claim rests on facts that do not hold"),
+            Again::Facts(n) => {
+                write!(f, "asking again: {n} claims rest on facts that do not hold")
+            }
+        }
+    }
 }
 
 /// How a case is put to whoever judges it: the whole of what is asked and
@@ -857,16 +884,14 @@ pub fn put<E>(
     case: &str,
     judge: impl Fn(Vec<Claim>) -> Review,
     mut ask: impl FnMut(&str) -> Result<String, E>,
-    mut say: impl FnMut(&str),
+    mut say: impl FnMut(Again),
 ) -> Result<Result<(Review, Answer), String>, E> {
     let mut text = ask(case)?;
     let mut twice = false;
     let first = match claims(&text) {
         Ok(a) => a,
         Err(why) => {
-            say(&format!(
-                "asking again: the answer could not be read: {why}"
-            ));
+            say(Again::Unread(why.clone()));
             twice = true;
             text = match again(case, &text, Err(&why)) {
                 Some(q) => ask(&q)?,
@@ -884,10 +909,7 @@ pub fn put<E>(
     // (once at most: an agent that says the same twice says it a third time)
     if !twice && let Some(q) = again(case, &text, Ok(&held)) {
         let n = held.claims.iter().filter(|c| c.wants_again()).count();
-        say(&format!(
-            "asking again: {n} claim{} on facts that do not hold",
-            if n == 1 { " rests" } else { "s rest" }
-        ));
+        say(Again::Facts(n));
         // (a second answer that cannot be had or read takes nothing back)
         if let Ok(Ok(second)) = ask(&q).map(|t| claims(&t)) {
             answer.claims = mended(answer.claims, &held, second.claims);
@@ -1408,7 +1430,13 @@ fn one(told: &Told, trials: &[Trial], c: Claim) -> Judged {
     // for it: then a fact about its requests has to hold)
     let untold = facts.iter().any(|f| f.untold);
     let none = facts.is_empty() || untold && !facts.iter().any(|f| f.holds && f.is != "code");
-    if failed > 0 {
+    // (one slip beside three that hold, one of them about a request, is no
+    // word against what those say: shown for what it is, and asked about)
+    let hold = facts.iter().filter(|f| f.holds).count();
+    if failed == 1 && hold >= OTHERS && facts.iter().any(|f| f.holds && f.is != "code") {
+        let args = [("m", facts.len().to_string())];
+        because.push(said("review.because.others", &args));
+    } else if failed > 0 {
         standing = Standing::Unproven;
         because.push(said(
             "review.because.false",
@@ -1633,6 +1661,33 @@ mod tests {
         ];
         let answer = r#"{"claims":[{"title":"t","facts":[{"is":"lost-write","read":1,"lost":2,"write":3}]}]}"#;
         assert_eq!(held(&run(all), answer).standing, Standing::Proven);
+    }
+
+    #[test]
+    fn one_slip_beside_three_facts_that_hold_is_shown_and_is_no_word_against_them() {
+        let run = run(vec![
+            asked(1, "GetObject", "k", "\"1\""),
+            asked(2, "PutObject", "k", "\"2\""),
+        ]);
+        let after = r#"{"is":"after","first":1,"then":2}"#;
+        let same = r#"{"is":"same-object","first":1,"then":2}"#;
+        let bare = r#"{"is":"unconditional","write":2}"#;
+        let slip = r#"{"is":"failed","request":1}"#;
+        let of = |facts: &[&str]| {
+            let answer = format!(
+                r#"{{"claims":[{{"title":"t","facts":[{}]}}]}}"#,
+                facts.join(",")
+            );
+            let r = judge(&run, None, &[], claims(&answer).unwrap().claims, None);
+            (r.claims[0].standing, r.claims[0].wants_again())
+        };
+        assert_eq!(of(&[after, same, bare]), (Standing::Evidence, false));
+        assert_eq!(of(&[after, same, bare, slip]), (Standing::Evidence, true));
+        assert_eq!(of(&[after, bare, slip]), (Standing::Unproven, true));
+        assert_eq!(
+            of(&[after, same, bare, slip, slip]),
+            (Standing::Unproven, true)
+        );
     }
 
     #[test]

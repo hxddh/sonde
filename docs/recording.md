@@ -17,11 +17,16 @@ The endpoint is `-e <id>`, `--url <url>`, or the only one configured; credential
 behind its `⋯`), Return. It runs through your shell in a pseudo-terminal (ConPTY on Windows). Its run is the newest
 in the list, on its Output tab, its terminal beside its operations. Stop ends it; a notification says how.
 
-- Output is kept in the run as printed, with arrival times (`{"log": …}`): escape codes removed, `\r`-redrawn lines at
-  their last state. Do not print secrets. Choosing an operation highlights its lines, and back.
+- Choosing an operation highlights the lines printed about then, and back.
 - With a folder chosen and the field empty, the bar proposes what the folder runs: a Makefile's targets,
   `package.json`'s scripts, `pyproject.toml`'s entry points, Python programs (`spark-submit` for a Spark job),
   `go run .`, `cargo run`.
+
+## What the program prints
+
+Kept in the run with its arrival times (`{"log": …}`), by `sonde run` too since 51.0: escape codes removed, `\r`-redrawn lines at
+their last state, [what reads as a secret](security.md#secrets) masked. `--no-output`, or `[record] output = false`, keeps none.
+The program's own output is untouched: a terminal stays a terminal, a pipe a pipe.
 
 ## What the program is given
 

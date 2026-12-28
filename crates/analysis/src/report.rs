@@ -790,11 +790,17 @@ mod tests {
             serde_json::to_string(&crate::share::run_json(&s, &RequestPrices::default())).unwrap();
         let mut page = Vec::new();
         // (a build without the viewer refuses the page: the document is what it holds)
-        let page =
-            match crate::share::write_page(&s, None, &RequestPrices::default(), None, &mut page) {
-                Ok(()) => String::from_utf8_lossy(&page).into_owned(),
-                Err(_) => String::new(),
-            };
+        let page = match crate::share::write_page(
+            &s,
+            None,
+            &RequestPrices::default(),
+            None,
+            None,
+            &mut page,
+        ) {
+            Ok(()) => String::from_utf8_lossy(&page).into_owned(),
+            Err(_) => String::new(),
+        };
         for id in ids {
             assert!(!doc.contains(id), "{id} leaked");
             assert!(!page.contains(id), "{id} leaked into the page");

@@ -203,7 +203,18 @@ pub async fn run(s: &Arc<Sonde>, a: &ShareArgs) -> anyhow::Result<i32> {
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(std::path::Path::new("."));
     let mut part = page_file(&out, parent)?;
-    sonde_analysis::share::write_page(&run, full, &prices, compare.as_ref(), part.as_file_mut())?;
+    // (an agent's words name what they are of: none beside tokens)
+    let review = (!a.redact)
+        .then(|| sonde_analysis::review::load(&file))
+        .flatten();
+    sonde_analysis::share::write_page(
+        &run,
+        full,
+        &prices,
+        compare.as_ref(),
+        review.as_ref(),
+        part.as_file_mut(),
+    )?;
     part.persist(&out).map_err(|e| e.error)?;
     eprintln!(
         "Wrote {} — one file: open it in a browser, or send it as you would the run",

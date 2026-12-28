@@ -14,6 +14,7 @@ import type { EpisodeRow, LogLine, Profile, RecordSummary, RequestRecord, RunCha
 import { RunChangeView } from "../app/src/ui/runchange";
 import { BREAK, Button, Muted, PanelHeader, Segmented, SPLIT_HANDLE, Strong, PANE, SidePanel, SIZES } from "../app/src/ui/kit";
 import { RestsOn, RunShape, SHAPE_STRIP, TICK_ROOM } from "../app/src/ui/plots";
+import { ReviewLine } from "../app/src/ui/review";
 import { RecordView } from "../app/src/ui/record";
 import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, linesOf, OperationsTable, OperationView, OutputTable, RunHeader } from "../app/src/ui/runview";
 import { callerWords, latencyWords, statusWords, TimePane } from "../app/src/ui/profile";
@@ -236,6 +237,7 @@ export function RunViewer(props: { data: SharedRun }) {
         {strip()}
         {findings()}
         <If when={!!d.profile && box().h >= BREAK.short}>
+          <ReviewLine review={d.review} />
           <RestsOn why={d.why} onPress={() => showSignal("premises")} />
         </If>
         {operations()}

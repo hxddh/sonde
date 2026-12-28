@@ -238,6 +238,13 @@ Within a major:
   - `findings[].seen` and `needs` say whether a fault happened in the run or needs something more to; `why.lineage`,
     `show --by lineage`, `sonde review` and `show`'s `review` are new. What a review claims is an agent's, and only its
     standing and facts are held to the recording: the words of a claim are display text.
+- **51.0**:
+  - A run made by `sonde run` keeps what the program printed, its [secrets](security.md#secrets) masked: a larger file, and more in it
+    to look at before it is given on. `--no-output`, or `[record] output = false`, keeps none, as 50.0 did.
+  - A page made by `share` holds the program's output and what an agent said of the run (`--redact` leaves out both).
+  - `review`: `claims[].shown`, `again` and `since` are new. An agent is asked once more where a fact of its answer does not hold.
+  - Findings: `obs.small`, `obs.rmw`, `obs.deletedinuse`, `obs.sweptunread`, `obs.serial` and `obs.ranges` are said of fewer runs.
+    A budget of findings that counts them passes as before.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

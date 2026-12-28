@@ -551,4 +551,65 @@ mod tests {
             assert_eq!(s.count, 2);
         }
     }
+
+    /// Masked twice is masked once, and no line is lost, whatever pieces of
+    /// code and output stand beside each other (the fuzzer's, in small).
+    #[test]
+    fn what_is_masked_stays_as_it_is_whatever_stands_beside_it() {
+        const OF: &[&str] = &[
+            "password",
+            "token",
+            "secret_key",
+            "=",
+            ": ",
+            "\"",
+            "'",
+            " ",
+            "\n",
+            "\\n",
+            ",",
+            "}",
+            "(",
+            "https://",
+            "u:p@h/",
+            "?X-Amz-Signature=",
+            "&sig=",
+            "Bearer ",
+            "Authorization",
+            "ghp_",
+            "AKIA",
+            "eyJ",
+            ".",
+            "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5zA7b",
+            "hunter2",
+            "é",
+            "«hidden»",
+            "«",
+            "»",
+            "-----BEGIN PRIVATE KEY-----",
+            "-----END PRIVATE KEY-----",
+            "MIIEow",
+            "os.environ[",
+            "None",
+            "--",
+            "\r",
+        ];
+        let mut x = 7_u64;
+        for _ in 0..40_000 {
+            let mut text = String::new();
+            for _ in 0..12 {
+                x = x
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                text.push_str(OF[(x >> 33) as usize % OF.len()]);
+            }
+            let (once, _) = masked(&text);
+            assert_eq!(masked(&once).0, once, "{text:?}");
+            assert_eq!(
+                once.matches('\n').count(),
+                text.matches('\n').count(),
+                "{text:?}"
+            );
+        }
+    }
 }

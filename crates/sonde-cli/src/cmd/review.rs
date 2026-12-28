@@ -256,7 +256,7 @@ fn earlier(s: &Arc<Sonde>, f: &PathBuf, now: &Path) -> anyhow::Result<Earlier> {
     }
     let Some(review) = review::load(&file) else {
         return Err(super::usage_hint(
-            &format!("--since {}: it was never reviewed", file.display()),
+            format!("--since {}: it was never reviewed", file.display()),
             "review it first: `sonde review RUN --with \"claude -p\"`",
         ));
     };
@@ -363,7 +363,8 @@ pub(super) fn json(r: &Review) -> serde_json::Value {
         }
         worded(&c.facts, &c.because, of);
     }
-    if let (Some(s), Some(to)) = (&r.since, v["since"]["claims"].as_array_mut()) {
+    if let Some(s) = &r.since {
+        let to = v["since"]["claims"].as_array_mut().into_iter().flatten();
         for (c, of) in s.claims.iter().zip(to) {
             if let Some(of) = of.as_object_mut() {
                 of.remove("before");

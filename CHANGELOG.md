@@ -2,6 +2,62 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [51.0.0] - 2026-12-28
+
+A review to rely on: nothing secret goes with it, a slip does not undo it, and after the fix it says what is gone.
+
+### Added
+
+- **After the fix**: `sonde review NEW --since RUN` says of each claim whether it is **gone**, **still** there or **unknown**. A trial tells
+  first, then this run where it shows data gone wrong as before, then the agent, where its facts hold in this run.
+- **Ask an agent…** in the app: it finds the agents installed (or takes a command), shows the case whole before it is sent, says what it
+  holds and lacks, and can be stopped. Each claim shows its requests as a picture; after the fix, then and now, one over the other. A
+  shared page holds the review too.
+- **`sonde run` keeps what the program prints**, as the app did, so an agent and whoever opens the run see it. Its secrets are masked.
+  A terminal stays a terminal. `--no-output`, or `[record] output = false`, keeps none.
+- `review --code FOLDER`, for a run recorded elsewhere; `--timeout SECONDS`; and before a case goes anywhere, a line of what it
+  holds, what it lacks and how many values were masked.
+- **Accuracy on 20 new programs, each asked three times** ([figures](docs/accuracy.md#with-an-agent-sonde-review)): a strong model found
+  38 of 39 mistakes and said nothing untrue of a right program; a small one 33 of 39, with 4 untrue claims in 21. sonde alone
+  found none of these thirteen: what they get wrong is what the data means.
+
+### Changed
+
+- **Breaking**: a run file made by `sonde run`, and a page made by `share`, now hold the program's output (`share --redact`
+  leaves it out). `--no-output` keeps a run as 50.0 made it.
+- **One masker** for a program's output and its code: AWS keys, private keys, tokens of the services that mark theirs, `Authorization`,
+  signed URLs, passwords in URLs, and values under a name that says so. 50.0's case let some through.
+  Personal data is not guessed at ([security](docs/security.md#secrets)).
+- An agent is asked once more where a fact of its answer does not hold, or the answer cannot be read. One slip among four facts
+  or more no longer makes a claim *unproven*. Where the facts are so and the harm is the agent's conclusion, sonde says it.
+- For readers of the JSON: `review.claims[].shown`, `review.again`, `review.since`.
+- thiserror 2.0.27.
+
+### Fixed
+
+- **Fewer untrue words of right programs**: 16 of 57 known ones got one, now 6. `obs.small` leaves out files named by an id, a table's own, and one made
+  from one; `obs.rmw`, state that one writer saves; `obs.deletedinuse`, items put and taken back in a folder that goes on; `obs.serial`, a
+  binary search. No mistake found before is lost.
+- A damaged compressed run said "empty run file"; now that it is damaged.
+- For contributors: long tests of the Time pane go to a chart by its group, as a person does; they took their whole time on macOS's runners.
+
+### 中文
+
+让评审信得过：不带出密钥，一处笔误不至于推翻结论，改完之后能说清哪些问题没了。
+
+- 新增**改后复查**：`sonde review NEW --since RUN` 逐条说明上次的结论现在是**已消失**、**仍存在**还是**无法判断**。先看试验，再看这次运行里是否还有同样的数据问题，最后才听智能体的，而且它给出的事实必须在这次运行里成立。
+- 应用新增**「让智能体评审…」**：自动找出本机已装的智能体（也可以填命令），发送前可以看到完整案卷，说明里面有什么、缺什么，可以随时停止。每条结论附请求图；改完之后，前后两张图上下对照。分享页也带上评审。
+- **`sonde run` 会保留程序的输出**（应用原本就保留），密钥先遮蔽，终端仍是终端。用 `--no-output` 或 `[record] output = false` 关闭。
+- 新增 `review --code FOLDER`（运行记录来自别处时指明代码在哪）、`--timeout SECONDS`；案卷送出前会用一行说明里面有什么、缺什么、遮蔽了多少个值。
+- **用 20 个全新程序检验，每个问三遍**（[数据](docs/accuracy.md#with-an-agent-sonde-review)）：强模型 39 次找到 38 次，对正确程序没有不实的说法；小模型 39 次找到 33 次，21 次里有 4 次不实。这 13 个错误 sonde 自己一个也没找到，它们错在数据的含义上。
+- 不兼容变更：`sonde run` 生成的运行文件和 `share` 生成的页面现在包含程序输出（`share --redact` 会去掉）；`--no-output` 与 50.0 一致。
+- 变更：输出和代码共用**同一套遮蔽规则**，覆盖 AWS 密钥、私钥、各服务有固定格式的令牌、`Authorization`、签名 URL、URL 中的密码，以及名字表明是密钥的值；50.0 的案卷会漏掉其中一些。个人信息不做猜测（[安全](docs/security.md#secrets)）。
+- 变更：事实不成立或回答读不懂时，会再问智能体一次；四条以上事实里错一条，不再判为「未证实」；事实成立而危害只是智能体的推断时，会明确说明。
+- JSON 读者注意：新增 `review.claims[].shown`、`review.again`、`review.since`。
+- 变更：升级 thiserror 2.0.27。
+- 修复：**对正确程序的不实提示更少**，57 个已知程序里从 16 个降到 6 个，原先能找到的错误一个没丢。
+- 修复：损坏的压缩运行文件会说明已损坏，不再说是空文件。
+
 ## [50.0.0] - 2026-12-28
 
 What the rules cannot know, an agent may say, and the recording is asked whether it is so.

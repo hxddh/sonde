@@ -2004,6 +2004,34 @@ async fn every_json_output_is_as_its_schema_says() {
             let shown = b.json(&["show", file, "-f", "json"], 0).await;
             holds("show", &shown);
             assert_eq!(&shown["review"], of);
+            // the program run again: what became of the claims that stood, told with facts of the later run; and a first
+            // answer that does not hold, asked about once more (51.0)
+            let later = b.path("later.sonde");
+            std::fs::copy(file, &later).unwrap();
+            let answer = serde_json::json!({"claims": [
+                {"title": "it writes twice", "requests": [write], "facts": [{"is": "failed", "request": write}]}],
+                "before": [{"claim": 1, "now": "still", "why": "still no If-Match",
+                            "facts": [{"is": "unconditional", "write": write}]}]});
+            std::fs::write(b.path("answer.json"), answer.to_string()).unwrap();
+            let later = later.to_str().unwrap();
+            let args = [
+                "review", later, "--since", file, "--with", with, "-f", "json",
+            ];
+            let said = b.json(&args, 0).await;
+            holds("review", &said);
+            let of = &said["review"];
+            assert_eq!(of["again"], true, "{of}");
+            assert_eq!(of["since"]["still"], 1, "{of}");
+            assert_eq!(of["since"]["claims"][0]["by"], "agent", "{of}");
+            // said to be gone, by a fact that is not so: not known, and why
+            let answer = serde_json::json!({"claims": [], "before": [{"claim": 1, "now": "gone",
+                "facts": [{"is": "failed", "request": write}]}]});
+            std::fs::write(b.path("answer.json"), answer.to_string()).unwrap();
+            let said = b.json(&args, 0).await;
+            holds("review", &said);
+            let c = &said["review"]["since"]["claims"][0];
+            assert_eq!(c["now"], "unknown", "{c}");
+            assert!(c["because"].is_string(), "{c}");
         }
         // a listing, the manifests it shows, and the files they name (47.0)
         let catalog = Path::new(env!("CARGO_MANIFEST_DIR"))

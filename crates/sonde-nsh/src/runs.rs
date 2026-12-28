@@ -2343,7 +2343,7 @@ fn coverage_of(header: &RunHeader, records: &[reqlog::Record], dir: &Path) -> Js
     })
 }
 
-fn header_of(path: &Path) -> Option<RunHeader> {
+pub(crate) fn header_of(path: &Path) -> Option<RunHeader> {
     serde_json::from_str(&header_line(path)?).ok()
 }
 
@@ -3193,6 +3193,47 @@ impl Runs {
             rows, &output,
         )
         .await
+    }
+
+    /// The case an agent would be given of a run, made and kept until it is
+    /// asked with ([`Runs::review`]) or let go: `{ id, about, case, agents:
+    /// [{ name, command }], earlier: { path, claims } | null }`. `redact`:
+    /// names as tokens, no code and no output.
+    pub async fn review_plan(path: String, redact: bool) -> Result<JsonValue, String> {
+        tokio::task::spawn_blocking(move || crate::review::plan(&path, redact))
+            .await
+            .map_err(err_msg)?
+    }
+
+    /// Asks an agent (`command`, which reads the case on its standard input)
+    /// with the case that was shown, holds its answer to the recording and
+    /// keeps it with the run. `{ review }`, or `{ failed, detail }` (`start`,
+    /// `ended`, `late`, `stopped`, `unread`). Events: `{ again: "facts", n }`
+    /// or `{ again: "unread" }` as it is asked once more.
+    pub async fn review(
+        id: f64,
+        command: String,
+        #[args(event)] output: Callback<JsonValue>,
+    ) -> Result<JsonValue, String> {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let asked = tokio::task::spawn_blocking(move || {
+            crate::review::ask(id as u32, &command, |e| drop(tx.send(e)))
+        });
+        while let Some(e) = rx.recv().await {
+            output.post(e);
+        }
+        asked.await.map_err(err_msg)?
+    }
+
+    /// Ends the agent being asked: nothing of its answer is kept. Whether
+    /// one was.
+    pub fn review_stop() -> bool {
+        crate::review::stop()
+    }
+
+    /// Lets go of the case shown (its dialog is closed).
+    pub fn review_forget() {
+        crate::review::forget()
     }
 
     /// What replaying a run on `endpoint` would send: the plan, the
@@ -4079,8 +4120,10 @@ impl Runs {
             std::fs::create_dir_all(page.parent().expect("a folder"))?;
             // written whole beside it, then put in its place: a page half written is never opened
             let part = page.with_extension("html.part");
-            let written = std::fs::File::create(&part)
-                .and_then(|f| sonde_analysis::share::write_page(&run, None, &prices, None, f));
+            let review = sonde_analysis::review::load(Path::new(&path));
+            let written = std::fs::File::create(&part).and_then(|f| {
+                sonde_analysis::share::write_page(&run, None, &prices, None, review.as_ref(), f)
+            });
             written
                 .and_then(|()| std::fs::rename(&part, &page))
                 .inspect_err(|_| {

@@ -51,7 +51,8 @@ wrong; a `standing` of `unclear` is no pass: it could not be compared.
 
 Is the program right at all? `sonde review r.sonde` prints a case to judge (requests by number, code, output); answer in
 the JSON it asks for and hold it to the run: `sonde review r.sonde --answer a.json -f json`. Report claims whose
-`standing` is `proven` or `evidence`, never `unproven` ones.
+`standing` is `proven` or `evidence`, never `unproven` ones. After changing the program, run it again and answer
+`sonde review new.sonde --since r.sonde`: `review.since.claims[].now` is `gone`, `still` or `unknown`.
 
 ## Exit codes
 
