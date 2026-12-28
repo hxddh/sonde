@@ -2589,7 +2589,7 @@
  "review.evidence": "Evidence",
  "review.unproven": "Unproven",
  "review.change": "Change: %{text}",
- "review.since": "since the earlier run: %{gone} gone, %{still} still there, %{unknown} not known",
+ "review.since": "Since the earlier run: %{gone} gone, %{still} still there, %{unknown} not known",
  "review.sinceRun": "What was said of %{run}",
  "review.sinceHint": "Each claim of the earlier run, held to this one: gone and still there are said by a trial, by the recording or by an agent whose facts hold; anything less is not known.",
  "review.new": "New in this run",

@@ -20,6 +20,9 @@ const sinceSaid = (r: Review) => (r.since ? t("review.since", { gone: r.since.go
 /** (a run held to the recording alone was asked about by nobody: only what became of the earlier claims) */
 export const reviewSaid = (r: Review) => (r.since ? (r.claims.length || r.by ? `${claimsSaid(r)} · ${sinceSaid(r)}` : sinceSaid(r)) : claimsSaid(r));
 
+/** The dialog's title: its claims alone, where there are any (both would not fit; what is gone heads its own part). */
+const headSaid = (r: Review) => (r.since && !r.claims.length && !r.by ? sinceSaid(r) : claimsSaid(r));
+
 /** Under the findings: how the agent's claims stand, and a press to them. `open`: opened from beside it too. */
 export function ReviewLine(props: { review: Review | null | undefined; open?: Signal<boolean> }) {
   const own = signal(false);
@@ -30,7 +33,7 @@ export function ReviewLine(props: { review: Review | null | undefined; open?: Si
         <View class="flex-row">
           <Button small variant="ghost" icon="list-checks" label={reviewSaid(r())} disabled={!r().claims.length && !r().since?.claims.length} onPress={() => open().set(true)} testID="review-line" />
           <Modal open={open()()} onClose={() => open().set(false)} size="wide" testID="review">
-            <PanelHeader title={reviewSaid(r())} icon="list-checks" onClose={() => open().set(false)} />
+            <PanelHeader title={headSaid(r())} icon="list-checks" onClose={() => open().set(false)} />
             <ModalBody>
               <ReviewClaims review={r()} />
             </ModalBody>
@@ -49,6 +52,9 @@ function ReviewClaims(props: { review: Review }) {
         {(s) => (
           <>
             <Heading>{t("review.sinceRun", { run: s().run })}</Heading>
+            <If when={headSaid(props.review) !== sinceSaid(props.review)}>
+              <Text class={TEXT.body}>{sinceSaid(props.review)}</Text>
+            </If>
             <Text class={TEXT.note}>{t("review.sinceHint")}</Text>
             <Each of={s().claims}>{(c, i) => <FollowedCard claim={c()} testID={`followed-${i()}`} />}</Each>
             <If when={props.review.claims.length}>
