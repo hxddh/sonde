@@ -17,6 +17,7 @@ pub mod private;
 mod record;
 pub mod redact;
 mod ring;
+pub mod secrets;
 mod size;
 
 pub use answer::{

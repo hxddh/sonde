@@ -45,6 +45,12 @@ pub struct RunArgs {
     /// says its line. Also `[record] name-callers = false` in sonde.toml.
     #[arg(long)]
     no_callers: bool,
+    /// Do not keep what the program prints in its run. It is kept by
+    /// default, by the line with its time, what reads like a secret masked
+    /// (the first MiB and the last), for the app's Output, a shared page
+    /// and `sonde review`. Also `[record] output = false` in sonde.toml.
+    #[arg(long, conflicts_with = "listen")]
+    no_output: bool,
     /// With the demo store: hold each request this many milliseconds before
     /// it is answered, so that the run takes the time it would on a store
     /// that far away (`--latency 25`: S3 from its own region).
@@ -294,6 +300,9 @@ pub(super) struct RunCtx {
     /// The runs name the code that sent each request: unless
     /// `--no-callers` or `[record] name-callers = false`.
     callers: bool,
+    /// Whether the clean run's output is kept: not with `--no-output` or
+    /// `[record] output = false`.
+    output: bool,
     /// What the runs made: a trial's runs may remove what the clean run
     /// made, under no-delete as under allow.
     made: Arc<sonde_proxy::Made>,
@@ -580,6 +589,7 @@ pub async fn run(s: &Arc<Sonde>, cli: &Cli, a: &RunArgs) -> anyhow::Result<i32> 
             ..rec
         },
         callers: !a.no_callers && project.file.record.name_callers != Some(false),
+        output: !a.no_output && project.file.record.output != Some(false),
         made: Arc::default(),
     };
     // the demo store as it was: every trial starts from it
@@ -1344,6 +1354,8 @@ pub(super) async fn run_once(
         child.stdout(std::process::Stdio::piped());
         child.stderr(std::process::Stdio::piped());
     }
+    let output = (under.is_none() && ctx.output)
+        .then(|| super::heard::Heard::begin(&mut child, started.writer.clone()));
     // a run is a process group of its own, so that ending it ends what it
     // started too (a supervisor's children, a shell's pipeline). Not the
     // clean run at a terminal: its program may read the keyboard, and
@@ -1373,7 +1385,10 @@ pub(super) async fn run_once(
     // spawn and `watch` still leaves its program unwatched (a narrower
     // window than 39's)
     let mut guard = sonde_core::process::ProgramGuard::ready();
-    let mut child = match child.spawn() {
+    let spawned = child.spawn();
+    // (it holds the program's ends of its pipes: they end with the program)
+    drop(child);
+    let mut child = match spawned {
         Ok(c) => c,
         Err(e) => {
             // nothing ran: no run of it
@@ -1473,6 +1488,9 @@ pub(super) async fn run_once(
                 while let Ok(id) | Err(TryRecvError::Lagged(id)) = sent.try_recv() {
                     requests = requests.max(id);
                 }
+                if let Some(h) = &output {
+                    h.resized();
+                }
                 let now = watch.as_ref().and_then(|w| w.now());
                 let last = a.live.then(|| started.log.get(requests)).flatten();
                 let said = progress.tick(&super::progress::At {
@@ -1534,6 +1552,9 @@ pub(super) async fn run_once(
         }
     };
     let wall_ms = began.elapsed().as_secs_f64() * 1000.0;
+    if let Some(h) = output {
+        let _ = tokio::task::spawn_blocking(move || h.end()).await;
+    }
     if over {
         eprint!("\r\x1b[2K");
     }

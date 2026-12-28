@@ -4,6 +4,7 @@ pub mod demo;
 pub mod du;
 pub mod endpoints;
 pub mod fixloop;
+pub mod heard;
 pub mod logs;
 pub mod mpu;
 mod progress;

@@ -1867,6 +1867,7 @@ async fn run_recorded(
         Some(t) => output.post(json!({ "started": view, "scenario": t })),
     };
     let mut decoder = crate::run::Utf8Stream::default();
+    let mut keeper = sonde_analysis::logs::Keeper::new(writer.clone(), 1);
     let mut asks = CursorAsks::default();
     let mut exit_rx = exit_rx;
     let mut code = None;
@@ -1896,7 +1897,7 @@ async fn run_recorded(
                         }
                     }
                     if !text.is_empty() {
-                        writer.write_log(&text);
+                        keeper.reads(0, &text);
                         match &trial {
                             None => output.post(json!({ "data": text })),
                             Some(t) => output.post(json!({ "data": text, "scenario": t })),
@@ -1923,6 +1924,7 @@ async fn run_recorded(
     if !exited {
         code = exit_rx.await.unwrap_or(None);
     }
+    keeper.end();
     // how long the program ran: to its exit, not to its recording's end
     let ran = began.1.elapsed();
     RUNNING.lock().take();

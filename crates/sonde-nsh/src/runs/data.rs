@@ -219,6 +219,7 @@ impl App {
             kill();
         }
         let (mut decoder, mut asks) = (crate::run::Utf8Stream::default(), CursorAsks::default());
+        let mut keeper = sonde_analysis::logs::Keeper::new(r.writer.clone(), 1);
         let until = tokio::time::Instant::now() + once.limit;
         let (mut ended, mut over) = (false, false);
         let mut code = None;
@@ -242,7 +243,7 @@ impl App {
                         }
                     }
                     told.hears(text.as_bytes());
-                    r.writer.write_log(&text);
+                    keeper.reads(0, &text);
                 }
                 () = reached(once), if !ended => {
                     ended = true;
@@ -263,6 +264,7 @@ impl App {
                 () = tokio::time::sleep_until(drain.unwrap_or(far)), if drain.is_some() => break,
             }
         }
+        keeper.end();
         if !exited {
             code = exit.await.unwrap_or(None);
         }

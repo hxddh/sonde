@@ -654,13 +654,15 @@ impl RunWriter {
 
     /// Appends a chunk of the program's output.
     pub fn write_log(&self, text: &str) {
-        self.send(Job::Log(LogLine {
-            log: LogChunk {
-                time: Utc::now(),
-                text: text.to_string(),
-            },
-            unheard: None,
-        }));
+        self.write_chunk(LogChunk {
+            time: Utc::now(),
+            text: text.to_string(),
+        });
+    }
+
+    /// [`RunWriter::write_log`] of what came at a time of its own.
+    pub fn write_chunk(&self, log: LogChunk) {
+        self.send(Job::Log(LogLine { log, unheard: None }));
     }
 
     /// Appends what the program was doing ([`crate::vitals`]).

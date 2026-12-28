@@ -138,7 +138,8 @@ impl Program {
 
 /// The `[record]` table: what a recording of the project lets through
 /// (`allow`, `no-delete`, `read-only`), and whether its runs name the code
-/// that sent each request (`name-callers`, on unless `false`).
+/// that sent each request (`name-callers`) and keep what it printed
+/// (`output`), each on unless `false`.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Record {
@@ -148,6 +149,9 @@ pub struct Record {
     /// AWS SDK for JavaScript v3 with NODE_OPTIONS, the AWS SDK for Java 2
     /// with JAVA_TOOL_OPTIONS); `false` turns it off, as `--no-callers`.
     pub name_callers: Option<bool>,
+    /// What the program prints is kept in its run; `false` turns it off, as
+    /// `--no-output`.
+    pub output: Option<bool>,
     /// The endpoint in TLS too, as `--tls`.
     #[serde(default)]
     pub tls: bool,
