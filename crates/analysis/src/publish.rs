@@ -144,6 +144,7 @@ pub fn deleted_first(records: &[Record], batches: &[(usize, Vec<Deleted>)]) -> V
         copied: bool,
         /// The run wrote it itself: work of its own, made again when run again.
         own: bool,
+        by: Option<usize>,
     }
     let mut keys: HashMap<(&str, &str), Key> = gone
         .iter()
@@ -172,6 +173,7 @@ pub fn deleted_first(records: &[Record], batches: &[(usize, Vec<Deleted>)]) -> V
                 key.reads.push(i);
             } else if writes_object(r) {
                 key.own = true;
+                key.by = Some(i);
             }
         }
     }
@@ -185,6 +187,7 @@ pub fn deleted_first(records: &[Record], batches: &[(usize, Vec<Deleted>)]) -> V
         let mut gap = Gap::default();
         let (mut from, mut folder, mut own) = (i64::MAX, None, false);
         let mut named: HashSet<(&str, &str)> = HashSet::new();
+        let mut lines: HashSet<Vec<String>> = HashSet::new();
         for (d, b, k) in of {
             let key = &keys[&(*b, *k)];
             let at = sent(d);
@@ -205,6 +208,7 @@ pub fn deleted_first(records: &[Record], batches: &[(usize, Vec<Deleted>)]) -> V
             }
             gap.objects += 1;
             own |= key.own;
+            lines.extend(key.by.map(|w| sonde_proxy::callers::path(&records[w])));
             folder = Some(common_folder(folder, &format!("{b}/{k}")));
         }
         let Some(folder) = folder else { continue };
@@ -226,8 +230,14 @@ pub fn deleted_first(records: &[Record], batches: &[(usize, Vec<Deleted>)]) -> V
             let (b, k) = (r.bucket.as_deref(), r.key.as_deref());
             format!("{}/{}", b.unwrap_or(""), k.unwrap_or(""))
         };
+        // (the next of its own, by the way through the program that wrote those: a round of a
+        // probe, not what was made of them)
         let beside: Vec<usize> = (after.iter().copied())
             .filter(|w| folder_of(&place(w)) == folder)
+            .filter(|w| {
+                let way = sonde_proxy::callers::path(&records[*w]);
+                !own || way.is_empty() || !lines.contains(&way)
+            })
             .collect();
         let written: u64 = (after.iter())
             .map(|w| match records[*w].kind.as_str() {

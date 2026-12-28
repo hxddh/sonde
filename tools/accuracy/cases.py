@@ -6,6 +6,8 @@ What sonde should say of each is in cases.toml, written from what the program
 does, never from what sonde said of it.
 """
 
+import gzip
+import io
 import json
 import sys
 import time
@@ -1700,6 +1702,152 @@ def a_second_batch_taken_for_stored(t):
 @case
 def a_second_batch_put_with_the_first(t):
     hours(t, True)
+
+
+def batches(t, own_names):
+    """A data set's part files, a call a batch."""
+    for batch, rows in enumerate((900, 700, 800)):
+        for shop in "abc":
+            name = f"{batch}-0" if own_names else "part-0"
+            put(f"{t}sales/shop={shop}/{name}.parquet", b"PAR1" * rows)
+
+
+@case
+def every_batch_under_the_name_of_the_one_before(t):
+    batches(t, False)
+
+
+@case
+def every_batch_under_a_name_of_its_own(t):
+    batches(t, True)
+
+
+def two_places(t, rewound):
+    """One gzipped statement, stored in the archive and for the portal."""
+    for flat in range(3):
+        f = io.BytesIO(gzip.compress(f"rent,{flat}\n".encode() * 200))
+        s3.put_object(Bucket=B, Key=f"{t}archive/{flat}.csv.gz", Body=f)
+        if rewound:
+            f.seek(0)
+        s3.put_object(Bucket=B, Key=f"{t}portal/{flat}.csv.gz", Body=f)
+
+
+@case
+def a_stream_sent_twice(t):
+    two_places(t, False)
+
+
+@case
+def a_stream_sent_twice_from_its_start(t):
+    two_places(t, True)
+
+
+def swept(t, by_a_new_look):
+    """An inbox folded into one table while more comes in."""
+    look = lambda: [o["Key"] for o in s3.list_objects_v2(Bucket=B, Prefix=f"{t}inbox/")["Contents"]]  # noqa: E731
+    for n in range(8):
+        put(f"{t}inbox/{n:03}.json", {"n": n})
+    keys = look()
+    rows = [get(k).decode() for k in keys[:4]]
+    for n in range(8, 11):
+        put(f"{t}inbox/{n:03}.json", {"n": n})
+    rows += [get(k).decode() for k in keys[4:]]
+    put(f"{t}table.jsonl", "\n".join(rows).encode())
+    s3.delete_objects(Bucket=B, Delete={"Objects": [{"Key": k} for k in (look() if by_a_new_look else keys)]})
+
+
+@case
+def an_inbox_swept_by_a_new_look(t):
+    swept(t, True)
+
+
+@case
+def an_inbox_swept_of_what_was_read(t):
+    swept(t, False)
+
+
+def follow(t, starts_again):
+    """A log read on from where the last read ended; it is begun anew."""
+    k, at = f"{t}router.log", 0
+    for size in (4000, 9000, 1500, 3000):
+        put(k, b"x" * size)
+        try:
+            at += len(get(k, Range=f"bytes={at}-"))
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "InvalidRange":
+                raise
+            if starts_again:
+                at = len(get(k, Range="bytes=0-"))
+
+
+@case
+def a_log_begun_anew_read_from_the_old_end(t):
+    follow(t, False)
+
+
+@case
+def a_log_begun_anew_read_from_its_start(t):
+    follow(t, True)
+
+
+def stations(t, all_of_them):
+    """A station clears what was left half sent, while another one sends."""
+
+    def send(k):
+        u = {"Bucket": B, "Key": k}
+        u["UploadId"] = s3.create_multipart_upload(**u)["UploadId"]
+        parts = []
+        try:
+            for n in (1, 2):
+                r = s3.upload_part(**u, PartNumber=n, Body=b"c" * (5 << 20))
+                parts.append({"ETag": r["ETag"], "PartNumber": n})
+                time.sleep(0.4)
+            s3.complete_multipart_upload(**u, MultipartUpload={"Parts": parts})
+        except ClientError as e:
+            print("not archived", k, e)
+
+    def clear():
+        old = datetime.now(UTC) - timedelta(days=2)
+        for u in s3.list_multipart_uploads(Bucket=B, Prefix=f"{t}rushes/").get("Uploads", []):
+            if all_of_them or u["Initiated"] < old:
+                s3.abort_multipart_upload(Bucket=B, Key=u["Key"], UploadId=u["UploadId"])
+
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(send, f"{t}rushes/a.mxf")
+        time.sleep(0.25)
+        clear()
+        first.result()
+
+
+@case
+def half_sent_uploads_cleared_whoever_sends_them(t):
+    stations(t, True)
+
+
+@case
+def half_sent_uploads_cleared_once_old(t):
+    stations(t, False)
+
+
+def refile(t, says_it):
+    """Closed files moved from a folder a client to one a year."""
+    for n in range(4):
+        put(f"{t}by-client/{n}.pdf", b"p" * 200_000, StorageClass="GLACIER_IR")
+    kind = {"StorageClass": "GLACIER_IR"} if says_it else {}
+    for n in range(4):
+        src = {"Bucket": B, "Key": f"{t}by-client/{n}.pdf"}
+        s3.copy_object(Bucket=B, Key=f"{t}by-year/{n}.pdf", CopySource=src, **kind)
+        s3.delete_object(**src)
+
+
+@case
+def a_move_that_leaves_the_class_behind(t):
+    refile(t, False)
+
+
+@case
+def a_move_that_takes_the_class_along(t):
+    refile(t, True)
 
 
 if __name__ == "__main__":

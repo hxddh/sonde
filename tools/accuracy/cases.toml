@@ -554,3 +554,39 @@ finds = ["obs.notstored"]
 
 [a-second-batch-put-with-the-first]
 finds = []
+
+[every-batch-under-the-name-of-the-one-before]
+finds = ["obs.partlost"]
+
+[every-batch-under-a-name-of-its-own]
+finds = []
+
+[a-stream-sent-twice]
+finds = ["obs.emptied"]
+
+[a-stream-sent-twice-from-its-start]
+finds = []
+
+[an-inbox-swept-by-a-new-look]
+finds = ["obs.sweptunread"]
+
+[an-inbox-swept-of-what-was-read]
+finds = []
+
+[a-log-begun-anew-read-from-the-old-end]
+finds = ["obs.offsetlost"]
+
+[a-log-begun-anew-read-from-its-start]
+finds = []
+
+[half-sent-uploads-cleared-whoever-sends-them]
+finds = ["obs.abortedinuse"]
+
+[half-sent-uploads-cleared-once-old]
+finds = []
+
+[a-move-that-leaves-the-class-behind]
+finds = ["obs.classlost", "~obs.coldsmall", "~obs.coldsmall.gone"]
+
+[a-move-that-takes-the-class-along]
+finds = ["~obs.coldsmall", "~obs.coldsmall.gone"]

@@ -35,6 +35,7 @@ mod headget;
 mod hot;
 mod kept;
 mod listed;
+mod lost;
 mod moved;
 mod outcome;
 mod passed;
@@ -108,6 +109,12 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("tagslost", consequence::tags_lost),
     ("renewed", consequence::renewed),
     ("notstored", consequence::not_stored),
+    ("partlost", lost::part_lost),
+    ("emptied", lost::emptied),
+    ("sweptunread", lost::swept_unread),
+    ("offsetlost", lost::offset_lost),
+    ("abortedinuse", lost::aborted_in_use),
+    ("classlost", lost::class_lost),
     ("overlap", said::overlap),
     ("laterlook", said::later_look),
     ("deletednewer", said::deleted_newer),

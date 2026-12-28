@@ -574,6 +574,12 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.tagslost` (50.0) | 2+ objects whose tags a later `PutObjectTagging` left out, unread; a warning | read the tags, put them all |
 | `obs.renewed` (50.0) | an old object read as the newest of its folder: a copy onto itself had renewed its `LastModified`; a warning | the version in the name, or a pointer |
 | `obs.notstored` (50.0) | 2+ bodies refused by `If-None-Match: *` where an object of another size stood, and sent nowhere else; a warning | read what stands there and merge, or another name |
+| `obs.partlost` (50.0) | 2+ numbered Parquet, ORC or Avro files written 3+ times by the same process, each over the one before with another content, unread, at least one smaller; a warning | a name of its own for each batch |
+| `obs.emptied` (50.0) | a file stored with 0 bytes, of a format that has none empty (`.gz`, `.parquet`, `.zip`, `.png`, `.pdf`…), and left so; a warning | send the bytes, or rewind the stream |
+| `obs.sweptunread` (50.0) | 2+ objects that came after the listing a job read by, deleted by a later one with those it had read; a warning | delete the names that were read |
+| `obs.offsetlost` (50.0) | a file read before answers 416 to an offset past its end, as it is shorter now, and is not read from its start again; a warning | start from 0 when it is shorter |
+| `obs.abortedinuse` (50.0) | an upload found by `ListMultipartUploads` and aborted, whose sender's next part is refused; a warning | abort by age, or a lifecycle rule |
+| `obs.classlost` (50.0) | 2+ objects of another class than STANDARD moved by a copy that names none; a warning | name the class |
 | `obs.movedfirst` | inputs copied away and deleted, and only then read and made into something; a warning | make it first, move what is done |
 | `obs.overlap` | ranges of one object each beginning at the byte the one before ended with, 3+ joints: that byte is read twice, and joined, the copy is longer; a warning | `bytes=0-99`, then `100-199`: a range's end is its last byte |
 | `obs.laterlook` | a write held to the ETag of a HEAD the same function sent just before, when the object had changed since it was read; a warning | the ETag of the read it was made from |

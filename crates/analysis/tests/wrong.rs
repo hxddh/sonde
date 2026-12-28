@@ -1365,7 +1365,10 @@ fn a_run_rests_on_what_nothing_in_it_makes_sure_of() {
         }
         whole(&r).premises.is_some_and(|x| !x.premises.is_empty())
     };
-    assert!(watched(false), "read by a worker, written by the main thread");
+    assert!(
+        watched(false),
+        "read by a worker, written by the main thread"
+    );
     assert!(!watched(true));
     let w = &x.windows[0];
     assert_eq!((w.look, w.act, w.broken, w.held), (1, 2, false, false));
@@ -1797,4 +1800,189 @@ fn a_body_refused_and_stored_nowhere() {
     // the same sent twice; sent again under the next name
     is(&run(true, false), "obs.notstored", None);
     is(&run(false, true), "obs.notstored", None);
+}
+
+#[test]
+fn parts_of_a_data_set_written_over_by_the_next() {
+    let run = |sizes: [u64; 3], read: bool| {
+        let mut r = Run::default();
+        for (n, size) in sizes.into_iter().enumerate() {
+            for shop in ["a", "b"] {
+                let k = format!("sales/shop={shop}/part-0.parquet");
+                by(
+                    &mut r,
+                    "PutObject",
+                    &k,
+                    "app.py:9 append",
+                    &format!("{n}{shop}"),
+                )
+                .request_bytes = Some(size).into();
+                if read {
+                    by(
+                        &mut r,
+                        "GetObject",
+                        &k,
+                        "app.py:7 append",
+                        &format!("{n}{shop}"),
+                    );
+                }
+            }
+        }
+        r
+    };
+    is(&run([900, 700, 800], false), "obs.partlost", Some("2"));
+    // the set so far, written whole each time
+    is(&run([700, 800, 900], false), "obs.partlost", None);
+    // read before it was written anew
+    is(&run([900, 700, 800], true), "obs.partlost", None);
+}
+
+#[test]
+fn a_file_that_is_never_empty_stored_empty() {
+    let run = |name: &str, again: bool| {
+        let mut r = Run::default();
+        by(&mut r, "PutObject", name, "app.py:9 store", "").request_bytes = Some(0).into();
+        if again {
+            by(&mut r, "PutObject", name, "app.py:12 store", "x").request_bytes = Some(40).into();
+        }
+        r
+    };
+    is(&run("out/a.csv.gz", false), "obs.emptied", Some("1"));
+    is(&run("out/a.csv.gz", true), "obs.emptied", None);
+    is(&run("out/a.csv", false), "obs.emptied", None);
+    is(&run("out/_SUCCESS", false), "obs.emptied", None);
+}
+
+#[test]
+fn what_came_after_the_look_and_was_swept_unread() {
+    let run = |late: bool, relooks: bool| {
+        let mut r = Run::default();
+        let store = |r: &mut Run, n: usize| {
+            by(
+                r,
+                "PutObject",
+                &format!("in/{n}.json"),
+                "probe.py:3 send",
+                &n.to_string(),
+            );
+        };
+        (0..6).for_each(|n| store(&mut r, n));
+        looks(&mut r, "in/", 6, "app.py:5 fold");
+        if late {
+            (6..9).for_each(|n| store(&mut r, n));
+        }
+        for n in 0..6 {
+            by(
+                &mut r,
+                "GetObject",
+                &format!("in/{n}.json"),
+                "app.py:7 fold",
+                &n.to_string(),
+            );
+        }
+        if relooks {
+            looks(&mut r, "in/", 9, "app.py:9 fold");
+        }
+        for n in 0..if late { 9 } else { 6 } {
+            by(
+                &mut r,
+                "DeleteObject",
+                &format!("in/{n}.json"),
+                "app.py:9 fold",
+                "",
+            );
+        }
+        r
+    };
+    is(&run(true, true), "obs.sweptunread", Some("3"));
+    is(&run(false, true), "obs.sweptunread", None);
+    // by no look of its own: named by who made them
+    is(&run(true, false), "obs.sweptunread", None);
+}
+
+#[test]
+fn a_file_begun_anew_read_from_where_the_old_one_ended() {
+    let run = |size: u64, starts_again: bool| {
+        let mut r = Run::default();
+        let k = "logs/router.log";
+        by(&mut r, "PutObject", k, "router.py:3 run", "a").request_bytes = Some(5000).into();
+        let g = by(&mut r, "GetObject", k, "app.py:7 poll", "a");
+        says(g, "range", "bytes=0-");
+        by(&mut r, "PutObject", k, "router.py:3 run", "b").request_bytes = Some(size).into();
+        let g = by(&mut r, "GetObject", k, "app.py:7 poll", "");
+        says(g, "range", "bytes=5000-");
+        g.status = Some(416);
+        if starts_again {
+            let g = by(&mut r, "GetObject", k, "app.py:9 poll", "b");
+            says(g, "range", "bytes=0-");
+        }
+        r
+    };
+    is(&run(1200, false), "obs.offsetlost", Some("1"));
+    // nothing new yet
+    is(&run(5000, false), "obs.offsetlost", None);
+    is(&run(1200, true), "obs.offsetlost", None);
+}
+
+#[test]
+fn an_upload_aborted_while_it_was_sent() {
+    let run = |listed: bool, refused: bool| {
+        let mut r = Run::default();
+        let k = "rushes/a.mxf";
+        fn of(r: &mut Record) {
+            r.lists_mut().query.push(("uploadId".into(), "U1".into()));
+        }
+        of(by(&mut r, "UploadPart", k, "app.py:5 send", ""));
+        if listed {
+            by(&mut r, "ListMultipartUploads", "", "app.py:9 clear", "");
+        }
+        of(by(&mut r, "AbortMultipartUpload", k, "app.py:10 clear", ""));
+        let p = by(&mut r, "UploadPart", k, "app.py:5 send", "");
+        of(p);
+        if refused {
+            p.status = Some(404);
+        }
+        r
+    };
+    is(&run(true, true), "obs.abortedinuse", Some("1"));
+    is(&run(false, true), "obs.abortedinuse", None);
+    is(&run(true, false), "obs.abortedinuse", None);
+}
+
+#[test]
+fn a_class_a_move_did_not_take_along() {
+    let run = |says_it: bool, moved: bool| {
+        let mut r = Run::default();
+        for n in 0..3 {
+            let k = format!("closed/{n}.pdf");
+            let w = by(&mut r, "PutObject", &k, "app.py:3 store", &k);
+            says(w, "x-amz-storage-class", "GLACIER_IR");
+        }
+        for n in 0..3 {
+            let k = format!("closed/{n}.pdf");
+            let w = by(
+                &mut r,
+                "CopyObject",
+                &format!("by-year/{n}.pdf"),
+                "app.py:9 refile",
+                &k,
+            );
+            says(w, "x-amz-copy-source", &format!("b/{k}"));
+            if says_it {
+                says(w, "x-amz-storage-class", "GLACIER_IR");
+            }
+            if moved {
+                by(&mut r, "DeleteObject", &k, "app.py:12 refile", "");
+            }
+        }
+        r
+    };
+    let o = both(&run(false, true), "obs.classlost").unwrap();
+    assert_eq!(
+        (arg(&o, "n"), arg(&o, "what")),
+        ("3".into(), "GLACIER_IR".into())
+    );
+    is(&run(true, true), "obs.classlost", None);
+    // a copy to work with
+    is(&run(false, false), "obs.classlost", None);
 }

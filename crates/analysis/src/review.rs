@@ -889,10 +889,24 @@ impl<'a> Told<'a> {
                 let of = |r: &Record| {
                     response_header(r, "etag").map(|e| e.trim_matches('"').to_string())
                 };
-                let (Some(x), Some(y)) = (of(a), of(b)) else {
-                    return Err(p("review.no.content", &args));
+                // (a reading that let the ETags go: two contents of one
+                // object it tells apart still, and two of other sizes differ)
+                let alike = match (of(a), of(b)) {
+                    (Some(x), Some(y)) => x == y,
+                    _ if Self::same(a, b).is_ok()
+                        && let (Some(x), Some(y)) =
+                            (crate::run::content_of(a), crate::run::content_of(b)) =>
+                    {
+                        x == y
+                    }
+                    _ if let (Some(x), Some(y)) = (size_of(a), size_of(b))
+                        && x != y =>
+                    {
+                        false
+                    }
+                    _ => return Err(p("review.no.content", &args)),
                 };
-                match (x == y, f.is == "same-content") {
+                match (alike, f.is == "same-content") {
                     (true, true) => yes("review.is.alike", &args),
                     (false, false) => yes("review.is.unlike", &args),
                     (true, false) => Err(p("review.is.alike", &args)),
@@ -1026,6 +1040,15 @@ pub fn judge(
         evidence: n(Standing::Evidence),
         unproven: n(Standing::Unproven),
         claims: all,
+    }
+}
+
+/// The bytes of the object a request stored or read whole, where it says.
+fn size_of(r: &Record) -> Option<u64> {
+    match r.kind.as_str() {
+        "PutObject" => r.request_bytes.get(),
+        "GetObject" if r.status == Some(200) => r.response_bytes.get(),
+        _ => None,
     }
 }
 

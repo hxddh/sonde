@@ -15,6 +15,7 @@ use crate::profile::Profile;
 pub(crate) mod asyncio;
 mod consequence;
 mod kept;
+mod lost;
 mod outcome;
 mod passed;
 mod said;
@@ -315,10 +316,16 @@ let parts: Vec<Bytes> = ranges.iter().map(|&(a, z)| span.slice((a - start) as us
             "config",
             "# Spark: the S3A magic committer (Hadoop 3.3+), no rename\nspark.hadoop.fs.s3a.committer.name=magic\nspark.sql.sources.commitProtocolClass=org.apache.spark.internal.io.cloud.PathOutputCommitProtocol\nspark.sql.parquet.output.committer.class=org.apache.spark.internal.io.cloud.BindingParquetOutputCommitter",
         )],
-        "obs.markers" => vec![f(
-            "config",
-            "# keep markers: no delete after each file written beneath one (the default from Hadoop 3.4.0;\n# every client of the bucket marker-aware: Hadoop 3.2.2+ or 3.3.1+)\nspark.hadoop.fs.s3a.directory.marker.retention=keep",
-        )],
+        "obs.markers" => vec![
+            f(
+                "config",
+                "# keep markers: no delete after each file written beneath one (the default from Hadoop 3.4.0;\n# every client of the bucket marker-aware: Hadoop 3.2.2+ or 3.3.1+)\nspark.hadoop.fs.s3a.directory.marker.retention=keep",
+            ),
+            f(
+                "python",
+                "# Arrow writes one for each folder unless told not to: S3 needs none\nimport pyarrow.dataset as ds\nds.write_dataset(table, p, format=\"parquet\", filesystem=fs, create_dir=False)",
+            ),
+        ],
         "obs.listed" => vec![
             f(
                 "python",
@@ -727,6 +734,9 @@ let part = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")
         }
         "obs.nameinuse" | "obs.staleround" | "obs.ownoutput" | "obs.misspelt" | "obs.deletedinuse" | "obs.tagslost" | "obs.renewed" | "obs.notstored" => {
             consequence::for_key(key)
+        }
+        "obs.partlost" | "obs.emptied" | "obs.sweptunread" | "obs.offsetlost" | "obs.abortedinuse" | "obs.classlost" => {
+            lost::for_key(key)
         }
         "obs.neverread" | "obs.unusednames" | "obs.readagain" => outcome::for_key(key),
         "obs.overlap" | "obs.laterlook" | "obs.deletednewer" | "obs.untyped" | "obs.cachedlong" | "obs.tagged" => said::for_key(key),
@@ -2873,6 +2883,12 @@ fn kind_name(key: &str) -> &'static str {
         "obs.tagslost" => "tags wiped by a later set",
         "obs.renewed" => "an old object made the newest by a copy",
         "obs.notstored" => "writes refused and let go",
+        "obs.partlost" => "parts written over unread",
+        "obs.emptied" => "files stored empty",
+        "obs.sweptunread" => "late files deleted unread",
+        "obs.offsetlost" => "a new file read from the old one's end",
+        "obs.abortedinuse" => "an upload aborted while it was sent",
+        "obs.classlost" => "a storage class lost by a copy",
         "obs.readagain" => "the same bytes downloaded again and again",
         "obs.unusednames" => "a folder listed for a few of its names",
         "obs.movedfirst" => "inputs moved away before their output",

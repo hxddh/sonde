@@ -1121,7 +1121,7 @@ for name, code in fixes:
     SENT = []
     scope = {
         "boto3": boto3, "s3": client("s3"), "b": "demo", "k": "k", "key": "k", "p": "p/", "prefix": "p/",
-        "name": "n", "out": "out", "done": "done", "body": b"x", "keys": ["a", "b"], "prefixes": ["p/", "q/"], "batch": [{"a": 1}], "batch_id": "1",
+        "name": "n", "out": "out", "done": "done", "body": b"x", "stream": __import__("io").BytesIO(b"x"), "keys": ["a", "b"], "prefixes": ["p/", "q/"], "batch": [{"a": 1}], "batch_id": "1",
         "bodies": {"a": b"x", "b": b"y"}, "chunks": [b"1", b"2", b"3"], "upload_id": "u", "files": [("f", tmp.name)],
         "rounds": [["a", "b"], ["a", "b"]], "written": [{"a": tmp.name, "b": tmp.name}] if "transfer" in name else [{"a": b"x"}, {"a": b"y"}],
         "paths": {"a": tmp.name, "b": tmp.name}, "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9, "deadline": 5, "uri": "s3://demo/t",
@@ -1358,7 +1358,7 @@ async def run(name, code):
     keys = [f"k{i}" for i in range(20)]
     scope = {
         "s3": s3, "b": "demo", "k": "k", "key": "to", "p": "p/", "prefix": "p/", "keys": keys, "prefixes": keys,
-        "out": "out", "done": "done", "body": b"x", "batch": [{"a": 1}], "batch_id": "1", "bodies": {k: b"x" for k in keys}, "rounds": [keys, keys, keys],
+        "out": "out", "done": "done", "body": b"x", "stream": __import__("io").BytesIO(b"x"), "batch": [{"a": 1}], "batch_id": "1", "bodies": {k: b"x" for k in keys}, "rounds": [keys, keys, keys],
         "written": [{k: str(i).encode() for k in keys} for i in range(3)], "chunks": [str(n).encode() for n in range(12)],
         "upload_id": "u", "files": [("f", tmp.name)], "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9,
         "deadline": 5, "work": work,
