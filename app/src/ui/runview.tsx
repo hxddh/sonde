@@ -512,6 +512,9 @@ export const callerAsk = (place: string, requester: boolean) => t(requester ? "r
 /** The fix's SDK: the program's own, as its requests' user agent named it (the finding's, else the run's). */
 const ownSdk = (o: Observation | undefined, v: Pick<RunView, "sdk">) => sdkOfAgent(o?.sdk ?? v.sdk ?? undefined);
 
+/** Whether a fault happened in this run, or what it needs to. None of what costs time or money. */
+export const seenSaid = (o: Observation): string | null => (o.seen === "happened" ? t("seen.happened") : o.needs ? t("seen.could", { needs: say([o.needs], "") }) : null);
+
 /** A diagnosis in the inspector: what was found and what it saves, why, the lines of code that sent it, and the
  * fix for the program's own SDK (the others behind a small menu), its acts at the end — Apply, where the app can
  * (the demo's job), the one primary. */
@@ -538,6 +541,8 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
         </If>
         <Strong class="min-w-0 flex-1">{observationText(o())}</Strong>
       </View>
+      {/* a fault: seen in this run, or what has to happen for it */}
+      <If when={seenSaid(o())}>{(s) => <Text testID="fix-seen" class={TEXT.note}>{s()}</Text>}</If>
       <If when={saving()}>
         {(v) => (
           <View class="flex-row items-center gap-1">

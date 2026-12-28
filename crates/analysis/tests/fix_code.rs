@@ -1278,7 +1278,7 @@ fn boto3_reads_kept_are_read_once_and_again_after_the_programs_own_write() {
 /// `boto3_fixes`): the requests each sends, how many at once, and what the
 /// store holds after.
 const PY_ASYNC: &str = r#"
-import ast, asyncio, inspect, json, os, sys, tempfile, types
+import ast, asyncio, datetime, inspect, json, os, sys, tempfile, types
 class Body:
     def __init__(self, data): self.data = data
     async def read(self): return self.data
@@ -1312,6 +1312,12 @@ class S3:
         self.objects[Key] = Body
     async def copy_object(self, CopySource, Bucket, Key, **_): await self.asked("COPY", Key)
     async def delete_object(self, Bucket, Key, IfMatch=None): await self.asked("DELETE", Key)
+    async def get_object_tagging(self, Bucket, Key):
+        await self.asked("TAGS", Key)
+        return {"TagSet": [{"Key": "client", "Value": "K1"}]}
+    async def put_object_tagging(self, Bucket, Key, Tagging):
+        await self.asked("TAG", Key)
+        assert {t["Key"] for t in Tagging["TagSet"]} == {"client", "kind"}, Tagging
     async def delete_objects(self, Bucket, Delete):
         await self.asked("DELETES", None)
         return {}
@@ -1326,7 +1332,7 @@ class S3:
         class Pages:
             async def paginate(self, Bucket, Prefix):
                 await s3.asked("LIST", Prefix)
-                yield {"Contents": [{"Key": Prefix + "a", "Size": 9, "LastModified": 0, "ETag": '"e"'}]}
+                yield {"Contents": [{"Key": Prefix + "a", "Size": 9, "LastModified": datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), "ETag": '"e"'}]}
         return Pages()
     async def __aenter__(self): return self
     async def __aexit__(self, *_): pass

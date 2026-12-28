@@ -10,30 +10,30 @@ use crate::publish::writes_object;
 // name deleted that was sent anew since it was read; a page with no type; a
 // year in every cache for what is written again; tags sent on their own
 
-type At<'a> = (&'a str, &'a str);
+pub(super) type At<'a> = (&'a str, &'a str);
 
-fn at(r: &Record) -> Option<At<'_>> {
+pub(super) fn at(r: &Record) -> Option<At<'_>> {
     Some((r.bucket.as_deref()?, r.key.as_deref()?))
 }
 
-fn place((b, k): At) -> String {
+pub(super) fn place((b, k): At) -> String {
     format!("{b}/{k}")
 }
 
-fn shared<'a>(places: impl Iterator<Item = At<'a>>) -> String {
+pub(super) fn shared<'a>(places: impl Iterator<Item = At<'a>>) -> String {
     places
         .fold(None, |u, at| Some(common_folder(u, &place(at))))
         .filter(|u| !u.is_empty())
         .unwrap_or("/".into())
 }
 
-fn done(r: &Record) -> bool {
+pub(super) fn done(r: &Record) -> bool {
     !r.is_error() && r.status.is_some_and(|s| s < 300) && !sondes_fault(r)
 }
 
 /// Whether two reads or writes of an object are known to be of two contents
 /// (a run read lean says which of its object's each was, not its ETag).
-fn differ(a: &Record, b: &Record) -> bool {
+pub(super) fn differ(a: &Record, b: &Record) -> bool {
     let (a, b) = (crate::run::content_of(a), crate::run::content_of(b));
     a.is_some() && b.is_some() && a != b
 }

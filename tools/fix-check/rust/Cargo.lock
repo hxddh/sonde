@@ -1629,6 +1629,7 @@ dependencies = [
  "bytes",
  "futures",
  "object_store",
+ "percent-encoding",
  "tokio",
 ]
 

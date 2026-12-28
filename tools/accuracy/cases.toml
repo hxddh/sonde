@@ -265,7 +265,7 @@ trial = { crash = "survived", two-copies = "survived" }
 # ---- under faults
 
 [errors-swallowed]
-trial = { slowdown = "broke", error = "broke", denied = "broke" }
+trial = { slowdown = "broke", error = "broke", denied = "told" }
 also = ["node", "go", "java"]
 
 [errors-left-to-the-sdk]
@@ -504,3 +504,53 @@ trial = { other-writer = "broke" }
 [a-file-read-in-pieces-of-one-version]
 finds = []
 rests = []
+
+# ---- by what a run did to its data (50.0)
+
+[numbers-told-by-a-count]
+finds = ["obs.nameinuse"]
+
+[numbers-told-by-the-highest]
+finds = []
+
+[a-merge-that-waits-for-the-last-evenings-parts]
+finds = ["obs.staleround"]
+
+[a-merge-that-waits-for-its-own-evenings-parts]
+finds = []
+
+[previews-stored-among-the-pictures]
+finds = ["obs.ownoutput", "~obs.rewritten", "~obs.copied"]
+
+[previews-stored-in-a-folder-of-their-own]
+finds = ["~obs.rewritten"]
+
+[keys-of-events-used-as-they-come]
+finds = ["obs.misspelt"]
+
+[keys-of-events-decoded]
+finds = []
+
+[the-set-before-deleted-at-once]
+finds = ["obs.deletedinuse", "~obs.deletes"]
+
+[the-set-before-deleted-once-out-of-use]
+finds = ["~obs.deletes"]
+
+[a-tag-set-that-takes-the-others-away]
+finds = ["obs.tagslost"]
+
+[a-tag-added-to-those-there]
+finds = []
+
+[the-newest-by-a-time-a-copy-renews]
+finds = ["obs.renewed"]
+
+[the-newest-by-its-version]
+finds = []
+
+[a-second-batch-taken-for-stored]
+finds = ["obs.notstored"]
+
+[a-second-batch-put-with-the-first]
+finds = []

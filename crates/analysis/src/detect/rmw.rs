@@ -233,6 +233,9 @@ pub(super) fn rmw(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
         if !several && crate::publish::is_current(k) && !ctx.any {
             continue;
         }
+        if group.iter().all(|c| claims.stale.contains(&c.2)) {
+            continue;
+        }
         if !several && group.iter().any(|c| claims.pieces.contains(&c.2)) {
             continue;
         }

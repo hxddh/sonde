@@ -45,6 +45,7 @@ pub mod replay;
 pub mod report;
 pub mod request;
 pub mod retried;
+pub mod review;
 pub mod run;
 pub mod share;
 pub mod signals;

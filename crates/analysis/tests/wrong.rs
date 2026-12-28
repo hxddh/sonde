@@ -1437,3 +1437,331 @@ fn a_cursor_that_stays_behind_takes_no_order_for_granted() {
     };
     assert_eq!((rests(0), rests(1)), (1, 0));
 }
+
+// ---- 50.0: what a run did to its data, each beside its look-alike
+
+/// `op` of `key` by the function `by`, its contents `tag`.
+fn by<'a>(r: &'a mut Run, op: &str, key: &str, by: &str, tag: &str) -> &'a mut Record {
+    r.at += 60;
+    let x = r.send(op, key, tag.len() as u64 + 600);
+    says(x, "x-sonde-caller", by);
+    if !tag.is_empty() {
+        etag(x, tag);
+    }
+    x
+}
+
+fn looks(r: &mut Run, prefix: &str, keys: usize, who: &str) {
+    r.at += 60;
+    says(r.list(prefix, keys, false), "x-sonde-caller", who);
+}
+
+/// The same found of the whole records as of the app's lean ones, or not at
+/// all.
+fn is(r: &Run, key: &str, n: Option<&str>) {
+    let o = both(r, key);
+    assert_eq!(
+        o.as_ref().map(|o| (o.level, arg(o, "n"))),
+        n.map(|n| ("warn", n.to_string())),
+        "{key}: {o:?}"
+    );
+}
+
+#[test]
+fn a_number_taken_by_a_count_that_stands_already() {
+    let run = |deleted: bool, read: bool, held: bool| {
+        let mut r = Run::default();
+        for n in 1..6 {
+            looks(&mut r, "quotes/", n - 1, "app.py:5 store");
+            let k = format!("quotes/Q-{n:04}.json");
+            by(&mut r, "PutObject", &k, "app.py:7 store", &format!("v{n}"));
+        }
+        if deleted {
+            by(
+                &mut r,
+                "DeleteObject",
+                "quotes/Q-0002.json",
+                "app.py:9 withdraw",
+                "",
+            );
+        }
+        if read {
+            by(
+                &mut r,
+                "GetObject",
+                "quotes/Q-0005.json",
+                "app.py:12 show",
+                "v5",
+            );
+        }
+        looks(&mut r, "quotes/", 4, "app.py:5 store");
+        let n = if deleted { 5 } else { 6 };
+        let k = format!("quotes/Q-{n:04}.json");
+        let w = by(&mut r, "PutObject", &k, "app.py:7 store", "v6");
+        if held {
+            says(w, "if-none-match", "*");
+        }
+        r
+    };
+    is(&run(true, false, false), "obs.nameinuse", Some("1"));
+    // the next number was free; what stood there was read; the store refuses
+    // a name in use
+    is(&run(false, false, false), "obs.nameinuse", None);
+    is(&run(true, true, false), "obs.nameinuse", None);
+    is(&run(true, false, true), "obs.nameinuse", None);
+}
+
+#[test]
+fn a_round_made_of_the_round_before() {
+    let run = |early: bool, looked: bool| {
+        let mut r = Run::default();
+        let write = |r: &mut Run, round: usize| {
+            for n in 0..6 {
+                let (k, tag) = (format!("parts/{n}.json"), format!("r{round}-{n}"));
+                by(r, "PutObject", &k, "app.py:5 score", &tag);
+            }
+        };
+        let merge = |r: &mut Run, round: usize| {
+            if looked {
+                looks(r, "parts/", 6, "app.py:9 wait");
+            }
+            for n in 0..6 {
+                let (k, tag) = (format!("parts/{n}.json"), format!("r{round}-{n}"));
+                by(r, "GetObject", &k, "app.py:12 merge", &tag);
+            }
+            let k = format!("whole/{}.json", r.at);
+            by(r, "PutObject", &k, "app.py:14 merge", &format!("w{round}"));
+        };
+        write(&mut r, 1);
+        merge(&mut r, 1);
+        if early {
+            merge(&mut r, 1);
+            write(&mut r, 2);
+        } else {
+            write(&mut r, 2);
+            merge(&mut r, 2);
+        }
+        r
+    };
+    is(&run(true, true), "obs.staleround", Some("6"));
+    is(&run(false, true), "obs.staleround", None);
+    // nothing waited for: a report made again as it pleases
+    is(&run(true, false), "obs.staleround", None);
+}
+
+#[test]
+fn what_a_program_made_taken_for_its_input() {
+    let run = |out: &str| {
+        let mut r = Run::default();
+        let names: Vec<String> = (0..6).map(|n| format!("IMG_{n:04}.jpg")).collect();
+        for n in &names {
+            by(
+                &mut r,
+                "GetObject",
+                &format!("in/{n}"),
+                "app.py:5 preview",
+                n,
+            );
+            let k = format!("{out}preview_{n}");
+            by(
+                &mut r,
+                "PutObject",
+                &k,
+                "app.py:7 preview",
+                &format!("p{n}"),
+            );
+        }
+        for n in names.iter().filter(|_| out == "in/") {
+            let k = format!("in/preview_{n}");
+            by(
+                &mut r,
+                "GetObject",
+                &k,
+                "app.py:5 preview",
+                &format!("p{n}"),
+            );
+            let k = format!("in/preview_preview_{n}");
+            by(
+                &mut r,
+                "PutObject",
+                &k,
+                "app.py:7 preview",
+                &format!("pp{n}"),
+            );
+        }
+        r
+    };
+    is(&run("in/"), "obs.ownoutput", Some("6"));
+    is(&run("made/"), "obs.ownoutput", None);
+    // a name that says a word twice by itself is nobody's output
+    let mut r = Run::default();
+    for n in 0..4 {
+        let k = format!("in/night_night_{n}.jpg");
+        by(&mut r, "PutObject", &k, "app.py:3 fill", &k);
+    }
+    is(&r, "obs.ownoutput", None);
+}
+
+#[test]
+fn a_name_used_as_the_event_spells_it() {
+    let run = |there: bool, again: bool| {
+        let mut r = Run::default();
+        for k in ["in/Elm Street 4/a.dxf", "in/Oak Lane 1/b.dxf"] {
+            if there {
+                by(&mut r, "PutObject", k, "app.py:3 upload", k);
+            }
+            let spelt = k.replace(' ', "+");
+            by(&mut r, "GetObject", &spelt, "app.py:9 handle", "").status = Some(404);
+            if again {
+                by(&mut r, "GetObject", k, "app.py:11 handle", k);
+            }
+        }
+        r
+    };
+    let o = both(&run(true, false), "obs.misspelt").unwrap();
+    assert_eq!(arg(&o, "n"), "2");
+    assert_eq!(arg(&o, "real"), "in/Elm Street 4/a.dxf");
+    // nothing stands there; it looks for both on purpose
+    is(&run(false, false), "obs.misspelt", None);
+    is(&run(true, true), "obs.misspelt", None);
+}
+
+#[test]
+fn a_set_deleted_under_its_reader() {
+    let run = |deleter: &str, part_way: bool| {
+        let mut r = Run::default();
+        let k = |n: usize| format!("set-1/{n}.json");
+        for n in 0..8 {
+            by(
+                &mut r,
+                "PutObject",
+                &k(n),
+                "app.py:3 publish",
+                &format!("v{n}"),
+            );
+        }
+        for n in (0..4).filter(|_| part_way) {
+            by(
+                &mut r,
+                "GetObject",
+                &k(n),
+                "app.py:20 read",
+                &format!("v{n}"),
+            );
+        }
+        for n in 0..8 {
+            by(&mut r, "DeleteObject", &k(n), deleter, "");
+        }
+        for n in 4..8 {
+            by(&mut r, "GetObject", &k(n), "app.py:20 read", "").status = Some(404);
+        }
+        r
+    };
+    is(&run("app.py:9 tidy", true), "obs.deletedinuse", Some("4"));
+    // deleted by who read it: a queue
+    is(&run("app.py:22 read", true), "obs.deletedinuse", None);
+    // gone before the reader began
+    is(&run("app.py:9 tidy", false), "obs.deletedinuse", None);
+}
+
+#[test]
+fn tags_put_over_the_tags_before() {
+    let run = |asked: bool, whole: bool| {
+        let mut r = Run::default();
+        for n in 0..3 {
+            let k = format!("letters/{n}.txt");
+            let w = by(&mut r, "PutObject", &k, "app.py:3 store", &k);
+            says(w, "x-amz-tagging", "client=K1&retention=7y");
+            if asked {
+                by(&mut r, "GetObjectTagging", &k, "app.py:8 sent", "");
+            }
+            let old = "<Tag><Key>client</Key><Value>K1</Value></Tag><Tag><Key>retention</Key><Value>7y</Value></Tag>";
+            let old = if whole { old } else { "" };
+            let t = by(&mut r, "PutObjectTagging", &k, "app.py:9 sent", "");
+            t.rare_mut().request_body = Some(format!(
+                "<Tagging><TagSet>{old}<Tag><Key>state</Key><Value>sent</Value></Tag></TagSet></Tagging>"
+            ));
+        }
+        r
+    };
+    let o = both(&run(false, false), "obs.tagslost").unwrap();
+    assert_eq!(arg(&o, "what"), "client, retention");
+    is(&run(true, false), "obs.tagslost", None);
+    is(&run(false, true), "obs.tagslost", None);
+}
+
+#[test]
+fn an_old_one_made_the_newest_by_a_copy_onto_itself() {
+    let run = |copied: bool, reads: &[&str]| {
+        let mut r = Run::default();
+        let all = ["lift-2.8.0.bin", "lift-2.8.1.bin", "lift-2.10.0.bin"];
+        for k in all {
+            by(
+                &mut r,
+                "PutObject",
+                &format!("fw/{k}"),
+                "app.py:3 release",
+                k,
+            );
+        }
+        for k in all.iter().take(2).filter(|_| copied) {
+            let w = by(
+                &mut r,
+                "CopyObject",
+                &format!("fw/{k}"),
+                "app.py:9 colder",
+                k,
+            );
+            says(w, "x-amz-copy-source", &format!("b/fw/{k}"));
+        }
+        looks(&mut r, "fw/", 3, "app.py:14 newest");
+        for k in reads {
+            by(
+                &mut r,
+                "GetObject",
+                &format!("fw/{k}"),
+                "app.py:16 newest",
+                k,
+            );
+        }
+        both(&r, "obs.renewed")
+    };
+    let o = run(true, &["lift-2.8.1.bin"]).unwrap();
+    assert_eq!(arg(&o, "newest"), "lift-2.10.0.bin");
+    assert!(run(true, &["lift-2.10.0.bin"]).is_none());
+    assert!(run(false, &["lift-2.8.1.bin"]).is_none());
+    // each read, whatever its time
+    assert!(run(true, &["lift-2.8.0.bin", "lift-2.8.1.bin"]).is_none());
+}
+
+#[test]
+fn a_body_refused_and_stored_nowhere() {
+    let run = |same: bool, again: bool| {
+        let mut r = Run::default();
+        for n in 0..3 {
+            let k = format!("hours/{n}.jsonl");
+            let w = by(&mut r, "PutObject", &k, "app.py:3 flush", "a");
+            says(w, "if-none-match", "*");
+            let w = by(
+                &mut r,
+                "PutObject",
+                &k,
+                "app.py:3 flush",
+                if same { "a" } else { "" },
+            );
+            says(w, "if-none-match", "*");
+            w.request_bytes = Some(if same { 601 } else { 900 + n }).into();
+            w.status = Some(412);
+            if again {
+                let k = format!("hours/{n}-1.jsonl");
+                by(&mut r, "PutObject", &k, "app.py:5 flush", "b").request_bytes =
+                    Some(900 + n).into();
+            }
+        }
+        r
+    };
+    is(&run(false, false), "obs.notstored", Some("3"));
+    // the same sent twice; sent again under the next name
+    is(&run(true, false), "obs.notstored", None);
+    is(&run(false, true), "obs.notstored", None);
+}

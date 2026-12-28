@@ -956,6 +956,7 @@ async fn every_json_output_is_as_its_schema_says() {
             sonde_analysis::data::Data {
                 tried: 8,
                 stopped: Some(5),
+                told: 1,
                 writes: 12,
                 objects: 7,
                 varying: 1,
@@ -972,6 +973,7 @@ async fn every_json_output_is_as_its_schema_says() {
                     endless: true,
                     exact: false,
                     read: true,
+                    told: true,
                     claimed: Some("receipts/p-1041.json".into()),
                     refused: Some("DeleteObjects".into()),
                     commits: 1,

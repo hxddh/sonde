@@ -13,6 +13,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Barrier
+from urllib.parse import quote_plus, unquote_plus
 
 import boto3
 from botocore.config import Config
@@ -1486,6 +1487,219 @@ def a_file_read_in_pieces(t):
 @case
 def a_file_read_in_pieces_of_one_version(t):
     in_pieces(t, True)
+
+
+# ---- by what a run did to its data (50.0)
+
+
+def numbered(t, by_count):
+    """Quotes numbered in turn, one of them withdrawn, and two more."""
+    folder = f"{t}quotes/"
+
+    def store(body):
+        there = [o["Key"] for o in s3.list_objects_v2(Bucket=B, Prefix=folder).get("Contents", [])]
+        n = len(there) if by_count else max((int(k[-9:-5]) for k in there), default=0)
+        put(f"{folder}{n + 1:04}.json", {"quote": body, "lines": "x" * 600})
+
+    for n in range(6):
+        store(n)
+    s3.delete_object(Bucket=B, Key=f"{folder}0002.json")
+    for n in range(2):
+        store(f"late {n}")
+
+
+@case
+def numbers_told_by_a_count(t):
+    numbered(t, True)
+
+
+@case
+def numbers_told_by_the_highest(t):
+    numbered(t, False)
+
+
+def evenings(t, own_folder):
+    """Parts scored each evening and merged once they are there; on the second, the merge begins first."""
+
+    def folder(evening):
+        return f"{t}parts/{evening}/" if own_folder else f"{t}parts/"
+
+    def score(evening):
+        for n in range(6):
+            put(f"{folder(evening)}{n}.json", {"evening": evening, "part": n, "scores": "x" * (600 + evening)})
+
+    def merge(evening):
+        while s3.list_objects_v2(Bucket=B, Prefix=folder(evening)).get("KeyCount", 0) < 6:
+            time.sleep(0.05)
+        whole = [json.loads(get(f"{folder(evening)}{n}.json")) for n in range(6)]
+        put(f"{t}merged/{evening}.json", whole)
+
+    score(1)
+    merge(1)
+    with ThreadPoolExecutor(1) as pool:
+        merging = pool.submit(merge, 2)
+        time.sleep(0.6)
+        score(2)
+        merging.result()
+
+
+@case
+def a_merge_that_waits_for_the_last_evenings_parts(t):
+    evenings(t, False)
+
+
+@case
+def a_merge_that_waits_for_its_own_evenings_parts(t):
+    evenings(t, True)
+
+
+def previews(t, out):
+    many(lambda n: put(f"{t}in/IMG_{n:04}.jpg", bytes([n]) * 5000), range(12))
+    for _ in range(2):
+        for page in s3.get_paginator("list_objects_v2").paginate(Bucket=B, Prefix=f"{t}in/"):
+            for o in page.get("Contents", []):
+                name = o["Key"].rsplit("/", 1)[1]
+                put(f"{t}{out}preview_{name}", get(o["Key"])[:900])
+
+
+@case
+def previews_stored_among_the_pictures(t):
+    previews(t, "in/")
+
+
+@case
+def previews_stored_in_a_folder_of_their_own(t):
+    previews(t, "previews/")
+
+
+def events(t, decode):
+    """Drawings indexed by the keys of their events, which come percent-encoded."""
+    keys = [f"{t}in/{street}/plan.dxf" for street in ("Elm Street 4", "Oak Lane 1", "Mill+Weir 9", "harbour")]
+    for k in keys:
+        put(k, b"d" * 3000)
+    for k in keys:
+        k = quote_plus(k, safe="/")
+        try:
+            put(f"{t}index/{uuid.uuid5(uuid.NAMESPACE_URL, k)}.json", {"bytes": len(get(unquote_plus(k) if decode else k))})
+        except s3.exceptions.NoSuchKey:
+            print(k, "was withdrawn")
+
+
+@case
+def keys_of_events_used_as_they_come(t):
+    events(t, False)
+
+
+@case
+def keys_of_events_decoded(t):
+    events(t, True)
+
+
+def sets(t, at_once):
+    """Prices published as a set and a pointer, while a shop loads the set before."""
+
+    def publish(version):
+        many(lambda n: put(f"{t}prices/{version}/{n:02}.json", {"prices": "x" * 900, "version": version}), range(20))
+        put(f"{t}prices/current.json", {"set": version})
+
+    def tidy(version):
+        for n in range(20):
+            s3.delete_object(Bucket=B, Key=f"{t}prices/{version}/{n:02}.json")
+
+    def load():
+        version = json.loads(get(f"{t}prices/current.json"))["set"]
+        try:
+            for n in range(20):
+                get(f"{t}prices/{version}/{n:02}.json")
+                time.sleep(0.03)
+        except s3.exceptions.NoSuchKey:
+            print("no new prices")
+
+    publish(1)
+    with ThreadPoolExecutor(1) as pool:
+        shop = pool.submit(load)
+        time.sleep(0.2)
+        publish(2)
+        if not at_once:
+            shop.result()  # (as long as a load takes)
+        tidy(1)
+        shop.result()
+
+
+@case
+def the_set_before_deleted_at_once(t):
+    sets(t, True)
+
+
+@case
+def the_set_before_deleted_once_out_of_use(t):
+    sets(t, False)
+
+
+def letters(t, whole):
+    for n in range(4):
+        k = f"{t}letters/{n}.txt"
+        put(k, b"l" * 2000, Tagging="client=K1&retention=7y")
+        tags = s3.get_object_tagging(Bucket=B, Key=k)["TagSet"] if whole else []
+        s3.put_object_tagging(Bucket=B, Key=k, Tagging={"TagSet": [*tags, {"Key": "state", "Value": "sent"}]})
+
+
+@case
+def a_tag_set_that_takes_the_others_away(t):
+    letters(t, False)
+
+
+@case
+def a_tag_added_to_those_there(t):
+    letters(t, True)
+
+
+def builds(t, by_time):
+    """The newest build, once the old ones were moved to a colder class."""
+    for v in ("2.8.0", "2.8.1", "2.10.0"):
+        put(f"{t}builds/lift-{v}.bin", v.encode() * (60 * KB))
+        time.sleep(1.1)  # (a listing's times are of a second)
+    for v in ("2.8.0", "2.8.1"):
+        k = f"{t}builds/lift-{v}.bin"
+        s3.copy_object(Bucket=B, Key=k, CopySource={"Bucket": B, "Key": k}, StorageClass="STANDARD_IA")
+    there = s3.list_objects_v2(Bucket=B, Prefix=f"{t}builds/")["Contents"]
+    version = lambda o: [int(n) for n in o["Key"].rsplit("-", 1)[1].removesuffix(".bin").split(".")]  # noqa: E731
+    get(max(there, key=(lambda o: o["LastModified"]) if by_time else version)["Key"])
+
+
+@case
+def the_newest_by_a_time_a_copy_renews(t):
+    builds(t, True)
+
+
+@case
+def the_newest_by_its_version(t):
+    builds(t, False)
+
+
+def hours(t, merged):
+    """Readings stored under their hour; a second batch comes for each hour."""
+    for batch in range(2):
+        for hour in range(3):
+            k, body = f"{t}readings/{hour:02}.jsonl", b"r" * (900 + 50 * batch + hour)
+            try:
+                put(k, body, IfNoneMatch="*")
+            except ClientError as e:
+                if e.response["Error"]["Code"] != "PreconditionFailed":
+                    raise
+                if merged:
+                    r = s3.get_object(Bucket=B, Key=k)
+                    put(k, r["Body"].read() + body, IfMatch=r["ETag"])
+
+
+@case
+def a_second_batch_taken_for_stored(t):
+    hours(t, False)
+
+
+@case
+def a_second_batch_put_with_the_first(t):
+    hours(t, True)
 
 
 if __name__ == "__main__":

@@ -46,6 +46,10 @@ pub enum Standing {
     /// what a refused delete did not take (48.0). Nothing of its own reads
     /// them as data; whether another program does, its requests cannot say.
     Leftovers,
+    /// `denied` alone (50.0): refused a request for good it went on, its data
+    /// short, and wrote what failed on its output. Whoever reads that
+    /// knows; its exit code does not say so.
+    Told,
     /// It finished, but gave up on a read or left something behind.
     Degraded,
     /// It exited with an error, or dropped a write and said nothing.
@@ -70,10 +74,11 @@ impl Standing {
             Standing::Survived => 0,
             Standing::Untested => 1,
             Standing::Leftovers => 2,
-            Standing::Unclear => 3,
-            Standing::Degraded => 4,
-            Standing::Broke => 5,
-            Standing::Refused => 6,
+            Standing::Told => 3,
+            Standing::Unclear => 4,
+            Standing::Degraded => 5,
+            Standing::Broke => 6,
+            Standing::Refused => 7,
         };
         if worse(to) > worse(*self) {
             *self = to;
@@ -84,6 +89,7 @@ impl Standing {
         match self {
             Standing::Survived => "survived",
             Standing::Leftovers => "leftovers",
+            Standing::Told => "told",
             Standing::Degraded => "degraded",
             Standing::Broke => "broke",
             Standing::Unclear => "unclear",
@@ -2383,13 +2389,14 @@ pub fn load(run: &std::path::Path) -> Vec<Trial> {
 }
 
 /// A run's trials in a word: the worst standing among them (broke, then
-/// degraded, refused, unclear, leftovers, then survived; untested when none met a request).
+/// degraded, refused, unclear, told, leftovers, then survived; untested when none met a request).
 pub fn worst(trials: &[Trial]) -> Option<Standing> {
     [
         Standing::Broke,
         Standing::Degraded,
         Standing::Refused,
         Standing::Unclear,
+        Standing::Told,
         Standing::Leftovers,
         Standing::Survived,
         Standing::Untested,
@@ -3139,6 +3146,8 @@ pub fn findings(trials: &[Trial]) -> Vec<crate::episode::Observation> {
                 sdk: f.sdk.clone(),
                 identity: t.identity(),
                 kind: TRIAL.to_string(),
+                seen: Some("could"),
+                needs: Some(p("needs.trial", &[])),
                 saves_cost: 0.0,
                 expected: None,
                 simulated: None,

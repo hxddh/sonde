@@ -420,6 +420,8 @@ pub fn finding(
         sdk: sonde_proxy::callers::sdk_of(records),
         identity: IDENTITY.into(),
         kind: IDENTITY.into(),
+        seen: None,
+        needs: None,
         saves_cost: 0.0,
         expected: None,
         simulated: None,

@@ -227,6 +227,9 @@ Within a major:
   - A run keeps what its listings named (keys, times, sizes; 100,000 a run): a larger file, and more in it to
     [hide before it is shared](security.md). `share` and `report` hide keys there as elsewhere.
   - Premises (`why.premises`, `show --by premise`) are no findings: `check` does not fail on them.
+- **50.0**:
+  - Findings: `obs.nameinuse`, `obs.staleround`, `obs.ownoutput`, `obs.misspelt`, `obs.deletedinuse`, `obs.tagslost`, `obs.renewed` and
+    `obs.notstored` are new warnings, and `check` fails on each until it is fixed.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

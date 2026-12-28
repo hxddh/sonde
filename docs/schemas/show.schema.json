@@ -461,6 +461,14 @@
             "obs.passedover",
             "obs.movedfirst",
             "obs.neverread",
+            "obs.nameinuse",
+            "obs.staleround",
+            "obs.ownoutput",
+            "obs.misspelt",
+            "obs.deletedinuse",
+            "obs.tagslost",
+            "obs.renewed",
+            "obs.notstored",
             "obs.unusednames",
             "obs.readagain",
             "obs.overlap",
@@ -895,6 +903,7 @@
           "enum": [
             "survived",
             "leftovers",
+            "told",
             "degraded",
             "broke",
             "untested",
@@ -1091,6 +1100,10 @@
               "type": "integer",
               "description": "`denied` alone (48.0): of `tried`, those the program stopped at with an error, as it should."
             },
+            "told": {
+              "type": "integer",
+              "description": "`denied` alone (50.0): of `wrong`, those whose output said what failed, as no clean run's does. With all of them so the trial's `standing` is `told`, and `check` lets it pass. Absent at 0."
+            },
             "writes": {
               "type": "integer",
               "description": "Writes its clean run made: `tried` of them were tried (`denied`: kinds of request it sent)."
@@ -1155,6 +1168,10 @@
                   "read": {
                     "type": "boolean",
                     "description": "Present (true) when they are of a kind its clean run reads whole: data to it, not leftovers (48.0)."
+                  },
+                  "told": {
+                    "type": "boolean",
+                    "description": "`denied`: the program's output said what failed (50.0). Absent when it did not."
                   },
                   "claimed": {
                     "type": "string",
@@ -1228,6 +1245,7 @@
                 "enum": [
                   "survived",
                   "leftovers",
+                  "told",
                   "degraded",
                   "broke",
                   "untested",
@@ -2276,6 +2294,18 @@
               "text": {
                 "type": "string",
                 "description": "Display text, not stable: what it is and what to change."
+              },
+              "seen": {
+                "type": "string",
+                "enum": [
+                  "happened",
+                  "could"
+                ],
+                "description": "Of a fault in what the program does (50.0): it `happened` in this run, or `could`, once what `needs` says does, which nothing in the run shows it did. Absent of what costs time or money: that it did."
+              },
+              "needs": {
+                "type": "string",
+                "description": "Of one that `could` (50.0): what has to happen for it. Display text."
               },
               "at": {
                 "type": [

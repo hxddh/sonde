@@ -89,6 +89,8 @@ enum Command {
     Check(cmd::record::CheckArgs),
     /// A run as one HTML file anyone opens in a browser.
     Share(cmd::share::ShareArgs),
+    /// A run as a case for an agent you name, and what it claims held to the recording.
+    Review(cmd::review::ReviewArgs),
     /// A run's requests sent again to another endpoint, and the answers compared.
     Replay(cmd::replay::ReplayArgs),
     /// A bucket's size and why, and its incomplete uploads.
@@ -157,7 +159,7 @@ fn generate() -> ExitCode {
 /// one list of eleven.
 const GROUPS: &[(&str, &[&str])] = &[
     ("Record", &["run", "import", "replay"]),
-    ("Read a run", &["runs", "show", "check", "share"]),
+    ("Read a run", &["runs", "show", "review", "check", "share"]),
     ("Buckets", &["bucket", "endpoints"]),
 ];
 
@@ -203,7 +205,7 @@ fn grouped(cmd: clap::Command) -> clap::Command {
 /// The commands that only read what is on this machine: a run's file,
 /// the configuration. The options that say which store to talk to are not
 /// theirs.
-const READS_FILES: &[&str] = &["runs", "show", "check", "share"];
+const READS_FILES: &[&str] = &["runs", "show", "review", "check", "share"];
 
 /// The options of the endpoint, which a command that reads
 /// files has no use for: left out of its help (they are still taken, as
@@ -313,6 +315,7 @@ fn main() -> ExitCode {
             Command::Import(a) => cmd::runs::import(&sonde, a).await,
             Command::Show(a) => cmd::record::show(&sonde, a).await,
             Command::Share(a) => cmd::share::run(&sonde, a).await,
+            Command::Review(a) => cmd::review::run(&sonde, a).await,
             Command::Replay(a) => cmd::replay::run(&sonde, a).await,
             Command::Check(a) => cmd::record::check(&sonde, a).await,
             Command::Bucket(a) => cmd::bucket::run(&sonde, &cli, a).await,

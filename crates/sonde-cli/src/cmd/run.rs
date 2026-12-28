@@ -402,6 +402,8 @@ pub(super) struct Ran {
     pub(super) signal: Option<i32>,
     /// It ran past its limit and sonde ended it.
     pub(super) stopped: bool,
+    /// What its output said of a failure (a trial's run).
+    told: std::collections::BTreeSet<u64>,
     /// Against the program's run before (a run of its own, not a trial's).
     verdict: Option<sonde_analysis::fixloop::Verdict>,
     /// Why the verdict is unclear, when its findings and its time disagree.
@@ -1003,6 +1005,7 @@ impl data_trial::Host for Tried<'_> {
             code: ran.code,
             over: ran.stopped,
             cut: ran.signal.is_some(),
+            told: ran.told,
         })
     }
 
@@ -1035,6 +1038,39 @@ impl data_trial::Host for Tried<'_> {
     fn judged(&self, t: &sonde_analysis::trial::Trial) {
         eprintln!("{}", trial_line(t, self.color, self.width));
     }
+}
+
+/// Reads a trial's output to its end (another program may hold it open past
+/// its own: then for a moment after it ended), for what it says of a failure.
+fn hear_out(
+    out: Option<impl tokio::io::AsyncRead + Unpin + Send + 'static>,
+    ended: tokio::sync::watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<std::collections::BTreeSet<u64>> {
+    tokio::spawn(async move {
+        use tokio::io::AsyncReadExt;
+        let mut told = sonde_analysis::data::Telling::default();
+        let Some(mut out) = out else {
+            return told.ends();
+        };
+        let mut ended = ended;
+        let over = async {
+            let _ = ended.wait_for(|e| *e).await;
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        };
+        tokio::pin!(over);
+        let mut buf = vec![0u8; 16 << 10];
+        loop {
+            tokio::select! {
+                biased;
+                n = out.read(&mut buf) => match n {
+                    Ok(n) if n > 0 => told.hears(&buf[..n]),
+                    _ => break,
+                },
+                () = &mut over => break,
+            }
+        }
+        told.ends()
+    })
 }
 
 /// What a trial's runs came to, in a sentence: "did not break" only when
@@ -1077,6 +1113,10 @@ fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
                 "The program did not break, but was degraded under {degraded} of {judged}: check what it left{rest}."
             )
         }
+        (_, 0) if unjudged.is_empty() && count(Standing::Told) > 0 => {
+            "The program did not break: refused a request for good, it said what failed, and exited 0."
+                .to_string()
+        }
         (_, 0) if unjudged.is_empty() && count(Standing::Leftovers) > 0 => format!(
             "The program did not break; it left more objects than its clean run under {}.",
             count(Standing::Leftovers)
@@ -1096,7 +1136,7 @@ fn trials_summary(standings: &[sonde_analysis::trial::Standing]) -> String {
 pub fn trial_line(t: &sonde_analysis::trial::Trial, color: bool, width: usize) -> String {
     use sonde_analysis::trial::Standing;
     let code = match t.standing {
-        Standing::Survived | Standing::Leftovers => "32",
+        Standing::Survived | Standing::Leftovers | Standing::Told => "32",
         Standing::Degraded => "33",
         Standing::Broke => "31",
         Standing::Untested | Standing::Unclear => "2",
@@ -1299,9 +1339,10 @@ pub(super) async fn run_once(
         child.env(k, v);
     }
     if under.is_some() {
-        // a trial's output is the clean run's again: the verdict is what is read
-        child.stdout(std::process::Stdio::null());
-        child.stderr(std::process::Stdio::null());
+        // a trial's output is the clean run's again: not shown, and listened
+        // to for what it says of a failure (`data::Telling`)
+        child.stdout(std::process::Stdio::piped());
+        child.stderr(std::process::Stdio::piped());
     }
     // a run is a process group of its own, so that ending it ends what it
     // started too (a supervisor's children, a shell's pipeline). Not the
@@ -1350,6 +1391,13 @@ pub(super) async fn run_once(
         }
     };
     guard.watch(child.id(), own_group, std::env::current_exe().ok());
+    let (over_said, ended_too) = tokio::sync::watch::channel(false);
+    let heard = under.is_some().then(|| {
+        (
+            hear_out(child.stdout.take(), ended_too.clone()),
+            hear_out(child.stderr.take(), ended_too),
+        )
+    });
     let watch = under
         .is_none()
         .then(|| sonde_analysis::vitals::Watch::begin(child.id(), folder, started.writer.clone()));
@@ -1495,6 +1543,12 @@ pub(super) async fn run_once(
     }
     if let Some(f) = feeder {
         f.abort();
+    }
+    let mut told = std::collections::BTreeSet::new();
+    let _ = over_said.send(true);
+    if let Some((a, b)) = heard {
+        told.extend(a.await.unwrap_or_default());
+        told.extend(b.await.unwrap_or_default());
     }
     // a run sonde ended on SIGTERM ended as sonde does (143), whatever
     // signal took its processes down
@@ -1695,6 +1749,7 @@ pub(super) async fn run_once(
         wall_ms,
         signal,
         stopped,
+        told,
         verdict,
         unclear,
         on_time,

@@ -25,7 +25,7 @@ import { runName } from "./manage";
 export { scenarioLabel };
 
 
-export const STANDING = { survived: "ok", leftovers: "ok", degraded: "warn", broke: "fail", untested: "quiet", unclear: "quiet", refused: "refused" } as const;
+export const STANDING = { survived: "ok", leftovers: "ok", told: "ok", degraded: "warn", broke: "fail", untested: "quiet", unclear: "quiet", refused: "refused" } as const;
 
 /** When a verdict was given: its time of day where that is today, else its day and time. */
 const moment = (at: string) => {
@@ -71,7 +71,7 @@ export function trialText(x: Trial): string {
     const left = most ? p("leftovers", { n: count(d.wrong.length), key: most.key ?? "", most: count(most.extra) }) : "";
     if (d.stopped !== undefined && d.stopped !== null) {
       const right = d.tried - d.stopped - d.wrong.length;
-      return p("denied", { tried: count(d.tried) }) + (d.stopped ? p("denied.stopped", { n: count(d.stopped) }) : "") + (right > 0 && x.standing !== "unclear" ? p("denied.right", { n: count(right) }) : "") + (left ? left : d.wrong.length ? p("denied.wrong", { n: count(d.wrong.length) }) : "");
+      return p("denied", { tried: count(d.tried) }) + (d.stopped ? p("denied.stopped", { n: count(d.stopped) }) : "") + (right > 0 && x.standing !== "unclear" ? p("denied.right", { n: count(right) }) : "") + (left ? left : (d.told ? p("denied.told", { n: count(d.told) }) : "") + (d.wrong.length > (d.told ?? 0) ? p("denied.wrong", { n: count(d.wrong.length - (d.told ?? 0)) }) : ""));
     }
     const done = x.scenario === "crash" ? p(d.tried === d.writes ? "crash.all" : "crash", { tried: count(d.tried), writes: count(d.writes) }) : p("copies");
     const found = left ? left : d.wrong.length ? (x.scenario === "crash" ? p("wrong", { n: count(d.wrong.length) }) : "") : d.tried && x.standing !== "unclear" ? p("same", { n: count(d.objects) }) : "";

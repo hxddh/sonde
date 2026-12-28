@@ -1789,6 +1789,12 @@ pub struct Observation {
     /// What kind of finding it is, as its identity begins (`obs.headget`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kind: String,
+    /// Of a fault: `happened` in this run, or `could` once `needs` does
+    /// ([`crate::program::seen_of`], 50.0). None of what costs time or money.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Phrase>,
     /// What the requests it would save cost, in the run's currency.
     #[serde(default, skip_serializing_if = "is_zero_ms")]
     pub saves_cost: f64,

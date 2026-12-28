@@ -9,6 +9,7 @@ pub mod mpu;
 mod progress;
 pub mod record;
 pub mod replay;
+pub mod review;
 pub mod run;
 pub mod runs;
 pub mod share;

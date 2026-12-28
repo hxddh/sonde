@@ -74,7 +74,8 @@ is the same on every attempt. Both runs' summaries say it.
 
 The tour's pictures are a record, not a gate ([the tour](../../CONTRIBUTING.md#the-tour-and-its-pictures)); a red
 nightly job (an advisory, Maven, MinIO) holds nothing, and is told: an issue *CI, by schedule: red* names each job and its
-step, and the next green night closes it (`scripts/nightly-word.sh`, for Fuzz and nsh next too). Rust's caches are a few
+step, and the next green night closes it (`scripts/nightly-word.sh`, for Fuzz and nsh next too); a night whose only
+jobs not green are ones no machine took opens none. Rust's caches are a few
 shared keys (`debug`, `release`, `lint`, `app`, …), each saved by one job of `main`'s runs, so a pull request's
 never push out the ones every run reads. The Native Shell commit is read from `Cargo.toml` (`.github/actions/nsh`);
 the viewer's web runtime is kept by that commit and Rust's version. `fuzz.yml` runs the fuzzers weekly,

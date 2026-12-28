@@ -732,6 +732,20 @@ pub fn claimed(records: &[Record]) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether the program went on to a marker (`_SUCCESS`, `manifest.json`)
+/// after it was refused a request: whoever goes by that takes the rest for
+/// whole, whatever the program printed.
+pub fn marked(records: &[Record]) -> bool {
+    let Some(after) = refused(records).map(crate::profile::end_us) else {
+        return false;
+    };
+    (records.iter()).any(|r| {
+        crate::publish::writes_object(r)
+            && crate::profile::start_us(r) >= after
+            && r.key.as_deref().is_some_and(crate::publish::is_marker)
+    })
+}
+
 /// The request a run was refused, among its records.
 pub fn refused(records: &[Record]) -> Option<&Record> {
     records
@@ -1123,6 +1137,9 @@ pub struct Wrong {
     /// delete left there (a receipt, a mark): it took it for deleted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claimed: Option<String>,
+    /// `denied`: its output said what failed (50.0).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
     /// How many of the extra ones are a table's commits.
     #[serde(skip)]
     pub commits: usize,
@@ -1149,9 +1166,80 @@ pub struct Data {
     /// it should.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<usize>,
+    /// `denied`: of `wrong`, those whose output said what failed (50.0).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub told: usize,
     /// The tries that left other data, or did not end well.
     #[serde(default)]
     pub wrong: Vec<Wrong>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// What a run's output says of a failure: its lines that speak of one, each
+/// as the hash of its words, so that two runs' are held together and none
+/// of what a program printed is kept.
+#[derive(Debug, Default)]
+pub struct Telling {
+    line: Vec<u8>,
+    said: BTreeSet<u64>,
+}
+
+impl Telling {
+    /// The longest line it reads whole, and the most it keeps.
+    const LINE: usize = 4096;
+    const LINES: usize = 1000;
+
+    pub fn hears(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            if matches!(b, b'\n' | b'\r') {
+                self.ends_line();
+            } else if self.line.len() < Self::LINE {
+                self.line.push(*b);
+            }
+        }
+    }
+
+    fn ends_line(&mut self) {
+        let line = std::mem::take(&mut self.line);
+        let line = String::from_utf8_lossy(&line).to_lowercase();
+        const OF: &[&str] = &[
+            "error",
+            "exception",
+            "traceback",
+            "panic",
+            "fail",
+            "denied",
+            "forbidden",
+            "403",
+            "refused",
+            "unable",
+            "cannot",
+            "can't",
+            "could not",
+            "couldn't",
+            "not stored",
+            "not saved",
+            "skipp",
+        ];
+        if self.said.len() < Self::LINES && OF.iter().any(|w| line.contains(w)) {
+            // (its numbers and ids aside: another run's are others)
+            use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+            let words: Vec<&str> = (line.split(|c: char| !c.is_alphanumeric()))
+                .filter(|w| !w.is_empty() && !w.contains(|c: char| c.is_ascii_digit()))
+                .collect();
+            self.said
+                .insert(BuildHasherDefault::<DefaultHasher>::default().hash_one(words));
+        }
+    }
+
+    /// The run ended: what it said.
+    pub fn ends(mut self) -> BTreeSet<u64> {
+        self.ends_line();
+        self.said
+    }
 }
 
 /// Whether all a try left more than a clean run does are a table's commits.
@@ -1182,15 +1270,17 @@ pub fn verdict(
 ) -> Trial {
     let crash = scenario.name == sonde_proxy::fault::CRASH;
     let denied = scenario.name == sonde_proxy::fault::DENIED;
-    let worst = (data.wrong.iter()).min_by_key(|w| (rank(w), w.claimed.is_none()));
+    let worst = (data.wrong.iter()).min_by_key(|w| (w.told, rank(w), w.claimed.is_none()));
     let standing = match worst {
         None if data.tried == 0 => Standing::Untested,
         None if data.untold > 0 => Standing::Unclear,
         None => Standing::Survived,
+        Some(_) if denied && data.told == data.wrong.len() => Standing::Told,
         Some(_)
             if data
                 .wrong
                 .iter()
+                .filter(|w| !w.told)
                 .any(|w| rank(w) < 2 || w.claimed.is_some() || (w.extra > 0 && w.exact)) =>
         {
             Standing::Broke
@@ -1221,7 +1311,7 @@ pub fn verdict(
                     "trial.why.data.denied",
                     &[
                         ("op", w.refused.clone().unwrap_or_default()),
-                        ("wrong", data.wrong.len().to_string()),
+                        ("wrong", (data.wrong.len() - data.told).to_string()),
                         ("tried", data.tried.to_string()),
                     ],
                 )
@@ -1372,8 +1462,13 @@ pub fn line(t: &Trial, d: &Data) -> String {
         }
         if t.standing == Standing::Leftovers {
             out.push_str(&leftovers_line(d));
-        } else if !d.wrong.is_empty() {
-            out.push_str(&p("trial.data.denied.wrong", &n(d.wrong.len())).en());
+        } else {
+            if d.told > 0 {
+                out.push_str(&p("trial.data.denied.told", &n(d.told)).en());
+            }
+            if d.wrong.len() > d.told {
+                out.push_str(&p("trial.data.denied.wrong", &n(d.wrong.len() - d.told)).en());
+            }
         }
         if t.standing == Standing::Unclear {
             for said in t.reasons() {
@@ -1455,6 +1550,7 @@ mod tests {
             varying: untold,
             untold,
             stopped: None,
+            told: 0,
             wrong,
         };
         assert_eq!(of(data(0, vec![])).standing, Standing::Survived);
@@ -1906,6 +2002,58 @@ mod tests {
         assert_eq!(lost.standing, Standing::Broke);
         assert_eq!(lost.advice().unwrap().key, "trial.advice.denied.write");
         assert!(!lost.line().contains("all the same"), "{}", lost.line());
+    }
+
+    #[test]
+    fn a_refusal_the_program_told_of_is_no_break() {
+        let denied = sonde_proxy::fault::data_scenario("denied").unwrap();
+        let lost = |told: bool| Wrong {
+            missing: 1,
+            refused: Some("PutObject".into()),
+            told,
+            ..Wrong::default()
+        };
+        let of = |wrong: Vec<Wrong>| {
+            let told = wrong.iter().filter(|w| w.told).count();
+            let data = Data {
+                tried: 4,
+                writes: 4,
+                objects: 3,
+                stopped: Some(1),
+                told,
+                wrong,
+                ..Data::default()
+            };
+            verdict(&denied, data, (10, 10))
+        };
+        let t = of(vec![lost(true), lost(true)]);
+        assert_eq!(t.standing, Standing::Told);
+        assert!(t.line().contains("said what failed, in 2"), "{}", t.line());
+        // one of them in silence is enough, and only it is counted
+        let t = of(vec![lost(true), lost(false)]);
+        assert_eq!(t.standing, Standing::Broke);
+        let why = t.reasons().concat();
+        assert!(why.contains("1 of 4 kinds"), "{why}");
+    }
+
+    #[test]
+    fn what_a_program_prints_of_a_failure_is_heard_whatever_its_numbers() {
+        let said = |text: &str| {
+            let mut t = Telling::default();
+            // (as it comes, a few bytes at a time)
+            for piece in text.as_bytes().chunks(7) {
+                t.hears(piece);
+            }
+            t.ends()
+        };
+        assert!(said("12 files read\nno new prices\n").is_empty());
+        let one = said("Traceback (most recent call last):\n  ClientError: AccessDenied");
+        assert_eq!(one.len(), 2);
+        // what each clean run says too is nothing new
+        assert_eq!(
+            said("warning: 3 lines failed in 12ms\n"),
+            said("warning: 7 lines failed in 9ms\n")
+        );
     }
 
     #[test]

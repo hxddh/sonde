@@ -13,6 +13,7 @@ use crate::episode::Observation;
 use crate::profile::Profile;
 
 pub(crate) mod asyncio;
+mod consequence;
 mod kept;
 mod outcome;
 mod passed;
@@ -723,6 +724,9 @@ let part = s3.get_object().bucket(b).key(k).range(format!("bytes={start}-{end}")
         ],
         "obs.clockkeys" | "obs.nameorder" | "obs.raced" | "obs.passedover" | "obs.movedfirst" => {
             passed::for_key(key)
+        }
+        "obs.nameinuse" | "obs.staleround" | "obs.ownoutput" | "obs.misspelt" | "obs.deletedinuse" | "obs.tagslost" | "obs.renewed" | "obs.notstored" => {
+            consequence::for_key(key)
         }
         "obs.neverread" | "obs.unusednames" | "obs.readagain" => outcome::for_key(key),
         "obs.overlap" | "obs.laterlook" | "obs.deletednewer" | "obs.untyped" | "obs.cachedlong" | "obs.tagged" => said::for_key(key),
@@ -2861,6 +2865,14 @@ fn kind_name(key: &str) -> &'static str {
         "obs.raced" => "a key looked for and written by two at once",
         "obs.passedover" => "objects a time cursor passes over",
         "obs.neverread" => "objects that came and were never read",
+        "obs.nameinuse" => "a name in use taken for a new one",
+        "obs.staleround" => "a round that read what the last one left",
+        "obs.ownoutput" => "its own output taken for input",
+        "obs.misspelt" => "objects asked for under another spelling",
+        "obs.deletedinuse" => "objects deleted while they were being read",
+        "obs.tagslost" => "tags wiped by a later set",
+        "obs.renewed" => "an old object made the newest by a copy",
+        "obs.notstored" => "writes refused and let go",
         "obs.readagain" => "the same bytes downloaded again and again",
         "obs.unusednames" => "a folder listed for a few of its names",
         "obs.movedfirst" => "inputs moved away before their output",

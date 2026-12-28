@@ -7,6 +7,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
+use sonde_analysis::data::Telling;
 use sonde_analysis::data_trial::{CRASH_PATIENCE, Ended, Host, Once, Plan};
 use sonde_analysis::phrase::Phrase;
 use sonde_analysis::trial::{Trial, Trying};
@@ -190,7 +191,12 @@ struct App {
 impl App {
     /// The program run to its end, or until it is ended: its exit code, and
     /// whether it ran past its limit.
-    async fn program(&self, once: &Once, r: &Recording) -> Result<(Option<i32>, bool), String> {
+    async fn program(
+        &self,
+        once: &Once,
+        r: &Recording,
+        told: &mut Telling,
+    ) -> Result<(Option<i32>, bool), String> {
         let (set, unset) = program_env(r, self.callers, &once.place);
         let (mut out, mut exit, running) = crate::run::spawn(
             &command_under(&self.tried.command, Some(&once.place)),
@@ -235,6 +241,7 @@ impl App {
                             r.write(b"\x1b[1;1R");
                         }
                     }
+                    told.hears(text.as_bytes());
                     r.writer.write_log(&text);
                 }
                 () = reached(once), if !ended => {
@@ -324,10 +331,11 @@ impl Host for App {
         )
         .await?;
         let began: Began = (chrono::Utc::now(), std::time::Instant::now());
+        let mut told = Telling::default();
         let ran = if demo_job(&self.tried.command, &self.endpoint) {
             self.job(&once, &r).await
         } else {
-            self.program(&once, &r).await
+            self.program(&once, &r, &mut told).await
         };
         let exit = ran.as_ref().ok().and_then(|(code, _)| *code);
         let _ = r.finish_program(began, exit).await;
@@ -337,6 +345,7 @@ impl Host for App {
             code: code.unwrap_or(1),
             over,
             cut: self.stopped(),
+            told: told.ends(),
         })
     }
 

@@ -2479,6 +2479,14 @@ const OF_BUCKET: &[&str] = &[
     "obs.passedover",
     "obs.movedfirst",
     "obs.neverread",
+    "obs.nameinuse",
+    "obs.staleround",
+    "obs.ownoutput",
+    "obs.misspelt",
+    "obs.deletedinuse",
+    "obs.tagslost",
+    "obs.renewed",
+    "obs.notstored",
     "obs.unusednames",
     "obs.readagain",
     "obs.overlap",
@@ -2749,6 +2757,7 @@ pub fn name_findings(findings: &mut [Observation], among: &[(String, String)]) {
         *n += 1;
         o.identity = if *n == 1 { id } else { format!("{id}#{n}") };
         o.kind = kind_of(&o.identity).to_string();
+        (o.seen, o.needs) = crate::program::seen_of(&o.kind);
     }
 }
 
@@ -2918,6 +2927,14 @@ pub const FINDING_KINDS: &[&str] = &[
     "obs.passedover",
     "obs.movedfirst",
     "obs.neverread",
+    "obs.nameinuse",
+    "obs.staleround",
+    "obs.ownoutput",
+    "obs.misspelt",
+    "obs.deletedinuse",
+    "obs.tagslost",
+    "obs.renewed",
+    "obs.notstored",
     "obs.unusednames",
     "obs.readagain",
     "obs.overlap",
@@ -3930,6 +3947,8 @@ mod tests {
             sdk: None,
             identity: String::new(),
             kind: String::new(),
+            seen: None,
+            needs: None,
             saves_cost: 0.0,
             expected: None,
             simulated: None,
@@ -4016,6 +4035,8 @@ mod tests {
             sdk: None,
             identity: String::new(),
             kind: String::new(),
+            seen: None,
+            needs: None,
             saves_cost: 0.0,
             expected: None,
             simulated: None,

@@ -1623,6 +1623,14 @@ pub const CORRECTNESS: &[&str] = &[
     "obs.passedover",
     "obs.movedfirst",
     "obs.neverread",
+    "obs.nameinuse",
+    "obs.staleround",
+    "obs.ownoutput",
+    "obs.misspelt",
+    "obs.deletedinuse",
+    "obs.tagslost",
+    "obs.renewed",
+    "obs.notstored",
     "obs.overlap",
     "obs.laterlook",
     "obs.deletednewer",
@@ -1633,6 +1641,22 @@ pub const CORRECTNESS: &[&str] = &[
     "obs.metalost",
     "trial",
 ];
+
+/// Whether a fault of this kind happened in the run it is found in
+/// (`happened`), or would (`could`) once something else does, and what:
+/// nothing of the run's shows that it did. None of a finding that costs
+/// time or money, which it did. (A trial's says its own.)
+pub fn seen_of(kind: &str) -> (Option<&'static str>, Option<crate::phrase::Phrase>) {
+    let needs = match kind {
+        "obs.rmw" => "needs.writer",
+        "obs.deletedfirst" | "obs.movedfirst" => "needs.stop",
+        "obs.earlymarker" => "needs.marker",
+        "obs.cachedlong" => "needs.cached",
+        _ if CORRECTNESS.contains(&kind) => return (Some("happened"), None),
+        _ => return (None, None),
+    };
+    (Some("could"), Some(crate::phrase::p(needs, &[])))
+}
 
 /// What `check --init` writes as known (`[check.findings]`): each of the
 /// run's findings with its count, but a fault in what the program does

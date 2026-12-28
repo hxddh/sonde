@@ -377,7 +377,7 @@ row is `unclear` (`unclear` in JSON) and passes: one run's timing.
 `baseline = "auto"` (this run, when the program has none); `max-requests` and `max-errors` (the run's, or its
 baseline's, plus `tolerance` rounded up: one request of room at least, but none over a baseline of 0 requests), so a CI without the baseline still holds a limit; `[check.findings]`
 (`obs.connections` counted 1). What puts data at risk (`obs.rmw`, `obs.deletedfirst`,
-`obs.earlymarker`, `obs.mixedread`, `obs.siblings`, `obs.firstpage`, `obs.latekeys`, `obs.leftover`, `obs.metalost`, 48.0's but `obs.tagged`, `obs.neverread`,
+`obs.earlymarker`, `obs.mixedread`, `obs.siblings`, `obs.firstpage`, `obs.latekeys`, `obs.leftover`, `obs.metalost`, 48.0's but `obs.tagged`, `obs.neverread`, 50.0's,
 a `trial` that broke) is never known: it fails until fixed
 (`notKnown`). No
 trials.
@@ -534,6 +534,14 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
 | `obs.raced` | a key two looked for at once, both told it was missing, and both wrote, with no condition; a warning | `If-None-Match: *` |
 | `obs.passedover` | objects that came while a round was at work, which the next round, going on from a time taken when the last was done, never read; a warning | the time taken before the listing |
 | `obs.neverread` (49.0) | 2+ objects that came to a folder it lists, were there for a listing after to name, and were never asked for, though others that came later were: missed, however it was; a warning | go by the names done, not by a place, a count or a time |
+| `obs.nameinuse` (50.0) | a numbered name taken for free after a look at its folder, though an object stood there that nothing had read; a warning | the highest number plus one, and `If-None-Match: *` |
+| `obs.staleround` (50.0) | 3+ objects of a folder waited for and read again, unchanged, for a second result, and written anew only after; a warning | a folder of its own for each round |
+| `obs.ownoutput` (50.0) | 2+ objects made from what the same line had made (`preview_preview_a.jpg`); a warning | results outside the folder that is listed |
+| `obs.misspelt` (50.0) | a key not found though it stands there under its other spelling: percent-encoded, `+` for a space, a slash or its bucket before it; a warning | decode an event's key once |
+| `obs.deletedinuse` (50.0) | objects of a set deleted while another part of the program was half way through reading it; a warning | keep the set before for longer than a read takes |
+| `obs.tagslost` (50.0) | 2+ objects whose tags a later `PutObjectTagging` left out, unread; a warning | read the tags, put them all |
+| `obs.renewed` (50.0) | an old object read as the newest of its folder: a copy onto itself had renewed its `LastModified`; a warning | the version in the name, or a pointer |
+| `obs.notstored` (50.0) | 2+ bodies refused by `If-None-Match: *` where an object of another size stood, and sent nowhere else; a warning | read what stands there and merge, or another name |
 | `obs.movedfirst` | inputs copied away and deleted, and only then read and made into something; a warning | make it first, move what is done |
 | `obs.overlap` | ranges of one object each beginning at the byte the one before ended with, 3+ joints: that byte is read twice, and joined, the copy is longer; a warning | `bytes=0-99`, then `100-199`: a range's end is its last byte |
 | `obs.laterlook` | a write held to the ETag of a HEAD the same function sent just before, when the object had changed since it was read; a warning | the ETag of the read it was made from |
@@ -597,6 +605,9 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
   parts sent at once.
 - `obs.clockkeys`, `obs.nameorder`, `obs.raced`, `obs.passedover`, `obs.laterlook` and `obs.deletednewer` (48.0) are said of what happened in the run, not of what could:
   two writes of one second that did not meet, a race that one copy won, are none.
+- 50.0's go by what became of the data, however the program came to it, and each needs the whole of it in the run: the write
+  that stood there, the one that took its place, and nothing that read the first. `obs.notstored` is not said of a body under
+  512 bytes (a lock is meant to lose), nor `obs.deletedinuse` of who deletes what it has read (a queue).
 - A batch of deletes whose `Errors` nobody reads is no finding: a run where every key was deleted does not show it.
   [`--trial=denied`](trials.md#its-data-after-a-crash-and-of-two-at-once) does.
 - `obs.untyped`: only of a folder with a page (`.html`) in it, and of a program that says no type of any of them.

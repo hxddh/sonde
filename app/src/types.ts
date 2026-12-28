@@ -676,6 +676,9 @@ export interface Observation {
   identity?: string;
   /** What kind of finding it is, as `identity` begins (`obs.headget`). */
   kind?: string;
+  /** Of a fault: it happened in this run, or would once `needs` does. */
+  seen?: "happened" | "could";
+  needs?: Phrase;
 }
 
 /** A run's money a month: an imported log's at the rate of its span, a program's run times `[program] runs-per-month`. */
@@ -971,7 +974,7 @@ export interface CodeChange {
 export interface Trial {
   scenario: string;
   about: string;
-  standing: "survived" | "leftovers" | "degraded" | "broke" | "untested" | "refused" | "unclear";
+  standing: "survived" | "leftovers" | "told" | "degraded" | "broke" | "untested" | "refused" | "unclear";
   exit: number;
   cleanExit: number;
   faults: number;

@@ -2,6 +2,8 @@
 # What a scheduled run came to, told where it is read (.github/workflows/ci-rerun.yml): red, an issue of its workflow
 # ("CI, by schedule: red") opened with each job that failed, or one line more on it if it is open; green, the issue
 # closed. A red nobody was told of stood for five nights (2026-12-22 to 26).
+# A run whose only jobs not green are ones GitHub gave no machine says nothing of the code (2026-12-27, #126): no
+# issue is opened for it, and an open one is told that the night did not say.
 #
 #   REPO=owner/name RUN=id NAME=CI CONCLUSION=failure URL=… scripts/nightly-word.sh
 #
@@ -35,6 +37,19 @@ jobs=$("$gh" api "repos/$REPO/actions/runs/$RUN/jobs?filter=latest&per_page=100"
   | "- [\(.name)](\(.html_url)): \(.conclusion)"
     + (if ((.runner_name // "") == "") then ", no runner given"
        else ([.steps[]? | select(.conclusion == "failure") | .name][0] // "" | if . == "" then "" else ", at `\(.)`" end) end)')
+# (what is left of them, past those no machine took)
+if [ -n "$jobs" ] && ! grep -qv ', no runner given$' <<<"$jobs"; then
+  if [ -n "$open" ]; then
+    "$gh" api -X POST "repos/$REPO/issues/$open/comments" -f body="GitHub gave no machine to what this run had left to say, twice: $URL
+
+$jobs" > /dev/null
+    echo "no machine given; said on #$open"
+  else
+    echo "no machine given to $(grep -c . <<<"$jobs") job(s): nothing to tell"
+    echo "$jobs"
+  fi
+  exit
+fi
 body="$NAME ended $CONCLUSION: $URL
 
 ${jobs:-- no job of it is red}

@@ -413,6 +413,7 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
     };
     let trials: Vec<_> = trials.iter().map(|t| t.verdict()).collect();
     let missing = since_missing(s, &file, &run.header, since.as_ref());
+    let review = sonde_analysis::review::load(&file);
     match a.format {
         // the answer: the summary, the findings each cut to what to change
         // and where; every operation (--all), the failed ones (--errors), the
@@ -588,6 +589,9 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 w.field("sinceMissing", why)?;
             }
             field(&mut w, "trials", json!(trials))?;
+            if let Some(r) = &review {
+                field(&mut w, "review", super::review::json(r))?;
+            }
             if a.all || a.errors {
                 w.array(
                     "operations",
@@ -694,6 +698,12 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                     for line in super::fixloop::diagnosis_full_lines(&analysis, d, color) {
                         println!("{line}");
                     }
+                }
+            }
+            if let Some(r) = &review {
+                println!();
+                for l in super::review::lines(r, color) {
+                    println!("{l}");
                 }
             }
             // what closes the loop, as `-f json`'s `verify` says it
@@ -940,6 +950,13 @@ fn diagnosis_json(
                 "kind": o.kind,
                 "text": o.text,
             });
+            // (a fault: seen in this run, or what has to happen for it)
+            if let Some(seen) = o.seen {
+                x["seen"] = seen.into();
+            }
+            if let Some(needs) = &o.needs {
+                x["needs"] = needs.en().into();
+            }
             // (null when the run names no place: --no-callers, a log)
             let at = callers_json(o, cwd);
             x["at"] = if at.is_empty() {
