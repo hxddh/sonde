@@ -611,6 +611,19 @@ pub(super) fn deleted_in_use(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observatio
         if by.is_none() || by == function(r) || sets[&(folder(k), by.clone())] < 2 {
             continue;
         }
+        // (one of a folder where one kind of thread puts things and takes
+        // them back, another than the reader's: gone is an answer, 51.0. A
+        // set taken away whole has nothing put beside it after)
+        let kept = |w: &&Record| writes_object(w) && callers::together(w, d);
+        let goes_on =
+            |w: &Record| at(w).is_some_and(|x| folder(x) == folder(k)) && start_us(w) > end_us(d);
+        if callers::apart(r, d)
+            && callers::pid(r) == callers::pid(d)
+            && records.iter().filter(kept).any(|w| at(w) == Some(k))
+            && records.iter().filter(kept).any(goes_on)
+        {
+            continue;
+        }
         let near = got
             .get(&folder(k))
             .into_iter()

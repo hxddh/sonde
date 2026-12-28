@@ -43,7 +43,10 @@ pub fn path(r: &Record) -> Vec<String> {
 /// frame's function (`<module>`: the main thread). Not told of a way cut
 /// short, nor by the other languages' hooks, whose first frame may be any.
 pub fn thread_of(r: &Record) -> Option<String> {
-    let way = header(r, PATH_HEADER).filter(|w| w.len() < 4000)?;
+    // (a way of one frame is its caller alone, and no more is sent)
+    let way = header(r, PATH_HEADER)
+        .or_else(|| header(r, CALLER_HEADER).filter(|_| pid(r).is_some()))
+        .filter(|w| w.len() < 4000)?;
     let last = way.rsplit(FRAMES).next()?;
     let (place, function) = last.trim().split_once(' ')?;
     let file = place.rsplit_once(':')?.0;
@@ -53,6 +56,12 @@ pub fn thread_of(r: &Record) -> Option<String> {
 /// Whether two threads that began in different functions sent `a` and `b`.
 pub fn apart(a: &Record, b: &Record) -> bool {
     matches!((thread_of(a), thread_of(b)), (Some(x), Some(y)) if x != y)
+}
+
+/// Whether one kind of thread of one process sent both.
+pub fn together(a: &Record, b: &Record) -> bool {
+    matches!((pid(a), pid(b)), (Some(x), Some(y)) if x == y)
+        && matches!((thread_of(a), thread_of(b)), (Some(x), Some(y)) if x == y)
 }
 
 /// The process that sent `r`, when it said.

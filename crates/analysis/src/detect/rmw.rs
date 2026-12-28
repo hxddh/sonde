@@ -127,6 +127,24 @@ pub(super) fn rmw(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
             .filter(|r| !r.is_error() && (r.kind == "GetObject" || writes_back(r)))
             .filter_map(|r| Some((r, *slot.get(&at(r)?)?)))
             .collect();
+        // (read by a thread of a kind that never writes it: a look at what
+        // another keeps, no cycle of its own, 51.0)
+        let mut by: HashMap<u32, Option<BTreeSet<String>>> = HashMap::new();
+        for (r, i) in sent.iter().filter(|(r, _)| r.kind != "GetObject") {
+            let all = by.entry(*i).or_insert_with(|| Some(BTreeSet::new()));
+            match (sonde_proxy::callers::thread_of(r), all.as_mut()) {
+                (Some(t), Some(all)) => drop(all.insert(t)),
+                _ => *all = None,
+            }
+        }
+        sent.retain(|(r, i)| {
+            r.kind != "GetObject"
+                || match (by.get(i), sonde_proxy::callers::thread_of(r)) {
+                    (Some(Some(all)), Some(t)) => all.contains(&t),
+                    _ => true,
+                }
+        });
+        drop(by);
         sent.sort_by_key(|(r, _)| (crate::profile::start_us(r), r.id));
         for (r, i) in sent {
             let key = &mut keys[i as usize];
@@ -228,6 +246,11 @@ pub(super) fn rmw(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
             }
         }
         let several = keys[i].flags & (INTERLEAVED | WRITERS) != 0;
+        // the state one program keeps: read as it began, saved again and
+        // again as it went (51.0)
+        if !several && !ctx.any && keys[i].writes as usize > 2 * group.len() {
+            continue;
+        }
         // the one publisher of a pointer (`current`, `latest.json`) reads it
         // for what it published last: said when another writes it too (47.0)
         if !several && crate::publish::is_current(k) && !ctx.any {

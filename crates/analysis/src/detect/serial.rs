@@ -1,5 +1,36 @@
 use super::*;
 
+/// Whether ranged reads look for a place in an object (51.0): each within
+/// half of what the one before left, so where the next one is is known from
+/// the answer alone (a binary search; an index gone down).
+fn a_search<'a>(all: impl Iterator<Item = &'a Record>) -> bool {
+    let mut of: HashMap<(&str, &str), Vec<(i64, u64)>> = HashMap::new();
+    let mut n = 0;
+    for r in all {
+        let Some((a, ..)) = super::ranges::absolute(r) else {
+            return false;
+        };
+        let at = super::ranges::place_of(r);
+        of.entry(at)
+            .or_default()
+            .push((crate::profile::start_us(r), a));
+        n += 1;
+    }
+    let (mut back, mut on) = (0, 0);
+    for at in of.values_mut() {
+        at.sort_unstable();
+        for w in at.windows(2) {
+            match w[1].1 < w[0].1 {
+                true => back += 1,
+                false => on += 1,
+            }
+        }
+    }
+    // (read through in order it goes on; back a quarter of the time or more
+    // is no list of ranges, which is asked for as it is sorted)
+    n > 0 && back * 4 >= back + on && on > 0
+}
+
 /// Requests one after another, each waiting for the one before (`obs.serial`):
 /// one finding a loop, by what sent them and what they ask.
 ///
@@ -81,6 +112,9 @@ pub(super) fn serial(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>)
                 .push((level, i as u32, wait));
         }
         for (key, mut kept) in groups {
+            if !ctx.any && a_search(kept.iter().map(|k| &records[k.1 as usize])) {
+                continue;
+            }
             // (levels others' requests alone made are none of its own)
             let deepest = kept.iter().map(|k| k.0).max().unwrap_or(0);
             if kept.iter().any(|k| k.0 != deepest)

@@ -104,7 +104,7 @@ fn requests_sent_at_once_are_weighed_on_their_own_and_first_when_they_save_most(
     let mut job = Serial(Vec::new(), 0);
     for i in 0..120 {
         job.add("GetObject", &format!("events/dt=1/{i:03}.json"));
-        job.add("PutObject", &format!("out/sums/dt=1/{i:03}.json.sum"));
+        job.add("PutObject", &format!("out/sums/dt=1/sum-{i:03}.json"));
     }
     let a = analysed(&job.0);
     // 36.0: the reads and the writes are two loops (two lines, two shapes of
@@ -121,7 +121,7 @@ fn requests_sent_at_once_are_weighed_on_their_own_and_first_when_they_save_most(
         first.identities,
         [
             "obs.small|lake",
-            "obs.serial|lake/out/sums/dt={v}/{n}.json.sum|write"
+            "obs.serial|lake/out/sums/dt={v}/sum-{n}.json|write"
         ]
     );
     assert_eq!(

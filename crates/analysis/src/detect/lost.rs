@@ -247,6 +247,10 @@ pub(super) fn swept_unread(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>
     if !gone.iter().any(|(_, b, k)| read.contains_key(&(*b, *k))) {
         return;
     }
+    let reads_there: HashSet<Option<String>> = (records.iter())
+        .filter(|r| r.kind == "GetObject" && done(r))
+        .map(callers::thread_of)
+        .collect();
     let copied: HashSet<(String, String)> = (records.iter())
         .filter(|r| writes_object(r))
         .filter_map(crate::stored::copy_source)
@@ -266,11 +270,19 @@ pub(super) fn swept_unread(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>
             }
         }
     }
+    let mut kept: HashMap<At, &Record> = HashMap::new();
     for r in records.iter().filter(|r| writes_object(r)) {
         if let Some(k) = at(r).filter(|k| of.contains(k)) {
             came.insert((k.0, k.1.to_string()), (end_us(r), r.id));
+            kept.insert(k, r);
         }
     }
+    // (taken back by the thread that had put it there, not a job's sweep)
+    let taken_back = |i: usize, k: &At| {
+        kept.get(k)
+            .is_some_and(|w| callers::together(w, &records[i]))
+            && !reads_there.contains(&callers::thread_of(&records[i]))
+    };
     // each folder's deletes by one line, of one kind of name
     type Kind<'a> = (&'a str, &'a str, Option<String>, Option<String>);
     let mut kinds: BTreeMap<Kind, Vec<(usize, At)>> = BTreeMap::new();
@@ -328,7 +340,10 @@ pub(super) fn swept_unread(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>
         some.sort_unstable_by_key(|(n, ..)| *n);
         let mut unread: Vec<(At, [u64; 2])> = Vec::new();
         for (i, k) in all {
-            if read.contains_key(k) || copied.contains(&(k.0.to_string(), k.1.to_string())) {
+            if read.contains_key(k)
+                || copied.contains(&(k.0.to_string(), k.1.to_string()))
+                || taken_back(*i, k)
+            {
                 continue;
             }
             let Some((t, by)) = came.get(&(k.0, k.1.to_string())) else {
