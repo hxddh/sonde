@@ -1977,6 +1977,7 @@ async fn every_json_output_is_as_its_schema_says() {
                 {"title": "it would lose another's write", "why": "no If-Match", "change": "send one",
                  "requests": [read, write], "trial": "two-copies",
                  "facts": [{"is": "same-object", "first": read, "then": write},
+                           {"is": "other-content", "first": read, "then": write},
                            {"is": "unconditional", "write": write}]},
                 {"title": "it reads it late", "requests": [write],
                  "facts": [{"is": "after", "first": write, "then": read}]},

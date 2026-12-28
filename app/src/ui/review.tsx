@@ -50,7 +50,7 @@ function ClaimCard(props: { claim: Claim; testID: string }) {
       <Each of={c().facts}>
         {(f) => (
           <View class="flex-row items-start gap-2">
-            <Icon name={f().holds ? "check" : "x"} size={ICON.small} tint={TONE[f().holds ? "ok" : "fail"].icon} />
+            <Icon name={f().holds ? "check" : f().untold ? "minus" : "x"} size={ICON.small} tint={TONE[f().holds ? "ok" : f().untold ? "quiet" : "fail"].icon} />
             <Text class={`min-w-0 flex-1 ${TEXT.note}`}>{say([f().text], "")}</Text>
           </View>
         )}

@@ -120,11 +120,11 @@ fn read_as_show(path: &std::path::Path) -> (Duration, usize, Analysis) {
     (took, s.records.len(), a)
 }
 
-/// What a million requests of the lake job may hold at once: 400 MiB, what
-/// 22.0 set out to hold them in. Each budget is what was measured
+/// What a million requests of the lake job may hold at once: 375 MiB, a
+/// tenth over the 339 measured (50.0; 400 since 22.0). Each budget is what was measured
 /// (docs/dev/performance.md) and about an eighth more, for another machine's
 /// threads and allocator: not room for a request held whole again.
-const MILLION_MIB: u64 = 400;
+const MILLION_MIB: u64 = 375;
 
 #[test]
 #[ignore = "a million requests: run in release, as CI does"]

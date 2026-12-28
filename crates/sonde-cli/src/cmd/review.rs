@@ -315,7 +315,11 @@ pub(super) fn lines(r: &Review, color: bool) -> Vec<String> {
             }
         }
         for f in &c.facts {
-            let mark = if f.holds { "✓" } else { "✗" };
+            let mark = match (f.holds, f.untold) {
+                (true, _) => "✓",
+                (_, true) => "?",
+                _ => "✗",
+            };
             out.push(detail(format!("{mark} {}", f.text.en())));
         }
         if !c.because.is_empty() {

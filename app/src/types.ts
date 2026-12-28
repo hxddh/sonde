@@ -1567,7 +1567,7 @@ export interface Review {
   proven: number;
   evidence: number;
   unproven: number;
-  claims: { standing: "proven" | "evidence" | "unproven"; title: string; why?: string; change?: string; requests: number[]; places: string[]; facts: { is: string; holds: boolean; text: Phrase }[]; picture?: Evidence; because?: Phrase[]; trial?: string }[];
+  claims: { standing: "proven" | "evidence" | "unproven"; title: string; why?: string; change?: string; requests: number[]; places: string[]; facts: { is: string; holds: boolean; /** the recording does not say */ untold?: boolean; text: Phrase }[]; picture?: Evidence; because?: Phrase[]; trial?: string }[];
 }
 
 /** The names a run's listings gave, and how many of the objects it asked for (`Why.taken`). */

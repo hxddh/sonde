@@ -288,7 +288,7 @@ pub enum Outcome {
 /// One operation: requests that belong together. Its title is its phrases
 /// ([`Episode::title_text`], and [`Episode::title`] the English of them),
 /// made when they are asked for: a run may have a million operations,
-/// most of them one request, and each is held in 104 bytes ([`Ids`] and
+/// most of them one request, and each is held in 88 bytes ([`Ids`] and
 /// [`Said::Request`] hold one request's in place).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Episode {
@@ -2512,7 +2512,7 @@ mod tests {
 
     #[test]
     fn an_operation_of_one_request_is_small_and_titled_as_ever() {
-        assert_eq!(std::mem::size_of::<Episode>(), 104);
+        assert_eq!(std::mem::size_of::<Episode>(), 88);
         let r = Record {
             id: 4,
             kind: "PutObject".into(),

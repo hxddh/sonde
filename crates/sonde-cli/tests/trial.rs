@@ -3300,3 +3300,75 @@ async fn a_project_says_what_of_its_data_is_right() {
     assert_eq!(trial(&t, "crash")["standing"], "survived", "{}", o.stderr);
     assert!(t.iter().all(|t| t["scenario"] != "two-copies"));
 }
+
+/// What an agent claims of a run (50.0): its facts held to the recording,
+/// and with `--prove` the trial it names run. Nothing is kept of an answer
+/// that is none, and with nobody to answer the case is only printed.
+#[tokio::test]
+async fn a_claim_is_held_to_the_run_and_proven_by_the_trial_it_names() {
+    let b = Bench::new().await;
+    let args = ["run", "-o", "r.sonde"];
+    let o = run_keyed(&b, "data-marks", "etl-{trial}", &args).await;
+    assert_eq!(o.code, Some(0), "{}", o.stderr);
+    let run = sonde_analysis::run::RunFile::open(&b.path("r.sonde")).unwrap();
+    let of = |what: &str| {
+        let is = |k: &str| k.ends_with(what);
+        let mut all = run.records.iter().filter(|r| r.kind == "PutObject");
+        let r = all.find(|r| r.key.as_deref().is_some_and(is)).unwrap();
+        r.id
+    };
+    let (mark, out) = (of("mark/2"), of("out/2"));
+
+    let case = b.run(None, &["review", "r.sonde"]).await;
+    assert_eq!(case.code, Some(0), "{}", case.stderr);
+    assert!(
+        case.stdout.contains(&format!("#{mark} ")),
+        "{}",
+        case.stdout
+    );
+    assert!(case.stderr.contains("went nowhere"), "{}", case.stderr);
+    let hidden = b.run(None, &["review", "r.sonde", "--redact"]).await;
+    assert!(!hidden.stdout.contains("mark/2"), "{}", hidden.stdout);
+
+    let answer = serde_json::json!({"claims": [{
+        "title": "an item said done before it is stored is passed over after a crash",
+        "requests": [mark, out],
+        "facts": [{"is": "after", "first": mark, "then": out}],
+        "trial": "crash",
+    }]});
+    std::fs::write(b.path("a.json"), answer.to_string()).unwrap();
+    let held = ["review", "r.sonde", "--answer", "a.json", "-f", "json"];
+    let first = async |more: &[&str]| {
+        let o = b
+            .sonde(Some("data-marks"))
+            .args([&held[..], more].concat())
+            .output()
+            .await
+            .unwrap();
+        let o = self::out(o);
+        assert_eq!(o.code, Some(0), "{}", o.stderr);
+        let v: serde_json::Value = serde_json::from_str(&o.stdout).unwrap();
+        v["review"]["claims"][0].clone()
+    };
+    let said = first(&[]).await;
+    assert_eq!(said["standing"], "evidence", "{said}");
+    assert_eq!(said["trial"], "crash", "{said}");
+    let proven = first(&["--prove"]).await;
+    assert_eq!(proven["standing"], "proven", "{proven}");
+    assert!(proven["trial"].is_null(), "{proven}");
+
+    std::fs::write(b.path("none.json"), "It looks fine to me.").unwrap();
+    let none = b
+        .run(None, &["review", "r.sonde", "--answer", "none.json"])
+        .await;
+    assert_ne!(none.code, Some(0));
+    assert!(none.stderr.contains("not the JSON"), "{}", none.stderr);
+    let shown = b.run(None, &["show", "r.sonde"]).await;
+    assert!(shown.stdout.contains("1 proven"), "{}", shown.stdout);
+    let gone = b
+        .run(None, &["review", "r.sonde", "--with", "no-such-agent-here"])
+        .await;
+    assert!(gone.stderr.contains("cannot start"), "{}", gone.stderr);
+    let alone = b.run(None, &["review", "r.sonde", "--prove"]).await;
+    assert_eq!(alone.code, Some(64), "{}", alone.stderr);
+}

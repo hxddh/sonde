@@ -5760,6 +5760,10 @@
                     "text": {
                       "type": "string",
                       "description": "Display text, not stable."
+                    },
+                    "untold": {
+                      "type": "boolean",
+                      "description": "Present (true) where the recording does not hold what would tell, so it counts neither for the claim nor against it."
                     }
                   },
                   "required": [

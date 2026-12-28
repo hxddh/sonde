@@ -103,6 +103,9 @@ pub struct Checked {
     /// The fact's name, as the agent wrote it.
     pub is: String,
     pub holds: bool,
+    /// The recording does not hold what would tell: neither so nor not so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untold: bool,
     /// What the recording says.
     pub text: Said,
 }
@@ -154,15 +157,23 @@ pub struct Review {
 const HOW: &str = r#"You are reviewing a program that works with an S3 object store. Below is what one run of it asked of the
 store, recorded by sonde; the program's code, where it could be read; and what sonde's own rules found.
 
-Find mistakes that make the program's DATA wrong: something lost, stale, missed, taken twice, overwritten, written in the
-wrong place, reported as done when it was not. And plain waste: requests or bytes many times what the task needs, that grow
-with its data (an object a line, a listing for each key, a whole file read for its last rows). Not style, and not what costs
-a little. A mistake may not have done harm in this run (it
-needs a second copy of the program, a crash, a refused request, a file that comes late): say so in "why", and only claim it
-where the program is plainly meant for that. Read the code's own comments and docstrings: what it says it promises is what
-it is held to. Many programs are right. If this one is, answer with no claims: a false claim costs its author more than a
-missed one. Never claim what the program guards against (a condition such as If-Match, a check of what a listing left out,
-an error it prints and exits by).
+First say to yourself what the program is for and what its comments and docstrings promise: that is what it is held to.
+Then go through these questions, each against the code and the requests:
+ 1. Is anything lost: written over, or deleted, by this program or another copy of it, before what needs it has read it?
+ 2. Is anything missed: a file that comes late, a name not decoded, a page of a listing not asked for, an error passed over?
+ 3. Is anything stale or mixed: made of an older version, of another run's files, or of its own output?
+ 4. Is anything stored wrong: under a name in use, in the wrong order, without the type, tags or caching its readers need?
+ 5. Is anything done twice, or said done when it is not: after a crash, by two copies at once, by a claim that excludes nobody?
+ 6. Is there plain waste that grows with the data: an object a line, a request for each key where one would do for many, a
+    HEAD and then a GET of the same object, a listing for each key, a whole file read for a small part of it?
+ 7. Is there a wait for nothing? S3 is strongly consistent: what a write stored is read and listed as soon as it is answered.
+
+Claim a mistake in what the data comes to, or waste of several times what the task needs. Not style, and not what costs a
+little. A mistake may not have done harm in this run (it needs a second copy of the program, a crash, a refused request, a
+file that comes late): say so in "why", and only claim it where the program is plainly meant for that. Many programs are
+right. If this one is, answer with no claims: a false claim costs its author more than a missed one. Never claim what the
+program guards against (a condition such as If-Match, a check of what a listing left out, an error it prints and exits by),
+nor what its comments say it does on purpose and why, when the reason holds.
 
 sonde then holds each claim to the recording. A claim counts only with facts that sonde can check. Use the numbers after #.
 The facts there are:
@@ -394,12 +405,20 @@ fn line(out: &mut String, r: &Record, start: i64, batch: &[reqlog::Deleted]) {
             .map(|(k, _, size)| format!("{k} ({size} B)"))
             .collect();
         let more = names.count();
-        let _ = write!(out, " [{}", first.join(", "));
-        out.push_str(&if more > 0 {
-            format!(", … {more} more]")
-        } else {
-            "]".into()
-        });
+        // (a name an earlier listing gave is not kept again)
+        let before = response_header(r, reqlog::KEYS_HEADER)
+            .and_then(|n| n.parse::<usize>().ok())
+            .map_or(0, |n| n.saturating_sub(first.len() + more));
+        let mut all = first;
+        if more > 0 {
+            all.push(format!("… {more} more"));
+        }
+        if before > 0 {
+            all.push(format!(
+                "and {before} an earlier listing had named, unchanged"
+            ));
+        }
+        let _ = write!(out, " [{}]", all.join(", "));
     }
     if !batch.is_empty() {
         let first: Vec<&str> = batch.iter().take(NAMES).map(|d| d.0.as_str()).collect();
@@ -672,6 +691,38 @@ impl<'a> Told<'a> {
         }
     }
 
+    /// Whether listing `l` named the object. A run keeps a name the first
+    /// time a listing gives it, and again once it was written since: one an
+    /// earlier listing gave was named here too, unless the run deleted it or
+    /// this was but a page. None: not known.
+    fn named(&self, l: &Record, of: (&str, &str)) -> Option<bool> {
+        let names = |r: &Record| {
+            response_header(r, reqlog::LISTED_HEADER)
+                .is_some_and(|v| reqlog::named(v).any(|(n, ..)| n == of.1))
+        };
+        if names(l) {
+            return Some(true);
+        }
+        let told =
+            response_header(l, reqlog::LISTED_HEADER).map_or(0, |v| reqlog::named(v).count());
+        let gave = response_header(l, reqlog::KEYS_HEADER)?
+            .parse::<usize>()
+            .ok()?;
+        let before = |r: &&Record| r.id != l.id && start_us(r) <= end_us(l);
+        if gave <= told
+            || !(self.records.iter().filter(before))
+                .any(|r| r.bucket.as_deref() == Some(of.0) && names(r))
+        {
+            return Some(false);
+        }
+        let page = response_header(l, reqlog::MORE_HEADER).is_some()
+            || query(l, "continuation-token").is_some()
+            || query(l, "start-after").is_some()
+            || query(l, "marker").is_some();
+        let gone = (self.records.iter().filter(before)).any(|r| self.deletes(r, of));
+        (!page && !gone).then_some(true)
+    }
+
     /// The first read of the object between two times: a GET or a copy of it.
     fn read_between(&self, of: (&str, &str), from: i64, to: i64) -> Option<&'a Record> {
         self.records.iter().find(|r| {
@@ -799,7 +850,9 @@ impl<'a> Told<'a> {
                 {
                     return Err(p("review.no.names", &[("l", id(l))]));
                 }
-                let there = names.is_some_and(|v| reqlog::named(v).any(|(n, ..)| n == k));
+                let there = self
+                    .named(l, (b, k))
+                    .ok_or_else(|| p("review.no.names", &[("l", id(l))]))?;
                 let args = [("l", id(l)), ("w", id(w))];
                 match (there, f.is == "listed") {
                     (true, true) => yes("review.is.listed", &args),
@@ -1000,13 +1053,20 @@ fn one(told: &Told, trials: &[Trial], c: Claim) -> Judged {
             ids.insert(id);
         }
         let said = told.fact(f);
+        let untold = (said.as_ref().err())
+            .is_some_and(|no| ["review.no.content", "review.no.names"].contains(&no.key));
         facts.push(Checked {
             is: f.is.clone(),
             holds: said.is_ok(),
+            untold,
             text: said_of(&said.unwrap_or_else(|no| no)),
         });
     }
-    let failed = facts.iter().filter(|f| !f.holds).count();
+    let failed = facts.iter().filter(|f| !f.holds && !f.untold).count();
+    // (what the recording cannot tell is no word against a claim, and none
+    // for it: then a fact about its requests has to hold)
+    let untold = facts.iter().any(|f| f.untold);
+    let none = facts.is_empty() || untold && !facts.iter().any(|f| f.holds && f.is != "code");
     if failed > 0 {
         standing = Standing::Unproven;
         because.push(said(
@@ -1017,7 +1077,7 @@ fn one(told: &Told, trials: &[Trial], c: Claim) -> Judged {
                 ("s", plural(facts.len())),
             ],
         ));
-    } else if facts.is_empty() {
+    } else if none {
         standing = Standing::Unproven;
         because.push(said("review.because.none", &[]));
     } else if ids.is_empty() && !facts.iter().any(|f| f.is == "many") {
@@ -1272,6 +1332,53 @@ mod tests {
         assert_eq!(of("listed", 2), Standing::Unproven);
         // (not under what it asked for: it could not have named it)
         assert_eq!(of("unlisted", 3), Standing::Unproven);
+        // listed again: a name is kept the first time alone, and `in/a` was
+        // among the two this one gave
+        let mut again = asked(4, "ListObjectsV2", "", "");
+        let l = again.lists_mut();
+        l.query.push(("prefix".into(), "in/".into()));
+        l.response_headers
+            .push(Header::new(reqlog::KEYS_HEADER, "2"));
+        let named = Header::new(reqlog::LISTED_HEADER, "1700000002 3 in/b\n");
+        l.response_headers.push(named);
+        let mut all = r.records.clone();
+        all.insert(0, asked(0, "PutObject", "in/a", ""));
+        all.push(again);
+        let r = run(all);
+        let is = |is: &str, w: u64| {
+            let f = format!(
+                r#"{{"claims":[{{"title":"t","facts":[{{"is":"{is}","list":4,"write":{w}}}]}}]}}"#
+            );
+            held(&r, &f).standing
+        };
+        assert_eq!(is("listed", 0), Standing::Evidence);
+        assert_eq!(is("listed", 2), Standing::Evidence);
+        assert_eq!(is("unlisted", 0), Standing::Unproven);
+    }
+
+    #[test]
+    fn what_the_recording_cannot_tell_is_no_word_against_a_claim() {
+        // (no ETag: whether they are alike is not known)
+        let r = run(vec![
+            asked(1, "PutObject", "k", ""),
+            asked(2, "PutObject", "k", ""),
+        ]);
+        let unknown = r#"{"is":"other-content","first":1,"then":2}"#;
+        let of = |facts: String| {
+            held(
+                &r,
+                &format!(r#"{{"claims":[{{"title":"t","facts":[{facts}]}}]}}"#),
+            )
+        };
+        let alone = of(unknown.into());
+        assert_eq!(alone.standing, Standing::Unproven);
+        assert!(alone.facts[0].untold && !alone.facts[0].holds);
+        let gone = r#"{"is":"gone-unread","lost":1,"write":2}"#;
+        let beside = of(format!("{gone},{unknown}"));
+        assert_eq!(beside.standing, Standing::Evidence, "{beside:?}");
+        let against = r#"{"is":"failed","request":1}"#;
+        let refuted = of(format!("{gone},{unknown},{against}"));
+        assert_eq!(refuted.standing, Standing::Unproven);
     }
 
     #[test]
