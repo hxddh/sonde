@@ -12,29 +12,34 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 49.0.0, 227 programs.
+sonde 50.0.0, 267 programs.
 
 | | |
 |---|---|
-| Mistakes found | 76 of 76 (100%) |
-| Findings said that are so | 76 of 76 (100%) |
-| Right programs left alone | 89 of 89 (100%) |
+| Mistakes found | 97 of 97 (100%) |
+| Findings said that are so | 97 of 97 (100%) |
+| Right programs left alone | 108 of 108 (100%) |
 | Trials' verdicts right | 130 of 130 (100%) |
 | … and of all, `unclear`: it says it cannot tell | 8 of 130 (6%) |
 | Mended by what sonde says, start to end | 8 of 8 (100%) |
 
 | Finding | Found | Missed | Said, and not so |
 |---|---|---|---|
+| `obs.abortedinuse` | 1 | 0 | 0 |
 | `obs.cachedlong` | 1 | 0 | 0 |
+| `obs.classlost` | 1 | 0 | 0 |
 | `obs.clockkeys` | 1 | 0 | 0 |
 | `obs.coldsmall` | 1 | 0 | 0 |
 | `obs.connections` | 2 | 0 | 0 |
 | `obs.copied` | 2 | 0 | 0 |
 | `obs.crawl` | 1 | 0 | 0 |
 | `obs.deletedfirst` | 1 | 0 | 0 |
+| `obs.deletedinuse` | 1 | 0 | 0 |
 | `obs.deletednewer` | 1 | 0 | 0 |
 | `obs.deletes` | 4 | 0 | 0 |
 | `obs.earlymarker` | 1 | 0 | 0 |
+| `obs.elsewhere` | 1 | 0 | 0 |
+| `obs.emptied` | 1 | 0 | 0 |
 | `obs.firstpage` | 1 | 0 | 0 |
 | `obs.growing` | 1 | 0 | 0 |
 | `obs.headget` | 4 | 0 | 0 |
@@ -45,28 +50,42 @@ sonde 49.0.0, 227 programs.
 | `obs.leftover` | 1 | 0 | 0 |
 | `obs.listed` | 1 | 0 | 0 |
 | `obs.markers` | 3 | 0 | 0 |
+| `obs.metaignored` | 1 | 0 | 0 |
 | `obs.metalost` | 1 | 0 | 0 |
+| `obs.mirrored` | 1 | 0 | 0 |
+| `obs.misspelt` | 1 | 0 | 0 |
 | `obs.mixedread` | 1 | 0 | 0 |
 | `obs.movedfirst` | 1 | 0 | 0 |
+| `obs.nameinuse` | 1 | 0 | 0 |
 | `obs.nameorder` | 1 | 0 | 0 |
 | `obs.nearranges` | 1 | 0 | 0 |
 | `obs.neverread` | 1 | 0 | 0 |
+| `obs.notstored` | 1 | 0 | 0 |
+| `obs.offsetlost` | 1 | 0 | 0 |
 | `obs.orphans` | 1 | 0 | 0 |
 | `obs.overlap` | 1 | 0 | 0 |
-| `obs.pages` | 1 | 0 | 0 |
+| `obs.ownoutput` | 1 | 0 | 0 |
+| `obs.pages` | 2 | 0 | 0 |
+| `obs.partlost` | 1 | 0 | 0 |
 | `obs.passedover` | 2 | 0 | 0 |
 | `obs.piecemeal` | 1 | 0 | 0 |
 | `obs.polled` | 1 | 0 | 0 |
 | `obs.raced` | 1 | 0 | 0 |
 | `obs.rangeagain` | 1 | 0 | 0 |
 | `obs.readagain` | 1 | 0 | 0 |
+| `obs.renewed` | 1 | 0 | 0 |
 | `obs.rewritten` | 1 | 0 | 0 |
 | `obs.rmw` | 5 | 0 | 0 |
 | `obs.serial` | 2 | 0 | 0 |
 | `obs.siblings` | 1 | 0 | 0 |
 | `obs.small` | 8 | 0 | 0 |
 | `obs.smallreads` | 1 | 0 | 0 |
+| `obs.staleround` | 1 | 0 | 0 |
+| `obs.stoppedatgap` | 1 | 0 | 0 |
+| `obs.storedasked` | 2 | 0 | 0 |
+| `obs.sweptunread` | 1 | 0 | 0 |
 | `obs.tagged` | 1 | 0 | 0 |
+| `obs.tagslost` | 1 | 0 | 0 |
 | `obs.unfinished` | 1 | 0 | 0 |
 | `obs.unread` | 1 | 0 | 0 |
 | `obs.untyped` | 1 | 0 | 0 |
@@ -87,7 +106,7 @@ sonde 49.0.0, 227 programs.
 
 | Program in | Programs with findings to hold | Found | Missed | Said, and not so |
 |---|---|---|---|---|
-| Python | 116 | 58 | 0 | 0 |
+| Python | 156 | 79 | 0 | 0 |
 | JavaScript | 10 | 5 | 0 | 0 |
 | Go | 10 | 5 | 0 | 0 |
 | Java | 10 | 5 | 0 | 0 |
@@ -106,14 +125,14 @@ sonde 49.0.0, 227 programs.
 
 | Data tool's job | Took | Mended | Saved | Said to save | Between | At 25 ms, said | Took there |
 |---|---|---|---|---|---|---|---|
-| `polars-files` | 0.60 s | 0.44 s | 0.16 s | 0.17 s | 0.10 s to 0.32 s | 3.58 s | 3.92 s |
-| `pandas-files` | 0.81 s | 0.36 s | 0.46 s | 0.51 s | 0.34 s to 0.88 s | 8.71 s | 9.51 s |
-| `delta-commits` | 1.29 s | 0.42 s | 0.88 s | 0.84 s | 0.42 s to 1.44 s | 2.50 s to 13.28 s | 12.79 s |
-| `iceberg-commits` | 1.92 s | 0.97 s | 0.95 s | 0.87 s | 0.57 s to 1.56 s | 4.23 s to 15.61 s | 13.17 s |
-| `lance-versions` | 0.63 s | 0.38 s | 0.25 s | 0.24 s | 0.16 s to 0.42 s | 5.06 s | 5.45 s |
-| `s3fs-exists` | 0.96 s | 0.81 s | 0.15 s | 0.19 s | 0.13 s to 0.36 s | 4.91 s | 5.37 s |
-| `arrow-listed` | 0.53 s | 0.46 s | 0.07 s | 0.06 s | 0.05 s to 0.10 s | 4.00 s | 4.30 s |
-| `zarr-chunks` | 1.39 s | 0.72 s | 0.67 s | 0.65 s | 0.47 s to 1.10 s | 2.43 s to 11.81 s | 2.56 s |
+| `polars-files` | 0.55 s | 0.44 s | 0.12 s | 0.13 s | 0.08 s to 0.24 s | 3.54 s | 3.83 s |
+| `pandas-files` | 0.74 s | 0.38 s | 0.37 s | 0.38 s | 0.24 s to 0.72 s | 8.68 s | 9.33 s |
+| `delta-commits` | 1.10 s | 0.41 s | 0.70 s | 0.69 s | 0.39 s to 1.19 s | 2.36 s to 13.22 s | 12.66 s |
+| `iceberg-commits` | 1.81 s | 0.95 s | 0.86 s | 0.77 s | 0.52 s to 1.39 s | 3.86 s to 15.47 s | 13.02 s |
+| `lance-versions` | 0.61 s | 0.40 s | 0.20 s | 0.21 s | 0.14 s to 0.39 s | 5.05 s | 5.41 s |
+| `s3fs-exists` | 0.92 s | 0.79 s | 0.13 s | 0.18 s | 0.11 s to 0.33 s | 4.89 s | 5.28 s |
+| `arrow-listed` | 0.50 s | 0.43 s | 0.07 s | 0.06 s | 0.04 s to 0.09 s | 3.97 s | 4.26 s |
+| `zarr-chunks` | 1.42 s | 0.73 s | 0.69 s | 0.64 s | 0.39 s to 1.13 s | 2.51 s to 11.86 s | 2.61 s |
 
 | Asked of a program that knows | |
 |---|---|

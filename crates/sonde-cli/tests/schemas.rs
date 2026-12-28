@@ -1973,12 +1973,19 @@ async fn every_json_output_is_as_its_schema_says() {
         {
             let (read, write) = (published.records.len() - 2, published.records.len() - 1);
             let (read, write) = (published.records[read].id, published.records[write].id);
+            let files: Vec<u64> = (published.records.iter())
+                .filter(|r| r.key.as_deref().is_some_and(|k| k.starts_with("in/")))
+                .map(|r| r.id)
+                .collect();
             let answer = serde_json::json!({"claims": [
                 {"title": "it would lose another's write", "why": "no If-Match", "change": "send one",
                  "requests": [read, write], "trial": "two-copies",
                  "facts": [{"is": "same-object", "first": read, "then": write},
                            {"is": "other-content", "first": read, "then": write},
                            {"is": "unconditional", "write": write}]},
+                // (no ETag, and of one size: not known)
+                {"title": "it reads one content twice", "requests": [],
+                 "facts": [{"is": "same-content", "first": files[0], "then": files[1]}]},
                 {"title": "it reads it late", "requests": [write],
                  "facts": [{"is": "after", "first": write, "then": read}]},
             ]});
@@ -1992,7 +1999,7 @@ async fn every_json_output_is_as_its_schema_says() {
                 .await;
             holds("review", &said);
             let of = &said["review"];
-            assert_eq!((&of["evidence"], &of["unproven"]), (&1.into(), &1.into()));
+            assert_eq!((&of["evidence"], &of["unproven"]), (&1.into(), &2.into()));
             assert_eq!(of["claims"][0]["trial"], "two-copies");
             let shown = b.json(&["show", file, "-f", "json"], 0).await;
             holds("show", &shown);

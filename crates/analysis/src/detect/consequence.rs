@@ -854,7 +854,7 @@ pub(super) fn not_stored(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) 
             && header(r, "if-none-match").is_some()
             && r.request_bytes.get().is_some_and(|n| n >= BODY)
     };
-    if !records.iter().any(|r| refused(r)) {
+    if !records.iter().any(refused) {
         return;
     }
     let mut stands: HashMap<At, usize> = HashMap::new();

@@ -30,7 +30,7 @@ pub(super) fn found(
     out.push(
         warn(p(key, &args), ctx.of_records(&mut ids.iter().copied()))
             .weigh(ids.len(), 0, ctx.total)
-            .across(buckets.into_iter()),
+            .across(buckets),
     );
 }
 

@@ -129,7 +129,7 @@ impl Changes {
         Changes { of, reads }
     }
 
-    fn all<'v>(v: &'v [(u32, u32)], h: u32) -> &'v [(u32, u32)] {
+    fn all(v: &[(u32, u32)], h: u32) -> &[(u32, u32)] {
         let from = v.partition_point(|x| x.0 < h);
         let to = v.partition_point(|x| x.0 <= h);
         &v[from..to]

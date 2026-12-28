@@ -631,11 +631,13 @@ async fn program(what: &str) -> i32 {
         }
         // three outputs, each of its own input: a write that failed is said
         // on the console and passed over, or stops the program
-        "passes-over" | "stops-at-it" => {
+        "passes-over" | "says-it" | "stops-at-it" => {
             for n in 1..=3 {
                 let key = format!("{}/out/{n}", given());
                 if !ok(app.send_raw(put(&key, "rows")).await) {
-                    eprintln!("could not write {key}");
+                    if what != "passes-over" {
+                        eprintln!("could not write {key}");
+                    }
                     if what == "stops-at-it" {
                         return 1;
                     }
@@ -3178,7 +3180,8 @@ async fn a_program_that_passes_over_a_refused_write_broke_and_one_that_stops_sur
         let t = trial(&trials(&b.path("r.sonde")), "denied").clone();
         (o, t)
     };
-    let ((over, t), (stops, s)) = tokio::join!(run("passes-over"), run("stops-at-it"));
+    let ((over, t), (says, told), (stops, s)) =
+        tokio::join!(run("passes-over"), run("says-it"), run("stops-at-it"));
     assert_eq!(over.code, Some(1), "{}", over.stderr);
     assert_eq!(t["standing"], "broke", "{t}");
     let wrong = &t["data"]["wrong"][0];
@@ -3187,6 +3190,9 @@ async fn a_program_that_passes_over_a_refused_write_broke_and_one_that_stops_sur
         (&1.into(), &"PutObject".into()),
         "{t}"
     );
+    // (it went on as well, and said so: 50.0)
+    assert_eq!(says.code, Some(0), "{}", says.stderr);
+    assert_eq!(told["standing"], "told", "{told}");
     assert_eq!(stops.code, Some(0), "{}", stops.stderr);
     assert_eq!(s["standing"], "survived", "{s}");
     assert_eq!(s["data"]["stopped"], s["data"]["tried"], "{s}");
