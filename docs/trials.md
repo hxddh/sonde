@@ -2,7 +2,7 @@
 
 `sonde run --trial` runs a program once normally (the **clean run**), then once per fault scenario, with sonde
 answering chosen requests in the store's place. From the requests that follow it judges each scenario
-**survived**, **leftovers**, **degraded**, **broke** or **untested**, or leaves it unjudged as **refused**.
+**survived**, **told**, **leftovers**, **degraded**, **broke** or **untested**, or leaves it unjudged as **refused**.
 
 ```sh
 sonde run --trial -- python etl.py 's3://scratch/etl-{trial}/'
@@ -136,9 +136,10 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
   whose key or bucket holds that name). A run whose data was wrong keeps it, to look at. So your store needs
   `{trial}` (or `SONDE_TRIAL` in every key).
 - **`denied` holds a program to what it says of itself**: one that stops with an error has said so, and its data is not
-  held against it (*it stopped with an error in N*). One that goes on and exits 0 is held to the clean run's data: *broke*
-  when an object is missing or holds something else, though the program ended well. Nor is a marker or a manifest written after the
-  failure for what is not there forgiven by a later error.
+  held against it (*it stopped with an error in N*). One that exits 0 without its clean run's data, but printed of the
+  failure (a line the clean run did not print, its numbers aside), **told** (50.0): someone who reads it knows; one who goes by
+  the exit code does not. One that said nothing *broke*. A marker or a manifest written after the failure, for what is not
+  there, is neither forgiven by a later error nor by a line: what reads it goes by it.
 - **Broke**: an object is missing, or holds something else. **Leftovers** (48.0): objects more than a clean run leaves, of a kind
   the program never reads whole itself: a file under a random name that no manifest names. Not held against it, and said with
   how many: what else reads that folder is not sonde's to see. **Degraded**: there is more, of a kind the program does read, or the
@@ -217,6 +218,7 @@ Its data, each time from the same start: killed after each of its 2 writes, one 
 |---|---|
 | **survived** | every owed retry sent; every cut body read to its end; every lost race run again (or fenced, taken as made); every stall cut short; every hidden key still read; nothing left beyond the clean run; same exit |
 | **degraded** | finished, but gave up a read, left an upload unfinished, waited out a stall, re-uploaded a completed upload, rewrote a hidden key, or after a lost race left extra objects or resent the same `If-Match` |
+| **told** (50.0) | `denied` alone: data is missing or other than the clean run's and it exits 0, but it printed of the failure, and marked nothing done after it. Not held against it |
 | **leftovers** (48.0) | [its data](#its-data-after-a-crash-and-of-two-at-once) is whole, with objects more that the program itself never reads |
 | **broke** | another exit; a failed write never resent with exit 0; half a body taken as whole; a lost race never run again with the clean exit; a lost commit made twice; the contested key overwritten unconditionally; a hidden key never read |
 | **untested** | no request met the fault, or hidden keys mattered to nothing. Only untested: exit 0, *Nothing was tried* |

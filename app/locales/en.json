@@ -1541,7 +1541,7 @@
  "phrase.review.because.broke": "the %{trial} trial broke this data",
  "phrase.review.because.survived": "the %{trial} trial, which would show it, survived",
  "phrase.review.because.lost": "the run itself lost a write",
- "phrase.lineage.made": "%{n} object%{s} were made of what the run had read",
+ "phrase.lineage.made": "%{n} object%{s} %{were} made of what the run had read",
  "phrase.lineage.stale": ", %{n} of them of something replaced before they were written",
  "phrase.lineage.lost": ", %{n} written over before anything read them",
  "phrase.lineage.sound": ", each of the version that stood when it was written",

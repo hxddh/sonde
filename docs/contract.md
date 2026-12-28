@@ -231,6 +231,11 @@ Within a major:
 - **50.0**:
   - Findings: `obs.nameinuse`, `obs.staleround`, `obs.ownoutput`, `obs.misspelt`, `obs.deletedinuse`, `obs.tagslost`, `obs.renewed` and
     `obs.notstored` are new warnings, and `check` fails on each until it is fixed.
+  - A trial's `standing` may be `told`: `denied` left data missing and the program exited 0, but printed of it. 49.0 said `broke`,
+    and `run --trial` and `check` failed; they do not for `told`. `data.told` counts them.
+  - `findings[].seen` and `needs` say whether a fault happened in the run or needs something more to; `why.lineage`,
+    `show --by lineage`, `sonde review` and `show`'s `review` are new. What a review claims is an agent's, and only its
+    standing and facts are held to the recording: the words of a claim are display text.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

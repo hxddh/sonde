@@ -5,6 +5,7 @@
 //! wrote last, or, where some of them name what the write does, those.
 //! Said as modelled.
 
+use sonde_proxy::callers::thread_of;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use reqlog::Record;
@@ -173,6 +174,9 @@ impl Changes {
     }
 }
 
+/// What Python calls a file's own code: where its main thread begins.
+const MODULE: &str = "<module>";
+
 /// What of a key names it: its last part, without its endings.
 fn stem(key: &str) -> &str {
     let name = key.rsplit('/').next().unwrap_or(key);
@@ -209,6 +213,7 @@ pub(crate) fn lineage(
         })
         .collect();
     sent.sort_unstable_by_key(|i| start_us(&records[*i as usize]));
+    let threads = (records.iter()).any(|r| thread_of(r).is_some_and(|f| f == MODULE));
     let (mut made, mut stale, mut lost) = (0, 0, 0);
     // the reads an object was written anew from, by the write
     let mut made_into: HashMap<u32, u32> = HashMap::new();
@@ -230,6 +235,22 @@ pub(crate) fn lineage(
             .or_default();
         let since = &all[*at..];
         *at = all.len();
+        if since.is_empty() {
+            continue;
+        }
+        // (a thread that is no part of the main program writes what it read
+        // itself: what the others read is nothing it was given to see)
+        let thread = thread_of(r).filter(|f| *f != MODULE);
+        let own: Vec<u32>;
+        let since = match &thread {
+            Some(f) if threads => {
+                own = (since.iter().copied())
+                    .filter(|i| thread_of(&records[*i as usize]).as_ref() == Some(f))
+                    .collect();
+                &own[..]
+            }
+            _ => since,
+        };
         if since.is_empty() {
             continue;
         }
@@ -321,7 +342,11 @@ pub(crate) fn lineage(
         .collect();
     let mut phrases = vec![p(
         "lineage.made",
-        &[("n", made.to_string()), ("s", plural(made))],
+        &[
+            ("n", made.to_string()),
+            ("s", plural(made)),
+            ("were", if made == 1 { "was" } else { "were" }.into()),
+        ],
     )];
     if stale > 0 {
         phrases.push(p("lineage.stale", &[("n", stale.to_string())]));
@@ -368,6 +393,28 @@ mod tests {
         let by = reqlog::Header::new("x-sonde-caller", format!("a.py:{line} f"));
         l.request_headers.push(by);
         r
+    }
+
+    #[test]
+    fn what_another_thread_read_is_no_input_of_a_writer_of_its_own() {
+        let of = |mut r: Record, way: &str| {
+            let l = r.lists_mut();
+            l.request_headers.retain(|h| h.name != "x-sonde-caller");
+            let by = reqlog::Header::new("x-sonde-caller", way.split(" < ").next().unwrap());
+            l.request_headers.push(by);
+            let path = reqlog::Header::new(sonde_proxy::callers::PATH_HEADER, way);
+            l.request_headers.push(path);
+            r
+        };
+        let reader = "a.py:3 follow < a.py:9 <module>";
+        let all = [
+            of(asked(1, "GetObject", "in/a.csv", "1"), reader),
+            of(asked(2, "PutObject", "in/b.csv", "2"), "a.py:5 shop"),
+            of(asked(3, "PutObject", "total.json", "3"), reader),
+        ];
+        let l = told(&all).unwrap();
+        assert_eq!(l.made, 1, "{l:?}");
+        assert_eq!(l.outputs[0].key, "b/total.json");
     }
 
     fn told(records: &[Record]) -> Option<Lineage> {

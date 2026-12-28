@@ -244,6 +244,7 @@ Exit 4 when the dry run would delete any.
 | `--by premise` | What must hold for the run to be right, and nothing in it makes sure of (49.0): each with its lines, what breaks it and what makes sure; and how long each had to hold. [Premises](#premises). |
 | `--by arrival` | What came to the folders it lists while it ran (49.0): when each object came, when it was asked for, and those that never were though later ones were. |
 | `--by listing` | How much of what it took it used (49.0): the names its listings gave and the objects of them asked for, the bytes downloaded and those downloaded before. |
+| `--by lineage` | What each output was made of (50.0): the reads it came of, whether each still stood when it was written, and whether the output was ever read before it was gone. Modelled: from the order of the requests and their names. |
 | `--by kind\|prefix\|size\|caller\|key` | The requests split one way ([below](#split-by)). Like the ones above, not with `--errors`, `--requests`, `--all` or `--since`. |
 | `-f json` | What an agent acts on ([below](#show--f-json)). |
 
@@ -315,6 +316,37 @@ times to 0.1 ms, other figures to 6 significant digits. A trial's run says first
 `--all` adds `operationsTotal`, `waiting`, `cost`, `month`, `time`, `tail`, `headroom`, `ledger`, `whatIf`,
 `signals`, each diagnosis's `text` and saving's readings, how the run was recorded, `findings` (whole) and every
 operation. `--errors`: the failed `operations` (the summary stays the run's). `--requests`: `requests`, streamed.
+
+### sonde review
+
+`sonde review [RUN] [--with COMMAND | --answer FILE] [--redact] [--prove] [-f json]` (50.0) has an agent look for mistakes the rules
+cannot know, and holds what it says to the recording. sonde has no model and no key of its own, and sends nothing over the
+network: the case goes to the standard input of the command you name, or is printed.
+
+```sh
+sonde review run.sonde --with "claude -p"        # any command that reads a prompt on stdin and prints its answer
+sonde review run.sonde > case.txt                # or carry it yourself:
+sonde review run.sonde --answer answer.json      # `-` reads standard input
+sonde review run.sonde --with "claude -p" --prove   # and run the trials the claims name
+```
+
+**The case** is a text: how to answer, the run's requests by number (all of a small run; of a large one, the first and last of each
+kind at each line), the program's code where it sent them, the end of its output, what the rules found and the trials' verdicts.
+Values that read as keys or passwords are masked. `--redact` also turns names into tokens and leaves out code and output.
+
+**An answer** is JSON: claims, each with its requests and facts about them (`lost-write`, `stale`, `unlisted`, `many`, `code`, …;
+the case lists them). sonde checks each fact against the recording, and each claim stands as:
+
+| Standing | When |
+|---|---|
+| **proven** | a trial broke the data it speaks of, or the run itself shows a write lost |
+| **evidence** | every fact it rests on holds. What the recording cannot tell (`?`) counts neither way |
+| **unproven** | a fact does not hold, there is none about a request, or the trial that would show it survived |
+
+*Evidence* is not proof: the facts are true, and what the agent concludes is its own. `--prove` runs the program again under the trial
+each claim names (`crash`, `two-copies`, `denied`), as `run --trial` does, with its [conditions](trials.md#its-data-after-a-crash-and-of-two-at-once).
+`check` never fails for a review. The last one is kept with the run: `show` prints it, and the app lists its claims, each with a picture
+of its requests. How often it is right: [accuracy](accuracy.md). JSON: [review](schemas/review.schema.json).
 
 ### sonde check
 
@@ -636,6 +668,9 @@ line). Beside it: a [replayed](#what-limits-a-run) range. How both are reckoned:
   does.
 - `obs.checksum`: uploads only (`PutObject`, `UploadPart`, `CompleteMultipartUpload`, a POST); refused is a 501, or a 400 about the checksum; the SDK adds one unasked from boto3 1.36, Java 2.30,
   Go v2 and JS v3 of 2025 (by its user agent).
+
+**Seen, or could be** (50.0). A finding of something wrong says whether it `happened` in this run or `could`, and then what it
+needs (`needs`: another writer, a crash, a reader at that moment). `show` prints *not seen in this run: it needs …* under it.
 
 ### Premises
 

@@ -32,6 +32,12 @@ destructive actions are gated, and a recorded program is limited by a policy.
   it is as trusted as the release. A system install or the terminal binary is only linked to the release.
 - Custom CAs per endpoint (`ca-file`); TLS verification is never disabled.
 
+- `sonde review` reads the program's code and sends it nowhere: the case goes to standard output, or to the standard input of
+  the command named with `--with`, which may send it to its maker. What looks like a key or a password is masked; the rest of the
+  code, its output and names are as they are (`--redact` leaves them out). A run holds what others wrote (keys, output), so what
+  it tells an agent is not to be trusted: give the command no tools. Code is read only for a run recorded here. What an agent
+  answers is parsed as data: it can name one of three trials, never a command, and none runs without `--prove`.
+
 ## Files
 
 - The app declares no `fs` capability: TSX cannot read or write files. Rust writes exports to the exports directory,

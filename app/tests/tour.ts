@@ -648,6 +648,16 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   // what its answer rests on
   await boardTo("id:premises-chart", "data");
   await stops.at("03z1-premises", { charts: true });
+  // what an agent said of it, each claim held to the recording (a short window has no room for the line)
+  await app.press("id:run-pane-mode-operations");
+  await stops.settle();
+  if (app.shows("id:review-line")) {
+    await app.press("id:review-line");
+    await app.waitFor("id:claim-2", { timeout: 5000 });
+    await stops.at("03z8-review");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:claim-0", { state: "gone", timeout: 5000 });
+  }
   // a program that reads a listing, the manifests it shows, and the files they name: where its keys came from
   await openRow("catalog.py", "catalog.py");
   await app.press("id:run-pane-mode-time");

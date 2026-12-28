@@ -39,6 +39,22 @@ pub fn path(r: &Record) -> Vec<String> {
     }
 }
 
+/// Where the thread of a Python program that sent `r` began: its first own
+/// frame's function (`<module>`: the main thread). Not told of a way cut
+/// short, nor by the other languages' hooks, whose first frame may be any.
+pub fn thread_of(r: &Record) -> Option<String> {
+    let way = header(r, PATH_HEADER).filter(|w| w.len() < 4000)?;
+    let last = way.rsplit(FRAMES).next()?;
+    let (place, function) = last.trim().split_once(' ')?;
+    let file = place.rsplit_once(':')?.0;
+    file.ends_with(".py").then(|| unescape(function))
+}
+
+/// Whether two threads that began in different functions sent `a` and `b`.
+pub fn apart(a: &Record, b: &Record) -> bool {
+    matches!((thread_of(a), thread_of(b)), (Some(x), Some(y)) if x != y)
+}
+
 /// The process that sent `r`, when it said.
 pub fn pid(r: &Record) -> Option<u32> {
     header(r, PID_HEADER)?.parse().ok()

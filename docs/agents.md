@@ -41,6 +41,10 @@ JSON on a pipe is compact (one line), pretty on a terminal. A command asked for 
 `{"error": {"code", "message", "hint"}}` on stdout with its exit code ([schema](schemas/error.schema.json)); `code` is
 a stable slug (`no-such-run`, `not-a-run`, `bad-flag`, `no-endpoint`, …).
 
+**To judge a program, not only its requests** (50.0): `sonde review RUN` prints a case (its requests by number, code, output);
+answer it as it says and hold your answer to the run with `sonde review RUN --answer FILE -f json`
+([review](cli.md#sonde-review)). Report `proven` and `evidence` claims; drop the `unproven`, or look again.
+
 A skill file for agents that read them (Codex, Gemini, Claude Code): [`.agents/skills/sonde/SKILL.md`](../.agents/skills/sonde/SKILL.md).
 
 ## The fields
@@ -68,7 +72,7 @@ From `show -f json` ([schema](schemas/show.schema.json)):
 | `since.change.limit` | Where each run's time went, earlier then this run: `programMs`, `firstByteMs`, `transferMs`, `throttledMs`, `failedMs` (as `limit.parts`; they add up to its `wallMs`). Which part a fix moved. There only when both runs' times are known. |
 | `since.change.steps[]` | The two runs step by step (45.0), what moved the most first: `kind` (an operation's, or a state of `why.whole`), `on`, `before`, `after`, `ms`, `moved` (`faster`, `slower`, `new`, `gone`). |
 | `since.change.left` | There only when the run leaves other objects in the store than the run before: `fewer`, `more`, `absent` (of a kind it no longer writes at all) and one `key`. After a fix that only changes how the program reads, its presence means the fix changed what the program writes: look before keeping it. It says which objects stand, not what is in them. |
-| `trials[]` | Verdicts under faults (`sonde run --trial -- …`): `standing` is `survived`, `leftovers` (whole, with objects more it never reads), `degraded`, `broke`, `untested`, `unclear` (what it left could not be compared) or `refused` ([trials](trials.md)). `data` (of `denied`, `crash` and `two-copies`): what the store was left with against a clean run's, `wrong[]` each try that left it otherwise. What did not survive is a diagnosis (kind `trial`): why and the request (its member's `text`), `at[]`, and the `fix` for the SDK. |
+| `trials[]` | Verdicts under faults (`sonde run --trial -- …`): `standing` is `survived`, `told` (data missing, exit 0, but it printed of it), `leftovers` (whole, with objects more it never reads), `degraded`, `broke`, `untested`, `unclear` (what it left could not be compared) or `refused` ([trials](trials.md)). `data` (of `denied`, `crash` and `two-copies`): what the store was left with against a clean run's, `wrong[]` each try that left it otherwise. What did not survive is a diagnosis (kind `trial`): why and the request (its member's `text`), `at[]`, and the `fix` for the SDK. |
 
 A failed `sonde check` (exit 1) says what to act on in `check -f json` ([schema](schemas/check.schema.json)):
 past `[check.findings]`, `check.findings[].identity`; past its baseline, `since.findings[]` whose `state` is `new` or

@@ -970,6 +970,18 @@ fn a_key_two_look_for_and_both_write() {
             .push(Header::new("x-sonde-caller", line));
     }
     assert!(waits.found("obs.raced").is_none());
+    // one writes it, and a thread of its own only waits for it
+    let mut waits = run(105, false);
+    for (i, way) in [
+        (0, "job.py:7 serve"),
+        (1, "job.py:7 serve"),
+        (2, "job.py:30 publish < job.py:50 <module>"),
+        (3, "job.py:30 publish < job.py:50 <module>"),
+    ] {
+        let l = waits.records[i].lists_mut();
+        l.request_headers.push(Header::new("x-sonde-path", way));
+    }
+    assert!(waits.found("obs.raced").is_none());
 }
 
 #[test]
@@ -1334,6 +1346,27 @@ fn a_run_rests_on_what_nothing_in_it_makes_sure_of() {
     assert_eq!(rests(&edit(true)), []);
     let x = whole(&edit(false)).premises.unwrap();
     assert_eq!(x.premises[0].trial, Some("other-writer"));
+    // a thread that watches what the main one writes reads for itself
+    let watched = |twice: bool| {
+        let mut r = Run::default();
+        r.get("state.json", 40);
+        if twice {
+            r.get("state.json", 40);
+        }
+        r.put("state.json", 40);
+        let writes = r.records.len() - 1;
+        for (i, x) in r.records.iter_mut().enumerate() {
+            let way = match i == writes {
+                true => "a.py:9 save < a.py:20 <module>",
+                false => "a.py:3 look",
+            };
+            let headers = &mut x.lists_mut().request_headers;
+            headers.push(Header::new("x-sonde-path", way));
+        }
+        whole(&r).premises.is_some_and(|x| !x.premises.is_empty())
+    };
+    assert!(watched(false), "read by a worker, written by the main thread");
+    assert!(!watched(true));
     let w = &x.windows[0];
     assert_eq!((w.look, w.act, w.broken, w.held), (1, 2, false, false));
     // written with nothing read of it, or a listing alone: rests on nothing

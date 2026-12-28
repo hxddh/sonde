@@ -49,6 +49,10 @@ Is its data right after a crash, or when two run at once? `sonde run --trial=cra
 after its writes and runs it again, and runs two together; `trials[]` in `show -f json` says what was left
 wrong; a `standing` of `unclear` is no pass: it could not be compared.
 
+Is the program right at all? `sonde review r.sonde` prints a case to judge (requests by number, code, output); answer in
+the JSON it asks for and hold it to the run: `sonde review r.sonde --answer a.json -f json`. Report claims whose
+`standing` is `proven` or `evidence`, never `unproven` ones.
+
 ## Exit codes
 
 `run --verdict` (what `verify` runs): 0 better, 1 worse, 3 the same, 5 unclear, 6 the program failed. Every other
