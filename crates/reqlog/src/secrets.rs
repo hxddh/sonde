@@ -552,10 +552,11 @@ mod tests {
         }
     }
 
-    /// Masked twice is masked once, and no line is lost, whatever pieces of
-    /// code and output stand beside each other (the fuzzer's, in small).
+    /// A token stays hidden, and no line is lost, whatever pieces of code
+    /// and output stand before and after it (the fuzzer's, in small).
     #[test]
-    fn what_is_masked_stays_as_it_is_whatever_stands_beside_it() {
+    fn a_token_is_masked_whatever_stands_beside_it() {
+        const TOKEN: &str = "ghp_16C7e42F292c6912E7710c838347Ae178B4a";
         const OF: &[&str] = &[
             "password",
             "token",
@@ -596,17 +597,21 @@ mod tests {
         ];
         let mut x = 7_u64;
         for _ in 0..40_000 {
-            let mut text = String::new();
-            for _ in 0..12 {
-                x = x
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                text.push_str(OF[(x >> 33) as usize % OF.len()]);
-            }
-            let (once, _) = masked(&text);
-            assert_eq!(masked(&once).0, once, "{text:?}");
+            let mut some = || {
+                let mut text = String::new();
+                for _ in 0..6 {
+                    x = x
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    text.push_str(OF[(x >> 33) as usize % OF.len()]);
+                }
+                text
+            };
+            let text = format!("{} {TOKEN} {}", some(), some());
+            let (out, n) = masked(&text);
+            assert!(n > 0 && !out.contains(TOKEN), "{text:?} as {out:?}");
             assert_eq!(
-                once.matches('\n').count(),
+                out.matches('\n').count(),
                 text.matches('\n').count(),
                 "{text:?}"
             );

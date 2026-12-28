@@ -104,3 +104,18 @@ test("42: on a phone the inspector lies over the run, and Escape closes it on an
     await app.waitUntil(() => !app.shows("id:operation-detail"), { timeout: 3000 });
   }
 });
+
+test("51: what an agent said of a shared run is on its page, each claim with its requests, then and now", async () => {
+  const app = await open("./Reviewed.tsx", { width: 1280, height: 900, clock: {} });
+  await app.waitFor("id:viewer");
+  await app.press("id:review-line");
+  await app.waitFor("id:claim-0");
+  expect(app.shows("text:The report is put with no condition")).toBe(true);
+  expect(app.shows("id:followed-0 >> text:Still there")).toBe(true);
+  expect(app.shows("id:picture-before")).toBe(true);
+  expect(app.shows("id:picture-after")).toBe(true);
+  // (asking one is the app's alone)
+  expect(app.shows("id:review-ask")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:claim-0", { state: "gone" });
+});

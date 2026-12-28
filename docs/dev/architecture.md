@@ -33,6 +33,8 @@ reqlog ← s3raw ← sonde-proxy ← sonde-analysis
 sonde-core, probes, sonde-proxy, sonde-analysis ← sonde-nsh, sonde-cli
 ```
 
+- A review (`analysis::review`: the case, the facts held to the run, the second question, the claims after a fix) is one code; the CLI and
+  the app only choose who is asked and show it. What is secret in text is decided in one place, `reqlog::secrets`.
 - `sonde-proxy` needs no sonde configuration, only an endpoint.
 - Only `sonde-nsh` depends on Native Shell: another UI framework replaces only `sonde-nsh` and `app/`.
 

@@ -1748,7 +1748,9 @@ test("an agent is asked about a run: the case is read first, its claims are held
   await answered("sonde-no-such-agent -p");
   await app.waitFor("id:review-failed", { timeout: slow(10000) });
   expect(app.shows("text:/^It could not be started/")).toBe(true);
+  await app.clear("id:review-command");
   await app.type("id:review-command", sh.cmd ? "cmd /c type tests\\fixtures\\review-answer.json" : "cat tests/fixtures/review-answer.json");
+  await app.waitUntil(() => app.enabled("id:review-send"), { timeout: 5000 });
   await app.press("id:review-send");
   await app.waitFor("id:claim-0", { timeout: slow(15000) });
   expect(app.shows("text:The report is written over whatever is there")).toBe(true);

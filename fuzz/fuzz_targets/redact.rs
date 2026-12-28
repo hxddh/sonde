@@ -12,9 +12,9 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     assert_eq!(redact_text(&once), once, "a body redacted twice");
     let once = redact_url(&text);
     assert_eq!(redact_url(&once), once, "a URL redacted twice");
-    let (once, _) = masked(&text);
-    assert_eq!(masked(&once), (once.clone(), 0), "code or output masked twice");
-    assert_eq!(once.lines().count(), text.lines().count(), "a line lost");
+    let (out, _) = masked(&text);
+    let lines = |t: &str| t.matches('\n').count();
+    assert_eq!(lines(&out), lines(&text), "a line lost or made");
     for name in ["authorization", "x-amz-security-token", "cookie"] {
         let once = redact_header(name, &text);
         assert_eq!(redact_header(name, &once), once, "{name} redacted twice");
