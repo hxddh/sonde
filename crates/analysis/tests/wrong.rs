@@ -1440,8 +1440,8 @@ fn a_state_read_as_a_program_begins_and_saved_again_and_again_has_one_writer() {
     };
     // two that read, then two that write: one of the changes is lost
     assert_eq!(run(2).found("obs.rmw").unwrap().level, "warn");
-    // its own saves
-    assert_eq!(run(5).found("obs.rmw").unwrap().level, "info");
+    // its own saves: the state it keeps, nothing to say (51.0)
+    assert!(run(5).found("obs.rmw").is_none());
 }
 
 #[test]

@@ -144,7 +144,7 @@ dependencies = [
  "nom",
  "num-traits",
  "rusticata-macros",
- "thiserror 2.0.25",
+ "thiserror 2.0.27",
  "time",
 ]
 
@@ -1326,7 +1326,7 @@ dependencies = [
  "jni-sys",
  "log",
  "simd_cesu8",
- "thiserror 2.0.25",
+ "thiserror 2.0.27",
  "windows-link 0.100.0",
 ]
 
@@ -1758,7 +1758,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "probes"
-version = "50.0.0"
+version = "51.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -1873,7 +1873,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.25",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1907,7 +1907,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reqlog"
-version = "50.0.0"
+version = "51.0.0"
 dependencies = [
  "arcstr",
  "chrono",
@@ -2165,7 +2165,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s3raw"
-version = "50.0.0"
+version = "51.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2188,7 +2188,7 @@ dependencies = [
  "serde",
  "sha1",
  "sha2",
- "thiserror 2.0.25",
+ "thiserror 2.0.27",
  "tokio",
  "tracing",
  "url",
@@ -2483,7 +2483,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-analysis"
-version = "50.0.0"
+version = "51.0.0"
 dependencies = [
  "base64",
  "bytes",
@@ -2515,7 +2515,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-cli"
-version = "50.0.0"
+version = "51.0.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2547,7 +2547,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-core"
-version = "50.0.0"
+version = "51.0.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2577,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-fmt"
-version = "50.0.0"
+version = "51.0.0"
 dependencies = [
  "chrono",
  "serde_json",
@@ -2585,7 +2585,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-nsh"
-version = "50.0.0"
+version = "51.0.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2609,7 +2609,7 @@ dependencies = [
 
 [[package]]
 name = "sonde-proxy"
-version = "50.0.0"
+version = "51.0.0"
 dependencies = [
  "base64",
  "bytes",
@@ -2760,11 +2760,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.25"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42bb9719759669f24337b13e09da6726d9cf6c1528d801f7a751f62760f25107"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
- "thiserror-impl 2.0.25",
+ "thiserror-impl 2.0.27",
 ]
 
 [[package]]
@@ -2780,13 +2780,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.25"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed5b08946cafb02db38585bb7ef0bc58b735a1ae0eff9a12e13e67ed3f10fe98"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.12",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -3562,7 +3563,7 @@ dependencies = [
  "nom",
  "oid-registry",
  "rusticata-macros",
- "thiserror 2.0.25",
+ "thiserror 2.0.27",
  "time",
 ]
 

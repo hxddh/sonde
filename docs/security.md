@@ -33,10 +33,18 @@ destructive actions are gated, and a recorded program is limited by a policy.
 - Custom CAs per endpoint (`ca-file`); TLS verification is never disabled.
 
 - `sonde review` reads the program's code and sends it nowhere: the case goes to standard output, or to the standard input of
-  the command named with `--with`, which may send it to its maker. What looks like a key or a password is masked; the rest of the
-  code, its output and names are as they are (`--redact` leaves them out). A run holds what others wrote (keys, output), so what
+  the command named with `--with`, which may send it to its maker. sonde says first what it holds and how many values were
+  [masked](#secrets); the rest of the code, its output and names are as they are (`--redact` leaves them out). In the app the case
+  can be read whole before it is sent. A run holds what others wrote (keys, output), so what
   it tells an agent is not to be trusted: give the command no tools. Code is read only for a run recorded here. What an agent
   answers is parsed as data: it can name one of three trials, never a command, and none runs without `--prove`.
+
+## Secrets
+
+What a run keeps of a program's output, and what a review gives of its code, passes one masker (51.0): AWS keys, private keys,
+tokens by their makers' forms (GitHub, GitLab, Slack, Stripe, Google, npm, PyPI, JWT, …), `Authorization` headers, passwords in URLs, signed
+URLs' signatures, and values given to a name that says so (`password`, `secret`, `token`, `api_key`, …). A secret under a name that does
+not say so, in no known form, is not found; e-mail addresses, telephone numbers and other personal data are left as they are.
 
 ## Files
 
@@ -109,8 +117,8 @@ you would without sonde.
 - A trial of a program's data deletes what its own runs left, and nothing else: objects and uploads whose key or bucket
   holds the name sonde made for that run (`crash-3-xkqd`), once its verdict is said
   ([trials](trials.md#its-data-after-a-crash-and-of-two-at-once)).
-- The app's Run keeps the program's output as printed, so printed secrets end up in the run; `sonde run` keeps no
-  output. Records stay redacted.
+- A run keeps the program's output, its [secrets](#secrets) masked (`sonde run` too since 51.0; `--no-output`, or `[record] output =
+  false`, keeps none). So a run file, and a page shared of it, holds what the program printed.
 - The app starts commands only in its own process: no listening socket; the TSX VM reaches it only through
   `sonde/native`. (`sonde run --listen` is one: [cli](cli.md#sonde-run---listen).)
 - "Name the code" (on by default; `--no-callers`) extends, never replaces, `PYTHONPATH`, `NODE_OPTIONS` and
@@ -165,7 +173,7 @@ file anyone can send is not believed about either.
 bucket and key names as tokens (same name, same token; layout names and extensions kept), an id made of digits among them (an account's 12, an address, a number in groups;
 numbers of up to 8 digits, dates and zero-padded counters are the layout's and stay); of the headers, only those analysis
 reads, what names a thing in them a token and a user agent its SDK or engine alone (no signature, no SSE-C key); bodies,
-URLs, output and arguments dropped; the run it is compared with named by its time, not its file). It fetches nothing and runs no
+URLs, output, arguments and what an agent said of it dropped; the run it is compared with named by its time, not its file). It fetches nothing and runs no
 server. The document is gzipped in the page (38.0): packed, not hidden; anyone with the file reads it.
 The command it shows hides variables set before the program, options that name a secret (`--token …`,
 `--password=…`) and URL passwords (`https://me:…@host`).

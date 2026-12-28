@@ -235,7 +235,7 @@ pub struct Compared {
 pub fn run_json(s: &RunFile, prices: &crate::profile::RequestPrices) -> Value {
     let mut doc = Vec::new();
     // (into memory: nothing to fail)
-    let _ = write_run_json(s, None, prices, None, &mut doc);
+    let _ = write_run_json(s, None, prices, None, None, &mut doc);
     serde_json::from_slice(&doc).unwrap_or(Value::Null)
 }
 
@@ -247,6 +247,7 @@ pub fn write_run_json(
     full: Option<&Path>,
     prices: &crate::profile::RequestPrices,
     compared: Option<&Compared>,
+    review: Option<&crate::review::Review>,
     out: impl std::io::Write,
 ) -> std::io::Result<()> {
     let eps = episodes(&s.records);
@@ -342,6 +343,9 @@ pub fn write_run_json(
         }
     }
     w.end_array()?;
+    if let Some(r) = review {
+        w.field("review", r)?;
+    }
     w.field(
         "sharedNotes",
         &shared_notes(&eps)
@@ -523,6 +527,7 @@ pub fn write_page(
     full: Option<&Path>,
     prices: &crate::profile::RequestPrices,
     compared: Option<&Compared>,
+    review: Option<&crate::review::Review>,
     out: impl Write,
 ) -> std::io::Result<()> {
     let index = embedded::VIEWER
@@ -548,7 +553,7 @@ pub fn write_page(
     // earlier sonde, its own viewer in it, still opens as it did)
     {
         let mut packed = Within::new(pack(&mut out), PAGE_DOCUMENT_MAX, s.records.len());
-        write_run_json(s, full, prices, compared, &mut packed)?;
+        write_run_json(s, full, prices, compared, review, &mut packed)?;
         packed.inner.finish()?.finish()?;
     }
     write!(
@@ -765,10 +770,10 @@ mod tests {
         let prices = crate::profile::RequestPrices::default();
         let full = RunFile::open(&path).unwrap();
         let mut whole = Vec::new();
-        write_run_json(&full, None, &prices, None, &mut whole).unwrap();
+        write_run_json(&full, None, &prices, None, None, &mut whole).unwrap();
         let lean = RunFile::open_lean_with_logs(&path).unwrap();
         let mut streamed = Vec::new();
-        write_run_json(&lean, Some(&path), &prices, None, &mut streamed).unwrap();
+        write_run_json(&lean, Some(&path), &prices, None, None, &mut streamed).unwrap();
         assert!(whole == streamed, "the two documents differ");
         let doc: Value = serde_json::from_slice(&streamed).unwrap();
         assert_eq!(doc["records"].as_array().unwrap().len(), full.records.len());
@@ -840,7 +845,7 @@ mod tests {
         assert!(doc.contains("AWS_SECRET_ACCESS_KEY=… python etl.py"));
         let mut page = Vec::new();
         // (a build without the viewer refuses the page: the document is what it holds)
-        if write_page(&s, None, &Default::default(), None, &mut page).is_ok() {
+        if write_page(&s, None, &Default::default(), None, None, &mut page).is_ok() {
             assert!(!String::from_utf8_lossy(&page).contains("hunter2"));
             let doc = page_document(&page).expect("the page holds the run");
             assert!(!String::from_utf8_lossy(&doc).contains("hunter2"));

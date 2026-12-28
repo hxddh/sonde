@@ -6,6 +6,8 @@ use std::io::{Read, Write};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tokio::sync::{mpsc, oneshot};
 
+pub use sonde_analysis::logs::Utf8Stream;
+
 /// The running program: its terminal's input, size and life.
 pub struct Running {
     writer: Box<dyn Write + Send>,
@@ -222,44 +224,6 @@ fn exit_of(child: &mut dyn portable_pty::Child) -> Option<i32> {
         });
     }
     child.wait().ok().map(|s| s.exit_code() as i32)
-}
-
-/// Decodes UTF-8 arriving in pieces: a character split across two reads
-/// waits for its end.
-#[derive(Default)]
-pub struct Utf8Stream {
-    pending: Vec<u8>,
-}
-
-impl Utf8Stream {
-    pub fn push(&mut self, bytes: &[u8]) -> String {
-        self.pending.extend_from_slice(bytes);
-        let mut out = String::new();
-        loop {
-            match std::str::from_utf8(&self.pending) {
-                Ok(s) => {
-                    out.push_str(s);
-                    self.pending.clear();
-                    return out;
-                }
-                Err(e) => {
-                    let good = e.valid_up_to();
-                    out.push_str(std::str::from_utf8(&self.pending[..good]).expect("valid prefix"));
-                    match e.error_len() {
-                        // an incomplete character at the end: keep it for the next read
-                        None => {
-                            self.pending.drain(..good);
-                            return out;
-                        }
-                        Some(bad) => {
-                            out.push('\u{fffd}');
-                            self.pending.drain(..good + bad);
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

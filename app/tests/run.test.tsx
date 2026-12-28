@@ -220,18 +220,18 @@ test("the Time pane's tables and bars narrow the operations: one chip, a second 
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
   // an answer: the operations that got it
-  await reach(app, "id:statuses");
+  await reach(app, "id:statuses", "errors");
   await app.press("id:statuses >> text:404 >> nth=0");
   await app.waitFor("id:operations");
   await app.waitFor("text:/^404.* · \\d+ of 34 operations$/", { timeout: 5000 });
   // back on the Time pane its chip says so; the row pressed again lets it go
   await app.press("id:run-pane-mode-time");
   await app.waitFor("text:/^404.* · \\d+ of 34 operations$/");
-  await reach(app, "id:statuses");
+  await reach(app, "id:statuses", "errors");
   await app.press("id:statuses >> text:404 >> nth=0");
   await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
   // the latency's histogram: its fullest bar (pressed with no pointer over it), then Escape
-  await reach(app, "id:distribution-press");
+  await reach(app, "id:distribution-press", "latency");
   await app.press("id:distribution-press");
   await app.waitFor("id:operations");
   await app.waitFor("text:/^took .* · \\d+ of 34 operations$/", { timeout: 5000 });
@@ -239,7 +239,7 @@ test("the Time pane's tables and bars narrow the operations: one chip, a second 
   await app.waitUntil(() => !app.shows("id:clear-filter"), { timeout: 3000 });
   // a prefix: its busiest bar, and the chip's ✕
   await app.press("id:run-pane-mode-time");
-  await reach(app, "id:prefix-use-press");
+  await reach(app, "id:prefix-use-press", "where");
   await app.press("id:prefix-use-press");
   await app.waitFor("id:operations");
   await app.waitFor("text:/^slate\\/.* · \\d+ of 34 operations$/", { timeout: 5000 });
@@ -584,8 +584,8 @@ test("a program over its runs: history, a baseline, and the flows of its request
   expect(app.shows("id:latency-over-time")).toBe(false);
   expect(app.shows("id:kinds-over-time")).toBe(false);
   // how long every request took (of two: said so), and where they went, on demand
-  await reach(app, "text:/^Half took .* or less; the slowest .* · of only 2 requests$/");
-  await reach(app, "id:flows");
+  await reach(app, "text:/^Half took .* or less; the slowest .* · of only 2 requests$/", "latency");
+  await reach(app, "id:flows", "where");
   expect(app.shows("label:/^2 requests: 50% answered/")).toBe(true);
   // (half of it is the Time pane dragged from its top to its end at a hand's pace: 12 s on Linux, 30 on a macOS runner)
 }, 120000);
@@ -597,8 +597,8 @@ test("the heat maps' fullest grid is drawn, eight folders over eight minutes", a
   await importRun(app, "grid.sonde", gridText(8, 480, "2026-02-10T10:00:00Z"));
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
-  await reach(app, "id:heat");
-  await reach(app, "id:prefix-latency");
+  await reach(app, "id:heat", "where");
+  await reach(app, "id:prefix-latency", "where");
 }, 120000);
 
 test("a shared run is one file, opened by the system, never as a file: address", async () => {
@@ -891,7 +891,7 @@ test("why slow: Group by is the by-kind table's title, in one place; a request's
   // the operations are never grouped: Group by is the Time pane's table by kind, its title a press away (35.0)
   expect(app.shows("id:group-by")).toBe(false);
   await app.press("id:run-pane-mode-time");
-  await reach(app, "id:by-operation");
+  await reach(app, "id:by-operation", "latency");
   expect(app.shows("label:Group by: Kind of request")).toBe(true);
   // (once the pane has its width: narrower, a table drops its last columns first)
   await app.waitFor("text:/^Cost \\(USD/", { timeout: 5000 });
@@ -1699,7 +1699,7 @@ posix("a run written again while the reader has it narrowed says so, with its Re
   await app.waitFor("label:/^Requests: 20(,|$)/", { timeout: 10000 });
   // a kind of request chosen (the table by kind's row): the operations narrowed, said on the chip
   await app.press("id:run-pane-mode-time");
-  await reach(app, "id:by-operation");
+  await reach(app, "id:by-operation", "latency");
   await app.press("id:by-operation >> text:GetObject");
   await app.waitFor("id:clear-filter", { timeout: 5000 });
   // the agent's next run written over the file meanwhile
@@ -1713,4 +1713,62 @@ posix("a run written again while the reader has it narrowed says so, with its Re
   await app.press("id:run-reload");
   await app.waitFor("label:/^Requests: 30(,|$)/", { timeout: 10000 });
   await app.waitFor("id:run-changed", { state: "gone", timeout: 5000 });
+}, 120000);
+
+test("an agent is asked about a run: the case is read first, its claims are held to the recording, and followed to a later run", async () => {
+  const app = await demo();
+  // (what the agent answers, whatever it is asked: two claims on facts of the run, one of them wrong, and, asked again of
+  // a later run, that the first is still there)
+  const put = sh.curl(`-o ${sh.sink} -T ${sh.cmd ? "%WINDIR%\\win.ini" : "/etc/hosts"} ${sh.url("demo/report.txt")}`);
+  const answered = async (name: string) => {
+    await app.press("id:review-ask");
+    await app.waitFor("id:review-about", { timeout: slow(10000) });
+    // what it is given can be read before it goes
+    expect(app.shows("text:/· 3 requests ·/")).toBe(true);
+    await app.press("id:review-case");
+    await app.waitFor("id:review-text");
+    expect(app.shows("text:/PutObject demo\\/report\\.txt/")).toBe(true);
+    if (!app.shows("id:review-command")) {
+      await app.press("id:review-agent");
+      await app.press("text:Another command…");
+    }
+    await app.type("id:review-command", name);
+    await app.waitUntil(() => app.enabled("id:review-send"), { timeout: 5000 });
+    await app.press("id:review-send");
+  };
+  const ran = async () => {
+    await app.type("id:run-command", sh.seq(sh.get("README.md"), put, sh.get("README.md")));
+    await runCommand(app);
+    await runView(app);
+    await app.press("id:run-pane-mode-operations");
+    await app.waitUntil(() => pressable(app, "id:review-ask"), { timeout: slow(15000) });
+  };
+  await ran();
+  // a command that is not there, said in the dialog, which stays
+  await answered("sonde-no-such-agent -p");
+  await app.waitFor("id:review-failed", { timeout: slow(10000) });
+  expect(app.shows("text:/^It could not be started/")).toBe(true);
+  await app.clear("id:review-command");
+  await app.type("id:review-command", sh.cmd ? "cmd /c type tests\\fixtures\\review-answer.json" : "cat tests/fixtures/review-answer.json");
+  await app.waitUntil(() => app.enabled("id:review-send"), { timeout: 5000 });
+  await app.press("id:review-send");
+  await app.waitFor("id:claim-0", { timeout: slow(15000) });
+  expect(app.shows("text:The report is written over whatever is there")).toBe(true);
+  expect(app.shows("id:evidence")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("text:/^Review by .*: 0 proven, 1 with evidence, 1 unproven$/");
+  // the program run again: the claim that stood is asked about of the later run, its requests then and now
+  await app.press("id:run-again");
+  await app.waitFor("text:/^Review by /", { state: "gone", timeout: slow(15000) });
+  await app.waitUntil(() => app.shows("id:run-again") && pressable(app, "id:run-pane-mode-operations"), { timeout: slow(30000) });
+  await app.press("id:run-pane-mode-operations");
+  await app.waitUntil(() => pressable(app, "id:review-ask"), { timeout: slow(15000) });
+  await app.press("id:review-ask");
+  await app.waitFor("text:/^It is also asked/", { timeout: slow(10000) });
+  await app.waitUntil(() => app.enabled("id:review-send"), { timeout: 5000 });
+  await app.press("id:review-send");
+  await app.waitFor("id:followed-0", { timeout: slow(15000) });
+  expect(app.shows("id:followed-0 >> text:Still there")).toBe(true);
+  expect(app.shows("id:picture-before")).toBe(true);
+  expect(app.shows("id:picture-after")).toBe(true);
 }, 120000);

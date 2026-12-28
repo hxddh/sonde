@@ -1567,8 +1567,24 @@ export interface Review {
   proven: number;
   evidence: number;
   unproven: number;
-  claims: { standing: "proven" | "evidence" | "unproven"; title: string; why?: string; change?: string; requests: number[]; places: string[]; facts: { is: string; holds: boolean; /** the recording does not say */ untold?: boolean; text: Phrase }[]; picture?: Evidence; because?: Phrase[]; trial?: string }[];
+  /** It was asked once more: facts did not hold, or its answer was not to be read. */
+  again?: boolean;
+  /** What became of the claims of an earlier run's review. */
+  since?: { run: string; gone: number; still: number; unknown: number; claims: { now: "gone" | "still" | "unknown"; /** what tells it; none: nothing did */ by?: "trial" | "recording" | "agent"; title: string; standing: "proven" | "evidence"; because?: Phrase[]; why?: string; facts?: Review["claims"][number]["facts"]; requests: number[]; places: string[]; before?: Evidence; after?: Evidence }[] };
+  claims: { standing: "proven" | "evidence" | "unproven"; /** a fact of it is itself the harm */ shown?: boolean; title: string; why?: string; change?: string; requests: number[]; places: string[]; facts: { is: string; holds: boolean; /** the recording does not say */ untold?: boolean; text: Phrase }[]; picture?: Evidence; because?: Phrase[]; trial?: string }[];
 }
+
+/** The case an agent would be given of a run (`Runs.reviewPlan`). */
+export interface ReviewPlan {
+  id: number;
+  about: { bytes: number; requests: number; shown: number; code: string[]; missing: string[]; output: number; masked: number; redacted: boolean };
+  case: string;
+  agents: { name: string; command: string }[];
+  earlier: { path: string; claims: number } | null;
+}
+
+/** What asking came to (`Runs.review`). */
+export type ReviewAnswer = { review: Review } | { failed: "start" | "ended" | "late" | "stopped" | "unread"; detail: string };
 
 /** The names a run's listings gave, and how many of the objects it asked for (`Why.taken`). */
 export interface Taken {

@@ -155,6 +155,12 @@ export const api = {
     kill: () => Runs.kill(),
     /** The app is quitting: the program being recorded and a running trial are ended, and the recording is written as a finished run, within the 200 ms a quitting app has. */
     quit: async () => (await Runs.quit()) as { program: boolean; trial: boolean; run: string | null },
+    /** The case an agent would be given of a run, kept until it is asked with or let go. */
+    reviewPlan: async (path: string, redact: boolean) => (await Runs.reviewPlan(path, redact)) as T.ReviewPlan,
+    /** Asks an agent with the case that was shown; its answer, held to the recording, is kept with the run. */
+    review: (id: number, command: string, onEvent: (e: { again: "facts" | "unread"; n?: number }) => void) => Runs.review(id, command, (e) => onEvent(e as { again: "facts" | "unread"; n?: number })) as Promise<T.ReviewAnswer>,
+    reviewStop: () => Runs.reviewStop() as boolean,
+    reviewForget: () => Runs.reviewForget(),
     /** What trying a run's program under faults would run, said before it runs; throws with why there is no trial. */
     trialPlan: (path: string) => Runs.trialPlan(path) as T.TrialPlan,
     /** The run's command again, once per scenario (`slowdown:3`: its first three attempts at each request), sonde answering in the store's place; `kill` cancels (and nothing is kept). A run from elsewhere wants `confirmed`, as `runAgain`. */

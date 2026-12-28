@@ -43,7 +43,8 @@ a stable slug (`no-such-run`, `not-a-run`, `bad-flag`, `no-endpoint`, …).
 
 **To judge a program, not only its requests** (50.0): `sonde review RUN` prints a case (its requests by number, code, output);
 answer it as it says and hold your answer to the run with `sonde review RUN --answer FILE -f json`
-([review](cli.md#sonde-review)). Report `proven` and `evidence` claims; drop the `unproven`, or look again.
+([review](cli.md#sonde-review)). Report `proven` and `evidence` claims; drop the `unproven`, or look again. After
+changing the program, run it again and answer `sonde review NEW --since RUN`: which claims are gone (51.0).
 
 A skill file for agents that read them (Codex, Gemini, Claude Code): [`.agents/skills/sonde/SKILL.md`](../.agents/skills/sonde/SKILL.md).
 

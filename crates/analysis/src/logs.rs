@@ -102,6 +102,146 @@ pub fn lines(chunks: &[LogChunk]) -> Vec<LogLine> {
     out
 }
 
+/// Decodes UTF-8 arriving in pieces: a character split across two reads
+/// waits for its end.
+#[derive(Default)]
+pub struct Utf8Stream {
+    pending: Vec<u8>,
+}
+
+impl Utf8Stream {
+    pub fn push(&mut self, bytes: &[u8]) -> String {
+        self.pending.extend_from_slice(bytes);
+        let mut out = String::new();
+        loop {
+            match std::str::from_utf8(&self.pending) {
+                Ok(s) => {
+                    out.push_str(s);
+                    self.pending.clear();
+                    return out;
+                }
+                Err(e) => {
+                    let good = e.valid_up_to();
+                    out.push_str(std::str::from_utf8(&self.pending[..good]).expect("valid prefix"));
+                    match e.error_len() {
+                        // an incomplete character at the end: keep it for the next read
+                        None => {
+                            self.pending.drain(..good);
+                            return out;
+                        }
+                        Some(bad) => {
+                            out.push('\u{fffd}');
+                            self.pending.drain(..good + bad);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Of a program's output, kept from its start and to its end: past both,
+/// the middle is left out and said.
+const HEAD: usize = 1 << 20;
+const TAIL: usize = 1 << 20;
+
+/// A program's output into its run as it comes, by the line, what reads
+/// like a secret masked first ([`reqlog::secrets`]).
+pub struct Keeper {
+    writer: std::sync::Arc<crate::run::RunWriter>,
+    /// Its pipes, each decoded and masked by itself.
+    from: Vec<From>,
+    head: usize,
+    tail: std::collections::VecDeque<LogChunk>,
+    held: usize,
+    left_out: usize,
+}
+
+#[derive(Default)]
+struct From {
+    text: Utf8Stream,
+    lines: reqlog::secrets::Stream,
+    /// When what is held for its line's end began to come.
+    since: Option<DateTime<Utc>>,
+}
+
+impl Keeper {
+    /// Of a program heard through `pipes` pipes.
+    pub fn new(writer: std::sync::Arc<crate::run::RunWriter>, pipes: usize) -> Self {
+        Keeper {
+            writer,
+            from: (0..pipes).map(|_| From::default()).collect(),
+            head: 0,
+            tail: Default::default(),
+            held: 0,
+            left_out: 0,
+        }
+    }
+
+    pub fn hears(&mut self, pipe: usize, bytes: &[u8]) {
+        let text = self.from[pipe].text.push(bytes);
+        self.reads(pipe, &text);
+    }
+
+    /// [`Keeper::hears`] of text decoded already.
+    pub fn reads(&mut self, pipe: usize, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let from = &mut self.from[pipe];
+        let time = *from.since.get_or_insert_with(Utc::now);
+        let whole = from.lines.push(text);
+        if !whole.is_empty() {
+            from.since = (!text.ends_with(['\n', '\r'])).then(Utc::now);
+            self.keep(LogChunk { time, text: whole });
+        }
+    }
+
+    fn keep(&mut self, c: LogChunk) {
+        if self.head < HEAD {
+            self.head += c.text.len();
+            self.writer.write_chunk(c);
+            return;
+        }
+        self.held += c.text.len();
+        self.tail.push_back(c);
+        while self.held > TAIL
+            && let Some(old) = self.tail.pop_front()
+        {
+            self.held -= old.text.len();
+            self.left_out += old.text.len();
+        }
+    }
+
+    /// What was held, written: the program's output is over.
+    pub fn end(&mut self) {
+        for i in 0..self.from.len() {
+            let last = self.from[i].lines.end();
+            if !last.is_empty() {
+                let time = self.from[i].since.take().unwrap_or_else(Utc::now);
+                self.keep(LogChunk { time, text: last });
+            }
+        }
+        if self.left_out > 0
+            && let Some(next) = self.tail.front()
+        {
+            let text = format!(
+                "sonde: {} of output left out here\n",
+                sonde_fmt::bytes(self.left_out as u64)
+            );
+            self.writer.write_chunk(LogChunk {
+                time: next.time,
+                text,
+            });
+            self.left_out = 0;
+        }
+        for c in std::mem::take(&mut self.tail) {
+            self.writer.write_chunk(c);
+        }
+        self.held = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

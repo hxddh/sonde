@@ -12,6 +12,9 @@ pub(super) fn ranged(r: &Record) -> bool {
     header(r, "range").is_some()
 }
 
+/// The pause after each piece that says an object is read as it is used.
+const PLAYED_US: i64 = 20_000;
+
 /// The GETs of objects answered, each with its place in `records`.
 pub(super) fn gets(records: &[Record]) -> impl Iterator<Item = (usize, &Record)> {
     records
@@ -335,6 +338,27 @@ pub(super) fn near(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
             // what a transfer manager does, and quicker than one request
             let pieces = skipped == 0 && group.iter().all(|x| x.5 - x.4 + 1 >= PIECE || x.5 == end);
             if pieces && at_once(ids.iter().filter_map(|id| by_id.get(id))) >= 3 {
+                continue;
+            }
+            // read through piece by piece with pauses between, as it is
+            // used (a sound played, 51.0): the rest may never be asked for
+            let used = || {
+                let mut at: Vec<(i64, i64)> = (ids.iter())
+                    .filter_map(|id| by_id.get(id))
+                    .map(|r| (crate::profile::start_us(r), crate::profile::end_us(r)))
+                    .collect();
+                at.sort_unstable();
+                let Some(&(first, mut until)) = at.first() else {
+                    return false;
+                };
+                let mut still = 0;
+                for (start, end) in &at[1..] {
+                    still += (start - until).max(0);
+                    until = until.max(*end);
+                }
+                still * 2 >= until - first && still >= PLAYED_US * (at.len() as i64 - 1)
+            };
+            if !any && skipped == 0 && pieces && used() {
                 continue;
             }
             ids.sort_unstable();

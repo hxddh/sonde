@@ -30,6 +30,7 @@ import { fileName, removeRun, rename, RenameDialog, runName, shareRun } from "..
 import { rememberedSize } from "../ui/sizes";
 import { linesOf, OperationDetail, OperationsTable, OutputTable, RecordingNote, RunHeader, RunList } from "../ui/runparts";
 import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, operationsText, placeOf, runMeta, sharedFolder, storeFixOf } from "../ui/runview";
+import { AskAgent, reviewsKept } from "../ui/askagent";
 import { ReviewLine } from "../ui/review";
 import { episodeTitle } from "../phrases";
 import { heldByCheck, programOf, ranCommand } from "../ui/runview";
@@ -97,6 +98,8 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   const tryingFaults = signal(false);
   // the scenarios the trial dialog ticks at first (History's "Run trials again": what did not survive); none: every one
   const trialOnly = signal<string[] | undefined>(undefined);
+  // the agent's claims, open
+  const reviewOpen = signal(false);
   // a run from elsewhere, asked to run again: its command and folder, asked about before anything starts
   const askAgain = signal<Confirmed | null>(null);
   // a signal pressed in the header: the Time pane, on its chart
@@ -108,7 +111,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
   // its file written again by another program (`-o`) and read again here: each time, one more
   const reloads = signal(0);
   // read again as it grows, when a trial of it ends (what broke is among its findings), and when its file is another
-  const read = analysis(() => props.path, () => `${props.tick()}:${trialsKept()}:${reloads()}`);
+  const read = analysis(() => props.path, () => `${props.tick()}:${trialsKept()}:${reviewsKept()}:${reloads()}`);
   const view = read.view;
   // the run against its program's run before: its findings' states, what was fixed (read again with the file)
   const since = sinceLastOf(() => props.path, () => recordingPath() === props.path, reloads);
@@ -654,7 +657,10 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
         <If when={box().h >= BREAK.short}>
           <View class="flex-row flex-wrap gap-2">
             <RestsOn why={v().why} onPress={() => showSignal("premises")} />
-            <ReviewLine review={v().review} />
+            <ReviewLine review={v().review} open={reviewOpen} />
+            <If when={!live() && !v().trial}>
+              <AskAgent path={props.path} again={!!v().review} onKept={() => reviewOpen.set(true)} />
+            </If>
           </View>
         </If>
         {operations(v)}

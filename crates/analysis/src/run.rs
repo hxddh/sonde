@@ -654,13 +654,15 @@ impl RunWriter {
 
     /// Appends a chunk of the program's output.
     pub fn write_log(&self, text: &str) {
-        self.send(Job::Log(LogLine {
-            log: LogChunk {
-                time: Utc::now(),
-                text: text.to_string(),
-            },
-            unheard: None,
-        }));
+        self.write_chunk(LogChunk {
+            time: Utc::now(),
+            text: text.to_string(),
+        });
+    }
+
+    /// [`RunWriter::write_log`] of what came at a time of its own.
+    pub fn write_chunk(&self, log: LogChunk) {
+        self.send(Job::Log(LogLine { log, unheard: None }));
     }
 
     /// Appends what the program was doing ([`crate::vitals`]).
@@ -1427,8 +1429,15 @@ impl RunFile {
         let first = lines
             .line()
             .map_err(io)?
-            .ok_or(ReadError::Bad("empty run file".into()))?;
-        let first = String::from_utf8_lossy(first);
+            .map(|l| String::from_utf8_lossy(l).into_owned());
+        let Some(first) = first else {
+            // (compressed text that cannot be read from its first byte: 51.0,
+            // it was called empty)
+            return Err(ReadError::Bad(match lines.cut() {
+                Some(_) => "not a sonde run (the file is damaged)".into(),
+                None => "empty run file".into(),
+            }));
+        };
         let header: RunHeader = serde_json::from_str(first.trim_end_matches('\r'))
             // (the parser's words and place said nothing a reader could use: 39.0)
             .map_err(|_| ReadError::Bad("not a sonde run (the file is damaged)".into()))?;
@@ -2855,6 +2864,14 @@ mod tests {
         ));
         std::fs::write(&path, b"").unwrap();
         assert_eq!(bad(RunFile::read_said(&path, Keep::All)), "empty run file");
+        // compressed, and unreadable from its first byte: damaged, not empty
+        recorded(&path, 10);
+        compress(&path).unwrap();
+        let mut spoilt = std::fs::read(&path).unwrap();
+        spoilt[10..].fill(0xff);
+        std::fs::write(&path, &spoilt).unwrap();
+        let said = bad(RunFile::read_said(&path, Keep::All));
+        assert!(said.contains("damaged"), "{said}");
         std::fs::write(&path, b"hello\n").unwrap();
         assert!(bad(RunFile::read_said(&path, Keep::All)).starts_with("not a sonde run"));
         recorded(&path, 10);

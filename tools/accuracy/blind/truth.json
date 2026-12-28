@@ -1358,5 +1358,165 @@
     "looks_like": null,
     "line": 37,
     "remedy": "Bypass the cache: fs.ls(INBOX, detail=False, refresh=True), or fs.invalidate_cache(INBOX) before each poll, or create the filesystem with use_listings_cache=False."
+  },
+  {
+    "program": "y01.py",
+    "right": false,
+    "mistake": "Data lost: the CSV is uploaded by its name while the temporary file is still open and has not been flushed, so what is left in Python's write buffer (up to 8 KB) is not in the object. Every county's file lacks its last lines (seen: 534 of 640, 266 of 415, 803 of 980), often cut in the middle of a line, and the smallest county's object is empty; the program reports the full counts.",
+    "looks_like": null,
+    "line": 49,
+    "remedy": "Call tmp.flush() before upload_file, or close the file first (delete=False or a temporary folder) and upload it then."
+  },
+  {
+    "program": "y02.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Only the first page of a listing is read (MaxKeys=5, IsTruncated and the token ignored), as if notices were missed or the oldest were shown. It is right: the key begins with the time left to a fixed far date, zero-padded to 13 digits, so name order is newest first and the first five keys are the five newest; one cheap LIST however many notices there are.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "y03.py",
+    "right": false,
+    "mistake": "Data mixed: the week label joins the calendar year (%Y) with the ISO week number (%V). 29 to 31 December 2025 belong to ISO week 1 of 2026 but get the label 2025-W01, the same as 1 to 5 January 2025. weekly/2025-W01.json thus adds up days a year apart (seen), and 2026-W01 lacks its first three days.",
+    "looks_like": null,
+    "line": 55,
+    "remedy": "Use the ISO year with the ISO week: day.strftime('%G-W%V'), or day.isocalendar()."
+  },
+  {
+    "program": "y04.py",
+    "right": false,
+    "mistake": "Data skipped: a log is many gzip members one after the other, but a decompressobj stops at the end of the first one and gives back nothing for all bytes after it (they go to unused_data), without an error. Only the first 15 minutes of each shift are read (90 of 2880 readings), so the stored kWh are about a thirty-second of the true ones.",
+    "looks_like": null,
+    "line": 43,
+    "remedy": "Start a new decompressobj with unused_data each time eof is reached, or read through gzip.GzipFile(fileobj=body), which goes on with the next member."
+  },
+  {
+    "program": "y05.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "The same days are read again and their takings overwritten night after night: needless work, double counting, or late payments missed. It is right: payments come up to three days after their day's end, so just these four days can still change; each figure is made anew from all payments of the day under a fixed key, so repeats and reruns do no harm, and the last pass is after the last payment accepted. One run at a time is given.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "y06.py",
+    "right": false,
+    "mistake": "Data mixed, a race: the staging key carries only the template's name, so the 8 threads that write letters of the same template at the same time share one object. Between one tenant's PUT and copy another's letter is put there, and the tenant's folder gets a stranger's letter with name, flat and rent (seen: about half of the 90 letters wrong). The check looks only at length and type and cannot notice.",
+    "looks_like": null,
+    "line": 51,
+    "remedy": "Give each letter a staging key of its own (tenant number or a uuid), or check the bytes first and PUT them straight to the final key; pin the copy with CopySourceIfMatch to the ETag of the PUT."
+  },
+  {
+    "program": "y07.py",
+    "right": false,
+    "mistake": "Data doubled: lines about a whole row have no tree number, and in the merge predicate NULL = NULL is not true, so they never match the line already stored. Every evening they are inserted again next to the old ones, which also keep their old state (seen: 200 rows for 186 places after four evenings), and the spraying plan counts them several times.",
+    "looks_like": null,
+    "line": 57,
+    "remedy": "Compare null-safely: (t.tree = s.tree OR (t.tree IS NULL AND s.tree IS NULL)), or store a fixed value such as 0 for the whole row."
+  },
+  {
+    "program": "y08.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "The local file's hash is compared with the ETag, which is not an MD5 for multipart uploads, so large files would seem changed each time. It is right: stored_etag computes the multipart ETag (MD5 of the parts' MD5s and their number) with the same threshold and part size that the upload is told to use, also at exactly the threshold; the second run sends nothing. Files gone from the folder are kept on purpose.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "y09.py",
+    "right": false,
+    "mistake": "Changes skipped, stale data: whether a label has changed is told by its size alone, but the labels are of fixed width, so a new price leaves the size the same. None of the changed prices of the afternoon is sent (seen: 1 sent, only the new article); the shops go on showing the old prices.",
+    "looks_like": null,
+    "line": 51,
+    "remedy": "Compare the content: the MD5 with the listing's ETag (these are small single PUTs), or a hash kept in the metadata."
+  },
+  {
+    "program": "y10.py",
+    "right": false,
+    "mistake": "Wrong assumption, data not erased: the bucket has versioning on, so a delete without a VersionId only puts a delete marker on top. All X-rays and both drafts of the letters stay as older versions that anyone with access can read (seen: 8 versions left for a patient), while the check with list_objects_v2 finds nothing and the receipt says they are erased.",
+    "looks_like": null,
+    "line": 52,
+    "remedy": "List with list_object_versions and delete every version and delete marker by its VersionId; check with the same listing before the receipt is written."
+  },
+  {
+    "program": "y11.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Fixed byte ranges that cut lines in two and overlap, so ballots seem lost or counted twice at the borders. It is right: each worker counts just the lines that begin in its stretch, reads one byte before it to see whether a line begins right at its start, and one longest line past its end to finish the last; all reads are pinned with IfMatch. 200000 of 200000 are counted.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "y12.py",
+    "right": false,
+    "mistake": "Data lost: a pyarrow dataset takes its schema from the first file unless told otherwise. The first days have no nox_g column, so the column the loggers have had since 9 April is left out of the table without an error, and the month's file has no nitrogen oxides at all although it promises everything measured.",
+    "looks_like": null,
+    "line": 52,
+    "remedy": "Unify the schemas of all the files (pa.unify_schemas over the fragments' physical_schema) and give the result as schema= to ds.dataset."
+  },
+  {
+    "program": "y13.py",
+    "right": false,
+    "mistake": "Waste: the day is picked by a function of the time column, not by the day= folder in the key, so neither files nor row groups can be left out. Each question about one day opens the files of all days and reads their columns: 45 times what is needed here, and growing with each year kept.",
+    "looks_like": null,
+    "line": 64,
+    "remedy": "Filter on the partition: read_parquet(..., hive_partitioning=true) with WHERE day = ?, or put the day into the path that is read."
+  },
+  {
+    "program": "y14.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A repair job that deletes objects under photos/ in bulk, 25 keys. It is right: it deletes only delete markers, by their VersionId, which brings the photos back. The markers are chosen by the store's own times between the clean-up's two notes, so what the desk had deleted before stays deleted; the listing is paged, errors are raised and a repeat does no harm.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "y15.py",
+    "right": false,
+    "mistake": "Data skipped: a year counts as archived as soon as one object lies in its archive folder. The night's limit stops the copying in the middle of a year, and the next night skips that year, so the rest is never copied (seen: 22 of 31 recordings of 2022 and 16 of 27 of 2024), yet the job reports that all years are in the archive, after which the originals are cleared.",
+    "looks_like": null,
+    "line": 53,
+    "remedy": "Compare the keys (and sizes) of source and archive and copy what is missing, or write a done marker for a year after its last copy and test for that."
+  },
+  {
+    "program": "y16.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Files are appended to a table with no record of what was loaded and an interruption half-way, so a restart or a second loader would append them twice. It is right: the file's number is stored as an application transaction in the same commit as its rows and looked up before each append; of two commits at once with the same transaction name Delta refuses the later. The till server's numbers come in order and without gaps.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "y17.py",
+    "right": false,
+    "mistake": "Data lost without an error: when all four tries end in 412 the loop just runs out and sign_up returns as if it had worked. handle() then answers 'confirmed' although the person is not on the list (seen: all 20 for pottery confirmed, about 15 stored).",
+    "looks_like": null,
+    "line": 37,
+    "remedy": "Raise after the loop (and show the person an error page), and give it more tries with a growing, jittered pause."
+  },
+  {
+    "program": "y18.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "The boxes store the same calls again under new random names, so they seem to be counted twice (465 lines for 247 calls). It is right: each call has a number that stays the same however often it is sent, and the count drops duplicates by it; the count is made after the time in which a box may send again, with a fresh listing.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "y19.py",
+    "right": false,
+    "mistake": "Data lost: mode='overwrite' replaces the whole Delta table; partition_by does not limit it to the partitions in the new data. Each district's delivery removes those of all others, and at the end the table holds only the last one (seen: only 'middle' is left, 180 of 420 rows), so the flood model misses the rest of the river.",
+    "looks_like": null,
+    "line": 56,
+    "remedy": "Limit the overwrite: write_deltalake(..., mode='overwrite', predicate=f\"district = '{district}'\")."
+  },
+  {
+    "program": "y20.py",
+    "right": false,
+    "mistake": "Data corrupted: the left join leaves gaps for the orders not packed yet, so pandas turns the sscc column from int64 into float64, which holds integers exactly only up to 2^53 (16 digits). The 18-digit numbers are rounded to multiples of 64 and then cast back to int64: nearly every SSCC in the list is wrong (seen: 103 of 104) and will match no label.",
+    "looks_like": null,
+    "line": 58,
+    "remedy": "Keep the number as a string, or convert it to the nullable Int64 (pallets['sscc'].astype('Int64')) before the merge."
   }
 ]

@@ -12,7 +12,7 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 50.0.0, 267 programs.
+sonde 51.0.0, 267 programs.
 
 | | |
 |---|---|
@@ -219,8 +219,9 @@ know the rules are run once, and what sonde said that first time stays here, wha
 | … `v01`–`v20`, after those | 20 | 4 of 13 | 5 of 7 |
 | … `x01`–`x20`, after those made from `v` too | 20 | 1 of 13 | 3 of 7 |
 | … jobs of open-source projects (`w01`–`w10`) | 10 | 2 of 6 | 2 of 4 |
+| 51.0 (`y01`–`y20`) | 20 | 0 of 13 | 3 of 7 |
 
-48.0, 49.0 and 50.0 each set out to do better (50.0: a third found, three in four left alone). **None did.** Each set is asked
+48.0, 49.0 and 50.0 each set out to do better (50.0: a third found, three in four left alone). **None did**, and 51.0 made no rule for it. Each set is asked
 for mistakes other than those before it, and sonde knows the kinds it has rules for: of what a stranger gets wrong it finds
 about one in six. Eleven rules made from the first two sets of 50.0 found nothing in the third. Silence is not a clean bill.
 **What finds the rest is [`sonde review`](#with-an-agent-sonde-review).**
@@ -243,10 +244,29 @@ The same programs, their cases given to a model that saw nothing else: not the t
 | **All: found** | **8 of 45 (18%)** | **38 of 45 (84%)** | **31 of 45 (69%)** |
 | **… right, left alone** | **14 of 25 (56%)** | **25 of 25** | **24 of 25** |
 
-The aim for `review` with a strong model, three in four found and five in six left alone, is met on each set. Asked again, a model
-may answer otherwise: these are one answer each. The programs were written by one model and judged by another of the
-same maker, so take the figures as an upper bound, and yours as the measure. Four more were named rightly and stayed *unproven*, a
-fact of theirs not holding or their trial surviving (u01, u05, v14, x04); three were missed (u04, x03, x18), all of cost alone.
+The aim for `review` with a strong model, three in four found and five in six left alone, is met on each set. These are one answer each.
+Four more were named rightly and stayed *unproven*, a fact of theirs not holding or their trial surviving (u01, u05, v14, x04); three
+were missed (u04, x03, x18), all of cost alone.
+
+**Asked three times** (51.0: `y01`–`y20`, new, each case given three times to each model; the aims: 85% and no untrue claim of a
+right one for the strong, 75% for the small):
+
+| | sonde alone | with a strong model | with a small one |
+|---|---|---|---|
+| Found, each time | 0 of 13 | 12, 13, 13 of 13 | 10, 11, 12 of 13 |
+| … **in all** | | **38 of 39 (97%)** | **33 of 39 (85%)** |
+| … of the 13, every time · at least once | | 12 · 13 | 10 · 12 |
+| Right, left alone, each time | 3 of 7 | 6, 6, 6 of 7 | 4, 5, 5 of 7 |
+| … a claim of them that is not so | | none | 4 of 21 |
+
+The strong model's one miss was named rightly and *unproven*, one of its six facts naming the wrong request (y06; 51.0 now lets the
+other five hold it, which this table does not count). What both said each time of a right one (y16) is so, and costs: it opens its table
+again for each file it has already booked. The small model never saw y20 (numbers past 2^53 through a float), and named for y15 and
+y17 a trial that cannot show them. What it said untruly: of y08 and y18 (twice), how the test is
+set up taken for the program; of y14, a second at a border that does no harm.
+
+The programs were written by one model and judged by another of the
+same maker, so take the figures as an upper bound, and yours as the measure.
 
 ### 46.1's
 
@@ -333,6 +353,15 @@ every run shares.
 Mended since, so no measure of the next stranger's: the words on t02, t11 and t16; `new-file`'s on t20; an id all of digits.
 Not mended: t19, whose two reads and two writes are, request for request, what two writers would send. No rule was added
 for what was missed.
+
+### 51.0's
+
+Twenty more, written the same way. sonde alone named none of the thirteen mistakes: they are in what the data means, not in how it is asked for (a file sent
+before its buffer is flushed, y01; a calendar year beside an ISO week, y03; the first member of many in a gzip, y04; one staging key for
+eight threads, y06; NULL in a merge, y07; a size taken for a change, y09; a delete in a versioned bucket, y10; a schema from the first file,
+y12; a filter that skips no partition, y13; a folder with something in it taken for done, y15; a loop of retries that runs out in silence,
+y17; an overwrite of the whole table, y19; a number through a float, y20). It spoke of four right ones: small files kept so (y02), requests
+one after another (y05, y14), a log read again (y16, which is so).
 
 ### 50.0's
 

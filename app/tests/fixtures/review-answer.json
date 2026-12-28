@@ -1,0 +1,5 @@
+{"claims":[
+ {"title":"The report is written over whatever is there","why":"It is put with no condition.","change":"Put it with If-None-Match.","requests":[2],
+  "facts":[{"is":"unconditional","write":2},{"is":"after","first":1,"then":2}]},
+ {"title":"The report's upload failed and nobody noticed","facts":[{"is":"failed","request":2}]}
+],"before":[{"claim":1,"now":"still","why":"It is still put with no condition.","facts":[{"is":"unconditional","write":2}]}]}

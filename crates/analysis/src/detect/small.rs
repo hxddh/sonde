@@ -1,5 +1,6 @@
 use super::ranges::{gets, place_of, ranged};
 use super::*;
+use crate::profile::{end_us, start_us};
 
 /// How many small objects make a kind of them ([`puts`]): in one folder,
 /// or of one shape of key.
@@ -12,8 +13,11 @@ const SMALL_LEAST: usize = 50;
 /// … or as many of a table's files: whoever reads the table opens each.
 const TABLE_FILES: usize = 30;
 
+/// The pause between two writes that says they were not all at hand.
+const PACED_US: i64 = 20_000;
+
 fn of_table(key: &str) -> bool {
-    [".parquet", ".orc", ".avro", ".arrow", ".feather"]
+    [".parquet", ".orc", ".avro", ".arrow", ".feather", ".sst"]
         .iter()
         .any(|x| key.ends_with(x))
 }
@@ -46,6 +50,93 @@ fn apart<'a>(ctx: &Ctx<'a>, keys: HashSet<(&'a str, &'a str)>) -> HashSet<(&'a s
     gone.chain(named)
         .filter_map(|at| keys.get(&at).copied())
         .collect()
+}
+
+/// A name that is an id: of 16 hex digits or more, or a UUID. Who holds the
+/// id asks for that object.
+fn an_id(key: &str) -> bool {
+    let name = key.rsplit('/').next().unwrap_or(key);
+    let stem = name.split('.').next().unwrap_or(name);
+    let bare = |w: &str| w.len() >= 16 && w.bytes().all(|b| b.is_ascii_hexdigit());
+    // (a number written long is one of a series)
+    let digits = |w: &str| w.bytes().all(|b| b.is_ascii_digit());
+    let uuid = stem.len() == 36 && stem.split('-').map(str::len).eq([8, 4, 4, 4, 12]);
+    uuid || (bare(stem) && !digits(stem))
+}
+
+/// A picture, a sound, a document: a file somebody opens by itself.
+fn a_file(key: &str) -> bool {
+    const FILES: [&str; 14] = [
+        "jpg", "jpeg", "png", "gif", "webp", "avif", "svg", "ico", "mp3", "mp4", "webm", "pdf",
+        "html", "woff2",
+    ];
+    let end = key.rsplit_once('.').map_or("", |(_, e)| e);
+    FILES.iter().any(|f| end.eq_ignore_ascii_case(f))
+}
+
+/// The objects a run made one from one (51.0): `in/7.json` read, then
+/// `out/7.json` written. Each is a file of its own, on both sides.
+fn one_from_one<'a>(ctx: &Ctx<'a>) -> HashSet<(&'a str, &'a str)> {
+    let stem = |k: &'a str| {
+        let name = k.rsplit('/').next().unwrap_or(k);
+        name.split('.').next().unwrap_or(name)
+    };
+    // what was read under each name, and when the read had ended
+    let mut read: HashMap<(&str, &str), (&str, i64)> = HashMap::new();
+    let mut pairs: Vec<[(&str, &str); 2]> = Vec::new();
+    let mut in_time: Vec<&Record> = ctx.records.iter().filter(|r| !r.is_error()).collect();
+    in_time.sort_by_key(|r| (r.time, r.id));
+    for r in in_time {
+        let (Some(b), Some(k)) = (r.bucket.as_deref(), r.key.as_deref()) else {
+            continue;
+        };
+        match r.kind.as_str() {
+            "GetObject" => {
+                read.insert((b, stem(k)), (k, crate::profile::end_us(r)));
+            }
+            "PutObject" => {
+                if let Some((from, ended)) = read.get(&(b, stem(k)))
+                    && *from != k
+                    && *ended <= crate::profile::start_us(r)
+                {
+                    pairs.push([(b, from), (b, k)]);
+                }
+            }
+            _ => {}
+        }
+    }
+    pairs.into_iter().flatten().collect()
+}
+
+/// Whether the objects written came one at a time, as what they tell of
+/// happened (51.0): most of the time none of them was on its way, for
+/// [`PACED_US`] or more to each. There was never a batch to pack.
+fn as_it_comes(ctx: &Ctx, firsts: &[u32]) -> bool {
+    let Some(first) = firsts.first().map(|i| &ctx.records[*i as usize]) else {
+        return false;
+    };
+    let paused = |of: &mut dyn Iterator<Item = &Record>| {
+        let mut at: Vec<(i64, i64)> = of.map(|r| (start_us(r), end_us(r))).collect();
+        at.sort_unstable();
+        let (from, mut until) = at[0];
+        let mut still = 0;
+        for (start, end) in &at[1..] {
+            still += (start - until).max(0);
+            until = until.max(*end);
+        }
+        still * 2 >= until - from && still >= PACED_US * (firsts.len() as i64 - 1)
+    };
+    if !paused(&mut firsts.iter().map(|i| &ctx.records[*i as usize])) {
+        return false;
+    }
+    // (nor was the writer at another request meanwhile: the read each came
+    // of)
+    let spans = |r: &Record| (start_us(r), end_us(r));
+    let (from, to) = (firsts.iter().map(|i| spans(&ctx.records[*i as usize])))
+        .fold((i64::MAX, i64::MIN), |(a, b), (s, e)| (a.min(s), b.max(e)));
+    paused(&mut ctx.records.iter().filter(|r| {
+        start_us(r) >= from && start_us(r) <= to && !sonde_proxy::callers::apart(r, first)
+    }))
 }
 
 /// Small objects written one PUT each, many of a kind (`obs.small`).
@@ -96,12 +187,16 @@ pub(super) fn puts(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     // each key's first write: the finding counts objects, not PUTs
     smalls.dedup_by(|a, b| (a.0, a.1) == (b.0, b.1));
     if !any && !smalls.is_empty() {
-        let apart = apart(ctx, smalls.iter().map(|s| (s.0, s.1)).collect());
+        let mut apart = apart(ctx, smalls.iter().map(|s| (s.0, s.1)).collect());
+        // (one that is tagged, or whose tags are asked, is looked after alone)
+        let tags = |r: &&Record| r.kind.ends_with("ObjectTagging");
+        apart.extend(ctx.records.iter().filter(tags).map(place_of));
         // (nor one that holds nothing: all it says is its name)
         smalls.retain(|&(b, k, i)| {
             let r = &records[i as usize];
             !apart.contains(&(b, k))
                 && !by_itself(r)
+                && (of_table(k) || !(an_id(k) || a_file(k)))
                 && (r.kind != "PutObject" || r.request_bytes.get() != Some(0))
         });
     }
@@ -152,8 +247,28 @@ pub(super) fn puts(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     let mut table_files = 0usize;
     let mut written_to: Option<String> = None;
     let mut put_buckets: Vec<&str> = Vec::new();
-    for ((b, _, _), mut firsts) in groups {
+    let paired = match any || groups.is_empty() {
+        true => HashSet::new(),
+        false => one_from_one(ctx),
+    };
+    for ((b, a_folder_each, _), mut firsts) in groups {
         firsts.sort_unstable();
+        // records of one body, sent when they were all at hand: not files
+        // that came one by one, nor each filed in a folder of its own
+        if !any {
+            let key = |i: &u32| records[*i as usize].key.as_deref().unwrap_or("");
+            let table = firsts.iter().any(|i| of_table(key(i)));
+            // (`claims/C-17/open/2.json`: under who it is of, by its number)
+            let names: HashSet<&str> = (firsts.iter())
+                .map(|i| key(i).rsplit('/').next().unwrap_or(""))
+                .collect();
+            let filed = a_folder_each && names.len() > 1;
+            let pairs = firsts.iter().filter(|i| paired.contains(&(b, key(i))));
+            let made = pairs.count() * 2 > firsts.len();
+            if !table && (filed || made || as_it_comes(ctx, &firsts)) {
+                continue;
+            }
+        }
         let keys = firsts.len();
         let bytes: u64 = firsts
             .iter()

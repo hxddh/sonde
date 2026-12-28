@@ -645,9 +645,6 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await stops.at("03y-publish", { charts: true });
   await boardTo("id:over-chart", "data");
   await stops.at("03z-history", { charts: true });
-  // what its answer rests on
-  await boardTo("id:premises-chart", "data");
-  await stops.at("03z1-premises", { charts: true });
   // what an agent said of it, each claim held to the recording (a short window has no room for the line)
   await app.press("id:run-pane-mode-operations");
   await stops.settle();
@@ -657,6 +654,14 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
     await stops.at("03z8-review");
     await app.keyboard.press("escape");
     await app.waitFor("id:claim-0", { state: "gone", timeout: 5000 });
+  }
+  // what an agent would be given, seen before it goes
+  if (app.shows("id:review-ask")) {
+    await app.press("id:review-ask");
+    await app.waitFor("id:review-about", { timeout: 10000 });
+    await stops.at("03z9-ask");
+    await app.press("id:review-close");
+    await app.waitFor("id:review-about", { state: "gone", timeout: 5000 });
   }
   // a program that reads a listing, the manifests it shows, and the files they name: where its keys came from
   await openRow("catalog.py", "catalog.py");
@@ -670,6 +675,9 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await app.waitFor("id:time-pane");
   await boardTo("id:over-chart", "data");
   await stops.at("03z3-over", { charts: true });
+  // what its answer rests on: a claim taken as done, a file nobody else may write
+  await boardTo("id:premises-chart", "data");
+  await stops.at("03z1-premises", { charts: true });
   await boardTo("id:aftermath-chart", "errors");
   await stops.at("03z4-aftermath", { charts: true });
   // a program that follows a folder by how many it has read, and adds up in one object: how long what its answer

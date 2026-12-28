@@ -17,6 +17,7 @@ Two files, each setting in one of them:
 | Its budget and baseline | `sonde.toml` | `[check]` |
 | What a recorded program may do | `sonde.toml` | `[record] policy` |
 | Naming the code that sent each request | `sonde.toml` | `[record] name-callers` |
+| Keeping what the program prints | `sonde.toml` | `[record] output` |
 | Serving TLS to the program | `sonde.toml` | `[record] tls` |
 | Its fault scenarios | `sonde.toml` | `[[scenario]]` |
 
@@ -120,6 +121,7 @@ baseline = "auto"
 [record]
 policy = "no-delete"      # what the program may do: allow (default; a trial: no-delete), no-delete, read-only
 name-callers = true       # name the code that sent each request (Python, Node.js, Java); false: off
+output = true             # keep what the program prints, its secrets masked (`--no-output`); false: off
 tls = false               # also serve TLS, with a certificate the program is told to trust
 
 [data]                    # what `denied`, `crash` and `two-copies` hold what is left to: trials.md

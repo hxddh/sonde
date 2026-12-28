@@ -364,8 +364,11 @@ export async function scrollTo(app: App, pane: string, query: string, by = 300) 
 }
 
 /** Scrolls the Time pane down until `query` shows, its middle in the pane: the board builds a chart a page or so ahead
- * of the view, and a press on one below it presses nothing. */
-export async function reach(app: App, query: string) {
+ * of the view, and a press on one below it presses nothing. `group`: the board's group it is in, gone to by the strip
+ * that names them, as a person goes (from the top each time, every chart on the way built and scrolled past, a test that
+ * reached four took its whole two minutes on macOS's runner, three scheduled runs of the last ten: 51.0). */
+export async function reach(app: App, query: string, group?: "whole" | "data" | "traffic" | "latency" | "errors" | "where") {
+  if (group && app.shows(`id:board-groups-${group}`)) await app.press(`id:board-groups-${group}`);
   await scrollTo(app, "id:time-pane", query);
   const below = () => {
     const [at, pane] = [app.layout(`${query} >> nth=0`), app.layout("id:time-pane")];
