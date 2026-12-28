@@ -949,7 +949,63 @@ fn yaml_quoted(text: &str) -> String {
 /// A command line [`shell_join`] made, as its words again: what runs it
 /// with no shell (`verifyArgv`, 39.0).
 pub fn shell_argv(command: &str) -> Vec<String> {
+    if cfg!(windows) {
+        return windows_argv(command);
+    }
     shell_words(command).iter().map(|w| unquote(w)).collect()
+}
+
+/// [`shell_argv`] as Windows splits a line: a backslash is itself unless a
+/// double quote follows, so that `"\\?\C:\a b"` keeps both it begins with
+/// (50.0: one was taken for an escape, and `review --prove` ran nothing).
+fn windows_argv(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote: Option<char> = None;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, c) if c.is_whitespace() => words.extend(word.take()),
+            (Some(q), c) if c == q => quote = None,
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            (_, '\\') if quote != Some('\'') => {
+                let mut n = 1;
+                while chars.next_if_eq(&'\\').is_some() {
+                    n += 1;
+                }
+                let before_quote = chars.peek() == Some(&'"');
+                let said = if before_quote { n / 2 } else { n };
+                let word = word.get_or_insert_default();
+                word.extend(std::iter::repeat_n('\\', said));
+                if before_quote && n % 2 == 1 {
+                    word.extend(chars.next());
+                }
+            }
+            (_, c) => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+/// An argument in double quotes as [`windows_argv`] reads it: the
+/// backslashes before a quote, the closing one's too, are doubled.
+fn windows_quoted(arg: &str) -> String {
+    let mut out = String::from("\"");
+    let mut slashes = 0;
+    for c in arg.chars() {
+        if c == '"' {
+            out.extend(std::iter::repeat_n('\\', slashes + 1));
+        }
+        slashes = if c == '\\' { slashes + 1 } else { 0 };
+        out.push(c);
+    }
+    out.extend(std::iter::repeat_n('\\', slashes));
+    out.push('"');
+    out
 }
 
 /// A command as one line a shell runs as it was given: each argument quoted
@@ -963,10 +1019,7 @@ pub fn shell_join(args: &[String]) -> String {
             if plain {
                 a.clone()
             } else if cfg!(windows) {
-                // backslashes before the closing quote would escape it
-                let body = a.replace('"', "\\\"");
-                let tail = body.len() - body.trim_end_matches('\\').len();
-                format!("\"{body}{}\"", "\\".repeat(tail))
+                windows_quoted(a)
             } else {
                 format!("'{}'", a.replace('\'', "'\\''"))
             }
@@ -4574,6 +4627,26 @@ mod command_tests {
             } else {
                 r#"python 'my script.py' 'it'\''s'"#
             }
+        );
+    }
+
+    #[test]
+    fn a_line_for_windows_reads_as_it_was_given() {
+        for a in [
+            r"\\?\C:\Users\a b\r-2.sonde",
+            r"C:\dir\",
+            r"\\host\share\",
+            r#"say "hi""#,
+            r#"a\"b\\"#,
+            "",
+            "it's",
+        ] {
+            let line = format!("sonde -o {} --force", windows_quoted(a));
+            assert_eq!(windows_argv(&line), ["sonde", "-o", a, "--force"], "{line}");
+        }
+        assert_eq!(
+            windows_argv(r"cmd /c type C:\a\answer.json"),
+            ["cmd", "/c", "type", r"C:\a\answer.json"]
         );
     }
 

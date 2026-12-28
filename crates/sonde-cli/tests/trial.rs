@@ -3354,13 +3354,13 @@ async fn a_claim_is_held_to_the_run_and_proven_by_the_trial_it_names() {
         let o = self::out(o);
         assert_eq!(o.code, Some(0), "{}", o.stderr);
         let v: serde_json::Value = serde_json::from_str(&o.stdout).unwrap();
-        v["review"]["claims"][0].clone()
+        (v["review"]["claims"][0].clone(), o.stderr)
     };
-    let said = first(&[]).await;
+    let (said, _) = first(&[]).await;
     assert_eq!(said["standing"], "evidence", "{said}");
     assert_eq!(said["trial"], "crash", "{said}");
-    let proven = first(&["--prove"]).await;
-    assert_eq!(proven["standing"], "proven", "{proven}");
+    let (proven, how) = first(&["--prove"]).await;
+    assert_eq!(proven["standing"], "proven", "{proven}\n{how}");
     assert!(proven["trial"].is_null(), "{proven}");
 
     std::fs::write(b.path("none.json"), "It looks fine to me.").unwrap();

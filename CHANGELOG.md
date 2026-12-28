@@ -46,6 +46,7 @@ What the rules cannot know, an agent may say, and the recording is asked whether
 - No longer said, and was not so: another writer, of a thread that only watches; a listing in small pages, of one begun at a random name; a HEAD too
   many, of one that asks whether an object changed; copies, of the few objects that came out as they went in; small files, of
   empty ones; originals deleted early, of a probe's own rounds; a newer file deleted, by who had sent it.
+- On Windows, `verifyArgv` lost a backslash of a path that begins with `\\?\`: the program was not run again.
 - Arrow's directory markers were given Hadoop's advice; now Arrow's own (`create_dir=False`).
 
 ### 中文
@@ -68,6 +69,7 @@ What the rules cannot know, an agent may say, and the recording is asked whether
 - 变更：对象历史并入「谁覆盖了谁」，前提要保持多久并入「前提」，少了两张重复的图。
 - 变更：升级 tokio 1.55.1、flate2 1.2.0、syn、proc-macro2、thiserror；Native Shell 0.11.1 已是最新。
 - 修复了多处不实的提示：只旁观的线程不再算另一个写入者；从随机名字开始的列目录不再算分页太小；用来确认对象有没有变的 HEAD 不再算多余；多数对象都加工过时，少数原样写出的不再算复制；空对象不再算小文件；探测用的写入和删除不再算过早删除；写入者自己删掉的不再算误删新文件。
+- 修复：在 Windows 上，`verifyArgv` 会把以 `\\?\` 开头的路径少写一个反斜杠，程序没能重新运行。
 - 修复：Arrow 写入的目录标记给的是 Hadoop 的建议，现在给 Arrow 自己的（`create_dir=False`）。
 
 ## [49.0.0] - 2026-12-27
