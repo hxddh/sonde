@@ -798,5 +798,565 @@
     "looks_like": null,
     "line": 35,
     "remedy": "Remove the sleep; start the next stage once the PUTs have returned."
+  },
+  {
+    "program": "u01.py",
+    "right": false,
+    "mistake": "data lost: write_dataset names its files part-0.parquet in each shop's folder at every call, and overwrite_or_ignore lets it replace what is there. Each hour overwrites the hour before, so only the last hour of the day is left in the dataset, without any error.",
+    "looks_like": null,
+    "line": 46,
+    "remedy": "Give each hour its own file names, e.g. basename_template=f\"{hour:%Y-%m-%dT%H}-{{i}}.parquet\", which also makes a repeated hour replace itself."
+  },
+  {
+    "program": "u02.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A read of the last 64 KB of which only a part is used, then several small ranged GETs of the same object that could be one GET. The end of a ZIP holds its directory, one GET gives it with the size and ETag; the three sheets are then read with one exact range each, in parallel, about 0.2 MB of a 10 MB archive. IfMatch ties every range to the version the directory came from.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "u03.py",
+    "right": false,
+    "mistake": "race: the check for overlapping bookings is a listing, and the conditional PUT only guards against a booking with exactly the same start and end, as these are in the key. Two channels that list at the same time both book overlapping times (12:00-12:45 and 11:45-12:30) under different keys, and both are confirmed.",
+    "looks_like": null,
+    "line": 44,
+    "remedy": "Let all bookings that can clash meet in one object: keep a room's day in one plan object written with IfMatch and retried on 412, or create one object per quarter of an hour with IfNoneMatch='*', in order, and take them back if one is taken."
+  },
+  {
+    "program": "u04.py",
+    "right": false,
+    "mistake": "needless slowness: 48 threads share a client whose connection pool keeps 10 connections (the default). The others are opened for a request or so and thrown away ('Connection pool is full, discarding connection'), so many of the 560 GETs pay for a new TCP and TLS handshake.",
+    "looks_like": null,
+    "line": 18,
+    "remedy": "Create the client with Config(max_pool_connections=48), at least the number of threads (WORKERS)."
+  },
+  {
+    "program": "u05.py",
+    "right": false,
+    "mistake": "data lost: the same in-memory file is the body of two PUTs. The first reads it to its end and nothing rewinds it, so the second sends 0 bytes: every current.csv.gz on the portal is empty, without any error.",
+    "looks_like": null,
+    "line": 64,
+    "remedy": "Pass buffer.getvalue() (bytes) to both, or buffer.seek(0) before the second PUT; or make the second with copy_object."
+  },
+  {
+    "program": "u06.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A lost update on a shared counter, a storm of repeated GETs and failed PUTs (412), or numbers lost when a depot stops. The counter is written with IfMatch (IfNoneMatch='*' the first time), and 409 and 412 lead to a new read after a jittered wait. A block is used only after a PUT that was answered as done; if the answer is lost, the block is skipped, and gaps are allowed. Blocks of 100 keep the requests few.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "u07.py",
+    "right": false,
+    "mistake": "data lost: the inbox is emptied by a new listing of the prefix (filter().delete()), not by the list of files that were read. Readings that probes store between the first listing and the delete are removed without ever having been read, about a quarter of all.",
+    "looks_like": null,
+    "line": 57,
+    "remedy": "Delete exactly the objects that were read: bucket.delete_objects with the keys in `waiting`, up to 1000 a request, and check Errors."
+  },
+  {
+    "program": "u08.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Copying objects onto themselves with MetadataDirective=REPLACE, which drops Content-Type and the other headers, and a HEAD for every listed object. The HEAD is needed as no listing holds the headers, and everything it returns that a copy would lose (type, encoding, language, disposition, own metadata, storage class) is passed again; tags are kept by default. The bytes stay inside S3, and CopySourceIfMatch and IfMatch keep a file from being put back over a newer one. Files that have the header are left alone, so a second run does nothing to them.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "u09.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Hundreds of PUTs of empty objects, one after another, that nobody ever reads: a failed upload or needless requests. All there is to an event is in its key, so a listing of the day (one request per 1000 events) gives the whole answer without a GET. Each passage has to be stored at once, so there is nothing to batch, and time, badge and direction make each key its own; the listing is read to the end and in order of time.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "u10.py",
+    "right": false,
+    "mistake": "race, the older wins: the pointer is written with IfMatch, but nothing checks that the run it replaces is older. The long 06 run ends after the 12 run and makes itself current, so the website goes back to an older forecast until the next run.",
+    "looks_like": null,
+    "line": 54,
+    "remedy": "Compare before writing: if the run in current.json is later than this one (run names sort by time), leave it. The IfMatch loop then keeps that true with several machines."
+  },
+  {
+    "program": "u11.py",
+    "right": false,
+    "mistake": "needless cost: a copy does not take over the storage class of its source. The scans were in GLACIER_IR and the copies are made without StorageClass, so they land in STANDARD, at several times the price of storage, for ten years.",
+    "looks_like": null,
+    "line": 51,
+    "remedy": "Pass StorageClass=\"GLACIER_IR\" to copy_object, or the StorageClass that the listing gives for each scan."
+  },
+  {
+    "program": "u12.py",
+    "right": false,
+    "mistake": "data lost: the collector reads on from a byte offset, but the router starts the log anew each day under the same key. From then on the offset belongs to the old file: first the answer is 416, taken as nothing new, and once the new log is longer it is read from the middle. The start of the day (and the end of the day before) is never counted.",
+    "looks_like": null,
+    "line": 50,
+    "remedy": "Notice the new log: when the object is shorter than the offset (416 with a smaller size), or better when its first line has changed, finish router.log.1 from the offset and start again at 0."
+  },
+  {
+    "program": "u13.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Objects written, read once and deleted at once, the same small round again and again with a listing for a single key, or polling. That is the job: it measures whether each kind of request works and how long it takes, once a second for six rounds, with a new key each time. The listing's prefix is the full key, so one page is enough. The object is removed also after a failure, leftovers of killed runs are cleared after an hour, and retries are off as they would hide what is measured.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "u14.py",
+    "right": false,
+    "mistake": "needless slowness: each upload is submitted to a pool of 16 threads and its result is waited for before the next is submitted. So there is only ever one request at a time: 260 PUTs one after another.",
+    "looks_like": null,
+    "line": 57,
+    "remedy": "Use list(pool.map(publish, items)), or submit all first and collect the results afterwards."
+  },
+  {
+    "program": "u15.py",
+    "right": false,
+    "mistake": "data in use is deleted: documents are stored once under their hash and shared by claims, but closing a claim deletes all of its documents without asking whether another claim still holds them. The terms of 2015 are gone for the claims that are still open.",
+    "looks_like": null,
+    "line": 49,
+    "remedy": "Delete only documents that no other folder.json names: read the folders of the remaining claims first (or keep one small reference object per document and claim), and leave young documents alone as a claim may just be opening."
+  },
+  {
+    "program": "u16.py",
+    "right": false,
+    "mistake": "data skipped: the site's folder is listed with Delimiter='/' and the folders found (CommonPrefixes) are thrown away. That leaves out drafts/ as meant, but also the sheets of crews that sort theirs into folders of their own: 4 of 6 at the clinic and all 5 of the town flats are not in the payroll, without any error.",
+    "looks_like": null,
+    "line": 71,
+    "remedy": "List the site without a Delimiter and skip only keys under its drafts/ folder, or go into every folder found except drafts/."
+  },
+  {
+    "program": "u17.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Pictures lost: some 50 PUTs go to only twelve keys, so most are overwritten without ever being read; or a listing or pointer missing to tell which is newest. Older pictures may not be kept, so overwriting is meant and needs no deletes. One camera writes; the slot follows from the frame number, which follows from the clock, so a restart goes on in the right slot. Each picture carries its number, by which the case file sorts them and leaves out any that are too old.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "u18.py",
+    "right": false,
+    "mistake": "another writer's work is destroyed: the clearing aborts every open multipart upload under rushes/, whoever began it and however young. When edit-2 starts while edit-1 is sending a card, edit-1's upload is aborted and its next piece fails (NoSuchUpload); the card is not archived.",
+    "looks_like": null,
+    "line": 36,
+    "remedy": "Abort only uploads whose Initiated is older than a day, say, or only those under this station's own folder; or leave it to a lifecycle rule (AbortIncompleteMultipartUpload)."
+  },
+  {
+    "program": "u19.py",
+    "right": false,
+    "mistake": "needless bytes: to see whether a file has changed, its whole content is downloaded from the bucket and compared. Each evening all of the course folder (about 10 MB, 80 GETs) is transferred to find one or two changed files; that grows with the folder, not with the changes.",
+    "looks_like": null,
+    "line": 40,
+    "remedy": "List the prefix once and compare size and ETag with the local file's size and MD5 (the files are stored with single PUTs), or keep a SHA-256 for each file in one manifest object."
+  },
+  {
+    "program": "u20.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Every object is downloaded and uploaded again where a copy inside S3 would do. The content changes on the way, as mail addresses, phone numbers and the caller's name are taken out, which S3 cannot do. It runs 8 at a time, a failure stops the program before READY is stored, and a second run writes the same copies again under the same names; the originals stay.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "v01.py",
+    "right": false,
+    "mistake": "data lost: 'the newest dumps' are the last in name order, but the database comes before the date in the key. The 28 kept are thus the last databases of the alphabet with all their nights; every dump of billing, tonight's too, and most of customers are deleted.",
+    "looks_like": null,
+    "line": 58,
+    "remedy": "Thin out each database by itself: list dumps/<database>/ and keep its newest seven names, or sort by the date part of the key."
+  },
+  {
+    "program": "v02.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Listings cut off after one key (MaxKeys=1, token ignored), a StartAfter that skips keys, and some 24 LISTs where one would return all names. It is a random sample: names are SHA-256 hashes, so the first key after a random hash is a random scan, and past the last one it wraps to the first. The cost stays the same however large the store gets, while a full listing grows with it. Scans are named by their content and never change; those picked twice are read once.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "v03.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Objects copied onto themselves, a rewrite of bytes that do not change, which may lose metadata. A copy onto itself with a new StorageClass is how an object is moved to another class under the same name; without a MetadataDirective it keeps metadata and type, and the bytes stay inside S3. Small files, for which the class bills 128 KB, and recent ones are left out, clips already moved are seen in the listing's StorageClass, so a second run does nothing, and age comes from the key, not from LastModified, which the copy renews.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "v04.py",
+    "right": false,
+    "mistake": "silently wrong: a copy takes over the metadata of its source unless MetadataDirective='REPLACE' is given, and the Metadata sent along is ignored without an error. The released certificates still say status draft, with neither the person nor the date, and the drafts are deleted.",
+    "looks_like": null,
+    "line": 54,
+    "remedy": "Pass MetadataDirective='REPLACE' with the full metadata (read the source's with a HEAD first, so that 'method' is kept)."
+  },
+  {
+    "program": "v05.py",
+    "right": false,
+    "mistake": "data lost: a transfer is two writes to two objects, and the first is not taken back when the second fails. For slips to the closed harbour branch the pieces are taken from the sender, the credit gets NoSuchKey, and the slip is reported as refused: the pieces are gone from the books. A crash between the two writes does the same.",
+    "looks_like": null,
+    "line": 60,
+    "remedy": "Make the pair recoverable: store the slip as an open transfer first and repeat both bookings (they count once by id) until both are done, and check the receiver exists before the debit or book the pieces back when the credit is refused."
+  },
+  {
+    "program": "v06.py",
+    "right": false,
+    "mistake": "needless requests and slowness: the tree is walked folder by folder with Delimiter='/', one LIST for each of some 200 folders, one after another, to list about 300 files. One flat listing gives the same keys and sizes in a single request.",
+    "looks_like": null,
+    "line": 43,
+    "remedy": "List PROJECTS once without a Delimiter and add up the sizes by the project name in the key."
+  },
+  {
+    "program": "v07.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Multipart upload left open without an abort when the recorder fails, and parts sent one after another. The sound comes in real time, so there is never a second part to send at once. An open upload is left on purpose: at its next start the recorder, the only one of its studio, completes it from the parts S3 has, so that what went on air is kept, and aborts those without parts.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "v08.py",
+    "right": false,
+    "mistake": "wrong assumption: Python's hash() of a string is different in every process. The evening job computes other folders than the desk did, so nearly all of its GETs answer 404 and are taken as animals without a card; their reminders are never sent.",
+    "looks_like": null,
+    "line": 21,
+    "remedy": "Use a hash that is the same everywhere, e.g. int(hashlib.sha256(chip.encode()).hexdigest(), 16) % FOLDERS or zlib.crc32, or leave the folder out of the key."
+  },
+  {
+    "program": "v09.py",
+    "right": false,
+    "mistake": "wrong assumption: the RESULT line is looked for only in the last 2 KB of the log, but the warnings written after it can be longer than that. Runs with many warnings have converged, yet are taken as not converged: their results are missing from the report and they are computed again.",
+    "looks_like": null,
+    "line": 53,
+    "remedy": "When the tail holds no RESULT line and does not start at the beginning of the log, read further back (a larger tail, up to the whole log) before calling the run not converged."
+  },
+  {
+    "program": "v10.py",
+    "right": false,
+    "mistake": "stale result: a day is skipped as soon as its daily file exists, but the job runs every six hours and writes that file while the day is still going on. 2026-05-19 is written at 06:20 with the hours up to then, and the later hours are never added.",
+    "looks_like": null,
+    "line": 63,
+    "remedy": "Write only days that are over, or write a day again as long as its raw files are newer than its daily file."
+  },
+  {
+    "program": "v11.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Pictures deleted on the word of a listing alone, without reading or comparing them; ETags are not always an MD5. All pictures are single PUTs, whose equal ETag and size mean equal content; with another ETag scheme copies would only be missed, never wrongly deleted. The first of each group is always kept, the list of what stands for what is stored under a new name before anything is deleted, and Errors are checked.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "v12.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Points moved between two objects with separate writes, so that a crash or a second worker loses or doubles them; failed PUTs (412) and a delete at the end. The gift stays in open/ until both accounts have it, so an interrupted one is done again, and each account holds the gift's id in the same conditional write as the points, so a repeat changes nothing. A refusal is noted in the giver's account too, so both workers come to the same outcome.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "v13.py",
+    "right": false,
+    "mistake": "needless requests and slowness: BufferedReader reads 8 KB at a time by default, and each of its reads is a ranged GET. The whole file is read from start to end in some 180 GETs of 8 KB one after another, where one GET would do.",
+    "looks_like": null,
+    "line": 47,
+    "remedy": "Send one GET and read its body as a stream (Body.iter_lines()), or give the reader a buffer of several MB (buffer_size=8 * 1024 * 1024)."
+  },
+  {
+    "program": "v14.py",
+    "right": false,
+    "mistake": "race: a lease that has run out is taken over with an unconditional PUT. Both computers find the old lease expired, both overwrite it, both believe to be in charge and move the mount at the same time.",
+    "looks_like": null,
+    "line": 46,
+    "remedy": "Take over with IfMatch=answer['ETag'], the ETag of the expired lease that was read; a 412 means that the other computer was first."
+  },
+  {
+    "program": "v15.py",
+    "right": false,
+    "mistake": "silently wrong: the receipts are read by counting up until the first number that is missing, but voided receipts leave gaps. All receipts after a till's first voided one are left out of its takings, without any error.",
+    "looks_like": null,
+    "line": 53,
+    "remedy": "List receipts/<till>/ and read every key it returns."
+  },
+  {
+    "program": "v16.py",
+    "right": false,
+    "mistake": "data lost: both departments are mirrored into the same www/, and each round deletes what its own source does not have. The clerk's round removes all 33 pages the press office's round has just put there, the home page too; the next run would put them back and remove them again.",
+    "looks_like": null,
+    "line": 54,
+    "remedy": "Gather the wanted files of all departments first and compare www/ with that once, or give each department a folder of its own on the site."
+  },
+  {
+    "program": "v17.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A HEAD before each GET, many 404s, and a check followed by an unconditional PUT that two servers can do at once. Staff replace originals at any time, so each visit must ask for the current ETag, a HEAD of no bytes in place of a 480 KB original. The ETag is in the name of the sized picture, so a new original gets new names; the original is read with IfMatch, so a sized picture always belongs to its name and two servers store the same bytes. A 404 comes once for each version and width.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "v18.py",
+    "right": false,
+    "mistake": "needless requests: after each PUT a waiter asks with a HEAD whether the ticket is there. A PUT that was answered is stored and can be read at once (S3 is strongly consistent), so 171 of the 343 requests are for nothing and each ticket takes two round trips.",
+    "looks_like": null,
+    "line": 58,
+    "remedy": "Drop the waiter; put_object raises if the ticket was not stored."
+  },
+  {
+    "program": "v19.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "The whole essay is sent again at every save to add a sentence, one small object overwritten over and over, and a PUT that fails with 412. An essay is at most some 10 KB, the save after each pause is what limits the loss to seconds, unchanged text is not sent, and only the newest state is wanted. IfMatch lets the laptop left behind notice that another has taken over; a 412 on its own save whose answer was lost is recognised by reading it back.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "v20.py",
+    "right": false,
+    "mistake": "wrong assumption: the order of events is taken from LastModified, which has a resolution of one second. A parcel passes several scanners within a second, so its events have equal times and the one whose random name sorts first wins: most parcels show an earlier stage than the one they are in.",
+    "looks_like": null,
+    "line": 40,
+    "remedy": "Put the order into the event itself, e.g. a stage or sequence number in the key or body, and take the highest; LastModified cannot tell events of one second apart."
+  },
+  {
+    "program": "x01.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "GETs answered 404 that are swallowed, a listing that is out of date when its keys are read, and the same small objects fetched again and again. A table is removed by its host when the game begins, so a key that vanishes between LIST and GET is no error but a table to leave out, and only NoSuchKey is taken so. The files do change (seats taken), and one whose ETag in the listing is the one already read is not fetched again.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "x02.py",
+    "right": false,
+    "mistake": "data lost: the exports are moved up from the lowest number, so .1 is copied over .2, then that copy over .3 and so on. Each night all older exports are overwritten with last night's: .2 to .5 are always the same file, and nothing older than one night is kept.",
+    "looks_like": null,
+    "line": 45,
+    "remedy": "Go from the oldest to the newest (for number in range(KEEP - 1, 0, -1), going on past numbers that are missing), or name exports by date and delete the oldest."
+  },
+  {
+    "program": "x03.py",
+    "right": false,
+    "mistake": "needless bytes: the same handbook of 1.7 MB is sent from the office once for each of the 36 pupils, some 60 MB, though only its first copy has to come from outside; the time grows with pupils times size.",
+    "looks_like": null,
+    "line": 51,
+    "remedy": "Upload the handbook once and put it into each folder with copy_object, which copies inside S3 and sends no bytes."
+  },
+  {
+    "program": "x04.py",
+    "right": false,
+    "mistake": "race, lost update: PutObjectTagging replaces the whole tag set, and the two checks, which run side by side on the same document, each read the tags, add their own and write all back. The later one writes a set without the other's verdict, so most documents lose one and are never released.",
+    "looks_like": null,
+    "line": 46,
+    "remedy": "Let the two not write the same thing: each check stores its verdict as an object of its own (or one place collects both and writes the tags once). Tags cannot be written on a condition."
+  },
+  {
+    "program": "x05.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "The end of each Range reaches past the start of the next piece, so bytes are read twice and matches might be counted twice; and one object read in many ranges instead of one GET. The overlap is the longest motif less one letter, without which a motif across a border is missed. Only matches that begin inside the piece are counted, so each counts once. Ranges run in parallel, keep memory small and are pinned with IfMatch.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "x06.py",
+    "right": false,
+    "mistake": "wrong headers: small files, all stops without departures, are stored uncompressed because gzip would make them larger, but are still labelled Content-Encoding: gzip. The browser tries to unpack plain JSON and fails (ERR_CONTENT_DECODING_FAILED), so these stops show an error in place of 'nothing runs'.",
+    "looks_like": null,
+    "line": 57,
+    "remedy": "Send ContentEncoding='gzip' only when the body was in fact compressed, or compress always."
+  },
+  {
+    "program": "x07.py",
+    "right": false,
+    "mistake": "needless requests and waiting: the listing is asked for in pages of 20 keys, so 700 scans take 35 LIST requests one after another where one of up to 1000 keys would do. It grows with the collection, 50 times the requests for a large one.",
+    "looks_like": null,
+    "line": 44,
+    "remedy": "Leave out page_size (1000 keys a page is the default and the maximum); the collection is iterated page by page in any case."
+  },
+  {
+    "program": "x08.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A file read in small ranged GETs one after another with pauses between, where one GET or parallel ones would be faster; and pieces fetched that are never used. Sound is needed only as fast as it is played and most visitors stop early, on paid mobile data. Two pieces are always on their way ahead of the ear, so playing never waits, and at most those two are fetched for nothing. Size and ETag come with the first piece, so there is no HEAD.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "x09.py",
+    "right": false,
+    "mistake": "silently corrupt: the open upload is taken up by key and part number alone, without looking whether its parts are of the same file. The cloud was scanned anew under the same name since the link broke, so the finished object is made of parts 1-2 of the old file and the rest of the new one, and nothing reports it.",
+    "looks_like": null,
+    "line": 53,
+    "remedy": "Take over a part only if its ETag is the MD5 (or its checksum the checksum) of the same piece of the local file, or tie the upload to the content, for instance by a hash in the key; else abort it and start anew."
+  },
+  {
+    "program": "x10.py",
+    "right": false,
+    "mistake": "wrong assumption: Expires on an object is only an HTTP header for caches. S3 never deletes anything because of it, so the clients' documents stay in the download folder for ever and can be fetched after the fourteen days they may be there.",
+    "looks_like": null,
+    "line": 44,
+    "remedy": "Set a lifecycle rule with Expiration of 14 days on download/, or delete objects older than that in the daily run."
+  },
+  {
+    "program": "x11.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "A folder renamed by copies and deletes, which leaves two halves when it stops midway; a small object written and deleted again moments later; originals deleted without a check of the copies. The note is what makes it safe: it is stored first and struck off last, and at the next start the job does it again. Copying what is still in the old folder and then deleting it can be repeated at any point without loss. A failed copy raises before anything is deleted, Errors of the delete are looked at, and only one computer does this on finished albums.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "x12.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Every object is read only in its first 8 bytes, as if cut off; one GET an object on top of the listing; and requests that fail with 416. The formats are told by their first bytes, which no listing or HEAD holds, and the ranges spare whole files. 416 is S3's answer for a range of an empty object, which is one of the things looked for; any other error is raised. The GETs run in parallel.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "x13.py",
+    "right": false,
+    "mistake": "stale entry left behind: when a lost card is replaced, the new number is stored but cards/<old number>.json is never deleted. The turnstile looks only there, so the lost or stolen card goes on opening until the ticket ends, next to the new one.",
+    "looks_like": null,
+    "line": 40,
+    "remedy": "In replace_lost_card, delete cards/<old number>.json (delete_object) with the number that the member's record holds, or have the turnstile compare the card with the one in the member's record."
+  },
+  {
+    "program": "x14.py",
+    "right": false,
+    "mistake": "data lost: the inbox is cleared of all notes that were listed, also those that could not be read and were not booked. The report asks the kitchen to look at five files that have just been deleted; what they said is gone.",
+    "looks_like": null,
+    "line": 82,
+    "remedy": "Remove only the notes that were booked, and leave the unreadable ones or move them to a folder of their own."
+  },
+  {
+    "program": "x15.py",
+    "right": false,
+    "mistake": "needless bytes and requests: at each round of waiting the files of all checkpoints are fetched and parsed again, also those that came in rounds ago and never change. Every file is downloaded once a round until the last one is there, many times the data needed.",
+    "looks_like": null,
+    "line": 55,
+    "remedy": "Keep what has been read and ask only for the checkpoints still missing (or wait with a listing and read each file once)."
+  },
+  {
+    "program": "x16.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Most of the keys deleted do not exist, and are deleted without a listing or a HEAD to see which do. Deleting a missing key is no error in S3, delete_objects takes 1000 keys a request and DELETEs cost nothing, so two requests clear what listings by six or nine prefixes, or 1300 HEADs, would only have looked up. Names follow from article, size and format, numbers are never used again, and Errors are looked at.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "x17.py",
+    "right": false,
+    "mistake": "silently wrong: the index counts letters, but a Range counts bytes, and the text is stored as UTF-8, where ä, ö, ü and ß take two. Each such letter shifts all entries after it, so nearly every lookup returns a stretch of other entries, cut in the middle; errors='replace' hides even broken letters.",
+    "looks_like": null,
+    "line": 44,
+    "remedy": "Encode each entry first and count its bytes: data = entry.encode(); index[word] = [position, len(data)]; position += len(data)."
+  },
+  {
+    "program": "x18.py",
+    "right": false,
+    "mistake": "needless bytes: every deed is downloaded whole again right after it was sent, only to see that it arrived intact, which doubles the transfer (29 MB up, 29 MB down). S3 checks this itself: with a checksum sent along it refuses a body that does not match.",
+    "looks_like": null,
+    "line": 34,
+    "remedy": "Send the digest with the PUT (ChecksumSHA256=base64 of the SHA-256): a damaged body is refused with an error, and the checksum is kept with the object. Drop the GET."
+  },
+  {
+    "program": "x19.py",
+    "right": false,
+    "mistake": "race: that nobody else is there is looked up once, and then the notes are listed and deleted. A nurse who opens the board between that look and the delete is not seen: the notes are cleared from under them, and with them any they have already written.",
+    "looks_like": null,
+    "line": 51,
+    "remedy": "Do not clear on the word of a listing: give each session of a board an id of its own in one state object that is changed with IfMatch (closed by the last, a new one for who comes after), and clear only closed sessions; or clear later, boards without anybody for hours."
+  },
+  {
+    "program": "x20.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "The same body is sent twice, one after the other, and latest.json is overwritten again and again without a condition. A bulletin is under 1 KB, and a copy inside S3 would be one request just the same, and needs its headers given anew, as the two are cached differently (a year, a minute). The numbered one is stored first, so latest never shows one that is not kept; there is one forecaster, and issuing again after a failure writes the same.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "w01.py",
+    "right": false,
+    "mistake": "Parallel workers write station blocks of 240 columns into an array whose chunks are 400 columns wide. Blocks share chunks, so each worker does an unlocked read-modify-write (GET chunk, PUT chunk) of the same chunk objects and overwrites what another just stored: whole blocks of stations end up NaN with no error (seen: 960 of 1200 stations have NaN).",
+    "looks_like": null,
+    "line": 46,
+    "remedy": "Make each worker's block a whole number of chunks (chunks=(90, 240), or split the work on 400-column boundaries), so that no two workers write the same chunk object."
+  },
+  {
+    "program": "w02.py",
+    "right": false,
+    "mistake": "The source returns the complete invoice list every morning, but the resource is loaded with write_disposition='append' and no incremental cursor: every load stores all earlier invoices again in a new file, so revenue is counted many times over.",
+    "looks_like": null,
+    "line": 47,
+    "remedy": "Load only new invoices with dlt.sources.incremental('invoice_id'), or use write_disposition='replace' for a full list (or 'merge' with primary_key='invoice_id' on a table format that supports it)."
+  },
+  {
+    "program": "w03.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Many HEAD and small ranged GETs per telemetry file instead of one GET each, and the report is written straight to its final key with an unconditional overwrite. Both are right: the ranges fetch the footer and only 3 of 39 columns of each file, far less than the whole; the day is closed and the query is deterministic, so a rerun or a second copy writes the same report, and the object appears only once complete.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "w04.py",
+    "right": false,
+    "mistake": "Read-modify-write of a live table: tidy() reads a snapshot, works for over a second, then overwrites the whole table with rows made from that old snapshot. write_deltalake(URI, mode='overwrite') commits against the newest version, so every batch the collector appended in between is removed from the table with no conflict raised.",
+    "looks_like": null,
+    "line": 53,
+    "remedy": "Do not replace the table from an old snapshot: remove only the repeats in place with a DeltaTable.merge()/delete() transaction, which is conflict-checked, or limit the overwrite with predicate= to a partition that gets no more appends (or stop the collector meanwhile). Passing the loaded DeltaTable to a plain overwrite was tried and does not raise a conflict by itself."
+  },
+  {
+    "program": "w05.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Several loaders replace rows in the same table at once without a lock, commits collide (extra manifests and metadata written by losing attempts), and a region is loaded twice. It is right: each overwrite is limited by its filter to its own region and day, the catalog swaps the metadata pointer with compare-and-set, a losing commit is redone on the refreshed table, exhausted retries raise, and a repeated load replaces its own rows instead of adding them.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "w06.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Streams directly to the final key, with no temporary key and rename, though the source breaks half-way, and then uploads everything again. It is right: smart_open writes by multipart upload, the exception leaving the with block aborts it, so the key never shows a partial export; the retry must start over since the API stream does; when the retries run out it raises.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "w07.py",
+    "right": false,
+    "mistake": "Every flush writes into the same day partition with the default file name part-0.parquet, and existing_data_behavior='overwrite_or_ignore' lets it replace the file of the previous flush: only the last flush of each day survives (seen: 5760 of 23040 rows).",
+    "looks_like": null,
+    "line": 64,
+    "remedy": "Pass a basename_template unique to each flush, e.g. basename_template=f'{flush_time:%Y%m%dT%H%M}-{{i}}.parquet' (keeping overwrite_or_ignore, so that a repeated flush replaces itself)."
+  },
+  {
+    "program": "w08.py",
+    "right": false,
+    "mistake": "The scan of all the lines files is built and collected once per shop: the same prefix is listed and the same files are downloaded 24 times. The shops are mixed in every row group, so the filter cannot skip anything.",
+    "looks_like": null,
+    "line": 44,
+    "remedy": "Read once: collect the lines (or the aggregate grouped by shop and article) one time and split it with partition_by('shop'), then write the sheets."
+  },
+  {
+    "program": "w09.py",
+    "right": true,
+    "mistake": null,
+    "looks_like": "Scores with an old dataset version although a newer one has been committed meanwhile, which looks like a stale read. It is right: training and holdout must come from the same snapshot, the version is pinned on purpose and named in the score sheet, and Lance keeps old versions' files on overwrite, so the read is consistent.",
+    "line": null,
+    "remedy": null
+  },
+  {
+    "program": "w10.py",
+    "right": false,
+    "mistake": "The poll lists the inbox with fs.ls() on one long-lived S3FileSystem, which answers from its directory listing cache after the first call: only one LIST is ever sent and the districts that upload later never get into the tally.",
+    "looks_like": null,
+    "line": 37,
+    "remedy": "Bypass the cache: fs.ls(INBOX, detail=False, refresh=True), or fs.invalidate_cache(INBOX) before each poll, or create the filesystem with use_listings_cache=False."
   }
 ]

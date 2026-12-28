@@ -177,7 +177,7 @@ nor what its comments say it does on purpose and why, when the reason holds.
 
 sonde then holds each claim to the recording. A claim counts only with facts that sonde can check. Use the numbers after #.
 The facts there are:
-  {"is":"lost-write","read":N,"lost":N,"write":N}   another wrote the object (`lost`) after `read` and before `write`, which put its own over it without having read it again
+  {"is":"lost-write","read":N,"lost":N,"write":N}   another wrote the object (`lost`) after `read` and before `write`, which put its own over it without having read it again (or its set of tags)
   {"is":"gone-unread","lost":N,"write":N}           what `lost` stored was replaced by `write` and nothing read it between
   {"is":"gone-unread","lost":N,"delete":N}          ... or deleted
   {"is":"never-read","write":N}                     nothing in the run read what `write` stored, after it
@@ -761,20 +761,37 @@ impl<'a> Told<'a> {
         let read_again = |by: &Record| Err(p("review.no.unread", &[("id", id(by))]));
         match f.is.as_str() {
             "lost-write" => {
-                let (r, l, w) = (
-                    self.of(f.read, "read")?,
-                    self.write(f.lost, "lost")?,
-                    self.write(f.write, "write")?,
-                );
+                let (l, w) = (self.of(f.lost, "lost")?, self.of(f.write, "write")?);
+                // (a set of tags is written whole, as an object is)
+                let tags = [l, w]
+                    .iter()
+                    .all(|r| r.kind == "PutObjectTagging" && !r.is_error());
+                if !tags {
+                    self.write(f.lost, "lost")?;
+                    self.write(f.write, "write")?;
+                }
+                let r = self.of(f.read, "read")?;
                 let on = Self::same(r, l)?;
                 Self::same(l, w)?;
                 if start_us(l) < start_us(r) {
                     return Err(p("review.no.after", &[("a", id(r)), ("b", id(l))]));
                 }
                 Self::after(l, w)?;
-                if let Some(by) =
-                    self.read_between(Self::object(l).unwrap(), end_us(l), start_us(w))
-                {
+                let Some(of) = Self::object(l) else {
+                    return Err(p("review.no.write", &[("id", id(l))]));
+                };
+                let (from, to) = (end_us(l), start_us(w));
+                let again = match tags {
+                    true => (self.records.iter()).find(|r| {
+                        r.kind == "GetObjectTagging"
+                            && Self::object(r) == Some(of)
+                            && !r.is_error()
+                            && end_us(r) > from
+                            && start_us(r) < to
+                    }),
+                    false => self.read_between(of, from, to),
+                };
+                if let Some(by) = again {
                     return read_again(by);
                 }
                 yes(
@@ -1305,6 +1322,17 @@ mod tests {
         let c = held(&run(again), &answer.replace("\"write\":3", "\"write\":4"));
         assert_eq!(c.standing, Standing::Unproven);
         assert_eq!(c.facts[0].text.en(), "#3 read it");
+    }
+
+    #[test]
+    fn a_lost_set_of_tags_is_a_lost_write() {
+        let all = vec![
+            asked(1, "GetObjectTagging", "k", ""),
+            asked(2, "PutObjectTagging", "k", ""),
+            asked(3, "PutObjectTagging", "k", ""),
+        ];
+        let answer = r#"{"claims":[{"title":"t","facts":[{"is":"lost-write","read":1,"lost":2,"write":3}]}]}"#;
+        assert_eq!(held(&run(all), answer).standing, Standing::Proven);
     }
 
     #[test]

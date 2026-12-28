@@ -2149,3 +2149,47 @@ fn names_asked_for_in_another_folder() {
     is(&run(false), "obs.elsewhere", Some("8"));
     is(&run(true), "obs.elsewhere", None);
 }
+
+#[test]
+fn an_empty_file_that_is_looked_into_is_known_of() {
+    let mut r = Run::default();
+    by(&mut r, "PutObject", "in/a.png", "app.py:3 hand_in", "").request_bytes = Some(0).into();
+    let g = by(&mut r, "GetObject", "in/a.png", "app.py:9 check", "");
+    says(g, "range", "bytes=0-7");
+    g.status = Some(416);
+    is(&r, "obs.emptied", None);
+}
+
+#[test]
+fn what_its_own_writer_takes_away_is_no_newer_one_lost() {
+    let run = |by_reader: bool| {
+        let mut r = Run::default();
+        let send = |r: &mut Run, op: &str, k: &str, way: &str, tag: &str| {
+            let x = by(r, op, k, way.split(" < ").next().unwrap(), tag);
+            says(x, "x-sonde-path", way);
+            says(x, "x-sonde-pid", "7");
+        };
+        let (host, guest) = (
+            "app.py:5 beat < app.py:9 host",
+            "app.py:20 look < app.py:30 guest",
+        );
+        for n in 0..6 {
+            let k = format!("tables/{n}.json");
+            send(&mut r, "PutObject", &k, host, "a");
+            send(&mut r, "GetObject", &k, guest, "a");
+            if n < 3 {
+                send(&mut r, "PutObject", &k, host, "b");
+            }
+            send(
+                &mut r,
+                "DeleteObject",
+                &k,
+                if by_reader { guest } else { host },
+                "",
+            );
+        }
+        r
+    };
+    is(&run(true), "obs.deletednewer", Some("3"));
+    is(&run(false), "obs.deletednewer", None);
+}

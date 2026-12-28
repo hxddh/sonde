@@ -479,7 +479,7 @@ finds = ["obs.unusednames", "~obs.small"]
 
 [a-file-looked-for-by-its-name]
 # (S3 had it when it answered the write: asked for all the same)
-finds = ["obs.storedasked"]
+finds = ["obs.storedasked", "~obs.small"]
 
 [a-file-read-on-to-its-end-for-each-row]
 finds = ["obs.readagain"]

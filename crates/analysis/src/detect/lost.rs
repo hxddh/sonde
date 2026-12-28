@@ -185,6 +185,12 @@ pub(super) fn emptied(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     for (_, b, k) in crate::publish::deleted(ctx.records, ctx.batches()) {
         empty.remove(&(b, k));
     }
+    // (looked into since: whether it is empty is what the program asks)
+    for r in ctx.records.iter().filter(|r| r.kind == "GetObject") {
+        if at(r).is_some_and(|k| empty.contains_key(&k)) {
+            empty.remove(&at(r).unwrap_or_default());
+        }
+    }
     if empty.is_empty() {
         return;
     }

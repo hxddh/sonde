@@ -231,7 +231,8 @@ Within a major:
 - **50.0**:
   - Findings: `obs.nameinuse`, `obs.staleround`, `obs.ownoutput`, `obs.misspelt`, `obs.deletedinuse`, `obs.tagslost`, `obs.renewed`,
     `obs.notstored`, `obs.partlost`, `obs.emptied`, `obs.sweptunread`, `obs.offsetlost`, `obs.abortedinuse`, `obs.classlost`,
-    `obs.metaignored`, `obs.storedasked`, `obs.mirrored`, `obs.stoppedatgap` and `obs.elsewhere` are new warnings, and `check` fails on each until it is fixed.
+    `obs.metaignored`, `obs.mirrored`, `obs.stoppedatgap` and `obs.elsewhere` are new warnings, and `check` fails on each
+    until it is fixed; `obs.storedasked` is information.
   - A trial's `standing` may be `told`: `denied` left data missing and the program exited 0, but printed of it. 49.0 said `broke`,
     and `run --trial` and `check` failed; they do not for `told`. `data.told` counts them.
   - `findings[].seen` and `needs` say whether a fault happened in the run or needs something more to; `why.lineage`,

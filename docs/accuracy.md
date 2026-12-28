@@ -196,10 +196,38 @@ know the rules are run once, and what sonde said that first time stays here, wha
 | … each request taking 30 ms, and `late-object` too | the same 20 | 2 of 13 | 4 of 7 |
 | 49.0 (its programs `t01`–`t20`) | 20 | 2 of 13 | 3 of 7 |
 | … each request taking 30 ms, and `late-object` too | the same 20 | 2 of 13 | 2 of 7 |
+| 50.0 (`u01`–`u20`, before the rules made from them) | 20 | 1 of 13 | 4 of 7 |
+| … `v01`–`v20`, after those | 20 | 4 of 13 | 5 of 7 |
+| … `x01`–`x20`, after those made from `v` too | 20 | 1 of 13 | 3 of 7 |
+| … jobs of open-source projects (`w01`–`w10`) | 10 | 2 of 6 | 2 of 4 |
 
-48.0 and 49.0 each set out to find half of them and leave three in four of the right ones alone. **Neither did.** Each set is
-asked for mistakes other than those before it, and sonde knows the kinds it has rules for: of what a stranger gets wrong it has
-found about a third up to 47.0, and less than one in six since. Silence is not a clean bill.
+48.0, 49.0 and 50.0 each set out to do better (50.0: a third found, three in four left alone). **None did.** Each set is asked
+for mistakes other than those before it, and sonde knows the kinds it has rules for: of what a stranger gets wrong it finds
+about one in six. Eleven rules made from the first two sets of 50.0 found nothing in the third. Silence is not a clean bill.
+**What finds the rest is [`sonde review`](#with-an-agent-sonde-review).**
+
+### With an agent: `sonde review`
+
+The same programs, their cases given to a model that saw nothing else: not the truth, not the set, not that some are right.
+*Found*: the mistake named, and its facts held by the recording (*evidence* or *proven*).
+
+| | sonde alone | with a strong model | with a small one |
+|---|---|---|---|
+| `u01`–`u20`: found | 1 of 13 | 10 of 13 | 6 of 13 |
+| … right, left alone | 4 of 7 | 7 of 7 | 7 of 7 |
+| `v01`–`v20`: found | 4 of 13 | 12 of 13 | 13 of 13 |
+| … right, left alone | 5 of 7 | 7 of 7 | 6 of 7 |
+| `x01`–`x20`: found | 1 of 13 | 10 of 13 | 8 of 13 |
+| … right, left alone | 3 of 7 | 7 of 7 | 7 of 7 |
+| `w01`–`w10`, open-source projects: found | 2 of 6 | 6 of 6 | 4 of 6 |
+| … right, left alone | 2 of 4 | 4 of 4 | 4 of 4 |
+| **All: found** | **8 of 45 (18%)** | **38 of 45 (84%)** | **31 of 45 (69%)** |
+| **… right, left alone** | **14 of 25 (56%)** | **25 of 25** | **24 of 25** |
+
+The aim for `review` with a strong model, three in four found and five in six left alone, is met on each set. Asked again, a model
+may answer otherwise: these are one answer each. The programs were written by one model and judged by another of the
+same maker, so take the figures as an upper bound, and yours as the measure. Four more were named rightly and stayed *unproven*, a
+fact of theirs not holding or their trial surviving (u01, u05, v14, x04); three were missed (u04, x03, x18), all of cost alone.
 
 ### 46.1's
 
@@ -286,6 +314,22 @@ every run shares.
 Mended since, so no measure of the next stranger's: the words on t02, t11 and t16; `new-file`'s on t20; an id all of digits.
 Not mended: t19, whose two reads and two writes are, request for request, what two writers would send. No rule was added
 for what was missed.
+
+### 50.0's
+
+Three sets of twenty written the same way, each by one who had those before in sight and did not know the rules, and ten jobs
+of dlt, Delta, Iceberg, Lance, Arrow, Zarr, DuckDB, Polars and smart_open. In full, against [what is true of each](../tools/accuracy/blind/truth.json);
+here is what sonde said with no agent.
+
+| | |
+|---|---|
+| Found | uploads waited for one by one (u14); a transfer that a killed run books twice (v05, `crash`); a tree walked folder by folder (v06); a file read 8 KB at a time (v13); a lease taken over blind (v14); a listing in pages of twenty (x07); blocks of an array two workers share (w01); one table scanned for each shop (w08) |
+| Mended since the first set | part files written over unread (u01, w07); a stream sent twice, the second time empty (u05); late files deleted unread (u07); a storage class a move leaves behind (u11); a log begun anew (u12); an upload aborted in use (u18) |
+| … since the second | metadata a copy lets go (v04); a folder by `hash()` (v08); a count ended at a gap (v15); two sources mirrored over each other (v16); a HEAD after each write (v18) |
+| Missed, and no rule made | what only the program's purpose tells: the newest by the wrong part of a name (v01), a day closed too soon (v10), an order by a time to the second (v20), exports moved up from the wrong end (x02), a verdict lost in a set of tags (x04), a label that is not so (x06), an upload continued with another file (x09), `Expires` taken for a deletion (x10), a lost card that still opens (x13), letters counted for bytes (x17) and more |
+| Right, and spoken of | small events, some of them empty (u09, u20); a probe's own rounds (u13); a listing begun at a random name (v02); HEADs that ask whether a picture changed (v17); tables its host takes away itself (x01); streaming ahead of the ear (x08); empty files, which it looks for (x12); small files for good (x16); a table format's own reads (w05); an old version read on purpose (w09, `crash`) |
+
+Mended since, so no measure of the next stranger's: the words on u13, v02, v17, x01 in part, and x12.
 
 ## What the figures say, and do not
 

@@ -2,6 +2,74 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [50.0.0] - 2026-12-28
+
+What the rules cannot know, an agent may say, and the recording is asked whether it is so.
+
+### Added
+
+- **`sonde review`**: has an agent you name (`--with "claude -p"`, or any command that reads a prompt and prints an answer) look for
+  mistakes no rule knows. It gets a case: the requests by number, the code that sent them, what the rules found. Each claim it makes
+  has to name its requests and facts about them, and sonde checks those: **proven** by a trial or by the run itself,
+  **evidence** when every fact holds, **unproven** when one does not. `--prove` runs the trials the claims name. sonde has no model
+  and no key, and sends nothing over the network; what reads as a key is masked, and `--redact` hides names, code and output.
+  `check` never fails for a claim.
+- **Nineteen findings by what came of the requests.** Data lost while each answer was 200: a data set's files written over unread
+  (`obs.partlost`), files stored empty (`obs.emptied`), late files deleted unread (`obs.sweptunread`), a log begun anew read on
+  from the old one's end (`obs.offsetlost`), an upload aborted while it is sent (`obs.abortedinuse`), a mirror that removes what
+  another brought (`obs.mirrored`), a write let go because the name was taken (`obs.notstored`), a name worked out that was in use
+  (`obs.nameinuse`), a set deleted under its reader (`obs.deletedinuse`). Data passed over: a count that ends at the first number
+  missing (`obs.stoppedatgap`), names looked for in another folder (`obs.elsewhere`), a key used as an event spells it
+  (`obs.misspelt`), the last round's files taken for this one's (`obs.staleround`), results listed as inputs (`obs.ownoutput`). What a copy or a
+  tag call takes away: tags (`obs.tagslost`), metadata sent and ignored (`obs.metaignored`), a storage class (`obs.classlost`), the
+  time an object was made (`obs.renewed`). And a HEAD after every write (`obs.storedasked`). Each with its fix.
+- **Seen, or could be**: a finding about data says whether it happened in this run or what it would need to (a second writer, a crash).
+- **Lineage** (*Time › Data*, `show --by lineage`): which files each output was made of, as the run shows it.
+- **A picture for each finding about data**: its objects, and what was done to them in what order, beside its fix.
+- **Accuracy on 60 new programs and 10 jobs of open-source projects never seen before** ([figures](docs/accuracy.md#500s)).
+  sonde alone found 8 of 45 mistakes and left 14 of 25 right ones alone: the aim (a third, three in four) is **not** met. `sonde review`
+  with a strong model found 38 of 45 and left all 25 alone; with a small one, 31 and 24.
+- For readers of the JSON: `findings[].seen` and `needs`; `why.lineage`; `show`'s `review`; `sonde review -f json`.
+
+### Changed
+
+- **Breaking**: a refused write that the program printed of is **`told`**, where 49.0 said `broke`: `run --trial` and `check` do not
+  fail for it. And `check` fails on the new warnings until they are fixed.
+- A million requests are read in 339 MiB, from 391; the budget is 350.
+- An object's history is drawn with who wrote over whom, and how long each premise had to hold with the premises: two charts fewer
+  that said the same.
+- tokio 1.55.1, flate2 1.2.0, syn, proc-macro2, thiserror. Native Shell stays at 0.11.1, its newest.
+- For contributors: the nightly run tells a runner that never came from a check that failed, and asks once more for the first.
+
+### Fixed
+
+- No longer said, and was not so: another writer, of a thread that only watches; a listing in small pages, of one begun at a random name; a HEAD too
+  many, of one that asks whether an object changed; copies, of the few objects that came out as they went in; small files, of
+  empty ones; originals deleted early, of a probe's own rounds; a newer file deleted, by who had sent it.
+- Arrow's directory markers were given Hadoop's advice; now Arrow's own (`create_dir=False`).
+
+### 中文
+
+规则判断不了的，可以请智能体来说；说得对不对，由运行记录来核对。
+
+- 新增 **`sonde review`**：请你指定的智能体（`--with "claude -p"`，或任何能读入提示、输出回答的命令）找规则认不出的错误。它拿到一份案卷：编了号的请求、发出请求的代码、规则已有的发现。它的每条结论都要指明是哪些请求、有什么事实，sonde 逐条核对：**已证实**（试验或运行本身证明）、**有证据**（所依据的事实全部成立）、**未证实**（有一条不成立）。`--prove` 会运行结论点名的试验。sonde 不内置模型，不保存密钥，自己也不向网络发送任何内容；像密钥的内容会遮住，`--redact` 还会隐藏名字、代码和输出。`check` 不会因为这些结论而不通过。
+- 新增**十九类按结果判断的发现**，每类都附改法。
+  - 每个响应都是 200、数据却丢了：数据集文件没读过就被覆盖（`obs.partlost`）、文件存成空的（`obs.emptied`）、晚到的文件没读就删（`obs.sweptunread`）、日志重新开始后仍从旧末尾往下读（`obs.offsetlost`）、上传途中被中止（`obs.abortedinuse`）、同步时删掉另一个来源的文件（`obs.mirrored`）、因重名没写进去也没处理（`obs.notstored`）、算出的新名字已被占用（`obs.nameinuse`）、读取途中整套文件被删（`obs.deletedinuse`）。
+  - 数据被漏掉：按编号读到缺号就停（`obs.stoppedatgap`）、到另一个目录找名字（`obs.elsewhere`）、直接用事件里编码过的键（`obs.misspelt`）、把上一轮的文件当成这一轮的（`obs.staleround`）、把结果当成输入列出来（`obs.ownoutput`）。
+  - 复制或打标签带走了原有的东西：标签（`obs.tagslost`）、发送了却被忽略的元数据（`obs.metaignored`）、存储类型（`obs.classlost`）、对象原来的时间（`obs.renewed`）。
+  - 还有每次写后都多查一次是否存在（`obs.storedasked`）。
+- **已经发生，还是可能发生**：关于数据的发现会说明，是这次运行里已经发生，还是要有什么条件（另一个写入者、一次崩溃）才会发生。
+- 新增**数据来历图**（「时间」页「数据」组，`show --by lineage`）：从运行记录看，每个输出由哪些文件做成。
+- **关于数据的每条发现都配一张图**：涉及哪些对象，先后发生了什么，就在改法旁边。
+- **用 60 个全新程序和 10 个开源项目的任务检验了准确度**（[数据](docs/accuracy.md#500s)）。
+  sonde 自己找到 45 个错误中的 8 个，25 个正确程序中有 14 个没有误报，**没有**达到目标（找到三分之一、四分之三不误报）。`sonde review` 配强模型找到 38 个，25 个全部没有误报；配小模型是 31 个和 24 个。
+- 不兼容变更：写入被拒而程序有报告的，结论从「被破坏」改为**「已告知」**（`told`），`run --trial` 和 `check` 不会因此不通过。新增的警告修好之前，`check` 不通过。
+- 变更：读取一百万个请求从 391 MiB 降到 339 MiB，上限定为 350 MiB。
+- 变更：对象历史并入「谁覆盖了谁」，前提要保持多久并入「前提」，少了两张重复的图。
+- 变更：升级 tokio 1.55.1、flate2 1.2.0、syn、proc-macro2、thiserror；Native Shell 0.11.1 已是最新。
+- 修复了多处不实的提示：只旁观的线程不再算另一个写入者；从随机名字开始的列目录不再算分页太小；用来确认对象有没有变的 HEAD 不再算多余；多数对象都加工过时，少数原样写出的不再算复制；空对象不再算小文件；探测用的写入和删除不再算过早删除；写入者自己删掉的不再算误删新文件。
+- 修复：Arrow 写入的目录标记给的是 Hadoop 的建议，现在给 Arrow 自己的（`create_dir=False`）。
+
 ## [49.0.0] - 2026-12-27
 
 What a run rests on, and what came of it.

@@ -230,7 +230,15 @@ pub(super) fn deleted_newer(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation
             kind.0 += 1;
             continue;
         };
-        if !differ(read, new) {
+        // (or taken away by who had sent it, another thread than the reader's)
+        let by = |r: &Record| {
+            Some((
+                sonde_proxy::callers::pid(r)?,
+                sonde_proxy::callers::thread_of(r)?,
+            ))
+        };
+        let its_own = by(new).is_some() && by(new) == by(d) && by(read) != by(d);
+        if !differ(read, new) || its_own {
             kind.0 += 1;
             continue;
         }
