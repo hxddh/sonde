@@ -120,6 +120,7 @@ pub(super) fn print(
             By::Premise => ("premises", serde_json::json!(a.why.premises)),
             By::Arrival => ("came", serde_json::json!(a.why.came)),
             By::Listing => ("taken", serde_json::json!(a.why.taken)),
+            By::Lineage => ("lineage", serde_json::json!(a.why.lineage)),
             _ => ("whole", serde_json::json!(a.why.whole)),
         };
         let mut doc = serde_json::json!({
@@ -148,6 +149,7 @@ pub(super) fn print(
         By::Premise => premises(a),
         By::Arrival => came(a),
         By::Listing => taken(a),
+        By::Lineage => lineage(a),
         _ => states(a, color),
     };
     if lines.is_empty() {
@@ -174,6 +176,7 @@ fn none(by: By) -> &'static str {
         By::Overwrite => "no write took the place of another of the run's",
         By::Premise => "nothing its requests show it to rest on",
         By::Arrival => "nothing came to a folder it had listed",
+        By::Lineage => "it wrote nothing of what it had read",
         By::Listing => "it listed no folder, or no answer said how many names it gave",
         By::Order => {
             "nothing went one after another: ten requests or more, each sent once the one before it was answered"
@@ -636,6 +639,51 @@ fn taken(a: &Analysis) -> Vec<String> {
         .collect();
     let mut out = vec![x.text.clone(), String::new()];
     let heads = ["folder", "listings", "names", "objects", "asked for", "at"];
+    let table = output::table(&heads, &rows).to_string();
+    out.extend(table.lines().map(|l| l.trim_end().to_string()));
+    if x.more > 0 {
+        out.push(format!("… and {} more", output::grouped(x.more as u64)));
+    }
+    out
+}
+
+/// What each output was made of, those wrong first.
+fn lineage(a: &Analysis) -> Vec<String> {
+    use sonde_analysis::lineage::Fate;
+    let Some(x) = &a.why.lineage else {
+        return Vec::new();
+    };
+    let file = |key: &str| key.rsplit('/').next().unwrap_or(key).to_string();
+    let rows: Vec<Vec<String>> = (x.outputs.iter())
+        .map(|o| {
+            let mut of: Vec<String> = (o.inputs.iter().take(3))
+                .map(|i| match i.stale_ms {
+                    Some(ms) => {
+                        let at = output::duration(ms);
+                        format!("{} (replaced at +{at})", file(&i.key))
+                    }
+                    None => file(&i.key),
+                })
+                .collect();
+            let more = o.inputs.len().saturating_sub(3) + o.more_inputs;
+            if more > 0 {
+                of.push(format!("{} more", output::grouped(more as u64)));
+            }
+            vec![
+                o.key.clone(),
+                of.join(", "),
+                format!("+{}", output::duration(o.wrote_ms)),
+                match o.fate {
+                    Fate::Stands => String::new(),
+                    Fate::Used => "gone once read".into(),
+                    Fate::Lost => "written over, never read".into(),
+                },
+                o.place.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    let mut out = vec![x.text.clone(), String::new()];
+    let heads = ["output", "made of", "written", "then", "at"];
     let table = output::table(&heads, &rows).to_string();
     out.extend(table.lines().map(|l| l.trim_end().to_string()));
     if x.more > 0 {

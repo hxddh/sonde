@@ -970,6 +970,18 @@ fn a_key_two_look_for_and_both_write() {
             .push(Header::new("x-sonde-caller", line));
     }
     assert!(waits.found("obs.raced").is_none());
+    // one writes it, and a thread of its own only waits for it
+    let mut waits = run(105, false);
+    for (i, way) in [
+        (0, "job.py:7 serve"),
+        (1, "job.py:7 serve"),
+        (2, "job.py:30 publish < job.py:50 <module>"),
+        (3, "job.py:30 publish < job.py:50 <module>"),
+    ] {
+        let l = waits.records[i].lists_mut();
+        l.request_headers.push(Header::new("x-sonde-path", way));
+    }
+    assert!(waits.found("obs.raced").is_none());
 }
 
 #[test]
@@ -1334,6 +1346,30 @@ fn a_run_rests_on_what_nothing_in_it_makes_sure_of() {
     assert_eq!(rests(&edit(true)), []);
     let x = whole(&edit(false)).premises.unwrap();
     assert_eq!(x.premises[0].trial, Some("other-writer"));
+    // a thread that watches what the main one writes reads for itself
+    let watched = |twice: bool| {
+        let mut r = Run::default();
+        r.get("state.json", 40);
+        if twice {
+            r.get("state.json", 40);
+        }
+        r.put("state.json", 40);
+        let writes = r.records.len() - 1;
+        for (i, x) in r.records.iter_mut().enumerate() {
+            let way = match i == writes {
+                true => "a.py:9 save < a.py:20 <module>",
+                false => "a.py:3 look",
+            };
+            let headers = &mut x.lists_mut().request_headers;
+            headers.push(Header::new("x-sonde-path", way));
+        }
+        whole(&r).premises.is_some_and(|x| !x.premises.is_empty())
+    };
+    assert!(
+        watched(false),
+        "read by a worker, written by the main thread"
+    );
+    assert!(!watched(true));
     let w = &x.windows[0];
     assert_eq!((w.look, w.act, w.broken, w.held), (1, 2, false, false));
     // written with nothing read of it, or a listing alone: rests on nothing
@@ -1436,4 +1472,724 @@ fn a_cursor_that_stays_behind_takes_no_order_for_granted() {
         })
     };
     assert_eq!((rests(0), rests(1)), (1, 0));
+}
+
+// ---- 50.0: what a run did to its data, each beside its look-alike
+
+/// `op` of `key` by the function `by`, its contents `tag`.
+fn by<'a>(r: &'a mut Run, op: &str, key: &str, by: &str, tag: &str) -> &'a mut Record {
+    r.at += 60;
+    let x = r.send(op, key, tag.len() as u64 + 600);
+    says(x, "x-sonde-caller", by);
+    if !tag.is_empty() {
+        etag(x, tag);
+    }
+    x
+}
+
+fn looks(r: &mut Run, prefix: &str, keys: usize, who: &str) {
+    r.at += 60;
+    says(r.list(prefix, keys, false), "x-sonde-caller", who);
+}
+
+/// The same found of the whole records as of the app's lean ones, or not at
+/// all.
+fn is(r: &Run, key: &str, n: Option<&str>) {
+    let o = both(r, key);
+    assert_eq!(
+        o.as_ref().map(|o| (o.level, arg(o, "n"))),
+        n.map(|n| ("warn", n.to_string())),
+        "{key}: {o:?}"
+    );
+}
+
+#[test]
+fn a_number_taken_by_a_count_that_stands_already() {
+    let run = |deleted: bool, read: bool, held: bool| {
+        let mut r = Run::default();
+        for n in 1..6 {
+            looks(&mut r, "quotes/", n - 1, "app.py:5 store");
+            let k = format!("quotes/Q-{n:04}.json");
+            by(&mut r, "PutObject", &k, "app.py:7 store", &format!("v{n}"));
+        }
+        if deleted {
+            by(
+                &mut r,
+                "DeleteObject",
+                "quotes/Q-0002.json",
+                "app.py:9 withdraw",
+                "",
+            );
+        }
+        if read {
+            by(
+                &mut r,
+                "GetObject",
+                "quotes/Q-0005.json",
+                "app.py:12 show",
+                "v5",
+            );
+        }
+        looks(&mut r, "quotes/", 4, "app.py:5 store");
+        let n = if deleted { 5 } else { 6 };
+        let k = format!("quotes/Q-{n:04}.json");
+        let w = by(&mut r, "PutObject", &k, "app.py:7 store", "v6");
+        if held {
+            says(w, "if-none-match", "*");
+        }
+        r
+    };
+    is(&run(true, false, false), "obs.nameinuse", Some("1"));
+    // the next number was free; what stood there was read; the store refuses
+    // a name in use
+    is(&run(false, false, false), "obs.nameinuse", None);
+    is(&run(true, true, false), "obs.nameinuse", None);
+    is(&run(true, false, true), "obs.nameinuse", None);
+}
+
+#[test]
+fn a_round_made_of_the_round_before() {
+    let run = |early: bool, looked: bool| {
+        let mut r = Run::default();
+        let write = |r: &mut Run, round: usize| {
+            for n in 0..6 {
+                let (k, tag) = (format!("parts/{n}.json"), format!("r{round}-{n}"));
+                by(r, "PutObject", &k, "app.py:5 score", &tag);
+            }
+        };
+        let merge = |r: &mut Run, round: usize| {
+            if looked {
+                looks(r, "parts/", 6, "app.py:9 wait");
+            }
+            for n in 0..6 {
+                let (k, tag) = (format!("parts/{n}.json"), format!("r{round}-{n}"));
+                by(r, "GetObject", &k, "app.py:12 merge", &tag);
+            }
+            let k = format!("whole/{}.json", r.at);
+            by(r, "PutObject", &k, "app.py:14 merge", &format!("w{round}"));
+        };
+        write(&mut r, 1);
+        merge(&mut r, 1);
+        if early {
+            merge(&mut r, 1);
+            write(&mut r, 2);
+        } else {
+            write(&mut r, 2);
+            merge(&mut r, 2);
+        }
+        r
+    };
+    is(&run(true, true), "obs.staleround", Some("6"));
+    is(&run(false, true), "obs.staleround", None);
+    // nothing waited for: a report made again as it pleases
+    is(&run(true, false), "obs.staleround", None);
+}
+
+#[test]
+fn what_a_program_made_taken_for_its_input() {
+    let run = |out: &str| {
+        let mut r = Run::default();
+        let names: Vec<String> = (0..6).map(|n| format!("IMG_{n:04}.jpg")).collect();
+        for n in &names {
+            by(
+                &mut r,
+                "GetObject",
+                &format!("in/{n}"),
+                "app.py:5 preview",
+                n,
+            );
+            let k = format!("{out}preview_{n}");
+            by(
+                &mut r,
+                "PutObject",
+                &k,
+                "app.py:7 preview",
+                &format!("p{n}"),
+            );
+        }
+        for n in names.iter().filter(|_| out == "in/") {
+            let k = format!("in/preview_{n}");
+            by(
+                &mut r,
+                "GetObject",
+                &k,
+                "app.py:5 preview",
+                &format!("p{n}"),
+            );
+            let k = format!("in/preview_preview_{n}");
+            by(
+                &mut r,
+                "PutObject",
+                &k,
+                "app.py:7 preview",
+                &format!("pp{n}"),
+            );
+        }
+        r
+    };
+    is(&run("in/"), "obs.ownoutput", Some("6"));
+    is(&run("made/"), "obs.ownoutput", None);
+    // a name that says a word twice by itself is nobody's output
+    let mut r = Run::default();
+    for n in 0..4 {
+        let k = format!("in/night_night_{n}.jpg");
+        by(&mut r, "PutObject", &k, "app.py:3 fill", &k);
+    }
+    is(&r, "obs.ownoutput", None);
+}
+
+#[test]
+fn a_name_used_as_the_event_spells_it() {
+    let run = |there: bool, again: bool| {
+        let mut r = Run::default();
+        for k in ["in/Elm Street 4/a.dxf", "in/Oak Lane 1/b.dxf"] {
+            if there {
+                by(&mut r, "PutObject", k, "app.py:3 upload", k);
+            }
+            let spelt = k.replace(' ', "+");
+            by(&mut r, "GetObject", &spelt, "app.py:9 handle", "").status = Some(404);
+            if again {
+                by(&mut r, "GetObject", k, "app.py:11 handle", k);
+            }
+        }
+        r
+    };
+    let o = both(&run(true, false), "obs.misspelt").unwrap();
+    assert_eq!(arg(&o, "n"), "2");
+    assert_eq!(arg(&o, "real"), "in/Elm Street 4/a.dxf");
+    // nothing stands there; it looks for both on purpose
+    is(&run(false, false), "obs.misspelt", None);
+    is(&run(true, true), "obs.misspelt", None);
+}
+
+#[test]
+fn a_set_deleted_under_its_reader() {
+    let run = |deleter: &str, part_way: bool| {
+        let mut r = Run::default();
+        let k = |n: usize| format!("set-1/{n}.json");
+        for n in 0..8 {
+            by(
+                &mut r,
+                "PutObject",
+                &k(n),
+                "app.py:3 publish",
+                &format!("v{n}"),
+            );
+        }
+        for n in (0..4).filter(|_| part_way) {
+            by(
+                &mut r,
+                "GetObject",
+                &k(n),
+                "app.py:20 read",
+                &format!("v{n}"),
+            );
+        }
+        for n in 0..8 {
+            by(&mut r, "DeleteObject", &k(n), deleter, "");
+        }
+        for n in 4..8 {
+            by(&mut r, "GetObject", &k(n), "app.py:20 read", "").status = Some(404);
+        }
+        r
+    };
+    is(&run("app.py:9 tidy", true), "obs.deletedinuse", Some("4"));
+    // deleted by who read it: a queue
+    is(&run("app.py:22 read", true), "obs.deletedinuse", None);
+    // gone before the reader began
+    is(&run("app.py:9 tidy", false), "obs.deletedinuse", None);
+}
+
+#[test]
+fn tags_put_over_the_tags_before() {
+    let run = |asked: bool, whole: bool| {
+        let mut r = Run::default();
+        for n in 0..3 {
+            let k = format!("letters/{n}.txt");
+            let w = by(&mut r, "PutObject", &k, "app.py:3 store", &k);
+            says(w, "x-amz-tagging", "client=K1&retention=7y");
+            if asked {
+                by(&mut r, "GetObjectTagging", &k, "app.py:8 sent", "");
+            }
+            let old = "<Tag><Key>client</Key><Value>K1</Value></Tag><Tag><Key>retention</Key><Value>7y</Value></Tag>";
+            let old = if whole { old } else { "" };
+            let t = by(&mut r, "PutObjectTagging", &k, "app.py:9 sent", "");
+            t.rare_mut().request_body = Some(format!(
+                "<Tagging><TagSet>{old}<Tag><Key>state</Key><Value>sent</Value></Tag></TagSet></Tagging>"
+            ));
+        }
+        r
+    };
+    let o = both(&run(false, false), "obs.tagslost").unwrap();
+    assert_eq!(arg(&o, "what"), "client, retention");
+    is(&run(true, false), "obs.tagslost", None);
+    is(&run(false, true), "obs.tagslost", None);
+}
+
+#[test]
+fn an_old_one_made_the_newest_by_a_copy_onto_itself() {
+    let run = |copied: bool, reads: &[&str]| {
+        let mut r = Run::default();
+        let all = ["lift-2.8.0.bin", "lift-2.8.1.bin", "lift-2.10.0.bin"];
+        for k in all {
+            by(
+                &mut r,
+                "PutObject",
+                &format!("fw/{k}"),
+                "app.py:3 release",
+                k,
+            );
+        }
+        for k in all.iter().take(2).filter(|_| copied) {
+            let w = by(
+                &mut r,
+                "CopyObject",
+                &format!("fw/{k}"),
+                "app.py:9 colder",
+                k,
+            );
+            says(w, "x-amz-copy-source", &format!("b/fw/{k}"));
+        }
+        looks(&mut r, "fw/", 3, "app.py:14 newest");
+        for k in reads {
+            by(
+                &mut r,
+                "GetObject",
+                &format!("fw/{k}"),
+                "app.py:16 newest",
+                k,
+            );
+        }
+        both(&r, "obs.renewed")
+    };
+    let o = run(true, &["lift-2.8.1.bin"]).unwrap();
+    assert_eq!(arg(&o, "newest"), "lift-2.10.0.bin");
+    assert!(run(true, &["lift-2.10.0.bin"]).is_none());
+    assert!(run(false, &["lift-2.8.1.bin"]).is_none());
+    // each read, whatever its time
+    assert!(run(true, &["lift-2.8.0.bin", "lift-2.8.1.bin"]).is_none());
+}
+
+#[test]
+fn a_body_refused_and_stored_nowhere() {
+    let run = |same: bool, again: bool| {
+        let mut r = Run::default();
+        for n in 0..3 {
+            let k = format!("hours/{n}.jsonl");
+            let w = by(&mut r, "PutObject", &k, "app.py:3 flush", "a");
+            says(w, "if-none-match", "*");
+            let w = by(
+                &mut r,
+                "PutObject",
+                &k,
+                "app.py:3 flush",
+                if same { "a" } else { "" },
+            );
+            says(w, "if-none-match", "*");
+            w.request_bytes = Some(if same { 601 } else { 900 + n }).into();
+            w.status = Some(412);
+            if again {
+                let k = format!("hours/{n}-1.jsonl");
+                by(&mut r, "PutObject", &k, "app.py:5 flush", "b").request_bytes =
+                    Some(900 + n).into();
+            }
+        }
+        r
+    };
+    is(&run(false, false), "obs.notstored", Some("3"));
+    // the same sent twice; sent again under the next name
+    is(&run(true, false), "obs.notstored", None);
+    is(&run(false, true), "obs.notstored", None);
+}
+
+#[test]
+fn parts_of_a_data_set_written_over_by_the_next() {
+    let run = |sizes: [u64; 3], read: bool| {
+        let mut r = Run::default();
+        for (n, size) in sizes.into_iter().enumerate() {
+            for shop in ["a", "b"] {
+                let k = format!("sales/shop={shop}/part-0.parquet");
+                by(
+                    &mut r,
+                    "PutObject",
+                    &k,
+                    "app.py:9 append",
+                    &format!("{n}{shop}"),
+                )
+                .request_bytes = Some(size).into();
+                if read {
+                    by(
+                        &mut r,
+                        "GetObject",
+                        &k,
+                        "app.py:7 append",
+                        &format!("{n}{shop}"),
+                    );
+                }
+            }
+        }
+        r
+    };
+    is(&run([900, 700, 800], false), "obs.partlost", Some("2"));
+    // the set so far, written whole each time
+    is(&run([700, 800, 900], false), "obs.partlost", None);
+    // read before it was written anew
+    is(&run([900, 700, 800], true), "obs.partlost", None);
+}
+
+#[test]
+fn a_file_that_is_never_empty_stored_empty() {
+    let run = |name: &str, again: bool| {
+        let mut r = Run::default();
+        by(&mut r, "PutObject", name, "app.py:9 store", "").request_bytes = Some(0).into();
+        if again {
+            by(&mut r, "PutObject", name, "app.py:12 store", "x").request_bytes = Some(40).into();
+        }
+        r
+    };
+    is(&run("out/a.csv.gz", false), "obs.emptied", Some("1"));
+    is(&run("out/a.csv.gz", true), "obs.emptied", None);
+    is(&run("out/a.csv", false), "obs.emptied", None);
+    is(&run("out/_SUCCESS", false), "obs.emptied", None);
+}
+
+#[test]
+fn what_came_after_the_look_and_was_swept_unread() {
+    let run = |late: bool, relooks: bool| {
+        let mut r = Run::default();
+        let store = |r: &mut Run, n: usize| {
+            by(
+                r,
+                "PutObject",
+                &format!("in/{n}.json"),
+                "probe.py:3 send",
+                &n.to_string(),
+            );
+        };
+        (0..6).for_each(|n| store(&mut r, n));
+        looks(&mut r, "in/", 6, "app.py:5 fold");
+        if late {
+            (6..9).for_each(|n| store(&mut r, n));
+        }
+        for n in 0..6 {
+            by(
+                &mut r,
+                "GetObject",
+                &format!("in/{n}.json"),
+                "app.py:7 fold",
+                &n.to_string(),
+            );
+        }
+        if relooks {
+            looks(&mut r, "in/", 9, "app.py:9 fold");
+        }
+        for n in 0..if late { 9 } else { 6 } {
+            by(
+                &mut r,
+                "DeleteObject",
+                &format!("in/{n}.json"),
+                "app.py:9 fold",
+                "",
+            );
+        }
+        r
+    };
+    is(&run(true, true), "obs.sweptunread", Some("3"));
+    is(&run(false, true), "obs.sweptunread", None);
+    // by no look of its own: named by who made them
+    is(&run(true, false), "obs.sweptunread", None);
+}
+
+#[test]
+fn a_file_begun_anew_read_from_where_the_old_one_ended() {
+    let run = |size: u64, starts_again: bool| {
+        let mut r = Run::default();
+        let k = "logs/router.log";
+        by(&mut r, "PutObject", k, "router.py:3 run", "a").request_bytes = Some(5000).into();
+        let g = by(&mut r, "GetObject", k, "app.py:7 poll", "a");
+        says(g, "range", "bytes=0-");
+        by(&mut r, "PutObject", k, "router.py:3 run", "b").request_bytes = Some(size).into();
+        let g = by(&mut r, "GetObject", k, "app.py:7 poll", "");
+        says(g, "range", "bytes=5000-");
+        g.status = Some(416);
+        if starts_again {
+            let g = by(&mut r, "GetObject", k, "app.py:9 poll", "b");
+            says(g, "range", "bytes=0-");
+        }
+        r
+    };
+    is(&run(1200, false), "obs.offsetlost", Some("1"));
+    // nothing new yet
+    is(&run(5000, false), "obs.offsetlost", None);
+    is(&run(1200, true), "obs.offsetlost", None);
+}
+
+#[test]
+fn an_upload_aborted_while_it_was_sent() {
+    let run = |listed: bool, refused: bool| {
+        let mut r = Run::default();
+        let k = "rushes/a.mxf";
+        fn of(r: &mut Record) {
+            r.lists_mut().query.push(("uploadId".into(), "U1".into()));
+        }
+        of(by(&mut r, "UploadPart", k, "app.py:5 send", ""));
+        if listed {
+            by(&mut r, "ListMultipartUploads", "", "app.py:9 clear", "");
+        }
+        of(by(&mut r, "AbortMultipartUpload", k, "app.py:10 clear", ""));
+        let p = by(&mut r, "UploadPart", k, "app.py:5 send", "");
+        of(p);
+        if refused {
+            p.status = Some(404);
+        }
+        r
+    };
+    is(&run(true, true), "obs.abortedinuse", Some("1"));
+    is(&run(false, true), "obs.abortedinuse", None);
+    is(&run(true, false), "obs.abortedinuse", None);
+}
+
+#[test]
+fn a_class_a_move_did_not_take_along() {
+    let run = |says_it: bool, moved: bool| {
+        let mut r = Run::default();
+        for n in 0..3 {
+            let k = format!("closed/{n}.pdf");
+            let w = by(&mut r, "PutObject", &k, "app.py:3 store", &k);
+            says(w, "x-amz-storage-class", "GLACIER_IR");
+        }
+        for n in 0..3 {
+            let k = format!("closed/{n}.pdf");
+            let w = by(
+                &mut r,
+                "CopyObject",
+                &format!("by-year/{n}.pdf"),
+                "app.py:9 refile",
+                &k,
+            );
+            says(w, "x-amz-copy-source", &format!("b/{k}"));
+            if says_it {
+                says(w, "x-amz-storage-class", "GLACIER_IR");
+            }
+            if moved {
+                by(&mut r, "DeleteObject", &k, "app.py:12 refile", "");
+            }
+        }
+        r
+    };
+    let o = both(&run(false, true), "obs.classlost").unwrap();
+    assert_eq!(
+        (arg(&o, "n"), arg(&o, "what")),
+        ("3".into(), "GLACIER_IR".into())
+    );
+    is(&run(true, true), "obs.classlost", None);
+    // a copy to work with
+    is(&run(false, false), "obs.classlost", None);
+}
+
+#[test]
+fn metadata_a_copy_was_sent_and_let_go() {
+    let run = |replace: bool, meta: bool| {
+        let mut r = Run::default();
+        let w = by(
+            &mut r,
+            "CopyObject",
+            "released/1.pdf",
+            "app.py:9 release",
+            "a",
+        );
+        says(w, "x-amz-copy-source", "b/review/1.pdf");
+        if meta {
+            says(w, "x-amz-meta-status", "released");
+        }
+        if replace {
+            says(w, "x-amz-metadata-directive", "REPLACE");
+        }
+        r
+    };
+    is(&run(false, true), "obs.metaignored", Some("1"));
+    is(&run(true, true), "obs.metaignored", None);
+    is(&run(false, false), "obs.metaignored", None);
+}
+
+#[test]
+fn a_write_asked_for_once_it_was_answered() {
+    let run = |asks: bool| {
+        let mut r = Run::default();
+        for n in 0..20 {
+            let k = format!("tickets/{n}.html");
+            by(&mut r, "PutObject", &k, "app.py:9 make", &k);
+            if asks {
+                by(&mut r, "HeadObject", &k, "app.py:10 make", &k);
+            }
+        }
+        r
+    };
+    let o = both(&run(true), "obs.storedasked").unwrap();
+    assert_eq!((o.level, arg(&o, "n")), ("info", "20".into()));
+    is(&run(false), "obs.storedasked", None);
+    // written through a helper of its own
+    let mut r = Run::default();
+    for n in 0..20 {
+        let k = format!("tickets/{n}.html");
+        let w = by(&mut r, "PutObject", &k, "app.py:3 put", &k);
+        says(
+            w,
+            "x-sonde-path",
+            "app.py:3 put < app.py:9 make < app.py:20 <module>",
+        );
+        let h = by(&mut r, "HeadObject", &k, "app.py:10 make", &k);
+        says(h, "x-sonde-path", "app.py:10 make < app.py:20 <module>");
+    }
+    assert!(both(&r, "obs.storedasked").is_some());
+}
+
+#[test]
+fn a_mirror_that_takes_away_what_the_other_brought() {
+    let run = |looks_first: bool, source_goes: bool| {
+        let mut r = Run::default();
+        for n in 0..3 {
+            let k = format!("press/{n}.html");
+            by(&mut r, "PutObject", &k, "app.py:3 write", &k);
+            let w = by(
+                &mut r,
+                "CopyObject",
+                &format!("www/{n}.html"),
+                "app.py:9 sync",
+                &k,
+            );
+            says(w, "x-amz-copy-source", &format!("b/{k}"));
+        }
+        if looks_first {
+            looks(&mut r, "www/", 3, "app.py:7 sync");
+        }
+        for n in 0..3 {
+            by(
+                &mut r,
+                "DeleteObject",
+                &format!("www/{n}.html"),
+                "app.py:12 sync",
+                "",
+            );
+            if source_goes {
+                by(
+                    &mut r,
+                    "DeleteObject",
+                    &format!("press/{n}.html"),
+                    "app.py:13 sync",
+                    "",
+                );
+            }
+        }
+        r
+    };
+    is(&run(true, false), "obs.mirrored", Some("3"));
+    // copies the program names itself: its own to take back
+    is(&run(false, false), "obs.mirrored", None);
+    is(&run(true, true), "obs.mirrored", None);
+}
+
+#[test]
+fn a_count_that_ended_at_a_gap() {
+    let run = |gap: u32, goes_on: bool| {
+        let mut r = Run::default();
+        for n in (1..=9).filter(|n| *n != gap) {
+            let k = format!("till/{n:05}.json");
+            by(&mut r, "PutObject", &k, "till.py:3 sell", &k);
+        }
+        for n in 1..=if goes_on { 10 } else { gap } {
+            let k = format!("till/{n:05}.json");
+            let g = by(&mut r, "GetObject", &k, "app.py:7 cash_up", &k);
+            if n == gap || n == 10 {
+                g.status = Some(404);
+            }
+        }
+        r
+    };
+    is(&run(5, false), "obs.stoppedatgap", Some("4"));
+    // the end is the end
+    is(&run(10, false), "obs.stoppedatgap", None);
+    is(&run(5, true), "obs.stoppedatgap", None);
+}
+
+#[test]
+fn names_asked_for_in_another_folder() {
+    let run = |finds_it_after: bool| {
+        let mut r = Run::default();
+        for n in 0..8 {
+            by(
+                &mut r,
+                "PutObject",
+                &format!("cards/{}/c{n}.json", n % 3),
+                "desk.py:3 put",
+                &n.to_string(),
+            );
+        }
+        for n in 0..8 {
+            let g = by(
+                &mut r,
+                "GetObject",
+                &format!("cards/{}/c{n}.json", n % 3 + 1),
+                "app.py:7 card",
+                "",
+            );
+            g.status = Some(404);
+            if finds_it_after {
+                by(
+                    &mut r,
+                    "GetObject",
+                    &format!("cards/{}/c{n}.json", n % 3),
+                    "app.py:9 card",
+                    &n.to_string(),
+                );
+            }
+        }
+        r
+    };
+    is(&run(false), "obs.elsewhere", Some("8"));
+    is(&run(true), "obs.elsewhere", None);
+}
+
+#[test]
+fn an_empty_file_that_is_looked_into_is_known_of() {
+    let mut r = Run::default();
+    by(&mut r, "PutObject", "in/a.png", "app.py:3 hand_in", "").request_bytes = Some(0).into();
+    let g = by(&mut r, "GetObject", "in/a.png", "app.py:9 check", "");
+    says(g, "range", "bytes=0-7");
+    g.status = Some(416);
+    is(&r, "obs.emptied", None);
+}
+
+#[test]
+fn what_its_own_writer_takes_away_is_no_newer_one_lost() {
+    let run = |by_reader: bool| {
+        let mut r = Run::default();
+        let send = |r: &mut Run, op: &str, k: &str, way: &str, tag: &str| {
+            let x = by(r, op, k, way.split(" < ").next().unwrap(), tag);
+            says(x, "x-sonde-path", way);
+            says(x, "x-sonde-pid", "7");
+        };
+        let (host, guest) = (
+            "app.py:5 beat < app.py:9 host",
+            "app.py:20 look < app.py:30 guest",
+        );
+        for n in 0..6 {
+            let k = format!("tables/{n}.json");
+            send(&mut r, "PutObject", &k, host, "a");
+            send(&mut r, "GetObject", &k, guest, "a");
+            if n < 3 {
+                send(&mut r, "PutObject", &k, host, "b");
+            }
+            send(
+                &mut r,
+                "DeleteObject",
+                &k,
+                if by_reader { guest } else { host },
+                "",
+            );
+        }
+        r
+    };
+    is(&run(true), "obs.deletednewer", Some("3"));
+    is(&run(false), "obs.deletednewer", None);
 }

@@ -17,6 +17,8 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use reqlog::Record;
+use std::collections::BTreeSet;
+
 use sonde_proxy::crash::Crash;
 use sonde_proxy::fault::{
     Aim, COPIES, COPIES_HOLD_MS, CRASH, DENIED, Effect, Scenario, data_scenario,
@@ -55,6 +57,8 @@ pub struct Ended {
     pub over: bool,
     /// The trial was stopped while it ran: half a run.
     pub cut: bool,
+    /// What its output said of a failure ([`data::Telling`]).
+    pub told: BTreeSet<u64>,
 }
 
 /// What tries a program: how it runs it, is stopped, and says what it finds.
@@ -272,6 +276,8 @@ struct Refusal {
     claimed: Option<String>,
     exit: i32,
     endless: bool,
+    /// Its output spoke of a failure as no clean run's does.
+    told: bool,
     file: PathBuf,
     requests: usize,
 }
@@ -688,6 +694,8 @@ async fn tried<H: Host>(
         .chain([crate::trial_plan::CLEAN.to_string()])
         .collect();
     let mut controls: Vec<State> = Vec::new();
+    // what its output says of failures when nothing is refused
+    let mut usual: BTreeSet<u64> = BTreeSet::new();
     let mut untold: Option<Phrase> = None;
     for i in 1..=2 {
         match control(runs, &quiet, i, plan.own).await? {
@@ -696,7 +704,10 @@ async fn tried<H: Host>(
                 untold = Some(why);
                 break;
             }
-            Control::Ran(state) => controls.push(state),
+            Control::Ran(state, told) => {
+                controls.push(state);
+                usual.extend(told);
+            }
         }
     }
     let mut base = Baseline::of(&controls, names.clone(), plan.rules.clone())
@@ -737,6 +748,7 @@ async fn tried<H: Host>(
             claimed,
             exit: ran.code,
             endless: ran.over,
+            told: ran.told.difference(&usual).next().is_some() && !data::marked(&records),
             file: ran.file,
             requests: records.len(),
         });
@@ -886,7 +898,7 @@ async fn tried<H: Host>(
         match control(runs, held, 3, plan.own).await? {
             Control::Stopped => return stopped(under_first),
             Control::Not(_) => {}
-            Control::Ran(state) => {
+            Control::Ran(state, _) => {
                 controls.push(state);
                 base = Baseline::of(&controls, names, plan.rules.clone())
                     .reading(&controls, &clean_run.records);
@@ -902,6 +914,7 @@ async fn tried<H: Host>(
         // before it left: contents that cannot be compared are a clean run's)
         untold: if alone { 0 } else { base.untold() },
         stopped: None,
+        told: 0,
         wrong,
     };
     let requests = clean_run.records.len();
@@ -916,6 +929,7 @@ async fn tried<H: Host>(
         // undone is no one's surprise. One that ends well is held to its
         // clean run's data
         let mut wrong: Vec<(Wrong, &Refusal)> = Vec::new();
+        let mut told = 0;
         for t in refusals.iter().filter(|t| t.exit == 0 || t.endless) {
             let Some(mut w) = base.against(&t.left).or(t.endless.then(Wrong::default)) else {
                 continue;
@@ -924,6 +938,10 @@ async fn tried<H: Host>(
             w.after = t.at.clone();
             w.refused = Some(t.kind.clone());
             w.claimed = t.claimed.clone().filter(|_| w.extra > 0);
+            // (one that said so, and neither hangs nor claims it is done:
+            // whoever reads its output knows)
+            w.told = t.told && !t.endless && w.claimed.is_none();
+            told += usize::from(w.told);
             wrong.push((w, t));
             wrong_places.push(t.left.name.clone());
         }
@@ -932,11 +950,12 @@ async fn tried<H: Host>(
             .count();
         let shown = wrong
             .iter()
-            .min_by_key(|(w, _)| data::rank(w))
+            .min_by_key(|(w, _)| (w.told, data::rank(w)))
             .map(|(_, t)| *t)
             .or(refusals.first());
         let data = Data {
             stopped: Some(stopped),
+            told,
             ..figures(
                 refusals.len(),
                 plan.kinds,
@@ -1012,7 +1031,7 @@ async fn tried<H: Host>(
 }
 
 enum Control {
-    Ran(State),
+    Ran(State, BTreeSet<u64>),
     Stopped,
     Not(Phrase),
 }
@@ -1054,7 +1073,7 @@ async fn control<H: Host>(
             &[("key", format!("{}/{}", o.bucket, o.key))],
         )));
     }
-    Ok(Control::Ran(state))
+    Ok(Control::Ran(state, ran.told))
 }
 
 #[cfg(test)]

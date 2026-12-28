@@ -1432,7 +1432,7 @@ pub async fn check(s: &Arc<Sonde>, a: &CheckArgs) -> anyhow::Result<i32> {
                     Standing::Broke => "31",
                     Standing::Degraded => "33",
                     Standing::Untested | Standing::Unclear => "2",
-                    Standing::Survived | Standing::Leftovers => "32",
+                    Standing::Survived | Standing::Leftovers | Standing::Told => "32",
                     Standing::Refused => "33",
                 },
                 color

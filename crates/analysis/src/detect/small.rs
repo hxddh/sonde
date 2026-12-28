@@ -97,7 +97,13 @@ pub(super) fn puts(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>) {
     smalls.dedup_by(|a, b| (a.0, a.1) == (b.0, b.1));
     if !any && !smalls.is_empty() {
         let apart = apart(ctx, smalls.iter().map(|s| (s.0, s.1)).collect());
-        smalls.retain(|&(b, k, i)| !apart.contains(&(b, k)) && !by_itself(&records[i as usize]));
+        // (nor one that holds nothing: all it says is its name)
+        smalls.retain(|&(b, k, i)| {
+            let r = &records[i as usize];
+            !apart.contains(&(b, k))
+                && !by_itself(r)
+                && (r.kind != "PutObject" || r.request_bytes.get() != Some(0))
+        });
     }
     // of a kind: ten or more in one folder (`out/0001.json` …), or of one
     // shape of key once what changes from one to the next is taken out
@@ -297,7 +303,7 @@ fn tiered(ctx: &Ctx, ids: &[u64]) -> Option<&'static str> {
 
 /// The run's uploads in parts: how many parts each stored, its bytes,
 /// whether it completed, its requests.
-fn uploads(ctx: &Ctx) -> Vec<(usize, u64, bool, Vec<u64>)> {
+pub(super) fn uploads(ctx: &Ctx) -> Vec<(usize, u64, bool, Vec<u64>)> {
     let records = ctx.records;
     let by_id = &ctx.by_id;
     // the uploads in parts, each by its upload id: its parts stored (a part

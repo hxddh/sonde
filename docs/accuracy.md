@@ -12,29 +12,34 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 49.0.0, 227 programs.
+sonde 50.0.0, 267 programs.
 
 | | |
 |---|---|
-| Mistakes found | 76 of 76 (100%) |
-| Findings said that are so | 76 of 76 (100%) |
-| Right programs left alone | 89 of 89 (100%) |
+| Mistakes found | 97 of 97 (100%) |
+| Findings said that are so | 97 of 97 (100%) |
+| Right programs left alone | 108 of 108 (100%) |
 | Trials' verdicts right | 130 of 130 (100%) |
 | … and of all, `unclear`: it says it cannot tell | 8 of 130 (6%) |
 | Mended by what sonde says, start to end | 8 of 8 (100%) |
 
 | Finding | Found | Missed | Said, and not so |
 |---|---|---|---|
+| `obs.abortedinuse` | 1 | 0 | 0 |
 | `obs.cachedlong` | 1 | 0 | 0 |
+| `obs.classlost` | 1 | 0 | 0 |
 | `obs.clockkeys` | 1 | 0 | 0 |
 | `obs.coldsmall` | 1 | 0 | 0 |
 | `obs.connections` | 2 | 0 | 0 |
 | `obs.copied` | 2 | 0 | 0 |
 | `obs.crawl` | 1 | 0 | 0 |
 | `obs.deletedfirst` | 1 | 0 | 0 |
+| `obs.deletedinuse` | 1 | 0 | 0 |
 | `obs.deletednewer` | 1 | 0 | 0 |
 | `obs.deletes` | 4 | 0 | 0 |
 | `obs.earlymarker` | 1 | 0 | 0 |
+| `obs.elsewhere` | 1 | 0 | 0 |
+| `obs.emptied` | 1 | 0 | 0 |
 | `obs.firstpage` | 1 | 0 | 0 |
 | `obs.growing` | 1 | 0 | 0 |
 | `obs.headget` | 4 | 0 | 0 |
@@ -45,28 +50,42 @@ sonde 49.0.0, 227 programs.
 | `obs.leftover` | 1 | 0 | 0 |
 | `obs.listed` | 1 | 0 | 0 |
 | `obs.markers` | 3 | 0 | 0 |
+| `obs.metaignored` | 1 | 0 | 0 |
 | `obs.metalost` | 1 | 0 | 0 |
+| `obs.mirrored` | 1 | 0 | 0 |
+| `obs.misspelt` | 1 | 0 | 0 |
 | `obs.mixedread` | 1 | 0 | 0 |
 | `obs.movedfirst` | 1 | 0 | 0 |
+| `obs.nameinuse` | 1 | 0 | 0 |
 | `obs.nameorder` | 1 | 0 | 0 |
 | `obs.nearranges` | 1 | 0 | 0 |
 | `obs.neverread` | 1 | 0 | 0 |
+| `obs.notstored` | 1 | 0 | 0 |
+| `obs.offsetlost` | 1 | 0 | 0 |
 | `obs.orphans` | 1 | 0 | 0 |
 | `obs.overlap` | 1 | 0 | 0 |
-| `obs.pages` | 1 | 0 | 0 |
+| `obs.ownoutput` | 1 | 0 | 0 |
+| `obs.pages` | 2 | 0 | 0 |
+| `obs.partlost` | 1 | 0 | 0 |
 | `obs.passedover` | 2 | 0 | 0 |
 | `obs.piecemeal` | 1 | 0 | 0 |
 | `obs.polled` | 1 | 0 | 0 |
 | `obs.raced` | 1 | 0 | 0 |
 | `obs.rangeagain` | 1 | 0 | 0 |
 | `obs.readagain` | 1 | 0 | 0 |
+| `obs.renewed` | 1 | 0 | 0 |
 | `obs.rewritten` | 1 | 0 | 0 |
 | `obs.rmw` | 5 | 0 | 0 |
 | `obs.serial` | 2 | 0 | 0 |
 | `obs.siblings` | 1 | 0 | 0 |
 | `obs.small` | 8 | 0 | 0 |
 | `obs.smallreads` | 1 | 0 | 0 |
+| `obs.staleround` | 1 | 0 | 0 |
+| `obs.stoppedatgap` | 1 | 0 | 0 |
+| `obs.storedasked` | 2 | 0 | 0 |
+| `obs.sweptunread` | 1 | 0 | 0 |
 | `obs.tagged` | 1 | 0 | 0 |
+| `obs.tagslost` | 1 | 0 | 0 |
 | `obs.unfinished` | 1 | 0 | 0 |
 | `obs.unread` | 1 | 0 | 0 |
 | `obs.untyped` | 1 | 0 | 0 |
@@ -87,7 +106,7 @@ sonde 49.0.0, 227 programs.
 
 | Program in | Programs with findings to hold | Found | Missed | Said, and not so |
 |---|---|---|---|---|
-| Python | 116 | 58 | 0 | 0 |
+| Python | 156 | 79 | 0 | 0 |
 | JavaScript | 10 | 5 | 0 | 0 |
 | Go | 10 | 5 | 0 | 0 |
 | Java | 10 | 5 | 0 | 0 |
@@ -106,14 +125,14 @@ sonde 49.0.0, 227 programs.
 
 | Data tool's job | Took | Mended | Saved | Said to save | Between | At 25 ms, said | Took there |
 |---|---|---|---|---|---|---|---|
-| `polars-files` | 0.60 s | 0.44 s | 0.16 s | 0.17 s | 0.10 s to 0.32 s | 3.58 s | 3.92 s |
-| `pandas-files` | 0.81 s | 0.36 s | 0.46 s | 0.51 s | 0.34 s to 0.88 s | 8.71 s | 9.51 s |
-| `delta-commits` | 1.29 s | 0.42 s | 0.88 s | 0.84 s | 0.42 s to 1.44 s | 2.50 s to 13.28 s | 12.79 s |
-| `iceberg-commits` | 1.92 s | 0.97 s | 0.95 s | 0.87 s | 0.57 s to 1.56 s | 4.23 s to 15.61 s | 13.17 s |
-| `lance-versions` | 0.63 s | 0.38 s | 0.25 s | 0.24 s | 0.16 s to 0.42 s | 5.06 s | 5.45 s |
-| `s3fs-exists` | 0.96 s | 0.81 s | 0.15 s | 0.19 s | 0.13 s to 0.36 s | 4.91 s | 5.37 s |
-| `arrow-listed` | 0.53 s | 0.46 s | 0.07 s | 0.06 s | 0.05 s to 0.10 s | 4.00 s | 4.30 s |
-| `zarr-chunks` | 1.39 s | 0.72 s | 0.67 s | 0.65 s | 0.47 s to 1.10 s | 2.43 s to 11.81 s | 2.56 s |
+| `polars-files` | 0.55 s | 0.44 s | 0.12 s | 0.13 s | 0.08 s to 0.24 s | 3.54 s | 3.83 s |
+| `pandas-files` | 0.74 s | 0.38 s | 0.37 s | 0.38 s | 0.24 s to 0.72 s | 8.68 s | 9.33 s |
+| `delta-commits` | 1.10 s | 0.41 s | 0.70 s | 0.69 s | 0.39 s to 1.19 s | 2.36 s to 13.22 s | 12.66 s |
+| `iceberg-commits` | 1.81 s | 0.95 s | 0.86 s | 0.77 s | 0.52 s to 1.39 s | 3.86 s to 15.47 s | 13.02 s |
+| `lance-versions` | 0.61 s | 0.40 s | 0.20 s | 0.21 s | 0.14 s to 0.39 s | 5.05 s | 5.41 s |
+| `s3fs-exists` | 0.92 s | 0.79 s | 0.13 s | 0.18 s | 0.11 s to 0.33 s | 4.89 s | 5.28 s |
+| `arrow-listed` | 0.50 s | 0.43 s | 0.07 s | 0.06 s | 0.04 s to 0.09 s | 3.97 s | 4.26 s |
+| `zarr-chunks` | 1.42 s | 0.73 s | 0.69 s | 0.64 s | 0.39 s to 1.13 s | 2.51 s to 11.86 s | 2.61 s |
 
 | Asked of a program that knows | |
 |---|---|
@@ -196,10 +215,38 @@ know the rules are run once, and what sonde said that first time stays here, wha
 | … each request taking 30 ms, and `late-object` too | the same 20 | 2 of 13 | 4 of 7 |
 | 49.0 (its programs `t01`–`t20`) | 20 | 2 of 13 | 3 of 7 |
 | … each request taking 30 ms, and `late-object` too | the same 20 | 2 of 13 | 2 of 7 |
+| 50.0 (`u01`–`u20`, before the rules made from them) | 20 | 1 of 13 | 4 of 7 |
+| … `v01`–`v20`, after those | 20 | 4 of 13 | 5 of 7 |
+| … `x01`–`x20`, after those made from `v` too | 20 | 1 of 13 | 3 of 7 |
+| … jobs of open-source projects (`w01`–`w10`) | 10 | 2 of 6 | 2 of 4 |
 
-48.0 and 49.0 each set out to find half of them and leave three in four of the right ones alone. **Neither did.** Each set is
-asked for mistakes other than those before it, and sonde knows the kinds it has rules for: of what a stranger gets wrong it has
-found about a third up to 47.0, and less than one in six since. Silence is not a clean bill.
+48.0, 49.0 and 50.0 each set out to do better (50.0: a third found, three in four left alone). **None did.** Each set is asked
+for mistakes other than those before it, and sonde knows the kinds it has rules for: of what a stranger gets wrong it finds
+about one in six. Eleven rules made from the first two sets of 50.0 found nothing in the third. Silence is not a clean bill.
+**What finds the rest is [`sonde review`](#with-an-agent-sonde-review).**
+
+### With an agent: `sonde review`
+
+The same programs, their cases given to a model that saw nothing else: not the truth, not the set, not that some are right.
+*Found*: the mistake named, and its facts held by the recording (*evidence* or *proven*).
+
+| | sonde alone | with a strong model | with a small one |
+|---|---|---|---|
+| `u01`–`u20`: found | 1 of 13 | 10 of 13 | 6 of 13 |
+| … right, left alone | 4 of 7 | 7 of 7 | 7 of 7 |
+| `v01`–`v20`: found | 4 of 13 | 12 of 13 | 13 of 13 |
+| … right, left alone | 5 of 7 | 7 of 7 | 6 of 7 |
+| `x01`–`x20`: found | 1 of 13 | 10 of 13 | 8 of 13 |
+| … right, left alone | 3 of 7 | 7 of 7 | 7 of 7 |
+| `w01`–`w10`, open-source projects: found | 2 of 6 | 6 of 6 | 4 of 6 |
+| … right, left alone | 2 of 4 | 4 of 4 | 4 of 4 |
+| **All: found** | **8 of 45 (18%)** | **38 of 45 (84%)** | **31 of 45 (69%)** |
+| **… right, left alone** | **14 of 25 (56%)** | **25 of 25** | **24 of 25** |
+
+The aim for `review` with a strong model, three in four found and five in six left alone, is met on each set. Asked again, a model
+may answer otherwise: these are one answer each. The programs were written by one model and judged by another of the
+same maker, so take the figures as an upper bound, and yours as the measure. Four more were named rightly and stayed *unproven*, a
+fact of theirs not holding or their trial surviving (u01, u05, v14, x04); three were missed (u04, x03, x18), all of cost alone.
 
 ### 46.1's
 
@@ -286,6 +333,22 @@ every run shares.
 Mended since, so no measure of the next stranger's: the words on t02, t11 and t16; `new-file`'s on t20; an id all of digits.
 Not mended: t19, whose two reads and two writes are, request for request, what two writers would send. No rule was added
 for what was missed.
+
+### 50.0's
+
+Three sets of twenty written the same way, each by one who had those before in sight and did not know the rules, and ten jobs
+of dlt, Delta, Iceberg, Lance, Arrow, Zarr, DuckDB, Polars and smart_open. In full, against [what is true of each](../tools/accuracy/blind/truth.json);
+here is what sonde said with no agent.
+
+| | |
+|---|---|
+| Found | uploads waited for one by one (u14); a transfer that a killed run books twice (v05, `crash`); a tree walked folder by folder (v06); a file read 8 KB at a time (v13); a lease taken over blind (v14); a listing in pages of twenty (x07); blocks of an array two workers share (w01); one table scanned for each shop (w08) |
+| Mended since the first set | part files written over unread (u01, w07); a stream sent twice, the second time empty (u05); late files deleted unread (u07); a storage class a move leaves behind (u11); a log begun anew (u12); an upload aborted in use (u18) |
+| … since the second | metadata a copy lets go (v04); a folder by `hash()` (v08); a count ended at a gap (v15); two sources mirrored over each other (v16); a HEAD after each write (v18) |
+| Missed, and no rule made | what only the program's purpose tells: the newest by the wrong part of a name (v01), a day closed too soon (v10), an order by a time to the second (v20), exports moved up from the wrong end (x02), a verdict lost in a set of tags (x04), a label that is not so (x06), an upload continued with another file (x09), `Expires` taken for a deletion (x10), a lost card that still opens (x13), letters counted for bytes (x17) and more |
+| Right, and spoken of | small events, some of them empty (u09, u20); a probe's own rounds (u13); a listing begun at a random name (v02); HEADs that ask whether a picture changed (v17); tables its host takes away itself (x01); streaming ahead of the ear (x08); empty files, which it looks for (x12); small files for good (x16); a table format's own reads (w05); an old version read on purpose (w09, `crash`) |
+
+Mended since, so no measure of the next stranger's: the words on u13, v02, v17, x01 in part, and x12.
 
 ## What the figures say, and do not
 

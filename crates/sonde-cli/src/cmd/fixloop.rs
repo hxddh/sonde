@@ -36,6 +36,12 @@ pub(super) fn finding_lines(
             color,
         ));
     }
+    if let Some(needs) = &o.needs {
+        let line = format!("    not seen in this run: it needs {}", needs.en());
+        out.push(paint(&line, "2", color));
+    } else if o.seen.is_some() {
+        out.push(paint("    it happened in this run", "2", color));
+    }
     if let Some(saving) = saving.filter(|s| !s.is_empty()) {
         out.push(paint(&format!("    saving: {saving}"), "32", color));
     }

@@ -339,6 +339,7 @@
           "enum": [
             "survived",
             "leftovers",
+            "told",
             "degraded",
             "broke",
             "untested",
@@ -535,6 +536,10 @@
               "type": "integer",
               "description": "`denied` alone (48.0): of `tried`, those the program stopped at with an error, as it should."
             },
+            "told": {
+              "type": "integer",
+              "description": "`denied` alone (50.0): of `wrong`, those whose output said what failed, as no clean run's does. With all of them so the trial's `standing` is `told`, and `check` lets it pass. Absent at 0."
+            },
             "writes": {
               "type": "integer",
               "description": "Writes its clean run made: `tried` of them were tried (`denied`: kinds of request it sent)."
@@ -599,6 +604,10 @@
                   "read": {
                     "type": "boolean",
                     "description": "Present (true) when they are of a kind its clean run reads whole: data to it, not leftovers (48.0)."
+                  },
+                  "told": {
+                    "type": "boolean",
+                    "description": "`denied`: the program's output said what failed (50.0). Absent when it did not."
                   },
                   "claimed": {
                     "type": "string",
@@ -672,6 +681,7 @@
                 "enum": [
                   "survived",
                   "leftovers",
+                  "told",
                   "degraded",
                   "broke",
                   "untested",

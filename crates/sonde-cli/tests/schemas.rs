@@ -956,6 +956,7 @@ async fn every_json_output_is_as_its_schema_says() {
             sonde_analysis::data::Data {
                 tried: 8,
                 stopped: Some(5),
+                told: 1,
                 writes: 12,
                 objects: 7,
                 varying: 1,
@@ -972,6 +973,7 @@ async fn every_json_output_is_as_its_schema_says() {
                     endless: true,
                     exact: false,
                     read: true,
+                    told: true,
                     claimed: Some("receipts/p-1041.json".into()),
                     refused: Some("DeleteObjects".into()),
                     commits: 1,
@@ -1725,6 +1727,7 @@ async fn every_json_output_is_as_its_schema_says() {
             "premise",
             "arrival",
             "listing",
+            "lineage",
         ] {
             let args = ["show", ways, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
@@ -1962,9 +1965,45 @@ async fn every_json_output_is_as_its_schema_says() {
             );
             assert_eq!(why["taken"]["objects"], 12);
         }
-        for by in ["premise", "arrival", "listing"] {
+        for by in ["premise", "arrival", "listing", "lineage"] {
             let args = ["show", file, "--by", by, "-f", "json"];
             holds("show-by", &b.json(&args, 0).await);
+        }
+        // an agent's claims of it: one that holds, and one that does not (50.0)
+        {
+            let (read, write) = (published.records.len() - 2, published.records.len() - 1);
+            let (read, write) = (published.records[read].id, published.records[write].id);
+            let files: Vec<u64> = (published.records.iter())
+                .filter(|r| r.key.as_deref().is_some_and(|k| k.starts_with("in/")))
+                .map(|r| r.id)
+                .collect();
+            let answer = serde_json::json!({"claims": [
+                {"title": "it would lose another's write", "why": "no If-Match", "change": "send one",
+                 "requests": [read, write], "trial": "two-copies",
+                 "facts": [{"is": "same-object", "first": read, "then": write},
+                           {"is": "other-content", "first": read, "then": write},
+                           {"is": "unconditional", "write": write}]},
+                // (no ETag, and of one size: not known)
+                {"title": "it reads one content twice", "requests": [],
+                 "facts": [{"is": "same-content", "first": files[0], "then": files[1]}]},
+                {"title": "it reads it late", "requests": [write],
+                 "facts": [{"is": "after", "first": write, "then": read}]},
+            ]});
+            std::fs::write(b.path("answer.json"), answer.to_string()).unwrap();
+            let with = match cfg!(windows) {
+                true => "cmd /c type answer.json",
+                false => "cat answer.json",
+            };
+            let said = b
+                .json(&["review", file, "--with", with, "-f", "json"], 0)
+                .await;
+            holds("review", &said);
+            let of = &said["review"];
+            assert_eq!((&of["evidence"], &of["unproven"]), (&1.into(), &2.into()));
+            assert_eq!(of["claims"][0]["trial"], "two-copies");
+            let shown = b.json(&["show", file, "-f", "json"], 0).await;
+            holds("show", &shown);
+            assert_eq!(&shown["review"], of);
         }
         // a listing, the manifests it shows, and the files they name (47.0)
         let catalog = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -3276,6 +3315,7 @@ fn the_checker_finds_what_does_not_hold() {
 const CHECKED: &[&str] = &[
     "show",
     "show-by",
+    "review",
     "check",
     "check-init",
     "runs",

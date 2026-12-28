@@ -643,11 +643,21 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await app.waitFor("id:time-pane");
   await boardTo("id:publishing-chart", "data");
   await stops.at("03y-publish", { charts: true });
-  await boardTo("id:history-chart", "data");
+  await boardTo("id:over-chart", "data");
   await stops.at("03z-history", { charts: true });
   // what its answer rests on
   await boardTo("id:premises-chart", "data");
   await stops.at("03z1-premises", { charts: true });
+  // what an agent said of it, each claim held to the recording (a short window has no room for the line)
+  await app.press("id:run-pane-mode-operations");
+  await stops.settle();
+  if (app.shows("id:review-line")) {
+    await app.press("id:review-line");
+    await app.waitFor("id:claim-2", { timeout: 5000 });
+    await stops.at("03z8-review");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:claim-0", { state: "gone", timeout: 5000 });
+  }
   // a program that reads a listing, the manifests it shows, and the files they name: where its keys came from
   await openRow("catalog.py", "catalog.py");
   await app.press("id:run-pane-mode-time");
@@ -667,8 +677,8 @@ export async function walk(app: App, v: Variant, width: number, height: number, 
   await openRow("orders.py", "orders.py");
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:time-pane");
-  await boardTo("id:windows-chart", "data");
-  await stops.at("03z5-windows", { charts: true });
+  await boardTo("id:lineage-chart", "data");
+  await stops.at("03z5-lineage", { charts: true });
   await boardTo("id:came-chart", "data");
   await stops.at("03z6-came", { charts: true });
   await boardTo("id:taken-chart", "data");

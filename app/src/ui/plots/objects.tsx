@@ -1,13 +1,13 @@
 // What a run did to its objects over time: the order it published in, and what a few of them went through.
 
-import { computed, signal } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Bar, Plot, PlotAxis } from "nsh/base/plot";
 import { bytes, count, duration } from "../../format";
 import { t } from "../../i18n";
 import { say } from "../../phrases";
 import type { ObjectHistory, Origins, Publishing, Why } from "../../types";
-import { SimpleTable, textual } from "../kit";
+import { Heading, SimpleTable, TEXT, textual } from "../kit";
 import { type Picked, picksPlace } from "./picked";
 import { AXIS_LABEL, axisName, BARS, ChartTip, CROSS_BAND, GUTTER, layerTones, type LegendItem, MOTION, pressedRow, rowsHeight, TICK_ROOM, TimeAxis, tipValue } from "./system";
 
@@ -285,6 +285,19 @@ export function ObjectLives(props: { why: Why; picked: Picked | null; onPick: (p
           <TimeAxis domain={[0, most()]} />
         </Plot>
       </BaseButton>
+    </If>
+  );
+}
+
+/** Under who wrote over whom: a few of those objects, version by version. */
+export function LivesPart(props: { why: Why; picked: Picked | null; onPick: (p: Picked | null) => void }) {
+  return (
+    <If when={hasHistory(props.why)}>
+      <View testID="history-part" class="gap-2">
+        <Heading>{t("lives.title")}</Heading>
+        <Text class={TEXT.note}>{historySaid(props.why.history!)}</Text>
+        <ObjectLives why={props.why} picked={props.picked} onPick={props.onPick} />
+      </View>
     </If>
   );
 }

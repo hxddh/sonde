@@ -22,7 +22,7 @@ import { isFolded, setFolded } from "./sizes";
 import { Icon } from "./icon";
 import { diagnosesOf, findingMarks, headOf, runMs, StatusMark } from "./runview";
 import { observationText, say } from "../phrases";
-import { CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, PublishOrder, hasPublishing, publishingLegend, publishingSaid, KeyOrigins, hasOrigins, originsLegend, originsSaid, Arrivals, cameLegend, cameSaid, hasCame, hasPremises, hasTaken, hasWindows, PremisesList, premisesSaid, TakenUsed, takenLegend, takenRows, takenSaid, Windows, windowsLegend, windowsSaid, AfterFailures, aftermathLegend, aftermathSaid, hasAftermath, hasOver, overLegend, overSaid, WroteOver, ObjectLives, hasHistory, historyLegend, historySaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
+import { hasLineage, lineageLegend, lineageSaid, LineageRows, CallPaths, Expected, expectedRows, expectedSaid, familyOf, hasPaths, movedSteps, pathsSaid, pickedName, StepByStep, stateLegend, stepsSaid, WholeRun, wholeSaid, placeOf, BytesOverTime, Chains, Chart, REASON, began, sizesSaid, throughputSaid, chainsSaid, prefixSaid, timelineSaid, lanesSaid, bytesSaid, groupsSaid, latencySaid, heatLatencySaid, scatterSaid, sizeSaid, spentSaid, distSaid, failuresSaid, errorRateSaid, statusesSaid, costSaid, costTimeSaid, costTimeLegend, CostOverTime, heatSaid, flowsSaid, CostBy, Distribution, ErrorsOverTime, failureLegend, FirstByte, timed, Flows, focusOf, HALF, hasTail, Heat, Lanes, LatencyBand, type LegendItem, PrefixUse, requestsOf, RequestScatter, RunShape, shapeSentence, Sizes, Throughput, TimeSpent, ChartNote, LatencyHeat, PLOT, SHAPE, TICK_ROOM, faultMoments, latencyLegend, shapeLegend, ErrorRate, TrialOverClean, trialLegend, bytesLegend, sizesLegend, sliceAt, slotMs, heatLegend, trialSaid, KindsOverTime, kindRates, kindsLegend, kindsSaid, statusRows, hasTimeline, TimeSplit, splitRows, splitSaid, splitLegend, FixSavings, savingRows, savingSaid, Saturation, saturationOf, saturationSaid, saturationLegend, PrefixLatency, prefixLatencySaid, prefixLatencyLegend, failureBurst, type Picked, Layers, operationsSaid, layersSaid, hasLayers, CriticalPath, criticalLegend, criticalSaid, hasCritical, hasRetries, hasUsed, Resources, RetryChains, retriesLegend, retriesSaid, DataFlow, dataLegend, dataSaid, hasData, hasOrder, OrderRounds, orderLegend, orderSaid, PublishOrder, hasPublishing, publishingLegend, publishingSaid, KeyOrigins, hasOrigins, originsLegend, originsSaid, Arrivals, cameLegend, cameSaid, hasCame, hasPremises, hasTaken, hasWindows, PremisesList, premisesSaid, TakenUsed, takenLegend, takenRows, takenSaid, Windows, windowsLegend, windowsSaid, AfterFailures, aftermathLegend, aftermathSaid, hasAftermath, hasOver, overLegend, overSaid, WroteOver, LivesPart, hasHistory, historyLegend, historySaid, usedSaid, OperationKinds, tellingKinds, Growing, growing, growthSaid, growthLegend, atStoreSplit } from "./plots";
 
 /** How far the board scrolls before it is away from its top, and how near the top it is back (points). */
 const AWAY = 48;
@@ -585,23 +585,36 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       when: () => hasPremises(props.view.why),
       title: () => t("premises.title"),
       text: () => premisesSaid(props.view.why!.premises!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
-      how: () => t("premises.hint"),
+      how: () => [t("premises.hint"), hasWindows(props.view.why) ? t("windows.hint") : ""].filter(Boolean).join(" "),
       rows: () => ({ columns: ["kind", "times", "keys", "key", "looked", "acted", "at", "half_ms", "most_ms", "trial"], rows: props.view.why!.premises!.premises.map((x) => [x.kind, x.times, x.keys, x.key, x.looked ?? "", x.acted ?? "", x.at, x.windowMs?.[0] ?? "", x.windowMs?.[1] ?? "", x.trial ?? ""]) }),
-      body: () => <PremisesList why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+      legend: () => (hasWindows(props.view.why) ? windowsLegend(props.view.why!.premises!) : []),
+      // the list, then how long each of them had to hold, look by look
+      body: () => (
+        <View class="gap-3">
+          <PremisesList why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />
+          <If when={hasWindows(props.view.why)}>
+            <View testID="windows-part" class="gap-2">
+              <Heading>{t("windows.title")}</Heading>
+              <Text class={TEXT.note}>{windowsSaid(props.view.why!.premises!)}</Text>
+              <Windows why={props.view.why!} onRequest={props.onRequest} />
+            </View>
+          </If>
+        </View>
+      ),
     },
     {
-      // from each look at a key to what went by it: how long the thing it rests on had to hold
-      id: "windows",
+      // each output, what it was made of, and whether that still stood when it was written
+      id: "lineage",
       group: "data",
       wide: true,
-      testID: "windows-chart",
-      when: () => hasWindows(props.view.why),
-      title: () => t("windows.title"),
-      text: () => windowsSaid(props.view.why!.premises!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
-      how: () => t("windows.hint"),
-      legend: () => windowsLegend(props.view.why!.premises!),
-      rows: () => ({ columns: ["key", "kind", "from_ms", "to_ms", "broken", "held", "look", "act"], rows: props.view.why!.premises!.windows!.map((w) => [w.key, w.kind, w.fromMs, w.toMs, w.broken ? 1 : 0, w.held ? 1 : 0, w.look, w.act]) }),
-      body: () => <Windows why={props.view.why!} onRequest={props.onRequest} />,
+      testID: "lineage-chart",
+      when: () => hasLineage(props.view.why),
+      title: () => t("lineage.title"),
+      text: () => lineageSaid(props.view.why!.lineage!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => t("lineage.hint"),
+      legend: () => lineageLegend(props.view.why!.lineage!),
+      rows: () => ({ columns: ["output", "input", "version", "read_ms", "stale_ms", "wrote_ms", "to_ms", "fate"], rows: props.view.why!.lineage!.outputs.flatMap((o) => o.inputs.map((i) => [o.key, i.key, i.version, i.readMs, i.staleMs ?? "", o.wroteMs, o.toMs ?? "", o.fate])) }),
+      body: () => <LineageRows why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
     },
     {
       // what came to a folder it lists, and when each was asked for: those never are in red
@@ -660,32 +673,26 @@ export function TimePane(props: { /** an answer, a latency bucket, a prefix chos
       body: () => <PublishOrder why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
     },
     {
-      // a few objects: each version from its write to the next, and the reads that saw it
-      id: "history",
-      group: "data",
-      wide: true,
-      testID: "history-chart",
-      when: () => hasHistory(props.view.why),
-      title: () => t("lives.title"),
-      text: () => historySaid(props.view.why!.history!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
-      how: () => t("lives.hint"),
-      legend: () => historyLegend(props.view.why!.history!),
-      rows: () => ({ columns: ["key", "version", "from_ms", "to_ms", "reads", "bytes"], rows: props.view.why!.history!.objects.flatMap((o) => o.lives.map((l) => [o.key, l.n, l.fromMs ?? "", l.toMs ?? "", l.reads.length + (l.moreReads ?? 0), l.bytes ?? ""])) }),
-      body: () => <ObjectLives why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
-    },
-    {
       // the lines whose writes were replaced, and the lines whose writes took their place
       id: "over",
       group: "data",
       wide: true,
       testID: "over-chart",
-      when: () => hasOver(props.view.why),
+      when: () => hasOver(props.view.why) || hasHistory(props.view.why),
       title: () => t("over.title"),
-      text: () => overSaid(props.view.why!.over!) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
-      how: () => t("over.hint"),
-      legend: () => overLegend(props.view.why!.over!),
-      rows: () => ({ columns: ["first", "then", "on", "was", "writes", "at_once", "key"], rows: props.view.why!.over!.groups.map((g) => [g.first ?? "", g.then ?? "", g.on, g.was, g.writes, g.atOnce ?? 0, g.key]) }),
-      body: () => <WroteOver why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />,
+      text: () => (hasOver(props.view.why) ? overSaid(props.view.why!.over!) : historySaid(props.view.why!.history!)) + (stretch() ? ` · ${t("time.ofWhole")}` : ""),
+      how: () => [t("over.hint"), hasHistory(props.view.why) ? t("lives.hint") : ""].filter(Boolean).join(" "),
+      legend: () => (hasOver(props.view.why) ? overLegend(props.view.why!.over!) : historyLegend(props.view.why!.history!)),
+      rows: () => ({ columns: ["first", "then", "on", "was", "writes", "at_once", "key"], rows: (props.view.why!.over?.groups ?? []).map((g) => [g.first ?? "", g.then ?? "", g.on, g.was, g.writes, g.atOnce ?? 0, g.key]) }),
+      // by the lines that wrote, then a few of the objects, version by version
+      body: () => (
+        <View class="gap-3">
+          <If when={hasOver(props.view.why)}>
+            <WroteOver why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />
+          </If>
+          <LivesPart why={props.view.why!} picked={layer()} onPick={(x) => layer.set(x)} />
+        </View>
+      ),
     },
     // --- traffic: when, how many at once, how much
     {

@@ -280,11 +280,14 @@ pub(super) fn raced(ctx: &Ctx, _: &mut Claims, out: &mut Vec<Observation>) {
     for (at, mut puts) in wrote {
         puts.sort_by_key(|r| start_us(r));
         let looks = &missed[&at];
-        // each write's own look: the last that ended before it began
+        // each write's own look: the last that ended before it began, by a
+        // thread that is the writer's (one that only waits for the key is no
+        // second writer)
         let look = |put: &Record, not: Option<u64>| {
             looks
                 .iter()
                 .filter(|m| end_us(m) <= start_us(put) && Some(m.id) != not)
+                .filter(|m| !sonde_proxy::callers::apart(m, put))
                 .max_by_key(|m| end_us(m))
                 .copied()
         };

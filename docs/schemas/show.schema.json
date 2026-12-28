@@ -194,6 +194,10 @@
       "items": {
         "$ref": "#/$defs/diagnosis"
       }
+    },
+    "review": {
+      "$ref": "#/$defs/review",
+      "description": "The run's last review (`sonde review`, 50.0). Absent when it had none."
     }
   },
   "required": [
@@ -461,6 +465,25 @@
             "obs.passedover",
             "obs.movedfirst",
             "obs.neverread",
+            "obs.nameinuse",
+            "obs.staleround",
+            "obs.ownoutput",
+            "obs.misspelt",
+            "obs.deletedinuse",
+            "obs.tagslost",
+            "obs.renewed",
+            "obs.notstored",
+            "obs.partlost",
+            "obs.emptied",
+            "obs.sweptunread",
+            "obs.offsetlost",
+            "obs.abortedinuse",
+            "obs.classlost",
+            "obs.metaignored",
+            "obs.storedasked",
+            "obs.mirrored",
+            "obs.stoppedatgap",
+            "obs.elsewhere",
             "obs.unusednames",
             "obs.readagain",
             "obs.overlap",
@@ -536,6 +559,18 @@
         "nearThreshold": {
           "type": "boolean",
           "description": "Present (true) on a finding of the run's timing alone (`obs.serial`; `obs.pool` always, 38.0) near the threshold it is found at: it saves under twice it (200 ms), or under it and past half of it, found because the program's run before had it (the run header's `heldFindings`). A run of the same code may not have it: `sonde check` fails no run for it (`check.near`) (38.0)."
+        },
+        "seen": {
+          "type": "string",
+          "enum": [
+            "happened",
+            "could"
+          ],
+          "description": "Of a fault in what the program does (50.0): it `happened` in this run, or `could`, once what `needs` says does, which nothing in the run shows it did. Absent of what costs time or money: that it did."
+        },
+        "needs": {
+          "type": "string",
+          "description": "Of one that `could` (50.0): what has to happen for it. Display text."
         }
       },
       "required": [
@@ -895,6 +930,7 @@
           "enum": [
             "survived",
             "leftovers",
+            "told",
             "degraded",
             "broke",
             "untested",
@@ -1091,6 +1127,10 @@
               "type": "integer",
               "description": "`denied` alone (48.0): of `tried`, those the program stopped at with an error, as it should."
             },
+            "told": {
+              "type": "integer",
+              "description": "`denied` alone (50.0): of `wrong`, those whose output said what failed, as no clean run's does. With all of them so the trial's `standing` is `told`, and `check` lets it pass. Absent at 0."
+            },
             "writes": {
               "type": "integer",
               "description": "Writes its clean run made: `tried` of them were tried (`denied`: kinds of request it sent)."
@@ -1155,6 +1195,10 @@
                   "read": {
                     "type": "boolean",
                     "description": "Present (true) when they are of a kind its clean run reads whole: data to it, not leftovers (48.0)."
+                  },
+                  "told": {
+                    "type": "boolean",
+                    "description": "`denied`: the program's output said what failed (50.0). Absent when it did not."
                   },
                   "claimed": {
                     "type": "string",
@@ -1228,6 +1272,7 @@
                 "enum": [
                   "survived",
                   "leftovers",
+                  "told",
                   "degraded",
                   "broke",
                   "untested",
@@ -2276,6 +2321,18 @@
               "text": {
                 "type": "string",
                 "description": "Display text, not stable: what it is and what to change."
+              },
+              "seen": {
+                "type": "string",
+                "enum": [
+                  "happened",
+                  "could"
+                ],
+                "description": "Of a fault in what the program does (50.0): it `happened` in this run, or `could`, once what `needs` says does, which nothing in the run shows it did. Absent of what costs time or money: that it did."
+              },
+              "needs": {
+                "type": "string",
+                "description": "Of one that `could` (50.0): what has to happen for it. Display text."
               },
               "at": {
                 "type": [
@@ -3744,6 +3801,9 @@
         },
         "taken": {
           "$ref": "#/$defs/taken"
+        },
+        "lineage": {
+          "$ref": "#/$defs/lineage"
         }
       },
       "required": [
@@ -5506,6 +5566,249 @@
         "folders",
         "basis",
         "text"
+      ]
+    },
+    "lineage": {
+      "type": "object",
+      "description": "What each object it wrote was made of, and what became of it (50.0): which reads a write came of is taken from their order and their names. Absent when it wrote nothing of what it had read.",
+      "properties": {
+        "made": {
+          "type": "integer",
+          "description": "The objects it wrote of what it had read."
+        },
+        "stale": {
+          "type": "integer",
+          "description": "Of them, those one of whose inputs had been replaced by the time they were sent."
+        },
+        "lost": {
+          "type": "integer",
+          "description": "Of them, those written over before anything read them."
+        },
+        "toMs": {
+          "type": "number",
+          "description": "The run's end."
+        },
+        "outputs": {
+          "type": "array",
+          "description": "The wrong ones first, then the first; a few at most.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "`bucket/key`."
+              },
+              "place": {
+                "type": "string",
+                "description": "The line that wrote it. Absent when not known."
+              },
+              "request": {
+                "type": "integer",
+                "description": "The request that wrote it."
+              },
+              "wroteMs": {
+                "type": "number"
+              },
+              "toMs": {
+                "type": "number",
+                "description": "When it was gone. Absent where it stood to the end."
+              },
+              "fate": {
+                "enum": [
+                  "stands",
+                  "used",
+                  "lost"
+                ],
+                "description": "Gone once it had been read (`used`), or before anything had (`lost`)."
+              },
+              "inputs": {
+                "type": "array",
+                "description": "The stale ones first; a few at most.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "description": "`bucket/key`."
+                    },
+                    "version": {
+                      "type": "integer",
+                      "description": "Which of the run's writes of it was read, from 1; 0 for one there before the run."
+                    },
+                    "readMs": {
+                      "type": "number"
+                    },
+                    "staleMs": {
+                      "type": "number",
+                      "description": "When another took its place, before the output was sent. Absent when none did."
+                    },
+                    "request": {
+                      "type": "integer",
+                      "description": "The request that read it."
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "version",
+                    "readMs",
+                    "request"
+                  ]
+                }
+              },
+              "moreInputs": {
+                "type": "integer",
+                "description": "The inputs past them. Absent when none."
+              }
+            },
+            "required": [
+              "key",
+              "request",
+              "wroteMs",
+              "fate",
+              "inputs"
+            ]
+          }
+        },
+        "more": {
+          "type": "integer",
+          "description": "The outputs past them. Absent when none."
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "derived",
+            "modelled"
+          ],
+          "description": "What it rests on."
+        },
+        "text": {
+          "type": "string",
+          "description": "Display text, not stable."
+        }
+      },
+      "required": [
+        "made",
+        "stale",
+        "lost",
+        "toMs",
+        "outputs",
+        "basis",
+        "text"
+      ]
+    },
+    "review": {
+      "type": "object",
+      "description": "What an agent said of the run, each claim held to the recording (50.0).",
+      "properties": {
+        "by": {
+          "type": "string",
+          "description": "Who answered: the first word of the command given with `--with`. Absent for an `--answer`."
+        },
+        "at": {
+          "type": "string",
+          "description": "When, RFC 3339."
+        },
+        "proven": {
+          "type": "integer"
+        },
+        "evidence": {
+          "type": "integer"
+        },
+        "unproven": {
+          "type": "integer"
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "standing": {
+                "enum": [
+                  "proven",
+                  "evidence",
+                  "unproven"
+                ],
+                "description": "`proven`: a trial broke the data it speaks of, or the recording shows a write lost. `evidence`: every fact it rests on holds in the recording. `unproven`: neither; `check` never fails for one, nor for the others."
+              },
+              "title": {
+                "type": "string",
+                "description": "Display text, not stable: the agent's words, as `why` and `change` are."
+              },
+              "why": {
+                "type": "string"
+              },
+              "change": {
+                "type": "string"
+              },
+              "requests": {
+                "type": "array",
+                "description": "The requests it is about, of those in the run.",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "places": {
+                "type": "array",
+                "description": "The lines that sent them.",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "facts": {
+                "type": "array",
+                "description": "What it rests on, each held to the recording.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "is": {
+                      "type": "string",
+                      "description": "The fact's name, as the agent wrote it."
+                    },
+                    "holds": {
+                      "type": "boolean"
+                    },
+                    "text": {
+                      "type": "string",
+                      "description": "Display text, not stable."
+                    },
+                    "untold": {
+                      "type": "boolean",
+                      "description": "Present (true) where the recording does not hold what would tell, so it counts neither for the claim nor against it."
+                    }
+                  },
+                  "required": [
+                    "is",
+                    "holds",
+                    "text"
+                  ]
+                }
+              },
+              "because": {
+                "type": "string",
+                "description": "Display text, not stable: why it stands as it does, where the facts do not say. Absent otherwise."
+              },
+              "trial": {
+                "type": "string",
+                "description": "The trial that would settle it, not run yet. Absent when none would, or it was."
+              }
+            },
+            "required": [
+              "standing",
+              "title",
+              "requests",
+              "places",
+              "facts"
+            ]
+          }
+        }
+      },
+      "required": [
+        "at",
+        "proven",
+        "evidence",
+        "unproven",
+        "claims"
       ]
     }
   }

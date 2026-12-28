@@ -530,7 +530,9 @@ fn the_pages_of_one_listing_are_not_the_prefix_listed_again() {
 }
 
 fn put(id: u64, at_ms: i64, key: &str) -> Record {
-    rec(id, at_ms, "PutObject", Some(key), 200, 20.0)
+    let mut r = rec(id, at_ms, "PutObject", Some(key), 200, 20.0);
+    r.request_bytes = Some(100).into();
+    r
 }
 
 /// 28.0 told requests one after another of polls, and its fix was a pool of

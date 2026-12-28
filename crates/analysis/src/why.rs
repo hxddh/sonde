@@ -1097,6 +1097,9 @@ pub struct Why {
     /// sure of (49.0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub premises: Option<crate::premises::Premises>,
+    /// What each of its outputs was made of (50.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<crate::lineage::Lineage>,
     /// The names its listings gave, and those it asked for (49.0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken: Option<crate::taken::Taken>,
@@ -1181,6 +1184,7 @@ pub(crate) fn why(
     let taken = crate::taken::taken(records, &batches);
     let folders = crate::came::came(records, &batches);
     let premises = crate::premises::premises(records, &batches, &folders, start);
+    let lineage = crate::lineage::lineage(records, &batches, start);
     drop(batches);
     let came = crate::came::told(records, folders, start);
     let retries = crate::retried::retried(records, &kinds, &kind_at, prices, wall_ms);
@@ -1203,6 +1207,7 @@ pub(crate) fn why(
         over: crate::over::over(records),
         came,
         premises,
+        lineage,
         taken,
         went,
         at_store,

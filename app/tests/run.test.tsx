@@ -1055,11 +1055,13 @@ test("the operations are where they were left, sorted as they were, once another
   await app.scroll("id:operations", 3000);
   await app.waitUntil(() => shown().length > 5 && shown()[0] !== sorted, { timeout: 10000 });
   const took = () => app.texts().filter((x) => /^[\d.]+\sms$/.test(x))[0];
-  const [left, ms] = [shown()[0], took()];
+  // (the rows on screen, whichever order the table drew them in as it was scrolled)
+  const rows = () => shown().sort().join();
+  const [left, ms] = [rows(), took()];
   await app.press("id:run-pane-mode-time");
   await app.waitFor("id:operations", { state: "gone" });
   await app.press("id:run-pane-mode-operations");
-  await app.waitUntil(() => shown()[0] === left && took() === ms, { timeout: 10000 });
+  await app.waitUntil(() => rows() === left && took() === ms, { timeout: 10000 });
 }, 120000);
 
 test("a count of thousands is grouped in the sidebar, in English and Chinese (1,500 requests)", async () => {

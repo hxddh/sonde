@@ -1121,7 +1121,7 @@ for name, code in fixes:
     SENT = []
     scope = {
         "boto3": boto3, "s3": client("s3"), "b": "demo", "k": "k", "key": "k", "p": "p/", "prefix": "p/",
-        "name": "n", "out": "out", "done": "done", "body": b"x", "keys": ["a", "b"], "prefixes": ["p/", "q/"], "batch": [{"a": 1}], "batch_id": "1",
+        "name": "n", "out": "out", "done": "done", "body": b"x", "stream": __import__("io").BytesIO(b"x"), "keys": ["a", "b"], "prefixes": ["p/", "q/"], "batch": [{"a": 1}], "batch_id": "1",
         "bodies": {"a": b"x", "b": b"y"}, "chunks": [b"1", b"2", b"3"], "upload_id": "u", "files": [("f", tmp.name)],
         "rounds": [["a", "b"], ["a", "b"]], "written": [{"a": tmp.name, "b": tmp.name}] if "transfer" in name else [{"a": b"x"}, {"a": b"y"}],
         "paths": {"a": tmp.name, "b": tmp.name}, "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9, "deadline": 5, "uri": "s3://demo/t",
@@ -1278,7 +1278,7 @@ fn boto3_reads_kept_are_read_once_and_again_after_the_programs_own_write() {
 /// `boto3_fixes`): the requests each sends, how many at once, and what the
 /// store holds after.
 const PY_ASYNC: &str = r#"
-import ast, asyncio, inspect, json, os, sys, tempfile, types
+import ast, asyncio, datetime, inspect, json, os, sys, tempfile, types
 class Body:
     def __init__(self, data): self.data = data
     async def read(self): return self.data
@@ -1310,8 +1310,15 @@ class S3:
         await self.asked("PUT", Key)
         self.writing.discard(Key)
         self.objects[Key] = Body
+        return {"ETag": '"e"'}
     async def copy_object(self, CopySource, Bucket, Key, **_): await self.asked("COPY", Key)
     async def delete_object(self, Bucket, Key, IfMatch=None): await self.asked("DELETE", Key)
+    async def get_object_tagging(self, Bucket, Key):
+        await self.asked("TAGS", Key)
+        return {"TagSet": [{"Key": "client", "Value": "K1"}]}
+    async def put_object_tagging(self, Bucket, Key, Tagging):
+        await self.asked("TAG", Key)
+        assert {t["Key"] for t in Tagging["TagSet"]} == {"client", "kind"}, Tagging
     async def delete_objects(self, Bucket, Delete):
         await self.asked("DELETES", None)
         return {}
@@ -1326,7 +1333,7 @@ class S3:
         class Pages:
             async def paginate(self, Bucket, Prefix):
                 await s3.asked("LIST", Prefix)
-                yield {"Contents": [{"Key": Prefix + "a", "Size": 9, "LastModified": 0, "ETag": '"e"'}]}
+                yield {"Contents": [{"Key": Prefix + "a", "Size": 9, "LastModified": datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), "ETag": '"e"'}]}
         return Pages()
     async def __aenter__(self): return self
     async def __aexit__(self, *_): pass
@@ -1352,7 +1359,7 @@ async def run(name, code):
     keys = [f"k{i}" for i in range(20)]
     scope = {
         "s3": s3, "b": "demo", "k": "k", "key": "to", "p": "p/", "prefix": "p/", "keys": keys, "prefixes": keys,
-        "out": "out", "done": "done", "body": b"x", "batch": [{"a": 1}], "batch_id": "1", "bodies": {k: b"x" for k in keys}, "rounds": [keys, keys, keys],
+        "out": "out", "done": "done", "body": b"x", "stream": __import__("io").BytesIO(b"x"), "batch": [{"a": 1}], "batch_id": "1", "bodies": {k: b"x" for k in keys}, "rounds": [keys, keys, keys],
         "written": [{k: str(i).encode() for k in keys} for i in range(3)], "chunks": [str(n).encode() for n in range(12)],
         "upload_id": "u", "files": [("f", tmp.name)], "path": tmp.name, "changed": lambda read: read, "start": 0, "end": 9,
         "deadline": 5, "work": work,

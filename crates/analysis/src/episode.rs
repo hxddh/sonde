@@ -288,7 +288,7 @@ pub enum Outcome {
 /// One operation: requests that belong together. Its title is its phrases
 /// ([`Episode::title_text`], and [`Episode::title`] the English of them),
 /// made when they are asked for: a run may have a million operations,
-/// most of them one request, and each is held in 104 bytes ([`Ids`] and
+/// most of them one request, and each is held in 88 bytes ([`Ids`] and
 /// [`Said::Request`] hold one request's in place).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Episode {
@@ -1789,6 +1789,15 @@ pub struct Observation {
     /// What kind of finding it is, as its identity begins (`obs.headget`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kind: String,
+    /// Of a fault: `happened` in this run, or `could` once `needs` does
+    /// ([`crate::program::seen_of`], 50.0). None of what costs time or money.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Phrase>,
+    /// Such a fault as a picture: its objects, and what was done to them.
+    #[serde(default, rename = "picture", skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<crate::evidence::Evidence>,
     /// What the requests it would save cost, in the run's currency.
     #[serde(default, skip_serializing_if = "is_zero_ms")]
     pub saves_cost: f64,
@@ -2503,7 +2512,7 @@ mod tests {
 
     #[test]
     fn an_operation_of_one_request_is_small_and_titled_as_ever() {
-        assert_eq!(std::mem::size_of::<Episode>(), 104);
+        assert_eq!(std::mem::size_of::<Episode>(), 88);
         let r = Record {
             id: 4,
             kind: "PutObject".into(),

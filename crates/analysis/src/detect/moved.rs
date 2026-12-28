@@ -42,6 +42,21 @@ pub(super) fn written(ctx: &Ctx, claims: &mut Claims, out: &mut Vec<Observation>
             Was::Same(id) => same.push((r, *id)),
         }
     }
+    // (of a program that makes something of most of what it reads there, the
+    // few that came out as they were are not copies)
+    if !ctx.any && copies.len() >= COPIES {
+        let from: HashSet<(&str, &str)> = copies
+            .iter()
+            .map(|(_, r)| (place(r).0, folder_of(place(r).1)))
+            .collect();
+        let all = (records.iter())
+            .filter(|r| r.kind == "GetObject" && !r.is_error() && header(r, "range").is_none())
+            .filter(|r| from.contains(&(place(r).0, folder_of(place(r).1))))
+            .count();
+        if copies.len() * 2 < all {
+            copies.clear();
+        }
+    }
     if copies.len() >= ctx.at(COPIES, 1) {
         // one object read for two copies of it is one read saved
         let reads: BTreeSet<u64> = copies.iter().map(|(_, read)| read.id).collect();

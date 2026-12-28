@@ -30,6 +30,7 @@ import { fileName, removeRun, rename, RenameDialog, runName, shareRun } from "..
 import { rememberedSize } from "../ui/sizes";
 import { linesOf, OperationDetail, OperationsTable, OutputTable, RecordingNote, RunHeader, RunList } from "../ui/runparts";
 import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, operationsText, placeOf, runMeta, sharedFolder, storeFixOf } from "../ui/runview";
+import { ReviewLine } from "../ui/review";
 import { episodeTitle } from "../phrases";
 import { heldByCheck, programOf, ranCommand } from "../ui/runview";
 import { HistoryPane, scenarioLabel } from "../ui/history";
@@ -651,7 +652,10 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
         {strip(v)}
         {findings(v)}
         <If when={box().h >= BREAK.short}>
-          <RestsOn why={v().why} onPress={() => showSignal("premises")} />
+          <View class="flex-row flex-wrap gap-2">
+            <RestsOn why={v().why} onPress={() => showSignal("premises")} />
+            <ReviewLine review={v().review} />
+          </View>
         </If>
         {operations(v)}
       </View>

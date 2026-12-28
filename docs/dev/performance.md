@@ -49,9 +49,9 @@ slower past what its runs vary by. The run's file: 130 KiB and 133 KiB.
 
 ## Large runs
 
-**A million requests take about 350 MiB of memory** to read and analyse, in 9 s; `show --since` of two, about 500 MiB
-(it reads one run at a time). Memory grows with the requests: about 350 bytes each (a record's 112 bytes and what
-it shares, its operation's 104, and the analysis's room), so 8 GB holds about twenty million. An imported access log
+**A million requests take about 340 MiB of memory** to read and analyse, in 9 s; `show --since` of two, about 500 MiB
+(it reads one run at a time). Memory grows with the requests: about 350 bytes each (a record's 96 bytes and what
+it shares, its operation's 88, and the analysis's room), so 8 GB holds about twenty million. An imported access log
 took about 700 bytes a request until 39.0 (a million lines peaked at 677 MiB): each record kept its requester in a
 part of its own; it is held with the user agent now, shared, and 300 thousand lines read in 145 MiB.
 
@@ -74,6 +74,9 @@ moves with a shared runner: it is said in the job's summary and fails only past 
 47.0 also finds where a million requests' keys came from and what data came late, in 373–381 MiB (388–400 before the blocks read at once were bounded; 374 for 46.2 in CI); the Time pane of
 them 317.
 
+50.0: 339 MiB, where 49.0 took 391 on the same machine: a name (a key, a bucket) is a pointer of one word, not two, in
+each record and each operation.
+
 46.2 also finds what puts data at risk, the order of publishing and the history of objects, in 377–393 MiB: requests in
 flight are counted with half the memory.
 
@@ -88,7 +91,7 @@ and are worked out once the run held again for its savings is let go.
 
 | Budget | Measured | Peak memory, held at | Time, held at |
 | --- | --- | --- | --- |
-| a million read and analysed (`show`) | 333–368 MiB, 8.4–9.1 s | 400 MiB | 45 s |
+| a million read and analysed (`show`) | 333–339 MiB, 8.4–9.1 s | 375 MiB | 45 s |
 | two runs of a million compared | 490–548 MiB, 20–21 s | 560 MiB | 120 s |
 | an outage of 300 thousand | 217–234 MiB, 3.6–3.8 s | 275 MiB | 30 s |
 | small multipart uploads, 300 thousand | 195–199 MiB, 1.9–2.0 s | 270 MiB | 30 s |

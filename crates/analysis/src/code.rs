@@ -249,6 +249,18 @@ static WALKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 /// and a file of one endless line is not read whole.
 const MOST: u64 = 8 << 20;
 
+/// The source file `file` of a run that ran in `dir`, whole: the same files
+/// [`line`] reads, and no other. None past [`MOST`].
+pub fn text(dir: Option<&Path>, file: &str) -> Option<String> {
+    let found = find(dir?, file).ok().filter(|f| f.inside)?;
+    let ext = found.path.extension().and_then(|e| e.to_str());
+    if !ext.is_some_and(reads) || found.path.metadata().ok()?.len() > MOST {
+        return None;
+    }
+    let text = std::fs::read(&found.path).ok()?;
+    Some(String::from_utf8_lossy(&text).into_owned())
+}
+
 /// Line `line` of the source file `file` of a run that ran in `dir`,
 /// trimmed and cut to 200 characters. None unless the file is program
 /// source inside that folder ([`find`]): a run from elsewhere names its

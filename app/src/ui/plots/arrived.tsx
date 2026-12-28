@@ -14,7 +14,7 @@ import { type Picked, picksPlace } from "./picked";
 import { AXIS_LABEL, axisName, BARS, ChartTip, CROSS_BAND, GUTTER, LABEL, layerTones, type LegendItem, MOTION, pressedRow, rowsHeight, thinRowsHeight, TICK_ROOM, TimeAxis, tipValue } from "./system";
 
 const layers = (n: number) => Array.from({ length: n }, (_, k) => k);
-const fileOf = (key: string) => key.slice(key.lastIndexOf("/", key.length - 2) + 1);
+export const fileOf = (key: string) => key.slice(key.lastIndexOf("/", key.length - 2) + 1);
 
 type RowsProps<R> = {
   testID: string;
@@ -30,7 +30,7 @@ type RowsProps<R> = {
   axis: () => JSX.Element;
 };
 /** Rows of pieces laid end to end, and which of them the pointer is on. */
-function Rows<R>(props: RowsProps<R> & { onHover: (i: number | null) => void }) {
+export function Rows<R>(props: RowsProps<R> & { onHover: (i: number | null) => void }) {
   const hovered = signal<number | null>(null);
   const deepest = () => Math.max(0, ...props.laid.map((x) => x.length));
   const tip = () => {

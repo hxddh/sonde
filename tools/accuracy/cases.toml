@@ -265,7 +265,7 @@ trial = { crash = "survived", two-copies = "survived" }
 # ---- under faults
 
 [errors-swallowed]
-trial = { slowdown = "broke", error = "broke", denied = "broke" }
+trial = { slowdown = "broke", error = "broke", denied = "told" }
 also = ["node", "go", "java"]
 
 [errors-left-to-the-sdk]
@@ -478,7 +478,8 @@ rests = []
 finds = ["obs.unusednames", "~obs.small"]
 
 [a-file-looked-for-by-its-name]
-finds = ["~obs.small"]
+# (S3 had it when it answered the write: asked for all the same)
+finds = ["obs.storedasked", "~obs.small"]
 
 [a-file-read-on-to-its-end-for-each-row]
 finds = ["obs.readagain"]
@@ -504,3 +505,125 @@ trial = { other-writer = "broke" }
 [a-file-read-in-pieces-of-one-version]
 finds = []
 rests = []
+
+# ---- by what a run did to its data (50.0)
+
+[numbers-told-by-a-count]
+finds = ["obs.nameinuse"]
+
+[numbers-told-by-the-highest]
+finds = []
+
+[a-merge-that-waits-for-the-last-evenings-parts]
+finds = ["obs.staleround"]
+
+[a-merge-that-waits-for-its-own-evenings-parts]
+finds = []
+
+[previews-stored-among-the-pictures]
+finds = ["obs.ownoutput", "~obs.rewritten", "~obs.copied"]
+
+[previews-stored-in-a-folder-of-their-own]
+finds = ["~obs.rewritten"]
+
+[keys-of-events-used-as-they-come]
+finds = ["obs.misspelt"]
+
+[keys-of-events-decoded]
+finds = []
+
+[the-set-before-deleted-at-once]
+finds = ["obs.deletedinuse", "~obs.deletes"]
+
+[the-set-before-deleted-once-out-of-use]
+finds = ["~obs.deletes"]
+
+[a-tag-set-that-takes-the-others-away]
+finds = ["obs.tagslost"]
+
+[a-tag-added-to-those-there]
+finds = []
+
+[the-newest-by-a-time-a-copy-renews]
+finds = ["obs.renewed"]
+
+[the-newest-by-its-version]
+finds = []
+
+[a-second-batch-taken-for-stored]
+finds = ["obs.notstored"]
+
+[a-second-batch-put-with-the-first]
+finds = []
+
+[every-batch-under-the-name-of-the-one-before]
+finds = ["obs.partlost"]
+
+[every-batch-under-a-name-of-its-own]
+finds = []
+
+[a-stream-sent-twice]
+finds = ["obs.emptied"]
+
+[a-stream-sent-twice-from-its-start]
+finds = []
+
+[an-inbox-swept-by-a-new-look]
+finds = ["obs.sweptunread"]
+
+[an-inbox-swept-of-what-was-read]
+finds = []
+
+[a-log-begun-anew-read-from-the-old-end]
+finds = ["obs.offsetlost"]
+
+[a-log-begun-anew-read-from-its-start]
+finds = []
+
+[half-sent-uploads-cleared-whoever-sends-them]
+finds = ["obs.abortedinuse"]
+
+[half-sent-uploads-cleared-once-old]
+finds = []
+
+[a-move-that-leaves-the-class-behind]
+finds = ["obs.classlost", "~obs.coldsmall", "~obs.coldsmall.gone"]
+
+[a-move-that-takes-the-class-along]
+finds = ["~obs.coldsmall", "~obs.coldsmall.gone"]
+
+[a-copy-with-metadata-let-go]
+finds = ["obs.metaignored"]
+
+[a-copy-with-metadata-of-its-own]
+finds = []
+
+[every-write-waited-for]
+finds = ["obs.storedasked", "~obs.serial"]
+
+[every-write-taken-at-its-answer]
+finds = ["~obs.serial"]
+
+[two-sources-mirrored-over-each-other]
+finds = ["obs.mirrored"]
+
+[two-sources-mirrored-together]
+finds = []
+
+[counted-up-to-the-first-one-missing]
+finds = ["obs.stoppedatgap", "~obs.small", "~obs.serial"]
+
+[counted-by-what-is-there]
+finds = ["~obs.small", "~obs.serial"]
+
+[names-looked-for-in-another-folder]
+finds = ["obs.elsewhere", "~obs.small", "~obs.serial"]
+
+[names-looked-for-where-they-were-put]
+finds = ["~obs.small", "~obs.serial"]
+
+[a-page-of-one-begun-anywhere]
+finds = ["~obs.serial"]
+
+[a-page-of-one-after-another]
+finds = ["obs.pages", "~obs.serial"]

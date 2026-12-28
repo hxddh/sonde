@@ -206,6 +206,9 @@ fn of_keys(records: &[Record]) -> Vec<Rest<'_>> {
                 (_, true) => Kind::StillMissing,
                 (_, false) => Kind::Alone,
             };
+            if watched(l, r, of()) {
+                continue;
+            }
             let broken = of().any(|x| {
                 x.id != r.id
                     && writes_object(x)
@@ -242,6 +245,29 @@ fn of_keys(records: &[Record]) -> Vec<Rest<'_>> {
         }
     }
     out
+}
+
+/// Whether the look `l` was a thread's that only watches the object, not that
+/// of the writer of `r`: it began in another function, and looked at it
+/// twice with no write between.
+fn watched<'a>(l: &Record, r: &Record, of: impl Iterator<Item = &'a Record>) -> bool {
+    use sonde_proxy::callers::{apart, thread_of};
+    if !apart(l, r) {
+        return false;
+    }
+    let thread = thread_of(l);
+    let mut again = false;
+    for x in of {
+        if !looks(x) {
+            again = false;
+        } else if thread_of(x) == thread {
+            if again {
+                return true;
+            }
+            again = true;
+        }
+    }
+    false
 }
 
 fn place_listed(r: &Record) -> (&str, &str) {

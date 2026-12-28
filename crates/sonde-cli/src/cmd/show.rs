@@ -84,6 +84,7 @@ pub(super) enum By {
     Premise,
     Arrival,
     Listing,
+    Lineage,
 }
 
 fn by_arg(text: &str) -> Result<By, String> {
@@ -102,6 +103,7 @@ fn by_arg(text: &str) -> Result<By, String> {
         "premise" => return Ok(By::Premise),
         "arrival" => return Ok(By::Arrival),
         "listing" => return Ok(By::Listing),
+        "lineage" => return Ok(By::Lineage),
         _ => {}
     }
     Dimension::parse(text)
@@ -124,6 +126,7 @@ fn by_arg(text: &str) -> Result<By, String> {
                 "premise",
                 "arrival",
                 "listing",
+                "lineage",
             ]);
             format!("{text:?} is not one of {}", all.join(", "))
         })
@@ -413,6 +416,7 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
     };
     let trials: Vec<_> = trials.iter().map(|t| t.verdict()).collect();
     let missing = since_missing(s, &file, &run.header, since.as_ref());
+    let review = sonde_analysis::review::load(&file);
     match a.format {
         // the answer: the summary, the findings each cut to what to change
         // and where; every operation (--all), the failed ones (--errors), the
@@ -588,6 +592,9 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 w.field("sinceMissing", why)?;
             }
             field(&mut w, "trials", json!(trials))?;
+            if let Some(r) = &review {
+                field(&mut w, "review", super::review::json(r))?;
+            }
             if a.all || a.errors {
                 w.array(
                     "operations",
@@ -696,6 +703,12 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                     }
                 }
             }
+            if let Some(r) = &review {
+                println!();
+                for l in super::review::lines(r, color) {
+                    println!("{l}");
+                }
+            }
             // what closes the loop, as `-f json`'s `verify` says it
             // (the tour's own run has no code of the reader's to change:
             // `verify` says it again, the text no step)
@@ -765,7 +778,9 @@ pub fn summary_on_stderr(s: &Arc<Sonde>, file: &Path) -> anyhow::Result<i32> {
 /// `check` holds warnings), its saving as phrases (`savingText` says
 /// it), the per-kind table `summary` repeats (`waiting.byKind` is the one),
 /// a kind's latencies added up.
-const LEFT_OUT: [&str; 6] = ["phrases", "impact", "level", "saving", "kinds", "sumMs"];
+const LEFT_OUT: [&str; 7] = [
+    "picture", "phrases", "impact", "level", "saving", "kinds", "sumMs",
+];
 
 /// What the app's charts read of a run, as figures (its lines over time are
 /// the app's and the shared page's): failures by kind and the requests sent
@@ -940,6 +955,13 @@ fn diagnosis_json(
                 "kind": o.kind,
                 "text": o.text,
             });
+            // (a fault: seen in this run, or what has to happen for it)
+            if let Some(seen) = o.seen {
+                x["seen"] = seen.into();
+            }
+            if let Some(needs) = &o.needs {
+                x["needs"] = needs.en().into();
+            }
             // (null when the run names no place: --no-callers, a log)
             let at = callers_json(o, cwd);
             x["at"] = if at.is_empty() {
@@ -976,6 +998,9 @@ fn finding_json(o: &sonde_analysis::episode::Observation, cwd: Option<&Path>) ->
     let mut v = serde_json::to_value(o).unwrap_or_default();
     if let Some(m) = v.as_object_mut() {
         m.insert("operationsTotal".into(), o.episodes.len().into());
+        if let Some(needs) = &o.needs {
+            m.insert("needs".into(), needs.en().into());
+        }
         let callers = callers_json(o, cwd);
         if !callers.is_empty() {
             m.insert("callers".into(), callers.into());

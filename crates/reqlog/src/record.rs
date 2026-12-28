@@ -10,7 +10,7 @@ use crate::{Lists, Millis, Name, Size};
 /// times; kept once each, a record's headers are a third of the size. It
 /// reads as a `str` everywhere, and is written to a file as one.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Text(std::sync::Arc<str>);
+pub struct Text(arcstr::ArcStr);
 
 /// How many texts a thread remembers to share (the newest at each place).
 const SHARED: usize = 2048;
@@ -18,7 +18,7 @@ const SHARED: usize = 2048;
 const SHARED_LEN: usize = 512;
 
 thread_local! {
-    static RECENT: std::cell::RefCell<Vec<Option<std::sync::Arc<str>>>> =
+    static RECENT: std::cell::RefCell<Vec<Option<arcstr::ArcStr>>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -43,7 +43,7 @@ impl Text {
                 match &recent[at] {
                     Some(t) if **t == *s => Text(t.clone()),
                     _ => {
-                        let t: std::sync::Arc<str> = s.into();
+                        let t: arcstr::ArcStr = s.into();
                         recent[at] = Some(t.clone());
                         Text(t)
                     }
@@ -114,7 +114,7 @@ impl From<&String> for Text {
 
 impl From<Text> for String {
     fn from(t: Text) -> Self {
-        t.0.as_ref().to_owned()
+        t.0.as_str().to_owned()
     }
 }
 
@@ -1131,7 +1131,7 @@ mod tests {
 
     #[test]
     fn a_record_is_small_and_written_flat() {
-        assert_eq!(std::mem::size_of::<Record>(), 112);
+        assert_eq!(std::mem::size_of::<Record>(), 96);
         let r = Record {
             id: 3,
             kind: "GetObject".into(),

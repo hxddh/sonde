@@ -55,4 +55,15 @@ say success
 grep -q "^PATCH repos/o/r/issues/5 state=closed" "$tmp/said" || fail "not closed when green"
 say cancelled
 [ ! -s "$tmp/said" ] || fail "a run given up is told"
+# only jobs no machine took: no red of the code's
+cat > "$tmp/jobs" <<'J'
+{"jobs":[
+ {"name":"unit (macos-26)","html_url":"https://x/m","conclusion":"cancelled","runner_name":"","steps":[]},
+ {"name":"decisive","html_url":"https://x/d","conclusion":"failure","runner_name":"r","steps":[]}]}
+J
+say failure
+grep -q "^POST repos/o/r/issues/5/comments body=GitHub gave no machine" "$tmp/said" || fail "an open issue is not told of a night with no machine"
+echo '[]' > "$tmp/issues"
+say failure
+[ ! -s "$tmp/said" ] || fail "an issue for want of a machine"
 echo "nightly-word: ok"

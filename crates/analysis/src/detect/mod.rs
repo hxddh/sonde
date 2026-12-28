@@ -29,11 +29,14 @@ use sonde_proxy::part::{Format, part_of};
 
 mod checksum;
 mod connections;
+mod consequence;
 mod deletes;
 mod headget;
 mod hot;
 mod kept;
 mod listed;
+mod lost;
+mod missed;
 mod moved;
 mod outcome;
 mod passed;
@@ -63,7 +66,8 @@ pub(crate) type Detect = fn(&Ctx, &mut Claims, &mut Vec<Observation>);
 /// - `hot` leaves out the HEADs `headget` pairs with a GET (found first,
 ///   by [`Ctx::headget`], whatever the place of `headget` here);
 /// - `rangeagain` claims the reads it counts, which `nearranges` leaves out;
-/// - `piecemeal` claims the writes `rmw` says nothing of but by two writers;
+/// - `piecemeal` claims the writes `rmw` says nothing of but by two writers,
+///   and `staleround` those it says nothing of;
 /// - `deletes` leaves out the deletes of `rename` ([`Ctx::renamed`]).
 pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("commits", table::commits),
@@ -85,6 +89,7 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("markers", rename::markers),
     ("deletes", deletes::deletes),
     ("piecemeal", kept::piecemeal),
+    ("staleround", consequence::stale_round),
     ("rmw", rmw::rmw),
     ("deletedfirst", wrong::deleted_first),
     ("earlymarker", wrong::early_marker),
@@ -98,6 +103,24 @@ pub(crate) const DETECTORS: &[(&str, Detect)] = &[
     ("passedover", passed::passed_over),
     ("movedfirst", passed::moved_first),
     ("neverread", outcome::never_read),
+    ("nameinuse", consequence::name_in_use),
+    ("ownoutput", consequence::own_output),
+    ("misspelt", consequence::misspelt),
+    ("deletedinuse", consequence::deleted_in_use),
+    ("tagslost", consequence::tags_lost),
+    ("renewed", consequence::renewed),
+    ("notstored", consequence::not_stored),
+    ("partlost", lost::part_lost),
+    ("emptied", lost::emptied),
+    ("sweptunread", lost::swept_unread),
+    ("offsetlost", lost::offset_lost),
+    ("abortedinuse", lost::aborted_in_use),
+    ("classlost", lost::class_lost),
+    ("metaignored", missed::meta_ignored),
+    ("storedasked", missed::stored_asked),
+    ("mirrored", missed::mirrored),
+    ("stoppedatgap", missed::stopped_at_gap),
+    ("elsewhere", missed::elsewhere),
     ("overlap", said::overlap),
     ("laterlook", said::later_look),
     ("deletednewer", said::deleted_newer),
@@ -141,6 +164,9 @@ pub(crate) struct Claims {
     /// The writes of objects rewritten a piece at a time: by one writer,
     /// what is wrong with them is that.
     pub pieces: HashSet<u64>,
+    /// The writes of a round that came after its objects were read for the
+    /// round before (`staleround`): what was read is not written back.
+    pub stale: HashSet<u64>,
 }
 
 /// A run as its detectors read it: its records and operations, each record
@@ -442,6 +468,9 @@ pub(crate) fn said(level: &'static str, t: Phrase, episodes: Vec<usize>) -> Obse
         sdk: None,
         identity: String::new(),
         kind: String::new(),
+        seen: None,
+        needs: None,
+        evidence: None,
         saves_cost: 0.0,
         expected: None,
         simulated: None,

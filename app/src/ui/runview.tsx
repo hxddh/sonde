@@ -9,7 +9,7 @@ import { DataTable, type DataTableRef, type DataTableSort, TextView, type TextVi
 import { change, clock, count, date, duration, factor, middle, percent, shortKeys, transfer } from "../format";
 import { lang, t } from "../i18n";
 import { episodeNotes, episodeTitle, observationSaving, observationText, observationWhy, said as saidArg, say } from "../phrases";
-import { Chart, stragglersOf, timed, Waterfall } from "./plots";
+import { Chart, EvidencePicture, evidenceLegend, Legend, stragglersOf, timed, Waterfall } from "./plots";
 import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signals";
 import type { Operations } from "../operations";
 import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, ModelRange, Observation, RecordSummary, RunChange, RunView, SinceLast } from "../types";
@@ -512,6 +512,9 @@ export const callerAsk = (place: string, requester: boolean) => t(requester ? "r
 /** The fix's SDK: the program's own, as its requests' user agent named it (the finding's, else the run's). */
 const ownSdk = (o: Observation | undefined, v: Pick<RunView, "sdk">) => sdkOfAgent(o?.sdk ?? v.sdk ?? undefined);
 
+/** Whether a fault happened in this run, or what it needs to. None of what costs time or money. */
+export const seenSaid = (o: Observation): string | null => (o.seen === "happened" ? t("seen.happened") : o.needs ? t("seen.could", { needs: say([o.needs], "") }) : null);
+
 /** A diagnosis in the inspector: what was found and what it saves, why, the lines of code that sent it, and the
  * fix for the program's own SDK (the others behind a small menu), its acts at the end — Apply, where the app can
  * (the demo's job), the one primary. */
@@ -538,6 +541,18 @@ export function FixDetail(props: { view: RunView; diagnosis: Diagnosis; state?: 
         </If>
         <Strong class="min-w-0 flex-1">{observationText(o())}</Strong>
       </View>
+      {/* a fault: seen in this run, or what has to happen for it */}
+      <If when={seenSaid(o())}>{(s) => <Text testID="fix-seen" class={TEXT.note}>{s()}</Text>}</If>
+      {/* ... and drawn: its objects, and what was done to them */}
+      <If when={o().picture}>
+        {(e) => (
+          <View testID="fix-evidence" class="gap-1">
+            <Text class={TEXT.note}>{t("evidence.title")}</Text>
+            <EvidencePicture evidence={e()} />
+            <Legend items={evidenceLegend(e())} />
+          </View>
+        )}
+      </If>
       <If when={saving()}>
         {(v) => (
           <View class="flex-row items-center gap-1">
