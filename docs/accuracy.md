@@ -12,7 +12,7 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 51.0.0, 267 programs.
+sonde 51.1.0, 267 programs.
 
 | | |
 |---|---|
@@ -264,6 +264,25 @@ other five hold it, which this table does not count). What both said each time o
 again for each file it has already booked. The small model never saw y20 (numbers past 2^53 through a float), and named for y15 and
 y17 a trial that cannot show them. What it said untruly: of y08 and y18 (twice), how the test is
 set up taken for the program; of y14, a second at a border that does no harm.
+
+**And without sonde?** (51.1) The same two models, given the code of `y01`–`y20` alone, twice each, with the case's questions:
+
+| | code alone, strong · small | with `sonde review`, strong · small |
+|---|---|---|
+| Found | 26 of 26 · 26 of 26 | 38 of 39 · 33 of 39 |
+| A claim of a right one that is not so | 0 of 14 · 3 of 14 | 0 of 21 · 4 of 21 |
+
+On programs of one file, whose data is made in the code, the agent finds what is wrong by reading: sonde does not make it see more, and
+the small model found less with the case than without. The code put before the requests in it did not help (31 of 39, against 34 as
+it is, asked anew), so it stays as it is. What the recording adds is what reading cannot give:
+
+- **What was really sent.** Asked how many requests the code makes, the strong model came within a tenth for 15 of these 20 and for 10 of
+  17 jobs of open-source libraries; where a library decides, it was out by up to three times (DuckDB, Polars), and it named the
+  line that sends the most for 17 of 20.
+- **Whether it is so**, and after the change whether it is gone: 12 of 12 mended programs were said to be, and 12 of 12 left as they were were
+  said to be still wrong.
+
+Programs of many files, or whose data comes from elsewhere, are not measured.
 
 The programs were written by one model and judged by another of the
 same maker, so take the figures as an upper bound, and yours as the measure.

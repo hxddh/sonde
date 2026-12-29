@@ -9,7 +9,7 @@
 // other lights up. A run also shows as a timeline, replays on another endpoint, is held
 // against the run before on its History (did the change work?), and opens in a window of its own.
 
-import { batch, cleanup, computed, effect, type JSX, keymap, platform, resource, Scroll, signal, untracked, View, type ViewRef } from "nsh";
+import { batch, cleanup, computed, effect, type JSX, keymap, platform, resource, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { ResizablePanel, ResizablePanelGroup, type DataTableRef } from "nsh/base";
 import { isAvailable, type MenuItem, Window } from "nsh/desktop";
 import { count, duration } from "../format";
@@ -23,7 +23,7 @@ import type { Diagnosis, FixEdit, LogLine, Observation, RunInfo, RunView, Status
 import { FixEditDialog } from "../ui/fixedit";
 import { ReplayDialog } from "../ui/compare";
 import { iconSvg } from "../ui/icon";
-import { Await, BREAK, Button, Empty, IconButton, More, Notice, PanelHeader, popupMenu, Recoverable, Segmented, RunSkeleton, SidePanel, SIZES, SPLIT_HANDLE, SPLIT_GAP, PANE, windowFace, glideLayout } from "../ui/kit";
+import { Await, BREAK, Button, Empty, IconButton, More, Notice, PanelHeader, popupMenu, Recoverable, Segmented, RunSkeleton, SidePanel, SIZES, SPLIT_HANDLE, SPLIT_GAP, PANE, TEXT, windowFace, glideLayout } from "../ui/kit";
 import { Toaster } from "../ui/toast";
 import { paletteOpen } from "../ui/palette";
 import { fileName, removeRun, rename, RenameDialog, runName, shareRun } from "../ui/manage";
@@ -659,6 +659,10 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
             <RestsOn why={v().why} onPress={() => showSignal("premises")} />
             <ReviewLine review={v().review} open={reviewOpen} />
             <If when={!live() && !v().trial}>
+              {/* no finding is no word on what the data means: who can tell, beside it */}
+              <If when={!v().review && v().operationsTotal > 0 && !diagnosesOf(v()).length}>
+                <Text class={TEXT.note} testID="unjudged">{t("review.unjudged")}</Text>
+              </If>
               <AskAgent path={props.path} again={!!v().review} onKept={() => reviewOpen.set(true)} />
             </If>
           </View>

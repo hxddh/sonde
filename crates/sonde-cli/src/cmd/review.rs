@@ -94,7 +94,8 @@ pub async fn run(s: &Arc<Sonde>, a: &ReviewArgs) -> anyhow::Result<i32> {
                 d.display()
             )));
         }
-        Some(d) => Some(d.clone()),
+        // (a run may name no folder relative to where sonde stands; the user may)
+        Some(d) => Some(std::path::absolute(d)?),
         None => (run.header.cwd.clone().map(PathBuf::from)).filter(|_| here && !a.redact),
     };
     let dir = dir.as_deref();
@@ -194,7 +195,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ReviewArgs) -> anyhow::Result<i32> {
         judged.since = Some(after::follow(
             &e.name,
             &e.review,
-            &e.records,
+            Some(&e.run),
             &run,
             dir,
             &all,
@@ -243,7 +244,7 @@ pub async fn run(s: &Arc<Sonde>, a: &ReviewArgs) -> anyhow::Result<i32> {
 struct Earlier {
     name: String,
     review: Review,
-    records: Vec<reqlog::Record>,
+    run: RunFile,
 }
 
 fn earlier(s: &Arc<Sonde>, f: &PathBuf, now: &Path) -> anyhow::Result<Earlier> {
@@ -264,7 +265,7 @@ fn earlier(s: &Arc<Sonde>, f: &PathBuf, now: &Path) -> anyhow::Result<Earlier> {
     Ok(Earlier {
         name: name.unwrap_or_default(),
         review,
-        records: super::runs::read(&file, Keep::Analysis)?.records,
+        run: super::runs::read(&file, Keep::Analysis)?,
     })
 }
 
@@ -403,6 +404,9 @@ fn since_lines(s: &Since, color: bool) -> Vec<String> {
         "1",
         color,
     )];
+    if let Some(m) = &s.measured {
+        out.push(paint(&format!("  {}", m.line()), "2", color));
+    }
     let detail = |t: String| format!("             {}", paint(&t, "2", color));
     for c in &s.claims {
         let tone = match c.now {

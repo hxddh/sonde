@@ -246,13 +246,11 @@ pub(crate) fn ask(id: u32, command: &str, say: impl Fn(JsonValue)) -> Result<Jso
     }
     if let Some(e) = &made.earlier {
         let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned());
-        let records = RunFile::read(&e.path, Keep::Analysis)
-            .map(|r| r.records)
-            .unwrap_or_default();
+        let was = RunFile::read(&e.path, Keep::Analysis).ok();
         judged.since = Some(after::follow(
             &name.unwrap_or_default(),
             &e.review,
-            &records,
+            was.as_ref(),
             &made.run,
             dir,
             &trials,

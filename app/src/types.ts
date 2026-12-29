@@ -1560,6 +1560,9 @@ export interface Evidence {
   more?: number;
 }
 
+/** A run in figures, beside a later one's: `bytes` sent and received. */
+type ReviewFigures = { requests: number; bytes: number; ms: number };
+
 /** What an agent said of the run (`sonde review`), each claim held to the recording. */
 export interface Review {
   by?: string;
@@ -1570,7 +1573,7 @@ export interface Review {
   /** It was asked once more: facts did not hold, or its answer was not to be read. */
   again?: boolean;
   /** What became of the claims of an earlier run's review. */
-  since?: { run: string; gone: number; still: number; unknown: number; claims: { now: "gone" | "still" | "unknown"; /** what tells it; none: nothing did */ by?: "trial" | "recording" | "agent"; title: string; standing: "proven" | "evidence"; because?: Phrase[]; why?: string; facts?: Review["claims"][number]["facts"]; requests: number[]; places: string[]; before?: Evidence; after?: Evidence }[] };
+  since?: { run: string; gone: number; still: number; unknown: number; /** both runs whole; none: the earlier one could not be read */ measured?: { before: ReviewFigures; now: ReviewFigures }; claims: { now: "gone" | "still" | "unknown"; /** what tells it; none: nothing did */ by?: "trial" | "recording" | "agent"; title: string; standing: "proven" | "evidence"; because?: Phrase[]; why?: string; facts?: Review["claims"][number]["facts"]; requests: number[]; places: string[]; before?: Evidence; after?: Evidence }[] };
   claims: { standing: "proven" | "evidence" | "unproven"; /** a fact of it is itself the harm */ shown?: boolean; title: string; why?: string; change?: string; requests: number[]; places: string[]; facts: { is: string; holds: boolean; /** the recording does not say */ untold?: boolean; text: Phrase }[]; picture?: Evidence; because?: Phrase[]; trial?: string }[];
 }
 

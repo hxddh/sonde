@@ -567,7 +567,12 @@ test("a program over its runs: history, a baseline, and the flows of its request
   await app.waitUntil(() => !app.shows("id:hold-dialog"));
   // a third run at least (the tests before ran curl too): its trends, the runs of a stretch of days, and what it is
   // compared with a choice
+  // (it has begun first: until then the run before stands there, ended, and its History would be opened, to be left as
+  // the new one opens. The nightly's Windows, 2026-12-28)
+  const { api } = await import("../src/native");
+  const before = api.runs.list().length;
   await app.press("id:run-again");
+  await app.waitUntil(() => api.runs.list().length > before, { timeout: slow(10000) });
   await app.waitUntil(() => !app.shows("id:run-0 >> label:Live") && app.shows("id:run-again") && app.enabled("id:run-pane-mode-runs"), { timeout: 30000 });
   await app.press("id:run-pane-mode-runs");
   await app.waitFor("id:trend-requests", { timeout: slow(10000) });
@@ -1744,6 +1749,8 @@ test("an agent is asked about a run: the case is read first, its claims are held
     await app.waitUntil(() => pressable(app, "id:review-ask"), { timeout: slow(15000) });
   };
   await ran();
+  // no finding is no word on what the data means: said beside who can tell
+  expect(app.shows("id:unjudged")).toBe(true);
   // a command that is not there, said in the dialog, which stays
   await answered("sonde-no-such-agent -p");
   await app.waitFor("id:review-failed", { timeout: slow(10000) });
@@ -1757,6 +1764,7 @@ test("an agent is asked about a run: the case is read first, its claims are held
   expect(app.shows("id:evidence")).toBe(true);
   await app.keyboard.press("escape");
   await app.waitFor("text:/^Review by .*: 0 proven, 1 with evidence, 1 unproven$/");
+  expect(app.shows("id:unjudged")).toBe(false);
   // the program run again: the claim that stood is asked about of the later run, its requests then and now
   await app.press("id:run-again");
   await app.waitFor("text:/^Review by /", { state: "gone", timeout: slow(15000) });
@@ -1769,6 +1777,8 @@ test("an agent is asked about a run: the case is read first, its claims are held
   await app.press("id:review-send");
   await app.waitFor("id:followed-0", { timeout: slow(15000) });
   expect(app.shows("id:followed-0 >> text:Still there")).toBe(true);
+  // the whole of both runs, measured
+  expect(app.shows("text:/^The whole run, then and now: 3 → 3 requests, /")).toBe(true);
   expect(app.shows("id:picture-before")).toBe(true);
   expect(app.shows("id:picture-after")).toBe(true);
 }, 120000);

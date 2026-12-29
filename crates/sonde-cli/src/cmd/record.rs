@@ -638,15 +638,33 @@ pub(super) enum Says {
     Head,
 }
 
+/// Said of a run nothing was found in.
+const NOTHING: &str = "no finding: its requests were checked, not whether its data is right";
+
+/// Whether nothing was found in a run (what a trial did not survive is said
+/// under its faults), and it is one to have judged: a program's own requests,
+/// ended, and judged by nobody yet.
+fn unjudged(a: &Analysis, header: &RunHeader, path: &Path) -> bool {
+    a.diagnoses.is_empty()
+        && !(a.observations.iter()).any(|o| o.kind == sonde_analysis::trial::TRIAL)
+        && a.limit.as_ref().is_none_or(|l| l.kind != "failed")
+        && a.summary.requests > 0
+        && a.unreachable.is_none()
+        && a.injected.is_empty()
+        && header.command.is_some()
+        && !header.incomplete
+        && sonde_analysis::review::load(path).is_none()
+}
+
 /// What a run amounts to, in one fixed shape for `run`, `show` and
 /// the tour: the head line (requests, operations, the SDK, the store, the
-/// time, the waiting and the cost), where its time went, the findings first
-/// (each with its saving, its line of code and its fix), what acting on them
-/// would leave, one table of the kinds of request, and the change since the
+/// time, the waiting and the cost), the findings (each with its saving, its
+/// line of code and its fix), what acting on them would leave, where its time
+/// went, one table of the kinds of request, and the change since the
 /// program's run before (or the run asked for: `since`'s `true`). `all` adds
 /// the signals over the run and their tables. A run again (`Says::Changes`
-/// with a run before to compare) says the head line, where its time went and
-/// the change alone; `Says::Head` the head line alone.
+/// with a run before to compare) says the head line, the change and where its
+/// time went alone; `Says::Head` the head line alone.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn print_summary_of(
     a: &Analysis,
@@ -761,7 +779,10 @@ pub(super) fn print_summary_of(
     if says == Says::Head {
         return;
     }
-    // what limits it, first: the one thing most of its time went to (a run
+    // where its time went, said once what was found is: a run is read for what
+    // to change (51.1; its first finding was at its tenth line)
+    let mut spent: Vec<String> = Vec::new();
+    // what limits it: the one thing most of its time went to (a run
     // timed to the second says why it cannot tell on its time line, below);
     // every request failed, why in its place (a store never reached is
     // said above)
@@ -780,7 +801,7 @@ pub(super) fn print_summary_of(
                 }
                 _ => String::new(),
             };
-            say(format!("  {}{caveat}", paint(&l.text, "1", color)));
+            spent.push(format!("  {}{caveat}", paint(&l.text, "1", color)));
         }
     }
     // a run again, against the program's run before: what changed
@@ -789,27 +810,27 @@ pub(super) fn print_summary_of(
         .flatten()
         .filter(|(s, _)| super::fixloop::comparable(s));
     if let (None, Some(line)) = (changes, p.cost.line()) {
-        say(format!("  {line}"));
+        spent.push(format!("  {line}"));
     }
     // where its time went: the program's own, the round trips, the bytes
     if let Some(t) = time {
-        say(format!("  {}", t.text));
+        spent.push(format!("  {}", t.text));
     }
     // what the program did itself, and the run at a store's distance
     if says == Says::Plan || all {
         for line in why_lines(a, color) {
-            say(format!("  {line}"));
+            spent.push(format!("  {line}"));
         }
     } else if let Some(w) = &a.why.whole {
         // (after a run, its bar and what is in it: the rest is `show`'s)
         let lines = super::whole::lines(w, color);
         for line in lines.into_iter().skip(1) {
-            say(format!("  {line}"));
+            spent.push(format!("  {line}"));
         }
     }
     if says == Says::Plan {
         for line in notable_lines(a) {
-            say(format!("  {line}"));
+            spent.push(format!("  {line}"));
         }
     }
     // a trial's faults are sonde's doing: said before the figures they are in
@@ -826,12 +847,13 @@ pub(super) fn print_summary_of(
     }
     if header.whole_seconds {
         // where in its second a request began is not known
-        say("  its times are to the second (an imported log): a second's requests are spread over it in the log's order, and how many were in flight at once, and so the waiting, is not known".into());
+        spent.push("  its times are to the second (an imported log): a second's requests are spread over it in the log's order, and how many were in flight at once, and so the waiting, is not known".into());
     }
     if let Some((since, asked)) = changes {
         for line in super::fixloop::since_lines(since, asked, Some(a), color) {
             say(line);
         }
+        spent.into_iter().for_each(&say);
         say_refused(s, color, &say);
         // (the plan is the run's diagnoses: none, no plan to point at)
         let plan = if a.diagnoses.is_empty() {
@@ -861,6 +883,18 @@ pub(super) fn print_summary_of(
             say(paint(&format!("  {line}"), "2", color));
         }
     }
+    // no finding is no word on what the data means: said, and who can tell
+    if unjudged(a, header, path) {
+        let run = sonde_analysis::program::shell_join(&[path.to_string_lossy().into_owned()]);
+        say(paint(
+            &format!(
+                "  {NOTHING}. An agent can judge that: `sonde review {run} --with \"claude -p\"`"
+            ),
+            "2",
+            color,
+        ));
+    }
+    spent.into_iter().for_each(&say);
     // what it takes for granted: no mistake, and no finding
     if let Some(x) = (a.why.premises.as_ref()).filter(|x| !x.premises.is_empty()) {
         const SAID: usize = 3;

@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use reqlog::Record;
-use reqlog::secrets::masked;
+use reqlog::secrets::{masked, masked_too, values};
 use serde::{Deserialize, Serialize};
 
 use crate::episode::{header, query, response_header};
@@ -249,6 +249,10 @@ pub struct About {
     /// Values masked as secrets.
     pub masked: usize,
     pub redacted: bool,
+    /// Those of the command and the code: what the program prints of them is
+    /// masked too.
+    #[serde(skip)]
+    known: Vec<String>,
 }
 
 impl About {
@@ -363,6 +367,7 @@ pub fn case(
     say(&mut out, "The run");
     if let Some(c) = &run.header.command {
         let _ = writeln!(out, "$ {}", about.mask(&reqlog::redact::redact_text(c)));
+        about.known = values(c);
     }
     let _ = writeln!(
         out,
@@ -380,7 +385,7 @@ pub fn case(
 
 impl About {
     fn mask(&mut self, text: &str) -> String {
-        let (out, n) = masked(text);
+        let (out, n) = masked_too(text, &self.known);
         self.masked += n;
         out
     }
@@ -615,16 +620,29 @@ fn files(records: &[Record]) -> Vec<(String, BTreeSet<u32>)> {
     all.into_iter().map(|(f, (_, l))| (f, l)).collect()
 }
 
+/// A file as the case shows it, and as a fact that quotes it is held to it:
+/// what it names a secret once is masked wherever it says it again.
+fn shown_code(text: &str) -> (String, usize) {
+    masked_too(text, &values(text))
+}
+
 fn code(out: &mut String, run: &RunFile, dir: Option<&Path>, say: Say, about: &mut About) {
     let mut left = CODE;
     let mut head = false;
     for (file, lines) in files(&run.records) {
-        let Some(text) = crate::code::text(dir, &file).filter(|_| left >= 2_000) else {
+        let text = crate::code::text(dir, &file);
+        // (what one hides that the case has no room for may be printed too)
+        about
+            .known
+            .extend(text.as_deref().map(values).unwrap_or_default());
+        let Some(text) = text.filter(|_| left >= 2_000) else {
             about.missing.push(file);
             continue;
         };
-        // (whole, not a line at a time: a private key is many lines)
-        let text = about.mask(&text);
+        // (whole, not a line at a time: a private key is many lines; and as a
+        // fact that quotes it is held to it: by itself)
+        let (text, n) = shown_code(&text);
+        about.masked += n;
         let all: Vec<&str> = text.lines().collect();
         let whole = text.len() <= FILE.min(left);
         let mut part = String::new();
@@ -1315,7 +1333,7 @@ impl<'a> Told<'a> {
                 let bare = |s: &str| s.split_whitespace().collect::<String>();
                 let from = (n as usize).saturating_sub(4);
                 // (as the case showed it: its secrets masked)
-                let text = masked(&text).0;
+                let text = shown_code(&text).0;
                 let near: Vec<&str> = text.lines().skip(from).take(7).collect();
                 let near = bare(&near.join("\n"));
                 let quoted = bare(said);
@@ -1458,6 +1476,9 @@ fn one(told: &Told, trials: &[Trial], c: Claim) -> Judged {
         .map(|i| &told.records[*i])
         .collect();
     let places = places(of.iter().copied());
+    // (a request that failed in the run itself: what a trial that passed says
+    // of another failure is no word against it)
+    let failed_here = facts.iter().any(|f| f.holds && f.is == "failed");
     // a trial is no word of the agent's: what it says stands over the facts
     let mut trial = None;
     let named = c
@@ -1477,7 +1498,7 @@ fn one(told: &Told, trials: &[Trial], c: Claim) -> Judged {
                         because.push(said("review.because.broke", &args));
                     }
                     // (what is seen in the run itself needs no fault)
-                    Verdict::Survived | Verdict::Leftovers if !seen(&facts) => {
+                    Verdict::Survived | Verdict::Leftovers if !seen(&facts) && !failed_here => {
                         because.push(said("review.because.survived", &args));
                         standing = Standing::Unproven;
                     }
@@ -1792,7 +1813,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("a.py"),
-            "DSN = \"postgres://admin:s3cr3tpw@db/prod\"\nK = \"\"\"-----BEGIN PRIVATE KEY-----\nMIIEow\n-----END PRIVATE KEY-----\"\"\"\nput()\n",
+            "DSN = \"postgres://admin:s3cr3tpw@db/prod\"\nK = \"\"\"-----BEGIN PRIVATE KEY-----\nMIIEow\n-----END PRIVATE KEY-----\"\"\"\nput()\nlogin(password=\"correct horse battery\")\nprint(\"correct horse battery\")\n",
         )
         .unwrap();
         let mut put = asked(1, "PutObject", "k", "");
@@ -1802,11 +1823,14 @@ mod tests {
         let mut r = run(vec![put, other]);
         r.logs.push(crate::run::LogChunk {
             time: sonde_fmt::clock::now(),
-            text: format!("{} password: hunter2\ndone\n", "x".repeat(390)),
+            text: format!(
+                "{} password: hunter2\nas correct horse battery: done\n",
+                "x".repeat(390)
+            ),
         });
         let a = crate::view::Analysis::of(&r, &Default::default());
         let c = case(&r, &a, &[], Some(dir.path()));
-        for secret in ["s3cr3tpw", "MIIEow", "hunter2"] {
+        for secret in ["s3cr3tpw", "MIIEow", "hunter2", "correct horse"] {
             assert!(!c.text.contains(secret), "{}", c.text);
         }
         assert!(c.text.contains("   5  put()"), "{}", c.text);
@@ -1814,7 +1838,8 @@ mod tests {
             (&c.about.code[..], &c.about.missing[..]),
             (&["a.py".to_string()][..], &["b.py".to_string()][..])
         );
-        assert_eq!((c.about.masked, c.about.output, c.about.shown), (3, 2, 2));
+        assert_eq!((c.about.masked, c.about.output, c.about.shown), (6, 2, 2));
+        assert!(c.text.contains(": done"), "{}", c.text);
         assert_eq!(c.about.bytes, c.text.len());
         assert!(c.text.contains("could not be read: b.py"), "{}", c.text);
         let bare = case(&r, &a, &[], None).about;
@@ -1902,6 +1927,37 @@ mod tests {
     }
 
     #[test]
+    fn a_trial_passed_is_no_word_against_a_request_that_failed_in_the_run() {
+        let trial: Trial = serde_json::from_value(serde_json::json!({
+            "scenario": "crash", "about": "", "standing": "survived", "exit": 0,
+            "cleanExit": 0, "faults": 1, "retried": 0, "droppedReads": 0,
+            "droppedWrites": 0, "attempts": 1, "requests": 2, "cleanRequests": 2,
+            "leftUploads": 0, "wroteTwice": 0
+        }))
+        .unwrap();
+        let mut refused = asked(1, "PutObject", "k", "");
+        refused.status = Some(412);
+        let r = run(vec![refused, asked(2, "PutObject", "k", "")]);
+        let of = |fact: &str| {
+            let answer = format!(
+                r#"{{"claims":[{{"title":"t","requests":[1],"facts":[{fact}],"trial":"crash"}}]}}"#
+            );
+            let claims = claims(&answer).unwrap().claims;
+            judge(&r, None, std::slice::from_ref(&trial), claims, None)
+                .claims
+                .remove(0)
+                .standing
+        };
+        // seen here, whatever another failure does
+        assert_eq!(of(r#"{"is":"failed","request":1}"#), Standing::Evidence);
+        // what only might happen, and did not under its trial
+        assert_eq!(
+            of(r#"{"is":"unconditional","write":2}"#),
+            Standing::Unproven
+        );
+    }
+
+    #[test]
     fn a_claim_is_followed_to_a_later_run() {
         use after::{By, Now};
         let lost = |last: Option<u64>| {
@@ -1923,7 +1979,7 @@ mod tests {
             let words = claims(&format!(r#"{{"claims":[],"before":[{words}]}}"#))
                 .unwrap()
                 .before;
-            let s = after::follow("old.sonde", &was, &old.records, r, None, &[], &words);
+            let s = after::follow("old.sonde", &was, Some(&old), r, None, &[], &words);
             s.claims.into_iter().next().unwrap()
         };
         let same = to(&lost(None), "");
@@ -1939,6 +1995,17 @@ mod tests {
             "{mended:?}"
         );
         assert!(mended.before.is_some());
+        let s = after::follow(
+            "old.sonde",
+            &was,
+            Some(&old),
+            &lost(Some(3)),
+            None,
+            &[],
+            &[],
+        );
+        let m = s.measured.unwrap();
+        assert_eq!((m.before.requests, m.now.requests), (3, 4));
         // a run that wrote nothing tells nothing, whatever is said of it
         let none = run(vec![asked(1, "GetObject", "other", "\"1\"")]);
         assert_eq!(to(&none, "").now, Now::Unknown);

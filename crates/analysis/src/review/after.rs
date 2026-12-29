@@ -44,7 +44,54 @@ pub struct Since {
     pub gone: usize,
     pub still: usize,
     pub unknown: usize,
+    /// Both runs whole, as measured. None: a review of before 51.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<Measured>,
     pub claims: Vec<Followed>,
+}
+
+/// The earlier run and the later one, in figures: whatever changed between.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Measured {
+    pub before: Figures,
+    pub now: Figures,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Figures {
+    pub requests: u64,
+    /// Sent and received.
+    pub bytes: u64,
+    /// As the run's summary says its time.
+    pub ms: f64,
+}
+
+impl Figures {
+    fn of(run: &RunFile) -> Figures {
+        let s = crate::summary::summarize_run(&run.records, &run.header);
+        Figures {
+            requests: s.requests,
+            bytes: s.bytes_up + s.bytes_down,
+            ms: (s.wall_ms() * 10.0).round() / 10.0,
+        }
+    }
+}
+
+impl Measured {
+    pub fn line(&self) -> String {
+        let (a, b) = (self.before, self.now);
+        format!(
+            "the whole run, then and now: {} → {} requests, {} → {}, {} → {}",
+            sonde_fmt::count(a.requests),
+            sonde_fmt::count(b.requests),
+            sonde_fmt::bytes(a.bytes),
+            sonde_fmt::bytes(b.bytes),
+            sonde_fmt::duration(a.ms),
+            sonde_fmt::duration(b.ms),
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -200,16 +247,21 @@ fn shape_of(r: &Record) -> (String, String) {
 }
 
 /// The claims of `before`, the review of the run `earlier`, held to `run`.
-/// `words`: what an agent said of them.
+/// `was`: that run, where it can be read; `words`: what an agent said of them.
 pub fn follow(
     name: &str,
     before: &Review,
-    earlier: &[Record],
+    was: Option<&RunFile>,
     run: &RunFile,
     dir: Option<&Path>,
     trials: &[Trial],
     words: &[Word],
 ) -> Since {
+    let measured = was.map(|was| Measured {
+        before: Figures::of(was),
+        now: Figures::of(run),
+    });
+    let earlier = was.map_or(&[][..], |was| &was.records);
     let told = Told::new(run, dir);
     let start = run.records.iter().map(start_us).min().unwrap_or(0);
     let batches: Vec<_> = told.gone.iter().map(|(i, k)| (*i, k.clone())).collect();
@@ -243,6 +295,7 @@ pub fn follow(
         gone: n(Now::Gone),
         still: n(Now::Still),
         unknown: n(Now::Unknown),
+        measured,
         claims,
     }
 }

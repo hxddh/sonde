@@ -3,6 +3,7 @@
 
 import { type Signal, signal, Text, View } from "nsh";
 import { t } from "../i18n";
+import { bytes, count, duration } from "../format";
 import { say } from "../phrases";
 import type { Review } from "../types";
 import { Badge, Button, Card, Heading, ICON, Modal, ModalBody, PanelHeader, TEXT, TONE } from "./kit";
@@ -54,6 +55,13 @@ function ReviewClaims(props: { review: Review }) {
             <Heading>{t("review.sinceRun", { run: s().run })}</Heading>
             <If when={headSaid(props.review) !== sinceSaid(props.review)}>
               <Text class={TEXT.body}>{sinceSaid(props.review)}</Text>
+            </If>
+            <If when={s().measured}>
+              {(m) => (
+                <Text class={TEXT.body} testID="review-measured">
+                  {t("review.measured", { requestsWas: count(m().before.requests), requests: count(m().now.requests), bytesWas: bytes(m().before.bytes), bytes: bytes(m().now.bytes), timeWas: duration(m().before.ms), time: duration(m().now.ms) })}
+                </Text>
+              )}
             </If>
             <Text class={TEXT.note}>{t("review.sinceHint")}</Text>
             <Each of={s().claims}>{(c, i) => <FollowedCard claim={c()} testID={`followed-${i()}`} />}</Each>
