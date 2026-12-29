@@ -125,14 +125,14 @@ sonde 52.0.0, 272 programs.
 
 | Data tool's job | Took | Mended | Saved | Said to save | Between | At 25 ms, said | Took there |
 |---|---|---|---|---|---|---|---|
-| `polars-files` | 0.77 s | 0.42 s | 0.35 s | 0.44 s | 0.31 s to 0.73 s | 3.63 s | 4.14 s |
-| `pandas-files` | 1.49 s | 0.41 s | 1.08 s | 1.39 s | 1.00 s to 1.81 s | 8.98 s | 10.15 s |
-| `delta-commits` | 2.67 s | 0.48 s | 2.18 s | 2.02 s | 0.83 s to 2.96 s | 2.88 s to 12.47 s | 14.01 s |
-| `iceberg-commits` | 2.73 s | 1.04 s | 1.69 s | 1.52 s | 1.10 s to 2.33 s | 4.03 s to 13.11 s | 13.98 s |
-| `lance-versions` | 0.98 s | 0.47 s | 0.51 s | 0.57 s | 0.45 s to 0.88 s | 5.20 s | 5.78 s |
-| `s3fs-exists` | 1.26 s | 0.96 s | 0.30 s | 0.43 s | 0.33 s to 0.63 s | 5.05 s | 5.58 s |
-| `arrow-listed` | 0.79 s | 0.59 s | 0.21 s | 0.28 s | 0.24 s to 0.37 s | 4.09 s | 4.55 s |
-| `zarr-chunks` | 1.51 s | 0.80 s | 0.71 s | 0.72 s | 0.62 s to 0.98 s | 2.32 s to 4.84 s | 2.73 s |
+| `polars-files` | 0.61 s | 0.49 s | 0.13 s | 0.17 s | 0.11 s to 0.33 s | 3.59 s | 4.02 s |
+| `pandas-files` | 0.94 s | 0.39 s | 0.55 s | 0.66 s | 0.40 s to 1.09 s | 8.83 s | 9.65 s |
+| `delta-commits` | 1.39 s | 0.45 s | 0.94 s | 0.99 s | 0.49 s to 1.56 s | 2.55 s to 13.29 s | 13.13 s |
+| `iceberg-commits` | 2.16 s | 0.97 s | 1.18 s | 1.01 s | 0.65 s to 1.83 s | 4.13 s to 15.66 s | 13.37 s |
+| `lance-versions` | 0.73 s | 0.46 s | 0.27 s | 0.34 s | 0.23 s to 0.61 s | 5.15 s | 5.56 s |
+| `s3fs-exists` | 1.17 s | 0.95 s | 0.22 s | 0.27 s | 0.18 s to 0.50 s | 5.12 s | 5.44 s |
+| `arrow-listed` | 0.56 s | 0.51 s | 0.05 s | 0.07 s | 0.06 s to 0.12 s | 4.02 s | 4.32 s |
+| `zarr-chunks` | 1.61 s | 0.76 s | 0.86 s | 0.78 s | 0.48 s to 1.41 s | 2.75 s to 12.07 s | 2.75 s |
 
 | Asked of a program that knows | |
 |---|---|
