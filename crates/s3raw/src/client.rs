@@ -998,6 +998,7 @@ impl S3Client {
             request_bytes: Some(req.body.len()).into(),
             response_bytes: None.into(),
             first_byte_ms: None.into(),
+            waited: reqlog::Waited::default(),
             rare: reqlog::Rare {
                 endpoint: self.cfg.endpoint_id.as_str().into(),
                 url: url.to_string(),

@@ -335,8 +335,9 @@ sonde review new.sonde --since run.sonde --with "claude -p"   # the program chan
 **The case** is a text: how to answer, the run's requests by number (all of a small run; of a large one, the first and last of each
 kind at each line), the program's code where it sent them, the end of [its output](recording.md#what-the-program-prints), what the
 rules found and the trials' verdicts. Before it goes, a line on stderr says what it holds, what it lacks (no code, no output), and
-how many values that read as [secrets](security.md#secrets) were masked. A run recorded elsewhere names code that is not here:
-`--code FOLDER` says where it is. `--redact` turns names into tokens and leaves out code and output.
+how many values that read as [secrets](security.md#secrets) were masked. The code is followed through its imports to the project's own
+files (Python, JavaScript, TypeScript, Go; 52.0), and a file there is no room for is named. A run recorded elsewhere, or of a program
+that names no line, has its code from `--code FOLDER`, in any language. `--redact` turns names into tokens and leaves out code and output.
 
 **An answer** is JSON: claims, each with its requests and facts about them (`lost-write`, `stale`, `unlisted`, `many`, `code`, …;
 the case lists them). sonde checks each fact against the recording. Where some do not hold, or the answer cannot be read, the

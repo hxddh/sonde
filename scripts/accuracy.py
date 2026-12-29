@@ -224,12 +224,55 @@ def which_step_moved(ask):
     return ok, f"{first['kind']} {first['moved']} by {first['ms']:.0f} ms, and is sleeping, by {moved:.0f}"
 
 
+MORE_IN_VAIN = "more at once will not help: "
+
+
+def parts_of(v):
+    p = v["limit"]["parts"]
+    return p["programInMs"], p["firstByteMs"] + p["transferMs"]
+
+
+def one_waited_for(ask):
+    """Of one long request: how much of it was the program's own work, and the store's."""
+    v, true, _ = ask()
+    program, _ = parts_of(v)
+    # (what the buffers between them held, the program worked on once its request was over: its own time as well)
+    own = v["limit"]["parts"]["programMs"]
+    ok = program >= 0.4 * true["working"] and own >= 0.85 * true["working"] and v["limit"]["kind"] == "program"
+    return ok, f"{v['limit']['kind']}, {program:.0f} ms of its own inside requests, {own:.0f} in all, and worked {true['working']:.0f} in them"
+
+
+def many_waited_for(ask):
+    v, true, _ = ask(args=("--latency", "20"))
+    program, store = parts_of(v)
+    said, is_ = program / (program + store), true["program"] / (true["program"] + true["store"])
+    return abs(said - is_) <= 0.08, f"requests waited for the program {said:.0%} of the time, and did {is_:.0%}"
+
+
+def not_the_store(ask):
+    v, _, _ = ask(args=("--latency", "20"))
+    ok = MORE_IN_VAIN in v["limit"]["text"] and not v["limit"].get("fixes")
+    return ok, v["limit"]["text"]
+
+
+def the_store_it_is(ask):
+    v, _, _ = ask(args=("--latency", "40"))
+    program, store = parts_of(v)
+    ok = v["limit"]["kind"] in ("firstByte", "concurrency") and MORE_IN_VAIN not in v["limit"]["text"] and program < 0.15 * store
+    return ok, f"{v['limit']['kind']}, {program:.0f} ms of {program + store:.0f} waiting for the program"
+
+
 KNOWN = {
     "who-sent-it": ("Which function led to the requests of one it shares", who_sent_it),
     "with-no-request": ("What it did with no request in flight, and at which line", with_no_request),
     "each-process": ("What each process sent", each_process),
     "where-it-is-stuck": ("Where it is while nothing happens", where_it_is_stuck),
     "which-step-moved": ("Which step of two runs got faster, and by how much", which_step_moved),
+    "a-body-made-as-it-goes": ("Whom a long upload waited for: the program that made its body", one_waited_for),
+    "an-answer-taken-slowly": ("Whom a long download waited for: the program that worked on it", one_waited_for),
+    "bodies-late": ("Of requests at once, the part they waited for the program", many_waited_for),
+    "threads-share-an-interpreter": ("32 threads of one interpreter: is the store the limit?", not_the_store),
+    "the-store-is-far": ("The same of a store that is far: it is", the_store_it_is),
     "node-who-sent-it": ("Node.js: which function led to the requests of one it shares", who_sent_it),
     "node-with-no-request": ("Node.js: what it computed and waited for with no request in flight, and at which line", with_no_request),
     "java-who-sent-it": ("Java: which function led to the requests of one it shares", who_sent_it),
@@ -248,8 +291,8 @@ def answer(sonde, tmp, words, name):
     elif name.startswith("java-"):
         words = [*words[:-1], "smoke.Known"]
 
-    def ask(env=None):
-        v, done = job(sonde, tmp / f"known-{name}", words, re.sub("^(node|java)-", "", name), env=env)
+    def ask(env=None, args=()):
+        v, done = job(sonde, tmp / f"known-{name}", words, re.sub("^(node|java)-", "", name), args, env=env)
         return v, json.loads(done.stdout.strip().splitlines()[-1]), done
 
     right, said = KNOWN[name][1](ask)

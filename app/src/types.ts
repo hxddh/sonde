@@ -173,6 +173,9 @@ export interface RecordSummary {
   requestId: string | null;
   /** Time to the response's first byte, when measured (the proxy, an access log's turnaround). */
   firstByteMs?: number;
+  /** Of it, how long its body was waited for, and after it, how long the program took to take the answer (52.0): the program's time. */
+  sendingMs?: number;
+  takingMs?: number;
   /** The fault scenario that answered it, not the store. */
   injected?: string;
   /** A 2xx whose body was S3's `<Error>`: a failure (34.8). */
@@ -734,10 +737,12 @@ export interface Limit {
   text: string;
 }
 
-/** Where a run's time went, in ms (crates/analysis/src/depth.rs's `Parts`): the program's own (none in flight),
+/** Where a run's time went, in ms (crates/analysis/src/depth.rs's `Parts`): the program's own (none in flight, or
+ * one that waited for it: `programInMs`),
  * waiting for first bytes, moving bodies, throttled, failed. */
 export interface Parts {
   programMs: number;
+  programInMs?: number;
   firstByteMs: number;
   transferMs: number;
   throttledMs: number;
@@ -754,6 +759,7 @@ export interface Tail {
   ms?: number;
   firstByteMs?: number;
   transferMs?: number;
+  programMs?: number;
   failedMs?: number;
   unsplitMs?: number;
   newConnections?: number;
@@ -1194,7 +1200,7 @@ export interface Signals {
   bytes: { value: number | null; series: number[]; upPerSec: number | null; downPerSec: number | null; up: number[]; down: number[]; upBytes: number; downBytes: number; /** Bytes read that the run had read before (absent before 34.7). */ readAgain?: number };
   inFlight: { value: number | null; series: number[]; peak: number; peakAtMs: number; /** How many were in flight on average while any was (absent before 34.7: the profile's `meanInFlight`). */ mean?: number };
   /** Null when no request's first byte was timed. */
-  firstByte: { share: number; count: number; kinds: { kind: string; count: number; firstByteMs: number; restMs: number }[] } | null;
+  firstByte: { share: number; count: number; kinds: { kind: string; count: number; firstByteMs: number; restMs: number; /** waiting for the program (absent before 52.0) */ programMs?: number }[] } | null;
   sizes: { request: SizeBucket[]; response: SizeBucket[]; throughput: { kind: string; bucket: number; count: number; mibPerSec: number }[]; mibPerSec: number | null };
   statuses: { status: number | null; code: string | null; count: number; injected: number; firstMs: number; lastMs: number }[];
   cost: { amount: number; currency: string; kinds: { kind: string; class: "write" | "list" | "read" | "free"; requests: number; billed: number; cost: number; share: number }[] };
@@ -1262,6 +1268,8 @@ export interface RunView {
   requesters?: boolean;
   /** Why the store was never reached (`unreachable`: every request; `unreachable.first`: its first), when it was not. */
   unreachable?: Phrase | null;
+  /** Where the program sent S3 requests that are not in the run, a client at a line once. */
+  elsewhere?: { client: string; host?: string; place?: string; text: string; said: Phrase; how: Phrase }[];
   path: string;
   header: { endpoint: string; url: string; region: string; created: string; command?: string | null; cwd?: string | null; git?: GitStamp | null; /** a trial's run: the scenario its requests met */ scenario?: string | null };
   summary: RunSummary;
@@ -1580,10 +1588,12 @@ export interface Review {
 /** The case an agent would be given of a run (`Runs.reviewPlan`). */
 export interface ReviewPlan {
   id: number;
-  about: { bytes: number; requests: number; shown: number; code: string[]; missing: string[]; output: number; masked: number; redacted: boolean };
+  about: { bytes: number; requests: number; shown: number; code: string[]; missing: string[]; /** there was no room for */ left: string[]; output: number; masked: number; redacted: boolean };
   case: string;
   agents: { name: string; command: string }[];
   earlier: { path: string; claims: number } | null;
+  /** The folder the user said its code is in. */
+  folder?: string | null;
 }
 
 /** What asking came to (`Runs.review`). */

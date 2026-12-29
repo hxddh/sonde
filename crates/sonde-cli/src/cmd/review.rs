@@ -137,7 +137,12 @@ pub async fn run(s: &Arc<Sonde>, a: &ReviewArgs) -> anyhow::Result<i32> {
                 &mut analysis.observations,
                 &super::check::expect_of(&of.header),
             );
-            review::case(of, &analysis, verdicts, dir)
+            let asked = review::Asked {
+                dir,
+                named: a.code.is_some(),
+                words: None,
+            };
+            review::case(of, &analysis, verdicts, asked)
         };
         case.about.redacted = a.redact;
         if let Some(asks) = earlier.as_ref().and_then(|e| after::ask(&e.review)) {
@@ -161,6 +166,10 @@ pub async fn run(s: &Arc<Sonde>, a: &ReviewArgs) -> anyhow::Result<i32> {
             eprintln!(
                 "sonde: the code that sent these requests is not in it: {}. It judges better with it: `--code FOLDER` says where it is",
                 case.about.missing.join(", ")
+            );
+        } else if case.about.code.is_empty() && !a.redact {
+            eprintln!(
+                "sonde: no code of the program is in it (its requests name none). It judges better with it: `--code FOLDER` says where it is"
             );
         }
         let limit = std::time::Duration::from_secs(a.timeout);

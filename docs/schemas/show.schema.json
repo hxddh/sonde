@@ -173,6 +173,43 @@
     "why": {
       "$ref": "#/$defs/why"
     },
+    "elsewhere": {
+      "type": "array",
+      "description": "52.0. S3 clients of a Python or Node.js program that sent signed requests to a store that is not sonde, each at a line once, or DuckDB reading `s3://` with no endpoint set: what they did is not in the run. Absent when none was seen.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "string",
+            "description": "The client, by its user agent; `S3` when it says none sonde knows."
+          },
+          "host": {
+            "type": "string",
+            "description": "The store it sent to, with its port when it is no usual one. Absent for DuckDB, whose host is not known."
+          },
+          "place": {
+            "type": "string",
+            "description": "The program's line that sent the first, as `callers` are. Absent when it is not known."
+          },
+          "text": {
+            "type": "string",
+            "description": "It, and how to point the client at sonde, in English."
+          },
+          "said": {
+            "$ref": "#/$defs/phrase"
+          },
+          "how": {
+            "$ref": "#/$defs/phrase"
+          }
+        },
+        "required": [
+          "client",
+          "text",
+          "said",
+          "how"
+        ]
+      }
+    },
     "tail": {
       "$ref": "#/$defs/tail",
       "description": "With `--all` (36.0: in every output)."
@@ -1585,6 +1622,14 @@
         "firstByteMs": {
           "type": "number"
         },
+        "sendingMs": {
+          "type": "number",
+          "description": "Of the time to its first byte, how long the pieces of its body were waited for: the program's time, not the store's (52.0). Absent when none, or in a recording made before."
+        },
+        "takingMs": {
+          "type": "number",
+          "description": "After its first byte, how long the program was waited for to take the answer (52.0). Absent likewise."
+        },
         "requester": {
           "type": "string"
         },
@@ -2139,11 +2184,15 @@
         },
         "ownMs": {
           "type": "number",
-          "description": "With no request in flight: the program's own work (not an SDK's wait between attempts, `backoffMs`; 41.0)."
+          "description": "The program's own work: no request in flight (not an SDK's wait between attempts, `backoffMs`; 41.0), or one that waited for the program (`ownInMs`; 52.0: that was in `waitingMs`)."
+        },
+        "ownInMs": {
+          "type": "number",
+          "description": "Of `ownMs`: requests waiting for the program to send their bodies or to take their answers (52.0). Absent when none."
         },
         "waitingMs": {
           "type": "number",
-          "description": "With a request in flight, S3's (not `injectedMs`)."
+          "description": "Waiting for the store: a request in flight, S3's (not `injectedMs`), that did not wait for the program."
         },
         "injectedMs": {
           "type": "number",
@@ -2609,17 +2658,24 @@
                         "type": "integer"
                       },
                       "firstByteMs": {
-                        "type": "number"
+                        "type": "number",
+                        "description": "Median: the store's time until the answer's first byte, once it had the request's body (52.0: before, the time the program took to send it was in it)."
                       },
                       "restMs": {
-                        "type": "number"
+                        "type": "number",
+                        "description": "Median: the rest of the answer, less what the program took to take it."
+                      },
+                      "programMs": {
+                        "type": "number",
+                        "description": "Median: waiting for the program, to send the body or to take the answer (52.0)."
                       }
                     },
                     "required": [
                       "kind",
                       "count",
                       "firstByteMs",
-                      "restMs"
+                      "restMs",
+                      "programMs"
                     ]
                   }
                 }
@@ -2861,7 +2917,7 @@
             "failed",
             "unknown"
           ],
-          "description": "`program` (no request in flight), `firstByte` (waiting for answers to start), `roundTrips` (that, about one request at a time: their count is the limit), `concurrency` (that, with the client's most in flight nearly all the time: requests queue, and a larger pool is offered; 40.0: queued, with more at once read not to help or a larger pool no faster, it is `firstByte`, the store's limit, with `atOnce`), `transfer` (moving bodies), `throttled` (503 SlowDown, 429), `failed` (other failed attempts; 41.0: and every request failed, said why in `why` and `text` in place of what limits it); `unknown` when it cannot be told (`why`)."
+          "description": "`program` (its own work: no request in flight, or requests that waited for it to send their bodies or take their answers; 52.0), `firstByte` (waiting for answers to start), `roundTrips` (that, about one request at a time: their count is the limit), `concurrency` (that, with the client's most in flight nearly all the time: requests queue, and a larger pool is offered; 40.0: queued, with more at once read not to help or a larger pool no faster, it is `firstByte`, the store's limit, with `atOnce`), `transfer` (moving bodies), `throttled` (503 SlowDown, 429), `failed` (other failed attempts; 41.0: and every request failed, said why in `why` and `text` in place of what limits it); `unknown` when it cannot be told (`why`)."
         },
         "share": {
           "type": "number",
@@ -2967,15 +3023,19 @@
       "properties": {
         "programMs": {
           "type": "number",
-          "description": "No request in flight, but for an SDK waiting between the attempts of one call (41.0: that is `throttledMs` or `failedMs`)."
+          "description": "The program's own work: no request in flight, but for an SDK waiting between the attempts of one call (41.0: that is `throttledMs` or `failedMs`); and requests in flight that waited for the program (`programInMs`; 52.0: that was the store's)."
+        },
+        "programInMs": {
+          "type": "number",
+          "description": "Of `programMs`: requests waiting for the program to send their bodies or to take their answers (52.0)."
         },
         "firstByteMs": {
           "type": "number",
-          "description": "Requests that went well, up to their first byte (all of their time where the run does not say when it came)."
+          "description": "Requests that went well, waiting for the store until their first byte (all of their time where the run does not say when it came)."
         },
         "transferMs": {
           "type": "number",
-          "description": "Requests that went well, after their first byte."
+          "description": "Requests that went well, moving their answers' bodies."
         },
         "throttledMs": {
           "type": "number",
@@ -2988,6 +3048,7 @@
       },
       "required": [
         "programMs",
+        "programInMs",
         "firstByteMs",
         "transferMs",
         "throttledMs",
@@ -3017,6 +3078,10 @@
         "transferMs": {
           "type": "number",
           "description": "Moving their bodies."
+        },
+        "programMs": {
+          "type": "number",
+          "description": "Waiting for the program, to send a body or to take an answer (52.0)."
         },
         "failedMs": {
           "type": "number",
@@ -3054,6 +3119,7 @@
         "ms",
         "firstByteMs",
         "transferMs",
+        "programMs",
         "failedMs",
         "unsplitMs",
         "medianMs",

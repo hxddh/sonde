@@ -138,6 +138,8 @@ pub struct Analysis {
     pub injected: Vec<u64>,
     /// Why the store was never reached, when it was not ([`crate::signals::unreachable`]).
     pub unreachable: Option<crate::phrase::Phrase>,
+    /// Where the program sent S3 requests that are not in the run ([`crate::pointed::elsewhere`]).
+    pub elsewhere: Vec<crate::pointed::Gone>,
     /// What limits it ([`crate::depth::limit`]).
     pub limit: Option<crate::depth::Limit>,
     /// Where its slowest requests' time went ([`crate::depth::tail`]).
@@ -485,6 +487,7 @@ impl Analysis {
                 .map(|r| r.id)
                 .collect(),
             unreachable: crate::signals::unreachable_phrase(records, &header.url),
+            elsewhere: crate::pointed::elsewhere(vitals, records),
             episodes,
             observations,
             shared_notes,
@@ -797,6 +800,9 @@ impl Analysis {
         // (the app's run says it as its head: 39.0 said "limited by your program's own work")
         if let Some(u) = &self.unreachable {
             v.insert("unreachable".into(), to(u));
+        }
+        if !self.elsewhere.is_empty() {
+            v.insert("elsewhere".into(), to(&self.elsewhere));
         }
         if let Some(t) = &self.tail {
             v.insert("tail".into(), to(t));

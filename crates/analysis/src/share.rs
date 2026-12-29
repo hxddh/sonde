@@ -323,6 +323,10 @@ pub fn write_run_json(
         w.field("compare", c)?;
     }
     w.field("diagnoses", &diagnoses)?;
+    let elsewhere = crate::pointed::elsewhere(&s.vitals, &s.records);
+    if !elsewhere.is_empty() {
+        w.field("elsewhere", &elsewhere)?;
+    }
     w.array("operations", &eps)?;
     w.field("format", &"sonde-share")?;
     w.field("header", &header)?;

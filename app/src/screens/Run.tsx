@@ -11,11 +11,11 @@ import { t } from "../i18n";
 import { api } from "../native";
 import { busy, command, cwd, input, lastRun, onOutput, output, resize, running, start, startedAt } from "../run";
 import { endpoint, endpoints, report } from "../store";
-import type { Phrase, SuggestedCommand } from "../types";
+import type { NoRequestsText, Phrase, RunView, SuggestedCommand } from "../types";
 import { say } from "../phrases";
 import { Icon } from "../ui/icon";
 import { Button, Card, CARD, Empty, Field, IconButton, KeyValue, popupMenu, SURFACE, TEXT, Tip, Title } from "../ui/kit";
-import { scrubCommand } from "../ui/runview";
+import { Elsewhere, scrubCommand } from "../ui/runview";
 import { RecordPanel, recordOpen } from "../ui/runparts";
 
 /** The last part of a folder's path: what its prompt says. */
@@ -136,8 +136,9 @@ export function ProgramTerminal() {
 /** A run that sent sonde nothing: how each client is pointed at it, the lines `sonde run` says (Rust's, its own
  * client's first), whichever way the run was opened; the program that ran here last, not found or stopped first,
  * says that instead. */
-export function NoRequests(props: { command: string; /** the store it ran against: the demo's says less */ endpoint: string; /** how the program ran here, when it is the last that did */ last?: { killed: boolean; exit: number | null } | null }) {
-  const text = computed(() => api.runs.noRequests(props.command, props.endpoint));
+export function NoRequests(props: { command: string; /** the store it ran against: the demo's says less */ endpoint: string; /** where its requests went, when that is known */ elsewhere?: RunView["elsewhere"]; /** how the program ran here, when it is the last that did */ last?: { killed: boolean; exit: number | null } | null }) {
+  // (where they went, when it was seen: that is what to change, not every way there is)
+  const text = computed((): NoRequestsText => (props.elsewhere?.length ? { head: { key: props.elsewhere.some((g) => g.host) ? "noRequests.elsewhere" : "noRequests.head", args: {} }, ways: [] } : api.runs.noRequests(props.command, props.endpoint)));
   const one = (p: Phrase) => say([p], "");
   // it failed before its first request (a module missing, a bad argument, the wrong folder): its exit and its last
   // words first (38.0 said only how an SDK is pointed at sonde, and the output was gone), the ways still under them:
@@ -147,6 +148,7 @@ export function NoRequests(props: { command: string; /** the store it ran agains
     <If when={!props.last || (!props.last.killed && props.last.exit !== 127)} else={<Empty icon="activity" text={props.last?.killed ? t("run.stoppedEmpty") : t("run.notFound")} />}>
       <View testID="run-no-requests" class="flex-1 items-center justify-center gap-3 p-6">
         <If when={failed()} else={<Title center>{one(text().head)}</Title>}>{(code) => <ExitedEarly code={code()} />}</If>
+        <Elsewhere of={props.elsewhere} />
         <If when={text().intro}>{(intro) => <Text class={`${SURFACE.note} text-center ${TEXT.bodyQuiet}`}>{one(intro())}</Text>}</If>
         <If when={text().ways.length > 0}>
           <Card class={SURFACE.noteCard}>

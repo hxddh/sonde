@@ -99,7 +99,7 @@ test("a program that sends sonde nothing on the demo's store: that alone, as `so
   await app.waitFor("id:run-no-requests", { timeout: 20000 });
   // what `sonde run` says on the demo's store: that it sent nothing, alone; its program was the reader's to point,
   // not a client's to set (a store of their own is told each client's way, `runs.noRequests`)
-  expect(app.shows("text:Nothing reached sonde: the program sent no S3 request.")).toBe(true);
+  expect(app.shows("text:/^Nothing reached sonde: the program sent it no requests/")).toBe(true);
   expect(app.shows("text:/docs\\/recording\\.md/")).toBe(false);
   expect(app.shows("text:/^Credentials must be the ones sonde set/")).toBe(false);
   // not kept: said, and the command bar takes its place, still saying why

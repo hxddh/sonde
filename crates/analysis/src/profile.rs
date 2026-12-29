@@ -1150,6 +1150,39 @@ pub fn waiting_ms(records: &[Record]) -> f64 {
     waiting_ms_of(records.iter())
 }
 
+/// Of the waiting, the part in which a request waited for the program and not
+/// for the store ([`reqlog::Split::program`]), by the requests' parts of it
+/// ([`waits_ms`]), in ms: sixteen requests out of which one is at the store
+/// and fifteen wait for their bodies are fifteen sixteenths of that moment.
+pub(crate) fn program_in_ms<'a>(of: impl Iterator<Item = (&'a Record, &'a f64)>) -> f64 {
+    of.map(|(r, w)| w * program_share(r)).sum()
+}
+
+/// Of a request's own time, the part it waited for the program (0 to 1).
+pub(crate) fn program_share(r: &Record) -> f64 {
+    match r.latency_ms > 0.0 {
+        true => (r.split().program / r.latency_ms).clamp(0.0, 1.0),
+        false => 0.0,
+    }
+}
+
+/// When a request was at the store (µs): its body in, its answer not yet
+/// waiting to be taken. (Its body's pieces come at its start, and its
+/// answer's are taken to its end.)
+pub(crate) fn at_store_us(r: &Record) -> (i64, i64) {
+    let (s, e) = (start_us(r), end_us(r).max(start_us(r)));
+    let all = (e - s) as f64;
+    let us = |ms: f32| {
+        if ms > 0.0 {
+            (ms as f64 * 1000.0).min(all) as i64
+        } else {
+            0
+        }
+    };
+    let from = s + us(r.waited.sending);
+    (from, (e - us(r.waited.taking)).max(from))
+}
+
 /// [`waiting_ms`] of any records, wherever they are kept.
 pub fn waiting_ms_of<'a>(records: impl Iterator<Item = &'a Record>) -> f64 {
     union_us(records.map(|r| (start_us(r), end_us(r))).collect()) as f64 / 1000.0

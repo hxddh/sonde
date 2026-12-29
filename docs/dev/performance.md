@@ -50,7 +50,7 @@ slower past what its runs vary by. The run's file: 130 KiB and 133 KiB.
 ## Large runs
 
 **A million requests take about 340 MiB of memory** to read and analyse, in 9 s; `show --since` of two, about 500 MiB
-(it reads one run at a time). Memory grows with the requests: about 350 bytes each (a record's 96 bytes and what
+(it reads one run at a time). Memory grows with the requests: about 350 bytes each (a record's 104 bytes and what
 it shares, its operation's 88, and the analysis's room), so 8 GB holds about twenty million. An imported access log
 took about 700 bytes a request until 39.0 (a million lines peaked at 677 MiB): each record kept its requester in a
 part of its own; it is held with the user agent now, shared, and 300 thousand lines read in 145 MiB.

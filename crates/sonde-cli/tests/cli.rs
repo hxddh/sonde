@@ -1605,10 +1605,10 @@ fn a_run_again_says_only_what_changed() {
     assert!(again.contains("  · open   "), "{again}");
     assert!(again.contains(" (at job.py:"), "{again}");
     assert!(again.contains("(the whole plan: sonde show)"), "{again}");
-    // where its time went: its own line, or the limit's when the program's own
-    // work is what limits it (said once, 38.0; on the demo store either, by load)
+    // where its time went, once (38.0): its own line, or the limit's when the
+    // program's own work is what limits it, or each part of its bar (52.0)
     assert!(
-        again.contains("  your program ran ")
+        again.contains("= waiting for the store ")
             || again.contains("limited by your program's own work"),
         "{again}"
     );
@@ -3973,6 +3973,13 @@ fn run_refuses_a_mistyped_flag_and_no_endpoint_and_records_nothing_it_did_not_ru
 #[test]
 fn run_o_refuses_a_file_there_and_two_runs_at_once_keep_their_own() {
     let t = tempfile::tempdir().unwrap();
+    // a folder that is not there is named, never a file of sonde's own
+    let far = t.path().join("nope").join("x.sonde");
+    let far = far.to_str().unwrap();
+    let o = sonde(t.path(), &["run", "--demo", "-o", far, "--", "true"]);
+    assert_eq!(o.status.code(), Some(64), "{}", stderr(&o));
+    assert!(stderr(&o).contains("x.sonde: no folder "), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("recording"), "{}", stderr(&o));
     let out = t.path().join("run.sonde");
     std::fs::write(&out, "mine").unwrap();
     let o_ = out.to_str().unwrap();

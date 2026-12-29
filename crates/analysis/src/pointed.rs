@@ -126,10 +126,91 @@ pub fn no_requests(command: &[String]) -> NoRequests {
     }
 }
 
+/// A store that is not sonde a client of the program sent S3 requests to:
+/// what is said of it, and how its client is pointed at sonde.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Gone {
+    pub client: String,
+    /// Its host; none where it is not known (DuckDB's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The program's line that sends to it, when it is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// `said` and `how` in English.
+    pub text: String,
+    pub said: Phrase,
+    pub how: Phrase,
+}
+
+/// Where the program's S3 requests went that sonde did not see (52.0: a run
+/// of a program with a client of its own endpoint said nothing of it, or
+/// that it "sent no S3 request"), a client at a line of a store once.
+pub fn elsewhere(vitals: &crate::vitals::Vitals, records: &[reqlog::Record]) -> Vec<Gone> {
+    let duckdb = || {
+        (records.iter())
+            .filter_map(|r| crate::episode::header(r, "user-agent"))
+            .any(|ua| ua.to_ascii_lowercase().contains("duckdb"))
+    };
+    let mut out: Vec<Gone> = Vec::new();
+    for e in &vitals.elsewhere {
+        // (its line may name an endpoint sonde's: its requests say so)
+        if e.host.is_empty() && duckdb() {
+            continue;
+        }
+        let client = sonde_proxy::callers::client(&e.agent);
+        let how = match client.as_deref() {
+            Some("boto3" | "botocore" | "aiobotocore" | "s3fs") => "elsewhere.boto3",
+            Some("aws-sdk-js") => "elsewhere.node",
+            Some("minio" | "minio-py" | "minio-js") => "elsewhere.minio",
+            Some("DuckDB") => "elsewhere.duckdb",
+            _ => "elsewhere.any",
+        };
+        let client = client.unwrap_or_else(|| "S3".into());
+        let place = e.at.split(sonde_proxy::callers::FRAMES).next();
+        let place = place.filter(|p| !p.is_empty()).map(str::to_string);
+        let of = [
+            ("client", client.clone()),
+            ("place", place.clone().unwrap_or_default()),
+            ("host", e.host.clone()),
+        ];
+        let said = match (&place, e.host.is_empty()) {
+            (Some(_), true) => p("elsewhere.unread", &of[..2]),
+            (None, true) => p("elsewhere.unread.any", &of[..1]),
+            (Some(_), false) => p("elsewhere.said", &of),
+            (None, false) => p("elsewhere.said.any", &[of[0].clone(), of[2].clone()]),
+        };
+        let how = p(how, &[]);
+        let gone = Gone {
+            text: format!("{} {}", said.en(), how.en()),
+            host: (!e.host.is_empty()).then(|| e.host.clone()),
+            client,
+            place,
+            said,
+            how,
+        };
+        if !out.contains(&gone) {
+            out.push(gone);
+        }
+    }
+    out
+}
+
 /// What a run on the built-in demo store that sent nothing says: that
 /// alone (its program was the reader's to point, not a client's to set).
 pub fn no_requests_demo() -> Phrase {
     p("noRequests.demo", &[])
+}
+
+/// What a run says that has none of its program's requests, when it is known
+/// where they went ([`elsewhere`]).
+pub fn no_requests_elsewhere(gone: &[Gone]) -> Phrase {
+    // (of DuckDB's it is known that it would not come here, not that it was sent)
+    let sent = gone.iter().any(|g| g.host.is_some());
+    p(
+        ["noRequests.head", "noRequests.elsewhere"][sent as usize],
+        &[],
+    )
 }
 
 impl NoRequests {
@@ -157,6 +238,58 @@ mod tests {
         no_requests(&words).ways[0].id
     }
 
+    #[test]
+    fn a_client_of_an_endpoint_of_its_own_is_said_with_its_line_and_its_way() {
+        use crate::vitals::{Elsewhere, Line, PlacesLine, Vitals};
+        let gone = |agent: &str, host: &str, at: &str| Elsewhere {
+            agent: agent.into(),
+            host: host.into(),
+            at: at.into(),
+        };
+        let mut v = Vitals::default();
+        let boto = "Boto3/1.40.1 md/Botocore#1.40.1";
+        let line = PlacesLine {
+            elsewhere: vec![
+                gone(boto, "127.0.0.1:9000", "etl.py:7 load < etl.py:20 main"),
+                gone(boto, "127.0.0.1:9000", "etl.py:7 load < etl.py:21 main"),
+                gone("duckdb/", "", "q.py:3 <module>"),
+                gone("", "s3.amazonaws.com", ""),
+            ],
+            ..Default::default()
+        };
+        // (a file read twice says nothing new)
+        v.add(Line::Places(line.clone()));
+        v.add(Line::Places(line));
+        assert!(v.processes.is_empty() && !v.is_empty());
+        let said = elsewhere(&v, &[]);
+        let en: Vec<_> = said.iter().map(|g| g.said.en()).collect();
+        assert_eq!(en.len(), 3, "{en:?}");
+        assert!(en[0].starts_with("boto3 at etl.py:7 load sent S3 requests to 127.0.0.1:9000"));
+        assert!(
+            en[1].starts_with("DuckDB at q.py:3 <module> reads s3:// paths"),
+            "{}",
+            en[1]
+        );
+        assert!(
+            en[2].starts_with("S3 requests went to s3.amazonaws.com"),
+            "{}",
+            en[2]
+        );
+        assert!(said[0].how.en().contains("endpoint_url"));
+        // its requests came after all: it is pointed at sonde
+        let mut r = reqlog::Record::default();
+        r.lists_mut().request_headers.push(reqlog::Header::new(
+            "User-Agent",
+            "duckdb/v1.4.0(linux_amd64)",
+        ));
+        assert_eq!(elsewhere(&v, &[r]).len(), 2);
+        // handed on, neither the store nor the line is named
+        v.rename(&|_| "place-1".into());
+        let shut = serde_json::to_string(&elsewhere(&v, &[])).unwrap();
+        assert!(!shut.contains("etl.py") && !shut.contains("9000"), "{shut}");
+        assert!(shut.contains("boto3"), "{shut}");
+    }
+
     /// 34.7.0's review: every client's way, twelve lines, for a program
     /// that names one: its own, and where the others' are.
     #[test]
@@ -176,6 +309,6 @@ mod tests {
         let none = no_requests(&["./job".into()]);
         assert!(none.ways.is_empty() && none.more.is_none());
         assert!(none.en().contains("docs/recording.md"), "{}", none.en());
-        assert!(no_requests_demo().en().contains("no S3 request"));
+        assert!(no_requests_demo().en().starts_with("Nothing reached sonde"));
     }
 }

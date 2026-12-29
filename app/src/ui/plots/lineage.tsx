@@ -7,7 +7,7 @@ import { t } from "../../i18n";
 import { say } from "../../phrases";
 import type { Evidence, Lineage, Why } from "../../types";
 import { SimpleTable, textual } from "../kit";
-import { fileOf, Rows } from "./arrived";
+import { fileOf, filesApart, Rows } from "./arrived";
 import { type Mark, pieces, seen, upper } from "./objects";
 import { type Picked, picksPlace } from "./picked";
 import { type LegendItem, pressedRow, rowsHeight, TimeAxis } from "./system";
@@ -44,6 +44,7 @@ export function LineageRows(props: { why: Why; picked: Picked | null; onPick: (p
     ];
   };
   const laid = computed(() => rows().map((o) => pieces(marks(o).map((m) => (lit(o) ? m : { ...m, tone: "around" })), "track", 0, most())));
+  const names = computed(() => new Map(filesApart(rows().map((o) => o.key)).map((n, i) => [rows()[i], n])));
   const hovered = signal<number | null>(null);
   const label = () => lineageSaid(l());
   return (
@@ -64,7 +65,7 @@ export function LineageRows(props: { why: Why; picked: Picked | null; onPick: (p
           laid={laid()}
           most={most()}
           height={rowsHeight(rows().length)}
-          name={(o) => fileOf(o.key)}
+          name={(o) => names().get(o) ?? fileOf(o.key)}
           tip={(o) => ({ title: o.key, lines: [...o.inputs.slice(0, 5).map(inputSaid), ...(o.inputs.length + (o.moreInputs ?? 0) > 5 ? [t("lineage.more", { n: count(o.inputs.length + (o.moreInputs ?? 0) - 5) })] : []), fateSaid(o), ...(o.place ? [o.place] : [])] })}
           label={label()}
           axis={() => <TimeAxis domain={[0, most()]} />}
@@ -95,6 +96,7 @@ export const evidenceSaid = (e: Evidence) => t("evidence.text", { n: count(e.row
 /** A finding's objects, a row each, and what was done to them from the first of it to the last. */
 export function EvidencePicture(props: { evidence: Evidence }) {
   const all = () => props.evidence.rows.flatMap((r) => r.marks);
+  const names = computed(() => new Map(filesApart(props.evidence.rows.map((r) => r.on)).map((n, i) => [props.evidence.rows[i], n])));
   const from = () => Math.min(...all().map((m) => m.fromMs));
   const most = () => Math.max(1e-6, Math.max(...all().map((m) => m.toMs)) - from());
   const laid = computed(() =>
@@ -120,7 +122,7 @@ export function EvidencePicture(props: { evidence: Evidence }) {
         laid={laid()}
         most={most()}
         height={rowsHeight(props.evidence.rows.length)}
-        name={(r) => fileOf(r.on)}
+        name={(r) => names().get(r) ?? fileOf(r.on)}
         tip={(r) => ({ title: r.on, lines: [...r.marks.slice(0, 8).map(line), ...(r.marks.length > 8 ? [t("lineage.more", { n: count(r.marks.length - 8) })] : [])] })}
         label={evidenceSaid(props.evidence)}
         axis={() => <TimeAxis domain={[0, most()]} lengths />}

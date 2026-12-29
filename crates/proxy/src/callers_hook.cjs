@@ -11,6 +11,10 @@
 // which of the program's processes sent it (x-sonde-pid). sonde reads them
 // and never forwards them to the store.
 //
+// It says too which client sent signed S3 requests to a store that is not
+// sonde, at which line, once each: those are not in the run, and the run
+// says so (`gone`).
+//
 // Where the program is between its requests is read from V8's own CPU
 // profile, taken a second at a time or longer and written, as the Python
 // hook writes it, to the file sonde names in SONDE_PROGRAM. It says what
@@ -160,6 +164,69 @@
     }
     return done;
   };
+
+  // what goes to a store that is not sonde: Node says each request it sends
+  // on its diagnostics channels (node:http's clients, and fetch's)
+  const said = new Set();
+  function where() {
+    // (Node's own frames are above the program's here)
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 50;
+    const p = at.getStore() || place();
+    Error.stackTraceLimit = limit;
+    return p;
+  }
+  // (a request is said to start once its socket is there, no line of the
+  // program's on the stack: the line that made it is kept until then)
+  const made = new WeakMap();
+  function gone(agent, host, p) {
+    const line = (p && p.at) || "";
+    const key = `${agent} ${host} ${line}`;
+    if (said.has(key) || said.size >= 64) return;
+    said.add(key);
+    const places = { pid: process.pid, time: Date.now() * 1000, elsewhere: [{ agent: agent.slice(0, 300), host: host.slice(0, 300), at: line }] };
+    require("node:fs").appendFileSync(path.join(process.env.SONDE_PROGRAM, `${process.pid}-elsewhere.places`), `${JSON.stringify({ places })}\n`);
+  }
+  // whether a request is an S3 one that goes to another store: its host
+  function another(host, protocol, authorization, url) {
+    if (!String(authorization || "").includes("/s3/aws4_request") && !/%2Fs3%2Faws4_request/i.test(String(url || ""))) return null;
+    const u = new URL(`${protocol}//${host}`);
+    const local = u.hostname === "localhost" ? "127.0.0.1" : u.hostname;
+    return toSonde({ hostname: local, port: u.port, protocol }) ? null : u.host;
+  }
+  if (process.env.SONDE_PROGRAM) {
+    try {
+      const { subscribe } = require("node:diagnostics_channel");
+      subscribe("http.client.request.created", ({ request: r }) => {
+        try {
+          if (another(String(r.getHeader("host") || r.host), r.protocol, r.getHeader("authorization"), r.path)) made.set(r, where());
+        } catch {
+          // as below
+        }
+      });
+      subscribe("http.client.request.start", ({ request: r }) => {
+        try {
+          const to = another(String(r.getHeader("host") || r.host), r.protocol, r.getHeader("authorization"), r.path);
+          if (to) gone(String(r.getHeader("user-agent") || ""), to, made.get(r) || where());
+        } catch {
+          // the request goes as it was
+        }
+      });
+      subscribe("undici:request:create", ({ request: r }) => {
+        try {
+          const o = new URL(r.origin);
+          const list = Array.isArray(r.headers) ? r.headers : String(r.headers || "").split(/: |\r\n/);
+          const of = (name) => list.find((_, i) => i % 2 === 1 && String(list[i - 1]).toLowerCase() === name);
+          const to = another(o.host, o.protocol, of("authorization"), r.path);
+          if (to) gone(String(of("user-agent") || ""), to, where());
+        } catch {
+          // as above
+        }
+      });
+    } catch {
+      // an older Node: nothing said of it
+    }
+  }
 
   try {
     look();

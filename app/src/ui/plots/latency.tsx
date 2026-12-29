@@ -9,7 +9,7 @@ import { bytes, cost, count, duration, percent, transfer } from "../../format";
 import { t } from "../../i18n";
 import type { Profile, Signals } from "../../types";
 import { FEW } from "../../signals";
-import { pressedRow, ChartNote, AXIS_LABEL, CROSS_BAND, CROSS_LINE, ChartTip, type Focus, GUTTER, GUTTER_CHARS, GUTTER_SCALE, GUTTER_SCALE_END, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, PITCH, PLOT, ROW_FIGURE, ROW_FIGURE_BEFORE, ROW_LABEL, TICK_ROOM, axisName, decades, groupName, injectedLegend, log10, nearest, pct, rowsHeight, tipValue, toneOf, tones, tail, type LegendItem, OUTCOMES, TimeAxis, ValueAxis, runSpan, BARS, DASH, FOCUS_RULE, GRID, HEADROOM, STRIP, STROKE, TIP, CELLS, HOVER, sinceTick, slotMs, sliceAt, Budget, budgetTop, HEAT_RAMP, ZERO_SLIVER, runsOf, inRun } from "./system";
+import { SPLIT_TONE, pressedRow, ChartNote, AXIS_LABEL, CROSS_BAND, CROSS_LINE, ChartTip, type Focus, GUTTER, GUTTER_CHARS, GUTTER_SCALE, GUTTER_SCALE_END, INACTIVE, LABEL, Legend, MOTION, NoneInStretch, PITCH, PLOT, ROW_FIGURE, ROW_FIGURE_BEFORE, ROW_LABEL, TICK_ROOM, axisName, decades, groupName, injectedLegend, log10, nearest, pct, rowsHeight, tipValue, toneOf, tones, tail, type LegendItem, OUTCOMES, TimeAxis, ValueAxis, runSpan, BARS, DASH, FOCUS_RULE, GRID, HEADROOM, STRIP, STROKE, TIP, CELLS, HOVER, sinceTick, slotMs, sliceAt, Budget, budgetTop, HEAT_RAMP, ZERO_SLIVER, runsOf, inRun } from "./system";
 import { textual, SimpleTable, TEXT } from "../kit";
 import { fewMark, kindRates, latencySaid, requestsIn, scatterSaid, type KindRate } from "./answers";
 
@@ -591,24 +591,26 @@ export function sizeTicks([a, b]: [number, number]): number[] {
   return kib.length >= 2 ? kib : at(Math.log10(32));
 }
 
-/** The wait for an answer's first byte against the rest of the request, by
- * kind: a row each, the two stacked (medians). */
+/** The store's time to an answer's first byte, the rest of the answer, and what the program took to send the body
+ * and take the answer, by kind: a row each, stacked (medians). */
 export function FirstByte(props: { signals: Signals; max?: number }) {
   const rows = computed(() => (props.signals.firstByte?.kinds ?? []).slice(0, props.max ?? 8));
   const hovered = signal<number | null>(null);
   const label = () => t("firstByte.text", { pct: percent(props.signals.firstByte?.share ?? 0), n: count(props.signals.firstByte?.count ?? 0) });
-  const line = (r: ReturnType<typeof rows>[number]) => t("firstByte.line", { first: duration(r.firstByteMs), rest: duration(r.restMs) });
+  const own = (r: ReturnType<typeof rows>[number]) => r.programMs ?? 0;
+  const whole = (r: ReturnType<typeof rows>[number]) => r.firstByteMs + r.restMs + own(r);
+  const line = (r: ReturnType<typeof rows>[number]) => t("firstByte.line", { first: duration(r.firstByteMs), rest: duration(r.restMs) }) + (own(r) >= 0.05 ? t("firstByte.lineProgram", { t: duration(own(r)) }) : "");
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
     return r ? { title: r.kind, lines: [line(r), t("run.bandRequests", { n: r.count })] } : null;
   };
   return (
-    <If when={!textual()} else={<SimpleTable columns={[t("profile.kind"), t("firstByte.first"), t("firstByte.rest"), t("figure.requests")]} rows={rows().map((r) => [r.kind, duration(r.firstByteMs), duration(r.restMs), count(r.count)])} />}>
+    <If when={!textual()} else={<SimpleTable columns={[t("profile.kind"), t("firstByte.first"), t("firstByte.rest"), t("firstByte.program"), t("figure.requests")]} rows={rows().map((r) => [r.kind, duration(r.firstByteMs), duration(r.restMs), duration(own(r)), count(r.count)])} />}>
       <Plot
         testID="first-byte"
         data={rows()}
         yScale={{ type: "band", ...BARS.rows }}
-        xScale={{ type: "linear", domain: [0, Math.max(...rows().map((r) => r.firstByteMs + r.restMs), 1e-3) * 1.3] }}
+        xScale={{ type: "linear", domain: [0, Math.max(...rows().map(whole), 1e-3) * 1.3] }}
         accessibilityLabel={label()}
         accessibilityValue={tipValue(tip())}
         appearGeneration={1}
@@ -622,7 +624,8 @@ export function FirstByte(props: { signals: Signals; max?: number }) {
         style={{ height: rowsHeight(rows().length) }}
       >
         <Bar value="firstByteMs" stack="t" class="fill-chart-1" inactiveOpacity={INACTIVE} />
-        <Bar value="restMs" stack="t" class="fill-chart-4" cornerRadii={TIP.across} inactiveOpacity={INACTIVE} label={(_, i) => duration(rows()[i].firstByteMs + rows()[i].restMs)} labelClass={LABEL.bar} />
+        <Bar value="restMs" stack="t" class="fill-chart-4" inactiveOpacity={INACTIVE} />
+        <Bar value={(r) => own(r)} stack="t" class={SPLIT_TONE.program.fill} cornerRadii={TIP.across} inactiveOpacity={INACTIVE} label={(_, i) => duration(whole(rows()[i]))} labelClass={LABEL.bar} />
         <PlotAxis placement="left" format={(i) => axisName(rows()[i]?.kind ?? "")} labelClass={AXIS_LABEL} />
       </Plot>
     </If>

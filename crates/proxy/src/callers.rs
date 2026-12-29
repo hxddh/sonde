@@ -984,6 +984,78 @@ mod tests {
         assert_eq!(run(None), "import -\nrequire -\nwrapped -\nprocess -\n");
     }
 
+    /// What a hook wrote in `dir` of the stores that are not sonde: each
+    /// line's `[agent, host, at]`.
+    fn gone(dir: &std::path::Path) -> Vec<[String; 3]> {
+        let files = std::fs::read_dir(dir).unwrap().flatten();
+        let said = files
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().ends_with("-elsewhere.places"));
+        // (no JSON reader here: each value is what stands between its quotes)
+        let of = |line: &str, key: &str| {
+            let (_, rest) = line.split_once(&format!("\"{key}\":")).unwrap();
+            rest.split('"').nth(1).unwrap().to_string()
+        };
+        said.flat_map(|p| {
+            let text = std::fs::read_to_string(p).unwrap();
+            text.lines().map(str::to_string).collect::<Vec<_>>()
+        })
+        .map(|l| {
+            let (_, e) = l.split_once("\"elsewhere\":").unwrap();
+            ["agent", "host", "at"].map(|k| of(e, k))
+        })
+        .collect()
+    }
+
+    /// A client that names a store of its own sends sonde nothing: the hooks
+    /// say which, at which line, once (52.0). Each skipped where its language
+    /// (or boto3) is not here.
+    #[test]
+    fn a_client_that_sends_to_another_store_is_said_once_at_its_line() {
+        let support = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
+        let here = |cmd: &str, args: &[&str]| {
+            (std::process::Command::new(cmd).args(args).output()).is_ok_and(|o| o.status.success())
+        };
+        for (cmd, args, file) in [
+            ("python3", ["-c", "import boto3"], "elsewhere_check.py"),
+            ("node", ["-e", ""], "elsewhere_check.mjs"),
+        ] {
+            if !here(cmd, &args) {
+                eprintln!("skipped: {cmd} (or what it needs) is not here");
+                continue;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let mut run = std::process::Command::new(cmd);
+            run.arg(file).current_dir(&support);
+            for (k, v) in caller_env(dir.path()).unwrap() {
+                run.env(k, v);
+            }
+            run.env("AWS_ENDPOINT_URL", "http://127.0.0.1:11")
+                .env("SONDE_PROGRAM", dir.path())
+                .env("NO_PROXY", "127.0.0.1")
+                .env("AWS_ACCESS_KEY_ID", "k")
+                .env("AWS_SECRET_ACCESS_KEY", "s");
+            let out = run.output().unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let said = gone(dir.path());
+            let hosts: Vec<&str> = said.iter().map(|g| g[1].as_str()).collect();
+            if cmd == "python3" {
+                assert_eq!(hosts, ["127.0.0.1:9"], "{said:?}");
+                assert!(said[0][0].starts_with("Boto3/"), "{said:?}");
+                assert!(said[0][2].ends_with(" to"), "{said:?}");
+            } else {
+                assert_eq!(hosts, ["127.0.0.1:9", "127.0.0.1:3"], "{said:?}");
+                assert!(said[0][0].contains("minio-js"), "{said:?}");
+                assert!(said[0][2].contains(":9 "), "{said:?}");
+            }
+            assert!(said.iter().all(|g| g[2].contains(file)), "{said:?}");
+        }
+    }
+
     #[test]
     fn a_windows_path_keeps_its_backslashes_in_node_options() {
         // node unescapes inside quotes: each backslash is written twice

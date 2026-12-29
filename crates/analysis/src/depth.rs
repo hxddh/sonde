@@ -346,9 +346,13 @@ fn began_after_full(records: &[Record], o: &Orders, k: i64) -> usize {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Parts {
-    /// No request in flight: the program's own work (not an SDK waiting
-    /// between the attempts of one call: that is `throttled` or `failed`, 41.0).
+    /// The program's own work: no request in flight (not an SDK waiting
+    /// between the attempts of one call: that is `throttled` or `failed`,
+    /// 41.0), and a request in flight that waited for the program (52.0).
     pub program_ms: f64,
+    /// Of it, the last: requests waiting for the program to send their
+    /// bodies, or to take their answers.
+    pub program_in_ms: f64,
     /// Waiting for answers to start (requests that went well; where the
     /// run does not say when their first byte came, all of their time).
     pub first_byte_ms: f64,
@@ -481,6 +485,9 @@ const ONE_AT_A_TIME: f64 = 1.5;
 /// Of the waiting with the client's most in flight (nine tenths of its
 /// peak, four at least), what says its pool is full: requests queue.
 const QUEUED: f64 = 0.5;
+/// Of the time with requests in flight, what they waited for the program,
+/// that says more of them at once would only wait longer for it.
+const FOR_PROGRAM: f64 = 0.25;
 
 /// What limits the run ([`Limit`]); none when it sent nothing. `waits` is
 /// each request's part of the waiting, `orders` its timeline's; a run whose
@@ -542,19 +549,21 @@ pub(crate) fn limit(
         } else if crate::summary::is_failure(r) {
             parts.failed_ms += w;
         } else {
-            match r.first_byte_ms.get() {
-                Some(first) if r.latency_ms > 0.0 => {
-                    let f = (first / r.latency_ms).clamp(0.0, 1.0);
-                    parts.first_byte_ms += w * f;
-                    parts.transfer_ms += w * (1.0 - f);
-                }
-                _ => {
-                    parts.first_byte_ms += w;
-                    unsplit += w;
-                }
+            if r.latency_ms > 0.0 {
+                let s = r.split();
+                let part = w / r.latency_ms;
+                parts.program_in_ms += part * s.program;
+                parts.first_byte_ms += part * s.store;
+                parts.transfer_ms += part * s.transfer;
+            } else {
+                parts.first_byte_ms += w;
+            }
+            if r.first_byte_ms.get().is_none() {
+                unsplit += w;
             }
         }
     }
+    parts.program_ms += parts.program_in_ms;
     // every request failed: why, in place of what limits it, said once
     // here for the CLI, the app and `-f json` alike (40.0: the JSON said
     // `program`, and the CLI and the app each filtered it)
@@ -578,6 +587,7 @@ pub(crate) fn limit(
             why: Some(why),
             parts: Parts {
                 program_ms: round(parts.program_ms),
+                program_in_ms: round(parts.program_in_ms),
                 first_byte_ms: round(parts.first_byte_ms),
                 transfer_ms: round(parts.transfer_ms),
                 throttled_ms: round(parts.throttled_ms),
@@ -611,7 +621,21 @@ pub(crate) fn limit(
     // the client's most at once, its requests queued for its pool
     let mut queued_at = None;
     let mut judged = None;
+    // requests out that wait for the program, not the store: more of them at
+    // once get no more done
+    let inside = parts.program_in_ms + parts.first_byte_ms + parts.transfer_ms;
+    let for_program = parts.program_in_ms >= inside * FOR_PROGRAM && inside > 0.0;
     let mut phrase = match top {
+        // much of it with requests in flight that waited for it: said, as
+        // more of them at once would not help
+        "program" if parts.program_in_ms >= ms * 0.2 => p(
+            "limit.program.in",
+            &[
+                ("pct", pct(ms)),
+                ("time", time(ms)),
+                ("in", time(parts.program_in_ms)),
+            ],
+        ),
         "program" => p("limit.program", &[("pct", pct(ms)), ("time", time(ms))]),
         "transfer" => {
             let bytes = summary.bytes_up + summary.bytes_down;
@@ -667,7 +691,7 @@ pub(crate) fn limit(
                         ("median", median),
                     ],
                 )
-            } else if queued() {
+            } else if !for_program && queued() {
                 // queued for the client's pool: its limit only when a larger
                 // pool is offered; more at once read not to help, or a larger
                 // pool made no faster, is the store's (40.0: "limited by the
@@ -738,6 +762,22 @@ pub(crate) fn limit(
     };
     match (judged, at_once.as_ref()) {
         _ if kind == "unknown" => {}
+        _ if for_program
+            && matches!(kind, "program" | "firstByte")
+            && profile.peak_in_flight >= 4
+            && profile.mean_in_flight >= 2.0 =>
+        {
+            phrases.push(p(
+                "limit.atOnce.program",
+                &[
+                    (
+                        "pct",
+                        format!("{:.0}", parts.program_in_ms * 100.0 / inside),
+                    ),
+                    ("n", profile.peak_in_flight.to_string()),
+                ],
+            ))
+        }
         (Some(crate::pool::Judged::Store { at_once: was, ms }), _) => phrases.push(p(
             "limit.atOnce.store",
             &[
@@ -795,6 +835,7 @@ pub(crate) fn limit(
         },
         parts: Parts {
             program_ms: round(parts.program_ms),
+            program_in_ms: round(parts.program_in_ms),
             first_byte_ms: round(parts.first_byte_ms),
             transfer_ms: round(parts.transfer_ms),
             throttled_ms: round(parts.throttled_ms),
@@ -983,6 +1024,8 @@ pub struct Tail {
     pub ms: f64,
     pub first_byte_ms: f64,
     pub transfer_ms: f64,
+    /// Waiting for the program: a body to come, an answer to be taken (52.0).
+    pub program_ms: f64,
     pub failed_ms: f64,
     /// Of requests that went well whose first byte is not recorded.
     pub unsplit_ms: f64,
@@ -1015,6 +1058,7 @@ pub fn tail(records: &[Record], profile: &Profile, timed: bool) -> Option<Tail> 
     });
     order.truncate(k);
     let (mut ms, mut first, mut transfer, mut failed, mut unsplit) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let mut program = 0.0;
     let mut threshold = f64::INFINITY;
     let mut opened = 0;
     for &i in &order {
@@ -1027,13 +1071,18 @@ pub fn tail(records: &[Record], profile: &Profile, timed: bool) -> Option<Tail> 
             failed += t;
             continue;
         }
+        // (`took_ms` holds an absurd time down: its parts with it)
+        let s = r.split();
+        let part = if r.latency_ms > 0.0 {
+            t / r.latency_ms
+        } else {
+            0.0
+        };
+        program += s.program * part;
+        transfer += s.transfer * part;
         match r.first_byte_ms.get() {
-            Some(f) => {
-                let f = f.clamp(0.0, t);
-                first += f;
-                transfer += t - f;
-            }
-            None => unsplit += t,
+            Some(_) => first += s.store * part,
+            None => unsplit += s.store * part,
         }
     }
     let marks = records.iter().any(|r| r.opened_connection());
@@ -1053,6 +1102,9 @@ pub fn tail(records: &[Record], profile: &Profile, timed: bool) -> Option<Tail> 
             ("fa", pct(failed)),
         ],
     )];
+    if program > 0.0 && program >= ms * 0.05 {
+        phrases.push(p("tail.program", &[("pct", pct(program))]));
+    }
     if unsplit > 0.0 {
         phrases.push(p("tail.unsplit", &[("pct", pct(unsplit))]));
     }
@@ -1066,6 +1118,7 @@ pub fn tail(records: &[Record], profile: &Profile, timed: bool) -> Option<Tail> 
         ms: round(ms),
         first_byte_ms: round(first),
         transfer_ms: round(transfer),
+        program_ms: round(program),
         failed_ms: round(failed),
         unsplit_ms: round(unsplit),
         new_connections: marks.then_some(opened),
@@ -1745,6 +1798,36 @@ mod tests {
         }
         // as many again took the places the first ones left: queued
         assert_eq!(limit_of(&burst(16), None).queued_at, Some(8));
+    }
+
+    /// Sixteen at once, each at the store for 5 ms after its body took 35 to
+    /// come: the program's time, not the store's (52.0: 51.1 said "limited by
+    /// waiting for the store's first byte: 100%"), and more at once no help.
+    #[test]
+    fn requests_that_wait_for_their_bodies_are_the_programs_time() {
+        let mut records: Vec<Record> = (0..160)
+            .map(|i| rec(i + 1, (i / 16) as i64 * 40, 40.0, Some(40.0)))
+            .collect();
+        let before = limit_of(&records, None);
+        assert_ne!(before.kind, "program", "{}", before.text);
+        for r in &mut records {
+            r.waited.sending = 35.0;
+        }
+        let l = limit_of(&records, None);
+        assert_eq!((l.kind, l.share), ("program", 0.875), "{}", l.text);
+        assert_eq!((l.parts.program_ms, l.parts.program_in_ms), (350.0, 350.0));
+        assert_eq!((l.parts.first_byte_ms, l.queued_at), (50.0, None));
+        let keys: Vec<_> = l.phrases.iter().map(|p| p.key).collect();
+        assert_eq!(keys, ["limit.program.in", "limit.atOnce.program"]);
+        assert!(l.fixes.is_empty());
+        // a quarter of it: the store is the limit still, and a larger pool is not offered
+        for r in &mut records {
+            r.waited.sending = 12.0;
+        }
+        let l = limit_of(&records, None);
+        assert_eq!(l.kind, "firstByte", "{}", l.text);
+        assert_eq!(l.phrases[1].key, "limit.atOnce.program");
+        assert!(l.fixes.is_empty() && l.queued_at.is_none());
     }
 
     /// Waves of 4, 8 and 16 at once, each slower as more are in flight:

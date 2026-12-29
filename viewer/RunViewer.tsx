@@ -16,7 +16,7 @@ import { BREAK, Button, Muted, PanelHeader, Segmented, SPLIT_HANDLE, Strong, PAN
 import { RestsOn, RunShape, SHAPE_STRIP, TICK_ROOM } from "../app/src/ui/plots";
 import { ReviewLine } from "../app/src/ui/review";
 import { RecordView } from "../app/src/ui/record";
-import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, linesOf, OperationsTable, OperationView, OutputTable, RunHeader } from "../app/src/ui/runview";
+import { Diagnoses, Elsewhere, diagnosesOf, findingMarks, FixDetail, headOf, linesOf, OperationsTable, OperationView, OutputTable, RunHeader } from "../app/src/ui/runview";
 import { callerWords, latencyWords, statusWords, TimePane } from "../app/src/ui/profile";
 import { type Range, rangeOf, rangeParam } from "../app/src/range";
 
@@ -235,6 +235,7 @@ export function RunViewer(props: { data: SharedRun }) {
     return (
       <View class="min-h-0 flex-1 gap-3">
         {strip()}
+        <Elsewhere of={d.elsewhere} />
         {findings()}
         <If when={!!d.profile && box().h >= BREAK.short}>
           <ReviewLine review={d.review} />

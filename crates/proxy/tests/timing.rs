@@ -31,6 +31,8 @@ async fn store() -> String {
             tokio::spawn(async move {
                 let svc = service_fn(|r: Request<hyper::body::Incoming>| async move {
                     let n: usize = r.uri().path().rsplit('/').next().unwrap().parse().unwrap();
+                    // (a store answers a request it has whole)
+                    let _ = http_body_util::BodyExt::collect(r.into_body()).await;
                     let pieces = futures::stream::iter(
                         (0..n)
                             .step_by(16 << 10)
@@ -226,6 +228,57 @@ async fn a_records_time_covers_the_body_going_to_a_slow_reader() {
         record.latency_ms
     );
     assert_eq!(record.response_bytes, Some(n as u64));
+    // and it was the program that was waited for, not the store (52.0)
+    let taking = record.waited.taking as f64;
+    assert!(
+        taking > record.latency_ms * 0.5 && record.waited.sending == 0.0,
+        "{taking:.0} of {:.0} ms said to be the program's",
+        record.latency_ms
+    );
+}
+
+/// A program that sends its request's headers and its body a while after is
+/// what is waited for, in one request or in a body that comes in pieces: the
+/// store's time is the rest (52.0).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_time_a_body_takes_to_come_is_the_programs() {
+    let store = store().await;
+    let log = RequestLog::default();
+    let proxy = proxy(&store, log.clone()).await;
+    let (key, secret) = proxy.client_keys();
+    let addr = proxy.addr().to_string();
+    for pieces in [1usize, 4, 0] {
+        let plain = ask("PUT", &addr, "/data/0", Some((key, secret)));
+        let req = plain.replacen(
+            "\r\n",
+            &format!("\r\nContent-Length: {}\r\n", pieces * 1000),
+            1,
+        );
+        let addr = addr.clone();
+        tokio::task::spawn_blocking(move || {
+            let tcp = TcpStream::connect(&addr).unwrap();
+            tcp.set_nodelay(true).unwrap();
+            let mut conn = BufReader::new(tcp);
+            conn.get_mut().write_all(req.as_bytes()).unwrap();
+            for _ in 0..pieces {
+                std::thread::sleep(Duration::from_millis(80));
+                conn.get_mut().write_all(&[b'x'; 1000]).unwrap();
+            }
+            answer(&mut conn, 1024, Duration::ZERO);
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let records = log.snapshot();
+        let r = records.last().unwrap();
+        assert_eq!(r.status, Some(200), "{r:?}");
+        let s = r.split();
+        let slept = pieces as f64 * 80.0;
+        // (a busy machine sleeps longer, and the store's part is small)
+        assert!(s.program >= slept * 0.9, "{pieces}: {s:?}");
+        assert!(s.store < 60.0, "{pieces}: {s:?}");
+        assert!(pieces > 0 || s.program < 1.0, "{s:?}");
+    }
 }
 
 /// Answers taken, on a connection left open and idle after each, are never

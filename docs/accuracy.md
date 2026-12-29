@@ -163,7 +163,7 @@ program run on one (`--latency 25`): within a quarter. A release waits for both.
 
 Programs that print where their own time went, by their own clock ([known.py](../tools/accuracy/known.py),
 [known.mjs](../tools/sdk-smoke/node/known.mjs), [Known.java](../tools/sdk-smoke/java/src/main/java/smoke/Known.java)): which function led to a helper's requests, what it did with none in flight, what each
-process sent, where it is stuck, which step of two runs moved. sonde's answer is held to theirs, a time within 15%. A wrong one is no
+process sent, where it is stuck, which step of two runs moved, and what of its requests waited for the program and not the store (52.0). sonde's answer is held to theirs, a time within 15%. A wrong one is no
 release.
 
 ## On programs that are not ours

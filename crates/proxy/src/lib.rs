@@ -604,7 +604,7 @@ pub struct ProxyConfig {
     pub made: Arc<Made>,
     /// The write its program is to be ended at (a trial's).
     pub crash: Option<Arc<crash::Crash>>,
-    /// Each request held this long before it is sent on: a store in memory
+    /// Each request held this long, once its body is in: a store in memory
     /// answering as far away as one in a region.
     pub latency: Option<std::time::Duration>,
 }
@@ -2058,6 +2058,7 @@ async fn handle(
         request_bytes: None.into(),
         response_bytes: None.into(),
         first_byte_ms: None.into(),
+        waited: Default::default(),
         rare: reqlog::Rare {
             endpoint: cfg.endpoint_id.as_str().into(),
             url: url.clone(),
@@ -2235,6 +2236,9 @@ async fn handle(
     // key from the next (two batches of deletes are two requests to fail)
     let mut body = Some(body);
     let mut early: Option<Bytes> = None;
+    // what becomes of the program's body on its way: a body that is not the
+    // one its headers said fails the request as the program's own mistake
+    let upload = Upload::default();
     let mut body_hash: Option<String> = None;
     // the payload of an unsigned aws-chunked body read whole, when it said
     // none (`x-amz-decoded-content-length`): the record's size, not its framing
@@ -2263,7 +2267,10 @@ async fn handle(
         // the document read once, here, however it came (a length or HTTP
         // chunked): an unsigned aws-chunked one is held to its framing and to
         // the payload it said it had now, before any policy reads it
-        let read = whole(None, body.take(), limit, idle).await.and_then(|raw| {
+        let asked = Instant::now();
+        let read = whole(None, body.take(), limit, idle).await;
+        upload.waited_also(asked.elapsed());
+        let read = read.and_then(|raw| {
             if unsigned_chunks {
                 let d = chunked::decode(&raw).map_err(BodyError::framing)?;
                 BodyError::length(declared, d.payload.len() as u64)?;
@@ -2364,7 +2371,13 @@ async fn handle(
         return Ok(refuse(&shared, record, msg));
     }
 
-    if let Some(d) = shared.cfg.latency {
+    // (a far store takes as long after it has the body as with none: one
+    // still to come is held once it is in, not while it comes)
+    let (held_now, held_after) = match has_body && early.is_none() {
+        true => (None, shared.cfg.latency),
+        false => (shared.cfg.latency, None),
+    };
+    if let Some(d) = held_now {
         tokio::time::sleep(d).await;
     }
 
@@ -2501,9 +2514,6 @@ async fn handle(
         None => out.push((IDENTITY.0.into(), IDENTITY.1.into())),
     }
     let moved = Moved::default();
-    // what becomes of the program's body on its way: a body that is not the
-    // one its headers said fails the request as the program's own mistake
-    let upload = Upload::default();
     // the payload's bytes, when the body sent is framed otherwise
     let mut payload_len = None;
     let (payload_hash, upstream_body, sent_len): (String, reqwest::Body, Option<u64>) =
@@ -2522,8 +2532,10 @@ async fn handle(
             // lines, read whole and held to them before the store has any
             let empty = declared == Some(0);
             let limit = if empty { EMPTY_FRAMING_MAX } else { reserved };
-            let read = whole(early.take(), body.take(), limit, idle)
-                .await
+            let asked = Instant::now();
+            let read = whole(early.take(), body.take(), limit, idle).await;
+            upload.waited_also(asked.elapsed());
+            let read = read
                 .map_err(|e| {
                     if empty && e.over_limit() {
                         BodyError::longer(0)
@@ -2620,7 +2632,9 @@ async fn handle(
                 }
                 None => {
                     // chunked transfer without a length: S3 wants one
+                    let asked = Instant::now();
                     let read = whole(early.take(), body.take(), reserved, idle).await;
+                    upload.waited_also(asked.elapsed());
                     let raw = match read {
                         Ok(raw) => raw,
                         Err(e) => {
@@ -2743,6 +2757,9 @@ async fn handle(
             Err(stalled(idle))
         }
     };
+    if let (Some(d), true) = (held_after, sent.is_ok()) {
+        tokio::time::sleep(d).await;
+    }
     let mut sent = sent;
     // the bucket is in another region (AWS says which): kept for the
     // bucket's next requests, and a request with no body is sent again,
@@ -2802,6 +2819,7 @@ async fn handle(
         }
     }
     record.latency_ms = received.elapsed().saturating_sub(fetched).as_secs_f64() * 1000.0;
+    record.waited.sending = upload.waited_ms();
     let resp = match sent {
         Ok(r) => r,
         Err(msg) => {
@@ -3204,26 +3222,32 @@ async fn handle(
         cutting: cutting.clone(),
         named_by,
         names: object.map(|(b, k)| shared.answers.begin(b, k)),
+        given: None,
+        taking: std::time::Duration::ZERO,
     };
     let body = match cutting {
         Some(c) => cut_short(upstream, c.at).left_stream(),
         None => upstream.right_stream(),
     };
-    let stream = body
-        // the closure owns the whole of `pending` (a method, not a field): it
-        // goes, and the record is logged, when the body does
-        .map(move |piece| match piece {
+    let mut body = Box::pin(body);
+    // the closure owns the whole of `pending` (a method, not a field): it
+    // goes, and the record is logged, when the body does
+    let stream = futures::stream::poll_fn(move |cx| {
+        // asked for the next piece: the last one is taken
+        pending.taken();
+        body.poll_next_unpin(cx).map(|piece| match piece? {
             Ok(chunk) => {
                 pending.count(&chunk);
-                Ok(Frame::data(chunk))
+                Some(Ok(Frame::data(chunk)))
             }
             // the status went out already: the record is what says the
             // program did not get the whole of it
             Err(e) => {
                 pending.cut(&e);
-                Err(e)
+                Some(Err(e))
             }
-        });
+        })
+    });
     Ok(builder
         .body(BodyExt::boxed(StreamBody::new(stream)))
         .expect("valid response"))
@@ -3393,6 +3417,7 @@ impl Unanswered {
     fn arrived(&self, record: &mut Record) {
         if let Some(u) = &self.upload {
             let got = u.so_far();
+            record.waited.sending = u.waited_ms();
             if record.request_bytes.get().is_some_and(|n| got < n) {
                 record.request_bytes = Some(got).into();
             }
@@ -3664,20 +3689,47 @@ fn framing_word(content_sha: &str) -> &str {
 /// handler reads it when the exchange with the store fails, to tell the
 /// program's mistake from the store's.
 #[derive(Clone, Default)]
-/// Whether the next piece is waited for, why the body failed, the payload
+/// Since when the next piece is waited for, why the body failed, the payload
 /// of a body that ended as it should, the payload that arrived so far, and
 /// how much of it each `aws-chunked` chunk held.
-struct Upload(Arc<parking_lot::Mutex<UploadState>>);
-type UploadState = (bool, Option<BodyError>, Option<u64>, u64, Option<usize>);
+struct Upload(
+    Arc<parking_lot::Mutex<UploadState>>,
+    /// How long the program was waited for, in ns.
+    Arc<std::sync::atomic::AtomicU64>,
+);
+type UploadState = (
+    Option<Instant>,
+    Option<BodyError>,
+    Option<u64>,
+    u64,
+    Option<usize>,
+);
 
 impl Upload {
     fn wait(&self, waiting: bool) {
-        self.0.lock().0 = waiting;
+        let since = std::mem::replace(&mut self.0.lock().0, waiting.then(Instant::now));
+        if let Some(t) = since {
+            self.waited_also(t.elapsed());
+        }
     }
 
     /// Whether the next piece of the body is being waited for.
     fn waiting(&self) -> bool {
-        self.0.lock().0
+        self.0.lock().0.is_some()
+    }
+
+    /// The program was waited for that long besides (a body read whole).
+    fn waited_also(&self, d: std::time::Duration) {
+        let ns = u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
+        self.1.fetch_add(ns, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How long the program was waited for, so far, in ms: its body's
+    /// pieces to come. The store's time is what is left.
+    fn waited_ms(&self) -> f32 {
+        let now = self.0.lock().0.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        let was = self.1.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6;
+        (was + now * 1000.0) as f32
     }
 
     fn fail(&self, e: BodyError) {
@@ -4122,6 +4174,10 @@ struct Pending {
     /// The read that named this one's key, and what this one names.
     named_by: Option<Arc<named::Answer>>,
     names: Option<Arc<named::Answer>>,
+    /// When the last piece was handed on, until the next is asked for: the
+    /// time the program took to take it, and those before it.
+    given: Option<Instant>,
+    taking: std::time::Duration,
 }
 
 /// An object a write made, if its 2xx answer does not say it failed.
@@ -4144,7 +4200,15 @@ impl MadeOnAnswer {
 }
 
 impl Pending {
+    /// The last piece has been taken: how long that was.
+    fn taken(&mut self) {
+        if let Some(t) = self.given.take() {
+            self.taking += t.elapsed();
+        }
+    }
+
     fn count(&mut self, piece: &[u8]) {
+        self.given = Some(Instant::now());
         self.read += piece.len() as u64;
         if let Some((k, names)) = &mut self.keys {
             k.feed(piece);
@@ -4166,6 +4230,8 @@ impl Pending {
 impl Drop for Pending {
     fn drop(&mut self) {
         if let Some(mut r) = self.record.take() {
+            self.taken();
+            r.waited.taking = (self.taking.as_secs_f64() * 1000.0) as f32;
             r.latency_ms = self
                 .received
                 .elapsed()

@@ -2,7 +2,7 @@
 
 import { announce, cleanup, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { bytes, count } from "../format";
-import { t } from "../i18n";
+import { lang, t } from "../i18n";
 import { api, asError } from "../native";
 import { report } from "../store";
 import type { ReviewPlan } from "../types";
@@ -40,7 +40,10 @@ function caseSaid(a: ReviewPlan["about"]): string {
 /** "Ask an agent…": who, what it is given (to be read before it goes), then the wait for its answer. */
 function ReviewDialog(props: { path: string; onClose: () => void; /** a review was kept with the run */ onKept: () => void }) {
   const redact = signal(false);
-  const plan = resource(() => ({ path: props.path, redact: redact() }), (x) => api.runs.reviewPlan(x.path, x.redact));
+  // where its code is, when the run does not say (a Go program names no line, a run may be from elsewhere)
+  const folder = signal<string | null>(null);
+  const plan = resource(() => ({ path: props.path, redact: redact(), folder: folder(), lang: lang() }), (x) => api.runs.reviewPlan(x.path, x.redact, x.folder, x.lang));
+  const pickFolder = () => void api.runs.pickFolder().then((f) => !gone && f && folder.set(f), report);
   // which agent: one found here, or a command typed
   const chosen = signal<string | null>(null);
   const typed = signal(untracked(lastCommand) ?? "");
@@ -99,8 +102,19 @@ function ReviewDialog(props: { path: string; onClose: () => void; /** a review w
               <Text class={TEXT.body} testID="review-about">
                 {caseSaid(p().about)}
               </Text>
-              <If when={!p().about.redacted && p().about.missing.length}>
-                <Notice tone="warn" testID="review-missing" text={t("review.missing", { files: p().about.missing.join(", ") })} />
+              <If when={!p().about.redacted}>
+                <If when={p().about.missing.length || !p().about.code.length}>
+                  <Notice tone="warn" testID="review-missing" text={p().about.missing.length ? t("review.missing", { files: p().about.missing.join(", ") }) : t("review.noCode")} />
+                </If>
+                <If when={p().about.left.length}>
+                  <Text class={TEXT.note} testID="review-left">
+                    {t("review.left", { files: p().about.left.join(", ") })}
+                  </Text>
+                </If>
+                <View class="flex-row items-center gap-2">
+                  <Button small icon="folder" label={t(folder() ? "review.otherFolder" : "review.folder")} disabled={waiting() !== null} onPress={pickFolder} testID="review-folder" />
+                  <If when={p().folder}>{(f) => <Text class={`min-w-0 flex-1 ${TEXT.codeQuiet}`}>{f()}</Text>}</If>
+                </View>
               </If>
               <If when={p().earlier}>{(e) => <Text class={TEXT.note}>{t("review.follows", { n: e().claims, run: e().path.split(/[\\/]/).pop()! })}</Text>}</If>
               <Check testID="review-redact" label={t("review.redact")} checked={redact()} onChange={(on) => redact.set(on)} />

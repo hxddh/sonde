@@ -2,6 +2,52 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [52.0.0] - 2026-12-29
+
+Every word is so: a slow program is not called a slow store, and what the recording did not see is said.
+
+### Added
+
+- **What a request waited for the program is told apart from the store**: for its body to come, for its answer to be taken. Where the time
+  went, what limits a run, the savings, the advice on a pool and the charts all count it as the program's. A PUT whose body the program
+  sent 30 ms late read as a store of 30.5 ms; it reads as 0.5 ms of the store and 30 ms of the program. JSON: `parts.programInMs`, among others.
+- **Requests that went to another store are said**, with the client, its line and how to change it (Python, Node.js, and DuckDB in a Python
+  program). A run that got none no longer says the program sent none (JSON: `elsewhere`).
+- **`sonde review` is given the program, not a file of it**: what the code imports from its own project is followed (Python, JavaScript,
+  TypeScript, Go) and `--code FOLDER` reads any language. A file there was no room for is named. In the app, choose the folder.
+- Each picture of a claim says what its colours are, and same-named files are told apart by folder. In the app, an agent answers in the
+  app's language.
+
+### Changed
+
+- **Breaking**: `programMs` in the time's parts holds what requests waited for the program, and `firstByteMs` and `transferMs` no
+  longer do. A recording made before 52.0 cannot tell them apart and reads as it did: compared with a new one, time seems to move from the
+  store to the program. Record the older side again to compare them.
+- A claim of a review is held to what the recording shows of it: writes at the same time count as one lost where they stored different things,
+  a count nearly right is right, and a quoted line is found where it is.
+
+### Fixed
+
+- Objects that hold the same by chance (a flag, an empty file) were called copies of the one read last.
+- `-o` into a folder that is not there named a hidden file of sonde's own (exit 70). It names the folder (exit 64).
+- `run` said where the time went twice when it drew it, and that nothing came twice when nothing did.
+- The most in flight, written over the last bars of the requests' chart, is a number on its scale.
+
+### 中文
+
+说出来的每一句都是真的：程序慢不再说成存储慢，录制没有看到的会明说。
+
+- 新增**把「等程序」和「等存储」分开**：请求体迟迟没到、应答迟迟没被取走，都算程序的时间。时间去向、运行瓶颈、预计节省、连接池建议和图表都按此计算。程序晚 30 毫秒才发出请求体的 PUT，过去记成存储花了 30.5 毫秒，现在是存储 0.5 毫秒、程序 30 毫秒。JSON 增加 `parts.programInMs` 等字段。
+- 新增**请求去了别的存储时明说**：指出是哪个客户端、在哪一行、怎么改（Python、Node.js，以及 Python 程序里的 DuckDB）。没有收到请求的运行，不再说程序「没有发出 S3 请求」（JSON：`elsewhere`）。
+- 新增**`sonde review` 收录整个程序，而不只是一个文件**：顺着 import 找到项目自己的文件（Python、JavaScript、TypeScript、Go），`--code 文件夹` 对任何语言都有效；放不下的文件会列出名字。应用里可以直接选择代码文件夹。
+- 每条结论的图都有图例；同名文件用所在文件夹区分。在应用里提问时，智能体用应用的语言回答。
+- **不兼容变更**：时间构成里的 `programMs` 现在包含请求等待程序的时间，`firstByteMs` 和 `transferMs` 不再包含。52.0 之前的录制分不清这两者，读法不变；拿它和新录制对比，会像是时间从存储挪到了程序，请把旧的一方重新录制。
+- 变更：核对评审结论时更看事实：同时写入、内容又不同的，算作丢失了一次写入；数量相近算对；引用的代码按它实际所在的行查找。
+- 修复：内容碰巧相同的对象（标记文件、空文件）曾被说成是最近读过的那个对象的复制。
+- 修复：`-o` 指向不存在的文件夹时，报错里是 sonde 自己的隐藏文件名（退出码 70），现在指出是哪个文件夹（退出码 64）。
+- 修复：`run` 画出时间去向后又用文字重复一遍；没有收到请求时也说了两遍。
+- 修复：请求图上「最多同时进行」的文字盖住了最后几根柱子，现在只在刻度上标数字。
+
 ## [51.1.0] - 2026-12-29
 
 What to change comes first, silence says what it is, and a fix is shown in figures.

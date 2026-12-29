@@ -18,7 +18,7 @@ it. This page is its contract ([contract.md](../contract.md)); `crates/analysis/
 ## The header
 
 ```json
-{"format":"sonde-run","version":3,"sonde":"51.1.0","created":"2026-11-12T10:00:00.123Z","endpoint":"prod","url":"https://s3.eu-west-1.amazonaws.com/","region":"eu-west-1","command":"python etl.py","cwd":"/home/me/etl","git":{"commit":"4f1c2e9…","branch":"main","dirty":false}}
+{"format":"sonde-run","version":3,"sonde":"52.0.0","created":"2026-11-12T10:00:00.123Z","endpoint":"prod","url":"https://s3.eu-west-1.amazonaws.com/","region":"eu-west-1","command":"python etl.py","cwd":"/home/me/etl","git":{"commit":"4f1c2e9…","branch":"main","dirty":false}}
 ```
 
 | Field | | |
@@ -72,6 +72,8 @@ One HTTP exchange, redacted before writing: signatures, keys and tokens are mask
 | `region` | optional, null | The region the request was signed for. |
 | `job` | optional, null | The job (or run tag) it belongs to. |
 | `firstByteMs` | optional | Until the response's first byte, in ms. |
+| `sendingMs` | optional | Of it, how long the request's body was waited for: the program's time, not the store's (52.0). |
+| `takingMs` | optional | After the first byte, how long the program was waited for to take the answer (52.0). |
 | `requester` | optional | Who sent it, as the store's log names them (an import). |
 | `injected` | optional | The fault scenario that answered it, delayed it or changed its answer (a trial). |
 
@@ -126,6 +128,8 @@ Written since format 3 for a program `sonde run` started; an imported run, a tri
   it all). Beside each of `at`, `doing` (45.0): 0 not said, 1 computing, 2 loading a module, 3 asleep, 4 waiting for a thread, 5 on the
   network, 6 waiting for a process of its own, 7 making an S3 client
   (46.1, Python; an older sonde reads it as 0).
+- `elsewhere` (52.0): on a places line of its own, with no `at`, the S3 clients of a Python or Node.js program that sent to a store
+  that is not sonde: `agent`, `host` (empty: not known) and `at`, the line, each once. What they sent is not in the run.
 - `usage`: the program's processes together: each of `at` is `[µs from time, µs of CPU since it began, KiB held]`.
 
 ## A log line
@@ -150,7 +154,7 @@ line's `text` says the same to one that does not.
 - **A new version** comes only with a change an older reader would misread (a field removed, renamed or redefined,
   a line kind it cannot skip, another encoding), in a major release ([contract.md](../contract.md)).
 - A sonde refuses a version it does not read by name, never partially:
-  `written by sonde 54.0.0, format 4; this sonde (51.1.0) reads formats 2 and 3: update sonde to read it`
+  `written by sonde 54.0.0, format 4; this sonde (52.0.0) reads formats 2 and 3: update sonde to read it`
   (`another sonde` when the header has no `sonde`; an older format is refused the same, without the advice).
 - A runs folder's `.index.jsonl` (each run's counts, exit code, trial verdicts with where each broke, `where`: `kind`,
   `key`, `caller`, and its `advice`: `key`, `args`) is sonde's cache and state, not part of this contract; an

@@ -16,6 +16,9 @@ const short = (key: string) => {
   return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : key;
 };
 
+/** The part of a request's bar in which it waited for the program to send its body. */
+const SENT = { fill: "fill-muted-foreground", swatch: "bg-muted-foreground" } as const;
+
 /** How many requests the waterfall draws, a row each at the one pitch. */
 const WATERFALL_ROWS = 12;
 
@@ -63,7 +66,7 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
       // the wait for the first byte, then the body: one bar in two shades
       const first = r.firstByteMs != null && r.firstByteMs < r.latencyMs ? r.firstByteMs : null;
       const late = props.stragglers?.get(r.id);
-      return { id: r.id, op: r.kind, target: r.target, start: s, firstEnd: s + (first ?? Math.max(r.latencyMs, 0.3)), end: s + Math.max(r.latencyMs, 0.3), part: r.part, tone: statusTone(r.status, r.errorIn2xx), status: r.status, ms: r.latencyMs, first, late: late === undefined ? "" : t("waterfall.times", { n: factor(late) }) };
+      return { id: r.id, op: r.kind, target: r.target, start: s, firstEnd: s + (first ?? Math.max(r.latencyMs, 0.3)), sentEnd: s + Math.min(r.sendingMs ?? 0, first ?? r.latencyMs), sending: r.sendingMs ?? 0, end: s + Math.max(r.latencyMs, 0.3), part: r.part, tone: statusTone(r.status, r.errorIn2xx), status: r.status, ms: r.latencyMs, first, late: late === undefined ? "" : t("waterfall.times", { n: factor(late) }) };
     }));
   // a row by its key's end; where two rows would read the same, by both ends of the key, and requests of one object
   // (an upload's parts) by what each of them is
@@ -78,8 +81,10 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
   const end = () => Math.max(...rows().map((r) => r.end), 1);
   const tip = () => {
     const r = hovered() === null ? null : rows()[hovered()!];
-    return r ? { title: `${r.status ?? "—"} ${r.op}`, lines: [r.target, `+${duration(r.start)} · ${duration(r.ms)}`, ...(r.first != null ? [t("waterfall.firstByte", { ms: duration(r.first) })] : []), ...(r.late ? [t("waterfall.straggler", { n: r.late })] : [])] } : null;
+    return r ? { title: `${r.status ?? "—"} ${r.op}`, lines: [r.target, `+${duration(r.start)} · ${duration(r.ms)}`, ...(r.first != null ? [t("waterfall.firstByte", { ms: duration(r.first) })] : []), ...(r.sending >= 0.1 ? [t("waterfall.sending", { ms: duration(r.sending) })] : []), ...(r.late ? [t("waterfall.straggler", { n: r.late })] : [])] } : null;
   };
+  // a request that waited for its body, a twentieth of its time or more: the program's part of its bar
+  const anySent = () => rows().some((r) => r.sending >= Math.max(0.1, r.ms / 20));
   const anyFirst = () => rows().some((r) => r.first != null);
   return (
     <If when={props.records.length > 1}>
@@ -118,6 +123,9 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
           <If when={anyFirst()}>
             <Bar base="start" value="firstEnd" color="tone" cornerRadii={TIP.span} inactiveOpacity={INACTIVE} stagger={0.4} />
           </If>
+          <If when={anySent()}>
+            <Bar base="start" value="sentEnd" class={SENT.fill} cornerRadii={TIP.span} inactiveOpacity={INACTIVE} stagger={0.4} />
+          </If>
           {/* (in the face every axis name is in, which the gutter's characters are reckoned for: a mono key outgrew it
               in Chinese, cut at its end as well as its start) */}
           <PlotAxis placement="left" format={(i) => names()[i] ?? ""} labelClass={AXIS_LABEL} />
@@ -125,7 +133,7 @@ export function Waterfall(props: { records: RecordSummary[]; onRecord?: (id: num
           <TimeAxis domain={[0, end()]} lengths />
         </Plot>
         <If when={anyFirst() || props.records.length > WATERFALL_ROWS}>
-          <Legend gutter items={anyFirst() ? [{ label: t("waterfall.firstByteKey"), swatch: "bg-bar" }, { label: t("waterfall.bodyKey"), swatch: "bg-bar/45" }] : []}>
+          <Legend gutter items={anyFirst() ? [...(anySent() ? [{ label: t("waterfall.sendingKey"), swatch: SENT.swatch }] : []), { label: t("waterfall.firstByteKey"), swatch: "bg-bar" }, { label: t("waterfall.bodyKey"), swatch: "bg-bar/45" }] : []}>
             <If when={props.records.length > WATERFALL_ROWS}>
               <ChartNote>{slowest() ? t("waterfall.slowest", { n: WATERFALL_ROWS, of: count(props.records.length) }) : t("waterfall.more", { n: props.records.length - WATERFALL_ROWS })}</ChartNote>
             </If>

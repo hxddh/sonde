@@ -156,6 +156,7 @@ fn record(
         request_bytes: Some(up).into(),
         response_bytes: Some(down).into(),
         first_byte_ms: Some((ms * (0.3 + 0.6 * rng.unit()) * 1000.0).round() / 1000.0).into(),
+        waited: Default::default(),
         rare: reqlog::Rare {
             endpoint: "prod".into(),
             url,

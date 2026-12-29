@@ -295,28 +295,44 @@ fn object(r: &Record) -> u64 {
     h.finish()
 }
 
+/// The most keys of one content remembered.
+const ALIKE: usize = 32;
+
 /// Lets go of the reads of one content (key, id, end; in the order they were
 /// sent) that no write sent from `now` on is told by: of those ended by then,
-/// the last stays, and the last of another key. Those on their way stay too:
-/// each may be the one a program's next write is a copy of.
-fn still_said(reads: &mut Vec<(u64, u64, i64)>, now: i64) {
-    let mut kept: [Option<u64>; 2] = [None; 2];
+/// the last of each key stays, of the last [`ALIKE`] keys. Those on their way
+/// stay too: each may be the one a program's next write is a copy of.
+fn still_said(reads: &mut Vec<Read>, now: i64) {
+    let mut kept: Vec<u64> = Vec::new();
     let mut at = reads.len();
     while at > 0 {
         at -= 1;
-        let (key, _, ended) = reads[at];
+        let (key, _, ended, _) = reads[at];
         if ended > now {
             continue;
         }
-        match kept {
-            [None, _] => kept[0] = Some(key),
-            [Some(k), None] if k != key => kept[1] = Some(key),
-            _ => {
-                reads.remove(at);
-            }
+        if kept.contains(&key) || kept.len() >= ALIKE {
+            reads.remove(at);
+        } else {
+            kept.push(key);
         }
     }
 }
+
+/// A read of a content: its key, its id, its end, and its key's last name.
+type Read = (u64, u64, i64, u64);
+
+/// A key's last name, as a number.
+fn name_of(r: &Record) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let key = r.key.as_deref().unwrap_or("");
+    key.trim_end_matches('/').rsplit('/').next().hash(&mut h);
+    h.finish()
+}
+
+/// A content this short is had by two objects by chance (a flag, a number).
+const SHORT: u64 = 64;
 
 /// Each write of a content an answer before it said, by its place in
 /// `records` (in any order); `tag` says each one's [`tag`] by its place. What is held is of
@@ -353,7 +369,7 @@ fn matched(records: &[Record], tag: impl Fn(usize) -> u64) -> Vec<(usize, Was)> 
     // both by answers in before the write was sent
     let mut holds: HashMap<u64, (u64, u64, i64)> = HashMap::new();
     let mut before: HashMap<u64, (u64, i64)> = HashMap::new();
-    let mut read: HashMap<u64, Vec<(u64, u64, i64)>> = HashMap::new();
+    let mut read: HashMap<u64, Vec<Read>> = HashMap::new();
     let mut out = Vec::new();
     for i in order {
         let (r, t) = (&records[i as usize], tag(i as usize));
@@ -381,8 +397,23 @@ fn matched(records: &[Record], tag: impl Fn(usize) -> u64) -> Vec<(usize, Was)> 
                     .flatten()
                     .find(|h| h.1 <= sent)
             });
-            let copy =
-                (read.get(&t).into_iter().flatten().rev()).find(|h| h.0 != key && h.2 <= sent);
+            // (where many objects are alike, or the content is next to none,
+            // that one was read and another written like it is no copy: one
+            // under the same name is. 51.1 called every write of an `x` the
+            // copy of the `x` read last)
+            let copy = {
+                let mut of = (read.get(&t).into_iter().flatten().rev())
+                    .filter(|h| h.0 != key && h.2 <= sent);
+                let last = of.next();
+                let short = r.request_bytes.get().is_some_and(|n| n <= SHORT);
+                match last {
+                    Some(l) if short || of.clone().any(|h| h.0 != l.0) => {
+                        let name = name_of(r);
+                        std::iter::once(l).chain(of).find(|h| h.3 == name)
+                    }
+                    last => last,
+                }
+            };
             match (same, copy) {
                 (Some(h), _) => out.push((i as usize, Was::Same(h.0))),
                 (None, Some(h)) => out.push((i as usize, Was::Copy(h.1))),
@@ -395,7 +426,7 @@ fn matched(records: &[Record], tag: impl Fn(usize) -> u64) -> Vec<(usize, Was)> 
         {
             let of = read.entry(t).or_default();
             still_said(of, sent);
-            of.push((key, r.id, ended));
+            of.push((key, r.id, ended, name_of(r)));
         }
         // (a read on its way does not take the place of one that ended: the
         // one before it, of the same content, is kept beside it)
@@ -537,6 +568,29 @@ mod tests {
             rec(4, "PutObject", "out/b", "\"z\""),
         ];
         assert_eq!(both(&rs), [(1, Was::Copy(1))]);
+    }
+
+    #[test]
+    fn contents_alike_by_chance_are_no_copies() {
+        // many objects hold the same: a write like them is a copy of the one
+        // under its own name, not of the one read last
+        let rs = [
+            rec(1, "GetObject", "in/a", "\"x\""),
+            rec(2, "GetObject", "in/b", "\"x\""),
+            rec(3, "PutObject", "log/1", "\"x\""),
+            rec(4, "PutObject", "out/a", "\"x\""),
+        ];
+        assert_eq!(both(&rs), [(3, Was::Copy(1))]);
+        // next to nothing in it: only under its name
+        let mut rs = [
+            rec(1, "GetObject", "in/a", "\"x\""),
+            rec(2, "PutObject", "done/1", "\"x\""),
+            rec(3, "PutObject", "out/a", "\"x\""),
+        ];
+        for r in &mut rs[1..] {
+            r.request_bytes = Some(2).into();
+        }
+        assert_eq!(both(&rs), [(2, Was::Copy(1))]);
     }
 
     #[test]

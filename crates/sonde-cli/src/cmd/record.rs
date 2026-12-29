@@ -690,7 +690,10 @@ pub(super) fn print_summary_of(
     // where its time went, unless what limits the run is the program's own
     // work: its line says that share and time already (38.0 said it twice)
     let limit_is_program = a.limit.as_ref().is_some_and(|l| l.kind == "program");
-    let time = a.time.as_ref().filter(|_| !limit_is_program);
+    // (nor where its bar is drawn, each part of it with its time: 51.1 said
+    // the waiting in three lines)
+    let drawn = a.why.whole.is_some() && s.program_ms.is_some();
+    let time = (a.time.as_ref()).filter(|_| !limit_is_program && !drawn);
     // operations said when they are not the requests again (nor nearly)
     let mut head = output::count(s.requests as usize, "request");
     if a.episodes.len() * 100 < s.requests as usize * 99 {
@@ -718,8 +721,10 @@ pub(super) fn print_summary_of(
     }
     // (spread over whole seconds by sonde, waiting would be sonde's guess)
     // (the time account below says it, when there is one)
-    if p.waiting_ms > 0.0 && !header.whole_seconds && time.is_none() {
-        head.push_str(&format!(", waiting {}", output::duration(p.waiting_ms)));
+    // (what of it the store was waited for, where that is known)
+    let waiting = a.time.as_ref().map_or(p.waiting_ms, |t| t.waiting_ms);
+    if waiting > 0.0 && !header.whole_seconds && time.is_none() && !drawn {
+        head.push_str(&format!(", waiting {}", output::duration(waiting)));
     }
     // (under a cent the table's shares say it)
     if p.cost.amount >= sonde_analysis::program::CENT {
@@ -775,6 +780,10 @@ pub(super) fn print_summary_of(
     if let Some(why) = &a.unreachable {
         let why = sonde_analysis::signals::unreachable_said(why, &header.endpoint);
         say(format!("  {}", paint(&why, "33", color)));
+    }
+    // what the program sent where sonde was not: this run is not all of it
+    for g in a.elsewhere.iter().filter(|_| stdout || s.requests > 0) {
+        say(format!("  {}", paint(&g.text, "33", color)));
     }
     if says == Says::Head {
         return;
@@ -968,7 +977,8 @@ pub(super) fn print_summary_of(
             say(line.to_string());
         }
     }
-    if let Some((since, asked)) = since {
+    // (a run just made that recorded nothing says so once, with what to do)
+    if let Some((since, asked)) = since.filter(|(s, _)| stdout || !s.empty) {
         for line in super::fixloop::since_lines(since, asked, None, color) {
             say(line);
         }
@@ -1159,7 +1169,8 @@ fn say_refused(s: &sonde_analysis::summary::Summary, color: bool, say: &dyn Fn(S
     }
 }
 
-/// `-o FILE` and a file there: refused (64) unless `--force`. One rule for
+/// `-o FILE` and a file there: refused (64) unless `--force`; in a folder
+/// that is not there, refused. One rule for
 /// every command that writes a file it is given (`run`, `import`, `share`).
 pub(super) fn refuse_existing(out: &Path, force: bool) -> anyhow::Result<()> {
     refuse_existing_for(out, out, force)
@@ -1168,6 +1179,15 @@ pub(super) fn refuse_existing(out: &Path, force: bool) -> anyhow::Result<()> {
 /// [`refuse_existing`] of a file `-o asked` writes too (the tour's
 /// `x-fixed.sonde`): the free name said is one beside what was asked.
 pub(super) fn refuse_existing_for(out: &Path, asked: &Path, force: bool) -> anyhow::Result<()> {
+    // (51.1 failed as it began to write, with the name of a hidden file of its own)
+    if let Some(folder) = out.parent().filter(|p| !p.as_os_str().is_empty())
+        && !folder.is_dir()
+    {
+        return Err(super::usage_hint(
+            format!("-o {}: no folder {}", out.display(), folder.display()),
+            "make the folder first, or -o a file in one that is there",
+        ));
+    }
     if !force && out.symlink_metadata().is_ok() {
         // (the file there is often the run a new one is to be compared
         // with: a name beside it keeps both)

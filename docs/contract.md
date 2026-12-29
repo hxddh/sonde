@@ -246,6 +246,12 @@ Within a major:
   - Findings: `obs.small`, `obs.rmw`, `obs.deletedinuse`, `obs.sweptunread`, `obs.serial` and `obs.ranges` are said of fewer runs.
     A budget of findings that counts them passes as before.
 - **51.1**: `review.since.measured` is new. The text of `show` and `run` says the findings before the time; text is not a contract, `-f json` is.
+- **52.0**:
+  - What requests waited for the program (its body, its taking of the answer) is the program's: in `limit.parts`, `tail` and
+    `since.change.limit`, `programMs` holds it and `firstByteMs` and `transferMs` do not (`programInMs`: how much of it was in requests).
+    `limit.kind` is `program` for more runs. A recording made before 52.0 does not tell them apart, and reads as it did.
+  - `obs.copied` is said of fewer runs: of objects that hold the same by chance, no more. `elsewhere` is new.
+  - `-o` into a folder that is not there exits 64; it exited 70.
 
 A major is released when something here has to break, and not otherwise held back or saved up: what breaks is said
 above.

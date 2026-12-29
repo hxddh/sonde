@@ -1298,9 +1298,19 @@ async fn every_json_output_is_as_its_schema_says() {
         }
         w.flush().unwrap();
         drop(w);
+        // a client of it that went to another store, as its hook says (52.0)
+        let mut said = std::fs::read_to_string(&path).unwrap();
+        said.push_str(
+            "{\"places\":{\"pid\":7,\"time\":1,\"elsewhere\":[{\"agent\":\"Boto3/1.43\",\"host\":\"other:9000\",\"at\":\"etl.py:4 load\"}]}}\n",
+        );
+        std::fs::write(&path, said).unwrap();
         let shown = b
             .json(&["show", path.to_str().unwrap(), "--all", "-f", "json"], 0)
             .await;
+        let gone = &shown["elsewhere"][0];
+        assert_eq!(gone["client"], "boto3", "{gone}");
+        assert_eq!(gone["host"], "other:9000", "{gone}");
+        assert_eq!(gone["place"], "etl.py:4 load", "{gone}");
         let limit = &shown["limit"];
         assert_eq!(limit["kind"], "failed", "{limit}");
         assert_eq!(limit["why"], why, "{limit}");
