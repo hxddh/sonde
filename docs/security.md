@@ -43,8 +43,9 @@ destructive actions are gated, and a recorded program is limited by a policy.
 
 What a run keeps of a program's output, and what a review gives of its code, passes one masker (51.0): AWS keys, private keys,
 tokens by their makers' forms (GitHub, GitLab, Slack, Stripe, Google, npm, PyPI, JWT, …), `Authorization` headers, passwords in URLs, signed
-URLs' signatures, and values given to a name that says so (`password`, `secret`, `token`, `api_key`, …). A secret under a name that does
-not say so, in no known form, is not found; e-mail addresses, telephone numbers and other personal data are left as they are.
+URLs' signatures, and values given to a name that says so (`password`, `secret`, `token`, `api_key`, …). In a case, a value masked in the
+code or the command is masked in the output too, where it stands with no name (51.1; six characters or more). A secret under a name that
+does not say so, in no known form, is not found; e-mail addresses, telephone numbers and other personal data are left as they are.
 
 ## Files
 

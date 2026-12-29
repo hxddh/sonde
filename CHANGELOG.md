@@ -2,6 +2,42 @@
 
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org).
 
+## [51.1.0] - 2026-12-29
+
+What to change comes first, silence says what it is, and a fix is shown in figures.
+
+### Added
+
+- **A run with no finding says so**, in the CLI and the app: its requests were checked, not whether its data is right, and `sonde review` has
+  an agent judge that. Of 90 such runs in our set, 36 were of programs with a mistake.
+- **`sonde review --since` shows both runs whole**: requests, bytes and time, then and now (JSON: `review.since.measured`).
+- **An agent alone, beside an agent with sonde** ([figures](docs/accuracy.md#with-an-agent-sonde-review)), and what the recording adds.
+
+### Changed
+
+- **`show` and `run` say the findings before where the time went.** The first was at line 9; it is at line 4. Nothing is left out, and
+  `-f json` is as it was: over 190 programs, the same 148 findings.
+
+### Fixed
+
+- A password of the program's code, printed by it with no name beside it, was masked in the code and not in the output a review is given.
+- A claim that rests on a request that failed in the run is no longer *unproven* because a trial of another failure passed.
+- `review --code` took a relative folder (`--code .`) and read no code in it, without a word.
+- For contributors: the History test opened the run before when the new one was slow to begin (Windows, by schedule).
+
+### 中文
+
+先说该改什么；没有发现时说清楚查了什么；改完之后给出前后数字。
+
+- 新增**没有发现时的说明**（命令行和应用）：只检查了请求，没有判断数据对不对，可以用 `sonde review` 让智能体判断。我们的程序集里有 90 次运行没有任何发现，其中 36 个程序其实有错。
+- 新增**`sonde review --since` 给出两次运行的整体数字**：前后的请求数、字节数和时间（JSON：`review.since.measured`）。
+- 新增**智能体单独评审与配合 sonde 评审的对比**（[数据](docs/accuracy.md#with-an-agent-sonde-review)），并说明录制带来了什么。
+- 变更：**`show` 和 `run` 先列发现，再说时间花在哪里。** 第一条发现从第 9 行提前到第 4 行，内容一条不少，`-f json` 不变：190 个程序上仍是同样的 148 条发现。
+- 修复：代码里的密码被程序直接打印出来、旁边又没有名字时，评审案卷只遮住了代码，没有遮住输出。
+- 修复：结论所依据的请求在这次运行里确实失败了，就不再因为另一种故障的试验通过而判为「未证实」。
+- 修复：`review --code` 给相对路径（如 `--code .`）时读不到代码，也不提示。
+- 面向贡献者：新运行启动较慢时，历史页测试会误开上一次运行（Windows 定时任务）。
+
 ## [51.0.0] - 2026-12-28
 
 A review to rely on: nothing secret goes with it, a slip does not undo it, and after the fix it says what is gone.

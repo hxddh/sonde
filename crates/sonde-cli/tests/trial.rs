@@ -3420,6 +3420,17 @@ async fn a_review_follows_its_claims_to_the_program_as_changed_and_waits_only_so
         .run(None, &["review", "r.sonde", "--code", "nowhere"])
         .await;
     assert_ne!(not.code, Some(0));
+    // (a folder relative to where sonde stands: 51.0 read nothing in it, and said nothing)
+    let mut run = sonde_analysis::run::RunFile::open(&b.path("r.sonde")).unwrap();
+    for r in &mut run.records {
+        let place = reqlog::Header::new("x-sonde-caller", "etl.py:1 main");
+        r.lists_mut().request_headers.push(place);
+    }
+    sonde_analysis::import::save(&run, &b.path("placed.sonde")).unwrap();
+    std::fs::write(b.path("src/etl.py"), "put_it_there()\n").unwrap();
+    let args = ["review", "placed.sonde", "--code", "src"];
+    let o = b.run(None, &args).await;
+    assert!(o.stdout.contains("put_it_there()"), "{}", o.stdout);
     let both = ["review", "r.sonde", "--code", "src", "--redact"];
     assert_eq!(b.run(None, &both).await.code, Some(64));
     let slow = match cfg!(windows) {

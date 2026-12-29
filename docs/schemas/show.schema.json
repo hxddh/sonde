@@ -5844,6 +5844,58 @@
         "unknown": {
           "type": "integer"
         },
+        "measured": {
+          "type": "object",
+          "description": "Both runs whole, as measured, whatever changed between them (51.1). Absent when the earlier run could not be read.",
+          "properties": {
+            "before": {
+              "type": "object",
+              "properties": {
+                "requests": {
+                  "type": "integer"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "description": "Sent and received."
+                },
+                "ms": {
+                  "type": "number",
+                  "description": "The run's time, as `summary` says it."
+                }
+              },
+              "required": [
+                "requests",
+                "bytes",
+                "ms"
+              ]
+            },
+            "now": {
+              "type": "object",
+              "properties": {
+                "requests": {
+                  "type": "integer"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "description": "Sent and received."
+                },
+                "ms": {
+                  "type": "number",
+                  "description": "The run's time, as `summary` says it."
+                }
+              },
+              "required": [
+                "requests",
+                "bytes",
+                "ms"
+              ]
+            }
+          },
+          "required": [
+            "before",
+            "now"
+          ]
+        },
         "claims": {
           "type": "array",
           "description": "The earlier run's claims, those `unproven` left out.",

@@ -2022,6 +2022,10 @@ async fn every_json_output_is_as_its_schema_says() {
             let of = &said["review"];
             assert_eq!(of["again"], true, "{of}");
             assert_eq!(of["since"]["still"], 1, "{of}");
+            // (the same file: nothing moved)
+            let m = &of["since"]["measured"];
+            assert!(m["now"]["requests"].as_u64() > Some(0), "{m}");
+            assert_eq!(m["before"], m["now"], "{m}");
             assert_eq!(of["since"]["claims"][0]["by"], "agent", "{of}");
             // said to be gone, by a fact that is not so: not known, and why
             let answer = serde_json::json!({"claims": [], "before": [{"claim": 1, "now": "gone",

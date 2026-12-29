@@ -208,17 +208,17 @@ Exit 4 when the dry run would delete any.
 `sonde show [FILE] [--since RUN] [--requests] [--errors] [--all] [--by DIM] [-f json]` prints the whole plan (as
 `run` does on a program's first run):
 
-1. [What limits the run](#what-limits-a-run); a busy prefix near throttling.
-2. The head line: requests (and operations, when far fewer), SDK, endpoint, duration, cost (from a cent;
+1. The head line: requests (and operations, when far fewer), SDK, endpoint, duration, cost (from a cent;
    [a month](#money-a-month)), errors, not found.
-3. Where the time went (`your program ran 960 ms: its own work 250 ms (26%) · waiting on the store …`): the
-   program's own, the round trips (count, median), the bytes when moving them took most. A trial's requests sonde
+2. The [diagnoses](#diagnoses) (51.1: before the time): the first in full, the others a line each; with two or more, `in all (N findings):
+   …`. None: that its requests were checked and not whether its data is right, and the [review](#sonde-review) that can tell.
+3. [What limits the run](#what-limits-a-run), and where the time went (`your program ran 960 ms: its own work 250 ms (26%) · waiting on
+   the store …`): the program's own, the round trips (count, median), the bytes when moving them took most. A trial's requests sonde
    held or answered are apart. Not for an import or `--listen`, nor when the program's own work is what limits the
-   run (1. says it).
+   run (said already).
    The run from its start to its exit as one bar, each part named, and which functions its requests were for; what the
    run would take on a store that answers in 25 ms, as S3 does from its own region ([how](#what-the-program-was-doing)).
-4. The [diagnoses](#diagnoses): the first in full, the others a line each; with two or more, `in all (N findings):
-   …`.
+4. What it takes for granted, and a busy prefix near throttling.
 5. A table by kind: requests, errors, p95, waiting and share, cost share. `*`: under 20 requests when others have
    more. None under 10 requests, but with `--all`.
    Then a table by what the requests were for ([operations](#what-the-program-was-doing)).
@@ -347,7 +347,7 @@ stands as:
 |---|---|
 | **proven** | a trial broke the data it speaks of, or the run itself shows a write lost |
 | **evidence** | the facts it rests on hold: all, or all but one of four or more, that one shown (51.0). What the recording cannot tell (`?`) counts neither way |
-| **unproven** | its facts do not hold, there is none about a request, or the trial that would show it survived |
+| **unproven** | its facts do not hold, there is none about a request, or the trial that would show it survived and it rests on no request that failed in the run itself (51.1) |
 
 *Evidence* is not proof: the facts are true, and unless one of them is itself data gone wrong, that harm comes of them is the agent's
 word (it says so; JSON `shown: false`). `--prove` runs the program again under the trial each claim names (`crash`, `two-copies`,
@@ -355,7 +355,7 @@ word (it says so; JSON `shown: false`). `--prove` runs the program again under t
 
 **After the fix**, run the program again and give the earlier run as `--since`: each claim that stood is **gone**, **still** there or
 **unknown**. A trial it named tells first, then this run, where it shows data gone wrong as before; the rest an agent is asked, and
-only an answer whose facts hold in this run counts. Without `--with` or `--answer`, what the recording and its trials tell.
+only an answer whose facts hold in this run counts. Both runs are given whole: requests, bytes, time (51.1). Without `--with` or `--answer`, what the recording and its trials tell.
 
 `check` never fails for a review. The last one is kept with the run: `show` prints it, and a [shared page](#sonde-share) holds it. In
 the app, **Ask an agent…** on a run does the same: it finds the agents installed, shows the case before it is sent, and draws each
@@ -747,7 +747,7 @@ what changed. Only for a plain settings line set once ([when](dev/architecture.m
 
 ## What limits a run
 
-`show` (and `run`) says first the one thing most of the run's time went to, and its share (`limited by round trips
+Of the time, `show` (and `run`) says first the one thing most of the run's time went to, and its share (`limited by round trips
 one after another: 65% of the run's time in 91 requests, about one at a time`; `limit`). The time is split by each
 request's [attributed](#findings) part at its first byte: the program's own (nothing in flight), waiting for first
 bytes, transfer, throttled, other failures.

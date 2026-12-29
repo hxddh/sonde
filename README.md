@@ -8,13 +8,13 @@ to the program, no account needed to try:
 ```console
 $ sonde run -e demo -- python etl.py
 291 requests (13 operations) from object_store 0.13 to demo in 763 ms
-  ^^llllllllllllllllllllllllllll###################ll=$$$$$$$$ 763 ms
-  l loading modules 377 ms  # computing 180 ms  $ exiting 106 ms  = waiting for the store 60 ms  ^ starting 28 ms
 · 12 commits to demo/events added 11.9 KiB in all: 237 requests, 21 a commit, and more each time (11 at first, 31 at the last)
     saving: ≈216 ms of 763 ms attributed (28%)
     at etl.py:11 load
     fix: # one commit for the rows at hand, not one each
          write_deltalake("s3://demo/events", pa.concat_tables(batches), mode="append")
+  ^^llllllllllllllllllllllllllll###################ll=$$$$$$$$ 763 ms
+  l loading modules 377 ms  # computing 180 ms  $ exiting 106 ms  = waiting for the store 60 ms  ^ starting 28 ms
 ```
 
 It is held to be right itself: on jobs of Delta, Iceberg, Lance, Polars, pandas, Arrow, s3fs and Zarr, from the problem to

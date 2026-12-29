@@ -86,21 +86,22 @@ const PREFIXES: &[(&str, usize)] = &[
 /// `text` with its secrets masked, and how many there were. Its lines stay
 /// as many as they were.
 pub fn masked(text: &str) -> (String, usize) {
-    let mut found = Vec::new();
-    keys_of_pem(text, &mut found);
-    in_urls(text, &mut found);
-    tokens(text, &mut found);
-    after_words(text, &mut found);
-    named(text, &mut found);
-    found.retain(|r| !r.is_empty() && !text[r.clone()].starts_with('«'));
-    found.sort_by_key(|r| (r.start, r.end));
-    let mut spans: Vec<Range<usize>> = Vec::new();
-    for r in found {
-        match spans.last_mut() {
-            Some(last) if r.start < last.end => last.end = last.end.max(r.end),
-            _ => spans.push(r),
-        }
+    masked_too(text, &[])
+}
+
+/// [`masked`], with values known for secrets from elsewhere (a program's
+/// code) masked where they stand alone: a password it prints with no name.
+pub fn masked_too(text: &str, known: &[String]) -> (String, usize) {
+    let mut found = found(text);
+    for v in known {
+        let whole = |r: &Range<usize>| {
+            let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+            !word(text[..r.start].chars().next_back()) && !word(text[r.end..].chars().next())
+        };
+        let all = text.match_indices(v.as_str()).map(|(i, _)| i..i + v.len());
+        found.extend(all.filter(whole));
     }
+    let spans = joined(found);
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
     for r in &spans {
@@ -111,6 +112,51 @@ pub fn masked(text: &str) -> (String, usize) {
     }
     out.push_str(&text[from..]);
     (out, spans.len())
+}
+
+/// A shorter value is a word like any other: masked where it is named alone.
+const KNOWN: usize = 6;
+
+/// The values [`masked`] hides in `text`, for [`masked_too`].
+pub fn values(text: &str) -> Vec<String> {
+    // (one not in quotes, nor in a URL, may be a name of the code's: `cfg.password`)
+    let quoted = |r: &Range<usize>| text[..r.start].ends_with(['"', '\'', '`']);
+    let mut all: Vec<String> = (found(text).into_iter())
+        .filter(|r| {
+            quoted(r)
+                || text[r.end..].starts_with('@')
+                || !text[r.clone()].contains(['[', '(', '{', '.'])
+        })
+        .map(|r| text[r].to_string())
+        .filter(|v| v.chars().count() >= KNOWN && !v.contains('\n'))
+        .collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+fn found(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    keys_of_pem(text, &mut found);
+    in_urls(text, &mut found);
+    tokens(text, &mut found);
+    after_words(text, &mut found);
+    named(text, &mut found);
+    found.retain(|r| !r.is_empty() && !text[r.clone()].starts_with('«'));
+    found
+}
+
+/// Ranges in order, those that meet made one.
+fn joined(mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    found.sort_by_key(|r| (r.start, r.end));
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    for r in found {
+        match spans.last_mut() {
+            Some(last) if r.start < last.end => last.end = last.end.max(r.end),
+            _ => spans.push(r),
+        }
+    }
+    spans
 }
 
 /// Text that comes in pieces, masked a whole line at a time: what is a
@@ -400,7 +446,8 @@ fn named(text: &str, found: &mut Vec<Range<usize>>) {
         }
         let n = text[j..].find(|c: char| c.is_whitespace() || "\"'`,;&)}]<>\\".contains(c));
         let v = n.map_or(&text[j..], |n| &text[j..j + n]);
-        if v.len() >= 4 && !filled_in(v) && !v.contains('(') {
+        // (`os.environ["…"]`, cut at its quote: code, not a value)
+        if v.len() >= 4 && !filled_in(v) && !v.contains('(') && !v.ends_with('[') {
             found.push(j..j + v.len());
         }
         i = j + v.len();
@@ -497,6 +544,23 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_of_the_code_is_masked_where_it_is_printed_bare() {
+        let known = values(
+            "password = \"correct horse battery\"\npin_secret = \"abcd\"\nurl = \"redis://:s3cr3t.pw@cache\"\n",
+        );
+        assert_eq!(known, ["correct horse battery", "s3cr3t.pw"]);
+        let (out, n) = masked_too(
+            "as correct horse battery, by (s3cr3t.pw)\nxs3cr3t.pw abcd",
+            &known,
+        );
+        assert_eq!(n, 2);
+        assert_eq!(out, format!("as {HIDDEN}, by ({HIDDEN})\nxs3cr3t.pw abcd"));
+        // (one that is named too is one)
+        assert_eq!(masked_too("password: s3cr3t.pw", &known).1, 1);
+        assert_eq!(masked_too("", &known), (String::new(), 0));
+    }
+
+    #[test]
     fn what_is_no_secret_stays() {
         for text in [
             r#"key = "state/latest.json""#,
@@ -508,6 +572,7 @@ mod tests {
             "client(aws_secret_access_key=cfg.key2, region=r)",
             r#"url = f"postgres://{user}:{password}@{host}/db""#,
             r#"secret = os.environ["APP_SECRET"]"#,
+            r#"    "secret": os.environ["AWS_SECRET_ACCESS_KEY"],"#,
             r#"tokens = text.split()"#,
             r#"s3.get_object(Bucket="demo-bucket", Key="in/2024/01/02/part-00000.parquet")"#,
             r#"etag = "9b2cf535f27731c974343645a3985328""#,
