@@ -238,8 +238,14 @@ def one_waited_for(ask):
     program, _ = parts_of(v)
     # (what the buffers between them held, the program worked on once its request was over: its own time as well)
     own = v["limit"]["parts"]["programMs"]
-    ok = program >= 0.4 * true["working"] and own >= 0.85 * true["working"] and v["limit"]["kind"] == "program"
-    return ok, f"{v['limit']['kind']}, {program:.0f} ms of its own inside requests, {own:.0f} in all, and worked {true['working']:.0f} in them"
+    # what limits the run is whichever really took more of it: a slow store that took 64 MiB to begin with is the limit,
+    # and to call that the program would be as wrong (either word is right within a tenth)
+    store = true["store"] + true.get("seed", 0)
+    mine = v["limit"]["wallMs"] - store
+    limit = v["limit"]["kind"]
+    limits = (limit == "program" or mine <= 1.1 * store) and (limit in ("firstByte", "transfer") or store <= 1.1 * mine)
+    ok = program >= 0.4 * true["working"] and own >= 0.85 * true["working"] and limits
+    return ok, f"{limit}, {program:.0f} ms of its own inside requests, {own:.0f} in all, and worked {true['working']:.0f} in them; the store took {store:.0f} of {v['limit']['wallMs']:.0f}"
 
 
 def many_waited_for(ask):

@@ -23,12 +23,12 @@ export { commandLine, exactText, programOf, ranCommand, scrubCommand } from "../
 export { RunList, tellApart } from "./runlist";
 
 /** Where the program sent S3 requests that are not in the run, and how to have them in it: each client at its line. */
-export function Elsewhere(props: { of: RunView["elsewhere"] }) {
+export function Elsewhere(props: { of: RunView["elsewhere"]; /** none reached sonde: the page says so over it */ none?: boolean }) {
+  // (what to change is said once, of clients that take the same)
+  const text = () => [...props.of!.map((g) => say([g.said], g.text)), ...new Set(props.of!.map((g) => say([g.how], "")))].join("\n");
   return (
     <If when={props.of?.length}>
-      <Notice tone="warn" testID="elsewhere" title={t("runs.elsewhere")} text={props.of!.map((g) => say([g.said], g.text)).join("\n")}>
-        <Each of={[...new Set(props.of!.map((g) => say([g.how], "")))]}>{(how) => <Text class={`select-text ${TEXT.note}`}>{how()}</Text>}</Each>
-      </Notice>
+      <Notice tone="warn" testID="elsewhere" title={props.none ? undefined : t("runs.elsewhere")} text={text()} />
     </If>
   );
 }

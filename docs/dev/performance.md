@@ -132,7 +132,7 @@ A listing of one prefix is an operation held in place as a GET is (35.0: before,
 thousand of a kind that weigh the most (before, every prefix listed twice was one, a KiB each).
 
 How:
-- **The record** (`reqlog::Record`, 112 bytes): its kind and method are interned `Name`s (2 bytes each), its bucket a
+- **The record** (`reqlog::Record`, 104 bytes): its kind and method are interned `Name`s (2 bytes each), its bucket a
   text the run's records share (41.0: a run can name more buckets than a process has names); a
   size and the first byte's time take 8 bytes each; its query and headers are one list behind a pointer that records
   holding the same share; what few have (an error's body, a fault's mark) and what no analysis reads (the URL, the

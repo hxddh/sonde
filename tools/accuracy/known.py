@@ -158,7 +158,7 @@ def a_body_made_as_it_goes():
 
 def an_answer_taken_slowly():
     # (large enough that no buffer between the two holds much of it)
-    s3.put_object(Bucket=B, Key="known/big", Body=b"x" * (64 << 20))
+    timed("seed", lambda: s3.put_object(Bucket=B, Key="known/big", Body=b"x" * (64 << 20)))
     began = time.perf_counter()
     for piece in s3.get_object(Bucket=B, Key="known/big")["Body"].iter_chunks(1 << 20):
         timed("working", lambda: work(15))

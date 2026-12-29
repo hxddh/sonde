@@ -148,7 +148,7 @@ export function NoRequests(props: { command: string; /** the store it ran agains
     <If when={!props.last || (!props.last.killed && props.last.exit !== 127)} else={<Empty icon="activity" text={props.last?.killed ? t("run.stoppedEmpty") : t("run.notFound")} />}>
       <View testID="run-no-requests" class="flex-1 items-center justify-center gap-3 p-6">
         <If when={failed()} else={<Title center>{one(text().head)}</Title>}>{(code) => <ExitedEarly code={code()} />}</If>
-        <Elsewhere of={props.elsewhere} />
+        <Elsewhere of={props.elsewhere} none />
         <If when={text().intro}>{(intro) => <Text class={`${SURFACE.note} text-center ${TEXT.bodyQuiet}`}>{one(intro())}</Text>}</If>
         <If when={text().ways.length > 0}>
           <Card class={SURFACE.noteCard}>
