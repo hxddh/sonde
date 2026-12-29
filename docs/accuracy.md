@@ -12,7 +12,7 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 51.1.0, 267 programs.
+sonde 52.0.0, 272 programs.
 
 | | |
 |---|---|
@@ -125,14 +125,14 @@ sonde 51.1.0, 267 programs.
 
 | Data tool's job | Took | Mended | Saved | Said to save | Between | At 25 ms, said | Took there |
 |---|---|---|---|---|---|---|---|
-| `polars-files` | 0.55 s | 0.44 s | 0.12 s | 0.13 s | 0.08 s to 0.24 s | 3.54 s | 3.83 s |
-| `pandas-files` | 0.74 s | 0.38 s | 0.37 s | 0.38 s | 0.24 s to 0.72 s | 8.68 s | 9.33 s |
-| `delta-commits` | 1.10 s | 0.41 s | 0.70 s | 0.69 s | 0.39 s to 1.19 s | 2.36 s to 13.22 s | 12.66 s |
-| `iceberg-commits` | 1.81 s | 0.95 s | 0.86 s | 0.77 s | 0.52 s to 1.39 s | 3.86 s to 15.47 s | 13.02 s |
-| `lance-versions` | 0.61 s | 0.40 s | 0.20 s | 0.21 s | 0.14 s to 0.39 s | 5.05 s | 5.41 s |
-| `s3fs-exists` | 0.92 s | 0.79 s | 0.13 s | 0.18 s | 0.11 s to 0.33 s | 4.89 s | 5.28 s |
-| `arrow-listed` | 0.50 s | 0.43 s | 0.07 s | 0.06 s | 0.04 s to 0.09 s | 3.97 s | 4.26 s |
-| `zarr-chunks` | 1.42 s | 0.73 s | 0.69 s | 0.64 s | 0.39 s to 1.13 s | 2.51 s to 11.86 s | 2.61 s |
+| `polars-files` | 0.77 s | 0.42 s | 0.35 s | 0.44 s | 0.31 s to 0.73 s | 3.63 s | 4.14 s |
+| `pandas-files` | 1.49 s | 0.41 s | 1.08 s | 1.39 s | 1.00 s to 1.81 s | 8.98 s | 10.15 s |
+| `delta-commits` | 2.67 s | 0.48 s | 2.18 s | 2.02 s | 0.83 s to 2.96 s | 2.88 s to 12.47 s | 14.01 s |
+| `iceberg-commits` | 2.73 s | 1.04 s | 1.69 s | 1.52 s | 1.10 s to 2.33 s | 4.03 s to 13.11 s | 13.98 s |
+| `lance-versions` | 0.98 s | 0.47 s | 0.51 s | 0.57 s | 0.45 s to 0.88 s | 5.20 s | 5.78 s |
+| `s3fs-exists` | 1.26 s | 0.96 s | 0.30 s | 0.43 s | 0.33 s to 0.63 s | 5.05 s | 5.58 s |
+| `arrow-listed` | 0.79 s | 0.59 s | 0.21 s | 0.28 s | 0.24 s to 0.37 s | 4.09 s | 4.55 s |
+| `zarr-chunks` | 1.51 s | 0.80 s | 0.71 s | 0.72 s | 0.62 s to 0.98 s | 2.32 s to 4.84 s | 2.73 s |
 
 | Asked of a program that knows | |
 |---|---|
@@ -141,6 +141,11 @@ sonde 51.1.0, 267 programs.
 | What each process sent | right |
 | Where it is while nothing happens | right |
 | Which step of two runs got faster, and by how much | right |
+| Whom a long upload waited for: the program that made its body | right |
+| Whom a long download waited for: the program that worked on it | right |
+| Of requests at once, the part they waited for the program | right |
+| 32 threads of one interpreter: is the store the limit? | right |
+| The same of a store that is far: it is | right |
 | Node.js: which function led to the requests of one it shares | right |
 | Node.js: what it computed and waited for with no request in flight, and at which line | right |
 | Java: which function led to the requests of one it shares | right |

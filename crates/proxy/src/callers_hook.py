@@ -204,11 +204,19 @@ def _sonde_hook():
             return
 
     def patch_urllib3(module):
+        from urllib.parse import urlsplit
+
+        try:
+            home = (urlsplit(set_to).hostname, urlsplit(set_to).port)
+        except ValueError:
+            home = None
         pool = module.HTTPConnectionPool
         urlopen = pool.urlopen
 
         def sonde_urlopen(self, method, url, body=None, headers=None, *args, **kwargs):
-            sent(headers, self.host, self.port, url)
+            # (nothing more is asked of one to sonde: every request comes by here)
+            if (self.host, self.port) != home:
+                sent(headers, self.host, self.port, url)
             return urlopen(self, method, url, body, headers, *args, **kwargs)
 
         pool.urlopen = sonde_urlopen
