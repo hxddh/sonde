@@ -274,7 +274,18 @@ set up taken for the program; of y14, a second at a border that does no harm.
 
 On programs of one file, whose data is made in the code, the agent finds what is wrong by reading: sonde does not make it see more, and
 the small model found less with the case than without. The code put before the requests in it did not help (31 of 39, against 34 as
-it is, asked anew), so it stays as it is. What the recording adds is what reading cannot give:
+it is, asked anew), so it stays as it is.
+
+**A program of several files** (52.0): 18 of the same programs, written anew as projects of 7 or 8 files, each asked once of the strong model
+and twice of the small one. Until 51.1 the case held the files that sent requests; it now holds those they import as well.
+
+| | the files that sent, strong · small | the program, strong · small |
+|---|---|---|
+| Found | 9 of 11 · 16 of 22 | 11 of 11 · 19 of 22 |
+| A claim of a right one that is not so | 0 of 7 · 2 of 14 | 0 of 7 · 1 of 14 |
+
+With the code of all of it and no recording, 11 of 11 and 22 of 22, and 0 of 7 and 3 of 14: as above. What the recording adds is what reading
+cannot give:
 
 - **What was really sent.** Asked how many requests the code makes, the strong model came within a tenth for 15 of these 20 and for 10 of
   17 jobs of open-source libraries; where a library decides, it was out by up to three times (DuckDB, Polars), and it named the
@@ -282,7 +293,7 @@ it is, asked anew), so it stays as it is. What the recording adds is what readin
 - **Whether it is so**, and after the change whether it is gone: 12 of 12 mended programs were said to be, and 12 of 12 left as they were were
   said to be still wrong.
 
-Programs of many files, or whose data comes from elsewhere, are not measured.
+Programs of dozens of files, or whose data comes from elsewhere, are not measured.
 
 The programs were written by one model and judged by another of the
 same maker, so take the figures as an upper bound, and yours as the measure.

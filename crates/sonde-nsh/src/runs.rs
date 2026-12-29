@@ -878,8 +878,12 @@ fn analysis_stamped(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Version)
         // finished: its views name their version from now on
         shown.remove(p);
     } else {
+        // (full: those whose file is gone make room, all of them only when none is)
         if shown.len() >= KEEP && !shown.contains_key(p) {
-            shown.clear();
+            shown.retain(|p, _| p.exists());
+            if shown.len() >= KEEP {
+                shown.clear();
+            }
         }
         shown.insert(p.to_path_buf(), (s.clone(), a.clone()));
     }
