@@ -12,7 +12,7 @@ scripts/accuracy.py --sonde target/release/sonde            # the figures below;
 ```
 
 <!-- figures -->
-sonde 51.1.0, 267 programs.
+sonde 52.0.0, 272 programs.
 
 | | |
 |---|---|
@@ -125,14 +125,14 @@ sonde 51.1.0, 267 programs.
 
 | Data tool's job | Took | Mended | Saved | Said to save | Between | At 25 ms, said | Took there |
 |---|---|---|---|---|---|---|---|
-| `polars-files` | 0.55 s | 0.44 s | 0.12 s | 0.13 s | 0.08 s to 0.24 s | 3.54 s | 3.83 s |
-| `pandas-files` | 0.74 s | 0.38 s | 0.37 s | 0.38 s | 0.24 s to 0.72 s | 8.68 s | 9.33 s |
-| `delta-commits` | 1.10 s | 0.41 s | 0.70 s | 0.69 s | 0.39 s to 1.19 s | 2.36 s to 13.22 s | 12.66 s |
-| `iceberg-commits` | 1.81 s | 0.95 s | 0.86 s | 0.77 s | 0.52 s to 1.39 s | 3.86 s to 15.47 s | 13.02 s |
-| `lance-versions` | 0.61 s | 0.40 s | 0.20 s | 0.21 s | 0.14 s to 0.39 s | 5.05 s | 5.41 s |
-| `s3fs-exists` | 0.92 s | 0.79 s | 0.13 s | 0.18 s | 0.11 s to 0.33 s | 4.89 s | 5.28 s |
-| `arrow-listed` | 0.50 s | 0.43 s | 0.07 s | 0.06 s | 0.04 s to 0.09 s | 3.97 s | 4.26 s |
-| `zarr-chunks` | 1.42 s | 0.73 s | 0.69 s | 0.64 s | 0.39 s to 1.13 s | 2.51 s to 11.86 s | 2.61 s |
+| `polars-files` | 0.61 s | 0.49 s | 0.13 s | 0.17 s | 0.11 s to 0.33 s | 3.59 s | 4.02 s |
+| `pandas-files` | 0.94 s | 0.39 s | 0.55 s | 0.66 s | 0.40 s to 1.09 s | 8.83 s | 9.65 s |
+| `delta-commits` | 1.39 s | 0.45 s | 0.94 s | 0.99 s | 0.49 s to 1.56 s | 2.55 s to 13.29 s | 13.13 s |
+| `iceberg-commits` | 2.16 s | 0.97 s | 1.18 s | 1.01 s | 0.65 s to 1.83 s | 4.13 s to 15.66 s | 13.37 s |
+| `lance-versions` | 0.73 s | 0.46 s | 0.27 s | 0.34 s | 0.23 s to 0.61 s | 5.15 s | 5.56 s |
+| `s3fs-exists` | 1.17 s | 0.95 s | 0.22 s | 0.27 s | 0.18 s to 0.50 s | 5.12 s | 5.44 s |
+| `arrow-listed` | 0.56 s | 0.51 s | 0.05 s | 0.07 s | 0.06 s to 0.12 s | 4.02 s | 4.32 s |
+| `zarr-chunks` | 1.61 s | 0.76 s | 0.86 s | 0.78 s | 0.48 s to 1.41 s | 2.75 s to 12.07 s | 2.75 s |
 
 | Asked of a program that knows | |
 |---|---|
@@ -141,6 +141,11 @@ sonde 51.1.0, 267 programs.
 | What each process sent | right |
 | Where it is while nothing happens | right |
 | Which step of two runs got faster, and by how much | right |
+| Whom a long upload waited for: the program that made its body | right |
+| Whom a long download waited for: the program that worked on it | right |
+| Of requests at once, the part they waited for the program | right |
+| 32 threads of one interpreter: is the store the limit? | right |
+| The same of a store that is far: it is | right |
 | Node.js: which function led to the requests of one it shares | right |
 | Node.js: what it computed and waited for with no request in flight, and at which line | right |
 | Java: which function led to the requests of one it shares | right |
@@ -163,7 +168,7 @@ program run on one (`--latency 25`): within a quarter. A release waits for both.
 
 Programs that print where their own time went, by their own clock ([known.py](../tools/accuracy/known.py),
 [known.mjs](../tools/sdk-smoke/node/known.mjs), [Known.java](../tools/sdk-smoke/java/src/main/java/smoke/Known.java)): which function led to a helper's requests, what it did with none in flight, what each
-process sent, where it is stuck, which step of two runs moved. sonde's answer is held to theirs, a time within 15%. A wrong one is no
+process sent, where it is stuck, which step of two runs moved, and what of its requests waited for the program and not the store (52.0). sonde's answer is held to theirs, a time within 15%. A wrong one is no
 release.
 
 ## On programs that are not ours
@@ -274,7 +279,18 @@ set up taken for the program; of y14, a second at a border that does no harm.
 
 On programs of one file, whose data is made in the code, the agent finds what is wrong by reading: sonde does not make it see more, and
 the small model found less with the case than without. The code put before the requests in it did not help (31 of 39, against 34 as
-it is, asked anew), so it stays as it is. What the recording adds is what reading cannot give:
+it is, asked anew), so it stays as it is.
+
+**A program of several files** (52.0): 18 of the same programs, written anew as projects of 7 or 8 files, each asked once of the strong model
+and twice of the small one. Until 51.1 the case held the files that sent requests; it now holds those they import as well.
+
+| | the files that sent, strong · small | the program, strong · small |
+|---|---|---|
+| Found | 9 of 11 · 16 of 22 | 11 of 11 · 19 of 22 |
+| A claim of a right one that is not so | 0 of 7 · 2 of 14 | 0 of 7 · 1 of 14 |
+
+With the code of all of it and no recording, 11 of 11 and 22 of 22, and 0 of 7 and 3 of 14: as above. What the recording adds is what reading
+cannot give:
 
 - **What was really sent.** Asked how many requests the code makes, the strong model came within a tenth for 15 of these 20 and for 10 of
   17 jobs of open-source libraries; where a library decides, it was out by up to three times (DuckDB, Polars), and it named the
@@ -282,7 +298,7 @@ it is, asked anew), so it stays as it is. What the recording adds is what readin
 - **Whether it is so**, and after the change whether it is gone: 12 of 12 mended programs were said to be, and 12 of 12 left as they were were
   said to be still wrong.
 
-Programs of many files, or whose data comes from elsewhere, are not measured.
+Programs of dozens of files, or whose data comes from elsewhere, are not measured.
 
 The programs were written by one model and judged by another of the
 same maker, so take the figures as an upper bound, and yours as the measure.

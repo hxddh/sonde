@@ -1723,6 +1723,7 @@ pub(super) async fn run_once(
         if signal.is_none()
             && duckdb_init.is_none()
             && (code != 0 || run.records.is_empty())
+            && !analysis.elsewhere.iter().any(|g| g.client == "DuckDB")
             && uses_duckdb(&a.command)
         {
             eprintln!(
@@ -1742,7 +1743,15 @@ pub(super) async fn run_once(
         match stopped_text(signal) {
             Some(why) => eprintln!("{}", paint(&why, "33", color)),
             None if run.records.is_empty() => {
-                eprintln!("{}", no_requests(&a.command, run.header.endpoint == "demo"))
+                let gone = &analysis.elsewhere;
+                eprintln!(
+                    "{}",
+                    if gone.is_empty() {
+                        no_requests(&a.command, run.header.endpoint == "demo")
+                    } else {
+                        went_elsewhere(gone)
+                    }
+                )
             }
             None => {}
         }
@@ -1998,6 +2007,18 @@ fn uses_duckdb(command: &[String]) -> bool {
     })
 }
 
+/// Nothing reached sonde, and where the program's requests went.
+fn went_elsewhere(gone: &[sonde_analysis::pointed::Gone]) -> String {
+    let mut said = format!(
+        "\n{}",
+        sonde_analysis::pointed::no_requests_elsewhere(gone).en()
+    );
+    for g in gone {
+        said.push_str(&format!("\n  {}", g.text));
+    }
+    said
+}
+
 fn no_requests(command: &[String], demo: bool) -> String {
     if demo {
         return format!("\n{}", sonde_analysis::pointed::no_requests_demo().en());
@@ -2067,7 +2088,7 @@ mod tests {
         // the demo's: that it sent nothing, alone
         assert_eq!(
             no_requests(&["./job".into()], true).trim(),
-            "Nothing reached sonde: the program sent no S3 request."
+            sonde_analysis::pointed::no_requests_demo().en()
         );
     }
 

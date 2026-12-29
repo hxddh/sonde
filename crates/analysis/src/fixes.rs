@@ -1658,7 +1658,7 @@ impl<'a> Reckoning<'a> {
     fn part(&self, i: usize, keeps_bytes: bool) -> f64 {
         let r = &self.records[i];
         match (keeps_bytes, r.first_byte_ms.get()) {
-            (true, Some(first)) if r.latency_ms > 0.0 => (first / r.latency_ms).clamp(0.0, 1.0),
+            (true, Some(_)) if r.latency_ms > 0.0 => r.split().store / r.latency_ms,
             _ => 1.0,
         }
     }
@@ -1709,7 +1709,7 @@ impl<'a> Reckoning<'a> {
         };
         let r = &self.records[i];
         match r.first_byte_ms.get() {
-            Some(first) if r.latency_ms > 0.0 => w * (first / r.latency_ms).clamp(0.0, 1.0),
+            Some(_) if r.latency_ms > 0.0 => w * r.split().store / r.latency_ms,
             _ => *w,
         }
     }
@@ -2332,7 +2332,10 @@ pub(crate) fn add_work(
             .filter(|&&i| line(i).is_some())
             .map(|&i| match bytes_read_still.contains(&r.records[i].id) {
                 true => r.round_trip(i),
-                false => r.waits.get(i).copied().unwrap_or(0.0),
+                // (what it waited for the program is in the line's work)
+                false => r.waits.get(i).map_or(0.0, |w| {
+                    w * (1.0 - crate::profile::program_share(&r.records[i]))
+                }),
             })
             .sum();
         let mut by: HashMap<String, usize> = HashMap::new();

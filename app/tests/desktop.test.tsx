@@ -1402,6 +1402,9 @@ test("where the time went: the run's parts add up to its time, and its slowest r
   expect(rows[1].parts.unsplit).toBe(100);
   expect(rows[1].total).toBe(1100 + 0);
   expect(splitSaid(rows)).toContain("60");
+  // what they waited for the program is a part of them (none said before 52.0)
+  expect(splitRows(limit as never, { ...tail, programMs: 40 } as never)[1].parts.program).toBe(40);
+  expect(rows[1].parts.program).toBe(0);
   // a limit that says why it has no parts draws no run bar
   expect(splitRows({ ...limit, why: "untimed" } as never, null).length).toBe(0);
   // slowest requests none of whose first bytes were recorded: no bar of theirs (all of it "not recorded" says nothing)
@@ -1439,6 +1442,13 @@ test("39: the median over time is a point every five requests or more, each the 
   expect(medianRuns(medianPoints({ rate: paused, samples: s2, binMs: 10 } as never)).length).toBe(2);
   // samples not every request (a big run): each slice of enough is its own point, its own median
   expect(medianPoints({ rate: [slice(0, 9, 4), slice(10, 1, 50), slice(20, 12, 5)], samples: [], binMs: 10 } as never).map((x) => x.p50Ms)).toEqual([4, 5]);
+});
+
+test("rows of one name are told apart: by the first folder they differ in, and by which writing it is", async () => {
+  const { filesApart } = await import("../src/ui/plots/arrived");
+  expect(filesApart(["a/b/x.json", "a/c/y.json"]).join()).toBe("x.json,y.json");
+  expect(filesApart(["out/east/part-0.parquet", "out/west/part-0.parquet", "out/idx.json"]).join()).toBe("east/part-0.parquet,west/part-0.parquet,idx.json");
+  expect(filesApart(["out/state.json", "out/state.json"]).join()).toBe("state.json (1),state.json (2)");
 });
 
 test("39: the run before's median is in the legend only where a line of it is drawn in the time shown", async () => {

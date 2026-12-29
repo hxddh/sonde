@@ -15,6 +15,23 @@ import { AXIS_LABEL, axisName, BARS, ChartTip, CROSS_BAND, GUTTER, LABEL, layerT
 
 const layers = (n: number) => Array.from({ length: n }, (_, k) => k);
 export const fileOf = (key: string) => key.slice(key.lastIndexOf("/", key.length - 2) + 1);
+/** Each key by its file's name; those of one name in folders of their own by the first folder they differ in too
+ * (`east/part-0.parquet`, `west/part-0.parquet`), those of one key (a file written twice) by which it is. */
+export function filesApart(keys: string[]): string[] {
+  const alike = new Map<string, string[]>();
+  for (const k of new Set(keys)) alike.set(fileOf(k), [...(alike.get(fileOf(k)) ?? []), k]);
+  const nth = new Map<string, number>();
+  return keys.map((k) => {
+    const file = fileOf(k);
+    const same = alike.get(file)!.map((x) => x.split("/"));
+    const parts = k.split("/");
+    const at = same.length < 2 ? -1 : parts.findIndex((p, i) => same.some((s) => s[i] !== p));
+    const n = (nth.get(k) ?? 0) + 1;
+    nth.set(k, n);
+    const twice = keys.indexOf(k) !== keys.lastIndexOf(k);
+    return `${at >= 0 && at < parts.length - 1 ? `${parts[at]}/` : ""}${axisName(file, twice ? ` (${n})` : "")}`;
+  });
+}
 
 type RowsProps<R> = {
   testID: string;

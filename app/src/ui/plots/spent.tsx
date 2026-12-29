@@ -38,7 +38,7 @@ export function splitRows(limit: Limit | null | undefined, tail: Tail | null | u
     if (total > 0) out.push({ name: t("spent.run"), parts, total, figure: duration(limit.wallMs) });
   }
   if (tail && (tail.ms ?? 0) > 0 && tail.firstByteMs != null) {
-    const parts = { ...none(), firstByte: tail.firstByteMs ?? 0, transfer: tail.transferMs ?? 0, failed: tail.failedMs ?? 0, unsplit: tail.unsplitMs ?? 0 };
+    const parts = { ...none(), program: tail.programMs ?? 0, firstByte: tail.firstByteMs ?? 0, transfer: tail.transferMs ?? 0, failed: tail.failedMs ?? 0, unsplit: tail.unsplitMs ?? 0 };
     // (a request whose first byte is not recorded is counted whole as first bytes in `firstByteMs` too: once here)
     parts.firstByte = Math.max(0, parts.firstByte - parts.unsplit);
     const total = SPLIT_KEYS.reduce((n, k) => n + parts[k], 0);

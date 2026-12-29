@@ -531,6 +531,10 @@ pub async fn show(s: &Arc<Sonde>, a: &ShowArgs) -> anyhow::Result<i32> {
                 }
             }
             field(&mut w, "why", why)?;
+            // where the program sent requests that are not in the run (52.0)
+            if !analysis.elsewhere.is_empty() {
+                field(&mut w, "elsewhere", json!(analysis.elsewhere))?;
+            }
             if a.all {
                 if let Some(t) = &analysis.tail {
                     field(&mut w, "tail", json!(t))?;

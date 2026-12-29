@@ -122,12 +122,18 @@ fn earlier_of(path: &Path, run: &RunFile) -> Option<Earlier> {
 }
 
 /// Makes the case of the run at `path`, and keeps it to be asked with.
-pub(crate) fn plan(path: &str, redact: bool) -> Result<JsonValue, String> {
+/// `folder`: where its code is, when the user said so; `lang`: the app's.
+pub(crate) fn plan(
+    path: &str,
+    redact: bool,
+    folder: Option<&str>,
+    lang: &str,
+) -> Result<JsonValue, String> {
     let file = PathBuf::from(path);
     let run = RunFile::read(&file, Keep::AnalysisAndLogs).map_err(err_msg)?;
     let here = sonde_analysis::index::recorded_in(&sonde().paths().runs(), &file);
-    let dir = (run.header.cwd.as_deref())
-        .filter(|_| here && !redact)
+    let folder = folder.filter(|_| !redact);
+    let dir = (folder.or(run.header.cwd.as_deref().filter(|_| here && !redact)))
         .and_then(|d| sonde_analysis::code::local_dir(Path::new(d)));
     let trials = match redact {
         true => Vec::new(),
@@ -145,14 +151,18 @@ pub(crate) fn plan(path: &str, redact: bool) -> Result<JsonValue, String> {
         false => &run,
     };
     let mut analysis = Analysis::of(of, &prices);
-    if let Some(p) = dir
-        .as_deref()
+    if let Some(p) = (dir.as_deref().filter(|_| here))
         .and_then(|_| sonde_analysis::project::of_run(&run.header, None))
     {
         let expect = &p.file.check.expect;
         sonde_analysis::program::mark_expected(&mut analysis.observations, expect);
     }
-    let mut case = review::case(of, &analysis, &trials, dir.as_deref());
+    let asked = review::Asked {
+        dir: dir.as_deref(),
+        named: folder.is_some(),
+        words: (lang == "zh").then_some("Chinese"),
+    };
+    let mut case = review::case(of, &analysis, &trials, asked);
     case.about.redacted = redact;
     let earlier = earlier_of(&file, &run);
     // (what was said of the earlier run is in its own words, no tokens)
@@ -163,6 +173,7 @@ pub(crate) fn plan(path: &str, redact: bool) -> Result<JsonValue, String> {
     let id = ID.fetch_add(1, SeqCst) + 1;
     let said = json!({
         "id": id,
+        "folder": dir.as_deref().filter(|_| folder.is_some()).map(Path::to_string_lossy),
         "about": to_json(&case.about),
         "case": case.text,
         "agents": agents(),

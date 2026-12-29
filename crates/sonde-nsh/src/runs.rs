@@ -878,8 +878,12 @@ fn analysis_stamped(path: &str) -> Result<(Arc<RunFile>, Arc<Analysis>, Version)
         // finished: its views name their version from now on
         shown.remove(p);
     } else {
+        // (full: those whose file is gone make room, all of them only when none is)
         if shown.len() >= KEEP && !shown.contains_key(p) {
-            shown.clear();
+            shown.retain(|p, _| p.exists());
+            if shown.len() >= KEEP {
+                shown.clear();
+            }
         }
         shown.insert(p.to_path_buf(), (s.clone(), a.clone()));
     }
@@ -3197,12 +3201,21 @@ impl Runs {
 
     /// The case an agent would be given of a run, made and kept until it is
     /// asked with ([`Runs::review`]) or let go: `{ id, about, case, agents:
-    /// [{ name, command }], earlier: { path, claims } | null }`. `redact`:
-    /// names as tokens, no code and no output.
-    pub async fn review_plan(path: String, redact: bool) -> Result<JsonValue, String> {
-        tokio::task::spawn_blocking(move || crate::review::plan(&path, redact))
-            .await
-            .map_err(err_msg)?
+    /// [{ name, command }], earlier: { path, claims } | null, folder }`.
+    /// `redact`: names as tokens, no code and no output. `folder`: where the
+    /// program's code is, when the user chose one; `lang`: the app's, which
+    /// the claims are asked for in.
+    pub async fn review_plan(
+        path: String,
+        redact: bool,
+        folder: Option<String>,
+        lang: String,
+    ) -> Result<JsonValue, String> {
+        tokio::task::spawn_blocking(move || {
+            crate::review::plan(&path, redact, folder.as_deref(), &lang)
+        })
+        .await
+        .map_err(err_msg)?
     }
 
     /// Asks an agent (`command`, which reads the case on its standard input)

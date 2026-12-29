@@ -24,6 +24,10 @@
 # the program's time at most, starts when the program first imports
 # something of its own or a package's, and never runs without sonde.
 #
+# And it says which client sent signed S3 requests to a store that is not
+# sonde, at which line, once each: those are not in the run, and the run
+# says so (`gone`).
+#
 # Cheap: nothing is imported at start; the hook is installed when the
 # program itself imports botocore. Safe: any failure leaves the program as
 # it was, and a sitecustomize of the program's own still runs.
@@ -136,12 +140,15 @@ def _sonde_hook():
             frames = frames[:12] + frames[-12:]
         return " < ".join(frames)
 
+    # (as sonde set it: a program that sets its own later names another store)
+    set_to = os.environ.get("AWS_ENDPOINT_URL", "")
+
     # only requests to sonde carry the header: never one to another store
     def to_sonde(url):
         from urllib.parse import urlsplit
 
         try:
-            endpoint = urlsplit(os.environ.get("AWS_ENDPOINT_URL", ""))
+            endpoint = urlsplit(set_to or os.environ.get("AWS_ENDPOINT_URL", ""))
             u = urlsplit(str(url))
             host = u.hostname or ""
             return bool(endpoint.hostname) and u.port == endpoint.port and (host == endpoint.hostname or host.endswith("." + endpoint.hostname))
@@ -163,6 +170,83 @@ def _sonde_hook():
                 way = path()
                 if way and way != at:
                     request.headers["x-sonde-path"] = way[:4000]
+        except Exception:
+            return
+
+    folder = os.environ.get("SONDE_PROGRAM")
+    said = set()
+
+    def gone(agent, host, at):
+        # a store not sonde that `at` sends to, said once
+        if not folder or (agent, host, at) in said or len(said) >= 64:
+            return
+        said.add((agent, host, at))
+        import json
+        import time
+
+        line = {"pid": os.getpid(), "time": int(time.time() * 1e6), "elsewhere": [{"agent": agent[:300], "host": host[:300], "at": at or ""}]}
+        with open(os.path.join(folder, "%d-elsewhere.places" % os.getpid()), "a") as f:
+            f.write(json.dumps({"places": line}) + "\n")
+
+    def sent(headers, host, port, url):
+        # a request as its client sends it: one signed for S3 is S3's
+        try:
+            get = {str(k).lower(): v for k, v in dict(headers or {}).items() if str(k).lower() in ("authorization", "user-agent")}
+            text = lambda v: v.decode("latin-1") if isinstance(v, bytes) else str(v or "")
+            by = text(get.get("authorization"))
+            if "/s3/aws4_request" not in by and "%2Fs3%2Faws4_request" not in str(url):
+                return
+            where = "%s:%s" % (host, port) if port and port not in (80, 443) else str(host)
+            if to_sonde("http://" + where) or (host == "localhost" and to_sonde("http://127.0.0.1:%s" % port)):
+                return
+            gone(text(get.get("user-agent")), where, place())
+        except Exception:
+            return
+
+    def patch_urllib3(module):
+        from urllib.parse import urlsplit
+
+        try:
+            home = (urlsplit(set_to).hostname, urlsplit(set_to).port)
+        except ValueError:
+            home = None
+        pool = module.HTTPConnectionPool
+        urlopen = pool.urlopen
+
+        def sonde_urlopen(self, method, url, body=None, headers=None, *args, **kwargs):
+            # (nothing more is asked of one to sonde: every request comes by here)
+            if (self.host, self.port) != home:
+                sent(headers, self.host, self.port, url)
+            return urlopen(self, method, url, body, headers, *args, **kwargs)
+
+        pool.urlopen = sonde_urlopen
+
+    def patch_aiohttp(module):
+        session = module.ClientSession
+        request = session._request
+
+        def sonde_request(self, method, url, **kwargs):
+            try:
+                from urllib.parse import urlsplit
+
+                to = urlsplit(str(url))
+                sent(kwargs.get("headers"), to.hostname, to.port, url)
+            except Exception:
+                pass
+            return request(self, method, url, **kwargs)
+
+        session._request = sonde_request
+
+    def reads_s3(f):
+        # DuckDB reads no AWS_ENDPOINT_URL: a file of the program's that
+        # hands it `s3://` paths and names no endpoint reads another store
+        try:
+            import linecache
+
+            lines = linecache.getlines(f.f_code.co_filename)
+            text = "".join(l for l in lines if not l.lstrip().startswith("#")).lower()
+            if "s3://" in text and "endpoint" not in text:
+                gone("duckdb/", "", shown_of(f))
         except Exception:
             return
 
@@ -200,8 +284,8 @@ def _sonde_hook():
         ThreadPoolExecutor.submit = sonde_submit
 
     class Loader:
-        def __init__(self, inner):
-            self.inner = inner
+        def __init__(self, inner, patch):
+            self.inner, self.patch = inner, patch
 
         def __getattr__(self, name):
             return getattr(self.inner, name)
@@ -212,19 +296,23 @@ def _sonde_hook():
         def exec_module(self, module):
             self.inner.exec_module(module)
             try:
-                patch_session(module)
+                self.patch(module)
             except Exception:
                 pass
 
     class Finder:
-        # waits for botocore.session to be imported, then patches it once
+        # waits for each of these to be imported, then patches it once
+        patches = {"botocore.session": patch_session, "urllib3.connectionpool": patch_urllib3, "aiohttp.client": patch_aiohttp}
+
         def find_spec(self, name, path=None, target=None):
-            if name != "botocore.session":
+            patch = self.patches.pop(name, None)
+            if patch is None:
                 return None
-            try:
-                sys.meta_path.remove(self)
-            except ValueError:
-                pass
+            if not self.patches:
+                try:
+                    sys.meta_path.remove(self)
+                except ValueError:
+                    pass
             import importlib.util
 
             try:
@@ -233,16 +321,15 @@ def _sonde_hook():
                 return None
             if spec is None or not hasattr(spec.loader, "exec_module"):
                 return spec
-            spec.loader = Loader(spec.loader)
+            spec.loader = Loader(spec.loader, patch)
             return spec
 
     sys.meta_path.insert(0, Finder())
-    folder = os.environ.get("SONDE_PROGRAM")
     if folder and hasattr(sys, "_current_frames") and hasattr(sys, "stdlib_module_names"):
-        _sonde_look(folder, own, place, path)
+        _sonde_look(folder, own, place, path, reads_s3)
 
 
-def _sonde_look(folder, own, place, path):
+def _sonde_look(folder, own, place, path, reads_s3):
     import _thread
     import time
 
@@ -259,7 +346,7 @@ def _sonde_look(folder, own, place, path):
     MAKERS = ("boto3/__init__.py", "boto3/session.py", "botocore/session.py", "aiobotocore/session.py")
     MAKES = ("client", "resource", "create_client", "_create_client", "_setup_loader", "_setup_default_session")
     main = get_ident()
-    kinds, sleeps = {}, {}
+    kinds, sleeps, read = {}, {}, set()
 
     def kind_of(f):
         # 0 the program's own, 1 a package's, 2 a call out of the standard
@@ -336,6 +423,9 @@ def _sonde_look(folder, own, place, path):
             if f is None or deep >= 400:
                 continue
             said, way = place(f), path(f)
+            if package == "duckdb" and first == 1 and f.f_code.co_filename not in read:
+                read.add(f.f_code.co_filename)
+                reads_s3(f)
             if thread == main:
                 at = (said, way)
             if first in (1, 2):

@@ -29,7 +29,7 @@ import { paletteOpen } from "../ui/palette";
 import { fileName, removeRun, rename, RenameDialog, runName, shareRun } from "../ui/manage";
 import { rememberedSize } from "../ui/sizes";
 import { linesOf, OperationDetail, OperationsTable, OutputTable, RecordingNote, RunHeader, RunList } from "../ui/runparts";
-import { Diagnoses, diagnosesOf, findingMarks, FixDetail, headOf, operationsText, placeOf, runMeta, sharedFolder, storeFixOf } from "../ui/runview";
+import { Diagnoses, Elsewhere, diagnosesOf, findingMarks, FixDetail, headOf, operationsText, placeOf, runMeta, sharedFolder, storeFixOf } from "../ui/runview";
 import { AskAgent, reviewsKept } from "../ui/askagent";
 import { ReviewLine } from "../ui/review";
 import { episodeTitle } from "../phrases";
@@ -636,7 +636,7 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     }} />;
     if (pane() === "runs" && !v().trial) return <HistoryPane path={props.path} onOpen={open} onTrials={(only) => batch(() => { trialOnly.set(only); tryingFaults.set(true); })} against={against() ?? since()?.previous ?? null} previous={since()?.previous ?? null} onAgainst={(p) => against.set(p)} />;
     // a run that ended having sent nothing, whichever way it was opened: how to point its program at sonde
-    if (!live() && v().operationsTotal === 0) return <NoRequests command={v().header.command ?? ""} endpoint={v().header.endpoint} last={lastRun()?.path === props.path ? lastRun() : null} />;
+    if (!live() && v().operationsTotal === 0) return <NoRequests command={v().header.command ?? ""} endpoint={v().header.endpoint} elsewhere={v().elsewhere} last={lastRun()?.path === props.path ? lastRun() : null} />;
     // Output: the program's output (its terminal, while it runs) beside the operations, each lighting up the other
     if (pane() === "output" && (live() || hasOutput()))
       return (
@@ -653,9 +653,10 @@ export function RunPane(props: { path: string; others: () => RunInfo[]; tick: ()
     return (
       <View class="min-h-0 flex-1 gap-3">
         {strip(v)}
+        <Elsewhere of={v().elsewhere} />
         {findings(v)}
         <If when={box().h >= BREAK.short}>
-          <View class="flex-row flex-wrap gap-2">
+          <View class="flex-row flex-wrap items-center gap-2">
             <RestsOn why={v().why} onPress={() => showSignal("premises")} />
             <ReviewLine review={v().review} open={reviewOpen} />
             <If when={!live() && !v().trial}>

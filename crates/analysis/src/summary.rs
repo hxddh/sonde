@@ -70,8 +70,12 @@ pub struct Summary {
 pub struct TimeAccount {
     /// From the first request to the end of the last one.
     pub wall_ms: f64,
-    /// With no request in flight: the program's own work.
+    /// The program's own work: no request in flight, or one that waited for
+    /// the program (its body to come, its answer to be taken: 52.0).
     pub own_ms: f64,
+    /// Of it, the last.
+    #[serde(skip_serializing_if = "is_zero_ms")]
+    pub own_in_ms: f64,
     /// With a request in flight, S3's: not a request a trial's fault held
     /// or answered (`injected_ms`).
     pub waiting_ms: f64,
@@ -157,7 +161,14 @@ pub fn time_account(
         let (throttled, failed) = crate::depth::backoff_ms(records);
         (throttled + failed).min((wall_ms - profile.waiting_ms).max(0.0))
     };
-    let own_ms = wall_ms - profile.waiting_ms - backoff_ms;
+    let waits = crate::profile::waits_ms(records);
+    let own_in_ms = {
+        let of = records.iter().zip(&waits);
+        crate::profile::program_in_ms(of.filter(|(r, _)| {
+            r.rare().injected.is_none() && !is_failure(r) && r.waited != Default::default()
+        }))
+    };
+    let own_ms = wall_ms - profile.waiting_ms - backoff_ms + own_in_ms;
     // a trial's held or answered requests: sonde's time, where no other was in flight
     let injected = |r: &&Record| r.rare().injected.is_some();
     let injected_ms = match records.iter().any(|r| injected(&r)) {
@@ -167,8 +178,8 @@ pub fn time_account(
         }
         false => 0.0,
     };
-    let waiting_ms = profile.waiting_ms - injected_ms;
-    let transfer_ms = waiting_ms * moving_share(records);
+    let waiting_ms = (profile.waiting_ms - injected_ms - own_in_ms).max(0.0);
+    let transfer_ms = waiting_ms * moving_share(records, &waits);
     let most = if own_ms > waiting_ms + backoff_ms {
         "program"
     } else if transfer_ms * 2.0 > waiting_ms {
@@ -227,6 +238,7 @@ pub fn time_account(
     Some(TimeAccount {
         wall_ms,
         own_ms,
+        own_in_ms,
         waiting_ms,
         injected_ms,
         backoff_ms,
@@ -241,7 +253,7 @@ pub fn time_account(
     })
 }
 
-/// The share of the waiting spent moving bytes (after a request's first
+/// The share of the waiting for the store spent moving bytes (after a request's first
 /// byte), 0 to 1: each request's part of the waiting
 /// ([`crate::profile::waits_ms`]: a moment with eight in flight is an eighth
 /// each's) times the share of its own time after its first byte, over the
@@ -249,19 +261,18 @@ pub fn time_account(
 /// times: eight bodies moving at once for 720 ms are 720 ms of the run, not
 /// 5.8 s of it. A request a trial's fault held or answered is sonde's, and
 /// not counted.
-fn moving_share(records: &[Record]) -> f64 {
+fn moving_share(records: &[Record], waits: &[f64]) -> f64 {
     let known = |r: &Record| {
         r.latency_ms > 0.0 && r.rare().injected.is_none() && r.first_byte_ms.get().is_some()
     };
     if !records.iter().any(known) {
         return 0.0;
     }
-    let waits = crate::profile::waits_ms(records);
     let (mut moving, mut all) = (0.0, 0.0);
-    for (r, w) in records.iter().zip(&waits).filter(|(r, _)| known(r)) {
-        let first = r.first_byte_ms.get().unwrap_or(r.latency_ms);
-        moving += w * ((r.latency_ms - first).max(0.0) / r.latency_ms).min(1.0);
-        all += w;
+    for (r, w) in records.iter().zip(waits).filter(|(r, _)| known(r)) {
+        let s = r.split();
+        moving += w * s.transfer / r.latency_ms;
+        all += w * (s.store + s.transfer) / r.latency_ms;
     }
     if all > 0.0 { moving / all } else { 0.0 }
 }

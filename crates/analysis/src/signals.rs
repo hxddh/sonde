@@ -189,7 +189,8 @@ pub struct InFlight {
     pub mean: Option<f64>,
 }
 
-/// One kind of request: the wait for its answer's first byte, and the rest.
+/// One kind of request: the store's time to its answer's first byte, the
+/// rest of the answer, and the program's own part.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FirstByteRow {
@@ -199,12 +200,16 @@ pub struct FirstByteRow {
     /// Medians.
     pub first_byte_ms: f64,
     pub rest_ms: f64,
+    /// Waiting for the program: its body to come, its answer to be taken
+    /// (52.0; in neither of the others).
+    pub program_ms: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FirstByte {
-    /// Of the timed requests' time, the part before the first byte (0 to 1).
+    /// Of the timed requests' time, the store's part before the first byte
+    /// (0 to 1).
     pub share: f64,
     pub count: usize,
     /// Most requests first.
@@ -788,6 +793,7 @@ struct Op {
     cost: f64,
     first_byte: Vec<f64>,
     rest: Vec<f64>,
+    program: Vec<f64>,
 }
 
 fn class_name(r: &Record) -> &'static str {
@@ -968,6 +974,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
             cost: 0.0,
             first_byte: Vec::new(),
             rest: Vec::new(),
+            program: Vec::new(),
         });
         op.requests += 1;
         op.billed += usize::from(crate::profile::billed(r));
@@ -979,9 +986,12 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
                 0.0
             };
             let whole = latency_ms.max(fb);
-            op.first_byte.push(fb);
-            op.rest.push(whole - fb);
-            fb_sum += fb;
+            let of = |ms: f32, most: f64| if ms > 0.0 { (ms as f64).min(most) } else { 0.0 };
+            let (sending, taking) = (of(r.waited.sending, fb), of(r.waited.taking, whole - fb));
+            op.first_byte.push(fb - sending);
+            op.rest.push(whole - fb - taking);
+            op.program.push(sending + taking);
+            fb_sum += fb - sending;
             fb_of += whole;
         }
 
@@ -1116,6 +1126,7 @@ pub fn signals_from(records: &[Record], prices: &RequestPrices, origin_us: Optio
                 count: o.first_byte.len(),
                 first_byte_ms: median(&mut o.first_byte),
                 rest_ms: median(&mut o.rest),
+                program_ms: median(&mut o.program),
             });
         }
     }
@@ -1546,13 +1557,23 @@ pub fn text(s: &Signals, color: bool) -> String {
         let rows = &fb.kinds[..fb.kinds.len().min(TABLE_ROWS)];
         let w = width(&mut rows.iter().map(|k| k.kind.as_str()));
         out.push_str(&heading(format!(
-            "first byte  {} of the time is the wait for it",
+            "first byte  {} of the time is the store's, before it",
             percent(fb.share)
         )));
+        // (what the program took of them, where it took any; a recording
+        // before 52.0 says none)
+        let own = rows.iter().any(|k| k.program_ms >= 0.05);
+        let last = |rest: &str, program: &str| match own {
+            true => format!("{rest:<13}  {program}"),
+            false => rest.to_string(),
+        };
         out.push_str(&paint(
             &format!(
                 "  {:<w$}  {:>9}  {:>10}  {}\n",
-                "kind", "requests", "first byte", "then the rest"
+                "kind",
+                "requests",
+                "first byte",
+                last("then the rest", "your program")
             ),
             "2",
             color,
@@ -1563,7 +1584,7 @@ pub fn text(s: &Signals, color: bool) -> String {
                 k.kind,
                 count_text(k.count),
                 ms_text(k.first_byte_ms),
-                ms_text(k.rest_ms),
+                last(&ms_text(k.rest_ms), &ms_text(k.program_ms)),
             ));
         }
         out.push_str(&more(fb.kinds.len() - rows.len()));

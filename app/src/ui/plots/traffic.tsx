@@ -336,10 +336,11 @@ export function RunShape(props: { profile: Profile; slice?: number | null; onSli
               what is shown (the whole run's is the In flight tile's number) */}
           <If when={props.axis && !props.strip}>
             <ValueAxis peak={top()} say={(v) => slicePeak(v, props.profile.binMs)} />
-            {/* the band's own scale: its top line and its words, in the line's tone */}
+            {/* the band's own scale: its top line and how many it is (its words, over the last bars, are the
+                chart's sentence's) */}
             <Grid y={[0]} class={GRID} />
             <Grid y={[flightTop()]} scale="y2" class={GRID} style={{ strokeDasharray: DASH.reference }} />
-            <PlotAxis placement="right" scale="y2" labelPlacement="inside" tickValues={[flightTop()]} format={(v) => (Math.round(v) > 0 ? t("profile.inFlightN", { n: Math.round(v) }) : "")} labelClass={LABEL.peakEnd} />
+            <PlotAxis placement="right" scale="y2" labelPlacement="inside" tickValues={[flightTop()]} format={(v) => (Math.round(v) > 0 ? count(Math.round(v)) : "")} labelClass={LABEL.band} />
           </If>
           {/* the moment another chart rests on */}
           <Rule value={(_, i) => (i === focused() ? ceiling() : (undefined as unknown as number))} class={FOCUS_RULE} />

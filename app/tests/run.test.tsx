@@ -99,7 +99,7 @@ test("a program that sends sonde nothing on the demo's store: that alone, as `so
   await app.waitFor("id:run-no-requests", { timeout: 20000 });
   // what `sonde run` says on the demo's store: that it sent nothing, alone; its program was the reader's to point,
   // not a client's to set (a store of their own is told each client's way, `runs.noRequests`)
-  expect(app.shows("text:Nothing reached sonde: the program sent no S3 request.")).toBe(true);
+  expect(app.shows("text:/^Nothing reached sonde: the program sent it no requests/")).toBe(true);
   expect(app.shows("text:/docs\\/recording\\.md/")).toBe(false);
   expect(app.shows("text:/^Credentials must be the ones sonde set/")).toBe(false);
   // not kept: said, and the command bar takes its place, still saying why
@@ -135,6 +135,25 @@ test("39: a program that fails before its first request says its exit and its la
   expect(app.shows("id:run-no-requests >> text:/^Credentials must be the ones sonde set/")).toBe(true);
   expect(app.shows("text:/^sonde set AWS_ENDPOINT_URL/")).toBe(true);
   expect(app.shows("text:/^Nothing reached sonde/")).toBe(false);
+});
+
+posix("52: a client that sent to another store is said with its line and what to change, with requests in the run and with none", async () => {
+  let app = await demo();
+  // (what a program's hook writes of it, in the folder sonde gives the program)
+  const gone = `echo '{"places":{"pid":1,"time":1,"elsewhere":[{"agent":"Boto3/1.43","host":"other.test:9000","at":"etl.py:4 load"}]}}' > "$SONDE_PROGRAM/1-elsewhere.places"`;
+  await app.type("id:run-command", sh.seq(gone, sh.get("README.md")));
+  await runCommand(app);
+  await runView(app);
+  await app.press("id:run-pane-mode-operations");
+  await app.waitFor("id:elsewhere", { timeout: 20000 });
+  expect(app.shows("id:elsewhere >> text:/etl\\.py:4.*other\\.test:9000/")).toBe(true);
+  expect(app.shows("id:elsewhere >> text:/endpoint_url/")).toBe(true);
+  // none reached sonde: that, and not that the program sent none
+  app = await demo();
+  await app.type("id:run-command", gone);
+  await runCommand(app);
+  await app.waitFor("id:run-no-requests", { timeout: 20000 });
+  expect(app.shows("id:run-no-requests >> id:elsewhere >> text:/etl\\.py:4/")).toBe(true);
 });
 
 test("record without a program is a run like any other: the newest, live, at work until its Stop, then kept", async () => {

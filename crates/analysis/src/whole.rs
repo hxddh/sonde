@@ -328,8 +328,8 @@ impl<'a> Walked<'a> {
         }
     }
 
-    /// The run from `from` to `to`, `gaps` the time in it with no request
-    /// in flight.
+    /// The run from `from` to `to`, `gaps` the time in it that was not the
+    /// store's.
     pub fn of(gaps: &[(i64, i64)], vitals: &'a Vitals, from: i64, to: i64) -> Walked<'a> {
         let mut out = Walked {
             from,
@@ -710,7 +710,7 @@ fn lanes(
         if let Some(pid) = alone.or(pid) {
             sent.entry(pid)
                 .or_default()
-                .push((start_us(r), end_us(r).max(start_us(r))));
+                .push(crate::profile::at_store_us(r));
         }
     }
     let first = main_of(vitals).map(|k| k.0);
@@ -720,6 +720,7 @@ fn lanes(
             let mut strip = Strip::new(from, to);
             let mut flights = sent.remove(&pid).unwrap_or_default();
             let requests = flights.len();
+            flights.retain(|(a, b)| b > a);
             flights.sort_unstable();
             flights.dedup_by(|b, a| {
                 let meets = b.0 <= a.1;

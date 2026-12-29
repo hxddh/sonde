@@ -11,6 +11,7 @@
 //! program in [`after`].
 
 pub mod after;
+mod source;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -244,6 +245,8 @@ pub struct About {
     /// be read.
     pub code: Vec<String>,
     pub missing: Vec<String>,
+    /// Those there was no room for (52.0).
+    pub left: Vec<String>,
     /// The program's lines of output in it.
     pub output: usize,
     /// Values masked as secrets.
@@ -273,6 +276,9 @@ impl About {
             n if n <= 3 => format!(", the code of {}", self.code.join(", ")),
             n => format!(", the code of {}", s(n, "file")),
         });
+        if !self.left.is_empty() {
+            let _ = write!(out, " (no room for {})", self.left.join(", "));
+        }
         out.push_str(&match self.output {
             0 => ", no output".into(),
             n => format!(", {} of output", s(n, "line")),
@@ -319,7 +325,7 @@ nor what its comments say it does on purpose and why, when the reason holds.
 
 sonde then holds each claim to the recording. A claim counts only with facts that sonde can check. Use the numbers after #.
 The facts there are:
-  {"is":"lost-write","read":N,"lost":N,"write":N}   another wrote the object (`lost`) after `read` and before `write`, which put its own over it without having read it again (or its set of tags)
+  {"is":"lost-write","read":N,"lost":N,"write":N}   another wrote the object (`lost`) after `read` and before `write`, or at the same time as it, and `write` put its own over it without having read it again (or its set of tags)
   {"is":"gone-unread","lost":N,"write":N}           what `lost` stored was replaced by `write` and nothing read it between
   {"is":"gone-unread","lost":N,"delete":N}          ... or deleted
   {"is":"never-read","write":N}                     nothing in the run read what `write` stored, after it
@@ -345,18 +351,29 @@ Answer with JSON alone, no other text:
 Right: {"claims":[]}
 "#;
 
-/// The run as a case to judge. `dir`: where its code is read, a run
-/// recorded here, or a folder the user named (a run from elsewhere names its
-/// own itself, and one whose names are made tokens is not to have its code
-/// beside them). What reads like a secret is masked in all of it
+/// Where a case's code is read, and how it is to be answered.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Asked<'a> {
+    /// The folder of a run recorded here, or one the user named (a run from
+    /// elsewhere names its own itself, and one whose names are made tokens
+    /// is not to have its code beside them).
+    pub dir: Option<&'a Path>,
+    /// The user named it: all of it is the program's.
+    pub named: bool,
+    /// The language its claims are read in, when not English (`Chinese`).
+    pub words: Option<&'static str>,
+}
+
+/// The run as a case to judge. What reads like a secret is masked in all of it
 /// ([`reqlog::secrets`]).
-pub fn case(
-    run: &RunFile,
-    a: &crate::view::Analysis,
-    trials: &[Trial],
-    dir: Option<&Path>,
-) -> Case {
+pub fn case(run: &RunFile, a: &crate::view::Analysis, trials: &[Trial], asked: Asked) -> Case {
     let mut out = String::from(HOW);
+    if let Some(l) = asked.words {
+        let _ = writeln!(
+            out,
+            "Write \"title\", \"why\" and \"change\" in {l}; names of code, keys and the fields of the JSON as they are."
+        );
+    }
     let mut about = About {
         requests: run.records.len(),
         ..About::default()
@@ -376,7 +393,7 @@ pub fn case(
         (run.header.program_exit).map_or("unknown".to_string(), |c| c.to_string())
     );
     requests(&mut out, &run.records, &say, &mut about);
-    code(&mut out, run, dir, &say, &mut about);
+    code(&mut out, run, asked, &say, &mut about);
     output(&mut out, run, &say, &mut about);
     own(&mut out, a, trials, &say);
     about.bytes = out.len();
@@ -626,19 +643,26 @@ fn shown_code(text: &str) -> (String, usize) {
     masked_too(text, &values(text))
 }
 
-fn code(out: &mut String, run: &RunFile, dir: Option<&Path>, say: Say, about: &mut About) {
+fn code(out: &mut String, run: &RunFile, asked: Asked, say: Say, about: &mut About) {
+    let dir = asked.dir;
     let mut left = CODE;
     let mut head = false;
-    for (file, lines) in files(&run.records) {
+    let command = run.header.command.as_deref();
+    for (file, lines) in source::files(&run.records, command, dir, asked.named) {
         let text = crate::code::text(dir, &file);
         // (what one hides that the case has no room for may be printed too)
         about
             .known
             .extend(text.as_deref().map(values).unwrap_or_default());
-        let Some(text) = text.filter(|_| left >= 2_000) else {
+        let Some(text) = text else {
             about.missing.push(file);
             continue;
         };
+        // (of one that sent requests, what is about them; any other whole)
+        if left < 2_000 || lines.is_empty() && text.len() > FILE.min(left) {
+            about.left.push(file);
+            continue;
+        }
         // (whole, not a line at a time: a private key is many lines; and as a
         // fact that quotes it is held to it: by itself)
         let (text, n) = shown_code(&text);
@@ -664,12 +688,23 @@ fn code(out: &mut String, run: &RunFile, dir: Option<&Path>, say: Say, about: &m
             }
         }
         if !head {
-            say(out, "The program's code, the files that sent requests");
+            say(
+                out,
+                "The program's code, the files that sent requests first",
+            );
             head = true;
         }
         let _ = write!(out, "### {file}\n\n{part}\n");
         left = left.saturating_sub(part.len());
         about.code.push(file);
+    }
+    if !about.left.is_empty() {
+        say(out, "Code there was no room for");
+        let _ = writeln!(
+            out,
+            "These files are the program's too, and are not shown: {}. Do not guess what they say.",
+            about.left.join(", ")
+        );
     }
     if !about.missing.is_empty() {
         say(out, "Code that is not here");
@@ -1027,6 +1062,70 @@ impl<'a> Told<'a> {
         }
     }
 
+    /// The content of a request's object, where its answer says it.
+    fn etag(r: &Record) -> Option<&str> {
+        response_header(r, "etag").map(|e| e.trim_matches('"'))
+    }
+
+    /// Whether two requests are known to have had one content, or not to.
+    fn alike(a: &Record, b: &Record) -> Option<bool> {
+        match (Self::etag(a), Self::etag(b)) {
+            (Some(x), Some(y)) => Some(x == y),
+            // (a reading that let the ETags go: two contents of one object it
+            // tells apart still, and two of other sizes differ)
+            _ if Self::same(a, b).is_ok()
+                && let (Some(x), Some(y)) =
+                    (crate::run::content_of(a), crate::run::content_of(b)) =>
+            {
+                Some(x == y)
+            }
+            _ => {
+                let (x, y) = (size_of(a)?, size_of(b)?);
+                (x != y).then_some(false)
+            }
+        }
+    }
+
+    /// Whether `l` changed the object once `r` had read it: sent after it, or
+    /// sent before and answered while it read, when what `r` got is known not
+    /// to be what `l` stored and no other write was on its way (52.0: two
+    /// copies at once, whose requests lie over one another, were judged by
+    /// when they were sent alone).
+    fn since(&self, r: &Record, l: &Record) -> Result<(), Phrase> {
+        let late = || {
+            let other = self.records.iter().any(|x| {
+                x.id != l.id
+                    && writes_object(x)
+                    && Self::same(x, l).is_ok()
+                    && start_us(x) < end_us(r)
+                    && end_us(x) > start_us(l)
+            });
+            end_us(l) > start_us(r) && Self::alike(r, l) == Some(false) && !other
+        };
+        if start_us(l) >= start_us(r) || late() {
+            return Ok(());
+        }
+        let args = [("a", r.id.to_string()), ("b", l.id.to_string())];
+        Err(p("review.no.after", &args))
+    }
+
+    /// `then` over what `first` stored: sent after it was answered (`true`),
+    /// or at the same time, of other content: then one of the two is gone,
+    /// whichever the store kept (`false`).
+    fn over(first: &Record, then: &Record) -> Result<bool, Phrase> {
+        if Self::after(first, then).is_ok() {
+            return Ok(true);
+        }
+        let at_once = first.id != then.id
+            && start_us(first) < end_us(then)
+            && start_us(then) < end_us(first)
+            && Self::alike(first, then) == Some(false);
+        if at_once {
+            return Ok(false);
+        }
+        Self::after(first, then).map(|()| true)
+    }
+
     /// Whether listing `l` named the object. A run keeps a name the first
     /// time a listing gives it, and again once it was written since: one an
     /// earlier listing gave was named here too, unless the run deleted it or
@@ -1109,10 +1208,15 @@ impl<'a> Told<'a> {
                 let r = self.of(f.read, "read")?;
                 let on = Self::same(r, l)?;
                 Self::same(l, w)?;
-                if start_us(l) < start_us(r) {
-                    return Err(p("review.no.after", &[("a", id(r)), ("b", id(l))]));
+                self.since(r, l)?;
+                let over = Self::over(l, w)?;
+                // (and `write` was made of what `read` got: not sent before it)
+                Self::after(r, w)?;
+                // (the same again takes nothing away)
+                if !tags && Self::alike(l, w) == Some(true) {
+                    let args = [("a", id(l)), ("b", id(w))];
+                    return Err(p("review.is.alike", &args));
                 }
-                Self::after(l, w)?;
                 let Some(of) = Self::object(l) else {
                     return Err(p("review.no.write", &[("id", id(l))]));
                 };
@@ -1131,7 +1235,7 @@ impl<'a> Told<'a> {
                     return read_again(by);
                 }
                 yes(
-                    "review.is.lost",
+                    ["review.is.either", "review.is.lost"][over as usize],
                     &[("key", on), ("r", id(r)), ("l", id(l)), ("w", id(w))],
                 )
             }
@@ -1149,7 +1253,11 @@ impl<'a> Told<'a> {
                     }
                     d
                 };
-                Self::after(l, end)?;
+                // (a delete at the same time may have come first)
+                match f.write {
+                    Some(_) => drop(Self::over(l, end)?),
+                    None => Self::after(l, end)?,
+                }
                 if let Some(by) = self.read_between(of, end_us(l), start_us(end)) {
                     return read_again(by);
                 }
@@ -1177,9 +1285,7 @@ impl<'a> Told<'a> {
                 if !changed {
                     return Err(p("review.no.same", &[("a", id(r)), ("b", id(l))]));
                 }
-                if start_us(l) < start_us(r) {
-                    return Err(p("review.no.after", &[("a", id(r)), ("b", id(l))]));
-                }
+                self.since(r, l)?;
                 Self::after(l, t)?;
                 yes(
                     "review.is.stale",
@@ -1239,26 +1345,7 @@ impl<'a> Told<'a> {
             "same-content" | "other-content" => {
                 let (a, b) = (self.of(f.first, "first")?, self.of(f.then, "then")?);
                 let args = [("a", id(a)), ("b", id(b))];
-                let of = |r: &Record| {
-                    response_header(r, "etag").map(|e| e.trim_matches('"').to_string())
-                };
-                // (a reading that let the ETags go: two contents of one
-                // object it tells apart still, and two of other sizes differ)
-                let alike = match (of(a), of(b)) {
-                    (Some(x), Some(y)) => x == y,
-                    _ if Self::same(a, b).is_ok()
-                        && let (Some(x), Some(y)) =
-                            (crate::run::content_of(a), crate::run::content_of(b)) =>
-                    {
-                        x == y
-                    }
-                    _ if let (Some(x), Some(y)) = (size_of(a), size_of(b))
-                        && x != y =>
-                    {
-                        false
-                    }
-                    _ => return Err(p("review.no.content", &args)),
-                };
+                let alike = Self::alike(a, b).ok_or_else(|| p("review.no.content", &args))?;
                 match (alike, f.is == "same-content") {
                     (true, true) => yes("review.is.alike", &args),
                     (false, false) => yes("review.is.unlike", &args),
@@ -1312,7 +1399,8 @@ impl<'a> Told<'a> {
                     })
                     .count();
                 let args = [("place", at.to_string()), ("n", sent.to_string())];
-                if sent >= least {
+                // (nearly as many is as many: the count said is the run's)
+                if sent >= least || sent >= 2 && sent * 5 >= least * 4 {
                     yes("review.is.many", &args)
                 } else {
                     Err(p("review.is.many", &args))
@@ -1329,23 +1417,66 @@ impl<'a> Told<'a> {
                 let Some(text) = crate::code::text(self.dir, &file) else {
                     return Err(p("review.no.line", &args));
                 };
-                // (a line or two off is a miscount, not a lie)
-                let bare = |s: &str| s.split_whitespace().collect::<String>();
-                let from = (n as usize).saturating_sub(4);
                 // (as the case showed it: its secrets masked)
                 let text = shown_code(&text).0;
-                let near: Vec<&str> = text.lines().skip(from).take(7).collect();
-                let near = bare(&near.join("\n"));
-                let quoted = bare(said);
-                if quoted.len() >= 3 && near.contains(&quoted) {
-                    yes("review.is.code", &args)
-                } else {
-                    Err(p("review.no.code", &args))
+                match quoted_at(&text, n as usize, said) {
+                    Some(at) => {
+                        let place = format!("{file}:{at}");
+                        yes("review.is.code", &[("place", place)])
+                    }
+                    None => Err(p("review.no.code", &args)),
                 }
             }
             other => Err(p("review.no.fact", &[("is", other.to_string())])),
         }
     }
+}
+
+/// The line of `text` a quote begins at: at `n` or a line or two off, a
+/// miscount and no lie; else, of a quote long enough to be of one place, the
+/// one place that has it. `...` in a quote is what it left out.
+fn quoted_at(text: &str, n: usize, said: &str) -> Option<usize> {
+    let bare = |s: &str| s.split_whitespace().collect::<String>();
+    let parts: Vec<String> = (said.replace('…', "...").split("..."))
+        .map(bare)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let first = parts.first()?;
+    if parts.iter().map(String::len).sum::<usize>() < 3 {
+        return None;
+    }
+    let lines: Vec<String> = text.lines().map(bare).collect();
+    // each part after the one before, in the lines from `at`
+    let from = |at: usize, many: usize| {
+        let near = lines
+            .iter()
+            .skip(at)
+            .take(many)
+            .cloned()
+            .collect::<String>();
+        let mut i = 0;
+        parts.iter().all(|p| {
+            let found = near[i..].find(p.as_str());
+            i += found.map_or(0, |f| f + p.len());
+            found.is_some()
+        })
+    };
+    let near = n.saturating_sub(4);
+    if from(near, 7) {
+        return Some(n);
+    }
+    // (over several lines, as it was quoted)
+    let many = said.lines().count().max(1) + 2;
+    if first.len() < 12 {
+        return None;
+    }
+    let mut at = (0..lines.len()).filter(|&i| {
+        !lines[i].is_empty()
+            && (first.starts_with(lines[i].as_str()) || lines[i].contains(first.as_str()))
+            && from(i, many)
+    });
+    let one = at.next()?;
+    at.next().is_none().then_some(one + 1)
 }
 
 fn said(key: &'static str, args: &[(&'static str, String)]) -> Said {
@@ -1711,6 +1842,91 @@ mod tests {
         );
     }
 
+    /// Two copies at once: their requests lie over one another, and 51.1 said
+    /// a lost write was not so, by when each was sent.
+    #[test]
+    fn writes_at_the_same_time_are_judged_by_what_they_stored() {
+        // (a request lasts 10 ms, and one is sent every 100)
+        let at = |mut r: Record, ms: i64, took: f64| {
+            r.time = chrono::DateTime::from_timestamp_millis(1_700_000_000_000 + ms).unwrap();
+            r.latency_ms = took;
+            r
+        };
+        let of = |l: &str, w: &str, is: &str| {
+            let r = run(vec![
+                at(asked(1, "GetObject", "k", "old"), 0, 10.0),
+                at(asked(2, "PutObject", "k", l), 20, 30.0),
+                at(asked(3, "PutObject", "k", w), 30, 40.0),
+            ]);
+            let c = held(
+                &r,
+                &format!(r#"{{"claims":[{{"title":"t","facts":[{is}]}}]}}"#),
+            );
+            (c.standing, c.facts[0].text.key.clone())
+        };
+        let lost = r#"{"is":"lost-write","read":1,"lost":2,"write":3}"#;
+        assert_eq!(
+            of("a", "b", lost),
+            (Standing::Proven, "review.is.either".into())
+        );
+        // the same twice loses nothing, and of what is not known nothing is said
+        assert_eq!(of("a", "a", lost).0, Standing::Unproven);
+        assert_eq!(of("", "", lost).0, Standing::Unproven);
+        let gone = r#"{"is":"gone-unread","lost":2,"write":3}"#;
+        assert_eq!(of("a", "b", gone).0, Standing::Evidence);
+        assert_eq!(of("a", "a", gone).0, Standing::Unproven);
+        // a write sent before the read and answered during it: what was read
+        // says which came first
+        let late = |read: &str| {
+            let r = run(vec![
+                at(asked(1, "PutObject", "k", "new"), 0, 50.0),
+                at(asked(2, "GetObject", "k", read), 10, 10.0),
+                at(asked(3, "PutObject", "k", "mine"), 100, 10.0),
+            ]);
+            let f = r#"{"claims":[{"title":"t","facts":[{"is":"lost-write","read":2,"lost":1,"write":3}]}]}"#;
+            held(&r, f).standing
+        };
+        assert_eq!(late("old"), Standing::Proven);
+        assert_eq!(late("new"), Standing::Unproven);
+    }
+
+    #[test]
+    fn a_quote_is_found_where_it_is_and_a_count_nearly_right_is_right() {
+        let text = "import x\n\ndef f(k):\n    if n > last:\n        keep(n)\n\n\n\n\n\n\ns3.put_object(Bucket=b, Key=k)\nend\ndone(n)\ndone(n)\n";
+        let at = |n, s| quoted_at(text, n, s);
+        assert_eq!(at(4, "if n > last"), Some(4));
+        assert_eq!(at(6, "if n > last"), Some(6));
+        // the line's number is wrong, and the line is one
+        assert_eq!(at(1, "s3.put_object(Bucket=b"), Some(12));
+        assert_eq!(at(1, "s3.put_object(Bucket=b, Key=k)\nend"), Some(12));
+        // (short, or in two places: which is meant is not known)
+        assert_eq!(at(4, "done(n)"), None);
+        assert_eq!(at(1, "s3.put_object(Bucket=c"), None);
+        // what a quote leaves out
+        assert_eq!(at(3, "def f(k): ... keep(n)"), Some(3));
+        assert_eq!(at(3, "keep(n) ... def f(k)"), None);
+        assert_eq!(at(3, "..."), None);
+
+        let r = run((0..9)
+            .map(|i| {
+                let mut r = asked(i, "GetObject", "k", "");
+                r.lists_mut().request_headers[0].value = "a.py:7 f".into();
+                r
+            })
+            .collect());
+        let many = |n: usize| {
+            let f = format!(
+                r#"{{"claims":[{{"title":"t","facts":[{{"is":"many","place":"a.py:7","count":{n}}}]}}]}}"#
+            );
+            held(&r, &f).standing
+        };
+        assert_eq!(
+            (many(9), many(11)),
+            (Standing::Evidence, Standing::Evidence)
+        );
+        assert_eq!(many(12), Standing::Unproven);
+    }
+
     #[test]
     fn a_claim_with_no_fact_or_of_a_request_not_there_is_unproven() {
         let r = run(vec![asked(1, "PutObject", "k", "")]);
@@ -1829,7 +2045,15 @@ mod tests {
             ),
         });
         let a = crate::view::Analysis::of(&r, &Default::default());
-        let c = case(&r, &a, &[], Some(dir.path()));
+        let c = case(
+            &r,
+            &a,
+            &[],
+            Asked {
+                dir: Some(dir.path()),
+                ..Default::default()
+            },
+        );
         for secret in ["s3cr3tpw", "MIIEow", "hunter2", "correct horse"] {
             assert!(!c.text.contains(secret), "{}", c.text);
         }
@@ -1842,7 +2066,7 @@ mod tests {
         assert!(c.text.contains(": done"), "{}", c.text);
         assert_eq!(c.about.bytes, c.text.len());
         assert!(c.text.contains("could not be read: b.py"), "{}", c.text);
-        let bare = case(&r, &a, &[], None).about;
+        let bare = case(&r, &a, &[], Asked::default()).about;
         assert!(bare.line().contains("no code"), "{}", bare.line());
     }
 

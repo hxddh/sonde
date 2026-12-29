@@ -156,7 +156,7 @@ export const api = {
     /** The app is quitting: the program being recorded and a running trial are ended, and the recording is written as a finished run, within the 200 ms a quitting app has. */
     quit: async () => (await Runs.quit()) as { program: boolean; trial: boolean; run: string | null },
     /** The case an agent would be given of a run, kept until it is asked with or let go. */
-    reviewPlan: async (path: string, redact: boolean) => (await Runs.reviewPlan(path, redact)) as T.ReviewPlan,
+    reviewPlan: async (path: string, redact: boolean, folder: string | null, lang: string) => (await Runs.reviewPlan(path, redact, folder, lang)) as T.ReviewPlan,
     /** Asks an agent with the case that was shown; its answer, held to the recording, is kept with the run. */
     review: (id: number, command: string, onEvent: (e: { again: "facts" | "unread"; n?: number }) => void) => Runs.review(id, command, (e) => onEvent(e as { again: "facts" | "unread"; n?: number })) as Promise<T.ReviewAnswer>,
     reviewStop: () => Runs.reviewStop() as boolean,

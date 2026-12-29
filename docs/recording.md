@@ -45,7 +45,8 @@ The program's own output is untouched: a terminal stays a terminal, a pipe a pip
 - Tested in CI (`scripts/sdk-smoke.sh`, against RustFS): boto3, AWS SDKs for JavaScript v3, Go v2, Java v2, the AWS
   CLI (also in its container image, through `run -- docker run`), polars (object_store), and boto3 under `--tls`.
 - An error that names a `SONDE…` key came from a store sonde was not in front of: the client did not take the
-  endpoint. When nothing reaches sonde, `run` says how the program's own client takes it, that client first:
+  endpoint. A client of a Python or Node.js program that sent to another store, or DuckDB in a Python one, is said with its line
+  (52.0). When nothing reaches sonde, `run` says how the program's own client takes it, that client first:
 
 | Client | How it reaches sonde |
 |---|---|

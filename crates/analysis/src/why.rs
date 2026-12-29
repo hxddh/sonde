@@ -551,8 +551,17 @@ pub struct Own {
 /// hundred times a second.
 const CPU_OVER_US: i64 = 250_000;
 
-/// The gaps between requests, from `from` to `to`, in time order (µs).
+/// A request that waited less than this for the program waited for the store
+/// alone, where the run is told moment by moment.
+const WAITED_MS: f32 = 0.5;
+
+/// When the program was not waiting for the store, from `from` to `to`, in
+/// time order (µs): no request in flight, or most of those in flight waiting
+/// for the program (52.0).
 fn gaps(records: &[Record], from: i64, to: i64) -> Vec<(i64, i64)> {
+    if (records.iter()).any(|r| r.waited.sending + r.waited.taking >= WAITED_MS) {
+        return gaps_waited(records, from, to);
+    }
     let span = |r: &Record| (start_us(r), end_us(r).max(start_us(r)));
     let (mut at, mut out) = (from, Vec::new());
     let mut one = |(a, b): (i64, i64)| {
@@ -575,6 +584,65 @@ fn gaps(records: &[Record], from: i64, to: i64) -> Vec<(i64, i64)> {
         out.push((at, to));
     }
     out
+}
+
+/// [`gaps`] where requests waited for the program: each moment is the
+/// store's when half of those in flight are at it.
+fn gaps_waited(records: &[Record], from: i64, to: i64) -> Vec<(i64, i64)> {
+    // (when, in flight, at the store) changes
+    let mut events: Vec<(i64, i8, i8)> = Vec::with_capacity(records.len() * 2);
+    for r in records {
+        let (s, e) = (start_us(r), end_us(r));
+        if e <= s {
+            continue;
+        }
+        let (a, b) = match r.waited.sending + r.waited.taking >= WAITED_MS {
+            true => crate::profile::at_store_us(r),
+            false => (s, e),
+        };
+        if (a, b) == (s, e) {
+            events.extend([(s, 1, 1), (e, -1, -1)]);
+        } else {
+            events.extend([(s, 1, 0), (a, 0, 1), (b, 0, -1), (e, -1, 0)]);
+        }
+    }
+    events.sort_unstable_by_key(|e| e.0);
+    let (mut out, mut at): (Vec<(i64, i64)>, i64) = (Vec::new(), from);
+    let (mut flying, mut stored) = (0i64, 0i64);
+    let mut add = |a: i64, b: i64| match out.last_mut() {
+        _ if b <= a => {}
+        Some(l) if l.1 == a => l.1 = b,
+        _ => out.push((a, b)),
+    };
+    for (t, f, s) in events {
+        if t > at {
+            if stored == 0 || stored * 2 < flying {
+                add(at, t.min(to));
+            }
+            at = t;
+        }
+        flying += i64::from(f);
+        stored += i64::from(s);
+    }
+    add(at, to);
+    out
+}
+
+/// Each request's part of the time that is the store's (`gaps` is not): its
+/// part of the waiting, less what it waited for the program, the parts
+/// adding up to that time.
+fn at_store_ms(records: &[Record], waits: Vec<f64>, gaps: &[(i64, i64)], all_us: i64) -> Vec<f64> {
+    if !(records.iter()).any(|r| r.waited.sending + r.waited.taking >= WAITED_MS) {
+        return waits;
+    }
+    let own: i64 = gaps.iter().map(|(a, b)| b - a).sum();
+    let mut of: Vec<f64> = (records.iter().zip(waits))
+        .map(|(r, w)| w * (1.0 - crate::profile::program_share(r)))
+        .collect();
+    let sum: f64 = of.iter().sum();
+    let scale = (all_us - own).max(0) as f64 / 1000.0 / sum.max(1e-9);
+    of.iter_mut().for_each(|w| *w *= scale);
+    of
 }
 
 /// `told`: how long of it the program computed, where its hook said.
@@ -1137,6 +1205,7 @@ pub(crate) fn why(
     let (from, start, to) = span(records, header, vitals);
     let gaps = gaps(records, from, to);
     let walked = Walked::of(&gaps, vitals, from, to);
+    let waits = at_store_ms(records, waits, &gaps, to - from);
     let whole = crate::whole::whole(records, &walked, vitals, start);
     let paths = crate::whole::paths(records, &waits, prices, &walked);
     let went = crate::whole::went(
@@ -1229,11 +1298,13 @@ pub(crate) fn went(
     let by_id = RecordsById::of(records);
     let (kinds, kind_of) = kinds(episodes, &again(records), &by_id);
     let (from, _, to) = span(records, header, vitals);
-    let walked = Walked::of(&gaps(records, from, to), vitals, from, to);
+    let gaps = gaps(records, from, to);
+    let walked = Walked::of(&gaps, vitals, from, to);
+    let waits = at_store_ms(records, waits.to_vec(), &gaps, to - from);
     crate::whole::went(
         &walked,
         records,
-        waits,
+        &waits,
         (&kinds, &kind_of),
         episodes,
         &by_id,
@@ -1292,7 +1363,8 @@ pub(crate) fn at_store(
         .records
         .iter()
         .filter(|x| crate::profile::reached_store(x))
-        .filter_map(|x| x.first_byte_ms.get())
+        .filter(|x| x.first_byte_ms.get().is_some())
+        .map(|x| x.split().store)
         .collect();
     if first.is_empty() {
         return None;
@@ -1303,11 +1375,11 @@ pub(crate) fn at_store(
     }
     let far = |i: usize| -> f64 {
         let x = &r.records[i];
-        let first = x.first_byte_ms.get().unwrap_or(x.latency_ms);
-        x.latency_ms + (FIRST_BYTE_MS - first).max(0.0)
+        x.latency_ms + (FIRST_BYTE_MS - x.split().store).max(0.0)
     };
     let wall = r.wall_ms + r.longer_by(&far)?;
-    let own = (r.wall_ms - r.profile.waiting_ms).max(0.0);
+    let inside = crate::profile::program_in_ms(r.records.iter().zip(&r.waits));
+    let own = (r.wall_ms - r.profile.waiting_ms + inside).max(0.0);
     let waiting = (wall - own).max(0.0);
     let peak = r.profile.peak_in_flight.max(1);
     let all: f64 = (0..r.records.len()).map(far).sum();
@@ -1338,7 +1410,7 @@ pub(crate) fn at_store(
                 Some(true) => 0.0,
                 Some(false) => {
                     let x = &r.records[i];
-                    x.latency_ms - x.first_byte_ms.get().unwrap_or(x.latency_ms)
+                    x.latency_ms - x.split().store
                 }
                 None => far(i),
             };

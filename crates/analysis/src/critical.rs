@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::depth::DERIVED;
 use crate::phrase::{Phrase, p, plural};
-use crate::profile::{end_us, start_us};
+use crate::profile::{at_store_us, end_us, start_us};
 use crate::why::Kind;
 
 const GROUPS: usize = 8;
@@ -28,7 +28,8 @@ pub struct Critical {
     /// The requests on it, of how many the run sent.
     pub requests: usize,
     pub of: usize,
-    /// The run's time in those requests, and in the program between them.
+    /// The run's time in those requests, and in the program: between them,
+    /// and while one waited for it.
     pub request_ms: f64,
     pub own_ms: f64,
     /// Waiting before sending one again that had failed.
@@ -158,12 +159,17 @@ pub(crate) fn critical(
             .map_or(s, |f| end_us(&records[*f]).clamp(t, s));
         part(t, since, Part::Own);
         part(since, s, Part::Wait);
-        part(s, e, Part::Of(g));
+        // (what of it waited for the program is the program's)
+        let (a, b) = at_store_us(r);
+        let (a, b) = (a.clamp(s, e), b.clamp(s, e));
+        part(s, a, Part::Own);
+        part(a, b, Part::Of(g));
+        part(b, e, Part::Own);
         waited += s - since;
         let x = &mut of[g].1;
         x.requests += 1;
-        x.us += e - s;
-        x.own += since - t;
+        x.us += b - a;
+        x.own += since - t + (a - s) + (e - b);
         t = e;
     }
     part(t, to, Part::Own);

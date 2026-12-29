@@ -196,7 +196,7 @@ impl Header {
 /// One HTTP exchange with an object store. Every field is redacted when the
 /// record is built ([`Record::redacted`]), never later.
 ///
-/// What every request has is held here, in 112 bytes. Its query and
+/// What every request has is held here, in 104 bytes. Its query and
 /// headers are behind one pointer ([`Record::lists`]) that the records
 /// holding the same share. What few have (an error's body, a transport
 /// error, a fault's mark) and what no analysis reads (the URL, the store's
@@ -227,6 +227,8 @@ pub struct Record {
     /// How long until the response's first byte: the proxy's measure, or the
     /// turnaround an access log gives (S3's time to its first byte).
     pub first_byte_ms: Millis,
+    /// What of its time went on the program ([`Waited`]).
+    pub waited: Waited,
     /// Bytes of the request body, when known.
     pub request_bytes: Size,
     /// Bytes of the response body read, when known.
@@ -236,6 +238,50 @@ pub struct Record {
     pub lists: Option<std::sync::Arc<Lists>>,
     /// The rest ([`Rare`]): `None` when it would be empty.
     pub rare: Option<Box<Rare>>,
+}
+
+/// How long, in ms, a request waited for the program rather than for the
+/// store: for the pieces of its body (`sending`, before the answer's first
+/// byte), and for the program to take the answer (`taking`, after it). Zero
+/// where there was none, or the recording does not say (before 52.0, an
+/// imported log's).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Waited {
+    pub sending: f32,
+    pub taking: f32,
+}
+
+/// A request's time, split between who it waited for: the parts add up to
+/// its [`Record::latency_ms`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Split {
+    /// The program: its body to come, its answer to be taken.
+    pub program: f64,
+    /// The store, until the answer's first byte (all of its time where the
+    /// record does not say when that came).
+    pub store: f64,
+    /// The answer's bytes, after the first.
+    pub transfer: f64,
+}
+
+impl Record {
+    /// Its time by who it waited for.
+    pub fn split(&self) -> Split {
+        let all = if self.latency_ms.is_finite() {
+            self.latency_ms.max(0.0)
+        } else {
+            0.0
+        };
+        let first = self.first_byte_ms.get().map_or(all, |f| f.clamp(0.0, all));
+        let within = |ms: f32, of: f64| if ms > 0.0 { (ms as f64).min(of) } else { 0.0 };
+        let sending = within(self.waited.sending, first);
+        let taking = within(self.waited.taking, all - first);
+        Split {
+            program: sending + taking,
+            store: first - sending,
+            transfer: all - first - taking,
+        }
+    }
 }
 
 /// What of a record few requests have, or no analysis reads.
@@ -326,6 +372,10 @@ struct Written<'a> {
     job: &'a Option<String>,
     #[serde(skip_serializing_if = "is_none")]
     first_byte_ms: Millis,
+    #[serde(skip_serializing_if = "no_wait")]
+    sending_ms: f64,
+    #[serde(skip_serializing_if = "no_wait")]
+    taking_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     requester: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -375,8 +425,21 @@ struct Read<'a> {
     job: Option<String>,
     #[serde(default)]
     first_byte_ms: Millis,
+    #[serde(default)]
+    sending_ms: f64,
+    #[serde(default)]
+    taking_ms: f64,
     requester: Option<Text>,
     injected: Option<String>,
+}
+
+fn hundredth(ms: f32) -> f64 {
+    (ms as f64 * 100.0).round() / 100.0
+}
+
+/// A wait under a hundredth of a millisecond is none, and not written.
+fn no_wait(ms: &f64) -> bool {
+    !ms.is_finite() || *ms < 0.01
 }
 
 fn is_none(ms: &Millis) -> bool {
@@ -535,6 +598,10 @@ impl Read<'_> {
             retries: self.retries,
             latency_ms: self.latency_ms,
             first_byte_ms: self.first_byte_ms,
+            waited: Waited {
+                sending: self.sending_ms as f32,
+                taking: self.taking_ms as f32,
+            },
             request_bytes: self.request_bytes,
             response_bytes: self.response_bytes,
             key: self.key,
@@ -596,6 +663,8 @@ impl Serialize for Record {
             region: &x.region,
             job: &x.job,
             first_byte_ms: self.first_byte_ms,
+            sending_ms: hundredth(self.waited.sending),
+            taking_ms: hundredth(self.waited.taking),
             requester: self.requester(),
             injected: &x.injected,
         }
@@ -691,6 +760,10 @@ pub struct RecordSummary {
     /// the bucket alone).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
+    /// How long it waited for its body to come from the program, in ms
+    /// ([`Waited::sending`]).
+    #[serde(default, skip_serializing_if = "no_wait")]
+    pub sending_ms: f64,
 }
 
 /// Operations whose body is a small control document (XML or JSON) rather
@@ -953,6 +1026,7 @@ impl Record {
             first_byte_ms: self.first_byte_ms.get(),
             injected: x.injected.clone(),
             error_in_2xx: self.is_error_in_2xx(),
+            sending_ms: hundredth(self.waited.sending),
             part: query("partNumber").and_then(|v| v.parse().ok()),
             prefix: self
                 .kind
@@ -967,6 +1041,43 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_requests_time_is_split_by_who_it_waited_for() {
+        let mut r = Record {
+            latency_ms: 100.0,
+            first_byte_ms: Some(60.0).into(),
+            waited: Waited {
+                sending: 45.0,
+                taking: 10.0,
+            },
+            ..Default::default()
+        };
+        let of = |r: &Record| {
+            let s = r.split();
+            (s.program, s.store, s.transfer)
+        };
+        assert_eq!(of(&r), (55.0, 15.0, 30.0));
+        // written, and read as it was; none is not written
+        let line = serde_json::to_string(&r).unwrap();
+        assert!(
+            line.contains(r#""sendingMs":45.0,"takingMs":10.0"#),
+            "{line}"
+        );
+        assert_eq!(serde_json::from_str::<Record>(&line).unwrap(), r);
+        // never more than the time there was, nor less than none
+        r.waited = Waited {
+            sending: 900.0,
+            taking: f32::NAN,
+        };
+        assert_eq!(of(&r), (60.0, 0.0, 40.0));
+        r.waited = Waited::default();
+        assert_eq!(of(&r), (0.0, 60.0, 40.0));
+        assert!(!serde_json::to_string(&r).unwrap().contains("sendingMs"));
+        // (a first byte not recorded: all of it the store's)
+        r.first_byte_ms = None.into();
+        assert_eq!(of(&r), (0.0, 100.0, 0.0));
+    }
 
     #[test]
     fn a_listing_cut_short_says_so_wherever_its_pieces_break() {
@@ -1131,7 +1242,7 @@ mod tests {
 
     #[test]
     fn a_record_is_small_and_written_flat() {
-        assert_eq!(std::mem::size_of::<Record>(), 96);
+        assert_eq!(std::mem::size_of::<Record>(), 104);
         let r = Record {
             id: 3,
             kind: "GetObject".into(),

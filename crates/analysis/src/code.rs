@@ -13,6 +13,13 @@ const SOURCE: &[&str] = &[
     "cs", "scala",
 ];
 
+/// Source no request's place names, which a case for an agent shows too
+/// ([`text`] alone): never opened by a press (a system may run a script).
+const SHOWN: &[&str] = &[
+    "sh", "bash", "zsh", "php", "swift", "groovy", "clj", "ex", "exs", "pl", "r", "jl", "lua",
+    "dart", "zig", "cc", "cxx", "hpp", "mts", "cts",
+];
+
 /// Text an editor shows, opened by a press beside [`SOURCE`]; never read
 /// into `show`'s output (settings and data are where secrets are kept).
 const TEXT: &[&str] = &["sql", "toml", "yaml", "yml", "json", "md", "txt", "xml"];
@@ -250,11 +257,12 @@ static WALKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 const MOST: u64 = 8 << 20;
 
 /// The source file `file` of a run that ran in `dir`, whole: the same files
-/// [`line`] reads, and no other. None past [`MOST`].
+/// [`line`] reads, and scripts ([`SHOWN`]). None past [`MOST`].
 pub fn text(dir: Option<&Path>, file: &str) -> Option<String> {
     let found = find(dir?, file).ok().filter(|f| f.inside)?;
     let ext = found.path.extension().and_then(|e| e.to_str());
-    if !ext.is_some_and(reads) || found.path.metadata().ok()?.len() > MOST {
+    let source = |e: &str| reads(e) || SHOWN.contains(&e.to_ascii_lowercase().as_str());
+    if !ext.is_some_and(source) || found.path.metadata().ok()?.len() > MOST {
         return None;
     }
     let text = std::fs::read(&found.path).ok()?;

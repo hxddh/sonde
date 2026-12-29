@@ -8,7 +8,8 @@ import { say } from "../phrases";
 import type { Review } from "../types";
 import { Badge, Button, Card, Heading, ICON, Modal, ModalBody, PanelHeader, TEXT, TONE } from "./kit";
 import { Icon } from "./icon";
-import { EvidencePicture } from "./plots";
+import { EvidencePicture, evidenceLegend, Legend } from "./plots";
+import type { Evidence } from "../types";
 
 type Claim = Review["claims"][number];
 type Followed = NonNullable<Review["since"]>["claims"][number];
@@ -92,6 +93,16 @@ function Facts(props: { facts: Claim["facts"] }) {
   );
 }
 
+/** A claim's requests, drawn as a finding's are, and what each colour is. */
+function Pictured(props: { evidence: Evidence }) {
+  return (
+    <View class="gap-1">
+      <EvidencePicture evidence={props.evidence} />
+      <Legend items={evidenceLegend(props.evidence)} />
+    </View>
+  );
+}
+
 function ClaimCard(props: { claim: Claim; testID: string }) {
   const c = () => props.claim;
   return (
@@ -102,7 +113,7 @@ function ClaimCard(props: { claim: Claim; testID: string }) {
       </View>
       <If when={c().why}>{(w) => <Text class={TEXT.small}>{w()}</Text>}</If>
       <If when={c().change}>{(w) => <Text class={TEXT.small}>{t("review.change", { text: w() })}</Text>}</If>
-      <If when={c().picture}>{(e) => <EvidencePicture evidence={e()} />}</If>
+      <If when={c().picture}>{(e) => <Pictured evidence={e()} />}</If>
       <Facts facts={c().facts} />
       <If when={c().because?.length}>
         <Text class={TEXT.note}>{c().because!.map((b) => say([b], "")).join("; ")}</Text>
@@ -134,7 +145,7 @@ function FollowedCard(props: { claim: Followed; testID: string }) {
         {(e) => (
           <View class="gap-1" testID="picture-before">
             <Text class={TEXT.note}>{t("review.then")}</Text>
-            <EvidencePicture evidence={e()} />
+            <Pictured evidence={e()} />
           </View>
         )}
       </If>
@@ -142,7 +153,7 @@ function FollowedCard(props: { claim: Followed; testID: string }) {
         {(e) => (
           <View class="gap-1" testID="picture-after">
             <Text class={TEXT.note}>{t("review.thisRun")}</Text>
-            <EvidencePicture evidence={e()} />
+            <Pictured evidence={e()} />
           </View>
         )}
       </If>

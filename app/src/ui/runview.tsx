@@ -14,13 +14,24 @@ import { type SignalId, type SignalTile, signalsOf, signalTiles } from "../signa
 import type { Operations } from "../operations";
 import type { Diagnosis, EngineSetting, EpisodeRow, Fix, FindingChange, LogLine, ModelRange, Observation, RecordSummary, RunChange, RunView, SinceLast } from "../types";
 import { Icon } from "./icon";
-import { copyText, titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, Pressable, ROW, tableFace, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
+import { Notice, copyText, titleCells, BARE_TABLE, Badge, Button, IconButton, Card, CARD, Choice, Disclosure, Dot, EMPHASIS, SELECTED, DOT, TONE, type Tone, Empty, fitColumns, FIT_PADDING, Heading, ICON, KeyValue, ListRow, Path, Pressable, ROW, tableFace, rowHeight, Strong, Tip, Title, TYPE, SIZES, WIDTH, COLUMN, TEXT } from "./kit";
 import { rememberedSize } from "./sizes";
 
 import { commandLine, exactText, ranCommand } from "../command";
 
 export { commandLine, exactText, programOf, ranCommand, scrubCommand } from "../command";
 export { RunList, tellApart } from "./runlist";
+
+/** Where the program sent S3 requests that are not in the run, and how to have them in it: each client at its line. */
+export function Elsewhere(props: { of: RunView["elsewhere"]; /** none reached sonde: the page says so over it */ none?: boolean }) {
+  // (what to change is said once, of clients that take the same)
+  const text = () => [...props.of!.map((g) => say([g.said], g.text)), ...new Set(props.of!.map((g) => say([g.how], "")))].join("\n");
+  return (
+    <If when={props.of?.length}>
+      <Notice tone="warn" testID="elsewhere" title={props.none ? undefined : t("runs.elsewhere")} text={text()} />
+    </If>
+  );
+}
 
 export { clock };
 

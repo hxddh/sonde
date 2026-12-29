@@ -58,6 +58,26 @@ pub struct PlacesLine {
     /// one goes on (45.0).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub turns: bool,
+    /// The stores that are not sonde it was seen to send S3 requests to: on
+    /// a line of its own, with no `at` (52.0).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elsewhere: Vec<Elsewhere>,
+}
+
+/// A client of the program's that sent signed S3 requests to a store that is
+/// not sonde: they are not in the run ([`crate::pointed::elsewhere`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Elsewhere {
+    /// Its user agent.
+    #[serde(default)]
+    pub agent: String,
+    /// The store's host, and its port when it is no usual one; empty where
+    /// it is not known (DuckDB says none).
+    #[serde(default)]
+    pub host: String,
+    /// The program's line that sent the first (empty: not known).
+    #[serde(default)]
+    pub at: String,
 }
 
 /// What a process of the program was doing, as its hook saw it.
@@ -212,11 +232,13 @@ pub struct Vitals {
     pub processes: BTreeMap<(u32, i64), Process>,
     /// When, the CPU used since the start (both µs), and the memory held (KiB).
     pub usage: Vec<[i64; 3]>,
+    /// The stores that are not sonde it sent S3 requests to, in order.
+    pub elsewhere: Vec<Elsewhere>,
 }
 
 impl Vitals {
     pub fn is_empty(&self) -> bool {
-        self.processes.is_empty() && self.usage.is_empty()
+        self.processes.is_empty() && self.usage.is_empty() && self.elsewhere.is_empty()
     }
 
     /// Whether its hooks said what it did, not only where it was (44.0's
@@ -236,6 +258,14 @@ impl Vitals {
     /// Adds a line of the file; those of a process come in its order.
     pub fn add(&mut self, line: Line) {
         match line {
+            Line::Places(p) if !p.elsewhere.is_empty() => {
+                for mut e in p.elsewhere {
+                    e.at = unescape(&e.at);
+                    if !self.elsewhere.contains(&e) {
+                        self.elsewhere.push(e);
+                    }
+                }
+            }
             Line::Places(p) => {
                 let of = self.processes.entry((p.pid, p.time)).or_default();
                 // (a line read twice, as a growing file is, says nothing new)
@@ -295,6 +325,17 @@ impl Vitals {
             }
             for w in p.paths.iter_mut().filter(|w| !w.is_empty()) {
                 *w = by_frame(w, token).into();
+            }
+        }
+        for e in &mut self.elsewhere {
+            // (its client's name, no more of its agent)
+            let client = sonde_proxy::callers::client(&e.agent)
+                .filter(|c| sonde_proxy::callers::known_product(c));
+            e.agent = client.map(|c| c + "/").unwrap_or_default();
+            for s in [&mut e.host, &mut e.at] {
+                if !s.is_empty() {
+                    *s = by_frame(s, token);
+                }
             }
         }
     }
@@ -665,6 +706,9 @@ struct Files {
 impl Files {
     fn last(&mut self, path: &Path, line: &Line) {
         let Line::Places(p) = line else { return };
+        if !p.elsewhere.is_empty() {
+            return;
+        }
         let (first, names) = self
             .first
             .get_or_insert_with(|| (path.to_path_buf(), Vec::new()));

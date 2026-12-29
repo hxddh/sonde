@@ -159,6 +159,10 @@ export const LABEL = {
   get low() {
     return `ml-1 translate-y-1/2 rounded-(--radius-sm) bg-card px-1 tabular-nums ${TEXT.meta}`;
   },
+  /** the peak of the band under the bars, in the band: over its line it stood on the last bars */
+  get band() {
+    return `mr-1 translate-y-1/2 px-1 tabular-nums ${TEXT.meta}`;
+  },
   /** zero, outside the plot beside its baseline (inside it stood on the first bar) */
   get zero() {
     return `pr-1 tabular-nums ${TEXT.meta}`;

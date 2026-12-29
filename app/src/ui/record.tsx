@@ -114,6 +114,9 @@ export function RecordView(props: { record: RequestRecord; onBack?: () => void; 
       [t("common.endpoint"), r().endpoint],
       [t("requests.latency"), duration(r().latencyMs)],
       ...(r().firstByteMs != null ? [[t("requests.firstByte"), duration(r().firstByteMs!)] as [string, string]] : []),
+      // (of its time, what was the program's and not the store's)
+      ...((r().sendingMs ?? 0) >= 0.1 ? [[t("requests.sending"), duration(r().sendingMs!)] as [string, string]] : []),
+      ...((r().takingMs ?? 0) >= 0.1 ? [[t("requests.taking"), duration(r().takingMs!)] as [string, string]] : []),
       ...(r().requester ? [[t("requests.requester"), r().requester!] as [string, string]] : []),
       [t("requests.size"), transfer(r().requestBytes, r().responseBytes)],
       // (sonde's own client counts its retries; a program's request is one
